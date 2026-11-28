@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { connect, type EngineClient } from "@tokama/client";
-import type { AgentCallRequest, AgentRuntime, ProcessTable } from "@tokama/core";
+import { type AgentCallRequest, type AgentRuntime, MAX_REPORTED_STACK_CHARS, type ProcessTable } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mainErrorReport, rendererErrorReport } from "../../desktop/src/main/diagnostics.js";
 import { sharingSender } from "../../desktop/src/main/sharing-send.js";
@@ -92,8 +92,8 @@ beforeEach(() => {
   mkdirSync(home);
   mkdirSync(repoPath);
   put(join(repoPath, "greeting.txt"), "helo world\n");
-  put(join(repoPath, "check.sh"), `echo "${MARKER} check output line"; grep -qx 'hello world' greeting.txt\n`);
-  put(join(repoPath, "setup.sh"), `echo ${MARKER}-setup-first\necho ${MARKER}-setup-last\n`);
+  put(join(repoPath, `${MARKER}-check.sh`),`echo "${MARKER} check output line"; grep -qx 'hello world' greeting.txt\n`);
+  put(join(repoPath, `${MARKER}-setup.sh`),`echo ${MARKER}-setup-first\necho ${MARKER}-setup-last\n`);
   put(join(repoPath, ".tokama", "templates", "flow.yaml"), WORKFLOW);
   put(join(repoPath, ".tokama", "agents", `${MARKER}agent.md`), AGENT);
   put(join(repoPath, ".tokama", "agents", `${MARKER}local.md`), LOCAL_AGENT);
@@ -102,7 +102,7 @@ beforeEach(() => {
   git("commit", "-q", "-m", `seed ${MARKER}`);
   writeFileSync(
     join(home, "repos.yaml"),
-    `format: 1\nrepos:\n  - id: ${MARKER}-repo\n    path: ${repoPath}\n    base_branch: ${MARKER}-base\n    checks: ["sh check.sh"]\n    setup: "sh setup.sh"\n`,
+    `format: 1\nrepos:\n  - id: ${MARKER}-repo\n    path: ${repoPath}\n    base_branch: ${MARKER}-base\n    checks: ["sh ${MARKER}-check.sh"]\n    setup: "sh ${MARKER}-setup.sh"\n`,
   );
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 });
@@ -227,7 +227,8 @@ describe("the canary: no private word leaves", () => {
     expect(await client.query({ type: "board" })).toMatchObject({ ok: false, error: { code: "internal" } });
     failing.on = false;
     // The window's and the main process's errors reach the engine through the app's own report builders.
-    const forged = new Error(`${MARKER} ${repoPath}\n${FORGED_FRAMES}`);
+    // Longer than the window's report may be, so a cut cannot change what the stack's header holds.
+    const forged = new Error(`${MARKER} ${repoPath}\n${FORGED_FRAMES}\n${"y".repeat(MAX_REPORTED_STACK_CHARS * 2)}`);
     const reports = [rendererErrorReport({ message: forged.message, stack: forged.stack }), mainErrorReport(forged, "uncaught")];
     for (const report of reports) {
       if (report === undefined) throw new Error("no report");
