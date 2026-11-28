@@ -61,6 +61,7 @@ export function applyEvent(item: StoredItem | undefined, event: ItemEvent): Resu
       text: event.text,
       repoIds: event.repoIds,
       worktrees: [],
+      ...(event.reads !== undefined && { reads: event.reads }),
       state: "queued",
       steps: event.steps.map((step) => ({ id: step.id, state: "pending", attempts: [] })),
       decisions: [],
@@ -104,8 +105,15 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         branch: event.branch,
         dir: event.dir,
         ...(event.baseCommit !== undefined && { baseCommit: event.baseCommit }),
+        ...(event.baseBranch !== undefined && { baseBranch: event.baseBranch }),
         ...(event.pushUrl !== undefined && { pushUrl: event.pushUrl }),
       });
+      break;
+
+    case "read_copy_added":
+      if (next.reads?.some((read) => read.repoId === event.repoId) !== true) return fail(`the item does not read ${event.repoId}`);
+      if (next.readCopies?.some((copy) => copy.repoId === event.repoId) === true) return fail(`the item already has a copy of ${event.repoId}`);
+      (next.readCopies ??= []).push({ repoId: event.repoId, dir: event.dir });
       break;
 
     case "baseline_recorded": {
@@ -183,6 +191,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (event.transcriptSaved !== undefined) running.transcriptSaved = event.transcriptSaved;
       if (event.transcriptBytes !== undefined) running.transcriptBytes = event.transcriptBytes;
       if (event.said !== undefined) running.said = event.said;
+      if (event.opened !== undefined) running.opened = event.opened;
       if (event.tree !== undefined) {
         if (event.result !== "passed") return fail("tree is given only on a passed attempt");
         running.tree = event.tree;

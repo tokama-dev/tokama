@@ -340,6 +340,30 @@ export const DecisionSchema = z.strictObject({
     .max(5),
 });
 
+/** The most repos an item reads besides its own (an Ask across several repos). */
+export const MAX_READ_REPOS = 2;
+
+/**
+ * One repo an item reads, as the item's record shows it: the repo, its part (`main` is where the
+ * item lives and its agent starts, `also` is read-only), the branch and the commit read. The
+ * commit was fixed at Start: later commits in the repo are not in the answer.
+ */
+export const ItemReadSchema = z.strictObject({
+  repoId: RepoIdSchema,
+  /** The repo's folder name in the agent's working folder: the first part of every path the agent writes for it. Clients match by equality, never rebuild it. */
+  folder: z.string().min(1).max(64),
+  role: z.enum(["main", "also"]),
+  /** The base branch. Absent for the main repo until its worktree is made. */
+  branch: z.string().min(1).max(200).optional(),
+  /** The commit read. Absent for the main repo until its worktree is made. */
+  commit: GIT_ID.optional(),
+  /**
+   * At least this many different files the agent opened in this repo (its Read, Grep and Glob
+   * calls; a search of a whole folder counts once). Absent means not known, never 0 files.
+   */
+  opened: z.int().nonnegative().optional(),
+});
+
 export const ITEM_SCHEMA_VERSION = 1;
 
 export const ItemRecordSchema = z.strictObject({
@@ -352,6 +376,8 @@ export const ItemRecordSchema = z.strictObject({
   /** What the engineer asked for: the description or the pasted alert. */
   text: z.string().max(4000),
   repoIds: z.array(RepoIdSchema).max(20),
+  /** Only on an item that reads more than its own repo: the main repo first, then the read-only ones. */
+  reads: z.array(ItemReadSchema).min(2).max(1 + MAX_READ_REPOS).optional(),
   privacy: PrivacySchema,
   state: ItemStateSchema,
   createdAt: EpochMsSchema,
@@ -432,6 +458,7 @@ export type RiskReason = z.output<typeof RiskReasonSchema>;
 export type Risk = z.output<typeof RiskSchema>;
 export type Stage = z.output<typeof StageSchema>;
 export type ItemKind = z.output<typeof ItemKindSchema>;
+export type ItemRead = z.output<typeof ItemReadSchema>;
 export type StepState = z.output<typeof StepStateSchema>;
 export type ItemState = z.output<typeof ItemStateSchema>;
 export type DataRule = z.output<typeof DataRuleSchema>;

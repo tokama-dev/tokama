@@ -163,6 +163,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   const cardLine = cut((item.outcome?.kind === "no_action_needed" ? undefined : finishLine(finish)) ?? cardLineOf(item, steps, setupLine(decision) ?? decision?.question), 120);
   const durationMs = itemMs(item);
   const { change, risk } = itemRisk(item, template);
+  const reads = readsOf(item);
 
   const record = {
     schemaVersion: 1,
@@ -172,6 +173,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     title: cut(item.title, 200) ?? "Untitled",
     text: item.text,
     repoIds: item.repoIds,
+    ...(reads !== undefined && { reads }),
     // An unreadable snapshot tells nothing about what may leave the machine: say it may.
     privacy: template ? privacyOf(template.steps) : "local_and_cloud",
     state: item.state,
@@ -189,6 +191,26 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   const checked = parseItemRecord(record);
   if (!checked.ok) throw new Error(`item ${item.id} does not map to a valid record: ${checked.error.issues.map((i) => `${i.path} ${i.message}`).join("; ")}`);
   return checked.value;
+}
+
+/**
+ * The repos an item that reads several repos reads, its own first, as the desktop shows them. The
+ * folder is the name the agent's paths start with. `opened` is the most files any attempt opened
+ * in the repo: a lower bound, and absent when no attempt counted.
+ */
+function readsOf(item: StoredItem): ItemRecord["reads"] {
+  if (item.reads === undefined) return undefined;
+  const counts = new Map<string, number>();
+  for (const attempt of item.steps.flatMap((step) => step.attempts)) {
+    for (const { repoId, files } of attempt.opened ?? []) counts.set(repoId, Math.max(counts.get(repoId) ?? 0, files));
+  }
+  const main = item.worktrees[0];
+  const mainId = item.repoIds[0]!;
+  const opened = (repoId: string) => (counts.has(repoId) ? { opened: counts.get(repoId)! } : {});
+  return [
+    { repoId: mainId, folder: mainId, role: "main", ...(main?.baseBranch !== undefined && { branch: main.baseBranch }), ...(main?.baseCommit !== undefined && { commit: main.baseCommit }), ...opened(mainId) },
+    ...item.reads.map((read) => ({ repoId: read.repoId, folder: read.repoId, role: "also" as const, branch: read.baseBranch, commit: read.commit, ...opened(read.repoId) })),
+  ];
 }
 
 /** A done item's worktree and what was done with it; undefined for other items. */

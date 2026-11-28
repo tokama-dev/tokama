@@ -48,6 +48,12 @@ import {
   type ProcessTable,
   type RecoveredItem,
   type Repo,
+  type ReadRef,
+  type RepoId,
+  type TemplateRecord,
+  type LoadedAgents,
+  checkReadRepoIds,
+  runsInCloud,
   type Result,
   type RunLoop,
   type RunLoopDeps,
@@ -353,10 +359,43 @@ export class RealEngine {
       if (!partial.ok) return fail("invalid_request", `Tokama could not check whether ${repo.id} is a partial clone: ${partial.error.message}`);
       if (partial.value) return fail("invalid_request", "This repo is a partial clone. Update git to 2.44 or newer to use it.");
     }
-    const steps = stepProblems(template, agentsFor(config, template));
+    const agents = agentsFor(config, template);
+    const steps = stepProblems(template, agents);
     if (steps.length > 0) return fail("invalid_request", steps.join(" "));
-    const started = await this.loop.startItem({ template, repoId, text: command.text });
+    const reads = await this.readsFor(command, template, repoId, agents, config);
+    if (!reads.ok) return reads;
+    const started = await this.loop.startItem({ template, repoId, text: command.text, ...(reads.value.length > 0 && { reads: reads.value }) });
     return started.ok ? ok({ itemId: started.value }) : started;
+  }
+
+  /**
+   * The repos an item reads besides its own, each with the last commit of its base branch on this
+   * machine (nothing is fetched, and uncommitted work is not in it). Every refusal has its code.
+   */
+  private async readsFor(
+    command: Extract<Command, { type: "start_item" }>,
+    template: TemplateRecord,
+    mainRepoId: RepoId,
+    agents: LoadedAgents,
+    config: Config,
+  ): Promise<Result<ReadRef[], CommandError>> {
+    const ids = command.readRepoIds ?? [];
+    if (ids.length === 0) return ok([]);
+    const cloud = template.steps.some((step) => {
+      const agent = resolveAgent(agents, step.agentId);
+      return agent !== undefined && !("problem" in agent) && runsInCloud(agent.cliId);
+    });
+    // No repo is local-only in repos.yaml yet; the check is the one a later setting plugs into.
+    const checked = checkReadRepoIds({ template, mainRepoId, readRepoIds: ids, repo: (id) => (config.repos.some((repo) => repo.id === id) ? { id } : undefined), cloud });
+    if (!checked.ok) return fail(checked.error.code, checked.error.message);
+    const reads: ReadRef[] = [];
+    for (const id of checked.value) {
+      const repo = config.repos.find((candidate) => candidate.id === id)!;
+      const commit = await this.git.revParse(repo.path, `refs/heads/${repo.baseBranch}^{commit}`);
+      if (!commit.ok) return fail("read_repo_unusable", `${id} cannot be read now: its folder is missing, or it has no commit on ${repo.baseBranch}.`);
+      reads.push({ repoId: id, baseBranch: repo.baseBranch, commit: commit.value });
+    }
+    return ok(reads);
   }
 
   /** Stops running agents and checks without recording an end; the next start asks Retry step / Stop. */

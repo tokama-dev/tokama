@@ -38,7 +38,9 @@ export type WorktreeErrorReason =
   | "folder"
   | "add"
   | "remove"
-  | "branch-delete";
+  | "branch-delete"
+  /** A read copy's commit is not in its repo any more. */
+  | "commit";
 
 export interface WorktreeError {
   readonly reason: WorktreeErrorReason;
@@ -154,8 +156,12 @@ export async function removeEntries(git: Git, repoPath: string, entries: readonl
   return ok(undefined);
 }
 
-/** Creates the item's branch from the base branch and checks it out in a new worktree. */
-export async function createWorktree(git: Git, repo: WorktreeRepo, itemId: ItemId): Promise<Result<ItemWorktree, WorktreeError>> {
+/**
+ * Creates the item's branch from the base branch and checks it out in a new worktree. With
+ * `subfolder` (an item that reads other repos) the worktree is `<item folder>/<subfolder>`, so the
+ * item's folder can hold read-only copies of the other repos beside it.
+ */
+export async function createWorktree(git: Git, repo: WorktreeRepo, itemId: ItemId, options: { readonly subfolder?: string } = {}): Promise<Result<ItemWorktree, WorktreeError>> {
   const base = await git.revParse(repo.path, `refs/heads/${repo.baseBranch}^{commit}`);
   if (!base.ok) return err({ reason: "base-branch", message: `The base branch ${repo.baseBranch} was not found in this repo.` });
   const branch = itemBranch(itemId);
@@ -168,7 +174,7 @@ export async function createWorktree(git: Git, repo: WorktreeRepo, itemId: ItemI
   if (!excluded.ok) return excluded;
   const worktree: ItemWorktree = {
     branch,
-    folder: posix.join(normalizeFolder(repo.worktreeFolder), shortItemId(itemId)),
+    folder: posix.join(normalizeFolder(repo.worktreeFolder), shortItemId(itemId), ...(options.subfolder === undefined ? [] : [options.subfolder])),
     baseCommit: base.value,
   };
   const path = worktreePath(repo.path, worktree);
@@ -189,9 +195,9 @@ export async function createWorktree(git: Git, repo: WorktreeRepo, itemId: ItemI
  * the branch's commit as its base: for a start that crashed after `createWorktree` and before the
  * worktree was recorded. Only for an item that has not started a step, so nothing ran in it.
  */
-export async function findItemWorktree(git: Git, repo: WorktreeRepo, itemId: ItemId): Promise<Result<ItemWorktree | undefined, WorktreeError>> {
+export async function findItemWorktree(git: Git, repo: WorktreeRepo, itemId: ItemId, options: { readonly subfolder?: string } = {}): Promise<Result<ItemWorktree | undefined, WorktreeError>> {
   const branch = itemBranch(itemId);
-  const folder = posix.join(normalizeFolder(repo.worktreeFolder), shortItemId(itemId));
+  const folder = posix.join(normalizeFolder(repo.worktreeFolder), shortItemId(itemId), ...(options.subfolder === undefined ? [] : [options.subfolder]));
   const listed = await git.worktreeList(repo.path);
   if (!listed.ok) return fail("add", listed.error);
   const target = await real(worktreePath(repo.path, { folder }));

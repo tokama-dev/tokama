@@ -426,6 +426,12 @@ describe("engine API messages", () => {
     {
       apiVersion: API_VERSION,
       kind: "command",
+      requestId: "r1b",
+      command: { type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "Why is the name cut?", readRepoIds: ["payments-api", "inventory-service"] },
+    },
+    {
+      apiVersion: API_VERSION,
+      kind: "command",
       requestId: "r2",
       command: { type: "resolve_decision", itemId: ITEM_ID, decisionId: DECISION_ID, choice: "approve" },
     },
@@ -470,6 +476,8 @@ describe("engine API messages", () => {
     ["an item diff without an item", { apiVersion: API_VERSION, kind: "query", requestId: "r1", query: { type: "item_diff" } }],
     ["an item diff with an extra key", { apiVersion: API_VERSION, kind: "query", requestId: "r1", query: { type: "item_diff", itemId: ITEM_ID, base: "main" } }],
     ["a blank start text", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", templateId: "builtin/quick-fix", repoIds: [], text: " \n " } }],
+    ["an empty list of repos to read", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: [] } }],
+    ["a repo to read that is not an id", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: ["../x"] } }],
     ["an unknown start option", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", templateId: "builtin/quick-fix", repoIds: [], text: "x", options: { yolo: true } } }],
     ["an empty choice", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "resolve_decision", itemId: ITEM_ID, decisionId: DECISION_ID, choice: "" } }],
     ["the removed approve_step command", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "approve_step", itemId: ITEM_ID, stepIndex: 0 } }],

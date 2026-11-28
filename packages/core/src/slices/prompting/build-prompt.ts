@@ -10,6 +10,8 @@ import {
   type AgentId,
   type AiCliId,
   type DataRule,
+  type RepoId,
+  RepoIdSchema,
   type StepId,
   type TemplateRecord,
   type TemplateStepDef,
@@ -49,6 +51,16 @@ export interface RepoContext {
   readonly files?: readonly RepoFile[];
 }
 
+/** One folder of the call's working folder when an item reads several repos. */
+export interface WorkspaceRepo {
+  /** The repo's id, which is also the name of its folder. */
+  readonly id: RepoId;
+  /** `main` is the repo the item belongs to and where the agent starts; `also` is read-only. */
+  readonly role: "main" | "also";
+  /** The repo keeps its code on this machine: a cloud agent may not read it. */
+  readonly localOnly?: boolean;
+}
+
 export interface PromptInput {
   readonly template: TemplateRecord;
   readonly stepId: StepId;
@@ -67,6 +79,12 @@ export interface PromptInput {
    */
   readonly feedback?: { readonly fromStepId: StepId; readonly text: string };
   readonly repoContext?: RepoContext;
+  /**
+   * An item that reads several repos: the folders the working folder holds, main repo first. The
+   * prompt names them and asks for paths that start with the repo's folder. Absent for an item
+   * of one repo, whose prompt is then exactly what it was before.
+   */
+  readonly workspace?: readonly WorkspaceRepo[];
   /** For a cloud step with `summary-after-approval`: the summary text the engineer approved. Sent as it is. */
   readonly approvedSummary?: string;
   /** Local-only mode: every cloud agent is refused. */
@@ -100,6 +118,8 @@ export interface PromptRecord {
   readonly mark: string;
   readonly included: readonly IncludedInput[];
   readonly warnings: readonly string[];
+  /** The repo folders the call's working folder held, when the item read several repos. */
+  readonly workspace?: readonly { readonly repoId: RepoId; readonly role: "main" | "also" }[];
   /**
    * For a cloud agent: the prompt text Tokama sends. What the agent then reads with its tools
    * (files, command output) is not in it.
@@ -182,6 +202,9 @@ function build(input: PromptInput): BuiltPrompt {
 
   const cloud = runsInCloud(agent.cliId);
   if (cloud && input.localOnly === true) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and this run is local only.`);
+  const kept = input.workspace?.find((repo) => repo.localOnly === true);
+  if (cloud && kept !== undefined) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and the code of ${kept.id} stays on this machine.`);
+  const workspace = input.workspace === undefined ? undefined : workspaceText(input.workspace);
   if (cloud) checkCloud(template, step, input.approvedSummary);
   const summaryOnly = cloud && step.data === "summary-after-approval";
 
@@ -296,7 +319,7 @@ function build(input: PromptInput): BuiltPrompt {
 
   const role = agent.role.trim();
   const system = role === "" ? TOKAMA_RULES : `${TOKAMA_RULES}\n\n${role}`;
-  const user = [`Data blocks in this message use the mark ${markValue}.`, instructions.trim(), ...blocks.map(render)].join("\n\n") + "\n";
+  const user = [`Data blocks in this message use the mark ${markValue}.`, instructions.trim(), ...(workspace === undefined ? [] : [workspace]), ...blocks.map(render)].join("\n\n") + "\n";
   const userBytes = bytesOf(user);
   if (userBytes > PROMPT_LIMITS.userBytes) refuse("too-large", `${name}: the prompt is ${userBytes} bytes, over the ${PROMPT_LIMITS.userBytes}-byte limit.`);
 
@@ -308,9 +331,29 @@ function build(input: PromptInput): BuiltPrompt {
     mark: markValue,
     included,
     warnings,
+    ...(input.workspace === undefined ? {} : { workspace: input.workspace.map((repo) => ({ repoId: repo.id, role: repo.role })) }),
     ...(cloud ? { sentToCloud: { system, user } } : {}),
   };
   return { system, user, record };
+}
+
+/**
+ * The paragraph that names the repo folders of an item that reads several repos. It holds only
+ * repo ids (checked: lower-case words and hyphens) and fixed words, so it is not data and needs no fence.
+ */
+function workspaceText(repos: readonly WorkspaceRepo[]): string {
+  const main = repos.find((repo) => repo.role === "main");
+  if (main === undefined || repos.length < 2) return refuse("invalid-input", "The workspace needs a main repo and at least one more.");
+  const lines = repos.map((repo) => {
+    if (!RepoIdSchema.safeParse(repo.id).success) refuse("invalid-input", "A workspace repo has an id that is not a folder name.");
+    return `- ${repo.id}/${repo.role === "main" ? " (the repo this question was asked in; start here)" : ""}`;
+  });
+  const example = repos.find((repo) => repo.role === "also") ?? main;
+  return [
+    "Your working folder holds one folder for each of these repos. All of them are read-only: change no file in any of them.",
+    ...lines,
+    `Write every file path in your answer, and in every EVIDENCE line, starting with the repo folder, for example ${example.id}/src/index.ts:42. If you need code from a repo that is not listed, say so.`,
+  ].join("\n");
 }
 
 /** The data-rule checks for a cloud step; refuses when the step may not run. */

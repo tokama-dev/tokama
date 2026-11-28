@@ -1,0 +1,272 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { systemClock } from "../../kernel/clock/index.js";
+import { createGit, type Git } from "../../kernel/git/index.js";
+import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
+import type { ProcessTable } from "../../kernel/process/leftover.js";
+import { HostIdSchema, TemplateRecordSchema, type AgentId, type ItemId, type ReadRef, type RepoId, type StoredItem, type TemplateRecord } from "../../kernel/schemas/index.js";
+import type { Agent, Repo } from "../config/index.js";
+import { EVENTS_FILE, ItemStore, openDecisions, readLog } from "../items/index.js";
+import { createReadCopy, readCopyPath } from "../worktrees/index.js";
+import { createRunLoop, type RunLoop, type RunLoopDeps } from "./index.js";
+import { type Behavior, edits, fakeRuntime, type FakeRuntime, says } from "./testing/fake-runtime.js";
+
+// An Ask item that reads other repos: three real repos in a temp folder, a scripted agent.
+
+const SLOW = { timeout: 60_000 };
+const HOST = HostIdSchema.parse("host_0190a000-0000-7000-8000-000000000001");
+const BOOT = Date.UTC(2026, 10, 1);
+const table: ProcessTable = { list: async () => [], bootTime: () => BOOT, signalGroup: () => undefined };
+
+let root: string;
+let tokamaHome: string;
+let store: ItemStore;
+let git: Git;
+let runner: ProcessRunner;
+const repos = new Map<string, Repo>();
+let localOnly = new Set<string>();
+
+async function plain(cwd: string, ...args: string[]): Promise<string> {
+  const out: string[] = [];
+  const result = await runner.run({ command: { argv: ["git", ...args] }, cwd, env: { GIT_CONFIG_NOSYSTEM: "1" }, stdout: { onLine: (line) => out.push(line) } });
+  if (result.kind !== "finished" || result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
+  return out.join("\n");
+}
+
+async function makeRepo(id: string, files: Record<string, string>): Promise<Repo> {
+  const path = join(root, id);
+  mkdirSync(path, { recursive: true });
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(path, name)), { recursive: true });
+    writeFileSync(join(path, name), text);
+  }
+  await plain(path, "init", "-q", "-b", "main");
+  await plain(path, "config", "user.name", "Test");
+  await plain(path, "config", "user.email", "test@example.com");
+  await plain(path, "add", "-A");
+  await plain(path, "commit", "-q", "-m", "seed");
+  const repo: Repo = { id: id as RepoId, path, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: [] };
+  repos.set(id, repo);
+  return repo;
+}
+
+const agent = (cliId: "ollama" | "claude-code"): Agent => ({
+  id: "architect" as AgentId,
+  name: "Architect",
+  cliId,
+  ...(cliId === "ollama" ? { drivenBy: "claude-code" as const } : {}),
+  model: "m",
+  limits: { edit: false, commands: [], web: false },
+  role: "You are Architect.",
+  owner: { kind: "builtin" },
+}) as Agent;
+
+const ask = (picked: "read" | "edit" = "read", data: "none" | "repo-and-diff" = "none"): TemplateRecord =>
+  TemplateRecordSchema.parse({
+    schemaVersion: 2,
+    ref: picked === "read" ? "builtin/ask" : "builtin/quick-fix",
+    id: picked === "read" ? "ask" : "quick-fix",
+    source: { kind: "builtin" },
+    name: picked === "read" ? "Ask" : "Quick fix",
+    uses: { repos: { picked, named: [] }, connections: [], commands: [] },
+    start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
+    finish: picked === "read" ? ["findings"] : ["commit"],
+    steps: [{ id: "answer", name: "Answer", agentId: "architect", instructions: { text: "Answer the question." }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data, sees: [], connections: [], commands: [] }],
+  });
+
+function engine(runtime: FakeRuntime, cli: "ollama" | "claude-code" = "ollama", overrides: Partial<RunLoopDeps> = {}): RunLoop {
+  return createRunLoop({
+    store,
+    git,
+    runner,
+    clock: systemClock,
+    processes: table,
+    repo: (id) => repos.get(id),
+    agent: () => agent(cli),
+    runtime: () => runtime,
+    guard: { turnCap: 150, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 60_000 },
+    recoveryGraceMs: 0,
+    repoLocalOnly: (id) => localOnly.has(id),
+    ...overrides,
+  });
+}
+
+async function readRef(id: string, commit?: string): Promise<ReadRef> {
+  const repo = repos.get(id)!;
+  return { repoId: id as RepoId, baseBranch: "main", commit: commit ?? (await plain(repo.path, "rev-parse", "main")).trim() };
+}
+
+async function start(loop: RunLoop, reads: readonly ReadRef[], template = ask()): Promise<ItemId> {
+  const started = await loop.startItem({ template, repoId: "orders-api" as RepoId, text: "Why is the name cut at 40 characters?", ...(reads.length > 0 && { reads }) });
+  if (!started.ok) throw new Error(started.error.message);
+  await loop.settled(started.value);
+  return started.value;
+}
+
+const item = (id: ItemId): StoredItem => store.get(id)!;
+const itemFolder = (id: ItemId) => dirname(join(repos.get("orders-api")!.path, ...item(id).worktrees[0]!.dir.split("/")));
+const events = (id: ItemId) => {
+  const read = readLog(join(tokamaHome, "items", id, EVENTS_FILE));
+  if (!read.ok) throw new Error(read.error.message);
+  return read.value.events;
+};
+
+/** Reads one file of each repo, then answers. */
+const reading =
+  (seen: { cwd?: string; folder?: string[] } = {}): Behavior =>
+  async function* ({ request }) {
+    seen.cwd = request.cwd;
+    seen.folder = readdirSync(request.cwd).sort();
+    yield { type: "turn" };
+    yield { type: "tool_call", id: "r1", name: "Read", kind: "other", input: { file_path: "payments-api/db/schema.sql" } };
+    yield { type: "tool_call", id: "r2", name: "Read", kind: "other", input: { file_path: "payments-api/db/schema.sql" } };
+    yield { type: "tool_call", id: "r3", name: "Grep", kind: "other", input: { pattern: "name", path: "orders-api/src" } };
+    yield { type: "tool_call", id: "r4", name: "Read", kind: "other", input: { file_path: "outside:abc" } };
+    yield { type: "text", text: "The column is 40 characters wide." };
+    yield { type: "end", outcome: "completed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+  };
+
+beforeEach(async () => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-reads-")));
+  tokamaHome = join(root, "tokama");
+  const home = join(root, "home");
+  mkdirSync(tokamaHome);
+  mkdirSync(home);
+  runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+  git = createGit({ runner });
+  repos.clear();
+  localOnly = new Set();
+  await makeRepo("orders-api", { "src/order.ts": "export const name = 1;\n" });
+  await makeRepo("payments-api", { "db/schema.sql": "name varchar(40)\n" });
+  await makeRepo("inventory-service", { "stock.ts": "export {};\n" });
+  store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock: systemClock }).store;
+}, SLOW.timeout);
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("an Ask item that reads other repos", () => {
+  it("runs in a folder that holds every repo, reads the commits fixed at Start, and cleans up", SLOW, async () => {
+    const first = await readRef("payments-api");
+    // The repo moves on after Start: the item still reads the commit it started with.
+    writeFileSync(join(repos.get("payments-api")!.path, "db", "schema.sql"), "name varchar(255)\n");
+    await plain(repos.get("payments-api")!.path, "commit", "-q", "-am", "widen");
+    const seen: { cwd?: string; folder?: string[]; schema?: string } = {};
+    const runtime = fakeRuntime([
+      async function* (call) {
+        seen.schema = readFileSync(join(call.request.cwd, "payments-api", "db", "schema.sql"), "utf8");
+        yield* reading(seen)(call);
+      },
+    ]);
+    const loop = engine(runtime);
+    const id = await start(loop, [first, await readRef("inventory-service")]);
+
+    expect(seen.folder).toEqual(["inventory-service", "orders-api", "payments-api"]);
+    expect(seen.schema).toBe("name varchar(40)\n");
+    const call = runtime.calls[0]!.request;
+    expect(call.cwd).toBe(seen.cwd);
+    expect(call.sandbox?.writableRoot).toBe(call.cwd);
+    expect(call.sandbox?.readOnlyRoots).toEqual(expect.arrayContaining(["orders-api", "payments-api", "inventory-service"].map((name) => join(call.cwd, name))));
+    expect(call.prompt).toContain("- orders-api/ (the repo this question was asked in; start here)\n- payments-api/\n- inventory-service/\n");
+    expect(call.limits?.edit).toBe(false);
+
+    const done = item(id);
+    expect(done.outcome?.kind).toBe("done");
+    expect(done.reads?.map((read) => read.repoId)).toEqual(["payments-api", "inventory-service"]);
+    expect(done.worktrees[0]).toMatchObject({ dir: expect.stringMatching(/^\.tokama\/wt\/[0-9a-f]{8}\/orders-api$/), baseBranch: "main" });
+    expect(done.readCopies?.map((copy) => copy.repoId)).toEqual(["payments-api", "inventory-service"]);
+    // One file read twice counts once; a search of a folder counts once; a path outside counts nowhere.
+    expect(done.steps[0]!.attempts[0]!.opened).toEqual([
+      { repoId: "orders-api", files: 1 },
+      { repoId: "payments-api", files: 1 },
+      { repoId: "inventory-service", files: 0 },
+    ]);
+    expect(readFileSync(join(tokamaHome, "items", id, "attempts", "answer-1", "opened.txt"), "utf8")).toBe("payments-api\tpayments-api/db/schema.sql\npayments-api\tpayments-api/db/schema.sql\norders-api\torders-api/src\n");
+    // Nothing is left: no folder, no entry in any repo, no branch.
+    await loop.settled(id);
+    expect(existsSync(itemFolder(id))).toBe(false);
+    for (const name of ["orders-api", "payments-api", "inventory-service"]) {
+      expect(await plain(repos.get(name)!.path, "worktree", "list", "--porcelain")).not.toContain(".tokama");
+    }
+    expect(await plain(repos.get("orders-api")!.path, "branch", "--list", "tokama/*")).toBe("");
+    // Events hold no path of this machine.
+    expect(events(id).map((event) => JSON.stringify(event)).join("\n")).not.toContain(root);
+  });
+
+  it("stops the item when the agent changes a copy, keeps the copy, and says which", SLOW, async () => {
+    const runtime = fakeRuntime([edits({ "payments-api/db/schema.sql": "name varchar(1)\n" })]);
+    const loop = engine(runtime);
+    const id = await start(loop, [await readRef("payments-api")]);
+    await loop.settled(id);
+    expect(item(id).outcome).toMatchObject({ kind: "failed", detail: expect.stringContaining("something changed the read-only copy of payments-api") });
+    expect(readFileSync(join(itemFolder(id), "payments-api", "db", "schema.sql"), "utf8")).toBe("name varchar(1)\n");
+    // The folder stays with the evidence; the unchanged copies and the repos themselves are untouched.
+    expect(readFileSync(join(repos.get("payments-api")!.path, "db", "schema.sql"), "utf8")).toBe("name varchar(40)\n");
+  });
+
+  it("makes the item's own worktree read-only for commands too, so no repo can be written", SLOW, async () => {
+    const runtime = fakeRuntime([says("ok")]);
+    const loop = engine(runtime);
+    const id = await start(loop, [await readRef("payments-api")]);
+    const { cwd, sandbox } = runtime.calls[0]!.request;
+    expect(sandbox?.readOnlyRoots).toContain(join(cwd, "orders-api"));
+    expect(item(id).outcome?.kind).toBe("done");
+  });
+
+  it("removes the copies an ended item still has when the engine starts again", SLOW, async () => {
+    const read = await readRef("payments-api");
+    const runtime = fakeRuntime([says("fine")]);
+    const loop = engine(runtime);
+    const id = await start(loop, [read]);
+    expect(item(id).outcome?.kind).toBe("done");
+    // The engine stopped before the copies went: one is back in the item's folder.
+    const folder = itemFolder(id);
+    mkdirSync(folder, { recursive: true });
+    const copy = { repoPath: repos.get("payments-api")!.path, path: readCopyPath(folder, "payments-api"), commit: read.commit };
+    const made = await createReadCopy(git, copy, { fresh: true });
+    expect(made.ok).toBe(true);
+    const again = engine(fakeRuntime([says("x")]));
+    await again.ready;
+    await again.settled(id);
+    expect(existsSync(folder)).toBe(false);
+    expect(await plain(repos.get("payments-api")!.path, "worktree", "list", "--porcelain")).not.toContain(".tokama");
+  });
+
+  it("refuses a cloud agent when a repo it would read stays on this machine, and calls nothing", SLOW, async () => {
+    localOnly = new Set(["payments-api"]);
+    const runtime = fakeRuntime([says("never")]);
+    const loop = engine(runtime, "claude-code");
+    const id = await start(loop, [await readRef("payments-api")], ask("read", "repo-and-diff"));
+    expect(runtime.calls).toHaveLength(0);
+    const open = openDecisions(item(id))[0];
+    expect(open?.kind).toBe("run_failure");
+    expect(open?.detail).toContain("payments-api");
+  });
+
+  it("leaves an item of one repo as it was: its folder is the worktree and the prompt names no folders", SLOW, async () => {
+    const runtime = fakeRuntime([says("fine")]);
+    const loop = engine(runtime);
+    const id = await start(loop, []);
+    const call = runtime.calls[0]!.request;
+    expect(call.cwd).toBe(join(repos.get("orders-api")!.path, ...item(id).worktrees[0]!.dir.split("/")));
+    expect(call.sandbox?.readOnlyRoots).toEqual([]);
+    expect(call.prompt).not.toContain("working folder");
+    expect(item(id)).not.toHaveProperty("reads");
+    expect(item(id).worktrees[0]).not.toHaveProperty("baseBranch");
+    expect(item(id).steps[0]!.attempts[0]).not.toHaveProperty("opened");
+  });
+
+  it("refuses reads on a template that edits, and a repo that is not set up", SLOW, async () => {
+    const loop = engine(fakeRuntime([says("x")]));
+    const edit = await loop.startItem({ template: ask("edit"), repoId: "orders-api" as RepoId, text: "x", reads: [await readRef("payments-api")] });
+    expect(edit).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
+    const unknown = await loop.startItem({ template: ask(), repoId: "orders-api" as RepoId, text: "x", reads: [{ repoId: "billing" as RepoId, baseBranch: "main", commit: "a".repeat(40) }] });
+    expect(unknown).toMatchObject({ ok: false, error: { code: "read_repo_unknown" } });
+    const own = await loop.startItem({ template: ask(), repoId: "orders-api" as RepoId, text: "x", reads: [await readRef("orders-api")] });
+    expect(own).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    await loop.close();
+  });
+});

@@ -222,7 +222,7 @@ describe("engine process", () => {
     expect(existsSync(lockOf(dir))).toBe(false);
 
     const setup = await connected.value.query({ type: "setup" });
-    expect(setup.ok && setup.data.repos.map((repo) => repo.id)).toEqual(["orders-api", "checkout-web", "inventory-service"]);
+    expect(setup.ok && setup.data.repos.map((repo) => repo.id)).toEqual(["orders-api", "checkout-web", "inventory-service", "payments-api", "ledger", "archive-api"]);
     const board = await connected.value.query({ type: "board" });
     expect(board.ok && board.data.items.length).toBeGreaterThan(0);
     cleanups.push(() => {

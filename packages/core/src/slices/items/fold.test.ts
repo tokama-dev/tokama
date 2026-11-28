@@ -536,6 +536,45 @@ describe("finish events", () => {
   });
 });
 
+const READ_COMMIT = "b".repeat(40);
+/** An item that reads payments-api besides its own repo: created with the read, its copy made, one attempt that opened files. */
+function readingLog(): ItemEventBody[] {
+  const repoId = "orders-api" as never;
+  return [
+    { ...created(), reads: [{ repoId: "payments-api" as never, baseBranch: "main", commit: READ_COMMIT }] } as ItemEventBody,
+    { type: "worktree_added", repoId, branch: "tokama/0000000a", dir: ".tokama/wt/0000000a/orders-api", baseBranch: "main" },
+    { type: "read_copy_added", repoId: "payments-api" as never, dir: ".tokama/wt/0000000a/payments-api" },
+    { type: "step_started", stepId: BUILD },
+    { type: "attempt_started", stepId: BUILD, attempt: 1 },
+    { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed", opened: [{ repoId, files: 2 }, { repoId: "payments-api" as never, files: 3 }] },
+  ];
+}
+
+describe("an item that reads several repos", () => {
+  it("keeps the repos it reads, the copies made, the base branch and what each attempt opened", () => {
+    const item = fold(readingLog());
+    expect(item.reads).toEqual([{ repoId: "payments-api", baseBranch: "main", commit: READ_COMMIT }]);
+    expect(item.readCopies).toEqual([{ repoId: "payments-api", dir: ".tokama/wt/0000000a/payments-api" }]);
+    expect(item.worktrees[0]?.baseBranch).toBe("main");
+    expect(item.steps[0]?.attempts[0]?.opened).toEqual([{ repoId: "orders-api", files: 2 }, { repoId: "payments-api", files: 3 }]);
+  });
+
+  it("leaves an item of one repo without any of it", () => {
+    const item = fold([created()]);
+    expect(item).not.toHaveProperty("reads");
+    expect(item).not.toHaveProperty("readCopies");
+  });
+
+  it("refuses a copy of a repo the item does not read, and a second copy of one", () => {
+    const [first, second] = readingLog();
+    const copy = { type: "read_copy_added", repoId: "inventory-service" as never, dir: ".tokama/wt/0000000a/inventory-service" } as ItemEventBody;
+    expect(foldError([first!, second!, copy])).toMatch(/does not read inventory-service/);
+    const [, , added] = readingLog();
+    expect(foldError([first!, second!, added!, added!])).toMatch(/already has a copy/);
+    expect(foldError([created(), added!])).toMatch(/does not read payments-api/);
+  });
+});
+
 describe("folding a whole log on one working copy", () => {
   it("is exercised by every event type of the schema", () => {
     const COMMIT = "a".repeat(40);
@@ -561,7 +600,9 @@ describe("folding a whole log on one working copy", () => {
     const merged: ItemEventBody[] = [...ran, { type: "finish_started", action: "merge" }, { type: "merged", repoId, baseBranch: "main", commit: COMMIT, worktreeRemoved: false }];
     fold(opened);
     fold(merged);
-    const used = new Set([...opened, ...merged].map((body) => body.type));
+    const reading = readingLog();
+    fold(reading);
+    const used = new Set([...opened, ...merged, ...reading].map((body) => body.type));
     const all = ItemEventSchema.options.map((option) => option.shape.type.value);
     expect(all.filter((type) => !used.has(type))).toEqual([]);
   });

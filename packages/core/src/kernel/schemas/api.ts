@@ -48,6 +48,13 @@ export const CommandSchema = z.discriminatedUnion("type", [
     /** The template's ref: `<repo>/<id>` or `builtin/<id>`. */
     templateId: TemplateRefSchema,
     repoIds: z.array(RepoIdSchema).max(20),
+    /**
+     * Other repos the item reads, read-only, at the last commit of each one's base branch: only
+     * for a template that reads (the built-in Ask). Distinct, and not the item's own repo.
+     * Refusal codes: `reads_not_allowed`, `too_many_reads`, `read_repo_unknown`,
+     * `read_repo_unusable`, `read_repo_local_only`.
+     */
+    readRepoIds: z.array(RepoIdSchema).min(1).max(20).optional(),
     text: z.string().max(4000).regex(/\S/, "must not be blank"),
     options: z
       .strictObject({
@@ -449,6 +456,16 @@ export const COMMAND_ERROR_CODES = [
   "cloud_not_accepted",
   /** Too many helper runs, or a check trial, already run. */
   "busy",
+  /** `start_item` carried `readRepoIds` for a template that cannot read other repos. */
+  "reads_not_allowed",
+  /** `start_item` carried more `readRepoIds` than an item may read. */
+  "too_many_reads",
+  /** A repo in `readRepoIds` is not set up on this machine. */
+  "read_repo_unknown",
+  /** A repo in `readRepoIds` cannot be read now: its folder is gone, or its base branch has no commit. */
+  "read_repo_unusable",
+  /** A repo in `readRepoIds` keeps its code on this machine and a step of the template runs on a cloud agent. */
+  "read_repo_local_only",
 ] as const;
 
 export const CommandMessageSchema = z.strictObject({

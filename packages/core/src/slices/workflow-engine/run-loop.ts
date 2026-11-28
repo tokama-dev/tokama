@@ -12,9 +12,9 @@
 // before checks run on it and before it is committed; protected changes the engineer has not
 // approved ask. One tree flows through: the checks pass on it, the reviewer sees its diff, Finish
 // commits it. For `checks pass`: remove ignored files, run setup again, stage, judge, then check.
-import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
 import { appendTextSync, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
 import type { Git } from "../../kernel/git/index.js";
@@ -47,6 +47,7 @@ import {
   type ItemDiff,
   type ItemId,
   type ItemOutcome,
+  type ReadRef,
   type RepoId,
   type Said,
   type StepOutputResult,
@@ -67,7 +68,25 @@ import { protectedSet, readChange, sharedGitSettings, summarizeChange, type Prot
 import { countedAttempts, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, runsInCloud, type StepResults } from "../prompting/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
-import { commitItem, createWorktree, findItemWorktree, itemBranch, originPushUrl, stageItem, treeDiff, worktreePath, worktreeSnapshot, type ItemWorktree } from "../worktrees/index.js";
+import {
+  checkReadCopy,
+  commitItem,
+  createReadCopy,
+  createWorktree,
+  findItemWorktree,
+  itemBranch,
+  originPushUrl,
+  readCopyPath,
+  removeItemFolder,
+  removeReadCopy,
+  stageItem,
+  treeDiff,
+  worktreePath,
+  worktreeSnapshot,
+  type ItemWorktree,
+  type ReadCopy,
+} from "../worktrees/index.js";
+import { countOpened, MAX_OPENED_LINES, OPENED_FILE, openedEntry, readFolders } from "./reads.js";
 import { attemptChecks, attemptLog, toolLine } from "./attempt-files.js";
 import { minutes } from "./explain.js";
 import { createFinisher, GIT_SETTINGS_FILE } from "./finish.js";
@@ -112,6 +131,8 @@ export interface RunLoopDeps {
   readonly commandTimeoutMs?: number;
   /** Refuse every cloud agent. */
   readonly localOnly?: boolean;
+  /** A repo whose code stays on this machine: a cloud agent never reads it, also as a repo an item only reads. Default: none does. */
+  readonly repoLocalOnly?: (id: RepoId) => boolean;
   /** Time between SIGTERM and SIGKILL for a leftover tree at start. */
   readonly recoveryGraceMs?: number;
   /** Problems that do not stop an item, such as usage that could not be recorded. */
@@ -134,6 +155,8 @@ export interface StartItemInput {
   readonly text: string;
   /** Default: the first line of the text. */
   readonly title?: string;
+  /** The repos the item reads besides its own, each with the commit of its base branch fixed now. Only for a template that reads. */
+  readonly reads?: readonly ReadRef[];
 }
 
 /** A step's output as the loop reads it: the reply's head, and the end of a cut one. */
@@ -364,6 +387,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     roots.delete(itemId);
     refWatches.get(itemId)?.watch.close();
     refWatches.delete(itemId);
+    void releaseReads(itemId);
   };
 
   // ---- writing ----------------------------------------------------------------------------
@@ -382,10 +406,23 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return { ...event, transcriptSaved: bytes !== undefined, ...(bytes !== undefined && { transcriptBytes: bytes }) };
   };
 
+  /** An ended attempt of an item that reads several repos records how many files the agent opened in each; none is recorded when the list was not saved. */
+  const withOpened = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
+    if (event.type !== "attempt_ended") return event;
+    const reads = store.get(itemId)?.reads;
+    if (reads === undefined) return event;
+    try {
+      const text = readFileSync(itemPath(itemId, `${attemptDir(event.stepId, event.attempt)}/${OPENED_FILE}`), "utf8");
+      return { ...event, opened: countOpened(text, [store.get(itemId)!.repoIds[0]!, ...reads.map((read) => read.repoId)]) };
+    } catch {
+      return event;
+    }
+  };
+
   const append = (itemId: ItemId, events: readonly ItemEventBody[]): StoredItem => {
     const appended = store.append(
       itemId,
-      events.map((event) => withTranscript(itemId, event)),
+      events.map((event) => withOpened(itemId, withTranscript(itemId, event))),
     );
     if (!appended.ok) throw new Error(`cannot record ${events.map((e) => e.type).join(", ")}: ${appended.error.message}`);
     return appended.value;
@@ -552,6 +589,93 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     });
   };
 
+  // ---- an item that reads several repos ---------------------------------------------------
+
+  /** The read-only copies of the item, each with the repo it is of and the commit it shows. */
+  const copiesOf = (item: StoredItem, worktree: Worktree): Result<Array<ReadCopy & { readonly repoId: RepoId }>, string> => {
+    const folder = dirname(worktree.path);
+    const copies: Array<ReadCopy & { readonly repoId: RepoId }> = [];
+    for (const read of item.reads ?? []) {
+      const other = deps.repo(read.repoId);
+      if (other === undefined) return err(`Repo ${read.repoId} is not set up on this machine. Add it, then retry.`);
+      rootsOf(item.id).set(other.path, `<repo ${other.id}>`);
+      copies.push({ repoId: read.repoId, repoPath: other.path, path: readCopyPath(folder, read.repoId), commit: read.commit });
+    }
+    return ok(copies);
+  };
+
+  /**
+   * Makes sure every read-only copy is there and as it was made. A copy that is gone is made again
+   * from its commit when `remake` (before work); one that changed stops the item and is kept. A
+   * problem that is not a change (the repo lost the commit) goes to `problem`.
+   */
+  const copiesGate = async (ctx: Context, worktree: Worktree, options: { readonly remake: boolean; readonly problem: (text: string) => Next }): Promise<Next | undefined> => {
+    if (ctx.item.reads === undefined) return undefined;
+    const copies = copiesOf(ctx.item, worktree);
+    if (!copies.ok) return options.problem(copies.error);
+    const stop = (repoId: string, what: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${what} the read-only copy of ${repoId}. The copy is kept in the item's folder.` });
+    for (const copy of copies.value) {
+      const recorded = ctx.item.readCopies?.some((c) => c.repoId === copy.repoId) === true;
+      if (options.remake || !recorded) {
+        const made = await createReadCopy(git, copy, { fresh: !recorded });
+        if (!made.ok) return made.error.reason === "folder" ? stop(copy.repoId, "something changed") : options.problem(`Cannot make the read-only copy of ${copy.repoId}: ${detail(made.error.message)}`);
+        if (!recorded) {
+          const dir = posix.join(posix.dirname(ctx.item.worktrees[0]!.dir), copy.repoId);
+          ctx = { ...ctx, item: append(ctx.item.id, [{ type: "read_copy_added", repoId: copy.repoId, dir }]) };
+        }
+      }
+      const state = await checkReadCopy(git, copy);
+      if (!state.ok) return options.problem(`Cannot check the read-only copy of ${copy.repoId}: ${detail(state.error)}`);
+      if (state.value !== "unchanged") return stop(copy.repoId, state.value === "missing" ? "something removed" : "something changed");
+    }
+    return undefined;
+  };
+
+  const releasing = new Map<ItemId, Promise<void>>();
+
+  /**
+   * After an item ended: removes its read-only copies, then its folder once the item's own
+   * worktree is gone too. A copy that changed is evidence and stays, and so does the folder.
+   * Safe to run again: a copy or folder that is gone is done.
+   */
+  const releaseReads = (itemId: ItemId): Promise<void> => {
+    const known = releasing.get(itemId);
+    if (known !== undefined) return known;
+    const run = (async () => {
+      const item = store.get(itemId);
+      const main = item?.worktrees[0];
+      const repo = item === undefined ? undefined : deps.repo(item.repoIds[0]!);
+      if (item === undefined || item.reads === undefined || item.outcome === undefined || main === undefined || repo === undefined) return;
+      const folder = join(repo.path, ...posix.dirname(main.dir).split("/"));
+      let kept = false;
+      for (const read of item.reads) {
+        const other = deps.repo(read.repoId);
+        if (other === undefined) {
+          kept = true;
+          continue;
+        }
+        const copy = { repoPath: other.path, path: readCopyPath(folder, read.repoId), commit: read.commit };
+        const state = await checkReadCopy(git, copy);
+        if (!state.ok || state.value === "changed") {
+          kept = true;
+          deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was kept: ${state.ok ? "it changed" : detail(state.error)}`);
+          continue;
+        }
+        const removed = await removeReadCopy(git, copy);
+        if (!removed.ok) {
+          kept = true;
+          deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was not removed: ${detail(removed.error.message)}`);
+        }
+      }
+      await finisher.settled(itemId);
+      if (!kept) await removeItemFolder(folder);
+    })()
+      .catch((error: unknown) => deps.log?.(`item ${itemId}: the read-only copies were not removed: ${String(error)}`))
+      .finally(() => releasing.delete(itemId));
+    releasing.set(itemId, run);
+    return run;
+  };
+
   const checkCommands = (ctx: Context, step: TemplateStepDef): readonly string[] =>
     step.checks === undefined ? [] : "from" in step.checks ? ctx.repo.checks : step.checks.commands;
 
@@ -698,10 +822,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     let current = ctx;
     if (item.worktrees.length === 0) {
-      let created = await refLedger.around(repo.path, [branchRef(itemBranch(item.id))], () => createWorktree(git, repo, item.id));
+      // An item that reads several repos works in its own folder: its worktree and the copies sit side by side in it.
+      const place = item.reads === undefined ? {} : { subfolder: repo.id };
+      let created = await refLedger.around(repo.path, [branchRef(itemBranch(item.id))], () => createWorktree(git, repo, item.id, place));
       // A start that crashed after making the worktree: nothing has run in it yet, so it is reused.
       if (!created.ok && created.error.reason === "exists") {
-        const found = await findItemWorktree(git, repo, item.id);
+        const found = await findItemWorktree(git, repo, item.id, place);
         if (found.ok && found.value !== undefined) created = ok(found.value);
       }
       if (!created.ok) return askRunFailure(item, `Cannot create the worktree: ${created.error.message}`);
@@ -711,11 +837,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const recordedUrl = pushUrl.ok ? pushUrl.value : undefined;
       current = {
         ...ctx,
-        item: append(item.id, [{ type: "worktree_added", repoId: repo.id, branch, dir: folder, baseCommit, ...(recordedUrl !== undefined && { pushUrl: recordedUrl }) }]),
+        item: append(item.id, [
+          { type: "worktree_added", repoId: repo.id, branch, dir: folder, baseCommit, ...(item.reads !== undefined && { baseBranch: repo.baseBranch }), ...(recordedUrl !== undefined && { pushUrl: recordedUrl }) },
+        ]),
       };
     }
     let worktree = worktreeOf(current);
     if (worktree === undefined) return { kind: "end", outcome: "failed", detail: "The item's worktree has no recorded base commit." };
+    // The read-only copies, at the commits fixed at Start, before anything runs.
+    const copies = await copiesGate(current, worktree, { remake: true, problem: (text) => askRunFailure(item, text) });
+    if (copies !== undefined) return copies;
+    current = { ...current, item: store.get(item.id)! };
     // Once recorded, the baseline is never taken again.
     const recorded = worktree.protectedDigest !== undefined;
     if (recorded) {
@@ -866,8 +998,27 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     const gate = await intact({ ...ctx, item }, worktree);
     if (gate !== undefined) return gate;
+    // Copies are checked before each attempt: one deleted is made again, one changed stops the item.
+    const copyGate = await copiesGate({ ...ctx, item }, worktree, { remake: true, problem: (text) => runFailed(item, stepId, attempt, "crash", text) });
+    if (copyGate !== undefined) return copyGate;
     const watching = await watchRefs(item, stepId, attempt, ctx.repo.path, worktree.branch);
     if (watching !== undefined) return watching;
+
+    // An item that reads several repos: the call runs in the item's folder, which holds its own
+    // worktree and the copies, and none of them is writable.
+    const several = item.reads !== undefined;
+    const callFolder = several ? dirname(worktree.path) : worktree.path;
+    const copies = copiesOf(item, worktree);
+    const readOnly = several && copies.ok ? [worktree.path, ...copies.value.map((copy) => copy.path)] : [];
+    const workspace =
+      item.reads === undefined
+        ? undefined
+        : [
+            { id: ctx.repo.id, role: "main" as const },
+            ...item.reads.map((read) => ({ id: read.repoId, role: "also" as const, ...(deps.repoLocalOnly?.(read.repoId) === true && { localOnly: true as const }) })),
+          ];
+    const openedIds = workspace?.map((repo) => repo.id as string) ?? [];
+    const openedLines: string[] = [];
 
     let diff: string | undefined;
     if (reviewer) {
@@ -892,7 +1043,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       ...feedback,
       ...(checks !== undefined && { checksRun: checks }),
       ...(diff !== undefined && { repoContext: { diff } }),
-      worktreeRoot: worktree.path,
+      worktreeRoot: callFolder,
+      ...(workspace !== undefined && { workspace }),
       ...(deps.localOnly === true && { localOnly: true }),
     });
     if (!prompt.ok) return runFailed(item, stepId, attempt, "crash", `The prompt was refused: ${prompt.error.message}`);
@@ -925,10 +1077,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         model: agent.model,
         prompt: prompt.value.user,
         role: prompt.value.system,
-        cwd: worktree.path,
+        cwd: callFolder,
         limits,
         timeoutMs: guard.timeoutMs,
-        sandbox: sandboxFor(worktree.path),
+        sandbox: sandboxFor(callFolder, readOnly),
       },
       signal,
       {
@@ -947,7 +1099,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             lastText = event.text;
             record(event.text, "text");
           }
-          if (event.type === "tool_call") record(toolLine(event, worktree.path), "tool");
+          if (event.type === "tool_call") {
+            record(toolLine(event, callFolder), "tool");
+            const opened = several && openedLines.length < MAX_OPENED_LINES ? openedEntry(event, openedIds) : undefined;
+            if (opened !== undefined) openedLines.push(`${opened.repoId}\t${opened.path}`);
+          }
         },
         onActivity: (state) => reportActivity(item, stepId, attempt, "agent", state),
       },
@@ -962,6 +1118,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     ]);
     if (!recorded.ok) deps.log?.(`item ${item.id}: the usage of step ${stepId} attempt ${attempt} was not recorded: ${recorded.error.message}`);
     writeItemFile(item.id, `${dir}/agent.txt`, lastText);
+    // What the agent opened in each repo: the Log tab lists it, and the attempt's end counts it.
+    if (several) writeItemFile(item.id, `${dir}/${OPENED_FILE}`, openedLines.map((line) => `${line}\n`).join(""));
     // What was sent (for a cloud agent, the exact prompt), how the call ended, and its guard report.
     writeItemFile(item.id, `${dir}/call.json`, `${JSON.stringify({ prompt: prompt.value.record, end: call.end, guard: call.guard }, null, 2)}\n`);
     if (signal.aborted) return WAIT;
@@ -970,6 +1128,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const current = store.get(item.id)!;
     const after = await intact({ ...ctx, item: current }, worktree);
     if (after !== undefined) return after;
+    // No copy may have changed or gone while the agent worked: a stop, with the copy kept.
+    const copiesAfter = await copiesGate({ ...ctx, item: current }, worktree, { remake: false, problem: (text) => runFailed(item, stepId, attempt, "crash", text) });
+    if (copiesAfter !== undefined) return copiesAfter;
     const refs = await refsMoved(item, stepId, attempt);
     if (refs !== undefined) return refs;
 
@@ -1504,6 +1665,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!closing) finisher.recover();
     for (const item of store.list()) {
       if (closing) break;
+      // An item that ended while the engine was down (or before its copies went) still has them.
+      if (!item.deleted && item.outcome !== undefined && item.reads !== undefined && item.readCopies !== undefined && item.hostId === store.hostId) void releaseReads(item.id);
       if (item.deleted || item.outcome !== undefined || item.hostId !== store.hostId || openDecisions(item).length > 0) continue;
       if (!item.steps.some((s) => s.state !== "pending")) void drive(item.id, { kind: "begin" });
       else if (item.currentStepId === undefined) void drive(item.id, { kind: "finish" });
@@ -1560,7 +1723,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (closing) return closed();
       if (input.text.trim() === "") return failure("invalid_request", "The item needs a description.");
       if (deps.repo(input.repoId) === undefined) return failure("not_found", `No repo ${input.repoId}.`);
-      const created = store.create({ template: input.template, title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId] });
+      const reads = input.reads ?? [];
+      if (reads.length > 0) {
+        if (input.template.uses.repos.picked !== "read") return failure("reads_not_allowed", `${input.template.name} cannot read other repos.`);
+        const folders = readFolders([input.repoId, ...reads.map((read) => read.repoId)]);
+        if (!folders.ok) return failure("invalid_request", folders.error);
+        for (const read of reads) if (deps.repo(read.repoId) === undefined) return failure("read_repo_unknown", `No repo ${read.repoId}.`);
+      }
+      const created = store.create({ template: input.template, title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
       if (!created.ok) return failure("invalid_request", created.error.message);
       void drive(created.value.id, { kind: "begin" });
       return ok(created.value.id);
@@ -1774,7 +1944,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         entry.controller.abort();
         return entry.chain;
       });
-      await Promise.allSettled([...chains, finisher.close()]);
+      await Promise.allSettled([...chains, finisher.close(), ...releasing.values()]);
     },
 
     async settled(itemId) {
@@ -1786,6 +1956,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         chain = now === chain ? undefined : now;
       }
       await finisher.settled(itemId);
+      await releasing.get(itemId);
     },
   };
 }

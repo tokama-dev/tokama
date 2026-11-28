@@ -18,6 +18,7 @@ import {
   type ItemEvent,
   type ItemEventBody,
   type ItemId,
+  type ReadRef,
   type RepoId,
   type StoredItem,
   type TemplateRecord,
@@ -43,6 +44,8 @@ export interface CreateItem {
   readonly title: string;
   readonly text: string;
   readonly repoIds: readonly RepoId[];
+  /** The repos the item reads besides its own, each with the commit fixed now. */
+  readonly reads?: readonly ReadRef[];
 }
 
 export interface StoreError {
@@ -126,6 +129,7 @@ export class ItemStore {
       title: input.title,
       text: input.text,
       repoIds: [...input.repoIds],
+      ...(input.reads !== undefined && input.reads.length > 0 && { reads: input.reads.map((read) => ({ ...read })) }),
       steps: input.template.steps.map((step) => ({ id: step.id })),
     };
     const events = this.envelop(itemId, -1, [body], now);
