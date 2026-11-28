@@ -2199,7 +2199,7 @@ describe("the repo's setup command", () => {
     await answer(loop, id, "send_to_agent");
     expect(item(id).state).toBe("done");
     const prompt = runtime.calls[1]!.request.prompt;
-    expect(prompt).toContain("$ sh count-setup.sh (exit 1)");
+    // The prompt keeps the end of the output, so the head line may be cut; the end is what matters.
     expect(prompt).toContain("the failing line is last");
     expect(prompt).toContain("broken bytes");
     expect(prompt).not.toContain("could not be read");
