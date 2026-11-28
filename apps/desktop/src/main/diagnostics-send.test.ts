@@ -5,245 +5,289 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { EngineClient } from "@tokama/client";
-import { type DiagnosticEntry, DiagnosticEntrySchema, DiagnosticsBodySchema, DiagnosticsStore, diagnosticsBody, entryText, manualClock, MAX_DIAGNOSTICS_BYTES, MAX_LISTED_DIAGNOSTICS } from "@tokama/core";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { DIAGNOSTICS_URL, diagnosticsService, listAll, saveToFile, SEND_TIMEOUT_MS, UPLOAD_LIMIT_BYTES } from "./diagnostics-send.js";
-import { diagnosticsUrl } from "./policy.js";
+import { DiagnosticsStore, diagnosticsBody, type DiagnosticId, entryText, EventsBatchSchema, manualClock, type ManualClock, MAX_BATCH_EVENTS } from "@tokama/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { diagnosticsService, saveToFile } from "./diagnostics-send.js";
+import { BATCH_LIMIT_BYTES, listPages, POST_TIMEOUT_MS, TELEMETRY_URLS } from "./event-batches.js";
+import { storeClient } from "./testing/store-client.js";
 
 const MACHINE = { os: "macos", osVersion: "15.2", distro: null, arch: "arm64", cpu: { family: "Apple M3 Pro", cores: 12 }, ramGb: "16-32", gpu: null } as const;
-const id = (n: number) => `diag_00000000-0000-7000-8000-${n.toString(16).padStart(12, "0")}`;
-const entry = (n: number, at = 1_000_000 + n): DiagnosticEntry =>
-  DiagnosticEntrySchema.parse({
-    schemaVersion: 2,
-    id: id(n),
-    at,
-    sessionId: "session_00000000-0000-7000-8000-000000000002",
-    appVersion: "0.1.0",
-    engineVersion: "0.1.0",
-    type: "warning",
-    source: "engine",
-    code: "index_rebuilt",
-  });
 
-/** A client over a list of entries, answering like the engine: newest first, `until` inclusive, at most 200. */
-function fakeClient(initial: DiagnosticEntry[], options: { failDeletes?: boolean } = {}) {
-  let entries = [...initial];
-  const deletes: string[][] = [];
-  const client = {
-    query: vi.fn(async (query: { type: string; until?: number }) => {
-      const matching = entries.filter((e) => query.until === undefined || e.at <= query.until).sort((a, b) => b.at - a.at);
-      return { ok: true, data: { entries: matching.slice(0, MAX_LISTED_DIAGNOSTICS), truncated: matching.length > MAX_LISTED_DIAGNOSTICS } };
-    }),
-    command: vi.fn(async (command: { type: string; ids: string[] }) => {
-      if (options.failDeletes === true) return { ok: false, error: { code: "disconnected", message: "gone" } };
-      deletes.push(command.ids);
-      entries = entries.filter((e) => !command.ids.includes(e.id));
-      return { ok: true, data: { deleted: command.ids.length } };
-    }),
-  };
-  return { client: client as unknown as EngineClient, deletes, add: (e: DiagnosticEntry) => entries.push(e), clear: () => (entries = []), entries: () => entries };
-}
+let dir: string;
+let clock: ManualClock;
+let store: DiagnosticsStore;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "tk-send-"));
+  clock = manualClock(Date.UTC(2026, 10, 25));
+  store = await DiagnosticsStore.open({ dir, engineVersion: "0.1.0", machine: MACHINE, redaction: () => ({ codeRoots: [], paths: [], repoNames: [] }), clock });
+});
 
 let server: Server | undefined;
 afterEach(async () => {
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
   server?.closeAllConnections();
   await new Promise<void>((done) => (server === undefined ? done() : server.close(() => done())));
   server = undefined;
 });
 
+/** Records `count` warnings, each a millisecond after the one before; returns the ids of the newest 200 of them, oldest first. */
+function record(count: number): DiagnosticId[] {
+  const before = new Set(store.list().entries.map((entry) => entry.id));
+  for (let n = 0; n < count; n++) {
+    clock.advance(1);
+    store.warning("engine", "index_rebuilt");
+  }
+  return store.list().entries.map((entry) => entry.id).filter((id) => !before.has(id)).reverse();
+}
+
 /** A local receiver: records each unpacked body and answers `status` (null: never answers). */
-async function receiver(status: number | null = 201): Promise<{ url: URL; bodies: string[] }> {
+async function receiver(status: number | null | ((n: number) => number) = 201): Promise<{ urls: { events: URL; forget: URL }; bodies: string[] }> {
   const bodies: string[] = [];
   server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
       bodies.push(gunzipSync(Buffer.concat(chunks)).toString("utf8"));
-      if (status === null) return;
-      response.writeHead(status, { "content-type": "application/json" });
-      response.end(status < 300 ? '{"id":"rep_1"}' : '{"error":"entries[0].code: not a known code"}');
+      const answer = typeof status === "function" ? status(bodies.length) : status;
+      if (answer === null) return;
+      response.writeHead(answer, { "content-type": "application/json" });
+      response.end(answer < 300 ? `{"id":"rep_${bodies.length}"}` : '{"error":"entries[0].code: not a known code"}');
     });
   });
   await new Promise<void>((done) => server?.listen(0, "127.0.0.1", done));
-  return { url: new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/diagnostics`), bodies };
+  const url = new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v2/events`);
+  return { urls: { events: url, forget: new URL("/v2/forget", url) }, bodies };
 }
 
 const noSave = async () => "cancelled" as const;
+const service = (client: EngineClient, extra: Partial<Parameters<typeof diagnosticsService>[0]> = {}) => diagnosticsService({ client: () => client, urls: TELEMETRY_URLS, saveFile: noSave, ...extra });
 
-describe("listAll", () => {
-  it("reads every entry across pages, newest first, each once", async () => {
-    const { client } = fakeClient(Array.from({ length: 450 }, (_, n) => entry(n, 1000 + Math.floor(n / 3))));
-    const all = await listAll(client);
-    expect(all).toHaveLength(450);
-    expect(new Set(all?.map((e) => e.id)).size).toBe(450);
-    expect(all?.map((e) => e.at)).toEqual([...(all ?? [])].map((e) => e.at).sort((a, b) => b - a));
+describe("listPages", () => {
+  it("reads every entry across pages, newest first, each once, with the marks and the batch facts", async () => {
+    const ids = record(450);
+    store.markSent([ids[0] as DiagnosticId], "sent");
+    const listing = await listPages(storeClient(store).client);
+    expect(listing?.entries).toHaveLength(450);
+    expect(new Set(listing?.entries.map((e) => e.id)).size).toBe(450);
+    expect(listing?.entries.map((e) => e.at)).toEqual([...(listing?.entries ?? [])].map((e) => e.at).sort((a, b) => b - a));
+    expect(listing?.marks).toEqual({ [ids[0] as string]: { state: "sent", at: clock.now() } });
+    expect(listing?.machine).toEqual(MACHINE);
+    expect(listing?.clis).toEqual([]);
+  });
+
+  it("asks only for what a send may take with `unsent`", async () => {
+    const ids = record(3);
+    store.markSent([ids[0] as DiagnosticId], "sent");
+    expect((await listPages(storeClient(store).client, { unsent: true }))?.entries.map((e) => e.id).sort()).toEqual([ids[1], ids[2]].sort());
   });
 
   it("fails rather than give a short list when more than a page shares one time", async () => {
-    const { client } = fakeClient([...Array.from({ length: 250 }, (_, n) => entry(n, 500)), entry(999, 400)]);
-    expect(await listAll(client)).toBeUndefined();
+    record(1);
+    clock.advance(100);
+    for (let n = 0; n < 250; n++) store.warning("engine", "index_rebuilt");
+    expect(await listPages(storeClient(store).client)).toBeUndefined();
   });
 });
 
 describe("diagnosticsService", () => {
-  it("loads each entry with its text, and sends exactly those texts, gzipped, in one request", async () => {
-    const fake = fakeClient([entry(1), entry(2), entry(3)]);
-    const { url, bodies } = await receiver();
-    const service = diagnosticsService({ client: () => fake.client, url, saveFile: noSave });
-    const loaded = await service.load();
+  it("loads each entry with its text, and sends those texts as one manual batch, gzipped, with no id of the user's", async () => {
+    record(3);
+    const { urls, bodies } = await receiver();
+    const send = service(storeClient(store).client, { urls });
+    const loaded = await send.load();
     if (!loaded.ok) throw new Error("not loaded");
     expect(loaded.items.map((item) => item.text)).toEqual(loaded.items.map((item) => entryText(item.entry)));
-    expect(await service.send(loaded.items.map((item) => item.entry.id))).toEqual({ ok: true, sent: 3 });
-    expect(bodies).toEqual([diagnosticsBody(loaded.items.map((item) => item.text))]);
-    expect(DiagnosticsBodySchema.parse(JSON.parse(bodies[0] ?? ""))).toEqual({ entries: loaded.items.map((item) => item.entry) });
+    expect(await send.send(loaded.items.map((item) => item.entry.id))).toEqual({ ok: true, sent: 3, reports: ["rep_1"] });
+    expect(bodies).toHaveLength(1);
+    const batch = EventsBatchSchema.parse(JSON.parse(bodies[0] ?? ""));
+    expect(batch.mode).toBe("manual");
+    expect("supportId" in batch).toBe(false);
+    expect("consentVersion" in batch).toBe(false);
+    expect(batch.events).toEqual(loaded.items.map((item) => item.entry));
+    expect(batch.machine).toEqual(MACHINE);
+    // Each entry's text is a verbatim slice of the body.
+    for (const item of loaded.items) expect(bodies[0]).toContain(item.text);
+    expect(bodies[0]).not.toContain("install_");
   });
 
   it("removes only the sent entries; one recorded during the send stays", async () => {
-    const fake = fakeClient([entry(1), entry(2), entry(3)]);
-    const { url } = await receiver();
-    const service = diagnosticsService({ client: () => fake.client, url, saveFile: noSave });
-    await service.load();
-    fake.add(entry(4));
-    expect(await service.send([id(1), id(3), id(4)])).toEqual({ ok: true, sent: 2 });
-    expect(fake.deletes).toEqual([[id(3), id(1)]]);
-    expect(fake.entries().map((e) => e.id).sort()).toEqual([id(2), id(4)]);
+    const [first, second, third] = record(3);
+    const fake = storeClient(store);
+    const { urls } = await receiver();
+    const send = service(fake.client, { urls });
+    await send.load();
+    const [fourth] = record(1);
+    expect(await send.send([first, third, fourth])).toEqual({ ok: true, sent: 2, reports: ["rep_1"] });
+    expect(fake.calls.filter((call) => call.type === "diagnostics_delete")).toHaveLength(1);
+    expect(store.list().entries.map((e) => e.id).sort()).toEqual([second, fourth].sort());
   });
 
   it("removes nothing when the receiver refuses, and names each refusal", async () => {
+    const ids = record(2);
     for (const [status, reason] of [[400, "rejected"], [413, "too_large"], [415, "unsupported"], [429, "rate_limited"], [503, "busy_today"], [500, "server"]] as const) {
-      const fake = fakeClient([entry(1), entry(2)]);
-      const { url } = await receiver(status);
-      const service = diagnosticsService({ client: () => fake.client, url, saveFile: noSave });
-      await service.load();
-      expect(await service.send([id(1), id(2)])).toEqual({ ok: false, reason, count: 2, ...(status === 400 && { detail: "entries[0].code: not a known code" }) });
-      expect(fake.deletes).toEqual([]);
+      const fake = storeClient(store);
+      const { urls } = await receiver(status);
+      const send = service(fake.client, { urls });
+      await send.load();
+      expect(await send.send(ids)).toEqual({ ok: false, reason, count: 2, ...(status === 400 && { detail: "entries[0].code: not a known code" }) });
+      expect(fake.calls).toEqual([]);
       server?.closeAllConnections();
       await new Promise<void>((done) => server?.close(() => done()));
       server = undefined;
     }
   });
 
-  it("times out after 30 seconds on the clock, removes nothing, and refuses a second send meanwhile", async () => {
-    const fake = fakeClient([entry(1)]);
-    const { url, bodies } = await receiver(null);
-    const clock = manualClock(0);
-    const service = diagnosticsService({ client: () => fake.client, url, saveFile: noSave, clock });
-    await service.load();
-    const pending = service.send([id(1)]);
+  it("times out after the post's limit on the clock, removes nothing, and refuses a second send meanwhile", async () => {
+    const [id] = record(1);
+    const { urls, bodies } = await receiver(null);
+    const timers = manualClock(0);
+    const fake = storeClient(store);
+    const send = service(fake.client, { urls, clock: timers });
+    await send.load();
+    const pending = send.send([id]);
     await expect.poll(() => bodies.length).toBe(1);
-    expect(await service.send([id(1)])).toEqual({ ok: false, reason: "busy", count: 1 });
-    clock.advance(SEND_TIMEOUT_MS);
+    expect(await send.send([id])).toEqual({ ok: false, reason: "busy", count: 1 });
+    timers.advance(POST_TIMEOUT_MS);
     expect(await pending).toEqual({ ok: false, reason: "timeout", count: 1 });
-    expect(fake.deletes).toEqual([]);
+    expect(fake.calls).toEqual([]);
   });
 
-  it("sends a full 2 MB store as one request that stays within the limit, and deletes in chunks", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "tk-send-"));
-    try {
-      const clock = manualClock(Date.UTC(2026, 10, 25));
-      const store = await DiagnosticsStore.open({ dir, engineVersion: "0.1.0", machine: MACHINE, redaction: () => ({ codeRoots: [], paths: [], repoNames: [] }), clock });
-      for (let n = 0; n < 6000; n++) {
-        clock.advance(1);
-        store.warning("engine", "index_rebuilt");
-      }
-      const client = {
-        query: async (query: { until?: number }) => ({ ok: true, data: store.list(query.until === undefined ? {} : { until: query.until }) }),
-        command: async (command: { ids: string[] }) => ({ ok: true, data: { deleted: store.delete({ ids: command.ids as never }) } }),
-      } as unknown as EngineClient;
-      const { url, bodies } = await receiver();
-      const service = diagnosticsService({ client: () => client, url, saveFile: noSave });
-      const loaded = await service.load();
-      if (!loaded.ok) throw new Error("not loaded");
-      expect(loaded.items.length).toBeGreaterThan(1000);
-      expect(await service.send(loaded.items.map((item) => item.entry.id))).toEqual({ ok: true, sent: loaded.items.length });
-      expect(bodies).toHaveLength(1);
-      expect(Buffer.byteLength(bodies[0] ?? "")).toBeLessThanOrEqual(MAX_DIAGNOSTICS_BYTES);
-      expect(store.list().entries).toEqual([]);
-      store.close();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+  it("cuts a full store into batches of at most 2000 entries and 2 MB, each valid, and deletes in chunks", async () => {
+    record(6000);
+    const { urls, bodies } = await receiver();
+    const send = service(storeClient(store).client, { urls });
+    const loaded = await send.load();
+    if (!loaded.ok) throw new Error("not loaded");
+    expect(loaded.items.length).toBeGreaterThan(MAX_BATCH_EVENTS);
+    const result = await send.send(loaded.items.map((item) => item.entry.id));
+    expect(result).toMatchObject({ ok: true, sent: loaded.items.length });
+    expect(bodies.length).toBeGreaterThan(1);
+    for (const body of bodies) {
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(BATCH_LIMIT_BYTES);
+      expect(EventsBatchSchema.parse(JSON.parse(body)).events.length).toBeLessThanOrEqual(MAX_BATCH_EVENTS);
     }
+    expect(bodies.flatMap((body) => EventsBatchSchema.parse(JSON.parse(body)).events)).toHaveLength(loaded.items.length);
+    expect(store.list().entries).toEqual([]);
+  });
+
+  it("when a later batch fails, says how many were not sent; the earlier batches are gone", async () => {
+    record(2500);
+    const { urls } = await receiver((n) => (n === 1 ? 201 : 503));
+    const send = service(storeClient(store).client, { urls });
+    const loaded = await send.load();
+    if (!loaded.ok) throw new Error("not loaded");
+    expect(await send.send(loaded.items.map((item) => item.entry.id))).toEqual({ ok: false, reason: "busy_today", count: 500 });
+    expect((await listPages(storeClient(store).client))?.entries).toHaveLength(500);
   });
 
   it("says so when the receiver stored the entries but they could not be removed here", async () => {
-    const fake = fakeClient([entry(1), entry(2)], { failDeletes: true });
-    const { url, bodies } = await receiver();
-    const service = diagnosticsService({ client: () => fake.client, url, saveFile: noSave });
-    await service.load();
-    expect(await service.send([id(1), id(2)])).toEqual({ ok: true, sent: 2, kept: 2 });
-    expect(fake.entries()).toHaveLength(2);
+    const ids = record(2);
+    const fake = storeClient(store);
+    const failing = { ...fake.client, command: async () => ({ ok: false, error: { code: "disconnected", message: "gone" } }) } as unknown as EngineClient;
+    const { urls, bodies } = await receiver();
+    const send = service(failing, { urls });
+    await send.load();
+    expect(await send.send(ids)).toEqual({ ok: true, sent: 2, kept: 2, reports: ["rep_1"] });
+    expect(store.list().entries).toHaveLength(2);
     // Still shown, so a later Send all sends them again; the receiver ignores the copies.
-    expect(await service.send([id(1), id(2)])).toEqual({ ok: true, sent: 2, kept: 2 });
+    expect(await send.send(ids)).toEqual({ ok: true, sent: 2, kept: 2, reports: ["rep_2"] });
     expect(bodies).toHaveLength(2);
   });
 
   it("does not send entries cleared since the page loaded", async () => {
-    const fake = fakeClient([entry(1), entry(2)]);
-    const post = vi.fn(async () => ({ ok: true as const, value: { id: "rep_1" } }));
-    const service = diagnosticsService({ client: () => fake.client, url: DIAGNOSTICS_URL, saveFile: noSave, post });
-    await service.load();
-    fake.clear();
-    expect(await service.send([id(1), id(2)])).toEqual({ ok: false, reason: "nothing", count: 0 });
+    const ids = record(2);
+    const post = vi.fn();
+    const send = service(storeClient(store).client, { post: post as never });
+    await send.load();
+    store.delete({ all: true });
+    expect(await send.send(ids)).toEqual({ ok: false, reason: "nothing", count: 0 });
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("sends nowhere without a receiver, as on the sample engine without a test server", async () => {
-    const fake = fakeClient([entry(1)]);
+  it("never sends an entry a shared batch took: its mark keeps it out of a manual batch", async () => {
+    const [shared, other] = record(2);
+    store.markSent([shared as DiagnosticId], "sent");
+    const post = vi.fn(async () => ({ ok: true as const, value: { id: "rep_1" } }));
+    const send = service(storeClient(store).client, { post: post as never });
+    await send.load();
+    expect(await send.send([shared, other])).toEqual({ ok: true, sent: 1, reports: ["rep_1"] });
+    const text = (post.mock.calls[0] as unknown as [{ text: string }])[0].text;
+    expect(EventsBatchSchema.parse(JSON.parse(text)).events.map((e) => e.id)).toEqual([other]);
+    expect(await send.send([shared])).toEqual({ ok: false, reason: "nothing", count: 0 });
+  });
+
+  it("refuses Send all while the answer is Share: the same entries go by themselves under the id", async () => {
+    const ids = record(1);
+    store.updateSettings({ sharing: "share" });
     const post = vi.fn();
-    const service = diagnosticsService({ client: () => fake.client, url: undefined, saveFile: noSave, post });
-    await service.load();
-    expect(await service.send([id(1)])).toEqual({ ok: false, reason: "no_receiver", count: 1 });
+    const send = service(storeClient(store).client, { post: post as never });
+    await send.load();
+    expect(await send.send(ids)).toEqual({ ok: false, reason: "sharing_on", count: 1 });
     expect(post).not.toHaveBeenCalled();
-    expect(fake.deletes).toEqual([]);
+  });
+
+  it("sends nowhere without a receiver, as in a development build without a test server", async () => {
+    const ids = record(1);
+    const post = vi.fn();
+    const fake = storeClient(store);
+    const send = service(fake.client, { urls: undefined, post: post as never });
+    await send.load();
+    expect(await send.send(ids)).toEqual({ ok: false, reason: "no_receiver", count: 1 });
+    expect(post).not.toHaveBeenCalled();
+    expect(fake.calls).toEqual([]);
   });
 
   it("keeps the texts of the load started last when loads overlap", async () => {
-    const fake = fakeClient([entry(1), entry(2)]);
+    const [first] = record(1);
+    const fake = storeClient(store);
     let release: () => void = () => undefined;
     const slowClient = { ...fake.client, query: vi.fn(async (q: never) => { await new Promise<void>((done) => (release = done)); return fake.client.query(q); }) } as unknown as EngineClient;
-    let first = true;
+    let slow = true;
     const post = vi.fn(async () => ({ ok: true as const, value: { id: "rep_1" } }));
-    const service = diagnosticsService({ client: () => (first ? slowClient : fake.client), url: DIAGNOSTICS_URL, saveFile: noSave, post });
-    const older = service.load();
-    first = false;
-    fake.clear();
-    fake.add(entry(3));
-    await service.load();
+    const send = diagnosticsService({ client: () => (slow ? slowClient : fake.client), urls: TELEMETRY_URLS, saveFile: noSave, post: post as never });
+    const older = send.load();
+    slow = false;
+    store.delete({ all: true });
+    const [third] = record(1);
+    await send.load();
     release();
     await older;
-    expect(await service.send([id(1), id(2), id(3)])).toEqual({ ok: true, sent: 1 });
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ text: diagnosticsBody([entryText(entry(3))]) }));
+    expect(await send.send([first, third])).toEqual({ ok: true, sent: 1, reports: ["rep_1"] });
+    const text = (post.mock.calls[0] as unknown as [{ text: string }])[0].text;
+    expect(EventsBatchSchema.parse(JSON.parse(text)).events.map((e) => e.id)).toEqual([third]);
   });
 
   it("takes only ids from the renderer: anything else sends nothing, and the URL is its own", async () => {
-    const fake = fakeClient([entry(1)]);
+    const [id] = record(1);
     const post = vi.fn(async () => ({ ok: true as const, value: { id: "rep_1" } }));
-    const service = diagnosticsService({ client: () => fake.client, url: DIAGNOSTICS_URL, saveFile: noSave, post });
-    await service.load();
-    for (const input of [undefined, "diag_x", { url: "https://evil.example", ids: [id(1)] }, [id(1), 5], ["not an id"], [id(77)]]) {
-      expect(await service.send(input)).toMatchObject({ ok: false, reason: "nothing" });
+    const send = service(storeClient(store).client, { post: post as never });
+    await send.load();
+    for (const input of [undefined, "diag_x", { url: "https://evil.example", ids: [id] }, [id, 5], ["not an id"], ["diag_00000000-0000-7000-8000-000000000999"]]) {
+      expect(await send.send(input)).toMatchObject({ ok: false, reason: "nothing" });
     }
     expect(post).not.toHaveBeenCalled();
-    await service.send([id(1)]);
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ url: DIAGNOSTICS_URL, maxBytes: UPLOAD_LIMIT_BYTES, timeoutMs: SEND_TIMEOUT_MS }));
-    expect(DIAGNOSTICS_URL.href).toBe("https://api.tokama.dev/diagnostics");
+    await send.send([id]);
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ url: TELEMETRY_URLS.events, maxBytes: BATCH_LIMIT_BYTES, timeoutMs: POST_TIMEOUT_MS }));
+    expect(TELEMETRY_URLS.events.href).toBe("https://api.tokama.dev/v2/events");
+    expect(TELEMETRY_URLS.forget.href).toBe("https://api.tokama.dev/v2/forget");
   });
 
   it("says when there is no engine, and when a load cannot read every entry", async () => {
-    expect(await diagnosticsService({ client: () => undefined, url: DIAGNOSTICS_URL, saveFile: noSave }).load()).toEqual({ ok: false, reason: "not_connected" });
-    const stuck = fakeClient(Array.from({ length: 250 }, (_, n) => entry(n, 500)));
-    expect(await diagnosticsService({ client: () => stuck.client, url: DIAGNOSTICS_URL, saveFile: noSave }).load()).toEqual({ ok: false, reason: "unavailable" });
+    expect(await diagnosticsService({ client: () => undefined, urls: TELEMETRY_URLS, saveFile: noSave }).load()).toEqual({ ok: false, reason: "not_connected" });
+    for (let n = 0; n < 250; n++) store.warning("engine", "index_rebuilt");
+    expect(await service(storeClient(store).client).load()).toEqual({ ok: false, reason: "unavailable" });
   });
 
   it("saves the same text Send all would send", async () => {
-    const fake = fakeClient([entry(1), entry(2)]);
+    const ids = record(2);
     const saveFile = vi.fn(async () => "saved" as const);
-    const service = diagnosticsService({ client: () => fake.client, url: DIAGNOSTICS_URL, saveFile });
-    const loaded = await service.load();
+    const send = service(storeClient(store).client, { saveFile });
+    const loaded = await send.load();
     if (!loaded.ok) throw new Error("not loaded");
-    expect(await service.save([id(1), id(2)])).toEqual({ ok: true });
+    expect(await send.save(ids)).toEqual({ ok: true });
     expect(saveFile).toHaveBeenCalledWith(diagnosticsBody(loaded.items.map((item) => item.text)));
-    expect(await service.save([])).toEqual({ ok: false, reason: "nothing" });
+    expect(await send.save([])).toEqual({ ok: false, reason: "nothing" });
   });
 });
 
@@ -256,20 +300,5 @@ describe("saveToFile", () => {
     expect(write).toHaveBeenCalledWith("/tmp/out.json", "[]");
     expect(await saveToFile("[]", async () => ({ canceled: true, filePath: "" }), new Date(), write)).toBe("cancelled");
     expect(await saveToFile("[]", show, new Date(), async () => Promise.reject(new Error("EACCES")))).toBe("failed");
-  });
-});
-
-describe("diagnosticsUrl", () => {
-  it("is the fixed URL in a packaged app, and otherwise unless a loopback test server is named", () => {
-    const local = "http://127.0.0.1:4321/diagnostics";
-    expect(diagnosticsUrl(local, true, DIAGNOSTICS_URL)).toBe(DIAGNOSTICS_URL);
-    expect(diagnosticsUrl(undefined, false, DIAGNOSTICS_URL)).toBe(DIAGNOSTICS_URL);
-    expect(diagnosticsUrl("https://evil.example/x", false, DIAGNOSTICS_URL)).toBe(DIAGNOSTICS_URL);
-    expect(diagnosticsUrl("not a url", false, DIAGNOSTICS_URL)).toBe(DIAGNOSTICS_URL);
-    expect(diagnosticsUrl(local, false, DIAGNOSTICS_URL)?.href).toBe(local);
-    // The sample engine: no fixed URL, so only a named test server.
-    expect(diagnosticsUrl(undefined, false, undefined)).toBeUndefined();
-    expect(diagnosticsUrl("https://api.tokama.dev/diagnostics", false, undefined)).toBeUndefined();
-    expect(diagnosticsUrl(local, false, undefined)?.href).toBe(local);
   });
 });

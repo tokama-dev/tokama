@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connect, type EngineInfo, stopEngine, type StopResult } from "@tokama/client";
-import { API_VERSION, createProcessRunner, defaultEngineDir, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
+import { API_VERSION, SHARING_LIST_VERSION, createProcessRunner, defaultEngineDir, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, powerMonitor, screen, session, shell } from "electron";
 import { type BridgeEvent, CHANNELS, type NotificationStatus } from "../shared/bridge.js";
 import { buildInfoText } from "../shared/build-info.js";
@@ -15,7 +15,8 @@ import { createAway } from "./away.js";
 import { openAttemptFile } from "./attempt-file.js";
 import { type ConnectionWatch, watchConnection } from "./connection.js";
 import { type DesktopStore, desktopStore } from "./desktop-store.js";
-import { DIAGNOSTICS_URL, diagnosticsService, saveToFile } from "./diagnostics-send.js";
+import { diagnosticsService, saveToFile } from "./diagnostics-send.js";
+import { TELEMETRY_URLS } from "./event-batches.js";
 import { createReporter, mainErrorReport, rateLimit, rendererErrorReport, rendererGoneKind, rendererUsageReport, type Reporter, runMarker } from "./diagnostics.js";
 import { attachTracker, devEngineBuildDirs, engineCommand, engineDirFor, engineEnv, engineRuntime, newestBuildAt, readLogTail, toolsPathInfo } from "./engine.js";
 import { showMainWindow } from "./main-window.js";
@@ -44,7 +45,8 @@ import { recordingShow, systemNotifications } from "./system-notification.js";
 import { openTemplateFile, showTemplateFile } from "./template-file.js";
 import { notesDir, pathExists, whatsNewService } from "./whats-new.js";
 import { fitBounds, trackWindow } from "./window-state.js";
-import { backgroundModeEnabled, DOCS_URL, devServerUrl, diagnosticsUrl, e2eEnabled, guardedHandler, isAppUrl, isDevToolsUrl, notificationSettingsUrl, sampleEngineEnabled, secureWebPreferences, websiteHref } from "./policy.js";
+import { backgroundModeEnabled, DOCS_URL, devServerUrl, e2eEnabled, guardedHandler, isAppUrl, isDevToolsUrl, notificationSettingsUrl, sampleEngineEnabled, secureWebPreferences, telemetryEnabled, telemetryUrls, websiteHref } from "./policy.js";
+import { sharingSender } from "./sharing-send.js";
 import type { UpdateState } from "../shared/update.js";
 
 const rendererDir = join(import.meta.dirname, "..", "renderer");
@@ -449,9 +451,21 @@ void app.whenReady().then(async () => {
   const openItem = (itemId: string) => tellWindow(CHANNELS.openItem, itemId);
   handle(CHANNELS.saveNotifications, (patch) => store.update((state) => applyNotificationsPatch(state, patch)));
   handle(CHANNELS.viewedItem, (itemId) => notifier.setViewedItem(typeof itemId === "string" && itemId.length <= 200 ? itemId : undefined));
+  // Usage sharing: where this run may post (the packaged app's addresses, or a loopback test server
+  // in a development build), and the sender that posts by itself while the answer is Share.
+  const telemetry = { enabled: telemetryEnabled(process.env["TOKAMA_TELEMETRY"]), urls: telemetryUrls(process.env["TOKAMA_TELEMETRY_URL"], app.isPackaged, TELEMETRY_URLS) };
+  const sharing = sharingSender({
+    client: () => engineClient(),
+    urls: telemetry.urls,
+    enabled: telemetry.enabled,
+    // Tokama has no app-wide local-only switch (it is per workflow, repo or run, and about cloud AI); when one exists, it plugs in here.
+    localOnly: () => false,
+    log: (message) => console.warn(message),
+  });
   const watch = startWatch(() => {
     void reporter.flush();
     void notifier.resync();
+    sharing.connected();
   }, (event) => notifier.onEvent(event));
   engineClient = () => watch.client();
   handle(CHANNELS.getConnection, () => watch.state());
@@ -460,11 +474,11 @@ void app.whenReady().then(async () => {
   const api = engineApi(() => watch.client());
   handle(CHANNELS.query, (query) => api.query(query));
   handle(CHANNELS.command, (command) => api.command(command));
-  // The Diagnostics page. Send all posts to the app's own URL; a development build may point it at
-  // a local test server, and on the sample engine it sends nowhere without one. The save dialog is looked up on each call, so the UI flow tests can stand in for it.
+  // The Diagnostics page. Send all posts to the app's own address; a development build posts nowhere
+  // unless a local test server is named. The save dialog is looked up on each call, so the UI flow tests can stand in for it.
   const diagnostics = diagnosticsService({
     client: () => watch.client(),
-    url: diagnosticsUrl(process.env["TOKAMA_DIAGNOSTICS_URL"], app.isPackaged, sample ? undefined : DIAGNOSTICS_URL),
+    urls: telemetry.urls,
     saveFile: (text) => saveToFile(text, (options) => {
       const window = BrowserWindow.getFocusedWindow();
       return window === null ? dialog.showSaveDialog(options) : dialog.showSaveDialog(window, options);
@@ -473,6 +487,12 @@ void app.whenReady().then(async () => {
   handle(CHANNELS.loadDiagnostics, () => diagnostics.load());
   handle(CHANNELS.sendDiagnostics, (ids) => diagnostics.send(ids));
   handle(CHANNELS.saveDiagnostics, (ids) => diagnostics.save(ids));
+  handle(CHANNELS.getSharing, () => ({ available: telemetry.enabled, listVersion: SHARING_LIST_VERSION }));
+  handle(CHANNELS.setSharing, (answer, options) => {
+    const forget = typeof options === "object" && options !== null && (options as { forget?: unknown }).forget === true;
+    return answer === "share" || answer === "dont_share" ? sharing.setAnswer(answer, { forget }) : { ok: false, reason: "failed" };
+  });
+  handle(CHANNELS.sendSharingNow, () => sharing.sendNow());
   handle(CHANNELS.stopCrashPrompt, () => store.update((state) => ({ ...state, askAfterCrash: false })));
   // Looked up on each call, so the UI flow tests can stand in for the native picker.
   handle(CHANNELS.pickFolder, () => pickRepoFolder((options) => {
@@ -578,6 +598,7 @@ void app.whenReady().then(async () => {
       away.left();
       store.flush();
       marker.clear();
+      void sharing.stop();
       void watch.close();
     },
   });

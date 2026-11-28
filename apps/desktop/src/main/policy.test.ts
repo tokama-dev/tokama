@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { backgroundModeEnabled, DOCS_URL, devServerUrl, e2eEnabled, guardedHandler, isAppUrl, isDevToolsUrl, isWebsiteUrl, MACOS_NOTIFICATION_SETTINGS_URL, notificationSettingsUrl, secureWebPreferences, sampleEngineEnabled, websiteHref } from "./policy.js";
+import { backgroundModeEnabled, DOCS_URL, devServerUrl, e2eEnabled, guardedHandler, isAppUrl, isDevToolsUrl, isWebsiteUrl, MACOS_NOTIFICATION_SETTINGS_URL, notificationSettingsUrl, secureWebPreferences, sampleEngineEnabled, telemetryEnabled, telemetryUrls, websiteHref } from "./policy.js";
 
 describe("secureWebPreferences", () => {
   it("isolates and sandboxes the renderer, with no Node", () => {
@@ -17,6 +17,33 @@ describe("secureWebPreferences", () => {
       allowRunningInsecureContent: false,
       webviewTag: false,
     });
+  });
+});
+
+describe("telemetryUrls", () => {
+  const fixed = { events: new URL("https://api.tokama.dev/v2/events"), forget: new URL("https://api.tokama.dev/v2/forget") };
+
+  it("is the fixed addresses in a packaged app, which never reads the variable", () => {
+    expect(telemetryUrls("http://127.0.0.1:4321", true, fixed)).toBe(fixed);
+    expect(telemetryUrls(undefined, true, fixed)).toBe(fixed);
+  });
+
+  it("is nowhere in a development build, unless a loopback test server is named: then its two paths", () => {
+    expect(telemetryUrls(undefined, false, fixed)).toBeUndefined();
+    expect(telemetryUrls("http://127.0.0.1:4321", false, fixed)?.events.href).toBe("http://127.0.0.1:4321/v2/events");
+    expect(telemetryUrls("http://localhost:4321/anything", false, fixed)?.forget.href).toBe("http://localhost:4321/v2/forget");
+    expect(telemetryUrls("http://[::1]:4321", false, fixed)?.events.href).toBe("http://[::1]:4321/v2/events");
+  });
+
+  it.each(["https://api.tokama.dev", "https://evil.example/x", "not a url", "ftp://127.0.0.1/", "http://user:pw@127.0.0.1:4321", "http://127.0.0.1.evil.example"])("never takes %s from the variable", (value) => {
+    expect(telemetryUrls(value, false, fixed)).toBeUndefined();
+  });
+});
+
+describe("telemetryEnabled", () => {
+  it("is off only for TOKAMA_TELEMETRY=0", () => {
+    expect(telemetryEnabled("0")).toBe(false);
+    for (const value of [undefined, "", "1", "false", "off"]) expect(telemetryEnabled(value)).toBe(true);
   });
 });
 
@@ -157,7 +184,7 @@ describe("notificationSettingsUrl", () => {
 });
 
 describe("isWebsiteUrl", () => {
-  it.each(["https://tokama.dev", "https://tokama.dev/", "HTTPS://TOKAMA.DEV/", "https://tokama.dev/docs/", "https://tokama.dev/docs/install-claude-code", "https://tokama.dev/docs/install-git", "https://tokama.dev/docs/linux-sandbox"])("accepts %s", (url) => {
+  it.each(["https://tokama.dev", "https://tokama.dev/", "HTTPS://TOKAMA.DEV/", "https://tokama.dev/docs/", "https://tokama.dev/docs/install-claude-code", "https://tokama.dev/docs/install-git", "https://tokama.dev/docs/linux-sandbox", "https://tokama.dev/privacy/"])("accepts %s", (url) => {
     expect(isWebsiteUrl(url)).toBe(true);
   });
 
@@ -168,6 +195,8 @@ describe("isWebsiteUrl", () => {
     "https://tokama.dev/docs/linux-sandbox#x",
     "https://tokama.dev/docs/linux-sandbox-other",
     "https://tokama.dev.evil.example/docs/linux-sandbox",
+    "https://tokama.dev/privacy",
+    "https://tokama.dev/privacy/?id=1",
   ])("refuses %s, near the sandbox page", (url) => {
     expect(isWebsiteUrl(url)).toBe(false);
   });

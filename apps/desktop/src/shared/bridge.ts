@@ -85,6 +85,9 @@ export const CHANNELS = {
   sendDiagnostics: "tokama:diagnostics:send",
   saveDiagnostics: "tokama:diagnostics:save",
   stopCrashPrompt: "tokama:diagnostics:stop-crash-prompt",
+  getSharing: "tokama:sharing:get",
+  setSharing: "tokama:sharing:set",
+  sendSharingNow: "tokama:sharing:send-now",
   getWhatsNew: "tokama:whats-new:get",
   closeWhatsNew: "tokama:whats-new:close",
   getUpdate: "tokama:update:get",
@@ -181,14 +184,17 @@ export type DiagnosticsLoad = { readonly ok: true; readonly items: readonly Diag
  * The others say how the receiver answered, or that it did not: `rejected` (400), `too_large` (413,
  * or larger than an upload may be), `unsupported` (415), `rate_limited` (429), `busy_today` (503:
  * its daily budget is used up), `server` (any other status), `bad_reply` (a success without a
- * report id), `timeout` and `network` (no answer). `no_receiver`: a development build on the sample
- * engine sends nowhere unless a local test server is named. The egress post's own kinds pass
- * through as they are; its `not_allowed` and `status` become the words above.
+ * report id), `timeout` and `network` (no answer). `no_receiver`: a development build sends nowhere
+ * unless a local test server is named. `sharing_on`: Send all is for users who do not share (the same entries
+ * go by themselves under the support id); `sharing_off`: Send now is for users who do. The egress
+ * post's own kinds pass through as they are; its `not_allowed` and `status` become the words above.
  */
 export type DiagnosticsSendFailure =
   | Exclude<PostFailure["kind"], "not_allowed" | "status">
   | "not_connected"
   | "no_receiver"
+  | "sharing_on"
+  | "sharing_off"
   | "busy"
   | "nothing"
   | "rejected"
@@ -199,10 +205,32 @@ export type DiagnosticsSendFailure =
 
 /**
  * `sent` entries went out and were removed, except `kept` of them whose delete failed (they stay
- * listed). On failure nothing was removed. `detail`: with
+ * listed). `reports`: the report id of each batch, in order (more than one only above 2000 entries).
+ * On failure, `count` entries were not sent and stay; the ones of an earlier batch are gone. `detail`: with
  * `rejected`, the receiver's short reason, one line of plain text.
  */
-export type DiagnosticsSendResult = { readonly ok: true; readonly sent: number; readonly kept?: number } | { readonly ok: false; readonly reason: DiagnosticsSendFailure; readonly count: number; readonly detail?: string };
+export type DiagnosticsSendResult =
+  | { readonly ok: true; readonly sent: number; readonly kept?: number; readonly reports: readonly string[] }
+  | { readonly ok: false; readonly reason: DiagnosticsSendFailure; readonly count: number; readonly detail?: string };
+
+/**
+ * What the window needs to know about sharing besides the engine's settings: `available` is false
+ * when TOKAMA_TELEMETRY=0 turns it off for this machine; `listVersion` is the version of the list
+ * of shared data this build asks about, which the window cannot import.
+ */
+export interface SharingInfo {
+  readonly available: boolean;
+  readonly listVersion: number;
+}
+
+/**
+ * The answer to the sharing question, applied. `forget`, when the user asked to delete what was
+ * sent: `done` (the receiver deleted it) or `pending` (it could not be reached; the request is kept and tried again).
+ */
+export type SharingAnswerResult = { readonly ok: true; readonly forget?: "done" | "pending" } | { readonly ok: false; readonly reason: "not_connected" | "failed" };
+
+/** Send now: `sent` entries went out in the batches the receiver took, `dropped` of them it did not know. */
+export type SharingSendResult = { readonly ok: true; readonly sent: number; readonly dropped: number } | { readonly ok: false; readonly reason: DiagnosticsSendFailure };
 
 export type DiagnosticsSaveResult = { readonly ok: true } | { readonly ok: false; readonly reason: "cancelled" | "nothing" | "failed" };
 
@@ -297,6 +325,17 @@ export interface TokamaBridge {
   saveDiagnostics(ids: readonly string[]): Promise<DiagnosticsSaveResult>;
   /** Don't ask again: no crash prompt from now on. */
   stopCrashPrompt(): Promise<void>;
+  /** Whether this run may ask the sharing question and send at all. */
+  getSharing(): Promise<SharingInfo>;
+  /**
+   * The user's answer to the sharing question or to the switch in Settings. The main process does the
+   * whole change: it stops the sender, waits for a batch in flight, and for Don't share deletes the
+   * entries of the sharing period that were not sent, and with `forget` asks the receiver to delete what it holds.
+   * The generic `command` refuses these fields.
+   */
+  setSharing(answer: "share" | "dont_share", options?: { readonly forget?: boolean }): Promise<SharingAnswerResult>;
+  /** Sends the waiting entries now, under the support id, in as many batches as it takes. Only while sharing is on. */
+  sendSharingNow(): Promise<SharingSendResult>;
   /** The release notes of this version and earlier ones, and which of them are still to show. The main process reads them from files that ship with the app. */
   getWhatsNew(): Promise<WhatsNewInfo>;
   /** The card or the chip of this version was shown or closed: it never shows again. The main process ignores any version that is not the one due. */

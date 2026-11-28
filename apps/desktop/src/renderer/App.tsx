@@ -23,6 +23,7 @@ import type { AgentTarget } from "./settings/describe.js";
 import { Settings, type SettingsPage } from "./settings/Settings.js";
 import { useDiagnosticsWaiting } from "./settings/useDiagnostics.js";
 import { NeedsYou } from "./needsyou/NeedsYou.js";
+import { SharingLine, SharingQuestion, useSharingQuestion } from "./privacy/SharingQuestion.js";
 import { CrashPrompt, useCrashPrompt } from "./shell/CrashPrompt.js";
 import { MainArea } from "./shell/MainArea.js";
 import { Rail } from "./shell/Rail.js";
@@ -98,8 +99,17 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     setAboutVersion(version);
     setPage("about");
   }, []);
+  // The sharing question comes first: after the engine connects, before the crash prompt and What's new.
+  // A user who finished the first setup before sharing existed gets the line on what changes.
+  const sharing = useSharingQuestion(bridge, connection, initial.getStarted.done);
+  const sharingNodes = (
+    <>
+      {sharing.open && <SharingQuestion update={sharing.update} busy={sharing.busy} onAnswer={(answer) => void sharing.answer(answer)} />}
+      {sharing.line !== undefined && <SharingLine answer={sharing.line} />}
+    </>
+  );
   const crash = useCrashPrompt(bridge, connection, initial.askAfterCrash);
-  const crashPrompt = crash.open && (
+  const crashPrompt = crash.open && !sharing.held && (
     <CrashPrompt
       onReview={() => {
         crash.review();
@@ -470,12 +480,15 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
       <div className="shell">
         <Settings key={settingsPage} bridge={bridge} connection={connection} setup={setup} onBack={() => setPage("board")} {...(settingsPage !== undefined && { initialPage: settingsPage })} {...(settingsAgent !== undefined && { initialAgent: settingsAgent })} />
         {crashPrompt}
+        {sharingNodes}
       </div>
     );
   }
 
   // The card and the chip show only inside the sidebar: with it closed, or on the Settings page, nothing shows and nothing is marked as seen.
-  const { card, chip } = whatsNew;
+  // What's new waits for the sharing question: nothing shows, and nothing is marked as seen, until it is settled.
+  const card = sharing.held ? undefined : whatsNew.card;
+  const chip = sharing.held ? undefined : whatsNew.chip;
   const chips: readonly SidebarChipCandidate[] = [
     ...updateChips,
     ...(chip === undefined
@@ -658,6 +671,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
         />
       )}
       {crashPrompt}
+      {sharingNodes}
       {setUpNote !== undefined && <RepoNote note={setUpNote} onStart={() => startIn({ kind: "repo", id: setUpNote.id })} onDismiss={() => setSetUpNote(undefined)} />}
       {editedRepo !== undefined && <RepoDialog bridge={bridge} repo={editedRepo} onClose={() => setEditingRepo(undefined)} onOpenGetStarted={openGetStarted} />}
       {itemShown && (

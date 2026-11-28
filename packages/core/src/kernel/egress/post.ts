@@ -26,6 +26,19 @@ export interface PostJsonOptions {
   readonly clock?: Clock;
   /** Default: the global fetch. Tests pass their own. */
   readonly fetch?: typeof fetch;
+  /**
+   * What a 2xx reply must say to count as stored. `id` (the default): `{ "id": "<report id>" }`,
+   * with `accepted` and `dropped` counts when the receiver gives them. `ok`: `{ "ok": true }`, for
+   * a request that stores nothing, such as a forget request.
+   */
+  readonly expect?: "id" | "ok";
+}
+
+/** A stored report: its id, and how many entries the receiver took and how many it dropped as unknown (a count it does not give is absent). */
+export interface PostReply {
+  readonly id: string;
+  readonly accepted?: number;
+  readonly dropped?: number;
 }
 
 export type PostFailure =
@@ -44,8 +57,11 @@ export type PostFailure =
   /** A 2xx answer without a report id. */
   | { readonly kind: "bad_reply" };
 
-/** Posts `text` gzipped; a 2xx reply carrying `{ "id": "<report id>" }` is the only success. */
-export async function postGzipJson(options: PostJsonOptions): Promise<Result<{ readonly id: string }, PostFailure>> {
+/** Posts `text` gzipped; a 2xx reply carrying what `expect` names is the only success. */
+export async function postGzipJson(options: PostJsonOptions & { readonly expect: "ok" }): Promise<Result<null, PostFailure>>;
+export async function postGzipJson(options: PostJsonOptions & { readonly expect?: "id" }): Promise<Result<PostReply, PostFailure>>;
+export async function postGzipJson(options: PostJsonOptions): Promise<Result<PostReply | null, PostFailure>>;
+export async function postGzipJson(options: PostJsonOptions): Promise<Result<PostReply | null, PostFailure>> {
   if (!allowedUrl(options.url)) return err({ kind: "not_allowed" });
   const raw = Buffer.from(options.text, "utf8");
   if (raw.byteLength > options.maxBytes) return err({ kind: "too_large" });
@@ -71,8 +87,10 @@ export async function postGzipJson(options: PostJsonOptions): Promise<Result<{ r
       if (reason === undefined) await response.body?.cancel().catch(() => {});
       return err(reason === undefined ? { kind: "status", status: response.status } : { kind: "status", status: response.status, reason });
     }
-    const id = reportId(await readCapped(response, MAX_REPLY_BYTES));
-    return id === undefined ? err({ kind: "bad_reply" }) : ok({ id });
+    const text = await readCapped(response, MAX_REPLY_BYTES);
+    if (options.expect === "ok") return replyIsOk(text) ? ok(null) : err({ kind: "bad_reply" });
+    const reply = storedReply(text);
+    return reply === undefined ? err({ kind: "bad_reply" }) : ok(reply);
   } catch (error) {
     if (timedOut) return err({ kind: "timeout" });
     const code = causeCode(error);
@@ -106,13 +124,23 @@ async function readCapped(response: Response, max: number): Promise<string | und
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function reportId(text: string | undefined): string | undefined {
+/** The report id of a reply, with its counts when they are whole numbers; undefined when it has no valid id. */
+function storedReply(text: string | undefined): PostReply | undefined {
+  const parsed = parseObject(text);
+  if (parsed === undefined) return undefined;
+  const { id, accepted, dropped } = parsed;
+  if (typeof id !== "string" || !REPORT_ID.test(id)) return undefined;
+  return { id, ...(isCount(accepted) && { accepted }), ...(isCount(dropped) && { dropped }) };
+}
+
+const replyIsOk = (text: string | undefined): boolean => parseObject(text)?.["ok"] === true;
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+function parseObject(text: string | undefined): Record<string, unknown> | undefined {
   if (text === undefined) return undefined;
   try {
     const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== "object" || parsed === null || !("id" in parsed)) return undefined;
-    const { id } = parsed;
-    return typeof id === "string" && REPORT_ID.test(id) ? id : undefined;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
   }

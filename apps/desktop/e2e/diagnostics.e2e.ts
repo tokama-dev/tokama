@@ -30,10 +30,10 @@ const server = createServer((request, response) => {
 
 beforeAll(async () => {
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  process.env["TOKAMA_DIAGNOSTICS_URL"] = `http://127.0.0.1:${(server.address() as AddressInfo).port}/diagnostics`;
+  process.env["TOKAMA_TELEMETRY_URL"] = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(async () => {
-  delete process.env["TOKAMA_DIAGNOSTICS_URL"];
+  delete process.env["TOKAMA_TELEMETRY_URL"];
   server.closeAllConnections();
   await new Promise<void>((done) => server.close(() => done()));
 });
@@ -101,9 +101,13 @@ flow("sends every entry in one gzipped request and removes them after the receiv
   expect(request?.headers["content-encoding"]).toBe("gzip");
   expect(request?.headers["cookie"]).toBeUndefined();
   expect(request?.headers["authorization"]).toBeUndefined();
-  const body = JSON.parse(request?.body ?? "") as { entries: { type: string }[] };
-  expect(Object.keys(body)).toEqual(["entries"]);
-  const { entries } = body;
+  // A manual batch: the entries with the machine facts once, and no id of the user's.
+  const body = JSON.parse(request?.body ?? "") as { mode: string; events: { type: string }[] };
+  expect(Object.keys(body)).toEqual(["schemaVersion", "batchId", "sentAt", "mode", "machine", "clis", "events"]);
+  expect(body.mode).toBe("manual");
+  expect(request?.body).not.toContain("install_");
+  expect(request?.body).not.toContain("support_");
+  const { events: entries } = body;
   expect(entries).toHaveLength(SAMPLE_COUNT);
   expect(new Set(entries.map((entry) => entry.type))).toEqual(new Set(["error", "warning", "usage", "crash"]));
   await page.locator(".settings-back").click();

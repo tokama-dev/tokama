@@ -36,20 +36,31 @@ export function devServerUrl(value: string | undefined, isPackaged: boolean): UR
   }
 }
 
+/** The two addresses the app posts usage and diagnostics to: events (shared batches and Send all) and forget. */
+export interface TelemetryUrls {
+  readonly events: URL;
+  readonly forget: URL;
+}
+
 /**
- * Where Send all posts diagnostics: `fixed` (the app's constant), or in a development build a
- * loopback test server named by TOKAMA_DIAGNOSTICS_URL. A packaged app never reads the variable.
- * `fixed` is undefined on the sample engine, so sample entries never reach the real receiver.
+ * Where the app posts: `fixed` (the app's constants) in a packaged app, which never reads the
+ * variable. A development build posts nowhere, unless TOKAMA_TELEMETRY_URL names a loopback test
+ * server: its `/v2/events` and `/v2/forget`. Undefined: this run sends nowhere.
  */
-export function diagnosticsUrl(value: string | undefined, isPackaged: boolean, fixed: URL | undefined): URL | undefined {
-  if (isPackaged || value === undefined) return fixed;
+export function telemetryUrls(value: string | undefined, isPackaged: boolean, fixed: TelemetryUrls): TelemetryUrls | undefined {
+  if (isPackaged) return fixed;
+  if (value === undefined) return undefined;
   try {
-    const url = new URL(value);
-    return (url.protocol === "http:" || url.protocol === "https:") && LOOPBACK.has(url.hostname) ? url : fixed;
+    const base = new URL(value);
+    if ((base.protocol !== "http:" && base.protocol !== "https:") || !LOOPBACK.has(base.hostname) || base.username !== "" || base.password !== "") return undefined;
+    return { events: new URL("/v2/events", base), forget: new URL("/v2/forget", base) };
   } catch {
-    return fixed;
+    return undefined;
   }
 }
+
+/** TOKAMA_TELEMETRY=0 turns usage sharing off for a machine (CI, managed computers): no question, no send. */
+export const telemetryEnabled = (value: string | undefined): boolean => value !== "0";
 
 /**
  * Whether `url` is one of the app's own pages or files: files of the built renderer, or with a
@@ -137,6 +148,7 @@ export const WEBSITE_URLS: ReadonlySet<string> = new Set([
   "https://tokama.dev/docs/install-claude-code",
   "https://tokama.dev/docs/install-git",
   "https://tokama.dev/docs/linux-sandbox",
+  "https://tokama.dev/privacy/",
 ]);
 
 /**

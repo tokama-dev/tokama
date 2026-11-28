@@ -1,0 +1,530 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { EngineClient } from "@tokama/client";
+import { DiagnosticsStore, EventsBatchSchema, err, manualClock, type ManualClock, ok, type PostFailure, type PostJsonOptions, type PostReply, SHARING_LIST_VERSION } from "@tokama/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TELEMETRY_URLS } from "./event-batches.js";
+import { FIRST_SEND_MS, NEXT_BATCH_MS, SEND_INTERVAL_MS, type SharingSenderOptions, sharingSender } from "./sharing-send.js";
+import { storeClient } from "./testing/store-client.js";
+
+const MACHINE = { os: "macos", osVersion: "15.2", distro: null, arch: "arm64", cpu: { family: "Apple M3 Pro", cores: 12 }, ramGb: "16-32", gpu: null } as const;
+const HOUR = 3_600_000;
+const MINUTE = 60_000;
+
+let dir: string;
+let clock: ManualClock;
+let store: DiagnosticsStore;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "tk-share-"));
+  clock = manualClock(Date.UTC(2026, 11, 1));
+  store = await DiagnosticsStore.open({ dir, engineVersion: "0.1.0", machine: MACHINE, redaction: () => ({ codeRoots: [], paths: [], repoNames: [] }), clock });
+});
+afterEach(() => {
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** Lets every promise that can settle without a timer settle. */
+const settle = () => new Promise<void>((done) => setImmediate(done));
+
+function record(count: number): void {
+  for (let n = 0; n < count; n++) {
+    clock.advance(1);
+    store.warning("engine", "index_rebuilt");
+  }
+}
+
+type PostResult = ReturnType<typeof ok<PostReply | null>> | ReturnType<typeof err<PostFailure>>;
+const status = (code: number) => err<PostFailure>({ kind: "status", status: code });
+
+/** A sender over the store, with a fake post that records each call and answers what `reply` says (default: stored). */
+function setup(overrides: Partial<SharingSenderOptions> = {}) {
+  const fake = storeClient(store);
+  const posts: { url: string; text: string; expect: string | undefined }[] = [];
+  const state = { reply: (options: PostJsonOptions): PostResult | Promise<PostResult> => ok<PostReply | null>(options.expect === "ok" ? null : { id: "r_0" }), client: fake.client as EngineClient | undefined };
+  const post = vi.fn(async (options: PostJsonOptions) => {
+    posts.push({ url: options.url.href, text: options.text, expect: options.expect });
+    return state.reply(options);
+  });
+  state.reply = (options) => {
+    if (options.expect === "ok") return ok<PostReply | null>(null);
+    return ok<PostReply | null>({ id: `r_${posts.length}`, accepted: (JSON.parse(options.text) as { events: unknown[] }).events.length, dropped: 0 });
+  };
+  const sender = sharingSender({ client: () => state.client, urls: TELEMETRY_URLS, enabled: true, localOnly: () => false, clock, post: post as never, ...overrides });
+  const events = () => posts.filter((call) => call.url === TELEMETRY_URLS.events.href);
+  const forgets = () => posts.filter((call) => call.url === TELEMETRY_URLS.forget.href);
+  return { sender, post, posts, events, forgets, fake, state };
+}
+
+/**
+ * Moves the clock and lets the sender's work finish. In steps of 30 s: the sender sets its next
+ * timer when its pass ends, which is after a step; one big step would pass over it.
+ */
+async function advance(ms: number): Promise<void> {
+  for (let left = ms; left > 0; left -= STEP_MS) {
+    clock.advance(Math.min(left, STEP_MS));
+    await settle();
+  }
+  await settle();
+}
+const STEP_MS = 30_000;
+
+/** Moves the clock to the time `at` and lets the sender's work finish. */
+const advanceTo = (at: number): Promise<void> => advance(at - clock.now());
+
+/** The answer is Share, as the question sets it. */
+async function share(sender: ReturnType<typeof setup>["sender"]): Promise<void> {
+  expect(await sender.setAnswer("share")).toEqual({ ok: true });
+}
+
+describe("what is posted, and when", () => {
+  it("posts nothing before an answer, and nothing after Don't share", async () => {
+    const { sender, post } = setup();
+    record(3);
+    sender.connected();
+    await advance(FIRST_SEND_MS);
+    await advance(SEND_INTERVAL_MS);
+    expect(post).not.toHaveBeenCalled();
+    expect(await sender.setAnswer("dont_share")).toEqual({ ok: true });
+    await advance(SEND_INTERVAL_MS * 3);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("sends the first batch 60 seconds after the engine connects, then every 30 minutes", async () => {
+    const { sender, events } = setup();
+    await share(sender);
+    sender.connected();
+    const start = clock.now();
+    record(2);
+    await advanceTo(start + FIRST_SEND_MS - 1);
+    expect(events()).toHaveLength(0);
+    await advanceTo(start + FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    record(1);
+    await advanceTo(start + FIRST_SEND_MS + SEND_INTERVAL_MS - 1);
+    expect(events()).toHaveLength(1);
+    await advanceTo(start + FIRST_SEND_MS + SEND_INTERVAL_MS);
+    expect(events()).toHaveLength(2);
+  });
+
+  it("posts a shared batch with the support id and the list version, valid, and marks its entries sent", async () => {
+    const { sender, events, fake } = setup();
+    record(2);
+    await share(sender);
+    record(3);
+    sender.connected();
+    await advance(FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    const body = JSON.parse(events()[0]?.text ?? "") as Record<string, unknown>;
+    const batch = EventsBatchSchema.parse(body);
+    expect(batch.mode).toBe("shared");
+    if (batch.mode !== "shared") throw new Error("not shared");
+    expect(batch.supportId).toBe(store.settings().supportId);
+    expect(batch.consentVersion).toBe(SHARING_LIST_VERSION);
+    // Only the entries recorded after the answer: the two before stay home.
+    expect(batch.events).toHaveLength(3);
+    expect(batch.machine).toEqual(MACHINE);
+    expect(events()[0]?.expect).toBeUndefined();
+    expect(fake.calls.filter((call) => call.type === "diagnostics_mark_sent")).toEqual([expect.objectContaining({ result: "sent", ids: batch.events.map((e) => e.id) })]);
+    expect(store.list({ unsent: true }).entries).toHaveLength(0);
+    // Oldest first.
+    expect(batch.events.map((e) => e.at)).toEqual([...batch.events.map((e) => e.at)].sort((a, b) => a - b));
+  });
+
+  it("sends nothing again when nothing is waiting, and never an entry a batch took", async () => {
+    const { sender, events } = setup();
+    await share(sender);
+    sender.connected();
+    record(2);
+    await advance(FIRST_SEND_MS);
+    await advance(SEND_INTERVAL_MS);
+    await advance(SEND_INTERVAL_MS);
+    expect(events()).toHaveLength(1);
+  });
+
+  it("puts no install id in any body", async () => {
+    const { sender, posts } = setup();
+    await share(sender);
+    sender.connected();
+    record(4);
+    await advance(FIRST_SEND_MS);
+    await sender.setAnswer("dont_share", { forget: true });
+    expect(posts.length).toBeGreaterThan(1);
+    for (const call of posts) expect(call.text).not.toContain("install_");
+  });
+});
+
+describe("the conditions", () => {
+  const cases: [string, Partial<SharingSenderOptions>][] = [
+    ["this build has no receiver address", { urls: undefined }],
+    ["TOKAMA_TELEMETRY=0", { enabled: false }],
+    ["a local-only rule applies", { localOnly: () => true }],
+  ];
+  it.each(cases)("posts nothing while %s", async (_name, overrides) => {
+    const { sender, post } = setup(overrides);
+    await share(sender);
+    sender.connected();
+    record(2);
+    await advance(FIRST_SEND_MS);
+    await advance(SEND_INTERVAL_MS);
+    expect(post).not.toHaveBeenCalled();
+    expect(store.list({ unsent: true }).entries).toHaveLength(2);
+    expect(await sender.sendNow()).toMatchObject({ ok: false });
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("posts nothing when the list version the user agreed to is not the current one", async () => {
+    const { sender, post, state } = setup();
+    await share(sender);
+    const real = state.client as EngineClient;
+    state.client = {
+      ...real,
+      query: async (query: never) => {
+        const reply = await real.query(query);
+        const data = reply.ok ? (reply.data as { sharing?: { listVersion: number } }) : undefined;
+        return data?.sharing === undefined ? reply : { ok: true, data: { ...data, sharing: { ...data.sharing, listVersion: SHARING_LIST_VERSION - 1 } } };
+      },
+    } as unknown as EngineClient;
+    sender.connected();
+    record(2);
+    await advance(FIRST_SEND_MS);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("reads the conditions again right before each post", async () => {
+    let localOnly = false;
+    const { sender, post } = setup({ localOnly: () => localOnly });
+    await share(sender);
+    sender.connected();
+    const start = clock.now();
+    record(2);
+    await advanceTo(start + FIRST_SEND_MS - 1);
+    localOnly = true;
+    await advanceTo(start + FIRST_SEND_MS);
+    expect(post).not.toHaveBeenCalled();
+    localOnly = false;
+    await advance(SEND_INTERVAL_MS);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for an engine that is not connected, and tries again a minute later", async () => {
+    const { sender, post, state, fake } = setup();
+    await share(sender);
+    sender.connected();
+    record(1);
+    state.client = undefined;
+    await advance(FIRST_SEND_MS);
+    expect(post).not.toHaveBeenCalled();
+    state.client = fake.client;
+    await advance(MINUTE);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("failures", () => {
+  it("tries again after 1 h, 2 h, 4 h, then every 6 h, and a reconnect does not end the wait", async () => {
+    const { sender, events, state } = setup();
+    state.reply = () => err<PostFailure>({ kind: "network" });
+    await share(sender);
+    sender.connected();
+    record(1);
+    await advance(FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    const waits = [HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 6 * HOUR];
+    let expected = 1;
+    for (const wait of waits) {
+      await advance(wait - 1);
+      sender.connected();
+      expect(events()).toHaveLength(expected);
+      await advance(1);
+      expected++;
+      expect(events()).toHaveLength(expected);
+    }
+  });
+
+  it("goes back to every 30 minutes after a send goes through", async () => {
+    const { sender, events, state } = setup();
+    state.reply = () => err<PostFailure>({ kind: "timeout" });
+    await share(sender);
+    sender.connected();
+    record(1);
+    await advance(FIRST_SEND_MS);
+    state.reply = (options) => ok<PostReply | null>({ id: "r_1", accepted: (JSON.parse(options.text) as { events: unknown[] }).events.length, dropped: 0 });
+    await advance(HOUR);
+    expect(events()).toHaveLength(2);
+    record(1);
+    await advance(SEND_INTERVAL_MS);
+    expect(events()).toHaveLength(3);
+  });
+
+  it("marks entries Not sent after three refusals of a whole batch, and never blocks the others", async () => {
+    const { sender, events, state } = setup();
+    state.reply = () => status(400);
+    await share(sender);
+    sender.connected();
+    record(2);
+    await advance(FIRST_SEND_MS);
+    await advance(HOUR);
+    expect(store.list({ unsent: true }).entries).toHaveLength(2);
+    await advance(2 * HOUR);
+    expect(events()).toHaveLength(3);
+    expect(store.list({ unsent: true }).entries).toHaveLength(0);
+    expect(Object.values(store.list().marks).map((mark) => mark.state)).toEqual(["not_sent", "not_sent"]);
+    // A new entry goes with the next send, whatever the refused ones did.
+    state.reply = (options) => ok<PostReply | null>({ id: "r_9", accepted: (JSON.parse(options.text) as { events: unknown[] }).events.length, dropped: 0 });
+    record(1);
+    await advance(4 * HOUR);
+    const last = EventsBatchSchema.parse(JSON.parse(events().at(-1)?.text ?? ""));
+    expect(last.events).toHaveLength(1);
+  });
+
+  it.each([408, 429, 500, 503])("does not count a %s toward Not sent: only a refusal of the whole batch does", async (code) => {
+    const { sender, state } = setup();
+    state.reply = () => status(code);
+    await share(sender);
+    sender.connected();
+    record(1);
+    await advance(FIRST_SEND_MS);
+    await advance(HOUR);
+    await advance(2 * HOUR);
+    await advance(4 * HOUR);
+    expect(store.list({ unsent: true }).entries).toHaveLength(1);
+    expect(store.list().marks).toEqual({});
+  });
+
+  it("counts an entry dropped by the receiver as sent", async () => {
+    const { sender, state } = setup();
+    state.reply = () => ok<PostReply | null>({ id: "r_1", accepted: 1, dropped: 2 });
+    await share(sender);
+    sender.connected();
+    record(3);
+    await advance(FIRST_SEND_MS);
+    expect(store.list({ unsent: true }).entries).toHaveLength(0);
+    expect(Object.values(store.list().marks).map((mark) => mark.state)).toEqual(["sent", "sent", "sent"]);
+  });
+});
+
+describe("batches", () => {
+  it("splits at 2000 entries: the rest goes a minute later", async () => {
+    const { sender, events } = setup();
+    await share(sender);
+    sender.connected();
+    record(2400);
+    await advance(FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    expect(EventsBatchSchema.parse(JSON.parse(events()[0]?.text ?? "")).events).toHaveLength(2000);
+    await advance(NEXT_BATCH_MS - 1);
+    expect(events()).toHaveLength(1);
+    await advance(1);
+    expect(events()).toHaveLength(2);
+    expect(EventsBatchSchema.parse(JSON.parse(events()[1]?.text ?? "")).events).toHaveLength(400);
+    await advance(SEND_INTERVAL_MS);
+    expect(events()).toHaveLength(2);
+  });
+});
+
+describe("Send now", () => {
+  it("sends every waiting entry, batch by batch, and says how many the receiver dropped", async () => {
+    const { sender, events, state } = setup();
+    state.reply = (options) => {
+      const count = (JSON.parse(options.text) as { events: unknown[] }).events.length;
+      return ok<PostReply | null>({ id: "r_1", accepted: count - 1, dropped: 1 });
+    };
+    await share(sender);
+    record(2100);
+    sender.connected();
+    expect(await sender.sendNow()).toEqual({ ok: true, sent: 2100, dropped: 2 });
+    expect(events()).toHaveLength(2);
+    expect(store.list({ unsent: true }).entries).toHaveLength(0);
+  });
+
+  it("is refused while the answer is not Share, and while another send is running", async () => {
+    const { sender, state, post } = setup();
+    record(1);
+    expect(await sender.sendNow()).toEqual({ ok: false, reason: "sharing_off" });
+    expect(post).not.toHaveBeenCalled();
+    await share(sender);
+    record(1);
+    let release: () => void = () => undefined;
+    state.reply = async () => {
+      await new Promise<void>((done) => (release = done));
+      return ok<PostReply | null>({ id: "r_1", accepted: 1, dropped: 0 });
+    };
+    const first = sender.sendNow();
+    await settle();
+    expect(await sender.sendNow()).toEqual({ ok: false, reason: "busy" });
+    release();
+    expect(await first).toEqual({ ok: true, sent: 1, dropped: 0 });
+  });
+
+  it("names why a send failed", async () => {
+    const { sender, state } = setup();
+    await share(sender);
+    record(1);
+    state.reply = () => status(503);
+    expect(await sender.sendNow()).toEqual({ ok: false, reason: "busy_today" });
+  });
+});
+
+describe("turning sharing off", () => {
+  it("waits for a batch in flight, then marks it, deletes what was not sent, and changes the answer", async () => {
+    const { sender, state, events } = setup();
+    await share(sender);
+    record(2);
+    sender.connected();
+    let release: () => void = () => undefined;
+    state.reply = async () => {
+      await new Promise<void>((done) => (release = done));
+      return ok<PostReply | null>({ id: "r_1", accepted: 2, dropped: 0 });
+    };
+    await advance(FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    const off = sender.setAnswer("dont_share");
+    await settle();
+    // The batch is still in flight: the answer has not changed.
+    expect(store.settings().sharing.answer).toBe("share");
+    record(1);
+    release();
+    expect(await off).toEqual({ ok: true });
+    expect(store.settings().sharing.answer).toBe("dont_share");
+    expect(store.settings().supportId).toBeNull();
+    // The two sent entries are marked, the one recorded meanwhile (never sent) is gone.
+    const left = store.list();
+    expect(left.entries).toHaveLength(2);
+    expect(Object.values(left.marks).map((mark) => mark.state)).toEqual(["sent", "sent"]);
+    // Nothing is posted after the answer changed.
+    record(1);
+    await advance(SEND_INTERVAL_MS * 2);
+    expect(events()).toHaveLength(1);
+  });
+
+  it("keeps the entries from before sharing, and deletes nothing when sharing was never on", async () => {
+    const { sender } = setup();
+    record(2);
+    await share(sender);
+    record(3);
+    expect(await sender.setAnswer("dont_share")).toEqual({ ok: true });
+    expect(store.list().entries).toHaveLength(2);
+    // Again, with sharing off already: nothing is "unsent from the sharing period".
+    expect(await sender.setAnswer("dont_share")).toEqual({ ok: true });
+    expect(store.list().entries).toHaveLength(2);
+  });
+
+  it("keeps the entries from before sharing too when the user included them", async () => {
+    const { sender } = setup();
+    record(2);
+    await share(sender);
+    store.updateSettings({ includeEarlier: true });
+    record(1);
+    expect(await sender.setAnswer("dont_share")).toEqual({ ok: true });
+    expect(store.list().entries).toHaveLength(0);
+  });
+
+  it("with delete, asks the receiver to forget the id, then drops the request", async () => {
+    const { sender, forgets } = setup();
+    await share(sender);
+    const supportId = store.settings().supportId;
+    expect(await sender.setAnswer("dont_share", { forget: true })).toEqual({ ok: true, forget: "done" });
+    expect(forgets()).toHaveLength(1);
+    expect(JSON.parse(forgets()[0]?.text ?? "")).toEqual({ supportId });
+    expect(forgets()[0]?.expect).toBe("ok");
+    expect(store.settings().pendingForget).toEqual([]);
+    expect(store.settings().supportId).toBeNull();
+  });
+
+  it("keeps the request when the receiver cannot be reached and tries again until it answers 2xx", async () => {
+    const { sender, forgets, state } = setup();
+    state.reply = () => err<PostFailure>({ kind: "network" });
+    sender.connected();
+    await share(sender);
+    const supportId = store.settings().supportId;
+    expect(await sender.setAnswer("dont_share", { forget: true })).toEqual({ ok: true, forget: "pending" });
+    expect(store.settings().pendingForget).toEqual([supportId]);
+    // While the answer is Don't share and no batch is due, the request is still retried: 1 h after the first failure.
+    await advance(HOUR - 1);
+    expect(forgets()).toHaveLength(1);
+    await advance(1);
+    expect(forgets()).toHaveLength(2);
+    await advance(2 * HOUR);
+    expect(forgets()).toHaveLength(3);
+    expect(store.settings().pendingForget).toEqual([supportId]);
+    state.reply = () => ok<PostReply | null>(null);
+    await advance(4 * HOUR);
+    expect(forgets()).toHaveLength(4);
+    expect(store.settings().pendingForget).toEqual([]);
+    await advance(24 * HOUR);
+    expect(forgets()).toHaveLength(4);
+  });
+
+  it("asks again at the next start for a request that was still waiting, 60 seconds after connecting", async () => {
+    const first = setup({ urls: undefined });
+    await share(first.sender);
+    const supportId = store.settings().supportId;
+    expect(await first.sender.setAnswer("dont_share", { forget: true })).toEqual({ ok: true, forget: "pending" });
+    const next = setup();
+    next.sender.connected();
+    await advance(FIRST_SEND_MS - 1);
+    expect(next.forgets()).toHaveLength(0);
+    await advance(1);
+    expect(next.forgets()).toHaveLength(1);
+    expect(JSON.parse(next.forgets()[0]?.text ?? "")).toEqual({ supportId });
+    expect(store.settings().pendingForget).toEqual([]);
+  });
+
+  it("changes the answer even when this build cannot reach the receiver; the request waits", async () => {
+    const { sender } = setup({ enabled: false });
+    await share(sender);
+    expect(await sender.setAnswer("dont_share", { forget: true })).toEqual({ ok: true, forget: "pending" });
+    expect(store.settings().pendingForget).toHaveLength(1);
+  });
+
+  it("says when there is no engine", async () => {
+    const { sender, state } = setup();
+    state.client = undefined;
+    expect(await sender.setAnswer("share")).toEqual({ ok: false, reason: "not_connected" });
+  });
+});
+
+describe("Share", () => {
+  it("makes a new id each time and starts sending 60 seconds after the answer", async () => {
+    const { sender, events } = setup();
+    sender.connected();
+    await advance(FIRST_SEND_MS + 5 * MINUTE);
+    await share(sender);
+    const answered = clock.now();
+    const first = store.settings().supportId;
+    record(1);
+    await advanceTo(answered + FIRST_SEND_MS - 1);
+    expect(events()).toHaveLength(0);
+    await advanceTo(answered + FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    await sender.setAnswer("dont_share");
+    await share(sender);
+    expect(store.settings().supportId).not.toBe(first);
+  });
+});
+
+describe("stop", () => {
+  it("ends the timers and waits for a batch in flight", async () => {
+    const { sender, state, events } = setup();
+    await share(sender);
+    record(1);
+    sender.connected();
+    let release: () => void = () => undefined;
+    state.reply = async () => {
+      await new Promise<void>((done) => (release = done));
+      return ok<PostReply | null>({ id: "r_1", accepted: 1, dropped: 0 });
+    };
+    await advance(FIRST_SEND_MS);
+    let stopped = false;
+    const stop = sender.stop().then(() => (stopped = true));
+    await settle();
+    expect(stopped).toBe(false);
+    release();
+    await stop;
+    record(1);
+    await advance(SEND_INTERVAL_MS * 4);
+    expect(events()).toHaveLength(1);
+  });
+});

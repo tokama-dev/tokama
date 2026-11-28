@@ -5,7 +5,7 @@
 import type { BoardCount, ItemRecord } from "@tokama/core";
 import { act } from "react";
 import { vi } from "vitest";
-import type { AboutInfo, BridgeEvent, ConnectionState, DiagnosticsLoad, DiagnosticsSaveResult, DiagnosticsSendResult, OpenResult, ToolsPathInfo, TokamaBridge, WhatsNewInfo } from "../../shared/bridge.js";
+import type { AboutInfo, BridgeEvent, ConnectionState, DiagnosticsLoad, DiagnosticsSaveResult, DiagnosticsSendResult, OpenResult, SharingAnswerResult, SharingInfo, SharingSendResult, ToolsPathInfo, TokamaBridge, WhatsNewInfo } from "../../shared/bridge.js";
 import { type AwayInfo, DEFAULT_DESKTOP_STATE, type DesktopState } from "../../shared/desktop-state.js";
 import type { InstallResult, UpdateState } from "../../shared/update.js";
 import { localDay } from "../format/time.js";
@@ -30,7 +30,7 @@ export const CONNECTED: ConnectionState = { status: "connected", engineId: "e-1"
 /** What an app remembers once setup is done: the Get started list neither shows nor leaves a line. */
 export const SETUP_DONE: DesktopState = { ...DEFAULT_DESKTOP_STATE, getStarted: { done: true, lineClosed: true } };
 
-export function fakeBridge(initial: ConnectionState, options: { boardItems?: ItemRecord[]; reply?: (query: { type: string }) => Reply | Promise<Reply> | undefined; commandReply?: (command: { type: string }) => Reply; pickFolder?: () => Promise<string | null>; openTemplateFile?: () => Promise<OpenResult>; showTemplateFile?: () => Promise<OpenResult>; openAttemptFile?: () => Promise<OpenResult>; about?: AboutInfo; toolsPath?: ToolsPathInfo; copyBuildInfo?: () => Promise<void>; showDataFolder?: () => Promise<OpenResult>; openNotices?: () => Promise<OpenResult>; desktopState?: DesktopState; loadDiagnostics?: () => Promise<DiagnosticsLoad>; sendDiagnostics?: (ids: readonly string[]) => Promise<DiagnosticsSendResult>; saveDiagnostics?: (ids: readonly string[]) => Promise<DiagnosticsSaveResult>; whatsNew?: WhatsNewInfo | (() => Promise<WhatsNewInfo>); update?: UpdateState; installUpdate?: () => Promise<InstallResult>; away?: AwayInfo } = {}) {
+export function fakeBridge(initial: ConnectionState, options: { boardItems?: ItemRecord[]; reply?: (query: { type: string }) => Reply | Promise<Reply> | undefined; commandReply?: (command: { type: string }) => Reply; pickFolder?: () => Promise<string | null>; openTemplateFile?: () => Promise<OpenResult>; showTemplateFile?: () => Promise<OpenResult>; openAttemptFile?: () => Promise<OpenResult>; about?: AboutInfo; toolsPath?: ToolsPathInfo; copyBuildInfo?: () => Promise<void>; showDataFolder?: () => Promise<OpenResult>; openNotices?: () => Promise<OpenResult>; desktopState?: DesktopState; loadDiagnostics?: () => Promise<DiagnosticsLoad>; sendDiagnostics?: (ids: readonly string[]) => Promise<DiagnosticsSendResult>; saveDiagnostics?: (ids: readonly string[]) => Promise<DiagnosticsSaveResult>; whatsNew?: WhatsNewInfo | (() => Promise<WhatsNewInfo>); update?: UpdateState; installUpdate?: () => Promise<InstallResult>; away?: AwayInfo; sharing?: SharingInfo; setSharing?: (answer: "share" | "dont_share", options?: { readonly forget?: boolean }) => Promise<SharingAnswerResult> } = {}) {
   let connectionListener: ((state: ConnectionState) => void) | undefined;
   let openListener: ((itemId: string) => void) | undefined;
   let getStartedListener: (() => void) | undefined;
@@ -101,6 +101,9 @@ export function fakeBridge(initial: ConnectionState, options: { boardItems?: Ite
     sendDiagnostics: vi.fn(options.sendDiagnostics ?? (async (): Promise<DiagnosticsSendResult> => ({ ok: false, reason: "nothing", count: 0 }))),
     saveDiagnostics: vi.fn(options.saveDiagnostics ?? (async (): Promise<DiagnosticsSaveResult> => ({ ok: false, reason: "cancelled" }))),
     stopCrashPrompt: vi.fn(async () => undefined),
+    getSharing: vi.fn(async (): Promise<SharingInfo> => options.sharing ?? { available: true, listVersion: 1 }),
+    setSharing: vi.fn(options.setSharing ?? (async (): Promise<SharingAnswerResult> => ({ ok: true }))),
+    sendSharingNow: vi.fn(async (): Promise<SharingSendResult> => ({ ok: false, reason: "sharing_off" })),
     getWhatsNew: vi.fn(async () => (typeof options.whatsNew === "function" ? options.whatsNew() : (options.whatsNew ?? NO_NOTES))),
     closeWhatsNew: vi.fn(async () => undefined),
     getUpdate: vi.fn(async () => updateState),

@@ -31,7 +31,7 @@ function start(options: { crashWaiting?: boolean; askAfterCrash?: boolean } = {}
   const fake = fakeBridge(CONNECTED, {
     reply: (query): Reply | undefined => {
       if (query.type === "diagnostics_list") return { ok: true, data: { entries: Array.from({ length: crashEntries }, () => ({ type: "crash" })), truncated: false } };
-      return query.type === "diagnostics_settings" ? { ok: true, data: { collect: true, crashWaiting, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] } } : undefined;
+      return query.type === "diagnostics_settings" ? { ok: true, data: { collect: true, crashWaiting, sharing: { answer: "dont_share", listVersion: null, answeredAt: 1, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] } } : undefined;
     },
     commandReply: (command) => {
       if ((command as { crashSeen?: true }).crashSeen) crashWaiting = false;

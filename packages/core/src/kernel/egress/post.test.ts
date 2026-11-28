@@ -18,6 +18,12 @@ afterEach(async () => {
   server = undefined;
 });
 
+async function stopServer(): Promise<void> {
+  server?.closeAllConnections();
+  await new Promise<void>((done) => (server === undefined ? done() : server.close(() => done())));
+  server = undefined;
+}
+
 /** A local server that records each request and answers with `reply`; `reply` returning undefined never answers. */
 async function serve(reply: () => { status: number; body?: string; headers?: Record<string, string> } | undefined): Promise<{ url: URL; received: Received[] }> {
   const received: Received[] = [];
@@ -63,6 +69,25 @@ describe("postGzipJson", () => {
       server?.closeAllConnections();
       await new Promise<void>((done) => server?.close(() => done()));
       server = undefined;
+    }
+  });
+
+  it("reads the counts of a reply that gives them, and ignores a count that is not a whole number", async () => {
+    const counted = await serve(() => ({ status: 200, body: '{"id":"r_1","accepted":41,"dropped":2}' }));
+    expect(await post(counted.url)).toEqual({ ok: true, value: { id: "r_1", accepted: 41, dropped: 2 } });
+    await stopServer();
+    const odd = await serve(() => ({ status: 200, body: '{"id":"r_1","accepted":-1,"dropped":"2"}' }));
+    expect(await post(odd.url)).toEqual({ ok: true, value: { id: "r_1" } });
+  });
+
+  it("with expect ok, counts only a 2xx reply that says ok as success, and needs no report id", async () => {
+    const stored = await serve(() => ({ status: 200, body: '{"ok":true}' }));
+    expect(await post(stored.url, { expect: "ok" })).toEqual({ ok: true, value: null });
+    await stopServer();
+    for (const body of ["", "{}", '{"ok":false}', '{"ok":"true"}', '{"id":"r_1"}', "[]", "not json"]) {
+      const { url } = await serve(() => ({ status: 200, body }));
+      expect(await post(url, { expect: "ok" }), body).toEqual({ ok: false, error: { kind: "bad_reply" } });
+      await stopServer();
     }
   });
 
