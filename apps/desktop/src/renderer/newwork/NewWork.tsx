@@ -92,28 +92,52 @@ export interface NewWorkProps {
   readonly onStarted: (itemId: string, started: Pick<ItemRecord, "templateId" | "repoIds">) => void;
   /** "Fix in Settings › Repos": a repo to read has no folder now. */
   readonly onOpenRepos?: (() => void) | undefined;
+  /** What the form held when it last went away (Settings replaces the page): it opens with it again. */
+  readonly draft?: NewWorkDraft | undefined;
+  /** Hears the form's draft when it goes away: undefined when it held nothing. */
+  readonly onDraft?: ((draft: NewWorkDraft | undefined) => void) | undefined;
+}
+
+/** The form's own state, kept while the page is somewhere else. */
+export interface NewWorkDraft {
+  readonly text: string;
+  readonly sample: string | undefined;
+  readonly picked: string | undefined;
+  readonly picks: readonly string[] | undefined;
+  readonly reads: readonly string[];
 }
 
 /** The refusals of the engine that name a repo to read; the screen says what it can do about them. */
 const READ_REFUSALS: ReadonlySet<string> = new Set(["read_repo_unknown", "read_repo_unusable", "read_repo_local_only"]);
 
-export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos }: NewWorkProps) {
-  const [expanded, setExpanded] = useState(false);
-  const [text, setText] = useState("");
+export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, draft, onDraft }: NewWorkProps) {
+  const [expanded, setExpanded] = useState(draft !== undefined);
+  const [text, setText] = useState(draft?.text ?? "");
   // Counts the opens that came with a text: each one selects it.
   const [selectAsked, setSelectAsked] = useState(0);
   // The text a screen filled in for the user: while the box still holds it, the label says it is a sample.
-  const [sample, setSample] = useState<string | undefined>(undefined);
-  const [picked, setPicked] = useState<string | undefined>(undefined);
+  const [sample, setSample] = useState<string | undefined>(draft?.sample);
+  const [picked, setPicked] = useState<string | undefined>(draft?.picked);
   // Undefined until the user picks repos: then the open repo list's repo, if any, is the choice.
-  const [picks, setPicks] = useState<readonly string[] | undefined>(undefined);
+  const [picks, setPicks] = useState<readonly string[] | undefined>(draft?.picks);
   const repoIds = picks ?? (repoId === undefined ? [] : [repoId]);
   // The repos picked under "Also read": kept while another template is chosen, but sent only for one that reads.
-  const [reads, setReads] = useState<readonly string[]>([]);
+  const [reads, setReads] = useState<readonly string[]>(draft?.reads ?? []);
   // The engine refused a repo to read: its message and what it was refused for.
   const [refusal, setRefusal] = useState<{ readonly key: string; readonly message: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const latest = useRef<NewWorkDraft>({ text, sample, picked, picks, reads });
+  latest.current = { text, sample, picked, picks, reads };
+  const heard = useRef(onDraft);
+  heard.current = onDraft;
+  useEffect(
+    () => () => {
+      const held = latest.current;
+      heard.current?.(held.text === "" && held.picked === undefined && held.picks === undefined && held.reads.length === 0 ? undefined : held);
+    },
+    [],
+  );
   const input = useRef<HTMLTextAreaElement>(null);
   // What had focus before the input took it: Escape gives it back.
   const origin = useRef<HTMLElement | undefined>(undefined);
@@ -182,6 +206,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos }: 
   const start = async (readIdsToSend?: readonly string[]) => {
     if (template === undefined || baseReason !== undefined || busy) return;
     if (readIdsToSend === undefined && reason !== undefined) return;
+    // "Remove and start" skips the reason of the repos just removed, not one that still holds for the rest.
+    if (readIdsToSend !== undefined && mayRead && readFacts(setup.repos, mainId, readIdsToSend, reader, shown?.name ?? "")?.reason !== undefined) return;
     const readRepoIds = mayRead ? (readIdsToSend ?? readIds) : [];
     setBusy(true);
     setError(undefined);

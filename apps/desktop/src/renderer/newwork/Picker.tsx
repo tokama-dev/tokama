@@ -35,7 +35,7 @@ export interface PickerProps {
   readonly selected: ReadonlySet<string>;
   readonly multi: boolean;
   readonly onPick: (id: string) => void;
-  /** The button is off, with the reason as its tooltip text (the screen also says it in words). */
+  /** The button is off; the screen next to it says why in words. */
   readonly disabled?: boolean;
   /** A title and a count above the search field ("Also read · up to 2", "2 of 2 picked"), and a line under the list. */
   readonly title?: string;

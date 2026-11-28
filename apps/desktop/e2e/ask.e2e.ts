@@ -291,6 +291,10 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
     expect.stringContaining("payments-api main · b2c3d4e · also read"),
     expect.stringContaining("inventory-service develop · c3d4e5f · also read"),
   ]);
+  // Each evidence line leads with its repo, in words; the count says how many repos the lines come from.
+  expect(await card.locator(".sn-where .sn-repo").allInnerTexts()).toEqual(["payments-api", "payments-api", "orders-api"]);
+  expect(await card.locator(".sn-where").first().innerText()).toBe("payments-api · db/schema.sql:42");
+  expect(await card.locator(".sn-label-end").innerText()).toBe("from 2 of the 3 repos read");
   expect(await fact("Changed").innerText()).toContain("Nothing: read-only in all 3 repos");
   expect(await fact("Sent out").locator(".rc-detail").allInnerTexts()).toEqual(["orders-api · opened at least 6 files", "payments-api · opened at least 3 files", "inventory-service · in the agent's folder, no file opened"]);
   for (const width of [900, 760]) {

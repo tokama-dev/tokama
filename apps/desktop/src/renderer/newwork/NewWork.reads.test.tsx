@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { CONNECTED, fakeBridge, type Reply } from "../testing/bridge.js";
 import { setup as sample } from "../testing/sample.js";
-import { NewWork, type NewWorkHandle, type NewWorkPrefill } from "./NewWork.js";
+import { NewWork, type NewWorkDraft, type NewWorkHandle, type NewWorkPrefill } from "./NewWork.js";
 import { createRef } from "react";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -102,7 +102,7 @@ describe("Also read", () => {
     await mount(setupWith());
     await choose("payments-api", "inventory-service");
     expect(trigger("Also read").textContent).toBe("Also read2 repos▾");
-    expect(lines()).toEqual(["orders-apimain repocode the agent reads → Claude Code", "payments-apialso readcode the agent reads → Claude CodeRemove payments-api✕".replace("Remove payments-api✕", "✕"), "inventory-servicealso readcode the agent reads → Claude Code✕"]);
+    expect(lines()).toEqual(["orders-apimain repocode the agent reads → Claude Code", "payments-apialso readcode the agent reads → Claude Code✕","inventory-servicealso readcode the agent reads → Claude Code✕"]);
     expect($(".np-read-changes")?.textContent).toBe("Changes nothing · Ask is read-only in all 3 repos");
     expect(reason()).toBe("");
     await click(trigger("Also read"));
@@ -182,6 +182,32 @@ describe("Also read", () => {
     expect($(".np-way")?.textContent).toBe("Architect runs on Claude Code, in the cloud. Remove payments-api, or give Ask an agent that runs on this computer.");
     await click($(".np-remove-start"));
     expect(command).toHaveBeenCalledWith({ type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: QUESTION });
+  });
+
+  it("offers no 'Remove and start' while the agent is not on Claude Code, also when a picked folder is gone", async () => {
+    const codex = setupWith({ agents: sample.agents.map((agent) => (agent.id === "architect" ? { ...agent, cliId: "codex-cli" } : agent)) });
+    const { command, render } = await mount(codex);
+    await choose("payments-api", "inventory-service");
+    await render({ ...codex, repos: repos.map((repo) => (repo.id === "inventory-service" ? { ...repo, folder: "missing" } : repo)) } as unknown as Setup);
+    expect(reason()).toBe("Ask reads other repos only on Claude Code for now: Architect runs on Codex CLI.");
+    expect($(".np-remove-start")).toBeNull();
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it("keeps what was typed and picked when the form goes away, as it does for 'Fix in Settings › Repos'", async () => {
+    let held: NewWorkDraft | undefined;
+    const fake = fakeBridge(CONNECTED, { reply: (q) => (q.type === "suggest_template" ? { ok: true, data: { templateId: null } } : undefined) });
+    // A form that held nothing hands over nothing.
+    await act(async () => root.render(<NewWork bridge={fake.bridge} setup={setupWith()} repoId="orders-api" onStarted={vi.fn()} onDraft={(draft) => void (held = draft)} />));
+    await act(async () => root.render(<div />));
+    expect(held).toBeUndefined();
+    // A form with text and picks hands them over and opens with them again.
+    const draft: NewWorkDraft = { text: QUESTION, sample: undefined, picked: "builtin/ask", picks: ["orders-api"], reads: ["payments-api"] };
+    await act(async () => root.render(<NewWork bridge={fake.bridge} setup={setupWith()} repoId="orders-api" onStarted={vi.fn()} draft={draft} onDraft={(next) => void (held = next)} />));
+    expect((container.querySelector(".np-text") as HTMLTextAreaElement).value).toBe(QUESTION);
+    expect(trigger("Also read").textContent).toBe("Also readpayments-api▾");
+    await act(async () => root.render(<div />));
+    expect(held).toEqual(draft);
   });
 
   it("refuses an agent that is not on Claude Code with no repo to remove", async () => {

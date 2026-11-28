@@ -16,7 +16,7 @@ import { ResizeEdge } from "./layout/ResizeEdge.js";
 import { useWindowWidth } from "./layout/useWindowWidth.js";
 import { useUsage } from "./insights/useUsage.js";
 import { ALL_WORK, type CliIssue, cliIssuesOf, healthProblemsOf, inView, needsYouCount, type View } from "./model.js";
-import { isMac, NewWork, type NewWorkHandle, type NewWorkPrefill } from "./newwork/NewWork.js";
+import { isMac, NewWork, type NewWorkDraft, type NewWorkHandle, type NewWorkPrefill } from "./newwork/NewWork.js";
 import { RepoDialog, type SetUpNote } from "./repos/RepoDialog.js";
 import { RepoNote } from "./repos/RepoNote.js";
 import type { AgentTarget } from "./settings/describe.js";
@@ -181,6 +181,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     setRowRequest({ itemId, seq: ++requests.current, discard: true });
   }, []);
   const composer = useRef<NewWorkHandle>(null);
+  // What New work held when the page left it (Settings replaces the page): it comes back with it.
+  const composerDraft = useRef<NewWorkDraft | undefined>(undefined);
   // New work asked for where no composer shows (Insights, the full view): the list comes back in
   // the same update, and the composer opens once it is there. Each ask is used once, also when
   // no composer can show (no repos yet).
@@ -460,6 +462,10 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
       bridge={bridge}
       setup={setup}
       repoId={page === "board" && views.view.kind === "repo" ? views.view.id : undefined}
+      draft={composerDraft.current}
+      onDraft={(held) => {
+        composerDraft.current = held;
+      }}
       onOpenRepos={() => {
         setSettingsPage("repos");
         setSettingsAgent(undefined);

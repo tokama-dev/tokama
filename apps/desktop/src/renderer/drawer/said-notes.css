@@ -86,6 +86,15 @@
   font-size: var(--text-base);
 }
 
+/* The repo in front of a place: a word in grey, no colour of its own. */
+.sn-repo {
+  color: var(--muted);
+}
+
+.sn-label-end {
+  margin-left: auto;
+}
+
 .sn-where {
   max-width: 16rem;
   overflow-wrap: anywhere;

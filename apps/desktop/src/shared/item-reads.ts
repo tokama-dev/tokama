@@ -43,7 +43,8 @@ export const shortCommit = (commit: string): string => commit.slice(0, 7);
 
 /** How evidence lines spread over the repos read: the repo of each line (undefined when no repo matches), how many repos have lines, and the repos read with none. */
 export interface EvidenceSpread {
-  readonly repos: readonly (string | undefined)[];
+  /** The repo and the rest of the path of each line; undefined for a line that names no repo read. */
+  readonly placed: readonly ({ readonly repoId: string; readonly rest: string } | undefined)[];
   /** Repos with at least one line. */
   readonly found: number;
   /** Repos the agent opened files in and wrote no line about. */
@@ -53,10 +54,10 @@ export interface EvidenceSpread {
 /** Undefined while there are no evidence lines: nothing is then tagged or counted. */
 export function spreadOf(where: readonly (string | undefined)[], reads: readonly ItemRead[]): EvidenceSpread | undefined {
   if (where.length === 0 || reads.length < 2) return undefined;
-  const repos = where.map((path) => (path === undefined ? undefined : placeIn(path, reads)?.repoId));
-  const named = new Set(repos.filter((repo) => repo !== undefined));
+  const placed = where.map((path) => (path === undefined ? undefined : placeIn(path, reads)));
+  const named = new Set(placed.map((place) => place?.repoId).filter((repo) => repo !== undefined));
   return {
-    repos,
+    placed,
     found: named.size,
     quiet: reads.filter((read) => !named.has(read.repoId) && (read.opened ?? 0) > 0).map((read) => read.repoId),
   };

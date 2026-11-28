@@ -60,11 +60,24 @@ describe("spreadOf", () => {
   const where = ["payments-api/db/schema.sql:42", "payments-api/src/customers/sync.ts:118", "orders-api/src/clients/payments.ts:64", "orders-api/src/orders/render.ts:57"];
 
   it("tags each line with its repo, counts the repos with lines and names the repos read with none", () => {
-    expect(spreadOf(where, reads)).toEqual({ repos: ["payments-api", "payments-api", "orders-api", "orders-api"], found: 2, quiet: ["inventory-service"] });
+    expect(spreadOf(where, reads)).toEqual({
+      placed: [
+        { repoId: "payments-api", rest: "db/schema.sql:42" },
+        { repoId: "payments-api", rest: "src/customers/sync.ts:118" },
+        { repoId: "orders-api", rest: "src/clients/payments.ts:64" },
+        { repoId: "orders-api", rest: "src/orders/render.ts:57" },
+      ],
+      found: 2,
+      quiet: ["inventory-service"],
+    });
   });
 
   it("shows a line that names no repo as written, and does not count it", () => {
-    expect(spreadOf(["payments-api/a.ts:1", "billing-web/src/form.tsx:12", undefined], reads)).toEqual({ repos: ["payments-api", undefined, undefined], found: 1, quiet: ["orders-api", "inventory-service"] });
+    expect(spreadOf(["payments-api/a.ts:1", "billing-web/src/form.tsx:12", undefined], reads)).toEqual({
+      placed: [{ repoId: "payments-api", rest: "a.ts:1" }, undefined, undefined],
+      found: 1,
+      quiet: ["orders-api", "inventory-service"],
+    });
   });
 
   it("names no quiet repo when its files opened are 0 or not known", () => {

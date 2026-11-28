@@ -222,7 +222,8 @@ export function readFacts(repos: readonly RepoSummary[], mainId: string | undefi
  * folder), and when the cause is a cloud agent say so. The count is how many repos the item then reads.
  */
 export function wayOut(facts: ReadFacts, reader: Reader | undefined, templateName: string): { readonly text: string; readonly settings: boolean; readonly remaining: number } | undefined {
-  if (facts.removable.length === 0) return undefined;
+  // Removing repos does not help when the agent cannot read other repos at all, or the item's own repo cannot be read.
+  if (facts.removable.length === 0 || facts.refusal !== undefined || facts.lines[0]?.problem !== undefined) return undefined;
   const names = new Intl.ListFormat("en", { type: "disjunction" }).format(facts.removable);  const kinds = new Set(facts.lines.filter((line) => facts.removable.includes(line.id)).map((line) => line.problem?.kind));
   const settings = kinds.has("missing");
   const cloud = kinds.has("local_only") && reader !== undefined ? `${reader.name} runs on ${reader.backend}, in the cloud. ` : "";
