@@ -1,7 +1,5 @@
 // Codex CLI as one AI CLI adapter: what the engine reads from it.
 export { codexCliAdapter } from "./adapter.js";
-// AgentRuntime for Codex CLI.
-export { createCodexCliRuntime } from "./runtime.js";
 // Installed and logged in, read-only.
 export { codexCliStatus, type CodexCliStatusOptions } from "./status.js";
 // The oldest Codex CLI Tokama runs, and the commands to sign in and to update.

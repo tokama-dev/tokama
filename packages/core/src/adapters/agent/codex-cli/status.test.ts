@@ -45,6 +45,11 @@ describe("codexCliStatus", () => {
     expect(status).toMatchObject({ installed: false, loggedIn: false, message: expect.stringContaining("reinstall") });
   });
 
+  it("says a broken settings file is the problem, not that the CLI is logged out", async () => {
+    const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: { exitCode: 1, out: "Error loading configuration: invalid TOML" } });
+    expect(await codexCliStatus({ runner })).toMatchObject({ installed: true, loggedIn: false, message: expect.stringContaining("could not read its settings file") });
+  });
+
   it("says a CLI that is not logged in how to sign in", async () => {
     const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: { exitCode: 1, out: "Not logged in" } });
     expect(await codexCliStatus({ runner })).toEqual({ cliId: "codex-cli", installed: true, loggedIn: false, version: "0.172.0", message: expect.stringContaining("codex login") });

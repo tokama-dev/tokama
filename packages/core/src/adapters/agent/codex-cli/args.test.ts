@@ -110,23 +110,22 @@ describe("what no call ever passes", () => {
     let calls = 0;
     for (const limits of limitsList) {
       for (const role of roles) {
-        for (const plain of [undefined, true, false]) {
-          const args = argv({ limits, ...(role !== undefined && { role }), ...(plain !== undefined && { plain }) }, { closedDirs: ["/run/engine"] });
-          calls++;
-          for (const [i, word] of args.entries()) {
-            // The role is a value of `-c developer_instructions=...`; it is text, never a flag.
-            if (word.startsWith("developer_instructions=")) continue;
-            expect(FORBIDDEN_FLAGS).not.toContain(word.split("=")[0]);
-            expect(word).not.toMatch(/^--dangerously/);
-            expect(word).not.toContain("danger-full-access");
-            if (args[i - 1] === "-c") expect(word).not.toMatch(/^(?:sandbox_mode|sandbox_workspace_write|projects|trust_level)\b/);
-          }
-          // Every override is a `-c` followed by exactly its value.
-          expect(args.filter((word) => word === "-c").length).toBe(args.filter((word, i) => args[i - 1] === "-c" && /^[a-z_.]+=/.test(word)).length);
+        const args = argv({ limits, ...(role !== undefined && { role }) }, { closedDirs: ["/run/engine"] });
+        calls++;
+        for (const [i, word] of args.entries()) {
+          // The role is a value of `-c developer_instructions=...`; it is text, never a flag.
+          if (word.startsWith("developer_instructions=")) continue;
+          expect(FORBIDDEN_FLAGS).not.toContain(word.split("=")[0]);
+          expect(word).not.toMatch(/^--dangerously/);
+          expect(word).not.toContain("danger-full-access");
+          if (args[i - 1] === "-c") expect(word).not.toMatch(/^(?:sandbox_mode|sandbox_workspace_write|projects|trust_level|profile)\b/);
         }
+        // Every override is a `-c` followed by exactly its value.
+        expect(args.filter((word) => word === "-c").length).toBe(args.filter((word, i) => args[i - 1] === "-c" && /^[a-z_.]+=/.test(word)).length);
+        expect(forbiddenIn(args)).toBeUndefined();
       }
     }
-    expect(calls).toBe(4 * 4 * 3);
+    expect(calls).toBe(4 * 4);
   });
 
   it("has a guard behind the argument groups that names any forbidden flag or setting in an argv", () => {
@@ -137,6 +136,15 @@ describe("what no call ever passes", () => {
     expect(forbiddenIn(["exec", "-c", 'projects."/work".trust_level="trusted"'])).toBe("projects.\"/work\".trust_level");
     expect(forbiddenIn(["exec", "-c", "sandbox_workspace_write.network_access=true"])).toBe("sandbox_workspace_write.network_access");
     expect(forbiddenIn(["exec", "-c", 'developer_instructions="say --trust"', "-"])).toBeUndefined();
+    // Every spelling Codex reads for an override, a trimmed key, a config profile, another permission profile, a short flag with its value.
+    expect(forbiddenIn(["exec", '--config=sandbox_mode="danger-full-access"'])).toBe("sandbox_mode");
+    expect(forbiddenIn(["exec", '-csandbox_mode="danger-full-access"'])).toBe("sandbox_mode");
+    expect(forbiddenIn(["exec", "--config", ' sandbox_mode = "x"'])).toBe("sandbox_mode");
+    expect(forbiddenIn(["exec", "-c", 'profile="work"'])).toBe("profile");
+    expect(forbiddenIn(["exec", "-c", 'default_permissions=":danger-full-access"'])).toBe("default_permissions");
+    expect(forbiddenIn(["exec", "-c", 'default_permissions="tokama"'])).toBeUndefined();
+    expect(forbiddenIn(["exec", "-sdanger-full-access"])).toBe("-sdanger-full-access");
+    expect(forbiddenIn(["exec", "-pwork"])).toBe("-pwork");
   });
 });
 

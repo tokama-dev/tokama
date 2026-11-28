@@ -13,6 +13,6 @@ Codex CLI 0.172.0 or newer (`CODEX_MIN`). `status.ts` runs `codex --version` and
 
 `toml.ts` writes the `-c key=value` values. Codex reads a value that is not valid TOML as a plain string, so a wrongly built value would not fail; every value is built there, with escaping, and a text with a broken character is refused.
 
-The runtime refuses every call for now.
+There is no runtime yet: `collectAiCliAdapters` leaves an adapter without `createRuntime` out, so the engine lists Codex CLI as not supported until it has one.
 
 `real.int.test.ts` runs the profile through the real `codex sandbox` (no login, no model call, a decoy home folder). Opt in with `TOKAMA_REAL_CODEX=<absolute path of codex>`.

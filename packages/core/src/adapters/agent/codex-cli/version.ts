@@ -13,9 +13,9 @@ export const LOGIN_COMMAND = "codex login";
 /** What a person types to update Codex CLI. */
 export const UPDATE_COMMAND = "npm install -g @openai/codex@latest";
 
-/** The version in `codex --version` output: `codex-cli 0.172.0`. */
+/** The version in `codex --version` output: `codex-cli 0.172.0`, or `codex-cli 0.173.0-alpha.2` for a pre-release. */
 export function parseVersion(out: string): string | undefined {
-  return /^codex-cli (\d+\.\d+\.\d+)(?:[-+][\w.+-]+)?(?:\s|$)/.exec(out.trim())?.[1];
+  return /^codex-cli (\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)(?:\s|$)/.exec(out.trim())?.[1];
 }
 
 /** Why Codex CLI cannot run steps on this version, or undefined when it can. An unreadable version fails closed. */
@@ -23,6 +23,8 @@ export function versionProblem(version: string | undefined): string | undefined 
   if (version === undefined) {
     return `Tokama could not read the Codex CLI version, and it needs Codex CLI ${CODEX_MIN} or newer. Check that \`codex --version\` works.`;
   }
-  if (compareVersions(version, CODEX_MIN) >= 0) return undefined;
+  // A pre-release of the minimum comes before the minimum.
+  const compared = compareVersions(version, CODEX_MIN);
+  if (compared > 0 || (compared === 0 && !version.includes("-"))) return undefined;
   return `Codex CLI ${CODEX_MIN} or newer is needed; this is Codex CLI ${version}. Update it (for example with \`${UPDATE_COMMAND}\`), then check again.`;
 }

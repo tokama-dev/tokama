@@ -5,7 +5,7 @@ describe("parseVersion", () => {
   it("reads the version of `codex --version`", () => {
     expect(parseVersion("codex-cli 0.172.0")).toBe("0.172.0");
     expect(parseVersion(" codex-cli 0.172.0\n")).toBe("0.172.0");
-    expect(parseVersion("codex-cli 0.173.0-alpha.2")).toBe("0.173.0");
+    expect(parseVersion("codex-cli 0.173.0-alpha.2")).toBe("0.173.0-alpha.2");
     expect(parseVersion("codex-cli 1.0.0 (build 5)")).toBe("1.0.0");
   });
 
@@ -20,6 +20,11 @@ describe("versionProblem", () => {
   it("accepts the minimum version and newer ones", () => {
     expect(CODEX_MIN).toBe("0.172.0");
     for (const version of ["0.172.0", "0.172.1", "0.200.0", "1.0.0"]) expect(versionProblem(version)).toBeUndefined();
+  });
+
+  it("counts a pre-release of the minimum as older than the minimum, and a pre-release of a newer version as newer", () => {
+    expect(versionProblem("0.172.0-alpha.1")).toContain("0.172.0 or newer");
+    expect(versionProblem("0.173.0-alpha.1")).toBeUndefined();
   });
 
   it("names an older version, the minimum and the update command", () => {

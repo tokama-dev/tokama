@@ -74,7 +74,8 @@ export interface AiCliAdapter {
   readonly updateCommand?: string;
   /** The oldest version that runs everything Tokama asks of it. */
   readonly minimumVersion?: string;
-  createRuntime(options: { runner: ProcessRunner; tokamaHome: string; closedDirs: readonly string[] }): AgentRuntime;
+  /** Absent: this CLI cannot run agents yet, so `collectAiCliAdapters` leaves the adapter out and the engine lists the CLI as not supported. */
+  createRuntime?(options: { runner: ProcessRunner; tokamaHome: string; closedDirs: readonly string[] }): AgentRuntime;
   /** Installed and logged in, read-only. */
   status(options: { runner: ProcessRunner; timeoutMs: number }): Promise<CliHealth>;
   launch(): AiCliLaunch;
@@ -96,13 +97,14 @@ export interface AiCliAdapter {
 const isAiCliAdapter = (value: unknown): value is AiCliAdapter => typeof value === "object" && value !== null && (value as { kind?: unknown }).kind === "ai-cli";
 
 /**
- * The AI CLI adapters among `values` (the exports of `composition.ts`), in the order of
- * `AiCliIdSchema`. Other values are ignored. Two adapters with one id is a wiring mistake: it throws.
+ * The AI CLI adapters among `values` (the exports of `composition.ts`) that can run agents, in the
+ * order of `AiCliIdSchema`. Other values, and adapters without a runtime, are ignored. Two adapters
+ * with one id is a wiring mistake: it throws.
  */
 export function collectAiCliAdapters(values: readonly unknown[]): readonly AiCliAdapter[] {
   const found = new Map<AiCliId, AiCliAdapter>();
   for (const value of values) {
-    if (!isAiCliAdapter(value)) continue;
+    if (!isAiCliAdapter(value) || value.createRuntime === undefined) continue;
     if (found.has(value.id)) throw new Error(`Two AI CLI adapters have the id ${value.id}.`);
     found.set(value.id, value);
   }

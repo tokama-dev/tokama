@@ -22,7 +22,7 @@ describe("tomlString", () => {
     expect(value("\u0000\u0001\u001f\u007f")).toBe('"\\u0000\\u0001\\u001F\\u007F"');
   });
 
-  it("round-trips through a real TOML reader's rules: no raw control character or unescaped quote is left", () => {
+  it("decodes back to the text: no raw control character or unescaped quote is left (the real parser reads these values in real.int.test.ts)", () => {
     const hostile = 'a"\n]}\n[x]\ny = "z\\"\u0007 \u{1F600}';
     const out = value(hostile);
     expect([...out].filter((char) => (char.codePointAt(0) ?? 0) < 0x20 || char === "\u007f")).toEqual([]);

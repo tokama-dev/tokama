@@ -375,8 +375,8 @@ export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engine
     if (adapter === undefined) return undefined;
     let runtime = runtimes.get(adapter.id);
     if (runtime === undefined) {
-      runtime = adapter.createRuntime({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir] });
-      runtimes.set(adapter.id, runtime);
+      runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir] });
+      if (runtime !== undefined) runtimes.set(adapter.id, runtime);
     }
     return runtime;
   };

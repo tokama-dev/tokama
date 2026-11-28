@@ -20,8 +20,10 @@ const PROFILE = "tokama";
  * `buildArgs` refuses an argv that does, so the rule holds whatever the groups below grow into.
  */
 const FORBIDDEN_FLAGS = ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--approve-for-me", "--trust", "--add-dir", "--yolo", "-s", "--sandbox", "--full-auto", "-a", "--ask-for-approval", "--profile", "-p"];
-// A setting with the same effect as one of those flags: another sandbox, or a trusted folder.
-const FORBIDDEN_SETTINGS = /^(?:sandbox_mode|sandbox_workspace_write|projects|trust_level)\b/;
+// A short flag of that list with its value attached: `-sdanger-full-access`, `-pwork`.
+const SHORT_FLAG_WITH_VALUE = /^-[sap][^-]/;
+// A setting with the same effect as one of those flags: another sandbox, a config profile, or a trusted folder.
+const FORBIDDEN_SETTINGS = /^(?:sandbox_mode|sandbox_workspace_write|projects|trust_level|profile)\b/;
 
 export interface CodexArgsOptions {
   /** Tokama's folder, `~/.tokama` or absolute: closed to the agent's commands. */
@@ -151,16 +153,28 @@ function closedPaths(options: CodexArgsOptions): Result<string[], string> {
   return ok([...new Set(paths)]);
 }
 
+/** The text of a `-c` override that starts at `argv[i]`, in each form Codex reads: `-c x=1`, `-cx=1`, `--config x=1`, `--config=x=1`. */
+function overrideAt(argv: readonly string[], i: number): string | undefined {
+  const word = argv[i] ?? "";
+  if (word === "-c" || word === "--config") return argv[i + 1] ?? "";
+  if (word.startsWith("--config=")) return word.slice("--config=".length);
+  return /^-c[^-]/.test(word) ? word.slice(2) : undefined;
+}
+
 /** The first flag or setting of `argv` that Tokama never passes, or undefined. */
 export function forbiddenIn(argv: readonly string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i] ?? "";
     const flag = word.split("=")[0] ?? "";
-    if (FORBIDDEN_FLAGS.includes(flag) || word.startsWith("--dangerously")) return flag;
-    if (word === "-c" || word === "--config") {
-      const key = (argv[i + 1] ?? "").split("=")[0] ?? "";
-      if (FORBIDDEN_SETTINGS.test(key)) return key;
-    }
+    if (FORBIDDEN_FLAGS.includes(flag) || word.startsWith("--dangerously") || SHORT_FLAG_WITH_VALUE.test(word)) return flag;
+    const setting = overrideAt(argv, i);
+    if (setting === undefined) continue;
+    // Codex trims the key.
+    const [rawKey = "", ...rest] = setting.split("=");
+    const key = rawKey.trim();
+    if (FORBIDDEN_SETTINGS.test(key)) return key;
+    // The one profile is Tokama's own: another one could be weaker.
+    if (key === "default_permissions" && rest.join("=").trim() !== `"${PROFILE}"`) return key;
   }
   return undefined;
 }

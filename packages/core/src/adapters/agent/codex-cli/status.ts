@@ -20,16 +20,18 @@ export async function codexCliStatus(options: CodexCliStatusOptions = {}): Promi
   const command = options.command ?? [CODEX_CLI_COMMAND];
   const runner = options.runner ?? createProcessRunner();
   const timeoutMs = options.timeoutMs ?? 8_000;
-  const run = async (args: readonly string[]): Promise<{ started: boolean; timedOut: boolean; exitCode: number | null; out: string }> => {
+  const run = async (args: readonly string[]): Promise<{ started: boolean; timedOut: boolean; exitCode: number | null; out: string; err: string }> => {
     const lines: string[] = [];
+    const errors: string[] = [];
     const result = await runner.run({
       command: { argv: [...command, ...NO_DAEMON, ...args, ...NO_DAEMON_FEATURE] },
       cwd: tmpdir(),
       timeoutMs,
       stdout: { onLine: (line) => void (lines.length < 20 && lines.push(line)) },
+      stderr: { onLine: (line) => void (errors.length < 20 && errors.push(line)) },
     });
-    if (result.kind === "not-started") return { started: false, timedOut: false, exitCode: null, out: "" };
-    return { started: true, timedOut: result.timedOut, exitCode: result.timedOut ? null : result.exitCode, out: lines.join("\n") };
+    if (result.kind === "not-started") return { started: false, timedOut: false, exitCode: null, out: "", err: "" };
+    return { started: true, timedOut: result.timedOut, exitCode: result.timedOut ? null : result.exitCode, out: lines.join("\n"), err: errors.join("\n") };
   };
 
   const base = { cliId: "codex-cli" as const };
@@ -44,7 +46,11 @@ export async function codexCliStatus(options: CodexCliStatusOptions = {}): Promi
 
   const login = await run(["login", "status"]);
   if (login.timedOut) return { ...slow(true), ...(parsed === undefined ? {} : { version: parsed }) };
-  if (login.exitCode !== 0) return { ...withVersion, installed: true, loggedIn: false, message: `Codex CLI is not logged in. ${LOGIN_HINT}` };
+  if (login.exitCode !== 0) {
+    // `login status` reads the person's config first; a broken file ends it with the code of "not logged in".
+    if (/^error loading config/im.test(`${login.out}\n${login.err}`)) return { ...withVersion, installed: true, loggedIn: false, message: "Codex CLI could not read its settings file (config.toml in its folder), so Tokama cannot tell whether it is logged in. Fix or move that file, then check again." };
+    return { ...withVersion, installed: true, loggedIn: false, message: `Codex CLI is not logged in. ${LOGIN_HINT}` };
+  }
   const ready = { ...withVersion, installed: true, loggedIn: true };
   const problem = versionProblem(parsed);
   return problem === undefined ? ready : { ...ready, message: problem };
