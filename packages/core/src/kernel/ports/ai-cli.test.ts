@@ -24,6 +24,14 @@ describe("collectAiCliAdapters", () => {
     expect(list.map((a) => a.id)).toEqual(["claude-code", "codex-cli", "ollama"]);
   });
 
+  it("leaves out an adapter that has no runtime yet, so the engine lists its CLI as not supported", () => {
+    const shell = adapter("codex-cli");
+    delete shell.createRuntime;
+    expect(collectAiCliAdapters([adapter("claude-code"), shell]).map((a) => a.id)).toEqual(["claude-code"]);
+    // It also does not count as a second adapter with the same id.
+    expect(collectAiCliAdapters([shell, adapter("codex-cli")]).map((a) => a.id)).toEqual(["codex-cli"]);
+  });
+
   it("is empty when no adapter is wired", () => {
     expect(collectAiCliAdapters([])).toEqual([]);
   });
