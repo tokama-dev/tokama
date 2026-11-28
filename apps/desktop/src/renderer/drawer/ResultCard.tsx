@@ -12,7 +12,8 @@ import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
 import { ASK_ID } from "../newwork/needs.js";
-import { type FetchWords, followUpText, type LinesWords, MARKS, type ResultRow, type SaidWords, resultView } from "./result-view.js";
+import { type FetchWords, followUpText, hasFindings, type LinesWords, MARKS, type ResultRow, type SaidWords, resultView } from "./result-view.js";
+import { FindingsParts } from "./SaidNotes.js";
 import { useStepOutput } from "./StepOutput.js";
 
 const TEXT = {
@@ -49,7 +50,8 @@ export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, o
   const offered = finishView(item, setup);
   const finishOffered = offered?.kind === "offer" && offered.ahead !== undefined;
   const answer = item.templateId === ASK_ID || heading !== undefined;
-  const text = answer ? followUpText(item) : undefined;
+  // An investigation that wrote evidence or a next step can start work from it, whatever its template.
+  const text = answer || hasFindings(item) ? followUpText(item) : undefined;
   const repoId = item.repoIds[0];
   const startFrom = onStartFrom === undefined || text === undefined ? undefined : () => onStartFrom({ ...(repoId !== undefined && { repoId }), text });
   return (
@@ -110,6 +112,7 @@ function Said({
         </ul>
       )}
       {words.morePoints > 0 && <p className="rc-who">{TEXT.morePoints(words.morePoints)}</p>}
+      {words.findings !== undefined && <FindingsParts view={words.findings} />}
       {words.read !== undefined && (
         <div className="rc-action">
           <Button variant={filled ? "primary" : "secondary"} onClick={() => onRead(words.stepIndex)}>

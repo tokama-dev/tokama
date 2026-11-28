@@ -26,7 +26,7 @@ import { drawer, flow, openRow, row, segment } from "./harness.js";
 const ANSWERED = "How hard is it to add CSV export to orders?";
 const STRAY = "Why does the nightly export skip refunds?";
 const NO_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-const ANSWER = [
+const ANSWER_PLAIN = [
   "About half a day. The list query already streams its rows.",
   "",
   "- src/orders/list.ts returns a cursor.",
@@ -34,6 +34,13 @@ const ANSWER = [
   "HEADLINE: About half a day: the list query already streams, so export is one new endpoint and one test file.",
   "POINT: 4 files in orders-api would change, no database change",
   "POINT: Main risk: memory on ranges over 31 days",
+].join("\n");
+/** The same answer with the evidence and next step the engine asks for; the second question's agent leaves them out. */
+const ANSWER = [
+  ANSWER_PLAIN,
+  "EVIDENCE: src/orders/list.ts:30 | the list query already returns a cursor",
+  "EVIDENCE: src/orders/routes.ts | 4 routes, none writes a file yet <b>today</b>",
+  "NEXT: Add GET /orders/export and one test file.",
 ].join("\n");
 
 /** Plain git in the fixture repo, without the developer's config. */
@@ -50,7 +57,7 @@ const scripted = (): AgentRuntime => ({
   async *launch(request) {
     yield { type: "started", pid: 4242 };
     if (request.prompt.includes(STRAY)) writeFileSync(join(request.cwd, "notes.txt"), "written anyway\n");
-    yield { type: "text", text: ANSWER };
+    yield { type: "text", text: request.prompt.includes(STRAY) ? ANSWER_PLAIN : ANSWER };
     yield { type: "end", outcome: "completed", usage: NO_TOKENS };
   },
 });
@@ -117,6 +124,15 @@ flow(
     await card.waitFor();
     expect(await card.locator(".rc-headline").innerText()).toBe("About half a day: the list query already streams, so export is one new endpoint and one test file.");
     expect(await card.locator(".rc-points li").allInnerTexts()).toEqual(["4 files in orders-api would change, no database change", "Main risk: memory on ranges over 31 days"]);
+    // The evidence the agent wrote, each with its place in the mono font, and the next step; the markup in a line is text.
+    expect(await card.locator(".sn-label").allInnerTexts()).toEqual([expect.stringMatching(/^EVIDENCE\s*· 2/i), expect.stringMatching(/^NEXT STEP$/i)]);
+    expect(await card.locator(".sn-where").allInnerTexts()).toEqual(["src/orders/list.ts:30", "src/orders/routes.ts"]);
+    expect(await card.locator(".sn-what").allInnerTexts()).toEqual(["the list query already returns a cursor", "4 routes, none writes a file yet <b>today</b>"]);
+    expect(await card.locator(".sn-next").innerText()).toBe("Add GET /orders/export and one test file.");
+    expect(await card.locator("b").count()).toBe(0);
+    // The rows fill the card: a label is one line, and the place sits beside its words, not squeezed to a letter wide.
+    expect((await card.locator(".sn-label").first().boundingBox())!.height).toBeLessThan(40);
+    expect((await card.locator(".sn-what").first().boundingBox())!.width).toBeGreaterThan(150);
     expect(await drawer(page).locator(".finish-ended-title").innerText()).toContain("Nothing committed");
     await card.getByRole("button", { name: "Read the answer" }).waitFor();
     expect(await drawer(page).getByRole("button", { name: "Discard…" }).count()).toBe(0);
@@ -126,12 +142,15 @@ flow(
     await drawer(page).getByRole("button", { name: "Close" }).click();
     await openRow(page, STRAY);
     await drawer(page).locator(".finish").getByRole("button", { name: "Discard…" }).waitFor();
+    // Its agent wrote no evidence or next step: the card is what it always was, with no rows.
+    expect(await drawer(page).locator(".result-card .rc-headline").innerText()).toContain("About half a day");
+    expect(await drawer(page).locator(".result-card .sn-findings").count()).toBe(0);
     await drawer(page).getByRole("button", { name: "Close" }).click();
 
     await openRow(page, ANSWERED);
     await drawer(page).locator(".result-card").getByRole("button", { name: "Start work from this…" }).click();
     const text = page.locator("textarea.np-text");
-    await expect.poll(() => text.inputValue(), { message: "the New work text" }).toBe(`${ANSWERED}\n\nThe answer: About half a day: the list query already streams, so export is one new endpoint and one test file.\n- 4 files in orders-api would change, no database change\n- Main risk: memory on ranges over 31 days`);
+    await expect.poll(() => text.inputValue(), { message: "the New work text" }).toBe(`${ANSWERED}\n\nThe answer: About half a day: the list query already streams, so export is one new endpoint and one test file.\n- 4 files in orders-api would change, no database change\n- Main risk: memory on ranges over 31 days\n\nEvidence:\n- src/orders/list.ts:30: the list query already returns a cursor\n- src/orders/routes.ts: 4 routes, none writes a file yet <b>today</b>\n\nNext step: Add GET /orders/export and one test file.`);
     expect(await page.locator(".np-trigger", { hasText: "Template" }).innerText()).toContain("Choose…");
     expect(await page.locator(".np-sample-label").count()).toBe(0);
     await page.locator(".np-trigger", { hasText: "Template" }).click();

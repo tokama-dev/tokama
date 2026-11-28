@@ -1,7 +1,7 @@
 // What the card of a step that stopped says: the title, what its agent said, what ran after, and
 // where its link goes. Pure functions over the engine's decision and the step's output, tested
 // without React. Every line comes as words, with a symbol where it has a tone.
-import type { Decision, OutputSummary, StepRecord } from "@tokama/core";
+import type { Decision, OutputSummary, ReviewSaid, StepRecord } from "@tokama/core";
 import { attemptMark } from "./describe.js";
 import type { Mark } from "../ui/status.js";
 import type { OutputState } from "./StepOutput.js";
@@ -45,7 +45,12 @@ export type Said =
  * What the step's agent said in the attempt: from the engine's summary of the output. An output
  * without a summary (an older engine) shows its first lines as written.
  */
-export function saidOf(state: OutputState, agent: string, step: string): Said {
+export function saidOf(state: OutputState, agent: string, step: string, review?: ReviewSaid): Said {
+  // The must-fix lines the reviewer wrote win over what the summary of its text found: the same rows, each with its place. They are in the item's record, so they show whether or not the text is loaded.
+  if (review !== undefined && review.mustFix.length > 0) {
+    const count = review.mustFix.length + review.moreMustFix;
+    return { kind: "verdict", head: TEXT.changes(count), items: review.mustFix.map((row) => ({ ref: row.where, text: row.what })), ...(review.moreMustFix > 0 && { more: TEXT.more(review.moreMustFix, agent) }), lines: [] };
+  }
   switch (state.kind) {
     case "loading":
       return { kind: "note", text: TEXT.loading(agent) };
@@ -88,14 +93,18 @@ function plainSummary(text: string): OutputSummary {
 }
 
 /** The number of must-fix items the agent named, for "fixed it" or "fixed them". */
-const mustFixCount = (state: OutputState | undefined): number =>
-  state?.kind === "loaded" && state.output.summary?.kind === "verdict" ? state.output.summary.mustFix.length + state.output.summary.more : 0;
+const mustFixCount = (state: OutputState | undefined, review?: ReviewSaid): number =>
+  review !== undefined && review.mustFix.length > 0
+    ? review.mustFix.length + review.moreMustFix
+    : state?.kind === "loaded" && state.output.summary?.kind === "verdict"
+      ? state.output.summary.mustFix.length + state.output.summary.more
+      : 0;
 
 /** Nothing ran after the attempt. */
 const NOTHING: Mark = { symbol: "–", word: "nothing", tone: "muted" };
 
 /** What ran after the step's attempt, with the mark of how it ended. */
-export function thenLine(then: Stopped["then"], steps: readonly Pick<StepRecord, "name">[], said: OutputState | undefined): { readonly mark: Mark; readonly text: string } {
+export function thenLine(then: Stopped["then"], steps: readonly Pick<StepRecord, "name">[], said: OutputState | undefined, review?: ReviewSaid): { readonly mark: Mark; readonly text: string } {
   switch (then.kind) {
     case "none":
       return { mark: NOTHING, text: TEXT.nothing };
@@ -106,7 +115,7 @@ export function thenLine(then: Stopped["then"], steps: readonly Pick<StepRecord,
       const mark = attemptMark(then.result);
       switch (then.result) {
         case "passed":
-          return { mark, text: TEXT.fixed(step, mustFixCount(said) > 1, then.attempt, then.checks !== undefined) };
+          return { mark, text: TEXT.fixed(step, mustFixCount(said, review) > 1, then.attempt, then.checks !== undefined) };
         case "failed":
           return { mark, text: TEXT.laterFailed(step, then.attempt, then.checks) };
         case "run_failed":

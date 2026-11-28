@@ -1,0 +1,100 @@
+// @vitest-environment happy-dom
+import type { Said } from "@tokama/core";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { findingsView, reviewView } from "../../shared/said-summary.js";
+import { InShort } from "./SaidBlock.js";
+import { FindingsParts, NotesFold, ReviewSummary } from "./SaidNotes.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+const $ = (selector: string) => container.querySelector(selector);
+const $$ = (selector: string) => [...container.querySelectorAll(selector)] as HTMLElement[];
+const show = (element: React.ReactElement) => act(async () => root.render(element));
+
+describe("FindingsParts", () => {
+  it("evidence with its places in the mono font, and the next step", async () => {
+    const view = findingsView({ evidence: [{ where: "src/a.ts:30", what: "the list query already returns a cursor" }, { what: "no test" }], moreEvidence: 2, next: "Remove the filter." })!;
+    await show(<FindingsParts view={view} />);
+    expect($$(".sn-label").map((el) => el.textContent)).toEqual(["Evidence· 4where · what it shows", "Next step"]);
+    expect($$(".sn-row").map((el) => el.textContent)).toEqual(["src/a.ts:30the list query already returns a cursor", "no test"]);
+    expect($(".sn-where")?.className).toContain("mono");
+    expect($(".sn-more")?.textContent).toBe("+2 more in the write-up");
+    expect($(".sn-next")?.textContent).toBe("Remove the filter.");
+  });
+
+  it("evidence without a next step says so", async () => {
+    await show(<FindingsParts view={findingsView({ evidence: [{ what: "it streams" }], moreEvidence: 0 })!} />);
+    expect($(".sn-next")).toBeNull();
+    expect($(".sn-grey")?.textContent).toBe("No next step given.");
+  });
+
+  it("a row with no place has no cell for it, and its words take the row", async () => {
+    await show(<FindingsParts view={findingsView({ evidence: [{ what: "no test" }, { where: "a.ts:1", what: "w" }], moreEvidence: 0 })!} />);
+    const [alone, placed] = $$(".sn-row");
+    expect(alone!.children).toHaveLength(1);
+    expect(alone!.querySelector(".sn-what")?.hasAttribute("data-alone")).toBe(true);
+    expect(placed!.children).toHaveLength(2);
+    expect(placed!.querySelector(".sn-what")?.hasAttribute("data-alone")).toBe(false);
+  });
+
+  it("agent text is text: no element comes out of it", async () => {
+    const view = findingsView({ evidence: [{ where: "<img src=x onerror=alert(1)>", what: "<b>bold</b> <script>alert(1)</script>" }], moreEvidence: 0, next: "<i>next</i>" })!;
+    await show(<FindingsParts view={view} />);
+    expect($("img, b, script, i")).toBeNull();
+    expect($(".sn-where")?.textContent).toBe("<img src=x onerror=alert(1)>");
+    expect($(".sn-next")?.textContent).toBe("<i>next</i>");
+  });
+});
+
+describe("InShort", () => {
+  it("shows the evidence and next step under the points, for the reader", async () => {
+    const said: Said = { source: "headline", headline: "The cause.", points: ["Unsure: x"], morePoints: 0, bodyBytes: 10, findings: { evidence: [{ where: "a.ts:1", what: "w" }], moreEvidence: 0, next: "Fix it." } };
+    await show(<InShort said={said} />);
+    expect($$(".sn-row")).toHaveLength(1);
+    expect($(".sn-next")?.textContent).toBe("Fix it.");
+  });
+
+  it("an old record shows what it showed", async () => {
+    await show(<InShort said={{ source: "headline", headline: "The cause.", points: [], morePoints: 0, bodyBytes: 10 }} />);
+    expect($(".said-short")).not.toBeNull();
+    expect($(".sn-findings")).toBeNull();
+  });
+});
+
+describe("ReviewSummary and NotesFold", () => {
+  const view = reviewView({ mustFix: [{ where: "a.ts:3", what: "<b>leaks</b>" }], moreMustFix: 1 }, "changes")!;
+
+  it("shows the verdict, the rows and the count of those only counted, with the notes behind a closed line that opens", async () => {
+    const onToggle = vi.fn();
+    await show(<ReviewSummary view={view} agent="Reviewer" headline="Needs work." next="Build" notes={<p className="notes">All of it</p>} notesFacts="1.8 KB" notesOpen={false} onToggleNotes={onToggle} />);
+    expect($(".sn-verdict")?.textContent).toBe("✕Changes needed · 2 must-fix");
+    expect($(".sn-verdict")?.getAttribute("data-tone")).toBe("changes");
+    expect($(".sn-label")?.textContent).toBe("Must fix· 2");
+    expect($(".sn-more")?.textContent).toBe("+1 more in the notes");
+    expect($(".sn-row b")).toBeNull();
+    expect($(".notes")).toBeNull();
+    expect($(".plan-fold-name")?.textContent).toBe("Other notes");
+    expect($(".plan-fold-facts")?.textContent).toBe("1.8 KB");
+    await act(async () => ($(".plan-fold-line") as HTMLElement).click());
+    expect(onToggle).toHaveBeenCalledOnce();
+  });
+
+  it("an open fold shows its notes", async () => {
+    await show(<NotesFold name="All notes" facts={undefined} open onToggle={() => undefined}><p className="notes">All of it</p></NotesFold>);
+    expect($(".notes")?.textContent).toBe("All of it");
+    expect($(".plan-fold-facts")).toBeNull();
+  });
+});

@@ -4,7 +4,9 @@
 // as React text only.
 import type { Said } from "@tokama/core";
 import { readTag } from "../../shared/item-said.js";
+import { leadingFindings } from "../../shared/said-summary.js";
 import { Pill } from "../ui/Pill.js";
+import { FindingsParts } from "./SaidNotes.js";
 
 const TEXT = {
   says: (agent: string) => `${agent} says`,
@@ -27,6 +29,7 @@ export function SaidLine({ said, agent }: { readonly said: Said; readonly agent:
 /** "In short": the headline and the points the agent wrote; nothing for first lines the agent did not write as a headline. */
 export function InShort({ said }: { readonly said: Said }) {
   if (said.source !== "headline") return null;
+  const findings = leadingFindings(said);
   return (
     <section className="said-short" aria-label={TEXT.inShort}>
       <h3 className="said-short-title">{TEXT.inShort}</h3>
@@ -39,6 +42,7 @@ export function InShort({ said }: { readonly said: Said }) {
         </ul>
       )}
       {said.morePoints > 0 && <p className="said-more">{TEXT.morePoints(said.morePoints)}</p>}
+      {findings !== undefined && <FindingsParts view={findings} />}
     </section>
   );
 }

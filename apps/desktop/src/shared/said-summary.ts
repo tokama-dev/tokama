@@ -1,0 +1,98 @@
+// What a reviewer's must-fix lines and the evidence of an answer or investigation say, as the
+// cards, the Output tab and the reader show them: the words of each part, from what the engine
+// stored (`said.review`, `said.findings`). Pure functions; agent text passes through untouched and
+// is drawn as text by the screens. Type imports only: the renderer and its tests both use this file.
+import type { FindingsSaid, PlacedNote, ReviewSaid, Said } from "@tokama/core";
+
+/** The verdict of a review attempt: its result is the engine's reading of the `VERDICT:` line. */
+export type Verdict = "approve" | "changes";
+
+export const verdictOf = (result: string | undefined): Verdict | undefined => (result === "passed" ? "approve" : result === "failed" ? "changes" : undefined);
+
+export interface ReviewView {
+  readonly verdict: Verdict;
+  /** "Changes needed · 2 must-fix", "Approved · nothing to fix", "Changes needed". The screen draws the mark and the words. */
+  readonly head: string;
+  /** The status of the mark: ✕ for changes (also for an approve with must-fix lines: the stricter reading wins), ✓ for a clean approve. */
+  readonly tone: "changes" | "approved";
+  readonly rows: readonly PlacedNote[];
+  /** Must-fix lines the engine only counted. */
+  readonly more: number;
+  /** The verdict line said approve and the agent still listed must-fix lines: the loop went on. */
+  readonly approvedWithMust: boolean;
+  /** Changes were asked for and no line says what: the notes are what there is, and they start open. */
+  readonly notesOpen: boolean;
+  /** The first place named, for the closed line. Only with rows. */
+  readonly firstWhere: string | undefined;
+}
+
+/**
+ * The review as the screens draw it. Undefined for a record from before the lines existed, and for
+ * an attempt with no verdict: those keep today's drawing, from the output's own summary.
+ */
+export function reviewView(review: ReviewSaid | undefined, verdict: Verdict | undefined): ReviewView | undefined {
+  if (review === undefined || verdict === undefined) return undefined;
+  const count = review.mustFix.length + review.moreMustFix;
+  const must = count > 0;
+  return {
+    verdict,
+    head: must ? `Changes needed · ${count} must-fix` : verdict === "approve" ? "Approved · nothing to fix" : "Changes needed",
+    tone: must || verdict === "changes" ? "changes" : "approved",
+    rows: review.mustFix,
+    more: review.moreMustFix,
+    approvedWithMust: verdict === "approve" && must,
+    notesOpen: verdict === "changes" && !must,
+    firstWhere: review.mustFix.find((row) => row.where !== undefined)?.where,
+  };
+}
+
+/** "The verdict line said approve, so Finish went on." */
+export const approvedWithMustLine = (next: string): string => `The verdict line said approve, so ${next} went on.`;
+
+export interface FindingsView {
+  readonly evidence: readonly PlacedNote[];
+  /** Evidence lines the engine only counted. */
+  readonly more: number;
+  /** The next step the agent recommended; undefined when it gave none (the card says so). */
+  readonly next: string | undefined;
+  /** The count in the label: "EVIDENCE · 3". */
+  readonly count: number;
+}
+
+/**
+ * The evidence and next step of an answer or investigation. Undefined for a record from before
+ * the lines existed and for a reply that wrote neither: those keep today's card.
+ */
+export function findingsView(findings: FindingsSaid | undefined): FindingsView | undefined {
+  if (findings === undefined || (findings.evidence.length === 0 && findings.next === undefined)) return undefined;
+  return { evidence: findings.evidence, more: findings.moreEvidence, next: findings.next, count: findings.evidence.length + findings.moreEvidence };
+}
+
+/** The findings a card leads with, from what the step said. */
+export const leadingFindings = (said: Pick<Said, "findings"> | undefined): FindingsView | undefined => findingsView(said?.findings);
+
+/** The most text New work takes. */
+export const FOLLOW_UP_LIMIT = 4000;
+
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/**
+ * The text "Start work from this…" puts in New work: the question, the answer, the evidence and
+ * the next step. Over the limit the evidence rows go first, from the last, then the next step
+ * (the line the work starts from stays longest), then the end of the text is cut (never between
+ * the two halves of an emoji).
+ */
+export function followUp(question: string, headline: string, points: readonly string[], findings: FindingsView | undefined): string {
+  const head = [question.trim(), "", `The answer: ${headline}`, ...points.map((point) => `- ${point}`)];
+  const rows = findings?.evidence.map((row) => `- ${row.where === undefined ? "" : `${oneLine(row.where)}: `}${oneLine(row.what)}`) ?? [];
+  const next = findings?.next === undefined ? undefined : `Next step: ${oneLine(findings.next)}`;
+  const build = (evidence: readonly string[], withNext: boolean): string => [...head, ...(evidence.length > 0 ? ["", "Evidence:", ...evidence] : []), ...(withNext && next !== undefined ? ["", next] : [])].join("\n");
+  let text = build(rows, true);
+  for (let shown = rows.length; text.length > FOLLOW_UP_LIMIT && shown > 0; shown--) text = build(rows.slice(0, shown - 1), true);
+  if (text.length > FOLLOW_UP_LIMIT) text = build([], false);
+  if (text.length <= FOLLOW_UP_LIMIT) return text;
+  // The limit counts UTF-16 units; a cut between the two halves of an emoji drops the first half.
+  const cut = text.slice(0, FOLLOW_UP_LIMIT);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
