@@ -46,8 +46,9 @@ export function cliReadiness(cliId: AiCliId, clis: readonly CliHealth[], list: r
 
 /**
  * Why a step of the agent `agentName` cannot start on this CLI now, in one plain sentence; undefined
- * when the CLI is ready (or not checked: sample mode). The sentence names the agent and the tool
- * so a screen can show it as it is.
+ * when the CLI is ready, or when nothing is known yet (not checked, or a check that ran out of
+ * time: a slow CLI is not a missing one, so Start goes on and the step fails by itself if it must).
+ * The sentence names the agent and the tool so a screen can show it as it is.
  */
 export function toolProblem(agentName: string, cliId: AiCliId, health: CliHealth | undefined, list: readonly AiCliAdapter[] = aiCliAdapters): string | undefined {
   const adapter = list.find((candidate) => candidate.id === cliId);
@@ -55,13 +56,12 @@ export function toolProblem(agentName: string, cliId: AiCliId, health: CliHealth
   switch (cliState(health)) {
     case "ready":
     case "not_checked":
+    case "no_answer":
       return undefined;
     case "not_installed":
       return `${agentName} runs on ${name}, which is not installed.`;
     case "not_logged_in":
       return `${agentName} runs on ${name}, which is not logged in.`;
-    case "no_answer":
-      return `${agentName} runs on ${name}, which did not answer the last check. Check again in a moment.`;
     case "needs_fix": {
       const { version } = health ?? {};
       const minimum = adapter?.minimumVersion;

@@ -17,9 +17,9 @@ import { MAX_CONFIG_BYTES } from "./read.js";
 import { loadRepos } from "./repos.js";
 import { formatProblem } from "./yaml-file.js";
 
-/** Why an agent change was refused. `invalid_config`: repos.yaml has problems to fix first, so shared agents cannot be told apart. */
+/** Why an agent change was refused: `invalid_request` with the reason in the message, or `write_failed`. */
 export interface AgentEditError {
-  readonly code: "invalid_request" | "not_found" | "invalid_config" | "write_failed";
+  readonly code: "invalid_request" | "write_failed";
   readonly message: string;
 }
 
@@ -80,7 +80,7 @@ interface Located {
 /** The agent that wins its id here and the text to change, when Tokama may change it: a personal file that loads, or a built-in. */
 async function locate(options: AgentEditOptions, id: string): Promise<Result<Located, AgentEditError>> {
   const repos = await loadRepos({ tokamaHome: options.tokamaHome });
-  if (!repos.ok) return refused("invalid_config", `repos.yaml has problems; fix them first, so Tokama can tell whether a repo shares the agent ${id}. ${repos.error.problems.map(formatProblem).join("; ")}`);
+  if (!repos.ok) return invalid(`repos.yaml has problems; fix them first, so Tokama can tell whether a repo shares the agent ${id}. ${repos.error.problems.map(formatProblem).join("; ")}`);
   for (const repo of repos.value) {
     const loaded = await loadAgents({ tokamaHome: options.tokamaHome, repo });
     const shared = loaded.agents.some((agent) => agent.id === id && agent.owner.kind === "repo") || loaded.broken.some((agent) => agent.id === id && agent.owner.kind === "repo");
@@ -94,10 +94,10 @@ async function locate(options: AgentEditOptions, id: string): Promise<Result<Loc
     return invalid(`${sourceOf(id)} doesn't load, so Tokama doesn't change it. Fix the file first. ${broken.problems.map(formatProblem).join("; ")}`);
   }
   const agent = home.agents.find((entry) => entry.id === id);
-  if (agent === undefined) return refused("not_found", `No agent has the id ${id}.`);
+  if (agent === undefined) return invalid(`No agent has the id ${id}.`);
   if (agent.owner.kind === "builtin") {
     const text = BUILTIN_AGENT_FILES[id];
-    return text === undefined ? refused("not_found", `No agent has the id ${id}.`) : ok({ agent, text });
+    return text === undefined ? invalid(`No agent has the id ${id}.`) : ok({ agent, text });
   }
   const linked = await linkProblem(options.tokamaHome, id);
   if (linked !== undefined) return invalid(linked);
@@ -175,7 +175,7 @@ export async function resetAgent(options: Pick<AgentEditOptions, "tokamaHome">, 
   if (BUILTIN_AGENT_FILES[id] === undefined) return invalid(`The agent ${id} is not a built-in agent, so there is nothing to go back to.`);
   const home = await loadAgents({ tokamaHome: options.tokamaHome });
   if (home.broken.some((agent) => agent.id === id)) return invalid(`${sourceOf(id)} doesn't load, so Tokama doesn't remove it. Fix or remove the file by hand.`);
-  if (home.agents.find((agent) => agent.id === id)?.owner.kind !== "personal") return refused("not_found", `The agent ${id} already uses the built-in.`);
+  if (home.agents.find((agent) => agent.id === id)?.owner.kind !== "personal") return invalid(`The agent ${id} already uses the built-in.`);
   const linked = await linkProblem(options.tokamaHome, id);
   if (linked !== undefined) return invalid(linked);
   try {

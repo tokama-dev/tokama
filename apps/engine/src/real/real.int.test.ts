@@ -728,10 +728,10 @@ describe("the tool of each step", () => {
   it("refuses a change that is not allowed, with the reason, and writes nothing", SLOW, async () => {
     const { client } = await engine(scripted([{ writes: {} }]));
     const refused = (command: CommandInput) => client.command(command).then((reply) => (reply.ok ? "done" : `${reply.error.code}: ${reply.error.message}`));
-    expect(await refused({ type: "set_agent_tool", agentId: "nobody", cliId: "codex-cli", model: "gpt-6.2-sol" })).toMatch(/^not_found: No agent has the id nobody/);
+    expect(await refused({ type: "set_agent_tool", agentId: "nobody", cliId: "codex-cli", model: "gpt-6.2-sol" })).toMatch(/^invalid_request: No agent has the id nobody/);
     expect(await refused({ type: "set_agent_tool", agentId: "helper", cliId: "codex-cli", model: "gpt-6.2-sol" })).toMatch(/^invalid_request: Helpers can't run on Codex CLI yet/);
     expect(await refused({ type: "set_agent_tool", agentId: "builder", cliId: "ollama", model: "qwen3" })).toMatch(/^invalid_request: Tokama cannot run agents on ollama yet/);
-    expect(await refused({ type: "reset_agent", agentId: "builder" })).toMatch(/^not_found: The agent builder already uses the built-in/);
+    expect(await refused({ type: "reset_agent", agentId: "builder" })).toMatch(/^invalid_request: The agent builder already uses the built-in/);
     expect(existsSync(join(home, "agents"))).toBe(false);
   });
 

@@ -32,15 +32,17 @@ describe("toolProblem and agentTool", () => {
   const list = [...aiCliAdapters];
   const old: CliHealth = { ...codex, version: "0.169.0", message: "Codex CLI 0.172.0 or newer is needed; this is Codex CLI 0.169.0." };
 
-  it("has no sentence for a ready CLI, and none for a CLI nobody checked", () => {
+  it("has no sentence for a ready CLI, for a CLI nobody checked, or for one whose check ran out of time", () => {
     expect(toolProblem("Builder", "claude-code", claude, list)).toBeUndefined();
     expect(toolProblem("Builder", "claude-code", undefined, list)).toBeUndefined();
+    // A slow CLI is not a missing one: Start goes on, and the state still says it did not answer.
+    expect(toolProblem("Builder", "claude-code", { ...claude, installed: false, loggedIn: false, timedOut: true }, list)).toBeUndefined();
+    expect(agentTool({ name: "Builder", cliId: "claude-code" }, [{ ...claude, timedOut: true }], list)).toEqual({ cliId: "claude-code", state: "no_answer" });
   });
 
-  it("names the agent and the tool for a CLI that is missing, logged out or silent", () => {
+  it("names the agent and the tool for a CLI that is missing or logged out", () => {
     expect(toolProblem("Builder", "claude-code", { ...claude, installed: false }, list)).toBe("Builder runs on Claude Code, which is not installed.");
     expect(toolProblem("Builder", "claude-code", { ...claude, loggedIn: false }, list)).toBe("Builder runs on Claude Code, which is not logged in.");
-    expect(toolProblem("Builder", "claude-code", { ...claude, timedOut: true }, list)).toBe("Builder runs on Claude Code, which did not answer the last check. Check again in a moment.");
   });
 
   it("says a CLI below the minimum is too old, with both versions", () => {

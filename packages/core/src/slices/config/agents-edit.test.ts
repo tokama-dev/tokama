@@ -125,7 +125,7 @@ describe("setAgentTool", () => {
   });
 
   it("refuses an id no agent has", async () => {
-    expect(await set("nobody", "codex-cli", "m")).toEqual({ ok: false, error: { code: "not_found", message: "No agent has the id nobody." } });
+    expect(await set("nobody", "codex-cli", "m")).toEqual({ ok: false, error: { code: "invalid_request", message: "No agent has the id nobody." } });
   });
 
   it("refuses a CLI Tokama cannot run", async () => {
@@ -210,7 +210,7 @@ describe("setAgentTool", () => {
 
   it("refuses while repos.yaml has problems, because shared agents cannot be told apart", async () => {
     writeFileSync(join(home, "repos.yaml"), "format: 1\nrepos: nonsense\n");
-    expect(await set("builder", "codex-cli", "m")).toMatchObject({ ok: false, error: { code: "invalid_config" } });
+    expect(await set("builder", "codex-cli", "m")).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("repos.yaml has problems") } });
   });
 
   it("leaves no temp file behind", async () => {
@@ -234,7 +234,7 @@ describe("resetAgent", () => {
   });
 
   it("refuses a built-in agent that has no personal file", async () => {
-    expect(await resetAgent(options, { agentId: "builder" })).toEqual({ ok: false, error: { code: "not_found", message: "The agent builder already uses the built-in." } });
+    expect(await resetAgent(options, { agentId: "builder" })).toEqual({ ok: false, error: { code: "invalid_request", message: "The agent builder already uses the built-in." } });
   });
 
   it("refuses a personal file that does not load, and a link, and leaves them", async () => {

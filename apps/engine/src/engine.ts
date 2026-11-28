@@ -650,7 +650,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   /** Every template file, read again on each query so the page shows the files as they are now. */
   // The sample templates in sample mode, then each configured repo's templates and the built-ins.
   // A loaded template also gets the reasons it cannot start now, as on the setup's summary.
-  const templateFiles = async (): Promise<TemplateFiles> => {
+  // `withTools`: also read the AI CLI health, which the tool of each step needs; the list of files does not.
+  const templateFiles = async (withTools = false): Promise<TemplateFiles> => {
     const samples = sample ? await sampleTemplateLoads() : [];
     const isSample = (template: TemplateRecord) => samples.some((load) => load.ok && load.template === template);
     const sampleAccess: NonNullable<TemplateFiles["agentAccess"]> = (template, agentId) => (isSample(template) ? sampleAgentAccess(agentId) : undefined);
@@ -660,7 +661,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     };
     if (options.home === undefined) return { loads: samples, repoPath: () => undefined, agentAccess: sampleAccess, agentTool: sampleTool };
     const config = await loadConfig(options.home);
-    const clis = (await (await realEngine)?.cliHealth()) ?? [];
+    const clis = withTools ? ((await (await realEngine)?.cliHealth()) ?? []) : [];
     const loads = config.templates.map((load) => {
       if (!load.ok) return load;
       const start = startProblem(load.template);
@@ -870,7 +871,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       case "templates":
         return { ok: true, data: { templates: templateEntries(await templateFiles()) } satisfies TemplatesResult };
       case "template_detail": {
-        const detail = templateDetail(await templateFiles(), { origin: query.origin, file: query.file });
+        const detail = templateDetail(await templateFiles(true), { origin: query.origin, file: query.file });
         if (detail === undefined) return { ok: false, error: { code: "not_found", message: `no template file ${query.file} in ${query.origin}` } };
         return { ok: true, data: detail satisfies TemplateDetailResult };
       }
