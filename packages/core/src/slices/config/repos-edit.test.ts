@@ -418,6 +418,8 @@ describe("first commit", () => {
     const many = await suggestRepo(options(), path);
     expect(many).toMatchObject({ ok: true, value: { firstCommit: { refusal: expect.stringContaining("up to 5,000 files") } } });
     expect(calls).toEqual([]);
+    // Removing 5001 files is as slow as making them, and a hook has only 10 s.
+    rmSync(path, { recursive: true, force: true });
   }, MANY_FILES_TIMEOUT_MS);
 
   it("does not set up git in a folder with more than 5,000 files", async () => {
@@ -425,6 +427,7 @@ describe("first commit", () => {
     for (let i = 0; i < 5001; i++) writeFileSync(join(path, `f${i}`), "");
     expect(await setUpRepo(options(), { path })).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("up to 5,000 files") } });
     expect(calls).toEqual([]);
+    rmSync(path, { recursive: true, force: true });
   }, MANY_FILES_TIMEOUT_MS);
 
   it("refuses the home folder", async () => {
