@@ -207,6 +207,8 @@ function parse(text: string, planAsked: boolean): ParsedHeadline | undefined {
 
 /** How many non-empty lines at the end of a reply the plan lines are looked for in. */
 const PLAN_WINDOW = 40;
+/** Characters of a plan line that are read: three parts of 160 and their separators, with room to spare. */
+const MAX_LINE_READ = 1_000;
 const FENCE_LINE = /^\s*(?:`{3,}|~{3,})[\w+-]*\s*$/;
 // Only the exact words of "there is none": anything longer is a value, because a card that says
 // "none" for a secret or a service the plan needs is worse than one that shows its words.
@@ -275,7 +277,8 @@ function planLabelsUnread(lines: readonly string[]): boolean {
 
 /** The parts of a line, split on `|`: at most three, the rest joined into the last. */
 function partsOf(value: string): string[] {
-  const parts = value.replace(/^\s*\|+\s*|\s*\|+\s*$/g, "").split(/\s*\|\s*/);
+  // A line of a hostile reply can be as long as the reply: only what three parts can hold is read, so the trim below stays quick.
+  const parts = value.slice(0, MAX_LINE_READ).replace(/^\s*\|+\s*|\s*\|+\s*$/g, "").split(/\s*\|\s*/);
   return parts.length <= 3 ? parts : [parts[0]!, parts[1]!, parts.slice(2).join(" | ")];
 }
 

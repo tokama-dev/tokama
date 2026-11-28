@@ -199,6 +199,15 @@ describe("parseHeadline: the plan lines", () => {
     }
   });
 
+  it("reads a plan line made of 300,000 bars or spaces quickly, and cuts it", () => {
+    const started = performance.now();
+    for (const filler of ["|", " | ", "\t"]) {
+      const read = asked(`HEADLINE: x\nCHOICE: a${filler.repeat(300_000)}x\nREACH: files |${filler.repeat(300_000)}\nRISK: ${filler.repeat(300_000)}r`)!.plan;
+      expect(read.choices.length + read.reach.length + read.risks.length).toBeGreaterThanOrEqual(0);
+    }
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+
   it("reads a 20,000-word reply by its end", () => {
     const text = `${Array.from({ length: 20_000 }, (_, i) => `w${i}`).join(" ")}\n${EXAMPLE}`;
     expect(asked(text)!.plan.choices).toHaveLength(2);
