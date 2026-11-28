@@ -104,11 +104,32 @@ export function redactText(input: string, context: RedactionContext): string {
   return text;
 }
 
-/** A stack, cleaned and cut to MAX_STACK_LINES lines and MAX_STACK_CHARS characters. */
+/** What an error's name may be: `Error`, `NonError`, or a class name such as `TypeError` or `DOMException`. */
+export const ERROR_CLASS = /^(?:NonError|[A-Z][A-Za-z0-9]{0,50}(?:Error|Exception))$/;
+const NAME_OF_LINE = /^([A-Za-z][A-Za-z0-9]{0,63})(?: \[[A-Z0-9_]{1,64}\])?(?::|$)/;
+
+/** The error name a header line starts with (`TypeError: ...`, `Error [ERR_X]: ...`); `Error` when it is not an error class name. */
+function nameOfLine(text: string): string {
+  const name = NAME_OF_LINE.exec(text.trimStart())?.[1];
+  return name !== undefined && ERROR_CLASS.test(name) ? name : "Error";
+}
+
+/**
+ * A stack, cleaned and cut to MAX_STACK_LINES lines and MAX_STACK_CHARS characters. The message of
+ * an error can hold anything (a file's text, a name, a command), so only the error's name is kept
+ * on the first line and on each `Caused by:` line, followed by the frames; every other line goes.
+ */
 export function cleanStack(stack: string, context: RedactionContext): string {
-  const lines = redactText(stack, context)
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd())
+  const kept: string[] = [];
+  for (const raw of stack.slice(0, 32_000).split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (line.trim() === "") continue;
+    if (/^\s+at\s/.test(line)) kept.push(line);
+    else if (line.trimStart().startsWith("Caused by:")) kept.push(`Caused by: ${nameOfLine(line.trimStart().slice("Caused by:".length))}`);
+    else if (kept.length === 0) kept.push(nameOfLine(line));
+  }
+  const lines = redactText(kept.join("\n"), context)
+    .split("\n")
     .filter((line) => line !== "")
     .slice(0, MAX_STACK_LINES);
   return lines.join("\n").slice(0, MAX_STACK_CHARS);
@@ -131,16 +152,26 @@ export function fingerprint(name: string, cleanedStack: string): string {
 
 const ERROR_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 
-/** The name and raw stack of anything thrown: an Error (with one level of `cause`) or any other value. */
-export function describeThrown(thrown: unknown): { name: string; stack: string } {
+const ERROR_CODE = /^[A-Z][A-Z0-9_]{1,40}$/;
+
+/** The error code of a reported stack's first line (`Error [ERR_X]: ...`); undefined when it has none that is a fixed word. */
+export function codeOfStack(stack: string): string | undefined {
+  const code = /^[A-Za-z][A-Za-z0-9]{0,63} \[([A-Z0-9_]{1,64})\](?::|$)/.exec(stack.trimStart().split("\n")[0] ?? "")?.[1];
+  return code !== undefined && ERROR_CODE.test(code) ? code : undefined;
+}
+
+/** The name, code (when the error has one that is a fixed word) and raw stack of anything thrown: an Error (with one level of `cause`) or any other value. */
+export function describeThrown(thrown: unknown): { name: string; stack: string; code?: string } {
   if (thrown instanceof Error) {
     const name = ERROR_NAME.test(thrown.name) ? thrown.name : "Error";
+    const raw = (thrown as { code?: unknown }).code;
+    const code = typeof raw === "string" && ERROR_CODE.test(raw) ? raw : undefined;
     let stack = typeof thrown.stack === "string" && thrown.stack !== "" ? thrown.stack : `${name}: ${safeString(thrown.message)}`;
     if (thrown.cause !== undefined) {
       const cause = thrown.cause instanceof Error ? thrown.cause.stack ?? `${thrown.cause.name}: ${thrown.cause.message}` : safeString(thrown.cause);
       stack += `\nCaused by: ${cause}`;
     }
-    return { name, stack };
+    return code === undefined ? { name, stack } : { name, stack, code };
   }
   return { name: "NonError", stack: `NonError: ${safeString(thrown)}` };
 }

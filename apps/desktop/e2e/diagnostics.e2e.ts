@@ -67,7 +67,7 @@ flow("reads an entry, marks Settings for the waiting crash report only, and clea
   expect(await rows(page)).toHaveLength(SAMPLE_COUNT);
   await page.locator(".dg-entry").filter({ hasText: "TypeError" }).click();
   const text = await page.locator(".dg-text").innerText();
-  expect(JSON.parse(text)).toMatchObject({ schemaVersion: 1, type: "error", name: "TypeError", source: "engine", where: "request" });
+  expect(JSON.parse(text)).toMatchObject({ schemaVersion: 2, type: "error", name: "TypeError", source: "engine", where: "request" });
   // Paths in the stack are cleaned before the entry was written.
   expect(text).toContain("<path>");
   expect(text).not.toContain("/opt/tokama");

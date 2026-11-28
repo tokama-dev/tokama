@@ -11,18 +11,21 @@ function expectClean(text: string): void {
 
 describe("redactText", () => {
   it("removes every sentinel from a stack", () => {
+    const redacted = redactText(sentinelStack(), SENTINEL_CONTEXT);
+    expectClean(redacted);
+    expect(redacted).toMatch(/^Error: cannot open <path>/);
+    expect(redacted).toContain("<email>");
+    expect(redacted).toContain("<url>");
+    expect(redacted).toContain("<repo>");
+    expect(redacted).toContain("<user>");
+    // The message is cut before the pattern pass; what is left is still useful: the error class,
+    // Tokama's own frames and Node's.
     const cleaned = cleanStack(sentinelStack(), SENTINEL_CONTEXT);
     expectClean(cleaned);
-    // What is left is still useful: the error class, Tokama's own frames and Node's.
-    expect(cleaned).toMatch(/^Error: cannot open <path>/);
+    expect(cleaned).toMatch(/^Error\n {4}at readConfig \(<path>:10:5\)/);
     expect(cleaned).toContain("at run (<app>/apps/engine/dist/engine.js:120:17)");
     expect(cleaned).toContain("at step (<path>:1:1)");
     expect(cleaned).toContain("(node:internal/process/task_queues:105:5)");
-    expect(cleaned).toContain("<email>");
-    expect(cleaned).toContain("<url>");
-    expect(cleaned).toContain("at readConfig (<path>:10:5)");
-    expect(cleaned).toContain("<repo>");
-    expect(cleaned).toContain("<user>");
   });
 
   it("removes paths, emails, URLs and tokens with no context at all", () => {
@@ -149,6 +152,34 @@ describe("cleanStack", () => {
   it("drops a secret that the input cut splits, since the output is far shorter", () => {
     const stack = `${"y ".repeat(15_999)}${SENTINEL.github}`;
     expect(cleanStack(stack, none)).not.toContain("ghp_");
+  });
+
+  // The message of an error can hold a private word that no pattern knows: only the name is kept.
+  it("keeps the error's name and its frames, never its message", () => {
+    const stack = "TypeError: cannot read the invoice of Contoso-Quarterly\n    at pay (<app>/dist/pay.js:1:1)";
+    expect(cleanStack(stack, none)).toBe("TypeError\n    at pay (<app>/dist/pay.js:1:1)");
+  });
+
+  it("drops the lines of a message that spans several, and any line that is not a frame", () => {
+    const stack = ["Error: first line of the message", "second line: Contoso-Quarterly", "  third line", "    at a (node:internal/a:1:1)", "something after the frames", "    at b (node:internal/b:2:2)"].join("\n");
+    expect(cleanStack(stack, none)).toBe("Error\n    at a (node:internal/a:1:1)\n    at b (node:internal/b:2:2)");
+  });
+
+  it("cuts the message of each cause too", () => {
+    const stack = "Error: outer Contoso\n    at a (node:x/a:1:1)\nCaused by: RangeError [ERR_OUT_OF_RANGE]: inner Contoso\n    at b (node:x/b:1:1)\nCaused by: just some text Contoso\n    at c (node:x/c:1:1)";
+    const cleaned = cleanStack(stack, none);
+    expect(cleaned).not.toContain("Contoso");
+    expect(cleaned.split("\n").filter((line) => !line.startsWith(" "))).toEqual(["Error", "Caused by: RangeError", "Caused by: Error"]);
+  });
+
+  it("takes a first line that is not an error class as `Error`, and a bare word is not a name", () => {
+    expect(cleanStack("hunter2\n    at a (node:x/a:1:1)", none)).toBe("Error\n    at a (node:x/a:1:1)");
+    expect(cleanStack("NonError: Contoso", none)).toBe("NonError");
+    expect(cleanStack("Contoso: a message", none)).toBe("Error");
+  });
+
+  it("keeps a stack that starts with frames", () => {
+    expect(cleanStack("    at a (node:x/a:1:1)\nsecret message", none)).toBe("    at a (node:x/a:1:1)");
   });
 });
 

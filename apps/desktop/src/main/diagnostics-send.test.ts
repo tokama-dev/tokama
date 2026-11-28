@@ -14,15 +14,12 @@ const MACHINE = { os: "macos", osVersion: "15.2", distro: null, arch: "arm64", c
 const id = (n: number) => `diag_00000000-0000-7000-8000-${n.toString(16).padStart(12, "0")}`;
 const entry = (n: number, at = 1_000_000 + n): DiagnosticEntry =>
   DiagnosticEntrySchema.parse({
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: id(n),
     at,
-    installId: "install_00000000-0000-7000-8000-000000000001",
     sessionId: "session_00000000-0000-7000-8000-000000000002",
     appVersion: "0.1.0",
     engineVersion: "0.1.0",
-    clis: [],
-    machine: MACHINE,
     type: "warning",
     source: "engine",
     code: "index_rebuilt",

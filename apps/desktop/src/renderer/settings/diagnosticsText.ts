@@ -23,7 +23,21 @@ export const DATE_FILTERS = [
 ] as const;
 export type DateFilter = (typeof DATE_FILTERS)[number]["id"];
 
-export const shownType = (entry: DiagnosticEntry): ShownType => (entry.type === "crash" ? "error" : entry.type);
+export const shownType = (entry: DiagnosticEntry): ShownType => {
+  switch (entry.type) {
+    case "crash":
+      return "error";
+    // Listed under Usage until the page has a type for them.
+    case "session_start":
+    case "agent_call":
+    case "item_outcome":
+      return "usage";
+    case "error":
+    case "warning":
+    case "usage":
+      return entry.type;
+  }
+};
 
 export const TYPE_WORD: Record<ShownType, string> = { error: "Error", warning: "Warning", usage: "Usage" };
 
@@ -70,6 +84,12 @@ export function summary(entry: DiagnosticEntry): string {
     }
     case "crash":
       return `${CRASH_SUBJECT[entry.source]} ${CRASH_WORD[entry.kind]}`;
+    case "session_start":
+      return "Tokama started";
+    case "agent_call":
+      return "An agent run ended";
+    case "item_outcome":
+      return "An item ended";
   }
 }
 
