@@ -11,8 +11,11 @@ describe("rendererErrorReport", () => {
       type: "error",
       source: "renderer",
       where: "uncaught",
-      stack: "TypeError: x is undefined\n    at f (app.js:1:2)",
+      stack: "TypeError\n    at f (app.js:1:2)",
     });
+    // A message that holds a line in the shape of a frame never reaches the engine.
+    const forged = new Error("x\n    at Secret (node:fs:1:1)");
+    expect(rendererErrorReport({ message: forged.message, stack: forged.stack })).toMatchObject({ stack: expect.not.stringContaining("Secret") });
     expect(rendererErrorReport({ message: "lost", stack: "" })).toEqual({ type: "error", source: "renderer", where: "uncaught", stack: "Error: lost" });
   });
 
@@ -38,7 +41,10 @@ describe("rendererUsageReport", () => {
 
 describe("mainErrorReport and rendererGoneKind", () => {
   it("reports main-process errors and values", () => {
-    expect(mainErrorReport(new RangeError("too big"), "uncaught")).toMatchObject({ type: "error", source: "desktop", where: "uncaught", stack: expect.stringMatching(/^RangeError: too big/) });
+    expect(mainErrorReport(new RangeError("too big"), "uncaught")).toMatchObject({ type: "error", source: "desktop", where: "uncaught", stack: expect.stringMatching(/^RangeError\n/) });
+    const forged = new Error("x\n    at Secret (node:fs:1:1)");
+    expect(mainErrorReport(forged, "uncaught")).toMatchObject({ stack: expect.not.stringContaining("Secret") });
+    expect(mainErrorReport("a\n    at Secret (node:fs:1:1)", "uncaught")).toMatchObject({ stack: "NonError: a" });
     expect(mainErrorReport("text", "unhandled_rejection")).toEqual({ type: "error", source: "desktop", where: "unhandled_rejection", stack: "NonError: text" });
   });
 

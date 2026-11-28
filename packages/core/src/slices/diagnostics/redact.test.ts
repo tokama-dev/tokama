@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_STACK_CHARS, MAX_STACK_LINES } from "../../kernel/schemas/index.js";
-import { cleanStack, describeThrown, fingerprint, nameOfStack, redactText } from "./redact.js";
+import { cleanStack, describeThrown, fingerprint, nameOfStack, redactText, stackWithoutMessage } from "./redact.js";
 import { FORBIDDEN, SENTINEL, SENTINEL_CONTEXT, sentinelStack } from "./testing.js";
 
 const none = { codeRoots: [], paths: [], repoNames: [] };
@@ -240,8 +240,22 @@ describe("describeThrown", () => {
     const error = new TypeError("outer", { cause: new Error("inner") });
     const described = describeThrown(error);
     expect(described.name).toBe("TypeError");
-    expect(described.stack).toMatch(/^TypeError: outer/);
-    expect(described.stack).toContain("Caused by: Error: inner");
+    expect(described.stack).toMatch(/^TypeError\n/);
+    expect(described.stack).toContain("Caused by: Error\n");
+    expect(described.stack).not.toContain("outer");
+    expect(described.stack).not.toContain("inner");
+  });
+
+  it("takes the message out of the stack, so a line in the shape of a frame inside it is not kept", () => {
+    const forged = new Error("text\n    at Secret (node:fs:1:1)", { cause: new Error("more\n    at Hidden (node:fs:2:2)") });
+    const { stack } = describeThrown(forged);
+    expect(stack).not.toContain("Secret");
+    expect(stack).not.toContain("Hidden");
+    expect(describeThrown("a\n    at Secret (node:fs:1:1)").stack).toBe("NonError: a");
+    expect(describeThrown(new Error("m", { cause: "c\n    at Hidden (node:fs:2:2)" })).stack).toContain("Caused by: c");
+    expect(stackWithoutMessage("Error [ERR_X]: m\n    at a", "m")).toBe("Error [ERR_X]\n    at a");
+    expect(stackWithoutMessage("Error: m", "")).toBe("Error: m");
+    expect(stackWithoutMessage("Error: other", "m")).toBe("Error: other");
   });
 
   it("describes values that are not Errors, and odd names", () => {

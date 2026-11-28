@@ -6,7 +6,7 @@
 // else, at a bounded rate. It never names the source, the kind or any other field.
 import { mkdirSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
-import { type CrashKind, type DiagnosticReportInput, type ErrorWhere, MAX_REPORTED_STACK_CHARS, readPidFile, replaceTextSync } from "@tokama/core";
+import { type CrashKind, type DiagnosticReportInput, type ErrorWhere, MAX_REPORTED_STACK_CHARS, readPidFile, replaceTextSync, stackWithoutMessage } from "@tokama/core";
 import { RENDERER_USAGE_ACTIONS, type RendererUsageAction } from "../shared/bridge.js";
 
 /** What the renderer may report through its narrow channel: the error's message and stack. */
@@ -17,7 +17,7 @@ export function rendererErrorReport(input: unknown): DiagnosticReportInput | und
   const messageText = text(message);
   const stackText = text(stack);
   // A browser stack starts with `Name: message`; without one, the message is all there is.
-  const combined = stackText !== "" ? stackText : messageText !== "" ? `Error: ${messageText}` : "";
+  const combined = stackText !== "" ? stackWithoutMessage(stackText, messageText) : messageText !== "" ? `Error: ${messageText}` : "";
   if (combined === "") return undefined;
   return { type: "error", source: "renderer", where: "uncaught", stack: combined.slice(0, MAX_REPORTED_STACK_CHARS) };
 }
@@ -32,7 +32,7 @@ export function rendererUsageReport(input: unknown): DiagnosticReportInput | und
 export function mainErrorReport(thrown: unknown, where: ErrorWhere): DiagnosticReportInput {
   let stack: string;
   try {
-    stack = thrown instanceof Error ? (thrown.stack ?? `${thrown.name}: ${thrown.message}`) : `NonError: ${String(thrown)}`;
+    stack = thrown instanceof Error ? stackWithoutMessage(thrown.stack ?? `${thrown.name}: ${thrown.message}`, thrown.message) : `NonError: ${String(thrown).split("\n", 1)[0]}`;
   } catch {
     stack = "NonError: (unprintable value)";
   }
