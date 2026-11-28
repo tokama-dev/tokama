@@ -100,6 +100,9 @@ beforeEach(() => {
   git("init", "-q", "-b", `${MARKER}-base`);
   git("add", "-A");
   git("commit", "-q", "-m", `seed ${MARKER}`);
+  // The engine commits the item's change: a runner has no global git identity.
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.com");
   writeFileSync(
     join(home, "repos.yaml"),
     `format: 1\nrepos:\n  - id: ${MARKER}-repo\n    path: ${repoPath}\n    base_branch: ${MARKER}-base\n    checks: ["sh ${MARKER}-check.sh"]\n    setup: "sh ${MARKER}-setup.sh"\n`,
@@ -209,10 +212,15 @@ describe("the canary: no private word leaves", () => {
     const started_ = await client.command({ type: "start_item", templateId: `${MARKER}-repo/flow`, repoIds: [`${MARKER}-repo`], text: `Fix the ${MARKER} greeting in ${repoPath}/src/${MARKER}/greeting.txt on branch ${MARKER}-branch` });
     if (!started_.ok) throw new Error(`${started_.error.code}: ${started_.error.message}`);
     const itemId = started_.data.itemId;
+    // A decision the item stops on (a failed setup or check, a git error) shows in the message when it never ends.
+    let last = "";
     await until(async () => {
       const reply = await client.query({ type: "item", itemId });
+      if (reply.ok) last = JSON.stringify({ state: reply.data.item.state, decision: reply.data.item.decision });
       return reply.ok && reply.data.item.state === "done" ? true : undefined;
-    }, "done");
+    }, "done").catch((error: unknown) => {
+      throw new Error(`${String(error)}; the item last was ${last.toLowerCase().includes(MARKER) ? "(withheld: holds the marker)" : last}`);
+    });
     const entriesOf = async () => {
       const reply = await client.query({ type: "diagnostics_list" });
       return reply.ok ? reply.data : undefined;
