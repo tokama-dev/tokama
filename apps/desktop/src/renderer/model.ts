@@ -417,11 +417,17 @@ export interface HealthProblem {
   readonly detail: string;
 }
 
-/** The AI CLIs the engine found logged out or missing. */
+/**
+ * The AI CLIs the engine found logged out or missing. A missing CLI is an issue only while no
+ * other CLI is ready: with two CLIs supported, nobody has to install both.
+ */
 export function cliIssuesOf(health: Health | undefined): CliIssue[] {
-  return (health?.clis ?? []).flatMap((cli): CliIssue[] => {
+  const clis = health?.clis ?? [];
+  // Ready is installed, logged in and with nothing to say against it (a message names what it cannot run).
+  const someReady = clis.some((cli) => cli.cliId !== "ollama" && cli.installed && cli.loggedIn && cli.timedOut !== true && cli.message === undefined);
+  return clis.flatMap((cli): CliIssue[] => {
     if (cli.cliId === "ollama" || cli.timedOut === true) return [];
-    if (!cli.installed) return [{ cliId: cli.cliId, kind: "not_installed" as const }];
+    if (!cli.installed) return someReady ? [] : [{ cliId: cli.cliId, kind: "not_installed" as const }];
     return cli.loggedIn ? [] : [{ cliId: cli.cliId, kind: "logged_out" as const }];
   });
 }

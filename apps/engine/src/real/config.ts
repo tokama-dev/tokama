@@ -8,6 +8,8 @@ import {
   type AgentId,
   type AgentLocation,
   type AgentSummary,
+  type AiCliAdapter,
+  aiCliAdapters,
   type BrokenAgent,
   formatProblem,
   type Health,
@@ -101,10 +103,13 @@ export const agentsFor = (config: Config, template: Pick<TemplateRecord, "source
   template.source.kind === "repo" ? (config.repoAgents.get(template.source.repoId) ?? config.homeAgents) : config.homeAgents;
 
 /** The agent a step names, or why it cannot run. */
-export function resolveAgent(agents: LoadedAgents, id: AgentId): Agent | { readonly problem: string } | undefined {
+export function resolveAgent(agents: LoadedAgents, id: AgentId, list: readonly AiCliAdapter[] = aiCliAdapters): Agent | { readonly problem: string } | undefined {
   const broken: BrokenAgent | undefined = agents.broken.find((entry) => entry.id === id);
   if (broken !== undefined) return { problem: broken.problems.map(formatProblem).join(" ") || `the file for ${id} does not load` };
   const agent = agents.agents.find((entry) => entry.id === id);
+  // A CLI that cannot run some limits (Codex CLI cannot limit commands to a list) says so here, before a step starts.
+  const limitsProblem = agent === undefined ? undefined : list.find((adapter) => adapter.id === agent.cliId)?.limitsProblem?.(agent.limits);
+  if (limitsProblem !== undefined) return { problem: limitsProblem };
   if (agent?.cliId === "ollama") {
     // A local model is driven through a CLI that can also reach a cloud provider; until local
     // routing is built, such a call could leave the machine.

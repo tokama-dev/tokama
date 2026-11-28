@@ -9,6 +9,7 @@ export { resolveToolsPath, type LoginPathDeps, type ToolsPath, type ToolsPathSou
 export { pidAlive, readPidFile, type PidFile } from "./pid-file.js";
 export { findOnPath } from "./which.js";
 export { posixTree } from "./posix.js";
+export { interruptTree, signalPid, type InterruptOptions, type InterruptOutcome, type InterruptSignal } from "./interrupt.js";
 export {
   killLeftoverTree,
   parsePsOutput,

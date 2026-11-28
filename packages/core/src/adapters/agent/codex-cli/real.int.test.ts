@@ -1,10 +1,13 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { profileOverrides } from "./args.js";
+import { createProcessRunner, interruptTree, posixProcessTable } from "../../../kernel/process/index.js";
+import { descendants } from "../../../kernel/process/leftover.js";
+import { buildArgs, profileOverrides } from "./args.js";
 import { NO_DAEMON, NO_DAEMON_FEATURE } from "./command.js";
+import { checkCodexSandbox } from "./support.js";
 
 // The permission profile this adapter builds, read by the real `codex sandbox`. Opt in with
 // TOKAMA_REAL_CODEX=<absolute path of the codex to test>; it needs no login and makes no model call.
@@ -27,7 +30,7 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     // The working directory of an item lies inside its repo, as in Tokama: `<repo>/.tokama/wt/<item>`.
     repo = join(root, "repo");
     work = join(repo, ".tokama", "wt", "item");
-    for (const dir of [join(home, ".ssh"), join(home, ".docker"), join(home, "closed", weird), work, join(repo, "config", ".env"), join(root, "chome")]) mkdirSync(dir, { recursive: true });
+    for (const dir of [join(home, ".ssh"), join(home, ".docker"), join(home, "closed", weird), work, join(repo, "config", ".env"), join(root, "chome"), join(root, "tmp")]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(repo, ".env"), "API_KEY=FAKE-REPO-ENV\n");
     writeFileSync(join(repo, ".envrc"), "export API_KEY=FAKE-REPO-ENVRC\n");
     writeFileSync(join(repo, ".npmrc"), "//registry.example.com/:_authToken=FAKE-REPO-NPMRC\n");
@@ -52,7 +55,7 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
 
   /** `codex sandbox` under the profile for a step, with the decoy home. */
   function sandboxed(edit: boolean, command: string[]): { code: number | null; out: string } {
-    const overrides = profileOverrides({ edit }, { tokamaHome: join(home, ".tokama"), closedDirs: [join(home, "closed", weird)], envRoots: [repo] });
+    const overrides = profileOverrides({ edit }, { tokamaHome: join(home, ".tokama"), closedDirs: [join(home, "closed", weird)], tempDir: join(root, "tmp"), envRoots: [repo] });
     if (!overrides.ok) throw new Error(overrides.error);
     const run = spawnSync(codex ?? "", [...NO_DAEMON, "sandbox", ...NO_DAEMON_FEATURE, "-C", work, ...overrides.value, "-P", "tokama", "--", ...command], {
       encoding: "utf8",
@@ -99,9 +102,109 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     expect(sandboxed(true, ["sh", "-c", "echo x > /tmp/tokama-real-codex-probe"]).code).not.toBe(0);
   });
 
-  it("gives commands no network", () => {
-    const result = sandboxed(true, ["curl", "-sS", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com"]);
+  it("lets an editing step write the call's own temp folder, wherever it lies, and a read-only step not", () => {
+    const target = join(root, "tmp", "t.txt");
+    expect(sandboxed(true, ["sh", "-c", `echo x > ${target} && echo done`])).toMatchObject({ code: 0, out: expect.stringContaining("done") });
+    expect(sandboxed(false, ["sh", "-c", `echo x > ${join(root, "tmp", "u.txt")}`]).code).not.toBe(0);
+  });
+
+  it("keeps a read-only root inside the working folder unwritable for a step that edits, and the rest of it writable", () => {
+    const ro = join(work, "vendor", "shared");
+    mkdirSync(ro, { recursive: true });
+    writeFileSync(join(ro, "lib.txt"), "shared\n");
+    const overrides = profileOverrides({ edit: true }, { tokamaHome: join(home, ".tokama"), tempDir: join(root, "tmp"), readOnlyRoots: [ro] });
+    if (!overrides.ok) throw new Error(overrides.error);
+    const inSandbox = (script: string) =>
+      spawnSync(codex ?? "", [...NO_DAEMON, "sandbox", ...NO_DAEMON_FEATURE, "-C", work, ...overrides.value, "-P", "tokama", "--", "sh", "-c", script], {
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { PATH: `/usr/bin:/bin${delimiter}${dirname(process.execPath)}`, HOME: home, CODEX_HOME: join(root, "chome"), TMPDIR: join(root, "tmp") },
+      });
+    expect(inSandbox(`cat ${ro}/lib.txt`).stdout).toContain("shared");
+    expect(inSandbox(`echo x > ${ro}/new.txt`).status).not.toBe(0);
+    expect(inSandbox(`echo x >> ${ro}/lib.txt`).status).not.toBe(0);
+    expect(inSandbox(`echo x > ${work}/vendor/other.txt && echo done`).stdout).toContain("done");
+  });
+
+  it.each([false, true])("gives commands no network, with edit=%s", (edit) => {
+    const result = sandboxed(edit,["curl", "-sS", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com"]);
     expect(result.code).not.toBe(0);
     expect(result.out).not.toContain("200");
   });
+
+  it.each([false, true])("starts a call with the final argv without an error or warning before the turn, with edit=%s (no login, no model call)", async (edit) => {
+    const built = buildArgs({ model: "gpt-6.2-sol", prompt: "hi", cwd: work, limits: { edit, commands: [], web: false } }, { tokamaHome: join(home, ".tokama"), tempDir: join(root, "tmp") });
+    if (!built.ok) throw new Error(built.error);
+    const child = spawn(codex ?? "", built.value, {
+      cwd: work,
+      env: { PATH: `/usr/bin:/bin${delimiter}${dirname(process.execPath)}`, HOME: home, CODEX_HOME: join(root, "chome"), TMPDIR: join(root, "tmp") },
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    child.stdin.end("hi\n");
+    const lines: string[] = [];
+    // Without a login the turn fails, but only after `turn.started`: everything before it is what Codex says about the settings.
+    await new Promise<void>((resolve) => {
+      let buffer = "";
+      const stop = setTimeout(() => child.kill("SIGKILL"), 30_000);
+      child.once("exit", () => (clearTimeout(stop), resolve()));
+      child.stdout.on("data", (chunk: Buffer) => {
+        buffer += chunk.toString();
+        for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
+          lines.push(buffer.slice(0, end));
+          buffer = buffer.slice(end + 1);
+        }
+        if (lines.some((line) => line.includes('"turn.started"'))) child.kill("SIGKILL");
+      });
+    });
+    const before = lines.slice(0, lines.findIndex((line) => line.includes('"turn.started"')));
+    expect(lines.some((line) => line.includes('"turn.started"')), lines.join("\n")).toBe(true);
+    expect(before.filter((line) => line.includes('"type":"error"')), "an error or warning before the turn").toEqual([]);
+  });
+
+  it.each([false, true])("passes the machine check of the sandbox, with edit=%s", async (edit) => {
+    const env = { PATH: `/usr/bin:/bin${delimiter}${dirname(process.execPath)}` };
+    expect(await checkCodexSandbox({ command: [codex ?? ""], runner: createProcessRunner(), env, edit, signal: new AbortController().signal })).toEqual({ ok: true });
+  });
+
+  it("stops the sandboxed command with the CLI: SIGINT to the CLI, SIGKILL to what is left", async () => {
+    const overrides = profileOverrides({ edit: true }, { tempDir: join(root, "tmp") });
+    if (!overrides.ok) throw new Error(overrides.error);
+    const runner = createProcessRunner({ killGraceMs: 200, drainMs: 500 });
+    let pid = 0;
+    const backstop = new AbortController();
+    const run = runner.run({
+      command: { argv: [codex ?? "", ...NO_DAEMON, "sandbox", ...NO_DAEMON_FEATURE, "-C", work, ...overrides.value, "-P", "tokama", "--", "sleep", "97"] },
+      cwd: work,
+      env: { PATH: `/usr/bin:/bin${delimiter}${dirname(process.execPath)}`, HOME: home, CODEX_HOME: join(root, "chome"), TMPDIR: join(root, "tmp") },
+      signal: backstop.signal,
+      onSpawn: (spawned) => void (pid = spawned),
+    });
+    // The tree, until the command is in it.
+    let tree: number[] = [];
+    for (const start = Date.now(); Date.now() - start < 15_000; ) {
+      const snapshot = await posixProcessTable.list();
+      const rootProcess = snapshot.find((p) => p.pid === pid);
+      tree = rootProcess === undefined ? [] : descendants(snapshot, rootProcess).map((p) => p.pid);
+      if (tree.length >= 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    try {
+      // Codex and the command at least (the npm wrapper makes it three where it does not hand over to the native binary).
+      expect(tree.length).toBeGreaterThanOrEqual(2);
+      await interruptTree(pid, { table: posixProcessTable, graceMs: 3_000 });
+      backstop.abort();
+      await run;
+      const left = (await posixProcessTable.list()).filter((p) => tree.includes(p.pid));
+      expect(left.map((p) => p.pid)).toEqual([]);
+    } finally {
+      // A failed check must not leave the command running: every pid of the tree is one this test started.
+      for (const leftover of tree) {
+        try {
+          process.kill(leftover, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      }
+    }
+  }, 60_000);
 });

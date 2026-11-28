@@ -27,6 +27,8 @@ interface Setup {
   status?: Partial<Record<AiCliId, CliStatus>>;
   localOnly?: boolean;
   repo?: boolean;
+  /** CLIs a helper cannot run on, with the reason. */
+  noHelpers?: Partial<Record<AiCliId, string>>;
 }
 async function choose(setup: Setup = {}, id = "helper") {
   const { adapters = ["claude-code"], status = {}, localOnly = false } = setup;
@@ -43,6 +45,7 @@ async function choose(setup: Setup = {}, id = "helper") {
       runtime: (agent) => (adapters.includes(agent.cliId) ? RUNTIME : undefined),
       cliName: (cliId) => ({ "claude-code": "Claude Code", "codex-cli": "Codex CLI", ollama: "Ollama" })[cliId],
       localOnly,
+      limitsProblem: (agent, call) => (call.plain ? setup.noHelpers?.[agent.cliId] : undefined),
     },
   );
   return { choice, asked };
@@ -105,6 +108,16 @@ describe("a personal agent file", () => {
     personal("helper", agentFile("claude-code", "sonnet"));
     const { choice } = await choose({ status: { "claude-code": { ready: false, problem: "Claude Code is installed but not logged in." } } });
     expect(choice).toMatchObject({ ok: false, problem: "Claude Code is installed but not logged in.", summary: { cliId: "claude-code", model: "sonnet" } });
+  });
+
+  it("refuses an agent on a CLI that cannot run helpers, with that CLI's reason, before asking its status", async () => {
+    personal("helper", agentFile("codex-cli", "gpt-6.2-sol"));
+    const reason = "Helpers can't run on Codex CLI yet: it always gives the model a shell.";
+    const { choice, asked } = await choose({ adapters: ["codex-cli"], noHelpers: { "codex-cli": reason } });
+    expect(choice).toMatchObject({ ok: false, problem: reason, summary: { cliId: "codex-cli" } });
+    expect(asked).toEqual([]);
+    // The same agent runs when the CLI has no such limit.
+    expect((await choose({ adapters: ["codex-cli"] })).choice.ok).toBe(true);
   });
 
   it("refuses an ollama agent", async () => {

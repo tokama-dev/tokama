@@ -144,7 +144,7 @@ export class RealEngine {
     for (const item of items.list()) project(item);
     this.unsubscribe = items.subscribe(project);
 
-    const runtime = options.runtime ?? defaultRuntime(options.runner, options.home, options.engineDir);
+    const runtime = options.runtime ?? defaultRuntime(options.runner, options.home, options.engineDir, undefined, () => this.config.repos.map((repo) => repo.path), options.log);
     const sshAuthSock = "sshAuthSock" in options ? options.sshAuthSock : process.env["SSH_AUTH_SOCK"];
     this.git = createGit({ runner: options.runner });
     this.loop = createRunLoop({
@@ -187,6 +187,7 @@ export class RealEngine {
         runtime,
         // Local-only mode is not built yet; the helper checks it for every call from the day it is.
         localOnly: () => false,
+        limitsProblem: (agent, call) => aiCliAdapters.find((adapter) => adapter.id === agent.cliId)?.limitsProblem?.(agent.limits, call),
         scratchDir: join(home, HELPER_FOLDER),
         // Longest first is scrubPaths' own job: the helper folder, the Tokama home and the user's home, each in both forms.
         folders: [...homes.map((path) => [join(path, HELPER_FOLDER), "~/.tokama/helper-scratch"] as const), ...homes.map((path) => [path, "~/.tokama"] as const), ...forms(homedir()).map((path) => [path, "~"] as const)],
@@ -368,14 +369,14 @@ export class RealEngine {
 }
 
 /** The runtime of the adapter for the CLI the agent runs on, made once per CLI. Keyed on where the agent runs, never on the CLI that drives a local model. */
-export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters): (agent: Agent) => AgentRuntime | undefined {
+export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, repoRoots?: () => readonly string[], log?: (message: string) => void): (agent: Agent) => AgentRuntime | undefined {
   const runtimes = new Map<AiCliId, AgentRuntime>();
   return (agent) => {
     const adapter = list.find((candidate) => candidate.id === agent.cliId);
     if (adapter === undefined) return undefined;
     let runtime = runtimes.get(adapter.id);
     if (runtime === undefined) {
-      runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir] });
+      runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir], ...(repoRoots !== undefined && { repoRoots }), ...(log !== undefined && { log }) });
       if (runtime !== undefined) runtimes.set(adapter.id, runtime);
     }
     return runtime;

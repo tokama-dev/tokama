@@ -32,6 +32,8 @@ export interface HelperAgentDeps {
   readonly runtime: (agent: Agent) => AgentRuntime | undefined;
   readonly cliName: (cliId: AiCliId) => string;
   readonly localOnly: boolean;
+  /** Why this agent cannot answer as a helper, which is a call that answers from its prompt alone, or undefined. Asked of the CLI's adapter. */
+  readonly limitsProblem?: (agent: Agent, call: { readonly plain: boolean }) => string | undefined;
 }
 
 export type HelperAgentChoice =
@@ -44,6 +46,8 @@ const summaryOf = (agent: Agent): HelperAgent => ({ agentId: agent.id, name: age
 /** The first reason `agent` cannot answer, or its runtime. */
 async function refusal(agent: Agent, deps: HelperAgentDeps): Promise<string | AgentRuntime> {
   if (agent.cliId === "ollama") return `${agent.id} runs on ollama, and Tokama does not run local models yet. Use an agent that runs on claude-code.`;
+  const noHelpers = deps.limitsProblem?.(agent, { plain: true });
+  if (noHelpers !== undefined) return noHelpers;
   if (runsInCloud(agent.cliId) && deps.localOnly) return HELPER_LOCAL_ONLY;
   const runtime = deps.runtime(agent);
   if (runtime === undefined) return `Tokama cannot run ${deps.cliName(agent.cliId)} agents yet.`;

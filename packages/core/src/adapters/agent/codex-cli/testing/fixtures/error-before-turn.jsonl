@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"01a22254-dddd-7cb3-af17-04e21d0fb906"}
+{"type":"error","message":"Error loading config.toml: unknown configuration field `bogus_key` in -c/--config override"}
+{"type":"turn.started"}

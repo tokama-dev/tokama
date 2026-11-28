@@ -438,6 +438,20 @@ describe("health from the setup", () => {
     expect(cliIssuesOf(undefined)).toEqual([]);
   });
 
+  it("lists a missing CLI only while no other CLI is ready, and a logged-out one always", () => {
+    const clis = (claude: { installed: boolean; loggedIn: boolean }, codex: { installed: boolean; loggedIn: boolean }) => ({ git: { ok: true }, clis: [{ cliId: "claude-code", ...claude }, { cliId: "codex-cli", ...codex }], config: [] }) as never;
+    expect(cliIssuesOf(clis({ installed: true, loggedIn: true }, { installed: false, loggedIn: false }))).toEqual([]);
+    expect(cliIssuesOf(clis({ installed: false, loggedIn: false }, { installed: true, loggedIn: true }))).toEqual([]);
+    expect(cliIssuesOf(clis({ installed: true, loggedIn: true }, { installed: true, loggedIn: false }))).toEqual([{ cliId: "codex-cli", kind: "logged_out" }]);
+    // A CLI with a message (too old, its sandbox does not work) is not ready.
+    const noted = { git: { ok: true }, clis: [{ cliId: "claude-code", installed: true, loggedIn: true, message: "Claude Code 2.1.290 is older than 2.1.315." }, { cliId: "codex-cli", installed: false, loggedIn: false }], config: [] } as never;
+    expect(cliIssuesOf(noted)).toEqual([{ cliId: "codex-cli", kind: "not_installed" }]);
+    expect(cliIssuesOf(clis({ installed: false, loggedIn: false }, { installed: false, loggedIn: false }))).toEqual([
+      { cliId: "claude-code", kind: "not_installed" },
+      { cliId: "codex-cli", kind: "not_installed" },
+    ]);
+  });
+
   it("shows a CLI that did not answer as a problem, not as logged out", () => {
     expect(cliIssuesOf(slow as never)).toEqual([]);
     expect(healthProblemsOf(slow as never)).toEqual([{ title: "Claude Code didn't answer", detail: "Claude Code didn't answer in time." }]);

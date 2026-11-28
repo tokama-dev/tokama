@@ -83,7 +83,8 @@ export async function killLeftoverTree(record: LeftoverRecord, options: KillLeft
   return { kind: "killed", groups, forced };
 }
 
-function descendants(snapshot: readonly ProcessInfo[], root: ProcessInfo): ProcessInfo[] {
+/** The root and every process below it by parent id, whatever group each is in. */
+export function descendants(snapshot: readonly ProcessInfo[], root: ProcessInfo): ProcessInfo[] {
   const children = new Map<number, ProcessInfo[]>();
   for (const p of snapshot) {
     if (p.pid === p.ppid) continue;
@@ -103,7 +104,8 @@ function descendants(snapshot: readonly ProcessInfo[], root: ProcessInfo): Proce
   return tree;
 }
 
-const identity = (p: ProcessInfo) => `${p.pid}@${p.startedAt}`;
+/** One process, told apart from a later process that got the same pid. */
+export const identity = (p: ProcessInfo) => `${p.pid}@${p.startedAt}`;
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** `Mon Nov 23 08:16:27 2026`: ps's lstart in the C locale. */

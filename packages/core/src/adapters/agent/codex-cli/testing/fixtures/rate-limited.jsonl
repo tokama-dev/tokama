@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"01a22254-cccc-7cb3-af17-04e21d0fb906"}
+{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 5/5 (unexpected status 429 Too Many Requests: slow down)"}
+{"type":"turn.failed","error":{"message":"unexpected status 429 Too Many Requests: slow down"}}
