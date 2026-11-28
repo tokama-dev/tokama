@@ -399,6 +399,15 @@ describe("turning sharing off", () => {
     expect(events()).toHaveLength(1);
   });
 
+  it("does not change the answer when the entries of the sharing period cannot be deleted", async () => {
+    const { sender, state, fake } = setup();
+    await share(sender);
+    record(2);
+    state.client = { ...fake.client, command: async (command: { type: string }) => (command.type === "diagnostics_delete" ? { ok: false, error: { code: "disconnected", message: "gone" } } : fake.client.command(command as never)) } as unknown as EngineClient;
+    expect(await sender.setAnswer("dont_share")).toEqual({ ok: false, reason: "failed" });
+    expect(store.settings().sharing.answer).toBe("share");
+  });
+
   it("keeps the entries from before sharing, and deletes nothing when sharing was never on", async () => {
     const { sender } = setup();
     record(2);

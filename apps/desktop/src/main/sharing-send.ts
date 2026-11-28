@@ -202,11 +202,16 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
     }
   };
 
-  const deleteEntries = async (client: EngineClient, ids: readonly DiagnosticId[]): Promise<void> => {
+  /** True when every id is deleted. */
+  const deleteEntries = async (client: EngineClient, ids: readonly DiagnosticId[]): Promise<boolean> => {
     for (let start = 0; start < ids.length; start += DELETE_CHUNK) {
       const deleted = await client.command({ type: "diagnostics_delete", ids: ids.slice(start, start + DELETE_CHUNK) }).catch(() => undefined);
-      if (deleted?.ok !== true) options.log?.("could not delete the entries of the sharing period");
+      if (deleted?.ok !== true) {
+        options.log?.("could not delete the entries of the sharing period");
+        return false;
+      }
     }
+    return true;
   };
 
   return {
@@ -245,9 +250,11 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
           doomed = idsToDeleteOnTurnOff(before.data, listing.entries);
         }
         const forget = answer === "dont_share" && answerOptions.forget === true;
+        // Deleted before the answer changes, while the sender is paused and nothing is in flight: a delete that fails
+        // stops the change, so an entry that may have reached the receiver never stays free for a manual send.
+        if (!(await deleteEntries(client, doomed))) return { ok: false, reason: "failed" };
         const reply = await client.command({ type: "diagnostics_settings", sharing: answer, ...(forget && { forget: true as const }) });
         if (!reply.ok) return { ok: false, reason: "failed" };
-        await deleteEntries(client, doomed);
         if (answer === "share") sendDue = Math.min(sendDue ?? Infinity, clock.now() + FIRST_SEND_MS);
         if (!forget) return { ok: true };
         forgetFailures = 0;

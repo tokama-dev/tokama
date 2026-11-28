@@ -478,7 +478,8 @@ void app.whenReady().then(async () => {
   // unless a local test server is named. The save dialog is looked up on each call, so the UI flow tests can stand in for it.
   const diagnostics = diagnosticsService({
     client: () => watch.client(),
-    urls: telemetry.urls,
+    // TOKAMA_TELEMETRY=0 means nothing is posted, Send all included.
+    urls: telemetry.enabled ? telemetry.urls : undefined,
     saveFile: (text) => saveToFile(text, (options) => {
       const window = BrowserWindow.getFocusedWindow();
       return window === null ? dialog.showSaveDialog(options) : dialog.showSaveDialog(window, options);

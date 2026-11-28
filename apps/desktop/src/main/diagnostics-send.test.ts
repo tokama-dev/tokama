@@ -181,6 +181,26 @@ describe("diagnosticsService", () => {
     expect((await listPages(storeClient(store).client))?.entries).toHaveLength(500);
   });
 
+  it("stops a long Send all when the answer becomes Share between two batches", async () => {
+    record(2500);
+    const { urls, bodies } = await receiver();
+    const fake = storeClient(store);
+    const send = service(fake.client, { urls });
+    const loaded = await send.load();
+    if (!loaded.ok) throw new Error("not loaded");
+    // The answer changes when the first batch has been stored.
+    const client = { ...fake.client, command: async (command: { type: string }) => {
+      const reply = await fake.client.command(command as never);
+      if (command.type === "diagnostics_delete") store.updateSettings({ sharing: "share" });
+      return reply;
+    } } as unknown as EngineClient;
+    const second = service(client, { urls });
+    await second.load();
+    const result = await second.send(loaded.items.map((item) => item.entry.id));
+    expect(result).toMatchObject({ ok: false, reason: "sharing_on" });
+    expect(bodies).toHaveLength(1);
+  });
+
   it("says so when the receiver stored the entries but they could not be removed here", async () => {
     const ids = record(2);
     const fake = storeClient(store);

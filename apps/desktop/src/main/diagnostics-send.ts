@@ -92,6 +92,10 @@ export function diagnosticsService(options: DiagnosticsServiceOptions): Diagnost
         let sent = 0;
         let kept = 0;
         for (const batch of splitBatches(ids.map((id) => ({ id, text: shown.get(id) as string })))) {
+          // Read again before each post: an answer of Share during a long send must stop the rest.
+          const now = await client.query({ type: "diagnostics_settings" });
+          if (!now.ok) return { ok: false, reason: "not_connected", count: total - sent };
+          if (answerIsShare(now.data)) return { ok: false, reason: "sharing_on", count: total - sent };
           const body = eventsBatchText({ mode: "manual", batchId: newBatchId(), sentAt: clock.now(), machine: listing.machine, clis: listing.clis }, batch.map((item) => item.text));
           const posted = await (options.post ?? postGzipJson)({ url, text: body, maxBytes: BATCH_LIMIT_BYTES, timeoutMs: POST_TIMEOUT_MS, ...(options.clock !== undefined && { clock: options.clock }) });
           if (!posted.ok) {
