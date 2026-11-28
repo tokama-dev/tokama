@@ -352,6 +352,7 @@ function workspaceText(repos: readonly WorkspaceRepo[]): string {
   return [
     "Your working folder holds one folder for each of these repos. All of them are read-only: change no file in any of them.",
     ...lines,
+    "The answer may be in any of these folders: follow the evidence from one into the others. Only a repo that is not listed counts as outside.",
     `Write every file path in your answer, and in every EVIDENCE line, starting with the repo folder, for example ${example.id}/src/index.ts:42. If you need code from a repo that is not listed, say so.`,
   ].join("\n");
 }

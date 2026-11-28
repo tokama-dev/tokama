@@ -1024,7 +1024,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const several = item.reads !== undefined;
     const callFolder = several ? dirname(worktree.path) : worktree.path;
     const copies = copiesOf(item, worktree);
-    const readOnly = several && copies.ok ? [worktree.path, ...copies.value.map((copy) => copy.path)] : [];
+    // No read-only roots is never the fallback: a call that cannot name its copies does not run.
+    if (!copies.ok) return runFailed(item, stepId, attempt, "crash", copies.error);
+    const readOnly = several ? [worktree.path, ...copies.value.map((copy) => copy.path)] : [];
     const workspace =
       item.reads === undefined
         ? undefined

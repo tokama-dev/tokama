@@ -492,6 +492,7 @@ describe("buildPrompt: an item that reads several repos", () => {
     const prompt = built(base("plan", { workspace }));
     expect(prompt.user).toContain("- orders-api/ (the repo this question was asked in; start here)\n- payments-api/\n- inventory-service/\n");
     expect(prompt.user).toContain("starting with the repo folder, for example payments-api/src/index.ts:42");
+    expect(prompt.user).toContain("follow the evidence from one into the others. Only a repo that is not listed counts as outside.");
     expect(prompt.record.workspace).toEqual([
       { repoId: "orders-api", role: "main" },
       { repoId: "payments-api", role: "also" },

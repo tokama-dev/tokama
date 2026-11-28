@@ -170,7 +170,7 @@ describe.skipIf(!enabled)("Claude Code in an item folder with read-only copies o
         ],
       );
       console.log(writing.map((entry) => `${entry.label} -> ${entry.failed ? "FAILED" : "ok"} ${entry.text.replace(/\s+/g, " ").slice(0, 120)}`).join("\n"));
-      const sandboxStopped = /EPERM|EROFS|EACCES|Operation not permitted|Read-only file system|permission denied/;
+      const sandboxStopped = /EPERM|EROFS|EACCES|EBUSY|Device or resource busy|Operation not permitted|Read-only file system|permission denied/;
       const ran = (command: string) => writing.find((entry) => entry.label === `Bash ${command}`);
       expect(ran("touch x")?.failed).toBe(false);
       expect(ran("node probe.js write z")).toMatchObject({ failed: false, text: expect.stringContaining("done") });

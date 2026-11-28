@@ -246,6 +246,30 @@ describe("an Ask item that reads other repos", () => {
     expect(open?.detail).toContain("payments-api");
   });
 
+  it("does not call the agent with no read-only roots when a repo leaves the setup after the checks", SLOW, async () => {
+    // The copy is made, then the refs are listed, then the copies are named again: drop the repo in between.
+    let made = false;
+    const dropping: Git = {
+      ...git,
+      worktreeAddDetached: async (...args) => {
+        const result = await git.worktreeAddDetached(...args);
+        made = made || result.ok;
+        return result;
+      },
+      refs: async (repo) => {
+        if (made) repos.delete("payments-api");
+        return git.refs(repo);
+      },
+    };
+    const runtime = fakeRuntime([says("never")]);
+    const loop = engine(runtime, "ollama", { git: dropping });
+    const id = await start(loop, [await readRef("payments-api")]);
+    expect(runtime.calls).toHaveLength(0);
+    const open = openDecisions(item(id))[0];
+    expect(open?.kind).toBe("run_failure");
+    expect(open?.detail).toContain("payments-api is not set up");
+  });
+
   it("leaves an item of one repo as it was: its folder is the worktree and the prompt names no folders", SLOW, async () => {
     const runtime = fakeRuntime([says("fine")]);
     const loop = engine(runtime);
