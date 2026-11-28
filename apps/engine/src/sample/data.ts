@@ -922,7 +922,18 @@ function rawItems(now: number): RawItem[] {
       cardLine: "The cause is in payments-api: a 40-character column.",
       steps: steps(templates.ask, ["passed"]).map((step) => ({
         ...step,
-        attempts: [{ attempt: 1, result: "passed", checks: [], said: { ...SAID_ANSWER, headline: "The cause is in payments-api: customer_name is a 40-character column and the insert cuts it silently.", points: ["payments-api/db/schema.sql:42 declares varchar(40).", "orders-api sends the whole name."], morePoints: 0 } }],
+        attempts: [{ attempt: 1, result: "passed", checks: [], said: { ...SAID_ANSWER, headline: "The cause is in payments-api: customer_name is a 40-character column and the insert cuts it silently.", points: ["payments-api/db/schema.sql:42 declares varchar(40).", "orders-api sends the whole name."],
+            morePoints: 0,
+            findings: {
+              evidence: [
+                { where: "payments-api/db/schema.sql:42", what: "customer_name is varchar(40)" },
+                { where: "payments-api/src/orders/insert.ts:18", what: "the insert cuts the name to 40 characters without an error" },
+                { where: "orders-api/src/orders/page.ts:12", what: "the page shows the name as stored" },
+              ],
+              moreEvidence: 0,
+              next: "Widen the column in payments-api, then rerun the order page test.",
+            },
+          } }],
       })),
       outcome: { kind: "done", detail: "Nothing changed: the output is the result." },
       finish: { worktreeRemoved: true },

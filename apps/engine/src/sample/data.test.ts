@@ -72,7 +72,7 @@ describe("sample items", () => {
     // A review that asked for changes with two must-fix lines; an investigation with evidence and a next step; an answer with evidence and no next step.
     expect(saids.filter((said) => (said["review"] as { mustFix: unknown[] } | undefined)?.mustFix.length === 2)).toHaveLength(1);
     const found = saids.flatMap((said) => (said["findings"] === undefined ? [] : [said["findings"] as { evidence: unknown[]; next?: string }]));
-    expect(found.map((findings) => [findings.evidence.length, findings.next !== undefined]).sort()).toEqual([[2, false], [3, true]]);
+    expect(found.map((findings) => [findings.evidence.length, findings.next !== undefined]).sort()).toEqual([[2, false], [3, true], [3, true]]);
     expect(saids.filter((said) => (said["points"] as unknown[]).length === 3)).toHaveLength(1);
   });
 
