@@ -199,7 +199,11 @@ export function forbiddenIn(argv: readonly string[]): string | undefined {
     const key = rawKey.trim();
     if (FORBIDDEN_SETTINGS.test(key)) return key;
     // The one profile is Tokama's own: another one could be weaker.
-    if (key === "default_permissions" && rest.join("=").trim() !== `"${PROFILE}"`) return key;
+    const value = rest.join("=").trim();
+    if (key === "default_permissions" && value !== `"${PROFILE}"`) return key;
+    // A profile that extends the full-access one, or turns the network on.
+    if (/^permissions\.[^.]+\.extends$/.test(key) && value !== '":read-only"' && value !== '":workspace"') return key;
+    if (/^permissions\.[^.]+\.network\.enabled$/.test(key) && value !== "false") return key;
   }
   return undefined;
 }

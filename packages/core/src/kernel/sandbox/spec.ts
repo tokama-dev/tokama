@@ -90,6 +90,23 @@ export const CREDENTIAL_PATHS: readonly string[] = [
   "~/.claude/.credentials.json",
   "~/.claude.json",
   "~/.codex",
+  "~/.yarnrc.yml",
+  "~/.m2/settings.xml",
+  "~/.gradle/gradle.properties",
+  "~/.pgpass",
+  "~/.config/op",
+  // What a person typed in a shell or a client often holds a token or a password.
+  "~/.bash_history",
+  "~/.zsh_history",
+  "~/.zhistory",
+  "~/.history",
+  "~/.sh_history",
+  "~/.local/share/fish/fish_history",
+  "~/.python_history",
+  "~/.node_repl_history",
+  "~/.psql_history",
+  "~/.mysql_history",
+  "~/.rediscli_history",
 ];
 
 const HOST = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(:\d{1,5})?$/;

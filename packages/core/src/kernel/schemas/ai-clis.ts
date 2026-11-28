@@ -5,7 +5,8 @@ import { z } from "zod";
 import { AiCliIdSchema } from "./ids.js";
 
 const text = z.string().min(1).max(500);
-const words = z.array(z.string().min(1).max(1000)).max(50);
+// One word can be a whole setting: Codex CLI's list of closed paths is one `-c` value.
+const words = z.array(z.string().min(1).max(4000)).max(50);
 
 /** How far the CLI can run agents. `not_checked`: this engine runs no health checks (sample mode). */
 export const AiCliStateSchema = z.enum(["ready", "not_installed", "not_logged_in", "no_answer", "not_checked"]);
