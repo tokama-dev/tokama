@@ -308,3 +308,54 @@ describe("an item that did not finish", () => {
     expect(resultView(stopped({ state: "stopped" }), setup).failure).toContain("Stopped at Build");
   });
 });
+
+describe("an Ask item that read several repos", () => {
+  const answer = { name: "Answer", stage: "working", state: "passed", agentId: "architect", data: "repo-and-diff", doneWhen: "agent finishes", attempts: [attempt({ said: said() })] };
+  const reads = [
+    { repoId: "orders-api", folder: "orders-api", role: "main", branch: "main", commit: "4f1c2aa0000000000000000000000000000000aa", opened: 14 },
+    { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: "9be07d3000000000000000000000000000000000", opened: 9 },
+    { repoId: "inventory-service", folder: "inventory-service", role: "also", branch: "develop", commit: "21a5c0e000000000000000000000000000000000", opened: 0 },
+  ];
+  const ask = (over: Record<string, unknown> = {}) => item([answer], { kind: "investigation", templateId: "builtin/ask", outcome: { kind: "done", detail: "Nothing changed: the output is the result." }, reads, ...over });
+  const rows = (record: ItemRecord) => Object.fromEntries(resultView(record, setup).rows.map((row) => [row.key, row]));
+
+  it("lists each repo with its branch, commit and part under Read", () => {
+    expect(rows(ask()).read).toMatchObject({
+      label: "Read",
+      repoLines: ["orders-api main · 4f1c2aa · main repo", "payments-api main · 9be07d3 · also read", "inventory-service develop · 21a5c0e · also read"],
+    });
+  });
+
+  it("leaves out the branch and commit a repo has none of yet", () => {
+    const early = ask({ reads: [{ repoId: "orders-api", folder: "orders-api", role: "main" }, reads[1]] });
+    expect(rows(early).read?.repoLines).toEqual(["orders-api · main repo", "payments-api main · 9be07d3 · also read"]);
+  });
+
+  it("says read-only in all the repos under Changed", () => {
+    expect(rows(ask()).changed?.text).toBe("Nothing: read-only in all 3 repos");
+  });
+
+  it("says per repo what was opened under Sent out: at least N files, and a repo in the agent's folder with no file opened is not nothing sent", () => {
+    const sent = rows(ask()).sent;
+    expect(sent).toMatchObject({ text: "Code and diffs to Claude Code", mark: { symbol: "↗" } });
+    expect(sent?.repoLines).toEqual(["orders-api · opened at least 14 files", "payments-api · opened at least 9 files", "inventory-service · in the agent's folder, no file opened"]);
+  });
+
+  it("says not known for a repo whose count the engine did not give, never 0 files", () => {
+    const unknown = ask({ reads: reads.map(({ repoId, folder, role, branch, commit }) => ({ repoId, folder, role, branch, commit })) });
+    expect(rows(unknown).sent?.repoLines).toEqual(["orders-api · not known", "payments-api · not known", "inventory-service · not known"]);
+  });
+
+  it("says nothing per repo when nothing left the machine", () => {
+    const local = ask({ steps: [{ ...answer, agentId: "local-builder", data: "none" }] });
+    expect(rows(local).sent).toMatchObject({ text: "Nothing: local only" });
+    expect(rows(local).sent?.repoLines).toBeUndefined();
+  });
+
+  it("is the same as today for an item of one repo", () => {
+    const one = ask({ reads: undefined });
+    expect(rows(one).read).toBeUndefined();
+    expect(rows(one).changed?.text).toBe("Nothing: read-only");
+    expect(rows(one).sent?.repoLines).toBeUndefined();
+  });
+});

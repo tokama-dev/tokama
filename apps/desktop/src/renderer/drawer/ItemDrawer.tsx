@@ -31,6 +31,7 @@ import { ItemDiffTab } from "./ItemDiffTab.js";
 import { showsChange, type ItemDiffState } from "./item-diff-view.js";
 import { useItemDiff } from "./useItemDiff.js";
 import { Finish, FinishButton } from "./Finish.js";
+import { ReadsBlock } from "./ReadsBlock.js";
 import { ResultCard } from "./ResultCard.js";
 import { LogTab } from "./LogTab.js";
 import { OutputTab, shownAttempt } from "./OutputTab.js";
@@ -140,7 +141,7 @@ export interface ItemDrawerProps {
   /** "Show full plan": the full view on that step's document. Without it the card has no such link. */
   readonly onRead?: ((stepIndex: number) => void) | undefined;
   /** An Ask answer's "Start work from this…": opens New work with the question and the answer. Without it the card has no such link. */
-  readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly text: string }) => void) | undefined;
+  readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly noRepo?: true; readonly text: string }) => void) | undefined;
   /** Set while the item fills the main area instead of the drawer. */
   readonly expanded?: Expanded | undefined;
 }
@@ -468,6 +469,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onChoose={resolve}
         />
       )}
+      {item !== undefined && !hasEnded(item) && <ReadsBlock item={item} setup={setup} />}
       {item !== undefined && item.state !== "needs_you" && <After item={item} setup={setup} />}
 
       {item !== undefined && hasEnded(item) && expanded?.reader === undefined && (

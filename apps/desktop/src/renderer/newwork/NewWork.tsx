@@ -5,11 +5,11 @@
 import type { ItemRecord, Setup } from "@tokama/core";
 import { type FormEvent, type KeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
-import { agentLines, ASK_ID, commandsOf, KIND_GROUPS, missing, needsRepo, noChecks, noteOf, reposFor, stepsLine, usesOf } from "./needs.js";
+import { agentLines, ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, stepsLine, usesOf, wayOut } from "./needs.js";
 import { Picker } from "./Picker.js";
 import { useSuggestion } from "./useSuggestion.js";
 import { Button } from "../ui/Button.js";
-import { StatusMark } from "../ui/status.js";
+import { markOf, StatusMark } from "../ui/status.js";
 import { Pill } from "../ui/Pill.js";
 
 const TEXT = {
@@ -28,6 +28,24 @@ const TEXT = {
   optional: "none (optional)",
   chooseRepos: "Choose…",
   repoCount: (count: number) => `${count} repos`,
+  alsoRead: "Also read",
+  searchAlsoRead: "Find a repo",
+  alsoReadTitle: `Also read · up to ${MAX_READS}`,
+  alsoReadNone: "none",
+  alsoReadOff: "off",
+  alsoReadCount: (count: number) => (count === 1 ? "1 repo" : `${count} repos`),
+  picked: (count: number) => `${count} of ${MAX_READS} picked`,
+  readOnly: "read-only",
+  mainNotListed: (name: string) => `The main repo, ${name}, is not in this list.`,
+  mainRepo: "main repo",
+  alsoReadPart: "also read",
+  changes: "Changes",
+  removeRead: (name: string) => `Remove ${name}`,
+  fixInSettings: "Settings › Repos",
+  fixFolder: "Fix in Settings › Repos",
+  removeAndStart: (count: number) => `Remove and start with ${count} ${count === 1 ? "repo" : "repos"}`,
+  askOnly: (name: string, changesCode: boolean) => `Also read is for Ask only. ${name} ${changesCode ? "changes code, and " : ""}works in one repo.`,
+  notRead: (names: string, ask: string) => `${names} will not be read. Switching back to ${ask} brings them back.`,
   uses: "uses",
   steps: "Steps",
   runs: "Runs on your machine",
@@ -60,6 +78,8 @@ export interface NewWorkPrefill {
   readonly text?: string;
   /** The text is not a sample the user may keep or replace (an answer to carry on from): the box does not say so. */
   readonly sample?: false;
+  /** The work spans several repos (an answer that read more than one): Repo starts empty, not as the open list's repo. */
+  readonly noRepo?: true;
 }
 
 export interface NewWorkProps {
@@ -70,9 +90,14 @@ export interface NewWorkProps {
   readonly repoId?: string | undefined;
   /** The engine accepted the work: what the new item is and where it belongs. */
   readonly onStarted: (itemId: string, started: Pick<ItemRecord, "templateId" | "repoIds">) => void;
+  /** "Fix in Settings › Repos": a repo to read has no folder now. */
+  readonly onOpenRepos?: (() => void) | undefined;
 }
 
-export function NewWork({ bridge, setup, ref, repoId, onStarted }: NewWorkProps) {
+/** The refusals of the engine that name a repo to read; the screen says what it can do about them. */
+const READ_REFUSALS: ReadonlySet<string> = new Set(["read_repo_unknown", "read_repo_unusable", "read_repo_local_only"]);
+
+export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos }: NewWorkProps) {
   const [expanded, setExpanded] = useState(false);
   const [text, setText] = useState("");
   // Counts the opens that came with a text: each one selects it.
@@ -83,6 +108,10 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted }: NewWorkProps)
   // Undefined until the user picks repos: then the open repo list's repo, if any, is the choice.
   const [picks, setPicks] = useState<readonly string[] | undefined>(undefined);
   const repoIds = picks ?? (repoId === undefined ? [] : [repoId]);
+  // The repos picked under "Also read": kept while another template is chosen, but sent only for one that reads.
+  const [reads, setReads] = useState<readonly string[]>([]);
+  // The engine refused a repo to read: its message and what it was refused for.
+  const [refusal, setRefusal] = useState<{ readonly key: string; readonly message: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -100,7 +129,17 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted }: NewWorkProps)
   const repos = reposFor(shown, setup.repos);
   const chosenRepos = repos.filter((repo) => repoIds.includes(repo.id)).map((repo) => repo.id);
   const blocked = noChecks(shown, setup.repos, chosenRepos, setup.templates);
-  const reason = missing({ template, text, repoIds: chosenRepos }) ?? blocked?.reason;
+  const baseReason = missing({ template, text, repoIds: chosenRepos }) ?? blocked?.reason;
+  // Under "Also read": the repo the item lives in, the picks that are still in the setup, and what each is sent to.
+  const mainId = chosenRepos.length === 1 ? chosenRepos[0] : undefined;
+  const reader = readerOf(shown, setup.agents);
+  const mayRead = readsAllowed(shown);
+  const readIds = reads.filter((id) => id !== mainId && setup.repos.some((repo) => repo.id === id));
+  const facts = mayRead ? readFacts(setup.repos, mainId, readIds, reader, shown?.name ?? "") : undefined;
+  const reason = baseReason ?? facts?.reason;
+  // The engine's refusal belongs to the repos it was given for: any change drops it.
+  const refusalKey = `${shown?.id}|${mainId}|${readIds.join()}`;
+  const engineRefusal = refusal?.key === refusalKey ? refusal.message : undefined;
   const sampleShown = sample !== undefined && text === sample;
   // A question the engine has just read: with nothing picked Ask is the suggestion (the line says why);
   // a picked template that changes code stays, with a way to switch; a read-only pick needs no line.
@@ -115,6 +154,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted }: NewWorkProps)
       if (active instanceof HTMLElement && active !== input.current) origin.current = active;
       if (prefill?.templateId !== undefined) setPicked(prefill.templateId);
       if (prefill?.repoId !== undefined) setPicks([prefill.repoId]);
+      else if (prefill?.noRepo === true) setPicks([]);
       if (prefill?.text !== undefined) {
         setText(prefill.text);
         setSample(prefill.sample === false ? undefined : prefill.text);
@@ -137,21 +177,28 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted }: NewWorkProps)
     else input.current?.blur();
   };
 
-  const start = async () => {
-    if (template === undefined || reason !== undefined || busy) return;
+  // `readIdsToSend` is given by "Remove and start", which starts with the repos that can be read; the setup's reasons are then
+  // about the repos just removed.
+  const start = async (readIdsToSend?: readonly string[]) => {
+    if (template === undefined || baseReason !== undefined || busy) return;
+    if (readIdsToSend === undefined && reason !== undefined) return;
+    const readRepoIds = mayRead ? (readIdsToSend ?? readIds) : [];
     setBusy(true);
     setError(undefined);
+    setRefusal(undefined);
     // No options: the engine decides their defaults.
-    const command = { type: "start_item", templateId: template.id, repoIds: chosenRepos, text: text.trim() } as const;
+    const command = { type: "start_item", templateId: template.id, repoIds: chosenRepos, ...(readRepoIds.length > 0 && { readRepoIds: [...readRepoIds] }), text: text.trim() } as const;
     const reply = await bridge.command(command).catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
     setBusy(false);
     if (!reply.ok) {
-      setError(reply.error.code === BRIDGE_ERROR_CODES.notConnected ? TEXT.notConnected : TEXT.failed(reply.error.message));
+      if (READ_REFUSALS.has(reply.error.code)) setRefusal({ key: `${template.id}|${mainId}|${readRepoIds.join()}`, message: reply.error.message });
+      else setError(reply.error.code === BRIDGE_ERROR_CODES.notConnected ? TEXT.notConnected : TEXT.failed(reply.error.message));
       return;
     }
     setText("");
     setPicked(undefined);
     setPicks(undefined);
+    setReads([]);
     collapse();
     onStarted(reply.data.itemId, { templateId: template.id, repoIds: command.repoIds });
   };
@@ -171,7 +218,27 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted }: NewWorkProps)
     void start();
   };
 
-  const toggleRepo = (id: string) => setPicks(repoIds.includes(id) ? repoIds.filter((chosen) => chosen !== id) : [...repoIds, id]);
+  const toggleRepo = (id: string) => {
+    const next = repoIds.includes(id) ? repoIds.filter((chosen) => chosen !== id) : [...repoIds, id];
+    setPicks(next);
+    // The repo the item lives in cannot also be one it only reads.
+    setReads((current) => current.filter((read) => !next.includes(read)));
+  };
+  const toggleRead = (id: string) => {
+    if (readIds.includes(id)) setReads(readIds.filter((read) => read !== id));
+    else if (readIds.length < MAX_READS) setReads([...readIds, id]);
+  };
+  // "Remove and start": the repos that cannot be read are dropped (the ones the engine named, else all picks) and the item starts with the rest.
+  const removeAndStart = () => {
+    const named = engineRefusal === undefined ? [] : namedIn(engineRefusal, readIds);
+    const dropped = facts !== undefined && facts.removable.length > 0 ? facts.removable : named.length > 0 ? named : readIds;
+    const keep = readIds.filter((id) => !dropped.includes(id));
+    setReads(keep);
+    void start(keep);
+  };
+  const way = facts === undefined ? undefined : wayOut(facts, reader, shown?.name ?? "");
+  const alsoReadSummary = !mayRead ? TEXT.alsoReadOff : readIds.length === 0 ? TEXT.alsoReadNone : readIds.length === 1 ? (readIds[0] ?? "") : TEXT.alsoReadCount(readIds.length);
+  const keptReads = !mayRead && readIds.length > 0;
   const uses = shown ? usesOf(shown, setup.connections) : [];
   const commands = shown ? commandsOf(shown, setup.repos, chosenRepos) : [];
   const agents = shown ? agentLines(shown) : [];
@@ -231,6 +298,36 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted }: NewWorkProps)
                 groups={[{ options: repos.map((repo) => ({ id: repo.id, label: repo.id })) }]}
                 onPick={toggleRepo}
               />
+              {shown !== undefined && (
+                <Picker
+                  label={TEXT.alsoRead}
+                  summary={alsoReadSummary}
+                  searchLabel={TEXT.searchAlsoRead}
+                  multi
+                  disabled={!mayRead}
+                  title={TEXT.alsoReadTitle}
+                  status={TEXT.picked(readIds.length)}
+                  {...(mainId !== undefined && { footer: TEXT.mainNotListed(mainId) })}
+                  selected={new Set(readIds)}
+                  groups={[
+                    {
+                      options: readChoices(setup.repos, mainId, readIds, reader).map((choice) => ({
+                        id: choice.id,
+                        label: choice.id,
+                        tag: choice.picked ? TEXT.readOnly : undefined,
+                        ...(choice.blocked !== undefined && {
+                          blocked: {
+                            mark: choice.blocked.mark,
+                            note: choice.blocked.note,
+                            ...(choice.blocked.settings === true && onOpenRepos !== undefined && { link: { label: TEXT.fixFolder, onClick: onOpenRepos } }),
+                          },
+                        }),
+                      })),
+                    },
+                  ]}
+                  onPick={toggleRead}
+                />
+              )}
               {uses.length > 0 && (
                 <span className="np-uses">
                   <span className="np-muted">{TEXT.uses}</span>
@@ -270,6 +367,70 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted }: NewWorkProps)
                 {warning}
               </p>
             ))}
+            {shown !== undefined && !mayRead && (
+              <p className="np-reads-off">
+                {TEXT.askOnly(shown.name, shown.kind === "task")}
+                {keptReads && ` ${TEXT.notRead(new Intl.ListFormat("en").format(readIds), ask?.name ?? "Ask")}`}
+              </p>
+            )}
+            {facts !== undefined && (
+              <div className="np-reads">
+                <ul className="np-read-list" aria-label={TEXT.alsoRead}>
+                  {facts.lines.map((line) => (
+                    <li key={line.id} className="np-read">
+                      <code className="np-read-id mono">{line.id}</code>
+                      <span className="np-muted">{line.part === "main repo" ? TEXT.mainRepo : TEXT.alsoReadPart}</span>
+                      <span className="np-read-sent">
+                        {line.problem === undefined ? (
+                          line.sent
+                        ) : (
+                          <>
+                            <StatusMark status={line.problem.mark} word="spoken" className="symbol" /> {line.problem.text}
+                          </>
+                        )}
+                      </span>
+                      {line.part === "also read" && (
+                        <Button variant="plain" className="np-read-remove" aria-label={TEXT.removeRead(line.id)} onClick={() => toggleRead(line.id)}>
+                          {markOf("failed").symbol}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <p className="np-read-changes">
+                  <span className="np-muted">{TEXT.changes}</span> {facts.changes}
+                </p>
+                {facts.refusal !== undefined && <p className="np-way">{facts.refusal}</p>}
+                {way !== undefined && (
+                  <>
+                    <p className="np-way">
+                      {way.text}
+                      {way.settings && onOpenRepos !== undefined && (
+                        <>
+                          {" "}
+                          <Button variant="link" inline onClick={onOpenRepos}>
+                            {TEXT.fixInSettings}
+                          </Button>
+                        </>
+                      )}
+                    </p>
+                    <Button variant="secondary" className="np-remove-start" disabled={busy} onClick={removeAndStart}>
+                      {TEXT.removeAndStart(way.remaining)}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {engineRefusal !== undefined && way === undefined && (
+              <div className="np-reads" role="alert">
+                <p className="np-way">
+                  <StatusMark status="failed" className="symbol" word="spoken" /> {engineRefusal}
+                </p>
+                <Button variant="secondary" className="np-remove-start" disabled={busy} onClick={removeAndStart}>
+                  {TEXT.removeAndStart(1 + (namedIn(engineRefusal, readIds).length > 0 ? readIds.length - namedIn(engineRefusal, readIds).length : 0))}
+                </Button>
+              </div>
+            )}
             {askLine && ask !== undefined && (
               <p className="np-suggest">
                 {TEXT.question(ask.name)}

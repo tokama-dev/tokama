@@ -460,6 +460,11 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
       bridge={bridge}
       setup={setup}
       repoId={page === "board" && views.view.kind === "repo" ? views.view.id : undefined}
+      onOpenRepos={() => {
+        setSettingsPage("repos");
+        setSettingsAgent(undefined);
+        setPage("settings");
+      }}
       onStarted={(itemId, begun) => {
         // The first item ends the checklist; the "Setup done" line follows it until it ends.
         // (The item's own event may have marked setup done already, without a line.)

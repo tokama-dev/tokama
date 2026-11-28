@@ -40,7 +40,7 @@ export interface ResultCardProps {
   /** "Read the write-up": the reader on that step's document. */
   readonly onRead: (stepIndex: number) => void;
   /** An Ask answer's "Start work from this…": New work opens with the question and the answer, and no template. Without it the card has no such link. */
-  readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly text: string }) => void) | undefined;
+  readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly noRepo?: true; readonly text: string }) => void) | undefined;
 }
 
 export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, onStartFrom }: ResultCardProps) {
@@ -52,8 +52,9 @@ export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, o
   const answer = item.templateId === ASK_ID || heading !== undefined;
   // An investigation that wrote evidence or a next step can start work from it, whatever its template.
   const text = answer || hasFindings(item) ? followUpText(item) : undefined;
-  const repoId = item.repoIds[0];
-  const startFrom = onStartFrom === undefined || text === undefined ? undefined : () => onStartFrom({ ...(repoId !== undefined && { repoId }), text });
+  // An answer that read several repos does not say where work belongs: Repo stays empty for the user to choose.
+  const repoId = item.reads === undefined ? item.repoIds[0] : undefined;
+  const startFrom = onStartFrom === undefined || text === undefined ? undefined : () => onStartFrom({ ...(repoId !== undefined && { repoId }), ...(item.reads !== undefined && { noRepo: true as const }), text });
   return (
     <section className="result-card" aria-label={TEXT.label} data-columns={columns || undefined}>
       <div className="rc-main">
@@ -193,6 +194,11 @@ function Row({ row }: { readonly row: ResultRow }) {
         )}
         {moreOpen && <span className="rc-detail">{more.join("; ")}</span>}
         {row.detail !== undefined && <span className="rc-detail mono">{row.detail}</span>}
+        {row.repoLines?.map((line) => (
+          <span key={line} className="rc-detail">
+            {line}
+          </span>
+        ))}
       </dd>
     </div>
   );

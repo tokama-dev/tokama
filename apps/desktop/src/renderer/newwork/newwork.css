@@ -250,3 +250,115 @@
   font-size: var(--text-md);
 }
 
+/* "Also read" is off for a template that works in one repo: dashed, so it reads as switched off and not as missing. */
+.np-trigger:disabled {
+  border-style: dashed;
+  background: transparent;
+}
+
+/* The list with a title (Also read) holds reasons in words: wider and taller, and it grows left from its button so it stays in the window. */
+.np-popup[data-wide] {
+  right: 0;
+  left: auto;
+  width: min(420px, calc(100vw - 32px));
+}
+
+.np-popup[data-wide] .np-list {
+  max-height: 360px;
+}
+
+.np-popup-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin: 0;
+  padding: var(--space-4) var(--space-8) var(--space-8);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.np-popup-foot {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-8) var(--space-8) var(--space-2);
+  border-top: 1px solid var(--hairline);
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+/* A repo that cannot be picked: greyed, its reason in words under its name. */
+.np-option[data-blocked] {
+  flex-wrap: wrap;
+  padding-top: var(--space-6);
+  padding-bottom: var(--space-6);
+  color: var(--muted);
+  cursor: default;
+}
+
+.np-check[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.np-check[data-tone="fail"] {
+  color: var(--fail);
+}
+
+.np-why {
+  flex-basis: 100%;
+  padding-left: calc(var(--space-12) + var(--space-8));
+  color: var(--text-2);
+  font-size: var(--text-md);
+}
+
+.np-reads {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.np-read-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.np-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  min-height: 34px;
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-md);
+}
+
+/* Name and part first; what is sent takes the rest of the line, or a line of its own when it does not fit. */
+.np-read-id {
+  min-width: 11rem;
+}
+
+.np-read-sent {
+  flex: 1 1 16rem;
+  overflow-wrap: anywhere;
+}
+
+.np-read-remove {
+  min-width: 28px;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.np-read-changes,
+.np-reads-off,
+.np-way {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-md);
+}
+
+.np-remove-start {
+  align-self: flex-start;
+}
+

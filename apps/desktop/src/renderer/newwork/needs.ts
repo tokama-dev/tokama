@@ -1,9 +1,11 @@
 // What New work needs before it can start, and the small texts it derives from a template.
 // The template's `start.needs` says whether Start asks for a repo; for now an item runs in exactly
 // one, and always starts from a description. Pure functions of the setup and the form, so the rules are testable without the screen.
-import type { AgentSummary, ConnectionSummary, ItemKind, RepoSummary, TemplateSummary } from "@tokama/core";
+import type { AgentSummary, ConnectionSummary, ItemKind, RepoSummary, TemplateStep, TemplateSummary } from "@tokama/core";
+import { backendOf } from "../brand/backends/index.js";
 import { stepAgent } from "../drawer/describe.js";
 import { CHANGES_CODE_NOTE, READ_ONLY_NOTE } from "../templates/describe.js";
+import { type Mark, markOf } from "../ui/status.js";
 
 export const NEEDS = {
   template: "Choose a template",
@@ -101,6 +103,137 @@ export function usesOf(template: TemplateSummary, connections: readonly Connecti
 /** The built-in template for repos without checks: the engineer approves the diff instead. */
 export const QUICK_CHANGE_ID = "builtin/quick-change";
 export const ASK_ID = "builtin/ask";
+
+/** The most repos an item reads besides its own. */
+export const MAX_READS = 2;
+
+/** Whether the template may read other repos, read-only: in the alpha only Ask. */
+export const readsAllowed = (template: Pick<TemplateSummary, "id"> | undefined): boolean => template?.id === ASK_ID;
+
+/** Who reads the code of the chosen repos, and where that agent runs. */
+export interface Reader {
+  readonly name: string;
+  /** The AI CLI's name ("Claude Code"). */
+  readonly backend: string;
+  readonly cloud: boolean;
+  /** Only Claude Code keeps its file tools inside the item's folder: the engine refuses reads on another CLI. */
+  readonly claudeCode: boolean;
+}
+
+/** The agent of the template's first step that has one; none for a template of Tokama's own steps. */
+export function readerOf(template: { readonly steps: readonly Pick<TemplateStep, "agentId" | "data">[] } | undefined, agents: readonly AgentSummary[]): Reader | undefined {
+  const steps = template?.steps.filter((step) => step.agentId !== undefined) ?? [];
+  const first = steps[0];
+  if (first === undefined) return undefined;
+  const agent = stepAgent(first, agents);
+  const all = steps.map((step) => stepAgent(step, agents));
+  return {
+    name: agent.name,
+    backend: agent.cliId === undefined ? agent.name : backendOf(agent.cliId).name,
+    cloud: all.some((one) => one.runsOn === "cloud"),
+    claudeCode: all.every((one) => one.cliId === "claude-code"),
+  };
+}
+
+export interface ReadChoice {
+  readonly id: string;
+  readonly picked: boolean;
+  /** Why the repo cannot be picked now: it stays in the list with this reason. */
+  readonly blocked?: Blocked;
+}
+
+const list = new Intl.ListFormat("en", { type: "conjunction" });
+const folderOf =(repo: Pick<RepoSummary, "id" | "path">): string => repo.path ?? repo.id;
+
+/** Why a repo cannot be read by this reader now, in words; undefined when it can. */
+export function unreadable(repo: RepoSummary, reader: Reader | undefined): Blocked | undefined {
+  if (repo.folder === "missing") return { kind: "missing", mark: markOf("warning"), note: `Folder not found: ${folderOf(repo)}.`, settings: true };
+  if (repo.localOnly === true && reader?.cloud === true) {
+    return { kind: "local_only", mark: markOf("failed", "refused"), note: `Local-only repo. ${reader.name} runs on ${reader.backend}, so its code cannot be sent.` };
+  }
+  return undefined;
+}
+
+interface Blocked {
+  readonly kind: "missing" | "local_only" | "gone" | "full";
+  readonly mark: Mark;
+  readonly note: string;
+  readonly settings?: true;
+}
+
+/**
+ * The list under "Also read": every repo but the item's own, in the setup's order. A repo that
+ * cannot be read stays with its reason; once two are picked the others say to remove one first.
+ * A picked repo can always be removed.
+ */
+export function readChoices(repos: readonly RepoSummary[], mainId: string | undefined, picks: readonly string[], reader: Reader | undefined): readonly ReadChoice[] {
+  return repos
+    .filter((repo) => repo.id !== mainId)
+    .map((repo) => {
+      if (picks.includes(repo.id)) return { id: repo.id, picked: true };
+      const blocked = unreadable(repo, reader) ?? (picks.length >= MAX_READS ? { kind: "full" as const, mark: markOf("unknown", "full"), note: `${MAX_READS} picked · remove one first` } : undefined);
+      return { id: repo.id, picked: false, ...(blocked !== undefined && { blocked }) };
+    });
+}
+
+export interface ReadLine {
+  readonly id: string;
+  readonly part: "main repo" | "also read";
+  /** What is sent where: "code the agent reads → Claude Code". */
+  readonly sent: string;
+  /** Why Start refuses because of this repo. */
+  readonly problem?: { readonly kind: Blocked["kind"]; readonly mark: Mark; readonly text: string; readonly settings?: true };
+}
+
+export interface ReadFacts {
+  /** The main repo first, then the repos picked to read: one line each. */
+  readonly lines: readonly ReadLine[];
+  /** "nothing · Ask is read-only in all 3 repos". */
+  readonly changes: string;
+  /** Why Start refuses for the whole setup, not for one repo (the agent is not on Claude Code). */
+  readonly refusal: string | undefined;
+  /** The picked repos that cannot be read: removing them is the way out. */
+  readonly removable: readonly string[];
+  /** Why Start is off because of what is read; undefined when every repo can be read. */
+  readonly reason: string | undefined;
+}
+
+/** What is read and sent, per repo, for the main repo and the repos picked to read; undefined while nothing is picked. */
+export function readFacts(repos: readonly RepoSummary[], mainId: string | undefined, picks: readonly string[], reader: Reader | undefined, templateName: string): ReadFacts | undefined {
+  if (mainId === undefined || picks.length === 0) return undefined;
+  const sent = reader === undefined ? "code the agent reads" : reader.cloud ? `code the agent reads → ${reader.backend}` : "code the agent reads stays on this computer";
+  const lines: ReadLine[] = [mainId, ...picks].map((id, index) => {
+    const repo = repos.find((candidate) => candidate.id === id);
+    const part = index === 0 ? "main repo" : "also read";
+    const found = repo === undefined ? { kind: "gone" as const, mark: markOf("warning"), note: "No longer set up." } : unreadable(repo, reader);
+    const text = found === undefined ? undefined : found.kind === "local_only" ? `Local-only: its code may not go to ${reader?.backend ?? "a cloud agent"}` : found.note;
+    const problem = found === undefined || text === undefined ? undefined : { kind: found.kind, mark: found.mark, text, ...("settings" in found && found.settings === true && { settings: true as const }) };
+    return { id, part, sent, ...(problem !== undefined && { problem }) };
+  });
+  const removable = lines.filter((line) => line.part === "also read" && line.problem !== undefined).map((line) => line.id);
+  const refusal = reader !== undefined && !reader.claudeCode ? `${templateName} reads other repos only on Claude Code for now: ${reader.name} runs on ${reader.backend}.` : undefined;
+  const stuck = lines.find((line) => line.problem !== undefined);
+  const reason = refusal ?? (removable.length > 0 ? `Fix or remove ${list.format(removable)} to start.` : stuck === undefined ? undefined : `${stuck.id}: ${stuck.problem?.text}`);
+  return { lines, changes: `nothing · ${templateName} is read-only in all ${lines.length} repos`, refusal, removable, reason };
+}
+
+/**
+ * The way out of a refused read, in words: remove the repos that cannot be read (or fix a missing
+ * folder), and when the cause is a cloud agent say so. The count is how many repos the item then reads.
+ */
+export function wayOut(facts: ReadFacts, reader: Reader | undefined, templateName: string): { readonly text: string; readonly settings: boolean; readonly remaining: number } | undefined {
+  if (facts.removable.length === 0) return undefined;
+  const names = new Intl.ListFormat("en", { type: "disjunction" }).format(facts.removable);  const kinds = new Set(facts.lines.filter((line) => facts.removable.includes(line.id)).map((line) => line.problem?.kind));
+  const settings = kinds.has("missing");
+  const cloud = kinds.has("local_only") && reader !== undefined ? `${reader.name} runs on ${reader.backend}, in the cloud. ` : "";
+  const text = kinds.has("local_only") && !settings ? `${cloud}Remove ${names}, or give ${templateName} an agent that runs on this computer.` : `${cloud}Remove ${names}${settings ? ", or set its new folder in" : "."}`;
+  return { text, settings, remaining: facts.lines.length - facts.removable.length };
+}
+
+/** The repos a refused start names, from the engine's message: ids are lower-case words and hyphens, so a whole-word match is exact. */
+export function namedIn(message: string, ids: readonly string[]): readonly string[] {
+  return ids.filter((id) => new RegExp(`(^|[^a-z0-9-])${id.replace(/[^a-z0-9-]/g, "")}($|[^a-z0-9-])`).test(message));
+}
 
 export interface NoChecks {
   /** Why the template cannot run on the chosen repo. */
