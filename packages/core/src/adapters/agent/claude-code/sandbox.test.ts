@@ -44,6 +44,21 @@ describe("sandboxSettings", () => {
     expect(JSON.stringify(sandbox)).not.toContain(worktree);
   });
 
+  it("closes read-only copies inside the writable folder to writes and the Edit tool, and never to reads", () => {
+    const copies = [`${worktree}/orders-api`, `${worktree}/payments-api`];
+    const spec: SandboxSpec = { writableRoot: worktree, readOnlyRoots: copies, network: net() };
+    const { permissions, sandbox } = sandboxSettings(spec, { callDirs: [callDir], callFiles, tokamaHome: "~/.tokama", cacheDirs: [] }) as {
+      permissions: { deny: string[] };
+      sandbox: { filesystem: { allowWrite: string[]; denyWrite: string[]; denyRead: string[] } };
+    };
+    expect(permissions.deny).toEqual(["Bash(dangerouslyDisableSandbox:true)", ...copies.map((copy) => `Edit(/${copy}/**)`)]);
+    expect(sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining(copies));
+    // A folder in `denyRead` would be hidden from the agent (on Linux, swapped for an empty one).
+    for (const copy of copies) expect(sandbox.filesystem.denyRead.some((path) => path.startsWith(copy))).toBe(false);
+    // The writable folder itself is the working directory: it is listed nowhere.
+    expect(JSON.stringify(sandbox.filesystem)).not.toContain(`"${worktree}"`);
+  });
+
   it("closes a read-only repo to writes and to the Edit tool, and passes the hosts, for a scratch folder", () => {
     const scratch = "/home/northwind-dev/.local/share/tokama-scratch/item-0b9f3c1e";
     const spec: SandboxSpec = { writableRoot: scratch, readOnlyRoots: ["/home/northwind-dev/src/orders-api"], network: net("northwind.example.com", "*.blob.example.net:443") };

@@ -47,6 +47,10 @@ export const ITEM_IDS = {
   imageSwap: "item_1a2b3c4d-0016-4a1b-8c1d-000000000016",
   /** A Plan and build task whose Plan step waits for approval, and whose agent wrote no choice, reach and risk lines. */
   planNoLines: "item_1a2b3c4d-0018-4a1b-8c1d-000000000018",
+  /** An Ask item that read two more repos and ended done: its answer names the repo the cause is in. */
+  askRepos: "item_1a2b3c4d-0019-4a1b-8c1d-000000000019",
+  /** An Ask item that reads two more repos and is still running. */
+  askReposRunning: "item_1a2b3c4d-001a-4a1b-8c1d-00000000001a",
 } as const;
 
 const agents = {
@@ -219,6 +223,11 @@ export const sampleSetup = {
     { id: "orders-api", baseBranch: "main", checks: ["pnpm test", "pnpm lint"], setup: "pnpm install --frozen-lockfile", path: "~/code/orders-api" },
     { id: "checkout-web", baseBranch: "main", checks: ["npm test"] },
     { id: "inventory-service", baseBranch: "develop", checks: [] },
+    { id: "payments-api", baseBranch: "main", checks: [], path: "~/code/payments-api" },
+    // Kept on this machine: no cloud agent may read it, also as a repo an Ask only reads.
+    { id: "ledger", baseBranch: "main", checks: [], path: "~/code/ledger", localOnly: true },
+    // Its folder is not there now.
+    { id: "archive-api", baseBranch: "main", checks: [], path: "~/code/archive-api", folder: "missing" },
   ],
   connections: [
     { id: "app-insights-prod", name: "App Insights · prod", type: "App Insights" },
@@ -893,6 +902,60 @@ function rawItems(now: number): RawItem[] {
       })),
       outcome: { kind: "done", detail: "Nothing changed: the output is the result." },
       finish: { worktreeRemoved: true },
+    },
+    {
+      ...base,
+      id: ITEM_IDS.askRepos,
+      kind: "investigation",
+      templateId: templates.ask.id,
+      title: "Why is the customer name cut at 40 characters on the order page?",
+      text: "Why is the customer name cut at 40 characters on the order page?",
+      repoIds: ["orders-api"],
+      reads: [
+        { repoId: "orders-api", folder: "orders-api", role: "main", branch: "main", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", opened: 6 },
+        { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: "b2c3d4e5f60718293a4b5c6d7e8f901234567890", opened: 3 },
+        { repoId: "inventory-service", folder: "inventory-service", role: "also", branch: "develop", commit: "c3d4e5f60718293a4b5c6d7e8f90123456789012", opened: 0 },
+      ],
+      privacy: "local_and_cloud",
+      state: "done",
+      createdAt: ago(now, 80),
+      cardLine: "The cause is in payments-api: a 40-character column.",
+      steps: steps(templates.ask, ["passed"]).map((step) => ({
+        ...step,
+        attempts: [{ attempt: 1, result: "passed", checks: [], said: { ...SAID_ANSWER, headline: "The cause is in payments-api: customer_name is a 40-character column and the insert cuts it silently.", points: ["payments-api/db/schema.sql:42 declares varchar(40).", "orders-api sends the whole name."],
+            morePoints: 0,
+            findings: {
+              evidence: [
+                { where: "payments-api/db/schema.sql:42", what: "customer_name is varchar(40)" },
+                { where: "payments-api/src/orders/insert.ts:18", what: "the insert cuts the name to 40 characters without an error" },
+                { where: "orders-api/src/orders/page.ts:12", what: "the page shows the name as stored" },
+              ],
+              moreEvidence: 0,
+              next: "Widen the column in payments-api, then rerun the order page test.",
+            },
+          } }],
+      })),
+      outcome: { kind: "done", detail: "Nothing changed: the output is the result." },
+      finish: { worktreeRemoved: true },
+    },
+    {
+      ...base,
+      id: ITEM_IDS.askReposRunning,
+      kind: "investigation",
+      templateId: templates.ask.id,
+      title: "Which service sets the order status to shipped?",
+      text: "Which service sets the order status to shipped?",
+      repoIds: ["orders-api"],
+      reads: [
+        { repoId: "orders-api", folder: "orders-api", role: "main", branch: "main", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" },
+        { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: "b2c3d4e5f60718293a4b5c6d7e8f901234567890" },
+        { repoId: "inventory-service", folder: "inventory-service", role: "also", branch: "develop", commit: "c3d4e5f60718293a4b5c6d7e8f90123456789012" },
+      ],
+      privacy: "local_and_cloud",
+      state: "running",
+      createdAt: ago(now, 2),
+      cardLine: "reading payments-api",
+      steps: steps(templates.ask, ["running"], { 0: "reading payments-api" }),
     },
     {
       ...base,

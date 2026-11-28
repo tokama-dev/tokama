@@ -21,6 +21,10 @@ export const RepoSummarySchema = z.strictObject({
   setup: command.optional(),
   /** The repo's folder on the engine's machine, for display, with the home folder as `~`. */
   path: z.string().min(1).max(4096).optional(),
+  /** `missing` when the repo's folder is not there now: it cannot be read or started in. Absent otherwise. */
+  folder: z.literal("missing").optional(),
+  /** The repo's code stays on this machine: no cloud agent may read it, also as a repo an item only reads. Absent when it may go to a cloud agent. */
+  localOnly: z.literal(true).optional(),
 });
 
 export const ConnectionSummarySchema = z.strictObject({

@@ -1,6 +1,7 @@
 // What is set up on this machine, read fresh from Tokama's home folder and the repos: repos,
 // agents (personal, each repo's shared ones, built-in) and templates. Reading never fails: a file
 // that does not load becomes a config problem and the rest still loads.
+import { existsSync } from "node:fs";
 import {
   cutText,
   displayPath,
@@ -213,7 +214,7 @@ export function toSetup(config: Config, health: Health): Setup {
     return [templateSummary(template, agentsFor(config, template), warnings)];
   });
   return {
-    repos: config.repos.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: repo.checks.filter((check) => check.length <= 500).slice(0, 20), ...(repo.setup === undefined ? {} : { setup: repo.setup }), path: displayPath(repo.path) })),
+    repos: config.repos.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: repo.checks.filter((check) => check.length <= 500).slice(0, 20), ...(repo.setup === undefined ? {} : { setup: repo.setup }), path: displayPath(repo.path), ...(existsSync(repo.path) ? {} : { folder: "missing" as const }) })),
     connections: [],
     agents,
     templates,

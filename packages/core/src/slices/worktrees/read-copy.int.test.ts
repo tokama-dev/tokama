@@ -1,0 +1,223 @@
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createGit, type Git } from "../../kernel/git/index.js";
+import { createProcessRunner } from "../../kernel/process/index.js";
+import type { ItemId } from "../../kernel/schemas/index.js";
+import { checkReadCopy, createReadCopy, createWorktree, readCopyPath, removeItemFolder, removeReadCopy, worktreePath, type ReadCopy, type WorktreeRepo } from "./index.js";
+
+const SLOW = { timeout: 30_000 };
+const ITEM = "item_019a1b2c-3d4e-7f00-8a9b-00000b9f12ab" as ItemId;
+
+let root: string;
+let home: string;
+let git: Git;
+let orders: WorktreeRepo;
+let payments: string;
+
+async function plain(cwd: string, ...args: string[]): Promise<string> {
+  const out: string[] = [];
+  const errors: string[] = [];
+  const runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+  const result = await runner.run({ command: { argv: ["git", ...args] }, cwd, env: { GIT_CONFIG_NOSYSTEM: "1" }, stdout: { onLine: (line) => out.push(line) }, stderr: { onLine: (line) => errors.push(line) } });
+  if (result.kind !== "finished" || result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${errors.join("\n")}`);
+  return out.join("\n").replace(/\n+$/, "");
+}
+
+async function repoWith(name: string, files: Record<string, string>): Promise<string> {
+  const path = join(root, name);
+  mkdirSync(path);
+  await plain(path, "init", "-q", "-b", "main");
+  await plain(path, "config", "user.name", "Test");
+  await plain(path, "config", "user.email", "test@example.com");
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(path, file), text);
+  await plain(path, "add", "-A");
+  await plain(path, "commit", "-q", "-m", "seed");
+  return path;
+}
+
+const value = <T,>(result: { ok: true; value: T } | { ok: false; error: unknown }): T => {
+  if (!result.ok) throw new Error(`expected ok, got ${JSON.stringify(result.error)}`);
+  return result.value;
+};
+
+/** The item's folder, the copy of payments-api in it, and the commit it shows. */
+async function setup(): Promise<{ folder: string; copy: ReadCopy }> {
+  const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+  const folder = join(orders.path, ".tokama", "wt", "0b9f12ab");
+  expect(worktreePath(orders.path, main)).toBe(join(folder, "orders-api"));
+  const commit = await plain(payments, "rev-parse", "main");
+  return { folder, copy: { repoPath: payments, path: readCopyPath(folder, "payments-api"), commit } };
+}
+
+beforeEach(async () => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-read-copy-test-")));
+  home = join(root, "home");
+  mkdirSync(home);
+  const path = await repoWith("orders-api", { "a.txt": "one\n" });
+  orders = { path, baseBranch: "main", worktreeFolder: ".tokama/wt" };
+  payments = await repoWith("payments-api", { "schema.sql": "name varchar(40)\n" });
+  git = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
+}, SLOW.timeout);
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("createWorktree with a subfolder", () => {
+  it("puts the worktree inside the item's folder, so copies fit beside it", SLOW, async () => {
+    const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+    expect(main.folder).toBe(".tokama/wt/0b9f12ab/orders-api");
+    expect(readFileSync(join(worktreePath(orders.path, main), "a.txt"), "utf8")).toBe("one\n");
+    expect(await plain(orders.path, "status", "--porcelain", "--untracked-files=all")).toBe("");
+  });
+});
+
+describe("createReadCopy", () => {
+  it("makes a detached copy at the commit, with the files of that commit only", SLOW, async () => {
+    const { copy } = await setup();
+    // Work the engineer has not committed is not in the copy, and a later commit is not either.
+    writeFileSync(join(payments, "schema.sql"), "name varchar(255)\n");
+    writeFileSync(join(payments, "dirty.txt"), "secret\n");
+    value(await createReadCopy(git, copy, { fresh: true }));
+    expect(readFileSync(join(copy.path, "schema.sql"), "utf8")).toBe("name varchar(40)\n");
+    expect(existsSync(join(copy.path, "dirty.txt"))).toBe(false);
+    expect(await plain(copy.path, "rev-parse", "HEAD")).toBe(copy.commit);
+    expect(await plain(copy.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("HEAD");
+    expect(await plain(payments, "status", "--porcelain")).toBe(" M schema.sql\n?? dirty.txt");
+    expect(value(await checkReadCopy(git, copy))).toBe("unchanged");
+  });
+
+  it("keeps an unchanged copy, makes a deleted one again, and refuses a changed one", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    value(await createReadCopy(git, copy, { fresh: false }));
+    rmSync(copy.path, { recursive: true });
+    expect(value(await checkReadCopy(git, copy))).toBe("missing");
+    value(await createReadCopy(git, copy, { fresh: false }));
+    expect(value(await checkReadCopy(git, copy))).toBe("unchanged");
+    writeFileSync(join(copy.path, "schema.sql"), "changed\n");
+    const refused = await createReadCopy(git, copy, { fresh: false });
+    expect(refused).toMatchObject({ ok: false, error: { reason: "folder" } });
+    expect(readFileSync(join(copy.path, "schema.sql"), "utf8")).toBe("changed\n");
+  });
+
+  it("replaces a half-made copy when nothing was recorded yet", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    writeFileSync(join(copy.path, "schema.sql"), "half\n");
+    value(await createReadCopy(git, copy, { fresh: true }));
+    expect(value(await checkReadCopy(git, copy))).toBe("unchanged");
+  });
+
+  it("refuses a commit the repo no longer has, and a folder that is not a repo id", SLOW, async () => {
+    const { copy, folder } = await setup();
+    expect(await createReadCopy(git, { ...copy, commit: "0".repeat(40) }, { fresh: true })).toMatchObject({ ok: false, error: { reason: "commit" } });
+    expect(await createReadCopy(git, { ...copy, path: join(folder, ".claude") }, { fresh: true })).toMatchObject({ ok: false });
+  });
+});
+
+describe("checkReadCopy", () => {
+  it("sees a changed file, a new file, a deleted file, a moved HEAD and a new commit", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    const schema = join(copy.path, "schema.sql");
+    writeFileSync(schema, "changed\n");
+    expect(value(await checkReadCopy(git, copy))).toBe("changed");
+    await plain(copy.path, "checkout", "-q", "--", "schema.sql");
+    expect(value(await checkReadCopy(git, copy))).toBe("unchanged");
+    writeFileSync(join(copy.path, "new.txt"), "x\n");
+    expect(value(await checkReadCopy(git, copy))).toBe("changed");
+    rmSync(join(copy.path, "new.txt"));
+    rmSync(schema);
+    expect(value(await checkReadCopy(git, copy))).toBe("changed");
+    await plain(copy.path, "checkout", "-q", "--", "schema.sql");
+    await plain(copy.path, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "moved");
+    expect(value(await checkReadCopy(git, copy))).toBe("changed");
+  });
+
+  it("leaves a file the repo ignores out, as the other checks of an item do", SLOW, async () => {
+    const path = await repoWith("inventory-service", { ".gitignore": "cache/\n", "x.txt": "x\n" });
+    const { folder } = await setup();
+    const copy: ReadCopy = { repoPath: path, path: readCopyPath(folder, "inventory-service"), commit: await plain(path, "rev-parse", "main") };
+    value(await createReadCopy(git, copy, { fresh: true }));
+    mkdirSync(join(copy.path, "cache"));
+    writeFileSync(join(copy.path, "cache", "a"), "x\n");
+    expect(value(await checkReadCopy(git, copy))).toBe("unchanged");
+  });
+
+  it("reads a folder that is not a directory as changed", SLOW, async () => {
+    const { copy, folder } = await setup();
+    symlinkSync(payments, join(folder, "payments-api"));
+    expect(value(await checkReadCopy(git, copy))).toBe("changed");
+  });
+});
+
+describe("removeReadCopy", () => {
+  it("removes the copy and git's entry for it, and leaves the repo and its branches alone", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    writeFileSync(join(copy.path, "schema.sql"), "changed\n");
+    value(await removeReadCopy(git, copy));
+    expect(existsSync(copy.path)).toBe(false);
+    expect(await plain(payments, "worktree", "list", "--porcelain")).not.toContain("payments-api/.tokama");
+    expect(await plain(payments, "branch", "--list")).toContain("main");
+    expect(readFileSync(join(payments, "schema.sql"), "utf8")).toBe("name varchar(40)\n");
+    // Again, with nothing there: done.
+    value(await removeReadCopy(git, copy));
+  });
+
+  it("removes the entry of a copy whose folder was deleted", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    rmSync(copy.path, { recursive: true });
+    value(await removeReadCopy(git, copy));
+    expect(await plain(payments, "worktree", "list", "--porcelain")).not.toContain(copy.path);
+  });
+
+  it("never removes an item's own worktree, which is on a branch", SLOW, async () => {
+    const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+    const path = worktreePath(orders.path, main);
+    value(await removeReadCopy(git, { repoPath: orders.path, path }));
+    expect(existsSync(path)).toBe(true);
+    expect(await plain(orders.path, "rev-parse", "--abbrev-ref", "tokama/0b9f12ab")).toBe("tokama/0b9f12ab");
+  });
+});
+
+describe("removeItemFolder", () => {
+  it("removes a folder that holds only the empty files and folders the sandbox leaves", SLOW, async () => {
+    const { folder } = await setup();
+    mkdirSync(join(folder, ".claude", ".cc-writes"), { recursive: true });
+    writeFileSync(join(folder, ".bashrc"), "");
+    // The item's own worktree is gone, as after a discard.
+    rmSync(join(folder, "orders-api"), { recursive: true });
+    await plain(orders.path, "worktree", "prune");
+    expect(await removeItemFolder(folder)).toEqual({ removed: true, left: [] });
+    expect(existsSync(folder)).toBe(false);
+    expect(lstatSync(join(orders.path, ".tokama", "wt")).isDirectory()).toBe(true);
+  });
+
+  it("keeps a folder that holds anything else, and deletes nothing in it", SLOW, async () => {
+    const { folder } = await setup();
+    writeFileSync(join(folder, "notes.txt"), "mine\n");
+    writeFileSync(join(folder, ".bashrc"), "");
+    const kept = await removeItemFolder(folder);
+    expect(kept.removed).toBe(false);
+    expect(kept.left.sort()).toEqual(["notes.txt", "orders-api"]);
+    expect(existsSync(join(folder, ".bashrc"))).toBe(true);
+    expect(existsSync(join(folder, "orders-api", "a.txt"))).toBe(true);
+  });
+
+  it("keeps a placeholder with content or a link, and treats a missing folder as done", SLOW, async () => {
+    const { folder } = await setup();
+    rmSync(join(folder, "orders-api"), { recursive: true });
+    writeFileSync(join(folder, ".bashrc"), "export X=1\n");
+    expect(await removeItemFolder(folder)).toEqual({ removed: false, left: [".bashrc"] });
+    rmSync(join(folder, ".bashrc"));
+    symlinkSync(root, join(folder, ".idea"));
+    expect(await removeItemFolder(folder)).toEqual({ removed: false, left: [".idea"] });
+    rmSync(join(folder, ".idea"));
+    expect(await removeItemFolder(folder)).toEqual({ removed: true, left: [] });
+    expect(await removeItemFolder(folder)).toEqual({ removed: true, left: [] });
+  });
+});

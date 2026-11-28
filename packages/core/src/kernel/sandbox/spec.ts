@@ -5,7 +5,7 @@ import { err, ok, type Result } from "../result/index.js";
 export interface SandboxSpec {
   /** The one folder commands may write to. Must be the call's working directory. */
   readonly writableRoot: string;
-  /** Folders the agent may read but never write. */
+  /** Folders the agent may read but never write. One inside `writableRoot` is a carve-out of it. */
   readonly readOnlyRoots: readonly string[];
   readonly network: NetworkPolicy;
 }
@@ -141,7 +141,9 @@ export function checkSandboxSpec(spec: SandboxSpec, context: SandboxContext): Re
   const readOnlyRoots: string[] = [];
   for (const root of spec.readOnlyRoots.map((path) => resolve(path))) {
     if (isWithin(root, home) || isWithin(home, root)) return err("Tokama's own folder is closed to agents, so it cannot be a read-only folder");
-    if (isWithin(root, writableRoot) || isWithin(writableRoot, root)) return err(`the read-only folder "${root}" overlaps the writable folder`);
+    // A read-only folder strictly inside the writable one is a carve-out: the writable folder
+    // holds copies of code the agent may read but not change. One that is or holds it is refused.
+    if (isWithin(writableRoot, root)) return err(`the read-only folder "${root}" overlaps the writable folder`);
     readOnlyRoots.push(root);
   }
   const allow: string[] = [];

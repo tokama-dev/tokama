@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import {
   type AgentSummary,
+  checkReadRepoIds,
   type Clock,
   type Command,
   type CommandErrorCode,
@@ -264,6 +265,26 @@ export class SampleEngine {
     if (template.kind === "task" && command.repoIds.length === 0) {
       return err({ code: "invalid_request", message: "a task needs at least one repo" });
     }
+    const mainId = command.repoIds[0];
+    let reads: ItemRecord["reads"];
+    if (command.readRepoIds !== undefined && mainId !== undefined) {
+      const cloud = template.steps.some((step) => this.setup.agents.find((agent) => agent.id === step.agentId)?.runsOn === "cloud");
+      const checked = checkReadRepoIds({
+        template: { ref: template.id, name: template.name, uses: { repos: { picked: template.id === "builtin/ask" ? "read" : "edit" } } } as never,
+        mainRepoId: mainId,
+        readRepoIds: command.readRepoIds,
+        repo: (id) => this.setup.repos.find((repo) => repo.id === id),
+        cloud,
+      });
+      if (!checked.ok) return err({ code: checked.error.code, message: checked.error.message });
+      const gone = command.readRepoIds.find((id) => this.setup.repos.find((repo) => repo.id === id)?.folder === "missing");
+      if (gone !== undefined) return err({ code: "read_repo_unusable", message: `${gone} cannot be read now: its folder is missing.` });
+      const branch = (id: string) => this.setup.repos.find((repo) => repo.id === id)?.baseBranch ?? "main";
+      reads = [
+        { repoId: mainId, folder: mainId, role: "main", branch: branch(mainId) },
+        ...checked.value.map((repoId) => ({ repoId, folder: repoId, role: "also" as const, branch: branch(repoId), commit: "d4e5f60718293a4b5c6d7e8f9012345678901234" })),
+      ];
+    }
     const item: ItemRecord = {
       schemaVersion: 1,
       id: `item_${randomUUID()}` as ItemId,
@@ -272,6 +293,7 @@ export class SampleEngine {
       title: titleOf(command.text),
       text: command.text,
       repoIds: [...new Set(command.repoIds)],
+      ...(reads !== undefined && { reads }),
       privacy: template.steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud",
       state: "queued",
       createdAt: this.clock.now(),

@@ -2,7 +2,7 @@
 // home, and a scripted agent runtime in place of Claude Code. Start, checks and commit; a
 // decision; stop; and a restart while a step runs.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
@@ -570,6 +570,61 @@ finish: [commit]
       message: 'The repo id "builtin" is reserved: template names start with builtin/ and personal/, so this repo\'s templates are not loaded. Rename the repo in repos.yaml.',
     });
     expect(setup.data.templates.map((t) => t.id)).toEqual(["builtin/quick-fix", "builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only"]);
+  });
+
+  it("starts an Ask that reads two more repos at their last commits, and refuses each case with its code", SLOW, async () => {
+    const others: string[] = [];
+    for (const name of ["payments-api", "inventory-service"]) {
+      const path = join(root, name);
+      mkdirSync(path);
+      writeFileSync(join(path, "schema.sql"), `-- ${name}\n`);
+      const sh = (...args: string[]) => spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: path, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+      sh("init", "-q", "-b", "main");
+      sh("add", "-A");
+      sh("commit", "-q", "-m", "seed");
+      // Work that is not committed is not read.
+      writeFileSync(join(path, "draft.txt"), "not committed\n");
+      others.push(`  - id: ${name}\n    path: ${path}\n    base_branch: main\n    checks: []\n`);
+    }
+    // A repo that is set up but whose folder is gone.
+    others.push(`  - id: archive-api\n    path: ${join(root, "archive-api")}\n    base_branch: main\n    checks: []\n`);
+    writeFileSync(join(home, "repos.yaml"), `${readFileSync(join(home, "repos.yaml"), "utf8")}${others.join("")}`);
+    const runtime = scripted([{ writes: {}, says: "The cause is in payments-api." }]);
+    const { client } = await engine(runtime);
+    const code = async (command: Partial<Extract<CommandInput, { type: "start_item" }>>) => {
+      const reply = await client.command({ type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "Why is the name cut?", ...command });
+      return reply.ok ? "started" : reply.error.code;
+    };
+    expect(await code({ templateId: "builtin/quick-fix", readRepoIds: ["payments-api" as never] })).toBe("reads_not_allowed");
+    expect(await code({ readRepoIds: ["payments-api", "inventory-service", "archive-api"] as never })).toBe("too_many_reads");
+    expect(await code({ readRepoIds: ["billing" as never] })).toBe("read_repo_unknown");
+    expect(await code({ readRepoIds: ["archive-api" as never] })).toBe("read_repo_unusable");
+    expect(await code({ readRepoIds: ["orders-api" as never] })).toBe("invalid_request");
+    expect(runtime.requests).toHaveLength(0);
+
+    // An Ask whose agent runs on another CLI cannot read other repos: only Claude Code keeps its file tools in the item's folder.
+    mkdirSync(join(home, "agents"));
+    writeFileSync(join(home, "agents", "architect.md"), "---\nformat: 1\nname: Architect\nruns_on: codex-cli\nmodel: gpt-5-codex\ntools: read-only\n---\nYou answer.\n");
+    expect(await code({ readRepoIds: ["payments-api" as never] })).toBe("reads_not_allowed");
+    rmSync(join(home, "agents"), { recursive: true });
+
+    const itemId = await start(client, { templateId: "builtin/ask", text: "Why is the name cut?", readRepoIds: ["payments-api", "inventory-service"] as never });
+    const done = await waitItem(client, itemId, (current) => current.state === "done", "the Ask to finish");
+    expect(done.reads?.map((read) => [read.repoId, read.folder, read.role, read.branch])).toEqual([
+      ["orders-api", "orders-api", "main", "main"],
+      ["payments-api", "payments-api", "also", "main"],
+      ["inventory-service", "inventory-service", "also", "main"],
+    ]);
+    expect(done.reads?.[1]?.commit).toBe(spawnSync("git", ["rev-parse", "main"], { cwd: join(root, "payments-api"), encoding: "utf8" }).stdout.trim());
+    const call = runtime.requests[0]!;
+    expect(call.cwd).toMatch(/\.tokama\/wt\/[0-9a-f]{8}$/);
+    expect(call.prompt).toContain("- payments-api/\n");
+    // The copies are gone once the item is done, and so is its folder.
+    await waitItem(client, itemId, () => !existsSync(call.cwd), "the item folder to go");
+    const setup = await client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    expect(setup.data.repos.find((repo) => repo.id === "archive-api")?.folder).toBe("missing");
+    expect(setup.data.repos.find((repo) => repo.id === "payments-api")).not.toHaveProperty("folder");
   });
 
   it("refuses what D0 cannot run, with a reason, and starts nothing", SLOW, async () => {

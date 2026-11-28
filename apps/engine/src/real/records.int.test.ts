@@ -493,6 +493,42 @@ describe("toItemRecord", () => {
     });
   });
 
+  describe("an item that reads several repos", () => {
+    const PAY = "b".repeat(40);
+    const readsItem = (): StoredItem => {
+      const made = store.create({
+        template: template(),
+        title: "Why is the name cut?",
+        text: "Why is the name cut?",
+        repoIds: ["orders-api" as never],
+        reads: [{ repoId: "payments-api" as never, baseBranch: "main", commit: PAY }],
+      });
+      if (!made.ok) throw new Error(made.error.message);
+      return made.value;
+    };
+
+    it("lists the main repo first and the others after it, with the folder, and no commit for the main repo until its worktree exists", () => {
+      expect(toItemRecord(readsItem())!.reads).toEqual([
+        { repoId: "orders-api", folder: "orders-api", role: "main" },
+        { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: PAY },
+      ]);
+    });
+
+    it("adds the branch and commit of the main repo, and counts opened files as the most any attempt opened (absent: not known)", () => {
+      let item = append(readsItem(), [{ type: "worktree_added", repoId: "orders-api" as never, branch: "tokama/0000000a", dir: ".tokama/wt/0000000a/orders-api", baseCommit: COMMIT, baseBranch: "main" }]);
+      item = append(item, [{ type: "step_started", stepId: FIX }, { type: "attempt_started", stepId: FIX, attempt: 1 }, { type: "attempt_ended", stepId: FIX, attempt: 1, result: "failed", opened: [{ repoId: "orders-api" as never, files: 2 }, { repoId: "payments-api" as never, files: 5 }] }]);
+      item = append(item, [{ type: "attempt_started", stepId: FIX, attempt: 2 }, { type: "attempt_ended", stepId: FIX, attempt: 2, result: "failed", opened: [{ repoId: "orders-api" as never, files: 4 }, { repoId: "payments-api" as never, files: 1 }] }]);
+      expect(toItemRecord(item)!.reads).toEqual([
+        { repoId: "orders-api", folder: "orders-api", role: "main", branch: "main", commit: COMMIT, opened: 4 },
+        { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: PAY, opened: 5 },
+      ]);
+    });
+
+    it("leaves an item of one repo without reads", () => {
+      expect(toItemRecord(created())).not.toHaveProperty("reads");
+    });
+  });
+
   it("serves nothing for a deleted item", () => {
     expect(toItemRecord(append(created(), [{ type: "tombstone" }]))).toBeUndefined();
   });

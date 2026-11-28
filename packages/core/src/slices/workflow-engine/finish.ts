@@ -9,7 +9,7 @@
 // simply run again. Actions on one repo run one at a time, since a merge moves the engineer's
 // checkout. Details never hold this machine's paths or a remote's user info.
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { readTextFile, replaceTextSync } from "../../kernel/fs-safe/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
@@ -21,7 +21,7 @@ import { sharedGitHashes, sharedGitSettings, type GitSetting, type TamperChange 
 import type { ItemStore } from "../items/index.js";
 import { digestOf, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { branchRef } from "./moved-refs.js";
-import { discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, withoutUserInfo, type ItemWorktree } from "../worktrees/index.js";
+import { discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, removeItemFolder, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
 
 export interface FinishDeps {
   readonly store: ItemStore;
@@ -287,6 +287,8 @@ export function createFinisher(deps: FinishDeps): Finisher {
       case "discard": {
         const write = () => discardWorktree(git, repo.path, worktree);
         const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);
+        // An item that read several repos worked in its own folder: it goes once nothing else is in it.
+        if (discarded.ok && item.reads !== undefined) await removeItemFolder(dirname(worktreePath(repo.path, worktree)));
         return discarded.ok ? { type: "discarded", repoId: repo.id } : failed(`Cannot remove the worktree and branch: ${discarded.error.message}`);
       }
     }

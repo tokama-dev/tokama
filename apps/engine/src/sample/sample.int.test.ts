@@ -86,7 +86,7 @@ describe("fake engine mode", () => {
     if (!reply.ok) throw new Error(reply.error.message);
     const setup = reply.data;
 
-    expect(setup.repos.map((repo) => repo.id)).toEqual(["orders-api", "checkout-web", "inventory-service"]);
+    expect(setup.repos.map((repo) => repo.id)).toEqual(["orders-api", "checkout-web", "inventory-service", "payments-api", "ledger", "archive-api"]);
     expect(setup.connections.map((connection) => connection.name)).toEqual([
       "App Insights · prod",
       "Postgres · prod",
@@ -214,6 +214,27 @@ describe("fake engine mode", () => {
       await client.command({ type: "start_item", templateId: "builtin/emergency-investigator", repoIds: [], text: "5xx on /cart" }),
     ).toMatchObject({ ok: true });
     expect(await next()).toMatchObject({ seq: 0, item: { kind: "investigation", privacy: "local_and_cloud", repoIds: [] } });
+  });
+
+  it("start_item with readRepoIds starts an Ask that reads more repos, or refuses with the code that says why", async () => {
+    const { client, next } = await sampleEngine();
+    const ask: Extract<CommandInput, { type: "start_item" }> = { type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "Why is the name cut?", readRepoIds: ["payments-api" as never] };
+    expect(await client.command({ ...ask, templateId: "builtin/plan-and-build" })).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
+    expect(await client.command({ ...ask, readRepoIds: ["payments-api", "inventory-service", "checkout-web"] as never })).toMatchObject({ ok: false, error: { code: "too_many_reads" } });
+    expect(await client.command({ ...ask, readRepoIds: ["no-such-repo" as never] })).toMatchObject({ ok: false, error: { code: "read_repo_unknown" } });
+    expect(await client.command({ ...ask, readRepoIds: ["archive-api" as never] })).toMatchObject({ ok: false, error: { code: "read_repo_unusable" } });
+    // Ask runs on a cloud agent in the sample: a repo kept on this machine is refused.
+    expect(await client.command({ ...ask, readRepoIds: ["ledger" as never] })).toMatchObject({ ok: false, error: { code: "read_repo_local_only" } });
+    expect(await client.command({ ...ask, readRepoIds: ["orders-api" as never] })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(await client.command({ ...ask, readRepoIds: ["payments-api", "payments-api"] as never })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+
+    expect(await client.command({ ...ask, readRepoIds: ["payments-api", "inventory-service"] as never })).toMatchObject({ ok: true });
+    const { item } = await next();
+    expect(item.reads?.map((read) => [read.repoId, read.folder, read.role])).toEqual([
+      ["orders-api", "orders-api", "main"],
+      ["payments-api", "payments-api", "also"],
+      ["inventory-service", "inventory-service", "also"],
+    ]);
   });
 
   it("resolve_decision with approve runs the step on; a stale id or unknown choice changes nothing", async () => {

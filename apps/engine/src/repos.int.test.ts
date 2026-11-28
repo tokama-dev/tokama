@@ -67,12 +67,12 @@ describe("repo commands", () => {
     expect(await client.query({ type: "repo_branches", repoId: "inventory-service" })).toEqual({ ok: true, data: { defaultBranch: "develop", branches: [{ name: "develop", group: "default" }], moreBranches: 0 } });
     expect(await client.query({ type: "repo_branches", repoId: "nope" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     // The sample repos first, then the repos of repos.yaml.
-    expect(await repoIds(client)).toEqual(["orders-api", "checkout-web", "inventory-service", "billing-api"]);
+    expect(await repoIds(client)).toEqual(["orders-api", "checkout-web", "inventory-service", "payments-api", "ledger", "archive-api", "billing-api"]);
     expect(readFileSync(join(home, "repos.yaml"), "utf8")).toContain(`path: ${path}`);
 
     expect(await client.command({ type: "add_repo", path })).toMatchObject({ ok: false, error: { code: "already_exists" } });
     expect(await client.command({ type: "remove_repo", repoId: "billing-api" })).toEqual({ ok: true, data: null });
-    expect(await repoIds(client)).toEqual(["orders-api", "checkout-web", "inventory-service"]);
+    expect(await repoIds(client)).toEqual(["orders-api", "checkout-web", "inventory-service", "payments-api", "ledger", "archive-api"]);
     expect(readFileSync(join(home, "repos.yaml"), "utf8")).not.toContain("billing-api");
     expect(await client.command({ type: "remove_repo", repoId: "billing-api" })).toMatchObject({ ok: false, error: { code: "not_found" } });
   });

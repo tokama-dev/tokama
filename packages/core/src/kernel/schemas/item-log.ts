@@ -22,6 +22,7 @@ import {
   GitChangeSchema,
   ItemOutcomeSchema,
   ItemStateSchema,
+  MAX_READ_REPOS,
   PullRequestUrlSchema,
   PushUrlSchema,
   RunFailureSchema,
@@ -76,6 +77,9 @@ export const TemplateSnapshotSchema = z.strictObject({
   record: z.record(z.string(), z.json()),
 });
 
+/** A repo the item reads besides its own, and the commit of its base branch fixed at Start. */
+export const ReadRefSchema = z.strictObject({ repoId: RepoIdSchema, baseBranch: z.string().min(1).max(200), commit: GIT_ID });
+
 const ItemCreatedSchema = z.strictObject({
   type: z.literal("item_created"),
   templateRef: TemplateRefSchema,
@@ -84,6 +88,8 @@ const ItemCreatedSchema = z.strictObject({
   /** What the engineer asked for: the description or the pasted alert. */
   text: z.string().max(4000),
   repoIds: z.array(RepoIdSchema).max(20),
+  /** The repos the item reads besides its own (read-only), distinct and not the item's own; absent for an item of one repo. */
+  reads: z.array(ReadRefSchema).min(1).max(MAX_READ_REPOS).optional(),
   /** The template's steps in order. */
   steps: z.array(z.strictObject({ id: StepIdSchema })).min(1).max(20),
 });
@@ -95,12 +101,19 @@ const WorktreeAddedSchema = z.strictObject({
   dir: RepoDirSchema,
   /** The commit the branch started from; the item's commit has it as its parent. */
   baseCommit: GIT_ID.optional(),
+  /** The branch the item branch started from; absent in logs from before it was recorded. */
+  baseBranch: z.string().min(1).max(200).optional(),
   /**
    * Where `origin` pushed when the worktree was made, before any agent ran, without user info.
    * Open PR pushes only while origin still points there. Absent when the repo has no origin.
    */
   pushUrl: PushUrlSchema.optional(),
 });
+/**
+ * A read-only copy of one of the item's `reads` was made: a detached worktree of the repo at the
+ * commit fixed at Start, in `dir` (relative to the item's own repo).
+ */
+const ReadCopyAddedSchema = z.strictObject({ type: z.literal("read_copy_added"), repoId: RepoIdSchema, dir: RepoDirSchema });
 /**
  * The item's protected baseline, taken once after setup passed at Start: SHA-256 over the files
  * that steer Tokama (git config entries, hooks, attributes, HEAD, `.tokama/`). Any later
@@ -140,6 +153,7 @@ const CheckResultSchema = z.strictObject({
   /** The result is of the setup command that ran before the checks, not of a check. */
   setup: z.literal(true).optional(),
 });
+const OpenedSchema = z.array(z.strictObject({ repoId: RepoIdSchema, files: z.int().nonnegative() })).max(1 + MAX_READ_REPOS);
 const AttemptEndedSchema = z.strictObject({
   type: z.literal("attempt_ended"),
   stepId: StepIdSchema,
@@ -155,6 +169,8 @@ const AttemptEndedSchema = z.strictObject({
   transcriptBytes: z.int().nonnegative().optional(),
   /** What the step's agent said about its work; absent when the attempt had no agent reply to read and in records written before it existed. */
   said: SaidSchema.optional(),
+  /** On an item that reads several repos: how many different files the agent opened in each (its Read, Grep and Glob calls). */
+  opened: OpenedSchema.optional(),
 });
 const StepEndedSchema = z.strictObject({ type: z.literal("step_ended"), stepId: StepIdSchema, result: StepResultSchema });
 /** The event's `at` is when the engine asked. */
@@ -246,6 +262,7 @@ const TombstoneSchema = z.strictObject({ type: z.literal("tombstone"), reason: z
 export const ItemEventBodySchema = z.discriminatedUnion("type", [
   ItemCreatedSchema,
   WorktreeAddedSchema,
+  ReadCopyAddedSchema,
   BaselineRecordedSchema,
   StepStartedSchema,
   AttemptStartedSchema,
@@ -280,6 +297,7 @@ const envelope = {
 export const ItemEventSchema = z.discriminatedUnion("type", [
   ItemCreatedSchema.extend(envelope),
   WorktreeAddedSchema.extend(envelope),
+  ReadCopyAddedSchema.extend(envelope),
   BaselineRecordedSchema.extend(envelope),
   StepStartedSchema.extend(envelope),
   AttemptStartedSchema.extend(envelope),
@@ -332,6 +350,7 @@ export const AttemptRecordSchema = z.strictObject({
   transcriptSaved: z.boolean().optional(),
   transcriptBytes: z.int().nonnegative().optional(),
   said: SaidSchema.optional(),
+  opened: OpenedSchema.optional(),
   processes: z.array(ProcessRecordSchema),
   checks: z.array(CheckRecordSchema),
   /** The latest setup run before the checks; kept apart so counts, risk and repeats read only real checks. */
@@ -404,8 +423,20 @@ export const StoredItemSchema = z.strictObject({
   text: z.string(),
   repoIds: z.array(RepoIdSchema),
   worktrees: z.array(
-    z.strictObject({ repoId: RepoIdSchema, branch: z.string(), dir: RepoDirSchema, baseCommit: GIT_ID.optional(), pushUrl: PushUrlSchema.optional(), protectedDigest: SHA256.optional() }),
+    z.strictObject({
+      repoId: RepoIdSchema,
+      branch: z.string(),
+      dir: RepoDirSchema,
+      baseCommit: GIT_ID.optional(),
+      baseBranch: z.string().optional(),
+      pushUrl: PushUrlSchema.optional(),
+      protectedDigest: SHA256.optional(),
+    }),
   ),
+  /** The repos the item reads besides its own, with the commit fixed at Start; absent for an item of one repo. */
+  reads: z.array(ReadRefSchema).optional(),
+  /** The read-only copies made so far, by repo; the folder is relative to the item's own repo. */
+  readCopies: z.array(z.strictObject({ repoId: RepoIdSchema, dir: RepoDirSchema })).optional(),
   state: ItemStateSchema,
   /** The step the item is in; absent before the first step and between steps. */
   currentStepId: StepIdSchema.optional(),
@@ -425,6 +456,7 @@ export const StoredItemSchema = z.strictObject({
   lastSeq: z.int().nonnegative(),
 });
 
+export type ReadRef = z.output<typeof ReadRefSchema>;
 export type DecisionChoice = z.output<typeof DecisionChoiceSchema>;
 export type CoveredPath = z.output<typeof CoveredPathSchema>;
 export type TemplateSnapshot = z.output<typeof TemplateSnapshotSchema>;
