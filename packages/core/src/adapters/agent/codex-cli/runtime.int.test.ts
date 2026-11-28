@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -129,6 +130,25 @@ describe("createCodexCliRuntime: calls", () => {
     const filesystem = seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
     expect(filesystem).toContain('"/elsewhere/codex-home"="none"');
     expect(filesystem).toContain('"/run/engine"="none"');
+  });
+
+  it("closes the environment files of the repo a linked worktree belongs to, and of no repo for a plain folder", SLOW, async () => {
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "main");
+    git(repo, "commit", "-q", "--allow-empty", "-m", "seed");
+    const worktree = join(repo, ".tokama", "wt", "item");
+    git(repo, "worktree", "add", "-q", "-b", "item", worktree);
+    const filesystemOf = async (cwd: string) => {
+      const events = await run(runtime(), request("echo", { cwd }));
+      const seen = JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { argv: string[] };
+      return seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
+    };
+    const real = realpathSync(repo);
+    expect(await filesystemOf(worktree)).toContain(`"${real}/**/.env.*"="none"`);
+    expect(await filesystemOf(repo)).toContain(`"${real}/**/*.env"="none"`);
+    expect(await filesystemOf(dir)).not.toContain(`"${real}/`);
   });
 
   it("classifies a failure by the CLI's words, and keeps what was used", SLOW, async () => {

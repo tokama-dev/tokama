@@ -1,6 +1,6 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
 import { buildEnv, createProcessRunner, interruptTree, posixProcessTable, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
@@ -134,7 +134,9 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         return;
       }
       const cleanup = () => rmSync(tempDir, { recursive: true, force: true });
-      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, tempDir });
+      // The working directory of an item lies inside its repo, and the repo's own `.env` files are one `../` away.
+      const repoRoot = await repoRootOf(runner, request.cwd, signal);
+      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, tempDir, ...(repoRoot !== undefined && { envRoots: [repoRoot] }) });
       if (!args.ok) {
         cleanup();
         yield refused(args.error);
@@ -218,6 +220,21 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       }
     },
   };
+}
+
+/** The main checkout of the repo `cwd` is in (also when `cwd` is a linked worktree), or undefined when it is in no repo. */
+async function repoRootOf(runner: ProcessRunner, cwd: string, signal: AbortSignal): Promise<string | undefined> {
+  const lines: string[] = [];
+  const result = await runner.run({
+    command: { argv: ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"] },
+    cwd,
+    timeoutMs: 10_000,
+    signal,
+    stdout: { onLine: (line) => void (lines.length < 5 && lines.push(line)) },
+  });
+  const common = lines[0];
+  if (result.kind !== "finished" || result.exitCode !== 0 || common === undefined || basename(common) !== ".git") return undefined;
+  return dirname(common);
 }
 
 type EndEvent = Extract<AgentCallEvent, { type: "end" }>;
