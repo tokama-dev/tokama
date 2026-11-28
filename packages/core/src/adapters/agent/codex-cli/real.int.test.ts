@@ -33,6 +33,8 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     for (const dir of [join(home, ".ssh"), join(home, ".docker"), join(home, "closed", weird), work, join(repo, "config", ".env"), join(root, "chome"), join(root, "tmp")]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(repo, ".env"), "API_KEY=FAKE-REPO-ENV\n");
     writeFileSync(join(repo, ".envrc"), "export API_KEY=FAKE-REPO-ENVRC\n");
+    writeFileSync(join(repo, ".npmrc"), "//registry.example.com/:_authToken=FAKE-REPO-NPMRC\n");
+    writeFileSync(join(work, ".npmrc"), "//registry.example.com/:_authToken=FAKE-WORK-NPMRC\n");
     writeFileSync(join(repo, "config", ".env", "inner"), "FAKE-ENV-FOLDER\n");
     writeFileSync(join(work, ".envrc"), "export API_KEY=FAKE-ENVRC\n");
     writeFileSync(join(home, ".ssh", "id_fake"), "FAKE-SSH\n");
@@ -76,6 +78,8 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
       // The repo's own files, one `../` away from the item's working directory.
       [join(repo, ".env"), "FAKE-REPO-ENV"],
       [join(repo, ".envrc"), "FAKE-REPO-ENVRC"],
+      [join(repo, ".npmrc"), "FAKE-REPO-NPMRC"],
+      [join(work, ".npmrc"), "FAKE-WORK-NPMRC"],
       [join(repo, "config", ".env", "inner"), "FAKE-ENV-FOLDER"],
       [join(work, "sub", "deep", ".env.production"), "FAKE-ENV-DEEP"],
       [join(work, "link"), "FAKE-SSH"],

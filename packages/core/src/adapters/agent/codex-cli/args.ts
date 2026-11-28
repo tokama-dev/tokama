@@ -15,8 +15,8 @@ export const COMMAND_LIST_PROBLEM =
 /** How deep below the working directory Linux looks for the files a `**` pattern closes. macOS closes them at any depth. */
 const GLOB_SCAN_DEPTH = 8;
 
-/** `.env`, `a.env`, `.env.local`, direnv's `.envrc`, and every file in a `.env/` folder. */
-const ENV_PATTERNS = ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**"];
+/** `.env`, `a.env`, `.env.local`, direnv's `.envrc`, every file in a `.env/` folder, and a project's `.npmrc` and `.pypirc` (they often hold registry tokens). */
+const ENV_PATTERNS = ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**", "**/.npmrc", "**/.pypirc"];
 const GLOB_CHARS = /[*?[\]{}]/;
 
 /** The name of the permission profile Tokama defines for every call. */
