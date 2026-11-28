@@ -41,7 +41,7 @@ describe("buildArgs", () => {
     expect(filesystem).toContain('"~/.ssh"="none"');
     expect(filesystem).toContain('"~/.tokama"="none"');
     expect(filesystem).toContain('":workspace_roots"={"**/*.env"="none","**/.env.*"="none","**/.envrc"="none","**/.env/**"="none","**/.npmrc"="none","**/.pypirc"="none"}');
-    expect(filesystem).toContain('"glob_scan_max_depth"=8');
+    expect(filesystem).toContain('"glob_scan_max_depth"=16');
     expect(filesystem).not.toContain("slash_tmp");
     for (const path of CREDENTIAL_PATHS) expect(filesystem).toContain(`"${path}"="none"`);
   });

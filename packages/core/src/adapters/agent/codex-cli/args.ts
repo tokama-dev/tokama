@@ -13,7 +13,7 @@ export const COMMAND_LIST_PROBLEM =
   "Codex CLI can't limit commands to a list: it runs any command inside its sandbox, or none. Remove the agent's `commands` list to run it on Codex CLI, or run it on another CLI.";
 
 /** How deep below the working directory Linux looks for the files a `**` pattern closes. macOS closes them at any depth. */
-const GLOB_SCAN_DEPTH = 8;
+const GLOB_SCAN_DEPTH = 16;
 
 /** `.env`, `a.env`, `.env.local`, direnv's `.envrc`, every file in a `.env/` folder, and a project's `.npmrc` and `.pypirc` (they often hold registry tokens). */
 const ENV_PATTERNS = ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**", "**/.npmrc", "**/.pypirc"];
