@@ -147,8 +147,9 @@ export function workflowRef(subject: WorkflowSubject, known: readonly KnownWorkf
  * a built-in agent (`planner`, `builder`): the user's own ids become null and `custom`.
  * `position` counts from 0.
  */
-export function stepRef(subject: Pick<WorkflowSubject, "builtin">, step: StepSignature, position: number, of: number, builtinAgentIds: ReadonlySet<string>): StepRefInput {
-  return { id: subject.builtin ? step.id : null, index: position + 1, of, role: builtinAgentIds.has(step.agentId) ? step.agentId : "custom" };
+export function stepRef(workflow: WorkflowRefInput, step: StepSignature, position: number, of: number, builtinAgentIds: ReadonlySet<string>): StepRefInput {
+  // The workflow ref of `workflowRef` says whether the workflow is a shipped one.
+  return { id: workflow.kind === "builtin" ? step.id : null, index: position + 1, of, role: builtinAgentIds.has(step.agentId) ? step.agentId : "custom" };
 }
 
 // Each family has one shape made of numbers and fixed words, so a deployment or gateway name a
@@ -159,8 +160,8 @@ const CLAUDE = "(?:(?:opus|sonnet|haiku|fable)-)?\\d{1,2}(?:-\\d{1,2})?(?:-(?:op
 const DATE = "\\d{4}-\\d{2}-\\d{2}";
 const CLOUD_SHAPES = [
     `claude-${CLAUDE}`,
-    `(?:us|eu|apac|global)\\.anthropic\\.claude-${CLAUDE}(?:-v\\d{1,2})?`,
-    `gpt-\\d{1,2}(?:\\.\\d{1,2})?o?(?:-(?:mini|nano|pro|turbo|codex|preview|chat-latest|${DATE}|\\d{4}))*`,
+    `(?:us|eu|apac|global)\\.anthropic\\.claude-${CLAUDE}(?:-v\\d{1,2}(?::\\d)?)?`,
+    `gpt-\\d{1,2}(?:\\.\\d{1,2})?o?(?:-(?:mini|nano|pro|turbo|codex|max|preview|chat-latest|${DATE}|\\d{4}))*`,
     `o[1-9](?:-(?:mini|pro|preview|${DATE}))*`,
     `codex(?:-(?:mini|max|latest|${DATE}))+`,
     "sonnet|opus|haiku|fable",
@@ -198,7 +199,7 @@ export const PUBLIC_LOCAL_MODELS: readonly string[] = [
 ];
 
 /** One part of a public model tag: a size (`7b`), a quantization (`q4_k_m`) or a plain word. A tag is user text, so only these shapes are sent. */
-const TAG_PART = /^(?:\d{1,3}(?:\.\d{1,2})?[bm]|q\d(?:_[a-z0-9]{1,4}){0,2}|latest|instruct|chat|text|base|it|fp16|thinking)$/;
+const TAG_PART = /^(?:\d{1,3}(?:\.\d{1,2})?[bm]|q\d(?:_(?:[01]|k(?:_[sml])?))?|latest|instruct|chat|text|base|it|fp16|thinking)$/;
 
 /**
  * The model of an event. A cloud AI tool's model is kept only when it starts with a public name
@@ -212,7 +213,8 @@ export function modelLabel(cliId: AiCliId, model: string | null | undefined): st
   if (cliId === "ollama") {
     const [base = "", tag, ...rest] = model.split(":");
     if (rest.length > 0 || !PUBLIC_LOCAL_MODELS.includes(base)) return "custom";
-    return tag !== undefined && tag.split("-").every((part) => TAG_PART.test(part)) ? `${base}:${tag}` : base;
+    const label = `${base}:${tag}`;
+    return tag !== undefined && tag.split("-").every((part) => TAG_PART.test(part)) && MODEL_CHARS.test(label) ? label : base;
   }
   return CLOUD_MODEL.test(model) && MODEL_CHARS.test(model) ? model : "custom";
 }

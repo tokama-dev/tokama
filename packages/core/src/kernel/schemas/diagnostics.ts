@@ -227,6 +227,11 @@ export const StepRefSchema = z.strictObject({ id: StepIdSchema.nullable(), ...st
 /** Where an item ended: a step's place, as `StepRef` without the role. */
 export const StepPlaceSchema = z.strictObject({ id: StepIdSchema.nullable(), ...stepPlace }).refine(inRange, "index must not pass of");
 
+// A step id is the name of a step in a shipped workflow; in the user's own workflow it is the user's text.
+const OWN_STEP_ID = "a workflow of the user's own carries no step id";
+const callStepIsOwn = ({ workflow, step }: { workflow: { kind: string }; step: { id: unknown } }) => workflow.kind === "builtin" || step.id === null;
+const outcomeStepIsOwn = ({ workflow, endedAt }: { workflow: { kind: string }; endedAt: { id: unknown } | null }) => workflow.kind === "builtin" || endedAt === null || endedAt.id === null;
+
 /** A model as events name it: the name a cloud AI tool reports if it starts with a public prefix, a public local model, or `custom`. Never text a user typed. */
 export const ModelLabelSchema = z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,47}$/, "must be a model label");
 
@@ -247,7 +252,7 @@ export const AgentCallFieldsSchema = z.strictObject({
   sandbox: z.enum(["on", "off", "unavailable"]),
   result: AgentCallResultSchema,
   reason: AgentCallReasonSchema,
-  exitCode: z.int().nullable(),
+  exitCode: z.int().min(-(2 ** 31)).max(2 ** 32 - 1).nullable(),
   durationMs: count,
   /** Time to the first output; null when there was none. Tells a start that hangs from a run that hangs. */
   firstOutputMs: count.nullable(),
@@ -255,7 +260,7 @@ export const AgentCallFieldsSchema = z.strictObject({
   /** How many tool calls; never their names or commands. */
   toolCalls: count,
   tokens: TokenUsageSchema,
-});
+}).refine(callStepIsOwn, OWN_STEP_ID);
 
 /** The fields of an `item_outcome` entry: one when an item ends. */
 export const ItemOutcomeFieldsSchema = z.strictObject({
@@ -276,7 +281,7 @@ export const ItemOutcomeFieldsSchema = z.strictObject({
   /** How many repos, 3 for three or more. */
   repos: z.int().min(0).max(3),
   tokens: TokenUsageSchema,
-});
+}).refine(outcomeStepIsOwn, OWN_STEP_ID);
 
 /** The fields of a `session_start` entry: one per engine start. */
 export const SessionStartFieldsSchema = z.strictObject({
@@ -321,8 +326,8 @@ const UsageEntrySchema = z.strictObject({
 const CrashEntrySchema = z.strictObject({ ...envelope, type: z.literal("crash"), source: DiagnosticSourceSchema, kind: CrashKindSchema });
 
 const SessionStartEntrySchema = z.strictObject({ ...envelope, type: z.literal("session_start"), ...SessionStartFieldsSchema.shape });
-const AgentCallEntrySchema = z.strictObject({ ...envelope, type: z.literal("agent_call"), ...AgentCallFieldsSchema.shape });
-const ItemOutcomeEntrySchema = z.strictObject({ ...envelope, type: z.literal("item_outcome"), ...ItemOutcomeFieldsSchema.shape });
+const AgentCallEntrySchema = z.strictObject({ ...envelope, type: z.literal("agent_call"), ...AgentCallFieldsSchema.shape }).refine(callStepIsOwn, OWN_STEP_ID);
+const ItemOutcomeEntrySchema = z.strictObject({ ...envelope, type: z.literal("item_outcome"), ...ItemOutcomeFieldsSchema.shape }).refine(outcomeStepIsOwn, OWN_STEP_ID);
 
 export const DiagnosticEntrySchema = z.discriminatedUnion("type", [
   ErrorEntrySchema,
@@ -401,6 +406,8 @@ export const DiagnosticsSettingsSchema = z.strictObject({
   supportId: SupportIdSchema.nullable(),
   /** Automatic sends cover only entries recorded at or after this time; null while not sharing. */
   sharingSince: EpochMsSchema.nullable(),
+  /** "Send the earlier entries too" would still do something: sharing is on and no second id was made. */
+  canIncludeEarlier: z.boolean(),
   /** Ids whose data the user asked to delete and the server has not confirmed yet; an id is dropped after 90 days. */
   pendingForget: z.array(SupportIdSchema).max(20),
 });

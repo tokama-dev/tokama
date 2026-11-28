@@ -104,6 +104,24 @@ describe("events", () => {
     expect(bad({ workflow: { kind: "builtin", id: "quick-fix", version: "nothex!!" } })).toBe(false);
   });
 
+  it("takes an exit code in the range of a 32-bit code, signed or not, and no other", () => {
+    const bad = (exitCode: number | null) => DiagnosticEntrySchema.safeParse({ ...call(), exitCode }).success;
+    for (const code of [0, -1, 3221225477, -(2 ** 31), 2 ** 32 - 1, null]) expect(bad(code)).toBe(true);
+    for (const code of [2 ** 32, -(2 ** 31) - 1]) expect(bad(code)).toBe(false);
+  });
+
+  it("gives a step id only in a built-in workflow", () => {
+    const own = { kind: "custom", code: "0123456789abcdef", basedOn: null };
+    const withStep = { ...call(), step: { id: "our-step", index: 1, of: 1, role: "builder" } };
+    expect(DiagnosticEntrySchema.safeParse({ ...withStep, workflow: own }).success).toBe(false);
+    expect(DiagnosticEntrySchema.safeParse({ ...withStep, workflow: { ...own }, step: { ...withStep.step, id: null } }).success).toBe(true);
+    expect(AgentCallFieldsSchema.safeParse({ ...without(withStep, ...ENVELOPE), workflow: own }).success).toBe(false);
+    const outcome = sampleEvents().find((event) => event.type === "item_outcome")!;
+    const ended = { ...outcome, workflow: own, endedAt: { id: "our-step", index: 1, of: 1 } };
+    expect(DiagnosticEntrySchema.safeParse(ended).success).toBe(false);
+    expect(DiagnosticEntrySchema.safeParse({ ...ended, endedAt: { id: null, index: 1, of: 1 } }).success).toBe(true);
+  });
+
   it("takes an error code that is a fixed word, and none that is free text", () => {
     const error = sampleEvents().find((event) => event.type === "error")!;
     for (const code of ["ENOENT", "ERR_INVALID_ARG_TYPE", "E2"]) expect(DiagnosticEntrySchema.safeParse({ ...error, code }).success).toBe(true);
@@ -219,7 +237,7 @@ describe("the API of sharing", () => {
   });
 
   it("answers settings without an install id, and a list with marks, machine and AI tools", () => {
-    const settings = { collect: true, crashWaiting: false, sharing: { answer: "share", listVersion: 1, answeredAt: 5, asked: 0 }, supportId: "support_5c7e3b0a-4f1d-4c2a-9a6e-1b2c3d4e5f60", sharingSince: 5, pendingForget: [] };
+    const settings = { collect: true, crashWaiting: false, sharing: { answer: "share", listVersion: 1, answeredAt: 5, asked: 0 }, supportId: "support_5c7e3b0a-4f1d-4c2a-9a6e-1b2c3d4e5f60", sharingSince: 5, canIncludeEarlier: true, pendingForget: [] };
     expect(DiagnosticsSettingsSchema.safeParse(settings).success).toBe(true);
     expect(DiagnosticsSettingsSchema.safeParse({ ...settings, installId: "install_0197a3b0-0000-7000-8000-000000000001" }).success).toBe(false);
     expect(DiagnosticsSettingsSchema.safeParse({ ...settings, sharing: { ...settings.sharing, asked: 3 } }).success).toBe(false);

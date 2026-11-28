@@ -359,7 +359,7 @@ describe("DiagnosticsStore", () => {
     it("starts unanswered, with no support id and no sharing", async () => {
       const store = await open();
       expect(store.firstUse).toBe(true);
-      expect(store.settings()).toEqual({ collect: true, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] });
+      expect(store.settings()).toEqual({ collect: true, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, canIncludeEarlier: false, pendingForget: [] });
       expect((await open()).firstUse).toBe(false);
     });
 
@@ -412,6 +412,52 @@ describe("DiagnosticsStore", () => {
       expect(on.sharingSince).toBe(START + 1000);
       expect(saved().codeSalt).not.toBe(salt);
       expect(store.sessionId).not.toBe(session);
+    });
+
+    it("makes a new salt and session on Dont share, so a later manual send cannot be joined to the old id, and drops the counts", async () => {
+      const store = await open();
+      store.updateSettings({ sharing: "share" });
+      const salt = saved().codeSalt;
+      const session = store.sessionId;
+      const code = store.itemCode("item_1");
+      store.count("start_task");
+      store.updateSettings({ sharing: "dont_share" });
+      expect(saved().codeSalt).not.toBe(salt);
+      expect(store.sessionId).not.toBe(session);
+      expect(store.itemCode("item_1")).not.toBe(code);
+      store.flushUsage();
+      expect(store.list({ types: ["usage"] }).entries).toEqual([]);
+      // Without an id there was nothing to renew: a repeated answer changes nothing.
+      const next = store.sessionId;
+      store.updateSettings({ sharing: "dont_share" });
+      expect(store.sessionId).toBe(next);
+    });
+
+    it("tells whether the earlier entries can still be added", async () => {
+      const store = await open();
+      expect(store.updateSettings({ sharing: "share" }).canIncludeEarlier).toBe(true);
+      expect(store.updateSettings({ resetSupportId: true }).canIncludeEarlier).toBe(false);
+      expect(store.updateSettings({ sharing: "dont_share" }).canIncludeEarlier).toBe(false);
+      expect(store.updateSettings({ sharing: "share" }).canIncludeEarlier).toBe(false);
+      const fresh = await open({ dir: join(root, "other") });
+      fresh.updateSettings({ sharing: "share" });
+      expect(fresh.updateSettings({ includeEarlier: true }).canIncludeEarlier).toBe(false);
+    });
+
+    it("lists as unsent only entries after the sharing period began, not those of the same millisecond", async () => {
+      const store = await open();
+      store.warning("engine", "index_rebuilt");
+      store.updateSettings({ sharing: "share" });
+      expect(store.list({ unsent: true }).entries).toEqual([]);
+      clock.advance(1);
+      store.warning("engine", "index_rebuilt");
+      expect(store.list({ unsent: true }).entries).toHaveLength(1);
+      expect(store.list().entries).toHaveLength(2);
+      // With includeEarlier the earlier entries are taken too; with sharing off nothing is cut.
+      store.updateSettings({ includeEarlier: true });
+      expect(store.list({ unsent: true }).entries).toHaveLength(2);
+      store.updateSettings({ sharing: "dont_share" });
+      expect(store.list({ unsent: true }).entries).toHaveLength(2);
     });
 
     it("keeps the id of a user who wants what was sent deleted aside until the receiver confirms, over a reopen and a new Share", async () => {
@@ -559,7 +605,7 @@ describe("DiagnosticsStore", () => {
       writeFileSync(join(dir, ENTRIES_FILE), `${JSON.stringify(V1_ENTRY)}\n`);
       const store = await open();
       expect(store.firstUse).toBe(false);
-      expect(store.settings()).toEqual({ collect: false, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] });
+      expect(store.settings()).toEqual({ collect: false, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, canIncludeEarlier: false, pendingForget: [] });
       // Entries of the install-id period never go out under a support id.
       expect(store.updateSettings({ sharing: "share", includeEarlier: true }).sharingSince).toBe(START);
       const [entry] = store.list().entries;
@@ -570,6 +616,17 @@ describe("DiagnosticsStore", () => {
       expect(allFiles()).not.toContain("install_");
       expect(JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8"))).toMatchObject({ schemaVersion: 2, collect: false, crashSeenAt: 5 });
       expect(lines()).toEqual([entry]);
+    });
+
+    it("keeps only the name and the frames of a version 1 error's stack, and writes the file anew", async () => {
+      mkdirSync(dir, { recursive: true });
+      const error = { ...V1_ENTRY, type: "error", where: "request", name: "Error", fingerprint: "0123456789abcdef", stack: "Error: the message CANARYMESSAGE is here\n    at run (file.js:1:1)" };
+      delete (error as Record<string, unknown>).code;
+      delete (error as Record<string, unknown>).source;
+      writeFileSync(join(dir, ENTRIES_FILE), `${JSON.stringify({ ...error, source: "engine" })}\n`);
+      const store = await open();
+      expect(store.list().entries[0]).toMatchObject({ type: "error", stack: "Error\n    at run (file.js:1:1)" });
+      expect(allFiles()).not.toContain("CANARYMESSAGE");
     });
 
     it("drops a version 1 entry that does not fit", async () => {

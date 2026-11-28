@@ -78,7 +78,7 @@ describe("ItemEndReasonSchema", () => {
 
 describe("modelLabel", () => {
   it("keeps the names of cloud models that start with a public prefix", () => {
-    for (const model of ["claude-sonnet-5-5", "claude-opus-4-5-20251101", "us.anthropic.claude-sonnet-4-5-v1", "eu.anthropic.claude-haiku-4-5", "apac.anthropic.claude-opus-4", "global.anthropic.claude-sonnet-5", "gpt-5", "gpt-4o-mini", "o1", "o3-mini", "o9-preview", "codex-mini-latest", "claude-3-5-sonnet-20241022", "claude-3-haiku", "gpt-5-codex", "gpt-4.1-2025-04-14", "o1-preview"]) {
+    for (const model of ["claude-sonnet-5-5", "claude-opus-4-5-20251101", "us.anthropic.claude-sonnet-4-5-v1", "eu.anthropic.claude-haiku-4-5", "apac.anthropic.claude-opus-4", "global.anthropic.claude-sonnet-5", "gpt-5", "gpt-4o-mini", "o1", "o3-mini", "o9-preview", "codex-mini-latest", "claude-3-5-sonnet-20241022", "claude-3-haiku", "gpt-5-codex", "gpt-4.1-2025-04-14", "o1-preview", "gpt-5.1-codex-max", "us.anthropic.claude-sonnet-4-5-v1:0"]) {
       expect(modelLabel("claude-code", model)).toBe(model);
       expect(modelLabel("codex-cli", model)).toBe(model);
     }
@@ -91,7 +91,7 @@ describe("modelLabel", () => {
   });
 
   it("makes anything else custom, and never lets a name the user chose through", () => {
-    for (const model of ["gpt-4o-northwind-prod", "claude-acme-litellm-alias", "o3-orders-team", "codex-mini-contoso", "us.anthropic.claude-northwind-ft", "claude-sonnet-northwind", "gpt-5-contoso", "northwind-finetune", "claude", "claude-", "Claude-Opus", "o0", "o10", "o1x", "orders-model", "gpt", "my claude-model", "claude-orders-api/billing", "claude-opus-4-5[1m]", "claude-3:ft-acme", "gpt-4o:ft:acme::abc", "us.anthropic.claude-sonnet-4-5-v1:0", "arn:aws:bedrock:us-east-1:1:inference-profile/us.anthropic.claude-x", "xx.anthropic.claude-sonnet", `claude-${"x".repeat(60)}`, "https://x.example/claude-1"]) {
+    for (const model of ["gpt-4o-northwind-prod", "claude-acme-litellm-alias", "o3-orders-team", "codex-mini-contoso", "us.anthropic.claude-northwind-ft", "claude-sonnet-northwind", "gpt-5-contoso", "northwind-finetune", "claude", "claude-", "Claude-Opus", "o0", "o10", "o1x", "orders-model", "gpt", "my claude-model", "claude-orders-api/billing", "claude-opus-4-5[1m]", "claude-3:ft-acme", "gpt-4o:ft:acme::abc", "us.anthropic.claude-sonnet-4-5-v1:x", "arn:aws:bedrock:us-east-1:1:inference-profile/us.anthropic.claude-x", "xx.anthropic.claude-sonnet", `claude-${"x".repeat(60)}`, "https://x.example/claude-1"]) {
       expect(modelLabel("claude-code", model)).toBe("custom");
     }
   });
@@ -114,11 +114,15 @@ describe("modelLabel", () => {
   });
 
   it("does not send the tag of a public model that the user named", () => {
-    for (const model of ["llama3:northwind-secret", "llama3:7b-northwind", "llama3:orders-api", "llama3:", "llama3:7b:extra", "mistral:Q4_K_M-contoso"]) {
+    for (const model of ["llama3:q4_acme_corp", "llama3:q1_nort_hwin-q2_dpro_d-q3_orde_rs", "llama3:northwind-secret", "llama3:7b-northwind", "llama3:orders-api", "llama3:", "llama3:7b:extra", "mistral:Q4_K_M-contoso"]) {
       const label = modelLabel("ollama", model);
       expect(label === "custom" || label === model.split(":")[0]).toBe(true);
-      expect(label).not.toMatch(/northwind|orders|contoso/i);
+      expect(label).not.toMatch(/northwind|orders|contoso|acme|nort/i);
     }
+  });
+
+  it("sends the base name when a public tag is longer than a label can be", () => {
+    expect(modelLabel("ollama", "deepseek-coder-v2:16b-instruct-q4_k_m-fp16-thinking-latest-chat-text-base")).toBe("deepseek-coder-v2");
   });
 
   it("makes labels the schema takes", () => {
@@ -170,13 +174,21 @@ describe("basedOn", () => {
 describe("stepRef", () => {
   const builtinAgents = new Set(["planner", "builder", "reviewer"]);
 
+  const shipped = { kind: "builtin", id: "quick-fix", version: "0123abcd" } as const;
+  const own = { kind: "custom", code: "0123456789abcdef", basedOn: null } as const;
+
   it("gives a built-in workflow's step id and a built-in agent's id, counting steps from 1", () => {
-    expect(stepRef({ builtin: true }, { id: "build", agentId: "builder" }, 1, 3, builtinAgents)).toEqual({ id: "build", index: 2, of: 3, role: "builder" });
+    expect(stepRef(shipped, { id: "build", agentId: "builder" }, 1, 3, builtinAgents)).toEqual({ id: "build", index: 2, of: 3, role: "builder" });
   });
 
   it("gives no step id in the user's own workflow, and `custom` for an agent the user made", () => {
-    expect(stepRef({ builtin: false }, { id: "our-secret-step", agentId: "builder" }, 0, 1, builtinAgents)).toEqual({ id: null, index: 1, of: 1, role: "builder" });
-    expect(stepRef({ builtin: true }, { id: "build", agentId: "our-secret-agent" }, 0, 1, builtinAgents)).toEqual({ id: "build", index: 1, of: 1, role: "custom" });
+    expect(stepRef(own, { id: "our-secret-step", agentId: "builder" }, 0, 1, builtinAgents)).toEqual({ id: null, index: 1, of: 1, role: "builder" });
+    expect(stepRef(shipped, { id: "build", agentId: "our-secret-agent" }, 0, 1, builtinAgents)).toEqual({ id: "build", index: 1, of: 1, role: "custom" });
+  });
+
+  it("follows workflowRef: a workflow marked built-in that is not on the shipped list gets no step id", () => {
+    const ref = workflowRef({ ref: "r/x", builtin: true, id: "not-shipped", steps: [] }, KNOWN, () => "0123456789abcdef");
+    expect(stepRef(ref, { id: "our-secret-step", agentId: "builder" }, 0, 1, builtinAgents).id).toBeNull();
   });
 });
 

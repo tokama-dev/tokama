@@ -277,7 +277,7 @@ export class DiagnosticsStore {
       for (const line of text.value.split("\n")) {
         if (line === "") continue;
         // An entry of version 1 is converted, and the file is rewritten so no install id stays in it.
-        const entry = parseLine(line);
+        const entry = parseLine(line, options.redaction());
         if (entry === undefined) dropped = true;
         else {
           if (entry.converted) dropped = true;
@@ -410,6 +410,7 @@ export class DiagnosticsStore {
   list(filter: DiagnosticsFilter = {}): DiagnosticsList {
     const limit = Math.min(filter.limit ?? MAX_LISTED_DIAGNOSTICS, MAX_LISTED_DIAGNOSTICS);
     const context = this.options.redaction();
+    const { sharingSince } = this.settingsValue;
     // Newest first; entries of the same millisecond, last written first.
     const matching = this.kept
       .map((item, index) => ({ entry: item.entry, index }))
@@ -418,7 +419,9 @@ export class DiagnosticsStore {
           (filter.types === undefined || filter.types.includes(entry.type)) &&
           (filter.since === undefined || entry.at >= filter.since) &&
           (filter.until === undefined || entry.at <= filter.until) &&
-          (filter.unsent !== true || this.markOf(entry.id) === undefined),
+          // Unsent means what a send may take: not marked, and not from before the sharing period
+          // began (`>`: an entry of the millisecond a new id was made belongs to the old period).
+          (filter.unsent !== true || (this.markOf(entry.id) === undefined && (sharingSince === null || entry.at > sharingSince))),
       )
       .sort((a, b) => b.entry.at - a.entry.at || b.index - a.index)
       .map(({ entry }) => entry);
@@ -496,7 +499,8 @@ export class DiagnosticsStore {
     this.expireForget();
     const { collect, crashSeenAt, sharing, supportId, sharingSince, pendingForget } = this.settingsValue;
     const crashWaiting = collect && this.kept.some((item) => item.entry.type === "crash" && (crashSeenAt === null || item.entry.at > crashSeenAt));
-    return { collect, crashWaiting, sharing, supportId, sharingSince, pendingForget: pendingForget.map((request) => request.id) };
+    const canIncludeEarlier = supportId !== null && this.settingsValue.idsMade <= 1 && sharingSince !== 0;
+    return { collect, crashWaiting, sharing, supportId, sharingSince, canIncludeEarlier, pendingForget: pendingForget.map((request) => request.id) };
   }
 
   updateSettings(change: SettingsChange): DiagnosticsSettings {
@@ -530,6 +534,13 @@ export class DiagnosticsStore {
       if (change.forget === true && was.supportId !== null) next.pendingForget = [...was.pendingForget, { id: was.supportId, at: now }].slice(-MAX_PENDING_FORGET);
       next.supportId = null;
       next.sharingSince = null;
+      // The id is gone, so the salt and the session go too: a later manual send must not carry
+      // codes the receiver holds next to the old id. No new id is made.
+      if (was.supportId !== null) {
+        next.codeSalt = newSalt();
+        this.session = newSessionId(this.clock);
+        renewed = true;
+      }
     }
     if (change.resetSupportId === true && next.supportId !== null && !renewed) renew();
     // Entries from before the answer may be added only while no second id exists to link them to.
@@ -670,13 +681,15 @@ function safeName(name: string, context: RedactionContext): string {
 }
 
 /** An entry of this schema version, or an older one made current (`converted`); undefined when the line is neither. */
-function parseLine(line: string): { entry: DiagnosticEntry; converted: boolean } | undefined {
+function parseLine(line: string, context: RedactionContext): { entry: DiagnosticEntry; converted: boolean } | undefined {
   const json = parseJsonLine(line);
   if (!json.ok) return undefined;
   const parsed = DiagnosticEntrySchema.safeParse(json.value);
   if (parsed.success) return { entry: parsed.data, converted: false };
   const old = fromV1(json.value);
-  return old === undefined ? undefined : { entry: old, converted: true };
+  if (old === undefined) return undefined;
+  // A stack of version 1 may still hold the error's message: only the name and the frames stay.
+  return { entry: old.type === "error" ? { ...old, stack: cleanStack(old.stack, context) } : old, converted: true };
 }
 
 /** The outbox as saved; an empty one when there is none or it does not load (entries are then sent again, and the receiver ignores copies). */
