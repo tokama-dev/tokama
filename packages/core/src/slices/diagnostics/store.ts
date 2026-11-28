@@ -325,6 +325,11 @@ export class DiagnosticsStore {
     });
   }
 
+  /** The version an AI CLI printed, as `setClis` last saw it; null when it is not known. */
+  cliVersion(cliId: string): string | null {
+    return this.clis.find((cli) => cli.cliId === cliId)?.version ?? null;
+  }
+
   /** Records anything thrown, cleaned. */
   error(source: DiagnosticSource, where: ErrorWhere, thrown: unknown): void {
     try {
@@ -616,7 +621,9 @@ export class DiagnosticsStore {
   private record(body: Body): void {
     if (!this.settingsValue.collect || this.closed) return;
     try {
-      const now = this.clock.now();
+      const { sharingSince } = this.settingsValue;
+      // The start of a session recorded the moment a new id was made still belongs to that id: the unsent list takes entries after `sharingSince`, not at it.
+      const now = body.type === "session_start" && sharingSince !== null && this.clock.now() <= sharingSince ? sharingSince + 1 : this.clock.now();
       const candidate = {
         schemaVersion: DIAGNOSTICS_SCHEMA_VERSION,
         id: newId("diag", now),

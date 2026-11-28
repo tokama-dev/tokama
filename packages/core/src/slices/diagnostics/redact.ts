@@ -114,10 +114,23 @@ function nameOfLine(text: string): string {
   return name !== undefined && ERROR_CLASS.test(name) ? name : "Error";
 }
 
+// A frame as V8 prints it: `at name (place)`, `at async name (place)`, `at new Name (place)` or `at place`.
+const NAME = "[A-Za-z0-9_$<>]{1,60}(?:\\.[A-Za-z0-9_$<>]{1,60}){0,3}";
+const FRAME = new RegExp(`^ {4}at (?:(?:async |new )?(?<name>${NAME})(?: \\[as [A-Za-z0-9_$]{1,60}\\])? \\((?<named>[^()\\n]{1,300})\\)|(?<bare>[^\\s()]{1,300}))$`);
+// Where a frame may point: Tokama's own built file (after the redactor), Node's own code, or a native function.
+const NODE_PLACE = "node:[a-z_]+(?:/[a-z0-9_.-]+)*";
+const APP_PLACE = "<app>/(?:(?:apps|packages)/[a-z0-9-]+/)?(?:(?:dist|out)/[A-Za-z0-9._/-]+|node_modules/[A-Za-z0-9@._/-]+)\\.[cm]?js";
+const OWN_PLACE = new RegExp(`^(?:${APP_PLACE}|${NODE_PLACE})(?::\\d+(?::\\d+)?)?$`);
+// A native frame names a built-in of the language; any other name before `(native)` or `(<anonymous>)` could be text.
+const BUILTIN = /^(?:Array|Object|Promise|JSON|Map|Set|WeakMap|String|Number|Function|Reflect|RegExp|Proxy|Generator|AsyncFunction|Module|process|Date|Error)(?:\.[A-Za-z0-9_$]+)?$|^(?:Promise|Map|Set|Array)$/;
+
 /**
  * A stack, cleaned and cut to MAX_STACK_LINES lines and MAX_STACK_CHARS characters. The message of
  * an error can hold anything (a file's text, a name, a command), so only the error's name is kept
  * on the first line and on each `Caused by:` line, followed by the frames; every other line goes.
+ * A frame stays only when it points into Tokama's own code (`<app>/…`), Node (`node:…`) or a
+ * native function: a function name of the user's code, or a line that only looks like a frame,
+ * goes with its place.
  */
 export function cleanStack(stack: string, context: RedactionContext): string {
   const kept: string[] = [];
@@ -128,11 +141,20 @@ export function cleanStack(stack: string, context: RedactionContext): string {
     else if (line.trimStart().startsWith("Caused by:")) kept.push(`Caused by: ${nameOfLine(line.trimStart().slice("Caused by:".length))}`);
     else if (kept.length === 0) kept.push(nameOfLine(line));
   }
+  // The redactor runs first: `<app>` exists only after it.
   const lines = redactText(kept.join("\n"), context)
     .split("\n")
-    .filter((line) => line !== "")
+    .filter((line) => line !== "" && (!/^\s+at\s/.test(line) || isOwnFrame(line)))
     .slice(0, MAX_STACK_LINES);
   return lines.join("\n").slice(0, MAX_STACK_CHARS);
+}
+
+function isOwnFrame(line: string): boolean {
+  const found = FRAME.exec(line)?.groups;
+  const where = found?.["named"] ?? found?.["bare"];
+  if (where === undefined) return false;
+  if (where === "native" || where === "<anonymous>") return found?.["name"] !== undefined && BUILTIN.test(found["name"]);
+  return OWN_PLACE.test(where);
 }
 
 /**

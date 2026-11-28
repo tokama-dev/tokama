@@ -38,6 +38,10 @@ export interface GuardedCallResult {
   readonly guard: GuardReport;
   readonly startedAt: number;
   readonly endedAt: number;
+  /** When the agent's first own event came (not the start of the process, not a plan report); null when it sent none. */
+  readonly firstEventAt: number | null;
+  /** How many different tool calls the agent made. */
+  readonly toolCalls: number;
   /** The plan windows of the call's last rate-limit event. */
   readonly plan?: PlanSnapshot;
 }
@@ -121,9 +125,13 @@ export async function runGuardedCall(runtime: AgentRuntime, request: AgentCallRe
 
   let end: EndEvent = NO_END;
   let plan: PlanSnapshot | undefined;
+  let firstEventAt: number | null = null;
+  const toolCallIds = new Set<string>();
   try {
     for await (const event of runtime.launch(request, controller.signal)) {
       options.onEvent?.(event);
+      if (event.type === "tool_call") toolCallIds.add(event.id);
+      if (firstEventAt === null && event.type !== "started" && event.type !== "rate_limit" && event.type !== "end") firstEventAt = clock.now();
       if (activity.observe(event, clock.now())) options.onActivity?.(activity.state());
       if (event.type === "rate_limit") plan = { status: event.status, windows: event.windows, at: clock.now() };
       if (event.type === "end") {
@@ -144,5 +152,5 @@ export async function runGuardedCall(runtime: AgentRuntime, request: AgentCallRe
   await polling;
   const endedAt = clock.now();
   await files?.finish(endedAt);
-  return { end, guard: guardReport(stream, files, startedAt, endedAt, end.outcome === "completed" ? null : stop), startedAt, endedAt, ...(plan !== undefined && { plan }) };
+  return { end, guard: guardReport(stream, files, startedAt, endedAt, end.outcome === "completed" ? null : stop), startedAt, endedAt, firstEventAt, toolCalls: toolCallIds.size, ...(plan !== undefined && { plan }) };
 }

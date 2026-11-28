@@ -42,7 +42,7 @@ beforeEach(() => {
   received = [];
 });
 
-const SAMPLE_COUNT = 6;
+const SAMPLE_COUNT = 10;
 const settingsButton = (page: Page) => page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Settings/ });
 
 async function openDiagnostics(page: Page): Promise<void> {
@@ -55,7 +55,7 @@ const rows = (page: Page) => page.locator(".dg-entry").allInnerTexts();
 const statusLine = (page: Page) => page.locator(".dg-status").innerText();
 
 flow("reads an entry, marks Settings for the waiting crash report only, and clears them all", async ({ page, screenshot }) => {
-  // Six entries wait, and one is a crash report: the gear says that one, never the count.
+  // Ten entries wait, and one is a crash report: the gear says that one, never the count.
   await expect.poll(() => settingsButton(page).getAttribute("aria-label")).toBe("Settings · Tokama stopped unexpectedly. Send the report?");
   expect(await settingsButton(page).locator(".badge").allInnerTexts()).toEqual(["!"]);
   await screenshot("14-diagnostics-rail-mark", page.locator("nav.rail"));
@@ -68,8 +68,8 @@ flow("reads an entry, marks Settings for the waiting crash report only, and clea
   await page.locator(".dg-entry").filter({ hasText: "TypeError" }).click();
   const text = await page.locator(".dg-text").innerText();
   expect(JSON.parse(text)).toMatchObject({ schemaVersion: 2, type: "error", name: "TypeError", source: "engine", where: "request" });
-  // Paths in the stack are cleaned before the entry was written.
-  expect(text).toContain("<path>");
+  // Frames outside Tokama's own code and Node are dropped before the entry was written; a Node frame stays.
+  expect(text).toContain("node:internal/process/task_queues");
   expect(text).not.toContain("/opt/tokama");
   await page.getByRole("button", { name: `Send all (${SAMPLE_COUNT})` }).waitFor();
   await screenshot("14-diagnostics");
@@ -88,7 +88,8 @@ flow("sends every entry in one gzipped request and removes them after the receiv
   await openDiagnostics(page);
   // A filter changes only the view.
   await page.getByRole("radio", { name: /^Usage/ }).click();
-  expect(await rows(page)).toHaveLength(2);
+  // The page lists the session, agent call and item outcome entries under Usage for now.
+  expect(await rows(page)).toHaveLength(6);
   await page.getByRole("button", { name: `Send all (${SAMPLE_COUNT})` }).click();
   await page.getByText(`Sent ${SAMPLE_COUNT} entries. They were removed from this Mac.`).waitFor();
   expect(await statusLine(page)).toContain("✓");
@@ -105,7 +106,7 @@ flow("sends every entry in one gzipped request and removes them after the receiv
   expect(Object.keys(body)).toEqual(["entries"]);
   const { entries } = body;
   expect(entries).toHaveLength(SAMPLE_COUNT);
-  expect(new Set(entries.map((entry) => entry.type))).toEqual(new Set(["error", "warning", "usage", "crash"]));
+  expect(new Set(entries.map((entry) => entry.type))).toEqual(new Set(["error", "warning", "usage", "crash", "session_start", "agent_call", "item_outcome"]));
   await page.locator(".settings-back").click();
   await expect.poll(() => settingsButton(page).getAttribute("aria-label")).toBe("Settings");
 });

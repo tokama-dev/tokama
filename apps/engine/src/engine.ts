@@ -126,6 +126,8 @@ import {
   type AgentRuntime,
   type ProcessRunner,
   type MachineFacts,
+  type AgentCallFact,
+  createSandboxSupport,
 } from "@tokama/core";
 import { ActivityFeed } from "./activity-feed.js";
 import { EngineDiagnostics, isDiagnosticsCommand } from "./diagnostics.js";
@@ -363,6 +365,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       return opened;
     }
     storage = opened.value;
+    // Before the run loop starts: items that ended earlier count as seen.
+    diagnostics?.watchItems(storage.items);
   }
   if (options.sample) {
     // Under the engine dir's lock, which this engine holds; the Tokama home is never touched.
@@ -411,7 +415,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           ...(options.helpers !== undefined && { helpers: options.helpers }),
           emit: (event) => helperEvent(event),
           onActivity: (itemId, latest) => activity.update(itemId, latest),
-          ...(diagnostics !== undefined && { onError: (error: unknown) => diagnostics?.store.error("engine", "storage", error) }),
+          ...(diagnostics !== undefined && { onError: (error: unknown) => diagnostics?.store.error("engine", "storage", error), onAgentCall: (fact: AgentCallFact) => diagnostics?.agentCall(fact) }),
           log,
         }).catch((error: unknown) => {
           realFailure = `Tokama could not start running items: ${String(error)}`.slice(0, 1000);
@@ -1077,6 +1081,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   if (real !== undefined && diagnostics !== undefined) {
     const known = diagnostics;
     void real.setup().then((current) => known.setClis(current.health.clis), () => undefined);
+    known.beginSession({ health: async () => (await real.setup()).health, sandboxOk: async () => (await createSandboxSupport(runner).check(new AbortController().signal)).ok });
   }
   if (real !== undefined && !shuttingDown) {
     const recoveryFailed = (error: unknown) => {

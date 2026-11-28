@@ -145,11 +145,12 @@ describe("engine diagnostics", () => {
     expect(seen).toMatchObject({ ok: true, data: { collect: true, crashWaiting: false } });
 
     await client.command({ type: "report_diagnostic", report: { type: "warning", source: "desktop", code: "renderer_unresponsive" } });
-    const all = (await list(client)).entries;
+    // The start of the session is recorded too, when it is ready; this test is about the other types.
+    const all = (await list(client, { types: ["error", "warning", "crash"] })).entries;
     expect(all).toHaveLength(2);
     expect(await client.command({ type: "diagnostics_delete", ids: [all[0]!.id] })).toEqual({ ok: true, data: { deleted: 1 } });
     expect(await client.command({ type: "diagnostics_delete" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
-    expect(await client.command({ type: "diagnostics_delete", all: true })).toEqual({ ok: true, data: { deleted: 1 } });
+    expect(await client.command({ type: "diagnostics_delete", all: true })).toMatchObject({ ok: true, data: { deleted: expect.any(Number) } });
 
     expect(await client.command({ type: "diagnostics_settings", collect: false })).toMatchObject({ ok: true, data: { collect: false } });
     await client.command({ type: "report_diagnostic", report: { type: "error", source: "desktop", where: "uncaught", stack: "Error: x" } });
@@ -178,7 +179,7 @@ describe("engine diagnostics", () => {
   it("keeps sample entries of every type in sample mode, in its engine dir and never in the Tokama home", async () => {
     const { client, dir } = await engine(undefined, { sample: true });
     const entries = (await list(client)).entries;
-    expect(new Set(entries.map((entry) => entry.type))).toEqual(new Set(["error", "warning", "usage", "crash"]));
+    expect(new Set(entries.map((entry) => entry.type))).toEqual(new Set(["error", "warning", "usage", "crash", "session_start", "agent_call", "item_outcome"]));
     // The sample crash is seen: no prompt until the sample engine really dies.
     expect(await client.query({ type: "diagnostics_settings" })).toMatchObject({ ok: true, data: { collect: true, crashWaiting: false } });
     expect(readdirSync(join(dir, "diagnostics"))).toContain("entries.jsonl");

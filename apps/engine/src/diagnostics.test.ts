@@ -19,6 +19,8 @@ describe("usageAction", () => {
     expect(action({ type: "accept_git_changes" })).toBe("accept_git_changes");
     expect(action({ type: "add_repo" })).toBe("add_repo");
     expect(action({ type: "remove_repo" })).toBe("remove_repo");
+    expect(action({ type: "run_helper", run: { helperId: "suggest-checks" } })).toBe("suggest_checks");
+    expect(action({ type: "try_checks" })).toBe("try_checks");
   });
 
   it("counts nothing for other commands", () => {

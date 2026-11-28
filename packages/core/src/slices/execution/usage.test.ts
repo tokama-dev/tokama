@@ -12,6 +12,8 @@ function call(end: Partial<GuardedCallResult["end"]>, plan?: GuardedCallResult["
     guard: { stop: null, turns: 1, turnsAfterLastChange: 0, msAfterLastChange: 0, lastChangeAt: null, wastedMs: 0, loop: false },
     startedAt: T0,
     endedAt: T0 + 5_000,
+    firstEventAt: null,
+    toolCalls: 0,
     ...(plan !== undefined && { plan }),
   };
 }

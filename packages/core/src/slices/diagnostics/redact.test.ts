@@ -22,10 +22,8 @@ describe("redactText", () => {
     // Tokama's own frames and Node's.
     const cleaned = cleanStack(sentinelStack(), SENTINEL_CONTEXT);
     expectClean(cleaned);
-    expect(cleaned).toMatch(/^Error\n {4}at readConfig \(<path>:10:5\)/);
-    expect(cleaned).toContain("at run (<app>/apps/engine/dist/engine.js:120:17)");
-    expect(cleaned).toContain("at step (<path>:1:1)");
-    expect(cleaned).toContain("(node:internal/process/task_queues:105:5)");
+    // Frames of the user's code (a path, a repo's file) go with their function names.
+    expect(cleaned).toBe("Error\n    at run (<app>/apps/engine/dist/engine.js:120:17)\n    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)");
   });
 
   it("removes paths, emails, URLs and tokens with no context at all", () => {
@@ -176,6 +174,42 @@ describe("cleanStack", () => {
     expect(cleanStack("hunter2\n    at a (node:x/a:1:1)", none)).toBe("Error\n    at a (node:x/a:1:1)");
     expect(cleanStack("NonError: Contoso", none)).toBe("NonError");
     expect(cleanStack("Contoso: a message", none)).toBe("Error");
+  });
+
+  it("keeps only frames that point into Tokama's own code, Node or a native function", () => {
+    const context = { codeRoots: ["/opt/tokama"], paths: ["/home/jane"], repoNames: [] };
+    const stack = [
+      "TypeError: boom",
+      "    at run (/opt/tokama/apps/engine/dist/engine.js:120:17)",
+      "    at async Engine.tick (/opt/tokama/apps/engine/dist/engine.js:61:5)",
+      "    at new Promise (<anonymous>)",
+      "    at Array.map (native)",
+      "    at Module._compile (node:internal/modules/cjs/loader:1554:14)",
+      "    at node:internal/main/run_main_module:36:49",
+      "    at NorthwindBillingService.charge (/home/jane/orders/billing.js:3:9)",
+      "    at charge (/srv/other/x.js:3:9)",
+      "    at async Promise.all (index 0)",
+      "    at eval (eval at charge (/home/jane/x.js:1:1), <anonymous>:1:1)",
+    ].join("\n");
+    expect(cleanStack(stack, context).split("\n")).toEqual([
+      "TypeError",
+      "    at run (<app>/apps/engine/dist/engine.js:120:17)",
+      "    at async Engine.tick (<app>/apps/engine/dist/engine.js:61:5)",
+      "    at new Promise (<anonymous>)",
+      "    at Array.map (native)",
+      "    at Module._compile (node:internal/modules/cjs/loader:1554:14)",
+      "    at node:internal/main/run_main_module:36:49",
+    ]);
+  });
+
+  it("drops a forged frame whose name or place is text", () => {
+    const stack = ["Error: x", "    at Northwind-refund-policy-text (native)", "    at Northwind.refund (<anonymous>)", "    at x (node:Northwind-secret)", "    at x (<app>/Northwind)", "    at Array.map (<anonymous>)"].join("\n");
+    expect(cleanStack(stack, none)).toBe("Error\n    at Array.map (<anonymous>)");
+  });
+
+  it("drops a line of a message that only looks like a frame", () => {
+    const stack = ["Error: first", "    at the CANARYOFFICE we keep the keys", "    at NorthwindBillingService.charge (<path>)", "    at a (node:internal/a:1:1)"].join("\n");
+    expect(cleanStack(stack, none)).toBe("Error\n    at a (node:internal/a:1:1)");
   });
 
   it("keeps a stack that starts with frames", () => {

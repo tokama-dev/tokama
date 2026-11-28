@@ -81,6 +81,28 @@ describe("guarded agent call", () => {
     expect(seen).toHaveLength(5);
   });
 
+  it("reports when the agent's first own event came and how many different tool calls it made", async () => {
+    const clock = manualClock();
+    const same = call("command", "Bash", { command: "pnpm test" });
+    const agent = scriptedAgent(clock, [{ type: "started", pid: 4242 }, { wait: 2_000 }, { type: "rate_limit", status: "allowed", windows: [] }, { wait: 1_000 }, TURN, runTests(), same, same, readFile("a.ts")]);
+    const result = await runGuardedCall(agent, REQUEST, live(), { clock });
+    // The process start and the plan report are not the agent's output.
+    expect(result.firstEventAt).toBe(3_000);
+    // A call streamed twice counts once.
+    expect(result.toolCalls).toBe(3);
+  });
+
+  it("reports no first event and no tool call for an agent that sent nothing", async () => {
+    const clock = manualClock();
+    const agent = scriptedAgent(clock, [{ type: "started", pid: 4242 }, { hang: true }]);
+    const controller = new AbortController();
+    const running = runGuardedCall(agent, REQUEST, controller.signal, { clock, settings: { ...agentCliGuardDefaults, silentMs: 60_000, toolSilentMs: 60_000 } });
+    const result = await running;
+    expect(result.firstEventAt).toBeNull();
+    expect(result.toolCalls).toBe(0);
+    expect(result.guard.stop).toBe("silent");
+  });
+
   it("stops an agent that keeps reading at the turn cap", async () => {
     const clock = manualClock();
     const agent = scriptedAgent(clock, repeat(40, (i) => [TURN, readFile(`src/f${i}.ts`), { wait: 5_000 }]));

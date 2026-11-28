@@ -122,6 +122,17 @@ export const UsageActionSchema = z.enum([
   "add_repo",
   "remove_repo",
   "expand_view",
+  // Added at the end. The engine counts `suggest_checks` and `try_checks` from its commands; the screens report the others.
+  "start_ask",
+  "suggest_checks",
+  "try_checks",
+  "open_insights",
+  "open_needs_you",
+  "open_settings",
+  "open_diagnostics",
+  "open_get_started",
+  "edit_workflow",
+  "edit_agent",
 ]);
 
 /** How a process ended without a clean stop. */
