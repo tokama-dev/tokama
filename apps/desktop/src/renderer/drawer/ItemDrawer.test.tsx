@@ -1407,6 +1407,16 @@ describe("item drawer: the result card of an ended item", () => {
         expect($$(".sn-more").map((el) => el.textContent)).toEqual(["inventory-service: read, no evidence from it."]);
       });
 
+      it("says at least, and names no repo read with none, when the record dropped evidence lines", async () => {
+        const evidence = ["a", "b", "c", "d", "e"].map((name) => ({ where: `orders-api/src/${name}.ts:1`, what: "x" }));
+        const step = many.steps[0]!;
+        const lastAttempt = step.attempts!.at(-1)!;
+        const found = { ...many, steps: [{ ...step, attempts: [{ ...lastAttempt, said: { ...lastAttempt.said, findings: { evidence, moreEvidence: 1, next: "Widen the column." } } }] }] } as unknown as ItemRecord;
+        await renderDrawer(fakeBridge([found]).bridge, found.id);
+        expect(text(".sn-label-end")).toBe("from at least 1 of the 3 repos read");
+        expect($$(".sn-more").map((el) => el.textContent)).toEqual(["+1 more in the write-up"]);
+      });
+
       it("tags nothing and counts nothing for an item of one repo", async () => {
         const step = many.steps[0]!;
         const lastAttempt = step.attempts!.at(-1)!;

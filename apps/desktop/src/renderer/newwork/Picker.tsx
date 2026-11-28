@@ -2,7 +2,7 @@
 // to the search field on open; Up and Down move through the matches, Enter picks (a multi-select
 // stays open and toggles), Escape closes and returns focus to the button. Option labels come
 // from the engine and render as React text only.
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../ui/Button.js";
 import { type Mark, markOf } from "../ui/status.js";
 
@@ -41,16 +41,19 @@ export interface PickerProps {
   readonly title?: string;
   readonly status?: string;
   readonly footer?: string;
+  /** The button, for a screen that moves the focus to it. */
+  readonly triggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
 const NO_MATCH = "No match";
 
-export function Picker({ label, summary, searchLabel, groups, selected, multi, onPick, disabled = false, title, status, footer }: PickerProps) {
+export function Picker({ label, summary, searchLabel, groups, selected, multi, onPick, disabled = false, title, status, footer, triggerRef }: PickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const ownTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = triggerRef ?? ownTrigger;
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
 
@@ -104,7 +107,9 @@ export function Picker({ label, summary, searchLabel, groups, selected, multi, o
     else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       const option = flat[index];
-      if (option) pick(option.id);
+      // Focus stays in the search box, so Enter is the keyboard's way to a blocked option's link.
+      if (option?.blocked?.link !== undefined) option.blocked.link.onClick();
+      else if (option) pick(option.id);
     }
   };
 

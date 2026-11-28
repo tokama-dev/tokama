@@ -15,7 +15,7 @@ const TEXT = {
   evidence: "Evidence",
   evidenceNote: "where · what it shows",
   evidenceNoteRepos: "repo · where · what it shows",
-  fromRepos: (found: number, read: number) => `from ${found} of the ${read} repos read`,
+  fromRepos: (found: number, read: number, atLeast: boolean) => `from ${atLeast ? "at least " : ""}${found} of the ${read} repos read`,
   quiet: (repo: string) => `${repo}: read, no evidence from it.`,
   nextStep: "Next step",
   noNext: "No next step given.",
@@ -118,7 +118,7 @@ export function ReviewSummary({ view, agent, headline, next, notes, notesFacts, 
 export function FindingsParts({ view, reads }: { readonly view: FindingsView; /** The repos an item read, when it read several: evidence lines lead with their repo. */ readonly reads?: readonly ItemRead[] | undefined }) {
   const evidenceId = useId();
   const nextId = useId();
-  const spread = reads === undefined ? undefined : spreadOf(view.evidence.map((row) => row.where), reads);
+  const spread = reads === undefined ? undefined : spreadOf(view.evidence.map((row) => row.where), reads, view.more);
   return (
     <div className="sn-findings">
       {view.evidence.length > 0 && (
@@ -127,7 +127,7 @@ export function FindingsParts({ view, reads }: { readonly view: FindingsView; /*
             <span>{TEXT.evidence}</span>
             <span>{`· ${view.count}`}</span>
             <span className="sn-label-note">{spread === undefined ? TEXT.evidenceNote : TEXT.evidenceNoteRepos}</span>
-            {spread !== undefined && <span className="sn-label-note sn-label-end">{TEXT.fromRepos(spread.found, reads?.length ?? 0)}</span>}
+            {spread !== undefined && <span className="sn-label-note sn-label-end">{TEXT.fromRepos(spread.found, reads?.length ?? 0, view.more > 0)}</span>}
           </h4>
           <NoteRows rows={view.evidence} placed={spread?.placed} />
           {spread?.quiet.map((name) => (

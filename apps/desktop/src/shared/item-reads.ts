@@ -51,14 +51,17 @@ export interface EvidenceSpread {
   readonly quiet: readonly string[];
 }
 
-/** Undefined while there are no evidence lines: nothing is then tagged or counted. */
-export function spreadOf(where: readonly (string | undefined)[], reads: readonly ItemRead[]): EvidenceSpread | undefined {
+/**
+ * Undefined while there are no evidence lines: nothing is then tagged or counted. `more` is how
+ * many lines the record dropped: they may be about any repo, so no repo is then said to have none.
+ */
+export function spreadOf(where: readonly (string | undefined)[], reads: readonly ItemRead[], more = 0): EvidenceSpread | undefined {
   if (where.length === 0 || reads.length < 2) return undefined;
   const placed = where.map((path) => (path === undefined ? undefined : placeIn(path, reads)));
   const named = new Set(placed.map((place) => place?.repoId).filter((repo) => repo !== undefined));
   return {
     placed,
     found: named.size,
-    quiet: reads.filter((read) => !named.has(read.repoId) && (read.opened ?? 0) > 0).map((read) => read.repoId),
+    quiet: more > 0 ? [] : reads.filter((read) => !named.has(read.repoId) && (read.opened ?? 0) > 0).map((read) => read.repoId),
   };
 }

@@ -143,7 +143,7 @@ export interface ReadChoice {
 }
 
 const list = new Intl.ListFormat("en", { type: "conjunction" });
-const folderOf =(repo: Pick<RepoSummary, "id" | "path">): string => repo.path ?? repo.id;
+const folderOf = (repo: Pick<RepoSummary, "id" | "path">): string => repo.path ?? repo.id;
 
 /** Why a repo cannot be read by this reader now, in words; undefined when it can. */
 export function unreadable(repo: RepoSummary, reader: Reader | undefined): Blocked | undefined {
@@ -224,7 +224,8 @@ export function readFacts(repos: readonly RepoSummary[], mainId: string | undefi
 export function wayOut(facts: ReadFacts, reader: Reader | undefined, templateName: string): { readonly text: string; readonly settings: boolean; readonly remaining: number } | undefined {
   // Removing repos does not help when the agent cannot read other repos at all, or the item's own repo cannot be read.
   if (facts.removable.length === 0 || facts.refusal !== undefined || facts.lines[0]?.problem !== undefined) return undefined;
-  const names = new Intl.ListFormat("en", { type: "disjunction" }).format(facts.removable);  const kinds = new Set(facts.lines.filter((line) => facts.removable.includes(line.id)).map((line) => line.problem?.kind));
+  const names = new Intl.ListFormat("en", { type: "disjunction" }).format(facts.removable);
+  const kinds = new Set(facts.lines.filter((line) => facts.removable.includes(line.id)).map((line) => line.problem?.kind));
   const settings = kinds.has("missing");
   const cloud = kinds.has("local_only") && reader !== undefined ? `${reader.name} runs on ${reader.backend}, in the cloud. ` : "";
   const text = kinds.has("local_only") && !settings ? `${cloud}Remove ${names}, or give ${templateName} an agent that runs on this computer.` : `${cloud}Remove ${names}${settings ? ", or set its new folder in" : "."}`;

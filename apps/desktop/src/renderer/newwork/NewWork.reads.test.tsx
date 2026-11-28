@@ -247,12 +247,27 @@ describe("Also read", () => {
     expect($(".np-reads[role=alert]")).toBeNull();
   });
 
-  it("leaves Repo empty when work starts from an answer that read several repos", async () => {
+  it("leaves Repo empty, clears Also read and focuses Repo when work starts from an answer that read several repos", async () => {
     const { open } = await mount(setupWith());
+    await choose("payments-api");
     expect(trigger("Repos").textContent).toBe("Reposorders-api▾");
     await open({ text: "Fix it", sample: false, noRepo: true });
     expect(trigger("Repos").textContent).toBe("ReposChoose…▾");
+    expect(trigger("Also read").textContent).toBe("Also readnone▾");
     expect(reason()).toBe("Choose one repo");
+    expect(document.activeElement).toBe(trigger("Repos"));
+  });
+
+  it("runs the Settings link of a blocked repo with Enter in the search field", async () => {
+    const { onOpenRepos } = await mount(setupWith());
+    await click(trigger("Also read"));
+    const search = $(".np-search") as HTMLInputElement;
+    await act(async () => void search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
+    expect(onOpenRepos).not.toHaveBeenCalled();
+    // old-reports is the fifth option; Enter on the others picks, on this one it follows the link.
+    for (let step = 0; step < 3; step++) await act(async () => void search.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
+    await act(async () => void search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+    expect(onOpenRepos).toHaveBeenCalledTimes(1);
   });
 
   it("offers a link to Settings › Repos for a missing folder", async () => {

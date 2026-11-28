@@ -115,6 +115,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const [text, setText] = useState(draft?.text ?? "");
   // Counts the opens that came with a text: each one selects it.
   const [selectAsked, setSelectAsked] = useState(0);
+  const [repoAsked, setRepoAsked] = useState(0);
+  const repoTrigger = useRef<HTMLButtonElement>(null);
   // The text a screen filled in for the user: while the box still holds it, the label says it is a sample.
   const [sample, setSample] = useState<string | undefined>(draft?.sample);
   const [picked, setPicked] = useState<string | undefined>(draft?.picked);
@@ -178,13 +180,19 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
       if (active instanceof HTMLElement && active !== input.current) origin.current = active;
       if (prefill?.templateId !== undefined) setPicked(prefill.templateId);
       if (prefill?.repoId !== undefined) setPicks([prefill.repoId]);
-      else if (prefill?.noRepo === true) setPicks([]);
+      else if (prefill?.noRepo === true) {
+        // The answer's repos are not this work's: Repo and Also read start empty, and Repo takes the focus.
+        setPicks([]);
+        setReads([]);
+        setRepoAsked((count) => count + 1);
+      }
       if (prefill?.text !== undefined) {
         setText(prefill.text);
         setSample(prefill.sample === false ? undefined : prefill.text);
         setSelectAsked((count) => count + 1);
       }
       setExpanded(true);
+      if (prefill?.repoId === undefined && prefill?.noRepo === true) return;
       input.current?.focus();
     },
   }));
@@ -192,6 +200,10 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   useEffect(() => {
     if (selectAsked > 0) input.current?.select();
   }, [selectAsked]);
+  // The Repo field exists only once the input is expanded, so it takes the focus after that render.
+  useEffect(() => {
+    if (repoAsked > 0) repoTrigger.current?.focus();
+  }, [repoAsked]);
 
   const collapse = () => {
     setExpanded(false);
@@ -320,6 +332,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                 summary={chosenRepos.length === 0 ? (shown === undefined || needsRepo(shown) ? TEXT.chooseRepos : TEXT.optional) : chosenRepos.length === 1 ? (chosenRepos[0] ?? "") : TEXT.repoCount(chosenRepos.length)}
                 searchLabel={TEXT.searchRepos}
                 multi
+                triggerRef={repoTrigger}
                 selected={new Set(chosenRepos)}
                 groups={[{ options: repos.map((repo) => ({ id: repo.id, label: repo.id })) }]}
                 onPick={toggleRepo}

@@ -85,6 +85,12 @@ describe("spreadOf", () => {
     expect(spreadOf(["orders-api/a.ts:1"], some)?.quiet).toEqual([]);
   });
 
+  it("names no quiet repo when the record dropped lines: the dropped ones may be about it", () => {
+    const five = ["orders-api/a.ts:1", "orders-api/b.ts:2", "orders-api/c.ts:3", "orders-api/d.ts:4", "orders-api/e.ts:5"];
+    expect(spreadOf(five, reads)?.quiet).toEqual(["payments-api", "inventory-service"]);
+    expect(spreadOf(five, reads, 1)?.quiet).toEqual([]);
+  });
+
   it("is dormant without evidence lines or for an item of one repo", () => {
     expect(spreadOf([], reads)).toBeUndefined();
     expect(spreadOf(where, [reads[0]!])).toBeUndefined();
