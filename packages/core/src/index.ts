@@ -179,6 +179,7 @@ export {
   stepRef,
   unmarkStoppedByApp,
   redactText,
+  stackWithoutMessage,
   utcDay,
   workflowRef,
   type WorkflowSubject,

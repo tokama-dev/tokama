@@ -182,15 +182,25 @@ export function codeOfStack(stack: string): string | undefined {
   return code !== undefined && ERROR_CODE.test(code) ? code : undefined;
 }
 
+/**
+ * An error's stack without its message (`TypeError: text` becomes `TypeError`). A message can hold
+ * any text, a line in the shape of a frame included, and `cleanStack` cannot tell such a line from
+ * a real frame; so a caller that knows the message takes it out first.
+ */
+export function stackWithoutMessage(stack: string, message: string): string {
+  const at = message === "" ? -1 : stack.indexOf(`: ${message}`);
+  return at === -1 ? stack : stack.slice(0, at) + stack.slice(at + 2 + message.length);
+}
+
 /** The name, code (when the error has one that is a fixed word) and raw stack of anything thrown: an Error (with one level of `cause`) or any other value. */
 export function describeThrown(thrown: unknown): { name: string; stack: string; code?: string } {
   if (thrown instanceof Error) {
     const name = ERROR_NAME.test(thrown.name) ? thrown.name : "Error";
     const raw = (thrown as { code?: unknown }).code;
     const code = typeof raw === "string" && ERROR_CODE.test(raw) ? raw : undefined;
-    let stack = typeof thrown.stack === "string" && thrown.stack !== "" ? thrown.stack : `${name}: ${safeString(thrown.message)}`;
+    let stack = typeof thrown.stack === "string" && thrown.stack !== "" ? stackWithoutMessage(thrown.stack, thrown.message) : `${name}: ${safeString(thrown.message)}`;
     if (thrown.cause !== undefined) {
-      const cause = thrown.cause instanceof Error ? thrown.cause.stack ?? `${thrown.cause.name}: ${thrown.cause.message}` : safeString(thrown.cause);
+      const cause = thrown.cause instanceof Error ? stackWithoutMessage(thrown.cause.stack ?? `${thrown.cause.name}: ${thrown.cause.message}`, thrown.cause.message) : safeString(thrown.cause);
       stack += `\nCaused by: ${cause}`;
     }
     return code === undefined ? { name, stack } : { name, stack, code };
@@ -204,9 +214,10 @@ export function nameOfStack(stack: string): string {
   return first !== undefined && ERROR_NAME.test(first) ? first : "Error";
 }
 
+/** The first line of a thrown value as text: a later line could be in the shape of a frame. */
 function safeString(value: unknown): string {
   try {
-    return typeof value === "string" ? value : String(value);
+    return (typeof value === "string" ? value : String(value)).split("\n", 1)[0]!;
   } catch {
     return "(unprintable value)";
   }
