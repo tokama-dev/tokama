@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { SaidSchema } from "../../kernel/schemas/index.js";
 import { extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, saidOf } from "./headline.js";
+import * as RULES from "./testing/rules-text.js";
 import { parseHeadline } from "./summary.js";
+import { VERDICT_RULE } from "./verdict.js";
 
 const words = (count: number) => Array.from({ length: count }, (_, i) => `w${i}`).join(" ");
 const none = { approvesText: false, lastOfDocument: false };
@@ -9,17 +11,16 @@ const none = { approvesText: false, lastOfDocument: false };
 // The literal texts the agents are told. They are pinned here, not read from the constants, so a
 // change to what every agent step is asked fails a test.
 describe("the rules as written", () => {
-  it("HEADLINE_RULE", () => {
-    expect(HEADLINE_RULE).toBe(`
-
-End your reply with this block, exactly in this form:
-HEADLINE: <one line, at most 140 characters: the most important thing you did or found>
-POINT: <optional; up to 3 such lines, each at most 160 characters: what else the engineer must know, such as what is not done, what you assumed, what you are unsure about>
-READ: yes   <only when the engineer must read your full reply to use this work: a design, findings, a plan with choices>`);
-  });
-
-  it("NO_CHANGE_RULE", () => {
-    expect(NO_CHANGE_RULE).toBe("\nNO_CHANGE: yes   <only when nothing needs to be changed or built and your reply is the answer, and you changed no files; leave the line out otherwise>");
+  it.each([
+    ["HEADLINE_RULE", HEADLINE_RULE, RULES.HEADLINE],
+    ["NO_CHANGE_RULE", NO_CHANGE_RULE, RULES.NO_CHANGE],
+    ["PLAN_RULE", PLAN_RULE, RULES.PLAN],
+    ["REVIEWER_HEADLINE_RULE", REVIEWER_HEADLINE_RULE, RULES.REVIEWER_HEADLINE],
+    ["VERDICT_RULE", VERDICT_RULE, RULES.VERDICT],
+    ["MUST_RULE", MUST_RULE, RULES.MUST],
+    ["FINDINGS_RULE", FINDINGS_RULE, RULES.FINDINGS],
+  ])("%s", (_name, rule, literal) => {
+    expect(rule).toBe(literal);
   });
 });
 

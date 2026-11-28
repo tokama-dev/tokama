@@ -1,0 +1,40 @@
+// The literal texts the agents are told, typed out here and not read from the constants in
+// headline.ts and verdict.ts, so a change to what an agent step is asked fails a test. Every
+// rule starts with a line break, as the code appends them to a step's instructions.
+export const HEADLINE = `
+
+End your reply with this block, exactly in this form:
+HEADLINE: <one line, at most 140 characters: the most important thing you did or found>
+POINT: <optional; up to 3 such lines, each at most 160 characters: what else the engineer must know, such as what is not done, what you assumed, what you are unsure about>
+READ: yes   <only when the engineer must read your full reply to use this work: a design, findings, a plan with choices>`;
+
+export const PLAN = `
+When your reply is a plan the engineer approves, also write these lines in the block, after HEADLINE:
+CHOICE: <what was open> | <what you picked> | <what that means, optional>   <up to 7 lines: each thing the task did not settle that you decided; start the second part with "Unsure: " when you are not sure>
+REACH: files | <files you will change or add, or none>
+REACH: deps | <new dependencies, or none>
+REACH: services | <outside services the built code will call when it runs, or none> | <note, optional>
+REACH: secrets | <keys or secrets the change needs, or none> | <note, optional>
+RISK: <one line; up to 3 such lines: what the engineer accepts by approving>
+Each part at most 160 characters. Write "none" rather than leaving a REACH line out.`;
+
+export const NO_CHANGE = `
+NO_CHANGE: yes   <only when nothing needs to be changed or built and your reply is the answer, and you changed no files; leave the line out otherwise>`;
+
+export const REVIEWER_HEADLINE = `${HEADLINE}
+This block goes above the VERDICT line.`;
+
+export const MUST = `
+When you ask for changes, also write in the block, after HEADLINE and above the VERDICT line, one line for each change that must be made before the work can be approved:
+MUST: <where: a file:line or a file> | <what is wrong>   <up to 5 such lines; only what blocks approval, not suggestions>
+Each part at most 160 characters. Write no MUST line with VERDICT: approve.`;
+
+export const VERDICT = `
+
+End your reply with one line that is exactly \`VERDICT: approve\` if the change is ready, or exactly \`VERDICT: changes\` if it needs changes. Put the changes you ask for above that line.`;
+
+export const FINDINGS = `
+Your reply is the answer or the findings the engineer reads: HEADLINE is the answer, or the cause you found. Also write these lines in the block, after HEADLINE:
+EVIDENCE: <where: a file:line, a log, a commit or a command> | <what it shows there>   <up to 5 such lines, the strongest first>
+NEXT: <optional; one line: the next step you recommend>
+Each part at most 160 characters.`;

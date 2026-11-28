@@ -94,6 +94,28 @@ describe("parseHeadline: MUST lines", () => {
     expect(review("HEADLINE: H.\nMUST: a.ts | No timeout is cleared").mustFix).toEqual([{ where: "a.ts", what: "No timeout is cleared" }]);
   });
 
+  it("reads a MUST or EVIDENCE line made of 300,000 bars or spaces quickly, and cuts it", () => {
+    const started = performance.now();
+    for (const filler of ["|", " | ", "\t"]) {
+      const text = `HEADLINE: x\nMUST: a${filler.repeat(300_000)}x\nMUST: ${filler.repeat(300_000)}\nEVIDENCE: a${filler.repeat(300_000)}x\nEVIDENCE: |${filler.repeat(300_000)}\nNEXT: ${filler.repeat(300_000)}n`;
+      const read = parseHeadline(text, false, "findings")!.findings;
+      expect(read.evidence.length).toBeLessThanOrEqual(5);
+      expect(parseHeadline(text, false, "review")!.review.mustFix.length).toBeLessThanOrEqual(5);
+    }
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+
+  it("skips MUST: none | none, and a none after a place", () => {
+    expect(review("HEADLINE: H.\nMUST: none | none\nMUST: a.ts | n/a\nMUST: - | -\nVERDICT: approve")).toEqual({ mustFix: [], moreMustFix: 0 });
+    // The place alone does not make a line.
+    expect(review("HEADLINE: H.\nMUST: none | a bug").mustFix).toEqual([{ where: "none", what: "a bug" }]);
+  });
+
+  it("reads MUST lines above the VERDICT line when the headline is written below it", () => {
+    expect(review("Notes.\nMUST: a.ts | leak\nVERDICT: changes\nHEADLINE: Needs work.").mustFix).toEqual([{ where: "a.ts", what: "leak" }]);
+    expect(review("Notes.\nMUST: a.ts | leak\nVERDICT: changes\nVERDICT: changes\nHEADLINE: Needs work.").mustFix).toEqual([]);
+  });
+
   it("does not read a MUST line that is prose in the reply", () => {
     expect(review("- Must: do it\nMore prose.\nHEADLINE: H.\nVERDICT: changes").mustFix).toEqual([]);
     // The run counts only from the headline to the end: prose between them ends it.
@@ -146,6 +168,9 @@ describe("parseHeadline: EVIDENCE and NEXT lines", () => {
   it("takes the first NEXT line that says something, and does not split it on |", () => {
     expect(findings("HEADLINE: H.\nNEXT: none\nNEXT:\nNEXT: Do a | then b\nNEXT: Other").next).toBe("Do a | then b");
     expect(findings("HEADLINE: H.\nNEXT: n/a").next).toBeUndefined();
+    for (const none of ["None needed.", "No further action.", "no action needed", "No action", "Nothing."]) expect(findings(`HEADLINE: H.\nNEXT: ${none}`).next, none).toBeUndefined();
+    // A next step that only starts with those words is one.
+    expect(findings("HEADLINE: H.\nNEXT: No action on the cache, but fix the index.").next).toBe("No action on the cache, but fix the index.");
   });
 
   it("carries 5 lines and counts the rest", () => {

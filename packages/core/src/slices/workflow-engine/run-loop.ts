@@ -999,13 +999,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const document = ctx.template.steps.at(-1)?.id === stepId && ctx.template.finish.some((finish) => finish === "findings" || finish === "document");
     const said = (approvesText = false, noChangeOffered = false): Said | undefined =>
       saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.template, step), reviewAsked: kind === "review", findingsAsked: kind === "findings" });
+    // How often agents leave the findings lines out is read from the log, whatever ends the step; nothing is asked again.
+    if (kind === "findings") deps.log?.(`item ${item.id}: findings block of step ${step.id}: ${findingsCoverage(said())}`);
     switch (step.doneWhen) {
-      case "agent finishes": {
-        const spoken = said();
-        // How often agents leave the findings lines out is read from the log; nothing is asked again.
-        if (kind === "findings") deps.log?.(`item ${item.id}: findings block of step ${step.id}: ${findingsCoverage(spoken)}`);
-        return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { said: spoken })]);
-      }
+      case "agent finishes":
+        return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { said: said() })]);
       case "you approve":
         return askApproval(ctx, step, attempt, said, parsed?.planUnread === true);
       case "reviewer approves": {

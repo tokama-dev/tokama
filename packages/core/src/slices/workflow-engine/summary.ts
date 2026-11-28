@@ -293,6 +293,8 @@ function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: "
     const line = lines[index]!;
     if (FENCE_LINE.test(line)) continue;
     if (counts(line)) above.push(index);
+    // A reviewer that wrote its headline below the verdict line: the verdict line does not end the lines above it.
+    else if (asked === "review" && !verdict && VERDICT_LINE.test(line.trim())) verdict = true;
     else if (line.trim() === "" || !isBlockLine(line)) break;
   }
   return [...above.reverse(), ...found];
@@ -365,17 +367,20 @@ function parsePlan(found: readonly { label: ExtraLabel; value: string }[]): Plan
   };
 }
 
-// A MUST or EVIDENCE line that says there is none: "none", "n/a", "-". Stricter than `NONE`: "No timeout is cleared" is a finding.
-const NO_NOTE = /^(?:none|nothing|n\/a|-|–|—)[.!]?$/i;
+// A NEXT line that says there is nothing to do: the exact words of `NONE_WORDS`, and "none needed" or "no further action".
+const NO_NEXT = /^(?:none needed|no (?:further )?action(?: needed)?)[.!]?$/i;
 
-/** `<where> | <what>`: at most two parts, the rest joined into the what; a line without `|` is the what alone. Undefined for an empty line or "none". */
+/**
+ * `<where> | <what>`: at most two parts (the rest joined into the what), read with `partsOf` so a
+ * hostile line stays cheap; a line without `|` is the what alone. Undefined for an empty line, and
+ * for a what that says "none", with or without a where ("MUST: none | none").
+ */
 function placedOf(value: string): PlacedNote | undefined {
-  const trimmed = value.replace(/^\s*\|+\s*|\s*\|+\s*$/g, "");
-  if (NO_NOTE.test(trimmed)) return undefined;
-  const parts = trimmed.split(/\s*\|\s*/);
-  const where = parts.length > 1 ? part(parts[0]) : undefined;
+  const parts = partsOf(value);
   const what = part(parts.length > 1 ? parts.slice(1).join(" | ") : parts[0]);
-  return what === undefined ? undefined : { ...(where !== undefined && { where }), what };
+  if (what === undefined || NONE_WORDS.test(what)) return undefined;
+  const where = parts.length > 1 ? part(parts[0]) : undefined;
+  return { ...(where !== undefined && { where }), what };
 }
 
 /** The MUST lines in order: 5 carried, the rest counted. */
@@ -387,7 +392,7 @@ function parseReview(found: readonly { label: ExtraLabel; value: string }[]): Re
 /** The EVIDENCE lines in order (5 carried, the rest counted) and the first NEXT line that says something; NEXT is not split on `|`. */
 function parseFindings(found: readonly { label: ExtraLabel; value: string }[]): FindingsSaid {
   const notes = found.flatMap((line) => (line.label === "EVIDENCE" ? [placedOf(line.value)] : [])).filter((note) => note !== undefined);
-  const next = found.flatMap((line) => (line.label === "NEXT" && !NO_NOTE.test(line.value) ? [part(line.value)] : [])).find((text) => text !== undefined);
+  const next = found.flatMap((line) => (line.label === "NEXT" && !NONE_WORDS.test(line.value) && !NO_NEXT.test(line.value) ? [part(line.value)] : [])).find((text) => text !== undefined);
   return { evidence: notes.slice(0, MAX_EVIDENCE), moreEvidence: Math.max(0, notes.length - MAX_EVIDENCE), ...(next !== undefined && { next }) };
 }
 
