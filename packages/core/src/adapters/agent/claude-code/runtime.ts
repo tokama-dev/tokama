@@ -2,6 +2,7 @@ import { chmodSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
 import { replaceTextSync } from "../../../kernel/fs-safe/index.js";
 import { buildEnv, createProcessRunner, type ProcessRunner, type RunResult } from "../../../kernel/process/index.js";
@@ -130,7 +131,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       // lingers, so the process tree never outlives the call.
       const stop = new AbortController();
       let grace: TimerHandle | undefined;
-      const events = eventQueue();
+      const events = createAsyncQueue<AgentCallEvent>();
       const parser = createStreamParser(request.cwd);
       const stderr: string[] = [];
       let sandboxStopped = false;
@@ -282,34 +283,5 @@ function ending(state: StreamState) {
     ...(state.modelUsage !== undefined && { modelUsage: state.modelUsage }),
     ...(state.costUsd !== undefined && { costUsd: state.costUsd }),
     ...(state.sessionId !== undefined && { sessionId: state.sessionId }),
-  };
-}
-
-/** Events pushed from process callbacks, read by the async generator in order. */
-function eventQueue() {
-  const items: AgentCallEvent[] = [];
-  let closed = false;
-  let wake: (() => void) | undefined;
-  const notify = () => {
-    wake?.();
-    wake = undefined;
-  };
-  return {
-    push: (event: AgentCallEvent) => {
-      items.push(event);
-      notify();
-    },
-    close: () => {
-      closed = true;
-      notify();
-    },
-    async *[Symbol.asyncIterator]() {
-      for (;;) {
-        const next = items.shift();
-        if (next !== undefined) yield next;
-        else if (closed) return;
-        else await new Promise<void>((resolve) => (wake = resolve));
-      }
-    },
   };
 }
