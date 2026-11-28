@@ -155,6 +155,25 @@ describe("the start of a session", () => {
     expect(starts(diagnostics).map((entry) => entry.reason).sort()).toEqual(["first_run", "first_run", "start"]);
   });
 
+  it("is a plain start for a Reset when the user already shared at the start of an update run", async () => {
+    const before = await open();
+    before.beginSession(facts());
+    report(before, "0.1.0");
+    await settle();
+    settings(before, { sharing: "share" });
+    await settle();
+    before.close();
+
+    const diagnostics = await open();
+    diagnostics.beginSession(facts());
+    report(diagnostics, "0.2.0");
+    await settle();
+    clock.advance(1000);
+    settings(diagnostics, { resetSupportId: true });
+    await settle();
+    expect(starts(diagnostics).map((entry) => entry.reason).filter((reason) => reason !== "first_run")).toEqual(["start", "after_update"]);
+  });
+
   it("is not recorded twice for a new id before the first start: the pending one lands under the new id", async () => {
     const diagnostics = await open();
     diagnostics.beginSession(facts());

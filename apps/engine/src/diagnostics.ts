@@ -167,7 +167,8 @@ export class EngineDiagnostics {
     const { store } = this;
     const previous = store.previousAppVersion;
     const reason = store.firstUse ? "first_run" : previous !== null && this.appVersion !== undefined && previous !== this.appVersion ? "after_update" : store.crashedLastTime ? "after_crash" : "start";
-    this.runReason = reason;
+    // Only an install that does not share yet has a first Share still to come.
+    this.runReason = store.settings().supportId === null ? reason : "start";
     try {
       await this.writeSessionStart(reason, client, previous);
     } finally {
