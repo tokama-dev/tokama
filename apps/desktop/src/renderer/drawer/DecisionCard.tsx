@@ -3,9 +3,11 @@
 import type { Decision, ItemRecord, Setup } from "@tokama/core";
 import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
+import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
 import { DecisionChoices } from "./DecisionChoices.js";
 import { nextRunLine, runLine, stepAgent } from "./describe.js";
 import { NoChangeFacts } from "./NoChangeFacts.js";
+import { PlanCard, PlanFallback } from "./PlanSummary.js";
 import { SaidLine } from "./SaidBlock.js";
 import { type OutputState, StepPreview } from "./StepOutput.js";
 
@@ -42,7 +44,12 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   const step = decision === undefined ? undefined : item.steps[decision.stepIndex];
   const agent = step?.agentId === undefined ? undefined : stepAgent(step, setup?.agents ?? []).name;
   // What the agent says of the work you are asked to approve: the latest attempt's headline, never an earlier attempt's.
-  const said = decision?.kind === "plan_approval" ? step?.attempts?.at(-1)?.said : undefined;
+  const latest = decision?.kind === "plan_approval" ? step?.attempts?.at(-1) : undefined;
+  const said = latest?.said;
+  // A plan that wrote its choices, reach and risks leads with them; one that wrote none keeps today's card and says so.
+  const asking = decision?.proposes === "no_change" ? undefined : said;
+  const plan = asking?.plan !== undefined && !planIsEmpty(asking.plan) ? asking.plan : undefined;
+  const fallback = asking === undefined ? undefined : planFallback(asking);
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
       {decision ? (
@@ -64,23 +71,41 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               </pre>
             </div>
           )}
-          {said !== undefined && <SaidLine said={said} agent={agent} />}
-          {output !== undefined && step !== undefined && (
-            <div className="step-output">
-              <p className="step-output-label">
-                <span>{TEXT.wrote(step.name, agent)}</span>
-                {output.kind === "loaded" && <span className="muted mono">{TEXT.attempt(output.output.attempt)}</span>}
-                {changedFiles && (
-                  <Button variant="link" onClick={onShowDiff}>
-                    {TEXT.seeDiff}
-                  </Button>
-                )}
-              </p>
-              <StepPreview state={output} label={TEXT.wrote(step.name, agent)} isPlan={step.name.toLowerCase() === "plan"} onShowFull={onRead && (() => onRead(decision.stepIndex))} />
-            </div>
+          {plan !== undefined && said !== undefined && latest !== undefined ? (
+            <PlanCard
+              key={decision.id}
+              said={said}
+              plan={plan}
+              previous={previousPlan(step?.attempts, latest.attempt)}
+              agent={agent}
+              decision={decision}
+              busy={busy}
+              run={nextRunLine(step)}
+              onRead={onRead && (() => onRead(decision.stepIndex))}
+              onChoose={(choice, note) => onChoose(decision, choice, note)}
+            />
+          ) : (
+            <>
+              {said !== undefined && <SaidLine said={said} agent={agent} />}
+              {fallback !== undefined && <PlanFallback kind={fallback} agent={agent} />}
+                  {output !== undefined && step !== undefined && (
+                <div className="step-output">
+                  <p className="step-output-label">
+                    <span>{TEXT.wrote(step.name, agent)}</span>
+                    {output.kind === "loaded" && <span className="muted mono">{TEXT.attempt(output.output.attempt)}</span>}
+                    {changedFiles && (
+                      <Button variant="link" onClick={onShowDiff}>
+                        {TEXT.seeDiff}
+                      </Button>
+                    )}
+                  </p>
+                  <StepPreview state={output} label={TEXT.wrote(step.name, agent)} isPlan={step.name.toLowerCase() === "plan"} onShowFull={onRead && (() => onRead(decision.stepIndex))} />
+                </div>
+              )}
+              <NoChangeFacts item={item} decision={decision} />
+              <DecisionChoices key={decision.id} decision={decision} busy={busy} agent={agent} run={nextRunLine(step)} onChoose={(choice, note) => onChoose(decision, choice, note)} />
+            </>
           )}
-          <NoChangeFacts item={item} decision={decision} />
-          <DecisionChoices key={decision.id} decision={decision} busy={busy} agent={agent} run={nextRunLine(step)} onChoose={(choice, note) => onChoose(decision, choice, note)} />
         </>
       ) : (
         <p className="needs-you-question">

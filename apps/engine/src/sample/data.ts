@@ -10,6 +10,9 @@ export const DIFF_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6d";
 /** The Plan approval item's question: approve the plan its Plan step wrote, which changed no files. */
 export const PLAN_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6e";
 
+/** The plan item without choice, reach and risk lines: its question. */
+export const PLAN_NO_LINES_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b70";
+
 /** The Review limit item's question: Review asked for changes, Build fixed them, and Review may not run again. */
 export const LIMIT_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6f";
 
@@ -36,6 +39,8 @@ export const ITEM_IDS = {
   dependencyUpgrade: "item_1a2b3c4d-0015-4a1b-8c1d-000000000015",
   /** A done task that changed binary files only: its risk is not rated. */
   imageSwap: "item_1a2b3c4d-0016-4a1b-8c1d-000000000016",
+  /** A Plan and build task whose Plan step waits for approval, and whose agent wrote no choice, reach and risk lines. */
+  planNoLines: "item_1a2b3c4d-0017-4a1b-8c1d-000000000017",
 } as const;
 
 const agents = {
@@ -371,6 +376,17 @@ const SAID_PLAN_FIRST = {
     ...SAID_PLAN.plan,
     choices: [{ open: "Hold time", picked: "60 minutes, then released", means: "an abandoned cart blocks stock for an hour" }, ...SAID_PLAN.plan.choices.slice(1)],
   },
+};
+
+/** The headline of the plan that waits without choice, reach and risk lines, with its read time. */
+const SAID_PLAN_NO_LINES_PENDING = {
+  source: "headline",
+  headline: "Set document.title from the cart count in one effect in src/CartBadge.tsx.",
+  points: ["One file changes; the title falls back to the shop name when the cart is empty."],
+  morePoints: 0,
+  bodyBytes: 620,
+  readMinutes: 1,
+  plan: { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 },
 };
 
 /** What the Architect said of a plan without the choice, reach and risk lines: only the headline, so the cards show the fallback. */
@@ -796,6 +812,36 @@ function rawItems(now: number): RawItem[] {
       cardLine: "attempt 2 of 3",
       steps: steps(templates.quickFix, ["running"], { 0: "waits for Local builder on Ollama" }),
     },
+    // A plan whose agent wrote a headline and none of the choice, reach and risk lines: the card says so.
+    {
+      ...base,
+      id: ITEM_IDS.planNoLines,
+      kind: "task",
+      templateId: templates.planAndBuild.id,
+      title: "Show the cart count in the page title",
+      text: "Show the number of items in the cart in the browser tab title of checkout-web.",
+      repoIds: ["checkout-web"],
+      privacy: "local_and_cloud",
+      state: "needs_you",
+      createdAt: ago(now, 5),
+      cardLine: "Build it this way?",
+      decision: {
+        id: PLAN_NO_LINES_DECISION_ID,
+        askedAt: ago(now, 3),
+        kind: "plan_approval",
+        stepIndex: 0,
+        question: "Build it this way?",
+        why: "Architect finished step Plan. Build starts after you approve.",
+        choices: [
+          { id: "approve", label: "Approve and start Build" },
+          { id: "request_changes", label: "Change the plan…" },
+          { id: "stop", label: "Stop" },
+        ],
+      },
+      steps: steps(templates.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
+        index === 0 ? { ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_PLAN_NO_LINES_PENDING }] } : step,
+      ),
+    },
   ];
 }
 
@@ -865,6 +911,23 @@ export const sampleOutputs: Readonly<Record<string, Readonly<Record<number, read
         "HEADLINE: About half a day: the list query already streams, so export is one new endpoint and one test file.",
         "POINT: 4 files in orders-api would change, no database change.",
         "POINT: Main risk: memory on ranges over 31 days.",
+      ].join("\n"),
+    ],
+  },
+  [ITEM_IDS.planNoLines]: {
+    0: [
+      [
+        "## Plan: show the cart count in the page title",
+        "",
+        "Set `document.title` from the cart count in one effect in `src/CartBadge.tsx`: \"(3) Northwind shop\" when the cart holds items, \"Northwind shop\" when it is empty.",
+        "",
+        "### Tests",
+        "",
+        "- The title shows the count after an item is added.",
+        "- The title falls back to the shop name when the cart is emptied.",
+        "",
+        "HEADLINE: Set document.title from the cart count in one effect in src/CartBadge.tsx.",
+        "POINT: One file changes; the title falls back to the shop name when the cart is empty.",
       ].join("\n"),
     ],
   },

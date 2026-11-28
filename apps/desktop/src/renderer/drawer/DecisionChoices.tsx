@@ -55,9 +55,11 @@ export interface DecisionChoicesProps {
   readonly danger?: string;
   /** The first button is filled; false draws it outlined, so one question among several holds the only filled button. Default true. */
   readonly primary?: boolean;
+  /** Request changes calls this instead of opening the card's own note: the plan card has a form of its own. */
+  readonly onRequestChanges?: (() => void) | undefined;
 }
 
-export function DecisionChoices({ decision, busy, onChoose, context, agent, run, extra, danger, primary = true }: DecisionChoicesProps) {
+export function DecisionChoices({ decision, busy, onChoose, context, agent, run, extra, danger, primary = true, onRequestChanges }: DecisionChoicesProps) {
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
   const noteId = useId();
@@ -125,7 +127,11 @@ export function DecisionChoices({ decision, busy, onChoose, context, agent, run,
           variant={position === 0 && primary ? "primary" : choice.id === danger || (proposes && choice.id === STOP_ID) ? "danger" : "secondary"}
           disabled={busy}
           aria-label={named(choice.label)}
-          onClick={() => (choice.id === REQUEST_CHANGES_ID ? setNoting(true) : onChoose(choice.id))}
+          onClick={() => {
+            if (choice.id !== REQUEST_CHANGES_ID) onChoose(choice.id);
+            else if (onRequestChanges !== undefined) onRequestChanges();
+            else setNoting(true);
+          }}
         >
           {choice.label}
         </Button>

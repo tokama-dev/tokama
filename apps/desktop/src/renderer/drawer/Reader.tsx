@@ -2,6 +2,7 @@
 // the full view under the pinned decision. A link goes on to the whole item.
 import type { ItemRecord, Setup } from "@tokama/core";
 import type { TokamaBridge } from "../../shared/bridge.js";
+import { planIsEmpty } from "../../shared/plan-summary.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { Button } from "../ui/Button.js";
 import { Placeholder } from "../ui/EmptyState.js";
@@ -30,7 +31,8 @@ export function Reader({ bridge, item, setup, stepIndex, onShowAll, onOpenAgent 
   const said = step?.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
   return (
     <div className="drawer-panel reader" role="region" aria-label={TEXT.label}>
-      {said !== undefined && <InShort said={said} />}
+      {/* A plan with choices, reach and risks shows them in the document below, in place of "In short". */}
+      {said !== undefined && (said.plan === undefined || planIsEmpty(said.plan)) && <InShort said={said} />}
       <div className="ot" data-full="true" data-reader="true">
         {attempt === undefined ? (
           <Placeholder>{TEXT.none}</Placeholder>
@@ -42,6 +44,7 @@ export function Reader({ bridge, item, setup, stepIndex, onShowAll, onOpenAgent 
             index={stepIndex}
             attempt={attempt}
             full
+            planOpen
             onOpenAgent={onOpenAgent}
             also={
               <Button variant="link" className="ot-link" onClick={onShowAll}>

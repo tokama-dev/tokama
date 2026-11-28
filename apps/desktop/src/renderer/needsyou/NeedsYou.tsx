@@ -7,6 +7,8 @@
 import type { ItemRecord, Setup } from "@tokama/core";
 import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
+import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
+import { PlanCard, PlanFallback } from "../drawer/PlanSummary.js";
 import { DecisionChoices } from "../drawer/DecisionChoices.js";
 import { NoChangeFacts } from "../drawer/NoChangeFacts.js";
 import { nextRunLine } from "../drawer/describe.js";
@@ -134,6 +136,17 @@ function LoadFailure({ message, text, onRetry }: { readonly message: string; rea
   return <ErrorRetry title={text} detail={message} onRetry={onRetry} />;
 }
 
+function NoticeLine({ notice }: { readonly notice: Notice }) {
+  return (
+    <p className="drawer-notice" data-tone={notice.tone} role="status">
+      <span className="symbol" aria-hidden="true">
+        {markOf(notice.tone === "warn" ? "warning" : "failed").symbol}
+      </span>
+      {notice.text}
+    </p>
+  );
+}
+
 interface RowProps {
   readonly row: NeedsYouRow;
   readonly index: number;
@@ -155,9 +168,14 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
   const output = useStepOutput(bridge, item.id, approval?.stepIndex ?? 0, undefined, approval?.id);
   const preview = output?.kind === "loaded" ? previewOf(output.output.text) : "";
   const read = approval?.hasDiff === true ? TEXT.readOutput : TEXT.readPlan;
+  // A plan that wrote its choices, reach and risks leads with them; one that wrote none keeps today's row and says so.
+  const step = approval === undefined ? undefined : item.steps[approval.stepIndex];
+  const latest = approval?.proposes === "no_change" ? undefined : step?.attempts?.at(-1);
+  const plan = latest?.said?.plan !== undefined && !planIsEmpty(latest.said.plan) ? latest.said.plan : undefined;
+  const fallback = latest?.said === undefined ? undefined : planFallback(latest.said);
   // The Read button shows once the output has loaded; closing the reader it opened puts focus back on it.
   const readButton = useRef<HTMLButtonElement>(null);
-  const readShown = preview !== "";
+  const readShown = preview !== "" || plan !== undefined;
   useEffect(() => {
     if (!returnFocus || !readShown) return;
     // Free focus, or the item's own title that the closing drawer fell back to, moves to the button; focus the engineer put elsewhere (the composer) stays.
@@ -190,7 +208,7 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
   };
   // A click on the row's free space selects it as the title does; buttons and the summary keep their own clicks.
   const onRowClick = (event: MouseEvent<HTMLElement>) => {
-    if ((event.target as Element).closest("button, pre, textarea, form") === null) onSelect(item.id);
+    if ((event.target as Element).closest("button, pre, textarea, input, form") === null) onSelect(item.id);
   };
 
   return (
@@ -233,7 +251,27 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
           </pre>
         </div>
       )}
-      {preview !== "" && (
+      {plan !== undefined && latest?.said !== undefined && approval !== undefined && (
+        <PlanCard
+          key={approval.id}
+          said={latest.said}
+          plan={plan}
+          previous={previousPlan(step?.attempts, latest.attempt)}
+          agent={row.agent?.name}
+          decision={approval}
+          busy={busy}
+          primary={index === 0}
+          context={item.title}
+          run={nextRunLine(step)}
+          fullRef={readButton}
+          onRead={() => onRead(item.id, approval.stepIndex)}
+          onChoose={(choice, note) => void choose(choice, note)}
+        >
+          {notice !== undefined && <NoticeLine notice={notice} />}
+        </PlanCard>
+      )}
+      {plan === undefined && fallback !== undefined && <PlanFallback kind={fallback} agent={row.agent?.name} />}
+      {plan === undefined && preview !== "" && (
         <div className="nr-output">
           <p className="nr-preview">{preview}</p>
           <Button variant="link" className="nr-read" ref={readButton} aria-label={`${read}: ${item.title}`} onClick={() => approval !== undefined && onRead(item.id, approval.stepIndex)}>
@@ -243,15 +281,8 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
       )}
       {decision !== undefined && <NoChangeFacts item={item} decision={decision} />}
       {diff !== undefined && <ChangedFiles state={diff} context={item.title} />}
-      {notice !== undefined && (
-        <p className="drawer-notice" data-tone={notice.tone} role="status">
-          <span className="symbol" aria-hidden="true">
-            {markOf(notice.tone === "warn" ? "warning" : "failed").symbol}
-          </span>
-          {notice.text}
-        </p>
-      )}
-      {decision !== undefined && (
+      {plan === undefined && notice !== undefined && <NoticeLine notice={notice} />}
+      {plan === undefined && decision !== undefined && (
         <DecisionChoices
           key={decision.id}
           decision={decision}

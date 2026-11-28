@@ -26,8 +26,8 @@ export function fixtureItems(): ItemRecord[] {
     record({ ...base, id: `item_00000000-0000-4000-a000-${String(n).padStart(12, "0")}`, ...fields });
   const sameMs = new Date(2026, 10, 20, 10, 30).getTime();
   return [
-    // The golden file was made before the Ask item was seeded: it stays out, so the positions hold.
-    ...sampleItems(NOW).filter((item) => item.id !== ITEM_IDS.ask).map(record),
+    // The golden file was made before the Ask item and the plan without lines were seeded: they stay out, so the positions hold.
+    ...sampleItems(NOW).filter((item) => item.id !== ITEM_IDS.ask && item.id !== ITEM_IDS.planNoLines).map(record),
     ...history,
     ...[1, 2, 3, 4, 5].map((n) => extra(n, { createdAt: sameMs, title: `Same millisecond ${n}` })),
     extra(6, { repoIds: [], title: "No repos at all", createdAt: sameMs }),

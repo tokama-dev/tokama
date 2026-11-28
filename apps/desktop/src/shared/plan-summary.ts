@@ -1,0 +1,129 @@
+// What a plan the engineer approves says about its choices, reach and risks, as the cards, the
+// Output tab and the reader show it, and the note "Change…" composes for the next plan. Pure
+// functions over what the engine stored (`said.plan`); agent text passes through untouched and is
+// drawn as text by the screens. Type imports only: the renderer and its tests both use this file.
+import type { PlanChoice, PlanSummary, ReachKind, Said } from "@tokama/core";
+
+/** The card shows this many choices and risks; the reader and the Output tab show all that were carried. */
+export const CARD_CHOICES = 5;
+export const CARD_RISKS = 2;
+/** The longest note the engine takes for Request changes. */
+export const PLAN_NOTE_LIMIT = 2000;
+
+/** The reach rows, always in this order. */
+export const REACH_ORDER: readonly ReachKind[] = ["files", "deps", "services", "secrets"];
+
+export interface ChoiceRow {
+  /** Where the choice stands in what the agent wrote: edits are kept by it. */
+  readonly id: number;
+  readonly choice: PlanChoice;
+  /** Set when an earlier plan of the same step had this choice: its answer changed, or the choice is new. */
+  readonly mark?: { readonly kind: "changed"; readonly was: string } | { readonly kind: "new" } | undefined;
+}
+
+export interface ReachRow {
+  readonly kind: ReachKind;
+  /** `value` is what the agent wrote, `none` that it wrote none, `unsaid` that it left the line out. */
+  readonly state: "value" | "none" | "unsaid";
+  readonly value?: string | undefined;
+  readonly note?: string | undefined;
+}
+
+export interface PlanView {
+  readonly choices: readonly ChoiceRow[];
+  /** Choices past the ones shown: the ones the card cuts and the ones the engine only counted. */
+  readonly moreChoices: number;
+  readonly reach: readonly ReachRow[];
+  readonly risks: readonly string[];
+  readonly moreRisks: number;
+  /** "2 changed after your note · 1 new · 3 as before"; undefined without an earlier plan. */
+  readonly changes?: string | undefined;
+}
+
+/** The plan has nothing in it: the agent left the lines out. */
+export const planIsEmpty = (plan: PlanSummary): boolean => plan.choices.length === 0 && plan.reach.length === 0 && plan.risks.length === 0;
+
+/**
+ * What a card says when the agent did not write the lines: `first_lines` when it wrote no headline
+ * either, `headline` when it wrote the headline only. Undefined when the plan has something.
+ */
+export function planFallback(said: Pick<Said, "source" | "plan">): "first_lines" | "headline" | undefined {
+  if (said.plan === undefined || !planIsEmpty(said.plan)) return undefined;
+  return said.source === "headline" ? "headline" : "first_lines";
+}
+
+const key = (text: string | undefined): string => (text ?? "").replace(/^unsure\s*:\s*/i, "").trim().toLowerCase();
+
+/** The plan's choices as rows, with marks against the earlier plan of the step. */
+export function planMarks(current: readonly PlanChoice[], previous: readonly PlanChoice[] | undefined): ChoiceRow["mark"][] {
+  if (previous === undefined || previous.length === 0) return current.map(() => undefined);
+  return current.map((choice) => {
+    // A choice without a first part cannot be matched.
+    const was = key(choice.open) === "" ? undefined : previous.find((old) => key(old.open) === key(choice.open));
+    if (was === undefined) return { kind: "new" as const };
+    return key(was.picked) === key(choice.picked) ? undefined : { kind: "changed" as const, was: was.picked };
+  });
+}
+
+/**
+ * The plan as the screens draw it. `limits` cuts the choices and risks for the card; the Output tab
+ * and the reader show all that were carried. A choice the agent is unsure about comes first.
+ */
+export function planView(plan: PlanSummary, previous: PlanSummary | undefined, limits?: { readonly choices: number; readonly risks: number }): PlanView {
+  const marks = planMarks(plan.choices, previous?.choices);
+  const rows = plan.choices.map((choice, id): ChoiceRow => ({ id, choice, mark: marks[id] }));
+  // Stable: the agent's order inside each group.
+  const ordered = [...rows.filter((row) => row.choice.unsure === true), ...rows.filter((row) => row.choice.unsure !== true)];
+  const choices = limits === undefined ? ordered : ordered.slice(0, limits.choices);
+  const risks = limits === undefined ? plan.risks : plan.risks.slice(0, limits.risks);
+  const reach = REACH_ORDER.map((kind): ReachRow => {
+    const line = plan.reach.find((candidate) => candidate.kind === kind);
+    if (line === undefined) return { kind, state: "unsaid" };
+    return { kind, state: line.none === true ? "none" : "value", value: line.value, note: line.note };
+  });
+  const changed = rows.filter((row) => row.mark?.kind === "changed").length;
+  const fresh = rows.filter((row) => row.mark?.kind === "new").length;
+  const same = rows.length - changed - fresh;
+  const changes = previous === undefined || previous.choices.length === 0 || (changed === 0 && fresh === 0) ? undefined : [changed > 0 ? `${changed} changed after your note` : undefined, fresh > 0 ? `${fresh} new` : undefined, same > 0 ? `${same} as before` : undefined].filter(Boolean).join(" · ");
+  return { choices, moreChoices: plan.choices.length - choices.length + plan.moreChoices, reach, risks, moreRisks: plan.risks.length - risks.length + plan.moreRisks, changes };
+}
+
+/** The earlier plan of the step to compare with: the latest attempt before the shown one that said choices. */
+export function previousPlan(attempts: readonly { readonly attempt: number; readonly said?: Said | undefined }[] | undefined, attempt: number): PlanSummary | undefined {
+  return attempts?.findLast((candidate) => candidate.attempt < attempt && (candidate.said?.plan?.choices.length ?? 0) > 0)?.said?.plan;
+}
+
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** What a choice is called in the note: its first part, or its answer when the agent wrote no first part. */
+const labelOf = (choice: PlanChoice): string => choice.open ?? choice.picked;
+
+export interface PlanNote {
+  /** The exact text the agent gets; empty when nothing was said. */
+  readonly text: string;
+  /** Rows with words of their own. */
+  readonly changes: number;
+  /** Over the engine's limit: it cannot be sent. */
+  readonly tooLong: boolean;
+}
+
+/**
+ * The note of Request changes: the changed rows quoting their old answer, then the other rows to
+ * keep, then the free note. The agent does not see its old plan, so every row says what was
+ * decided. The Keep rows go first when the note grows past the limit: "Other choices: decide
+ * again." stands in for them. With no changed row the free note is the whole note.
+ */
+export function planNote(choices: readonly PlanChoice[], edits: ReadonlyMap<number, string>, free: string): PlanNote {
+  const changed = choices.flatMap((choice, id) => {
+    const words = oneLine(edits.get(id) ?? "");
+    return words === "" ? [] : [{ id, line: `- ${oneLine(labelOf(choice))}: you picked "${oneLine(choice.picked)}". Instead: ${words}` }];
+  });
+  const also = oneLine(free);
+  if (changed.length === 0) return { text: also, changes: 0, tooLong: also.length > PLAN_NOTE_LIMIT };
+  const head = ["Plan again with these changes. Keep the first part of every CHOICE line exactly as written below.", "Change:", ...changed.map((row) => row.line)];
+  const tail = also === "" ? [] : [`Also: ${also}`];
+  const kept = choices.flatMap((choice, id) => (changed.some((row) => row.id === id) ? [] : [`- ${oneLine(labelOf(choice))}: ${oneLine(choice.picked)}`]));
+  const withKeep = [...head, ...(kept.length > 0 ? ["Keep:", ...kept] : []), ...tail].join("\n");
+  const text = withKeep.length <= PLAN_NOTE_LIMIT || kept.length === 0 ? withKeep : [...head, ...tail, "Other choices: decide again."].join("\n");
+  return { text, changes: changed.length, tooLong: text.length > PLAN_NOTE_LIMIT };
+}
