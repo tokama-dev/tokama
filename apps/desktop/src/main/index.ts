@@ -462,7 +462,13 @@ void app.whenReady().then(async () => {
     localOnly: () => false,
     log: (message) => console.warn(message),
   });
+  let startReported = false;
   const watch = startWatch(() => {
+    // Once per run: it tells the engine the client and the app version; the engine counts nothing for it.
+    if (!startReported) {
+      startReported = true;
+      reporter.report({ type: "usage", action: "app_start" });
+    }
     void reporter.flush();
     void notifier.resync();
     sharing.connected();

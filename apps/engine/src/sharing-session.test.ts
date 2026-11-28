@@ -108,7 +108,22 @@ describe("the start of a session", () => {
     expect(starts(diagnostics)).toEqual([]);
   });
 
-  it("is recorded again, with the reason start, when sharing begins a new session, and it is the first the new id sends", async () => {
+  it("is recorded by an app_start report with the real client and app version, and no usage is counted for it", async () => {
+    const diagnostics = await open();
+    diagnostics.beginSession(facts());
+    diagnostics.command({ type: "report_diagnostic", report: { type: "usage", action: "app_start" }, appVersion: "0.3.0" });
+    await settle();
+    expect(starts(diagnostics)).toEqual([expect.objectContaining({ client: "desktop", appVersion: "0.3.0" })]);
+    diagnostics.store.flushUsage();
+    expect(diagnostics.store.list({ types: ["usage"] }).entries).toEqual([]);
+    // Next to a real count, app_start stays out of the day's counts.
+    report(diagnostics);
+    diagnostics.command({ type: "report_diagnostic", report: { type: "usage", action: "app_start" }, appVersion: "0.3.0" });
+    diagnostics.store.flushUsage();
+    expect(diagnostics.store.list({ types: ["usage"] }).entries).toEqual([expect.objectContaining({ counts: [{ action: "expand_view", count: 1 }] })]);
+  });
+
+  it("is recorded again, with the run's reason, when the first Share begins a new session, and it is the first the new id sends", async () => {
     const diagnostics = await open();
     diagnostics.beginSession(facts());
     report(diagnostics);
@@ -119,12 +134,25 @@ describe("the start of a session", () => {
     expect(shared).toMatchObject({ ok: true, data: { sharing: { answer: "share" } } });
     const all = starts(diagnostics);
     expect(all).toHaveLength(2);
-    expect(all[0]).toMatchObject({ reason: "start", client: "desktop" });
+    expect(all[0]).toMatchObject({ reason: "first_run", client: "desktop" });
     expect(all[0]?.sessionId).not.toBe(all[1]?.sessionId);
     // The new id sends it: it is after the moment the id was made, not at it.
     const { sharingSince } = diagnostics.store.settings();
     expect(all[0]!.at).toBeGreaterThan(sharingSince!);
     expect(diagnostics.store.list({ unsent: true, types: ["session_start"] }).entries).toEqual([all[0]]);
+  });
+
+  it("keeps the run's reason for the first new id only: a later one is a plain start", async () => {
+    const diagnostics = await open();
+    diagnostics.beginSession(facts());
+    report(diagnostics);
+    await settle();
+    settings(diagnostics, { sharing: "share" });
+    await settle();
+    clock.advance(1000);
+    settings(diagnostics, { resetSupportId: true });
+    await settle();
+    expect(starts(diagnostics).map((entry) => entry.reason).sort()).toEqual(["first_run", "first_run", "start"]);
   });
 
   it("is not recorded twice for a new id before the first start: the pending one lands under the new id", async () => {

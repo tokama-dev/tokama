@@ -133,6 +133,8 @@ export const UsageActionSchema = z.enum([
   "open_get_started",
   "edit_workflow",
   "edit_agent",
+  /** Carrier only: the desktop sends it once after it connects so the engine learns the client and app version. Never counted. */
+  "app_start",
 ]);
 
 /** How a process ended without a clean stop. */
