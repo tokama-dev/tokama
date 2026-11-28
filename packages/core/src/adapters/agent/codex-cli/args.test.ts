@@ -40,7 +40,7 @@ describe("buildArgs", () => {
     const filesystem = setting(args, "permissions.tokama.filesystem") ?? "";
     expect(filesystem).toContain('"~/.ssh"="none"');
     expect(filesystem).toContain('"~/.tokama"="none"');
-    expect(filesystem).toContain('":workspace_roots"={"**/*.env"="none","**/.env.*"="none","**/.envrc"="none","**/.env/**"="none"}');
+    expect(filesystem).toContain('":workspace_roots"={"**/*.env"="none","**/.env.*"="none","**/.envrc"="none","**/.env/**"="none","**/.npmrc"="none","**/.pypirc"="none"}');
     expect(filesystem).toContain('"glob_scan_max_depth"=8');
     expect(filesystem).not.toContain("slash_tmp");
     for (const path of CREDENTIAL_PATHS) expect(filesystem).toContain(`"${path}"="none"`);
@@ -70,7 +70,7 @@ describe("buildArgs", () => {
 
   it("closes the environment files of the repo the working directory lies in, as absolute patterns", () => {
     const filesystem = setting(argv({}, { envRoots: ["/repos/orders-api"] }), "permissions.tokama.filesystem") ?? "";
-    for (const pattern of ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**"]) expect(filesystem).toContain(`"/repos/orders-api/${pattern}"="none"`);
+    for (const pattern of ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**", "**/.npmrc"]) expect(filesystem).toContain(`"/repos/orders-api/${pattern}"="none"`);
   });
 
   it("refuses a closed folder or repo folder with a glob character, which Codex would read as a pattern", () => {
