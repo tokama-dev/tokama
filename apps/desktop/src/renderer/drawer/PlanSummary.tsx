@@ -19,6 +19,7 @@ const TEXT = {
   risks: "Risks you accept",
   risksNote: "by approving",
   notListed: (agent: string) => `none listed by ${agent}`,
+  listed: (agent: string, count: number) => `${agent} listed ${count}. The plan may hold more.`,
   more: (count: number) => `+${count} more in the full plan`,
   proposes: (agent: string) => `${agent} proposes`,
   fullPlan: (minutes: number) => `full plan · about ${minutes} min`,
@@ -94,6 +95,7 @@ export function PlanParts({ view, agent, edit }: PlanPartsProps) {
           </ul>
         )}
         {view.moreChoices > 0 && <p className="plan-more">{TEXT.more(view.moreChoices)}</p>}
+        {view.partial && <p className="plan-more">{TEXT.listed(agent, view.choices.length + view.moreChoices)}</p>}
       </section>
       <section className="plan-part plan-reach" aria-labelledby={reachId}>
         <h4 className="plan-label" id={reachId}>
@@ -179,7 +181,8 @@ function ChoiceItem({ row, edit }: { readonly row: ChoiceRow; readonly edit: Row
           </>
         )}
       </span>
-      {edit !== undefined && (
+      {/* A choice with no first part has nothing to match the next plan by: it cannot be changed here. */}
+      {edit !== undefined && choice.open !== undefined && (
         <Button variant="link" className="plan-change" disabled={edit.busy} aria-label={`${opened ? TEXT.undoRow(label) : TEXT.changeRow(label)}${edit.context === undefined ? "" : ` · ${edit.context}`}`} onClick={() => (opened ? edit.onUndo(row.id) : edit.onOpen(row.id))}>
           {opened ? TEXT.undo : TEXT.change}
         </Button>
@@ -273,7 +276,8 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
   const [free, setFree] = useState("");
   const alsoId = useId();
   const hintId = useId();
-  const changing = form || open.size > 0;
+  // A typed free note counts: undoing the last row never hides it.
+  const changing = form || open.size > 0 || free.trim() !== "";
   const note = planNote(plan.choices, edits, free);
   const named = (label: string) => (context === undefined ? undefined : `${label}: ${context}`);
   const root = useRef<HTMLDivElement>(null);
@@ -298,9 +302,12 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
   useEffect(() => {
     if (!changing) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || !(event.target instanceof Node) || root.current?.contains(event.target) !== true) return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const card = event.target instanceof Element ? event.target.closest(".plan-card") : null;
+      // Focus in another card is that card's business. Focus in no card (plain text, the drawer itself) must not close the drawer on typed changes.
+      if (card !== null && card !== root.current) return;
       event.preventDefault();
-      if (!inTextField(event.target)) undoAll();
+      if (card !== null && !inTextField(event.target)) undoAll();
     };
     document.addEventListener("keydown", onKey, { capture: true });
     return () => document.removeEventListener("keydown", onKey, { capture: true });

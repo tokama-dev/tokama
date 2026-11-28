@@ -118,6 +118,19 @@ describe("PlanCard", () => {
     expect($$(".plan-fact dd")[1]!.dataset["state"]).toBe("none");
   });
 
+  it("says how many choices were listed when reach or risks are missing, and offers no Change… for a choice with no first part", async () => {
+    await show({ plan: { choices: [{ open: "Cache", picked: "SQLite" }, { picked: "Use Redis" }], moreChoices: 0, reach: [], risks: [], moreRisks: 0 } });
+    expect($$(".plan-choices .plan-more").map((el) => el.textContent)).toEqual(["Architect listed 2. The plan may hold more."]);
+    expect($$(".plan-change")).toHaveLength(1);
+    expect(text(".plan-change")).toBe("Change…");
+  });
+
+  it("does not say it for a complete plan", async () => {
+    const full: PlanSummary = { choices: [{ open: "A", picked: "b" }], moreChoices: 0, reach: ["files", "deps", "services", "secrets"].map((kind) => ({ kind: kind as "files", none: true as const })), risks: ["r"], moreRisks: 0 };
+    await show({ plan: full });
+    expect($$(".plan-choices .plan-more")).toEqual([]);
+  });
+
   it("says what is missing when only some lines were written", async () => {
     await show({ plan: { choices: [], moreChoices: 0, reach: [], risks: ["slow"], moreRisks: 0 } });
     expect(text(".plan-choices .plan-label")).toBe("Choices made for younone listed by Architect");
@@ -277,11 +290,32 @@ describe("PlanCard: Change…", () => {
     }
   });
 
-  it("Escape from the page body, outside every card, changes nothing", async () => {
+  it("Escape with focus outside every card changes nothing and is taken, so the drawer does not close on typed changes", async () => {
     await show();
     await click(rowButton("Weather source"));
-    await escape(document.body);
+    await type($(".plan-edit")!, "words");
+    const plain = document.createElement("p");
+    container.append(plain);
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => plain.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(($(".plan-edit") as HTMLTextAreaElement).value).toBe("words");
+    const body = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => document.body.dispatchEvent(body));
+    expect(body.defaultPrevented).toBe(true);
     expect($(".plan-edit")).not.toBeNull();
+  });
+
+  it("a typed free note keeps the form open when the last row is undone, and it stays on the card", async () => {
+    await show();
+    await click(button("Change the plan…"));
+    await type($(".plan-form input")!, "keep it small");
+    await click(rowButton("Weather source"));
+    await click(rowButton("Weather source"));
+    expect($(".plan-edit")).toBeNull();
+    expect(($(".plan-form input") as HTMLInputElement).value).toBe("keep it small");
+    expect(buttons()).not.toContain("Approve and start Build");
+    expect(text(".plan-note-text")).toBe("keep it small");
   });
 
   it("puts focus in the free note when the form opens from Change the plan…", async () => {

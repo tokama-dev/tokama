@@ -108,6 +108,8 @@ flow("a plan whose agent wrote no lines keeps today's card with one grey line, a
   expect(await row.locator(".plan-parts").count()).toBe(0);
   await expect.poll(() => row.locator(".nr-preview").count(), { message: "the plan preview" }).toBe(1);
   expect(await row.locator(".choices .btn").allInnerTexts()).toEqual(["Approve and start Build", "Change the plan…", "Stop"]);
+  // The row is below the others: bring it into the picture.
+  await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await screenshot("43-plan-no-lines-row");
   await row.locator(".nr-title").click();
   const card = drawer(page).locator(".needs-you");

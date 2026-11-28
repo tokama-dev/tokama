@@ -36,6 +36,8 @@ export interface PlanView {
   readonly reach: readonly ReachRow[];
   readonly risks: readonly string[];
   readonly moreRisks: number;
+  /** The agent wrote choices but not every reach line and a risk: some lines may be missing. */
+  readonly partial: boolean;
   /** "2 changed since the last plan · 1 new · 3 as before"; undefined without an earlier plan. */
   readonly changes?: string | undefined;
 }
@@ -90,7 +92,8 @@ export function planView(plan: PlanSummary, previous: PlanSummary | undefined, l
   const fresh = rows.filter((row) => row.mark?.kind === "new").length;
   const same = rows.length - changed - fresh;
   const changes = previous === undefined || previous.choices.length === 0 || (changed === 0 && fresh === 0) ? undefined : [changed > 0 ? `${changed} changed since the last plan` : undefined, fresh > 0 ? `${fresh} new` : undefined, same > 0 ? `${same} as before` : undefined].filter(Boolean).join(" · ");
-  return { choices, moreChoices: plan.choices.length - choices.length + plan.moreChoices, reach, risks, moreRisks: plan.risks.length - risks.length + plan.moreRisks, changes };
+  const partial = plan.choices.length > 0 && (reach.some((row) => row.state === "unsaid") || plan.risks.length === 0);
+  return { choices, moreChoices: plan.choices.length - choices.length + plan.moreChoices, partial, reach, risks, moreRisks: plan.risks.length - risks.length + plan.moreRisks, changes };
 }
 
 /** The earlier plan of the step to compare with: the latest attempt before the shown one that said choices. */
