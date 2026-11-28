@@ -2,7 +2,7 @@
 // home, and a scripted agent runtime in place of Claude Code. Start, checks and commit; a
 // decision; stop; and a restart while a step runs.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
@@ -653,3 +653,106 @@ finish: [commit]
     expect(board.ok && board.data.items).toEqual([]);
   });
 });
+
+describe("the tool of each step", () => {
+  const git254 = { ok: true, version: "git version 2.54.0" };
+  const checksWith =
+    (clis: Awaited<ReturnType<HealthChecks>>["clis"]): HealthChecks =>
+    async () => ({ git: git254, clis });
+  const claudeReady = { cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.331" } as const;
+  const codexReady = { cliId: "codex-cli", installed: true, loggedIn: true, version: "0.172.0" } as const;
+  const personalBuilder = (cliId: string, model: string) => {
+    mkdirSync(join(home, "agents"), { recursive: true });
+    writeFileSync(join(home, "agents", "builder.md"), `---\nformat: 1\nname: Builder\nruns_on: ${cliId}\nmodel: ${model}\ntools: edit\n---\nYou fix things.\n`);
+  };
+  const startQuickFix = (client: EngineClient) => client.command({ type: "start_item", templateId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix the greeting typo" });
+
+  it("names the tool of each step in the setup and in the template detail", SLOW, async () => {
+    personalBuilder("codex-cli", "gpt-6.2-sol");
+    const { client } = await engine(scripted([{ writes: {} }]), undefined, { checks: checksWith([claudeReady, codexReady]) });
+    const setup = await client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    const steps = setup.data.templates.find((t) => t.id === "builtin/quick-fix")?.steps ?? [];
+    expect(steps[0]?.agentTool).toEqual({ cliId: "codex-cli", state: "ready" });
+    const detail = await client.query({ type: "template_detail", origin: "builtin", file: "builtin/quick-fix" });
+    if (!detail.ok) throw new Error(detail.error.message);
+    expect(detail.data.template?.steps[0]?.agentTool).toEqual({ cliId: "codex-cli", state: "ready" });
+  });
+
+  it("refuses to start when the tool of a step is not logged in, with the engine's sentence, and starts nothing", SLOW, async () => {
+    const { client } = await engine(scripted([{ writes: {} }]), undefined, { checks: checksWith([{ cliId: "claude-code", installed: true, loggedIn: false }]) });
+    expect(await startQuickFix(client)).toEqual({ ok: false, error: { code: "invalid_request", message: "Builder runs on Claude Code, which is not logged in." } });
+    const setup = await client.query({ type: "setup" });
+    expect(setup.ok && setup.data.templates.find((t) => t.id === "builtin/quick-fix")?.steps[0]?.agentTool).toEqual({ cliId: "claude-code", state: "not_logged_in", problem: "Builder runs on Claude Code, which is not logged in." });
+    const board = await client.query({ type: "board" });
+    expect(board.ok && board.data.items).toEqual([]);
+  });
+
+  it("refuses a Codex CLI that is too old, naming both versions", SLOW, async () => {
+    personalBuilder("codex-cli", "gpt-6.2-sol");
+    const old = { cliId: "codex-cli", installed: true, loggedIn: true, version: "0.169.0", message: "Codex CLI 0.172.0 or newer is needed; this is Codex CLI 0.169.0." } as const;
+    const { client } = await engine(scripted([{ writes: {} }]), undefined, { checks: checksWith([claudeReady, old]) });
+    expect(await startQuickFix(client)).toEqual({ ok: false, error: { code: "invalid_request", message: "Builder runs on Codex CLI 0.169.0, which is too old. Tokama needs 0.172.0 or newer." } });
+  });
+
+  it("starts work on a machine that has only Codex CLI, once the agent runs on it", SLOW, async () => {
+    personalBuilder("codex-cli", "gpt-6.2-sol");
+    const runtime = scripted([{ writes: { "greeting.txt": "hello world\n" } }]);
+    const { client } = await engine(runtime, undefined, { checks: checksWith([{ cliId: "claude-code", installed: false, loggedIn: false, message: "Claude Code is not installed." }, codexReady]) });
+    const started = await startQuickFix(client);
+    if (!started.ok) throw new Error(started.error.message);
+    await waitItem(client, started.data.itemId, (i) => i.state === "done", "done");
+    expect(runtime.requests[0]).toMatchObject({ model: "gpt-6.2-sol" });
+  });
+
+  it("changes an agent's tool with set_agent_tool and goes back with reset_agent, and the setup follows at once", SLOW, async () => {
+    const { client } = await engine(scripted([{ writes: {} }]), undefined, { checks: checksWith([claudeReady, codexReady]) });
+    const events: string[] = [];
+    void (async () => {
+      for await (const event of client.events()) if (event.kind === "event") events.push(event.event.type);
+    })();
+    const file = join(home, "agents", "builder.md");
+    const changed = await client.command({ type: "set_agent_tool", agentId: "builder", cliId: "codex-cli", model: "gpt-6.2-sol" });
+    expect(changed).toEqual({ ok: true, data: { source: "agents/builder.md" } });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readFileSync(file, "utf8")).toContain("runs_on: codex-cli\nmodel: gpt-6.2-sol\n");
+    const setup = await client.query({ type: "setup" });
+    expect(setup.ok && setup.data.agents.find((agent) => agent.id === "builder")).toMatchObject({ cliId: "codex-cli", model: "gpt-6.2-sol" });
+    expect(await client.command({ type: "reset_agent", agentId: "builder" })).toEqual({ ok: true, data: {} });
+    expect(existsSync(file)).toBe(false);
+    const again = await client.query({ type: "setup" });
+    expect(again.ok && again.data.agents.find((agent) => agent.id === "builder")).toMatchObject({ cliId: "claude-code", model: "sonnet" });
+    await waitUntil(() => events.filter((type) => type === "setup_changed").length >= 2);
+  });
+
+  it("refuses a change that is not allowed, with the reason, and writes nothing", SLOW, async () => {
+    const { client } = await engine(scripted([{ writes: {} }]));
+    const refused = (command: CommandInput) => client.command(command).then((reply) => (reply.ok ? "done" : `${reply.error.code}: ${reply.error.message}`));
+    expect(await refused({ type: "set_agent_tool", agentId: "nobody", cliId: "codex-cli", model: "gpt-6.2-sol" })).toMatch(/^not_found: No agent has the id nobody/);
+    expect(await refused({ type: "set_agent_tool", agentId: "helper", cliId: "codex-cli", model: "gpt-6.2-sol" })).toMatch(/^invalid_request: Helpers can't run on Codex CLI yet/);
+    expect(await refused({ type: "set_agent_tool", agentId: "builder", cliId: "ollama", model: "qwen3" })).toMatch(/^invalid_request: Tokama cannot run agents on ollama yet/);
+    expect(await refused({ type: "reset_agent", agentId: "builder" })).toMatch(/^not_found: The agent builder already uses the built-in/);
+    expect(existsSync(join(home, "agents"))).toBe(false);
+  });
+
+  it("counts a change for the steps that start after it: Retry after a failed attempt runs on the new model", SLOW, async () => {
+    const runtime = scripted([{ writes: { "greeting.txt": "still wrong\n" } }, { writes: { "greeting.txt": "hello world\n" } }]);
+    const { client } = await engine(runtime, undefined, { checks: checksWith([claudeReady, codexReady]) });
+    const id = await start(client, { templateId: "orders-api/careful-fix" });
+    const asked = await waitItem(client, id, (i) => i.state === "needs_you", "needs_you");
+    expect(runtime.requests[0]).toMatchObject({ model: "sonnet" });
+    expect(await client.command({ type: "set_agent_tool", agentId: "builder", cliId: "claude-code", model: "opus" })).toMatchObject({ ok: true });
+    const retry = asked.decision?.choices.find((c) => /retry/i.test(c.id));
+    expect(await client.command({ type: "resolve_decision", itemId: id, decisionId: asked.decision!.id, choice: retry!.id })).toEqual({ ok: true, data: null });
+    await waitItem(client, id, (i) => i.state === "done", "done");
+    expect(runtime.requests[1]).toMatchObject({ model: "opus" });
+  });
+});
+
+async function waitUntil(check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}

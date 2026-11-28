@@ -85,7 +85,8 @@ export function atLeast(a: string, b: string): boolean {
 export const numberIn = (text: string | undefined): string | undefined => (text === undefined ? undefined : /\d+(?:\.\d+)+/.exec(text)?.[0]);
 
 export type AiCliState =
-  | { readonly kind: "ready"; readonly version: string }
+  /** `cliId`: the CLI that is ready; Claude Code when it is, else another one that can run work. */
+  | { readonly kind: "ready"; readonly version: string; readonly cliId: string }
   | { readonly kind: "not_installed" }
   | { readonly kind: "logged_out"; readonly version: string | undefined }
   | { readonly kind: "too_old"; readonly version: string }
@@ -94,8 +95,20 @@ export type AiCliState =
   | { readonly kind: "slow"; readonly message: string | undefined }
   | { readonly kind: "could_not_check" };
 
-/** Where the AI CLI stands, from the engine's health of Claude Code (the one AI CLI Tokama runs for now). */
+/**
+ * Where the AI CLI stands: ready when any CLI can run work, so a machine with only Codex CLI is not
+ * blocked; else the engine's health of Claude Code, whose words the rows use for a problem.
+ */
 export function aiCliState(health: Health | undefined): AiCliState {
+  const claude = claudeState(health);
+  if (claude.kind === "ready") return claude;
+  // The engine puts a message on a CLI that is too old or whose sandbox does not run, so a CLI with none is fit to run work.
+  const other = health?.clis.find((entry) => entry.cliId !== "claude-code" && entry.installed && entry.loggedIn && entry.timedOut !== true && entry.message === undefined);
+  return other === undefined ? claude : { kind: "ready", version: numberIn(other.version) ?? "", cliId: other.cliId };
+}
+
+/** Where Claude Code stands, from the engine's health of it. */
+function claudeState(health: Health | undefined): AiCliState {
   const cli: CliHealth | undefined = health?.clis.find((entry) => entry.cliId === "claude-code");
   if (cli === undefined) return { kind: "could_not_check" };
   // A timeout with the CLI there is a slow CLI. One without it is the engine's checks failing as a whole (the engine reports them that way). Neither is known until a check gets an answer.
@@ -105,7 +118,7 @@ export function aiCliState(health: Health | undefined): AiCliState {
   if (!cli.loggedIn) return { kind: "logged_out", version };
   if (version !== undefined && !atLeast(version, CLAUDE_CODE_MIN)) return { kind: "too_old", version };
   if (cli.message !== undefined || version === undefined) return { kind: "needs_fix", version, message: cli.message ?? "" };
-  return { kind: "ready", version };
+  return { kind: "ready", version, cliId: "claude-code" };
 }
 
 /**
@@ -163,7 +176,9 @@ function aiCliRow(input: ChecklistInput): Row {
         ...(state.message !== "" && { engineText: state.message }),
       });
     case "ready":
-      return row("ai-cli", title, READY, WORDS.ready, { detail: [...named(state.version), ` ${TEXT.cliReady}`] });
+      return row("ai-cli", title, READY, WORDS.ready, {
+        detail: state.cliId === "claude-code" ? [...named(state.version), ` ${TEXT.cliReady}`] : [{ strong: [TEXT.cliNames[state.cliId] ?? state.cliId, state.version].filter((part) => part !== "").join(" ") }, ` ${TEXT.cliReady}`],
+      });
   }
 }
 

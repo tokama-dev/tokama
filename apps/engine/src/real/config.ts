@@ -9,9 +9,11 @@ import {
   type AgentId,
   type AgentLocation,
   type AgentSummary,
+  type AgentTool,
   type AiCliAdapter,
   aiCliAdapters,
   type BrokenAgent,
+  type CliHealth,
   formatProblem,
   type Health,
   loadAgents,
@@ -28,6 +30,7 @@ import {
   type TemplateRecord,
   type TemplateSummary,
 } from "@tokama/core";
+import { agentTool } from "./clis.js";
 import { kindOf, stageOf } from "./records.js";
 
 export type ConfigProblem = Health["config"][number];
@@ -130,6 +133,12 @@ export function stepProblems(template: TemplateRecord, agents: LoadedAgents): st
   return problems;
 }
 
+/** The engine's sentence for each step whose agent's tool is not ready (not installed, not logged in, too old, sandbox broken), once each. */
+export function toolProblems(template: TemplateRecord, agents: LoadedAgents, clis: readonly CliHealth[]): string[] {
+  const problems = template.steps.flatMap((step) => toolOf(agents, step.agentId, clis).agentTool?.problem ?? []);
+  return [...new Set(problems)];
+}
+
 /** Why the template cannot start at all in this version, or undefined. */
 export function startProblem(template: TemplateRecord): string | undefined {
   if (template.start.askBeforeCloud) {
@@ -158,8 +167,22 @@ function accessOf(agent: ReturnType<typeof resolveAgent>): { agentAccess?: Templ
   };
 }
 
+const toolOf = (agents: LoadedAgents, id: AgentId | undefined, clis: readonly CliHealth[]): { agentTool?: AgentTool } => {
+  const tool = id === undefined ? undefined : agentToolOf(agents, id, clis);
+  return tool === undefined ? {} : { agentTool: tool };
+};
+
 /** What the agent `id` may do, as the step that runs it shows it; undefined when it cannot run. */
 export const agentAccessOf = (agents: LoadedAgents, id: AgentId) => accessOf(resolveAgent(agents, id)).agentAccess;
+
+/**
+ * The tool a step's agent runs on and whether it can run now. Built from the agent's file alone,
+ * so a step whose agent cannot run for another reason (a command list on Codex) still names its tool.
+ */
+export function agentToolOf(agents: LoadedAgents, id: AgentId, clis: readonly CliHealth[]): AgentTool | undefined {
+  const agent = agents.agents.find((entry) => entry.id === id);
+  return agent === undefined ? undefined : agentTool(agent, clis);
+}
 
 /** Whether the agent of some step may run commands: the fact the "read-only" tag on both screens depends on. */
 export const agentsRunCommands = (template: TemplateRecord, agents: LoadedAgents): boolean =>
@@ -173,7 +196,7 @@ export function roleLine(role: string): string | undefined {
 }
 
 /** `warnings` are the template load's own (a line note, the last-checks note); the problems found against this machine's agents are added here. */
-export function templateSummary(template: TemplateRecord, agents: LoadedAgents, warnings: readonly string[]): TemplateSummary {
+export function templateSummary(template: TemplateRecord, agents: LoadedAgents, warnings: readonly string[], clis: readonly CliHealth[]): TemplateSummary {
   const start = startProblem(template);
   return {
     id: template.ref,
@@ -187,6 +210,7 @@ export function templateSummary(template: TemplateRecord, agents: LoadedAgents, 
       stage: stageOf(step),
       agentId: step.agentId,
       ...accessOf(resolveAgent(agents, step.agentId)),
+      ...toolOf(agents, step.agentId, clis),
       data: step.data,
       ...(step.connections.length > 0 && { uses: step.connections.map(({ connectionId, access }) => ({ connectionId, access })) }),
       ...(step.checks !== undefined && { checks: "from" in step.checks ? { from: "repo" as const } : { commands: [...step.checks.commands] } }),
@@ -211,7 +235,7 @@ export function toSetup(config: Config, health: Health): Setup {
   const templates = config.templates.flatMap((load) => {
     if (!load.ok) return [];
     const { template, warnings } = load;
-    return [templateSummary(template, agentsFor(config, template), warnings)];
+    return [templateSummary(template, agentsFor(config, template), warnings, health.clis)];
   });
   return {
     repos: config.repos.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: repo.checks.filter((check) => check.length <= 500).slice(0, 20), ...(repo.setup === undefined ? {} : { setup: repo.setup }), path: displayPath(repo.path), ...(existsSync(repo.path) ? {} : { folder: "missing" as const }) })),

@@ -1,7 +1,7 @@
 // The templates and template_detail queries: every template file the engine loaded, as list
 // entries, and one file in full. The caller loads the files; this only shapes the replies.
 import { join } from "node:path";
-import { type AgentAccess, type AgentId, cutText, MAX_MESSAGE_BYTES, MAX_TEMPLATE_ENTRIES, type TemplateDetail, type TemplateEntry, type TemplateFileKey, type TemplateLoad, type TemplateRecord, type TemplateView } from "@tokama/core";
+import { type AgentAccess, type AgentId, type AgentTool, cutText, MAX_MESSAGE_BYTES, MAX_TEMPLATE_ENTRIES, type TemplateDetail, type TemplateEntry, type TemplateFileKey, type TemplateLoad, type TemplateRecord, type TemplateView } from "@tokama/core";
 
 const MAX_PROBLEMS = 100;
 const MAX_WARNINGS = 50;
@@ -19,6 +19,8 @@ export interface TemplateFiles {
   readonly agentsRunCommands?: (template: TemplateRecord) => boolean;
   /** What the agent `agentId` may do in a step of the template; absent when agents are not resolved, undefined for an agent that cannot run. */
   readonly agentAccess?: (template: TemplateRecord, agentId: AgentId) => AgentAccess | undefined;
+  /** The AI tool the agent `agentId` runs on in a step of the template and whether it can run now; absent when agents are not resolved, undefined for an agent whose file does not load. */
+  readonly agentTool?: (template: TemplateRecord, agentId: AgentId) => AgentTool | undefined;
 }
 
 export function keyOf(load: TemplateLoad): TemplateFileKey {
@@ -38,7 +40,7 @@ export function templateDetail(files: TemplateFiles, key: TemplateFileKey): Temp
   const entry = entryOf(load, files);
   const detail: TemplateDetail = {
     entry,
-    template: load.ok ? viewOf(load.template, files.agentAccess) : null,
+    template: load.ok ? viewOf(load.template, files.agentAccess, files.agentTool) : null,
     problems: load.ok ? [] : load.problems.slice(0, MAX_PROBLEMS).map((problem) => ({ line: problem.line, message: cap(problem.message) })),
     warnings: load.ok ? load.warnings.slice(0, MAX_WARNINGS).map(cap) : [],
     ...(load.ok && files.agentsRunCommands !== undefined && { agentsRunCommands: files.agentsRunCommands(load.template) }),
@@ -68,12 +70,13 @@ function fullPath(files: TemplateFiles, key: TemplateFileKey): string | null {
 }
 
 /** The record without the instruction text, which the page does not show and can be long. */
-function viewOf(template: Extract<TemplateLoad, { ok: true }>["template"], agentAccess: TemplateFiles["agentAccess"]): TemplateView {
+function viewOf(template: Extract<TemplateLoad, { ok: true }>["template"], agentAccess: TemplateFiles["agentAccess"], agentTool: TemplateFiles["agentTool"]): TemplateView {
   return {
     ...template,
     steps: template.steps.map(({ instructions, ...step }) => {
       const access = agentAccess?.(template, step.agentId);
-      return { ...step, ...(instructions.file !== undefined && { instructionsFile: instructions.file }), ...(access !== undefined && { agentAccess: access }) };
+      const tool = agentTool?.(template, step.agentId);
+      return { ...step, ...(instructions.file !== undefined && { instructionsFile: instructions.file }), ...(access !== undefined && { agentAccess: access }), ...(tool !== undefined && { agentTool: tool }) };
     }),
   };
 }

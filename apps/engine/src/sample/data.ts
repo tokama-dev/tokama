@@ -2,7 +2,8 @@
 // every board stage, of both kinds and both privacy modes, one of them waiting for a decision.
 // Plain JSON shapes; sample.ts parses them with the engine's schemas when it loads them.
 // The "working" investigation is the one the tick moves (and loops); the others stay put.
-import type { AgentAccess } from "@tokama/core";
+import type { AgentAccess, CliHealth } from "@tokama/core";
+import { agentTool } from "../real/clis.js";
 
 export const DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6c";
 /** The Quick change item's question: approve the diff it shows. */
@@ -60,6 +61,8 @@ const agents = {
   builder: { id: "local-builder", name: "Local builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "hammer" },
   /** Shared by the orders-api repo. */
   repoBuilder: { id: "orders-builder", name: "Orders builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "hammer" },
+  /** Edits on Codex CLI: the agent the "!" about Codex's commands is shown for. */
+  codexBuilder: { id: "codex-builder", name: "Codex builder", cliId: "codex-cli", model: "gpt-6.2-sol", runsOn: "cloud", icon: "hammer" },
 };
 
 /**
@@ -71,6 +74,7 @@ const access = {
   "local-investigator": { name: "Local investigator", owner: "personal", cliId: "claude-code", model: "qwen3-coder:30b", role: "You find the cause from logs and queries, and change nothing.", edit: false, commands: [], web: false },
   reviewer: { name: "Reviewer", owner: "builtin", cliId: "codex-cli", model: "gpt-5-codex", role: "You review a diff you did not write.", edit: false, commands: [], web: false },
   "local-builder": { name: "Local builder", owner: "builtin", cliId: "claude-code", model: "qwen3-coder:30b", role: "You make the change the plan describes, in the worktree.", edit: true, commands: ["pnpm test"], web: false },
+  "codex-builder": { name: "Codex builder", owner: "personal", cliId: "codex-cli", model: "gpt-6.2-sol", role: "You make the change in the worktree, on Codex CLI.", edit: true, commands: [], web: false },
   /** A repo's own agent: it may run more commands and use the web, which the list shows in amber. */
   "orders-builder": {
     name: "Orders builder",
@@ -207,39 +211,55 @@ const templates = {
   },
 };
 
-/** The template with what each step's agent may do, as the engine's setup reply carries it. */
-function withAccess<T extends { steps: readonly { agentId?: string }[] }>(template: T) {
+/** The template with what each step's agent may do and the tool it runs on, as the engine's setup reply carries them. */
+function withAccess<T extends { steps: readonly { agentId?: string }[] }>(template: T, clis: readonly CliHealth[]) {
   return {
     ...template,
     steps: template.steps.map((step) => {
       const agentAccess = step.agentId === undefined ? undefined : access[step.agentId as keyof typeof access];
-      return agentAccess === undefined ? step : { ...step, agentAccess };
+      if (agentAccess === undefined) return step;
+      const tool = agentTool(agentAccess, clis);
+      return { ...step, agentAccess, ...(tool !== undefined && { agentTool: tool }) };
     }),
   };
 }
 
-export const sampleSetup = {
-  repos: [
-    { id: "orders-api", baseBranch: "main", checks: ["pnpm test", "pnpm lint"], setup: "pnpm install --frozen-lockfile", path: "~/code/orders-api" },
-    { id: "checkout-web", baseBranch: "main", checks: ["npm test"] },
-    { id: "inventory-service", baseBranch: "develop", checks: [] },
-    { id: "payments-api", baseBranch: "main", checks: [], path: "~/code/payments-api" },
-    // Kept on this machine: no cloud agent may read it, also as a repo an Ask only reads.
-    { id: "ledger", baseBranch: "main", checks: [], path: "~/code/ledger", localOnly: true },
-    // Its folder is not there now.
-    { id: "archive-api", baseBranch: "main", checks: [], path: "~/code/archive-api", folder: "missing" },
-  ],
-  connections: [
-    { id: "app-insights-prod", name: "App Insights · prod", type: "App Insights" },
-    { id: "postgres-prod", name: "Postgres · prod", type: "Postgres" },
-    { id: "postgres-staging", name: "Postgres · staging", type: "Postgres" },
-    { id: "azure-prod", name: "Azure · prod", type: "Azure" },
-    { id: "grafana-prod", name: "Grafana · prod", type: "MCP server" },
-  ],
-  agents: [agents.architect, agents.investigator, agents.reviewer, agents.builder, agents.repoBuilder],
-  templates: [templates.emergency, templates.slowQuery, templates.planAndBuild, templates.quickFix, templates.quickChange, templates.reviewOnly, templates.ask].map(withAccess),
-  health: { git: { ok: true, version: "git version 2.54.0" }, clis: [{ cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.331" }], gh: { installed: true, loggedIn: true }, config: [] },
-};
+/** The AI CLIs of the sample machine: both installed and logged in, except `missingCli` (sample mode for trying a step whose tool is missing). */
+function sampleClis(missingCli: string | undefined): CliHealth[] {
+  const claude: CliHealth = { cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.331" };
+  const codex: CliHealth = { cliId: "codex-cli", installed: true, loggedIn: true, version: "0.172.0" };
+  const gone = (health: CliHealth): CliHealth => ({ cliId: health.cliId, installed: false, loggedIn: false, message: `${health.cliId === "codex-cli" ? "Codex CLI" : "Claude Code"} is not installed.` });
+  return [claude, codex].map((health) => (health.cliId === missingCli ? gone(health) : health));
+}
+
+/** The sample setup. `missingCli`: the id of an AI CLI to show as not installed. */
+export function sampleSetupFor(missingCli?: string) {
+  const clis = sampleClis(missingCli);
+  return {
+    repos: [
+      { id: "orders-api", baseBranch: "main", checks: ["pnpm test", "pnpm lint"], setup: "pnpm install --frozen-lockfile", path: "~/code/orders-api" },
+      { id: "checkout-web", baseBranch: "main", checks: ["npm test"] },
+      { id: "inventory-service", baseBranch: "develop", checks: [] },
+      { id: "payments-api", baseBranch: "main", checks: [], path: "~/code/payments-api" },
+      // Kept on this machine: no cloud agent may read it, also as a repo an Ask only reads.
+      { id: "ledger", baseBranch: "main", checks: [], path: "~/code/ledger", localOnly: true },
+      // Its folder is not there now.
+      { id: "archive-api", baseBranch: "main", checks: [], path: "~/code/archive-api", folder: "missing" },
+    ],
+    connections: [
+      { id: "app-insights-prod", name: "App Insights · prod", type: "App Insights" },
+      { id: "postgres-prod", name: "Postgres · prod", type: "Postgres" },
+      { id: "postgres-staging", name: "Postgres · staging", type: "Postgres" },
+      { id: "azure-prod", name: "Azure · prod", type: "Azure" },
+      { id: "grafana-prod", name: "Grafana · prod", type: "MCP server" },
+    ],
+    agents: [agents.architect, agents.investigator, agents.reviewer, agents.builder, agents.repoBuilder, agents.codexBuilder],
+    templates: [templates.emergency, templates.slowQuery, templates.planAndBuild, templates.quickFix, templates.quickChange, templates.reviewOnly, templates.ask].map((template) => withAccess(template, clis)),
+    health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, config: [] },
+  };
+}
+
+export const sampleSetup = sampleSetupFor();
 
 type StepState = "pending" | "running" | "needs_you" | "passed" | "failed";
 

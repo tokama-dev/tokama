@@ -21,6 +21,7 @@ import {
   type AttemptLogResult,
   BUILTIN_HELPERS,
   type CheckTrialDeps,
+  type CliHealth,
   type Clock,
   type Command,
   type CommandError,
@@ -66,7 +67,7 @@ import {
   supportsNoLazyFetch,
 } from "@tokama/core";
 import type { MemoryItemStore } from "../store.js";
-import { agentsFor, type Config, findTemplate, loadConfig, resolveAgent, startProblem, stepProblems, toSetup } from "./config.js";
+import { agentsFor, type Config, findTemplate, loadConfig, resolveAgent, startProblem, stepProblems, toolProblems, toSetup } from "./config.js";
 import { cachedChecks, type HealthChecks } from "./health.js";
 import { cliName, cliReadiness } from "./clis.js";
 import { HelperRuns } from "./helpers.js";
@@ -275,6 +276,11 @@ export class RealEngine {
     return toSetup(config, { ...health, config: [] });
   }
 
+  /** The AI CLI health checks as they stand now (kept for a few seconds), for the tool of each step. */
+  async cliHealth(): Promise<readonly CliHealth[]> {
+    return (await this.health.get()).clis;
+  }
+
   /** The template New work suggests for the text. */
   async suggestTemplate(text: string): Promise<Suggestion> {
     const startable = this.config.templates.flatMap((load) => (load.ok && startProblem(load.template) === undefined ? [load.template.ref] : []));
@@ -365,6 +371,9 @@ export class RealEngine {
     const agents = agentsFor(config, template);
     const steps = stepProblems(template, agents);
     if (steps.length > 0) return fail("invalid_request", steps.join(" "));
+    // The tool of each step must be ready: the last health check answers, no new probe runs at Start.
+    const tools = toolProblems(template, agents, health.clis);
+    if (tools.length > 0) return fail("invalid_request", tools.join(" "));
     const reads = await this.readsFor(command, template, repoId, agents, config, health.git.version ?? "");
     if (!reads.ok) return reads;
     const started = await this.loop.startItem({ template, repoId, text: command.text, ...(reads.value.length > 0 && { reads: reads.value }) });

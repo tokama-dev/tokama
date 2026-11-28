@@ -4,7 +4,7 @@
 // as written: when it cannot run, the helper says why and nothing falls back to another CLI. A
 // repo's agent files are never used: a cloned repo must not choose where its own files are sent.
 import type { AgentRuntime } from "../../kernel/ports/index.js";
-import type { AiCliId, HelperAgent } from "../../kernel/schemas/index.js";
+import { type AiCliId, AiCliIdSchema, type HelperAgent } from "../../kernel/schemas/index.js";
 import { type Agent, formatProblem, type LoadedAgents } from "../config/index.js";
 import type { HelperDefinition } from "../helpers/index.js";
 import { runsInCloud } from "../prompting/index.js";
@@ -56,6 +56,20 @@ async function refusal(agent: Agent, deps: HelperAgentDeps): Promise<string | Ag
   return runtime;
 }
 
+/**
+ * One sentence for each CLI that is ready but cannot run a helper yet (it has no row in `HELPER_TARGETS`),
+ * so a person with only that CLI is not told to install another one without a reason.
+ */
+async function readyButNoHelpers(agent: Agent, deps: HelperAgentDeps): Promise<string[]> {
+  const sentences: string[] = [];
+  for (const cliId of AiCliIdSchema.options) {
+    if (cliId === "ollama" || HELPER_TARGETS.some((target) => target.cliId === cliId)) continue;
+    if (deps.runtime({ ...agent, cliId }) === undefined || !(await deps.cliStatus(cliId)).ready) continue;
+    sentences.push(`Helpers can't run on ${deps.cliName(cliId)} yet.`);
+  }
+  return sentences;
+}
+
 /** The agent that answers `definition` now, or why none can. Reads nothing but what `deps` hold. */
 export async function chooseHelperAgent(definition: Pick<HelperDefinition, "agentId">, deps: HelperAgentDeps): Promise<HelperAgentChoice> {
   const { agents } = deps;
@@ -71,7 +85,8 @@ export async function chooseHelperAgent(definition: Pick<HelperDefinition, "agen
       if (typeof result !== "string") return { ok: true, agent: candidate, summary: summaryOf(candidate), runtime: result };
     }
     // With local-only on and no local target, saying "set up an AI CLI" would send the person the wrong way.
-    return { ok: false, problem: deps.localOnly && HELPER_TARGETS.every((target) => runsInCloud(target.cliId)) ? HELPER_LOCAL_ONLY : HELPER_NO_CLI };
+    if (deps.localOnly && HELPER_TARGETS.every((target) => runsInCloud(target.cliId))) return { ok: false, problem: HELPER_LOCAL_ONLY };
+    return { ok: false, problem: [HELPER_NO_CLI, ...(await readyButNoHelpers(agent, deps))].join(" ") };
   }
 
   const result = await refusal(agent, deps);

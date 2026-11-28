@@ -40,6 +40,11 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   addRepo,
+  resetAgent,
+  type ResetAgentResult,
+  setAgentTool,
+  type SetAgentToolResult,
+  type TemplateRecord,
   type AddRepoResult,
   type UpdateRepoResult,
   type AgentsListResult,
@@ -133,7 +138,7 @@ import { ActivityFeed } from "./activity-feed.js";
 import { EngineDiagnostics, isDiagnosticsCommand } from "./diagnostics.js";
 import { isHelperCommand } from "./helpers.js";
 import { listAgents } from "./agents-list.js";
-import { aiClis } from "./ai-clis.js";
+import { aiClis, modelLists } from "./ai-clis.js";
 import { ItemIndex } from "./item-index.js";
 import { boardCounts, COUNTS_BUDGET, groupOf, listPage, nameHits } from "./item-list.js";
 import { type HealthChecks, machineChecks } from "./real/health.js";
@@ -142,8 +147,10 @@ import type { HelperRuns } from "./real/helpers.js";
 import type { CheckTrials } from "./real/trials.js";
 import { RealEngine, type RealEngineOptions } from "./real/real.js";
 import { SampleEngine } from "./sample/sample.js";
-import { agentAccessOf, agentsFor, agentsRunCommands, loadConfig, startProblem, stepProblems } from "./real/config.js";
+import { agentTool } from "./real/clis.js";
+import { agentAccessOf, agentsFor, agentsRunCommands, agentToolOf, loadConfig, startProblem, stepProblems } from "./real/config.js";
 import { sampleAgentAccess } from "./sample/data.js";
+import { sampleModels } from "./sample/models.js";
 import { sampleTemplateLoads } from "./sample/templates.js";
 import { openSampleDiagnostics } from "./sample/diagnostics.js";
 import { sampleMachineReport } from "./sample/machine.js";
@@ -165,6 +172,8 @@ export interface EngineOptions {
   readonly sampleHistory?: number;
   /** With `sampleHistory`: serve only the history, without the sample's own items. */
   readonly sampleHistoryOnly?: boolean;
+  /** Fake engine mode only: the id of an AI CLI the sample machine does not have (`claude-code` or `codex-cli`), so a step that needs it shows its missing tool. */
+  readonly sampleMissingCli?: string;
   /**
    * Tokama's home folder (`~/.tokama`): item logs in `items/`, the usage database in `tokama.db`, and
    * `repos.yaml`. Without it nothing is stored; in sample mode only repos.yaml is.
@@ -392,7 +401,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   // event stream below exists (the sample items have their activity from the start).
   let pushActivity: (latest: ItemActivity) => void = () => {};
   const activity = new ActivityFeed(options.clock ?? systemClock, (latest) => pushActivity(latest));
-  const sample = options.sample ? new SampleEngine(store, options.clock ?? systemClock, activity, options.sampleHistory, options.sampleHistoryOnly, (event) => broadcast(event)) : undefined;
+  const sample = options.sample ? new SampleEngine(store, options.clock ?? systemClock, activity, options.sampleHistory, options.sampleHistoryOnly, (event) => broadcast(event), options.sampleMissingCli) : undefined;
   const runner = options.runner ?? createProcessRunner();
   // Real mode: the engine stores items. Its run loop starts restart recovery at once. If it cannot
   // start, the engine still answers, and its setup says why nothing can run.
@@ -539,6 +548,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   const isRepoCommand = (command: Command): command is Extract<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" }> =>
     command.type === "add_repo" || command.type === "init_repo" || command.type === "first_commit" || command.type === "update_repo" || command.type === "remove_repo";
 
+  const isAgentCommand = (command: Command): command is Extract<Command, { type: "set_agent_tool" | "reset_agent" }> => command.type === "set_agent_tool" || command.type === "reset_agent";
+
   const repoCommand = async (command: Extract<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" }>): Promise<ReplyResult> => {
     const home = options.home;
     if (home === undefined) return { ok: false, error: { code: "not_implemented" satisfies CommandErrorCode, message: "this engine has no Tokama home folder for repos.yaml" } };
@@ -585,6 +596,32 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     return { ok: true, data: command.type === "add_repo" ? ({ repo } satisfies AddRepoResult) : ({ repo } satisfies UpdateRepoResult) };
   };
 
+  // The models of each AI CLI, asked once for a CLI file and version.
+  const models = modelLists(runner);
+
+  // Agent files change one at a time, and a change that comes while another is written is refused.
+  let agentChanging = false;
+  const agentCommand = async (command: Extract<Command, { type: "set_agent_tool" | "reset_agent" }>): Promise<ReplyResult> => {
+    const home = options.home;
+    if (home === undefined) return { ok: false, error: { code: "not_implemented" satisfies CommandErrorCode, message: "this engine has no Tokama home folder for agents" } };
+    if (agentChanging) return { ok: false, error: { code: "busy" satisfies CommandErrorCode, message: "Another change to an agent file is being written. Try again in a moment." } };
+    agentChanging = true;
+    try {
+      const changed =
+        command.type === "set_agent_tool"
+          ? await setAgentTool({ tokamaHome: home, adapters: aiCliAdapters }, { agentId: command.agentId, cliId: command.cliId, model: command.model })
+          : await resetAgent({ tokamaHome: home }, { agentId: command.agentId });
+      if (!changed.ok) return { ok: false, error: changed.error };
+      // The run loop reads agents from this config for every step it starts, so the change counts from the next step on.
+      await (await realEngine)?.refresh();
+      broadcast({ type: "setup_changed" });
+      log(`${command.type === "set_agent_tool" ? "changed the tool of" : "reset"} agent ${command.agentId}`);
+      return { ok: true, data: command.type === "set_agent_tool" ? ({ source: `agents/${command.agentId}.md` } satisfies SetAgentToolResult) : ({} satisfies ResetAgentResult) };
+    } finally {
+      agentChanging = false;
+    }
+  };
+
   const noHelpers: ReplyResult = { ok: false, error: { code: "not_implemented" satisfies CommandErrorCode, message: "helpers are not built into this engine yet" } };
   const noDiagnostics: ReplyResult = { ok: false, error: { code: "not_implemented" satisfies CommandErrorCode, message: "this engine keeps no diagnostics" } };
 
@@ -615,9 +652,15 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   // A loaded template also gets the reasons it cannot start now, as on the setup's summary.
   const templateFiles = async (): Promise<TemplateFiles> => {
     const samples = sample ? await sampleTemplateLoads() : [];
-    const sampleAccess: NonNullable<TemplateFiles["agentAccess"]> = (template, agentId) => (samples.some((load) => load.ok && load.template === template) ? sampleAgentAccess(agentId) : undefined);
-    if (options.home === undefined) return { loads: samples, repoPath: () => undefined, agentAccess: sampleAccess };
+    const isSample = (template: TemplateRecord) => samples.some((load) => load.ok && load.template === template);
+    const sampleAccess: NonNullable<TemplateFiles["agentAccess"]> = (template, agentId) => (isSample(template) ? sampleAgentAccess(agentId) : undefined);
+    const sampleTool: NonNullable<TemplateFiles["agentTool"]> = (template, agentId) => {
+      const access = isSample(template) ? sampleAgentAccess(agentId) : undefined;
+      return access?.cliId === undefined || sample === undefined ? undefined : agentTool({ name: access.name, cliId: access.cliId }, sample.setup.health.clis);
+    };
+    if (options.home === undefined) return { loads: samples, repoPath: () => undefined, agentAccess: sampleAccess, agentTool: sampleTool };
     const config = await loadConfig(options.home);
+    const clis = (await (await realEngine)?.cliHealth()) ?? [];
     const loads = config.templates.map((load) => {
       if (!load.ok) return load;
       const start = startProblem(load.template);
@@ -628,6 +671,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       repoPath: (id) => config.repos.find((repo) => repo.id === id)?.path,
       agentsRunCommands: (template) => agentsRunCommands(template, agentsFor(config, template)),
       agentAccess: (template, agentId) => sampleAccess(template, agentId) ?? agentAccessOf(agentsFor(config, template), agentId),
+      agentTool: (template, agentId) => sampleTool(template, agentId) ?? agentToolOf(agentsFor(config, template), agentId, clis),
     };
   };
 
@@ -644,7 +688,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     if (real !== undefined) {
       if (message.kind === "command") {
         const { command } = message;
-        if (!isRepoCommand(command) && !isDiagnosticsCommand(command) && !isHelperCommand(command)) {
+        if (!isRepoCommand(command) && !isAgentCommand(command) && !isDiagnosticsCommand(command) && !isHelperCommand(command)) {
           const result = await real.command(command);
           return result.ok ? { ok: true, data: result.value } : { ok: false, error: result.error };
         }
@@ -704,6 +748,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     if (message.kind === "command") {
       const command = message.command;
       if (isRepoCommand(command)) return repoCommand(command);
+      if (isAgentCommand(command)) return agentCommand(command);
       if (isDiagnosticsCommand(command)) return diagnostics?.command(command) ?? noDiagnostics;
       if (isHelperCommand(command)) {
         if (sample === undefined) return noHelpers;
@@ -820,7 +865,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       case "ai_clis": {
         // The same checks and agents as the setup, so the page and the rest of the app agree.
         const current = real === undefined ? await setup() : await real.setup();
-        return { ok: true, data: aiClis({ clis: current.health.clis, agents: current.agents, env: process.env }) satisfies AiClisResult };
+        return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models })) satisfies AiClisResult };
       }
       case "templates":
         return { ok: true, data: { templates: templateEntries(await templateFiles()) } satisfies TemplatesResult };
