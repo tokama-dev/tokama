@@ -25,7 +25,7 @@ afterEach(() => {
 const builtinDetail = { ...planDetail, entry: builtinEntry, path: null };
 const DETAILS: Record<string, unknown> = { [planEntry.file]: planDetail, [flakyEntry.file]: flakyDetail, [builtinEntry.file]: builtinDetail };
 
-function bridgeWith(options: { entries?: unknown[]; detail?: (query: { file?: string }) => Reply | undefined; openTemplateFile?: () => Promise<OpenResult> } = {}) {
+function bridgeWith(options: { entries?: unknown[]; detail?: (query: { file?: string }) => Reply | undefined; openTemplateFile?: () => Promise<OpenResult>; showTemplateFile?: () => Promise<OpenResult> } = {}) {
   return fakeBridge(CONNECTED, {
     reply: (query: { type: string; file?: string }) => {
       if (query.type === "templates") return { ok: true, data: { templates: options.entries ?? [planEntry, flakyEntry, builtinEntry] } };
@@ -33,11 +33,14 @@ function bridgeWith(options: { entries?: unknown[]; detail?: (query: { file?: st
       return undefined;
     },
     ...(options.openTemplateFile && { openTemplateFile: options.openTemplateFile }),
+    ...(options.showTemplateFile && { showTemplateFile: options.showTemplateFile }),
   });
 }
 
-const render = async (fake: ReturnType<typeof fakeBridge>) => {
-  await act(async () => root.render(<TemplatesPage bridge={fake.bridge} connection={CONNECTED} agents={setup.agents as never} connections={setup.connections as never} />));
+const $$cells = (row: Element) => [...row.querySelectorAll('[role="cell"]')].filter((cell) => !cell.classList.contains("tp-steps-problem")).map((cell) => cell.textContent);
+
+const render = async (fake: ReturnType<typeof fakeBridge>, onOpenAgent?: (agent: unknown) => void) => {
+  await act(async () => root.render(<TemplatesPage bridge={fake.bridge} connection={CONNECTED} agents={setup.agents as never} connections={setup.connections as never} onOpenAgent={onOpenAgent as never} />));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 };
 const $ = (selector: string) => container.querySelector(selector);
@@ -77,16 +80,97 @@ describe("TemplatesPage", () => {
     const section = (name: string) => $(`section[aria-label="${name}"]`)?.textContent ?? "";
     expect(section("Start")).toContain("Needs a task description and one repo.");
     expect(section("Can use")).toContain("the repo you pick · edit · gets a worktree");
-    expect(section("Can use")).not.toContain("Commands");
-    expect($('[role="img"]')?.getAttribute("aria-label")).toContain("Start → Plan → Build → Review → Finish");
-    expect($$(".tp-loop-label").map((el) => el.textContent)).toEqual(["checks fail · retry, up to 3", "changes · back to Build"]);
-    expect($$(".tp-steps li").map((li) => li.textContent)).toEqual([
-      "1Plan: Architect (Claude Code, cloud) works in the item’s worktree; sends the repo and diff to the cloud; done when you approve; if it fails, ask you.",
-      "2Build: Local builder (Claude Code, this machine) works in the item’s worktree; done when the repo’s checks pass; if checks fail, try again, up to 3 attempts.",
-      "3Review: Reviewer (Codex CLI, cloud) reviews the work; sends the repo and diff to the cloud; done when it approves; if it asks for changes, send the work back to Build and check again after each fix, up to 3 round trips, then ask you.",
+    expect(section("Can use")).toContain("Commandspnpm test");
+    expect($('.tp-flow[role="group"]')?.getAttribute("aria-label")).toContain("Start → Plan → Build → Review → Finish");
+    expect($$(".tp-loop-label").map((el) => el.textContent)).toEqual(["checks fail · retry, up to 3", "changes asked · back to Build, up to 3"]);
+    expect($$(".tp-steps-row").map((row) => $$cells(row))).toEqual([
+      ["1Plan", "AgentArchitect · Claude Code", "Done whenyou approve", "Sendsrepo + diff", "If it failsask you"],
+      ["2Build", "AgentLocal builder · Claude Code", "Done whenchecks pass", "Sendsnothing", "If it failsretry, up to 3"],
+      ["3Review", "AgentReviewer · Codex CLI", "Done whenit approves", "Sendsrepo + diff", "If it failsback to Build, up to 3"],
     ]);
+    expect($$(".tp-steps-head [role=columnheader]").map((el) => el.textContent)).toEqual(["Step", "Agent", "Done when", "Sends", "If it fails"]);
     expect(section("You get at the end")).toBe("You get at the end✓Commit · on the item’s branch✓Pull request · opened from the item’s branch");
     expect($(".tp-head")?.textContent).toContain("budget 1 h 30 m");
+  });
+
+  it("says who runs each step in its box: a grey ring, the name in the agent's colour, the tool in words", async () => {
+    await render(bridgeWith());
+    const boxes = $$(".tp-node[data-kind=step]");
+    expect(boxes.map((box) => box.textContent)).toEqual(["PlanArchitectClaude Code", "BuildLocal builderClaude Code", "ReviewReviewerCodex CLI"]);
+    expect(boxes.map((box) => box.querySelector(".agent-name")?.getAttribute("data-agent"))).toEqual(["1", "2", "3"]);
+    expect($$(".tp-node .ag-ring")).toHaveLength(3);
+    // The name is cut to one line in a narrow box; the title keeps the whole name.
+    expect($$(".tp-node-step").map((el) => el.getAttribute("title"))).toEqual(["Plan", "Build", "Review"]);
+    expect($$(".tp-node[data-kind=start], .tp-node[data-kind=finish]").map((node) => node.textContent)).toEqual(["Start", "Finish"]);
+  });
+
+  it("lights a step's box and its row together, and clears them on a second click, from either side", async () => {
+    await render(bridgeWith());
+    const lit = () => [$$(".tp-node[data-on]").map((el) => el.querySelector(".tp-node-step")?.textContent), $$(".tp-steps-row[data-on]").map((el) => el.querySelector(".tp-steps-pick")?.textContent)];
+    expect(lit()).toEqual([[], []]);
+    await click($$(".tp-node-step")[2]!);
+    expect(lit()).toEqual([["Review"], ["Review"]]);
+    expect($$(".tp-node-step").map((el) => el.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
+    await click($$(".tp-steps-pick")[0]!);
+    expect(lit()).toEqual([["Plan"], ["Plan"]]);
+    await click($$(".tp-steps-pick")[0]!);
+    expect(lit()).toEqual([[], []]);
+  });
+
+  it("opens the agent in Settings from its box and from the table, without lighting the step", async () => {
+    const opened: unknown[] = [];
+    await render(bridgeWith(), (agent) => opened.push(agent));
+    await click($$(".tp-ag")[0]!);
+    await click($$(".tp-steps-agent")[1]!);
+    expect(opened).toEqual([
+      { id: "architect", owner: "builtin", repoId: undefined },
+      { id: "local-builder", owner: "builtin", repoId: undefined },
+    ]);
+    expect($$("[data-on]")).toEqual([]);
+  });
+
+  it("shows the agent's tooltip on keyboard focus: role, tool, files, commands and the way to Settings", async () => {
+    await render(bridgeWith(), () => undefined);
+    expect($('[role="tooltip"]')).toBeNull();
+    const builder = $$(".tp-ag")[1] as HTMLElement;
+    await act(async () => builder.focus());
+    const tip = $('[role="tooltip"]');
+    expect(tip?.querySelector(".al-name")?.textContent).toBe("Local builder");
+    expect(tip?.textContent).toContain("built-in");
+    expect(tip?.textContent).toContain("Claude Codeqwen3-coder:30b");
+    expect(tip?.textContent).toContain("edits files");
+    expect(tip?.textContent).toContain("runs: pnpm test");
+    expect(tip?.textContent).toContain("Open in Settings →");
+    expect(builder.getAttribute("aria-describedby")).toBe(tip?.id);
+    // The tooltip of the agent that has the focus now (the one before it is on its way out).
+    const tipOf = async (index: number) => {
+      const trigger = $$(".tp-ag")[index] as HTMLElement;
+      await act(async () => trigger.focus());
+      return document.getElementById(trigger.getAttribute("aria-describedby") ?? "")?.textContent;
+    };
+    // Architect says it reads only and runs nothing.
+    const architect = await tipOf(0);
+    expect(architect).toContain("reads files only");
+    expect(architect).toContain("runs: nothing");
+    // A step whose agent the engine did not resolve says nothing it does not know.
+    const unresolved = await tipOf(2);
+    expect(unresolved).toContain("Reviewer");
+    expect(unresolved).not.toContain("May");
+  });
+
+  it("marks a step whose agent is not set up, in its box and under its row", async () => {
+    const broken = { ...planDetail, template: { ...planAndBuild, steps: planAndBuild.steps.map((step, i) => (i === 2 ? { ...step, agentId: "reviewr", agentAccess: undefined } : step)) } };
+    await render(bridgeWith({ detail: () => ({ ok: true, data: broken }) }));
+    expect($$(".tp-node[data-kind=step]")[2]?.textContent).toBe("Review✕ reviewrunknown agent");
+    expect($$(".tp-steps-problem").map((el) => el.textContent)).toEqual(["✕ reviewr is not set up"]);
+    expect($$(".tp-ag")).toHaveLength(2);
+  });
+
+  it("shows the valid and problem marks in their colours, as a symbol and a word", async () => {
+    await render(bridgeWith());
+    const marks = $$(".tp-row .tp-status").map((el) => [...el.querySelectorAll("[data-tone]")].map((part) => [part.textContent, part.getAttribute("data-tone")]));
+    expect(marks[0]).toEqual([["✓", "pass"], ["valid", "pass"]]);
+    expect(marks[1]).toEqual([["✕", "fail"], ["2 problems", "fail"]]);
   });
 
   it("shows a broken file's problems with their lines; a line opens the file there", async () => {
@@ -131,6 +215,34 @@ describe("TemplatesPage", () => {
     await click(button("Open in editor")!);
     expect(fake.openTemplateFile).toHaveBeenCalledWith({ origin: "orders-api", file: ".tokama/templates/plan-and-build.yaml" });
     expect($('[role="alert"]')?.textContent).toBe("✕ no app for .yaml");
+  });
+
+  it("shows the file in its folder by origin and file, and says why it did not", async () => {
+    const fake = bridgeWith({ showTemplateFile: async () => ({ ok: false, message: "no file manager" }) });
+    await render(fake);
+    await click(button("Show in folder")!);
+    expect(fake.showTemplateFile).toHaveBeenCalledWith({ origin: "orders-api", file: ".tokama/templates/plan-and-build.yaml" });
+    expect($('[role="alert"]')?.textContent).toBe("✕ no file manager");
+    expect(fake.openTemplateFile).not.toHaveBeenCalled();
+  });
+
+  it("says when the file was checked, next to the state, and lists the commands the agents may run", async () => {
+    await render(bridgeWith());
+    expect($(".tp-head-status")?.textContent).toMatch(/^✓ valid\s*checked \d{2}:\d{2}$/);
+    expect($('section[aria-label="Can use"]')?.textContent).toContain("Commandspnpm test");
+    // Without what the engine resolved for the agents, the row is left out rather than saying "none".
+    const unresolved = { ...planDetail, template: { ...planAndBuild, steps: planAndBuild.steps.map((step) => ({ ...step, agentAccess: undefined })) } };
+    await render(bridgeWith({ detail: () => ({ ok: true, data: unresolved }) }));
+    expect($('section[aria-label="Can use"]')?.textContent).not.toContain("Commands");
+  });
+
+  it("keeps a long agent name whole in the box, for the page to cut with an ellipsis", async () => {
+    const long = "Security reviewer bot for the orders service and its billing";
+    const detail = { ...planDetail, template: { ...planAndBuild, steps: planAndBuild.steps.map((step, i) => (i === 0 ? { ...step, agentAccess: { ...step.agentAccess, name: long } } : step)) } };
+    await render(bridgeWith({ detail: () => ({ ok: true, data: detail }) }));
+    const name = $$(".tp-node[data-kind=step]")[0]!.querySelector(".tp-agt > .agent-name");
+    expect(name?.textContent).toBe(long);
+    expect(name?.parentElement?.className).toBe("tp-agt");
   });
 
   it("offers no editor for a built-in or a file that is not on this machine", async () => {

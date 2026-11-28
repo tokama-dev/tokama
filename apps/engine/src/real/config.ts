@@ -152,6 +152,9 @@ function accessOf(agent: ReturnType<typeof resolveAgent>): { agentAccess?: Templ
   };
 }
 
+/** What the agent `id` may do, as the step that runs it shows it; undefined when it cannot run. */
+export const agentAccessOf = (agents: LoadedAgents, id: AgentId) => accessOf(resolveAgent(agents, id)).agentAccess;
+
 /** Whether the agent of some step may run commands: the fact the "read-only" tag on both screens depends on. */
 export const agentsRunCommands = (template: TemplateRecord, agents: LoadedAgents): boolean =>
   template.steps.some((step) => (accessOf(resolveAgent(agents, step.agentId)).agentAccess?.commands.length ?? 0) > 0);

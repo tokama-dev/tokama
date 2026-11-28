@@ -43,6 +43,24 @@ export const AgentSummarySchema = z.strictObject({
   icon: IconNameSchema.optional(),
 });
 
+/** An agent as a step would run it now, by the file that defines it: whose it is and what it may do. */
+export const AgentAccessSchema = z.strictObject({
+  name: label,
+  /** Built in, the engineer's own, or shared by the template's repo. */
+  owner: z.enum(["builtin", "personal", "repo"]),
+  /** For a repo agent: the repo that shares it. */
+  repoId: RepoIdSchema.optional(),
+  /** The AI CLI and model this agent runs on, as resolved for this step. */
+  cliId: AiCliIdSchema.optional(),
+  model: label.optional(),
+  /** The first line of the agent's role text, cut to fit. */
+  role: z.string().min(1).max(200).optional(),
+  edit: z.boolean(),
+  /** Shell commands it may run, as command-policy rules. */
+  commands: z.array(z.string().min(1).max(200)).max(50),
+  web: z.boolean(),
+});
+
 export const TemplateStepSchema = z.strictObject({
   name: label,
   stage: StageSchema,
@@ -51,28 +69,8 @@ export const TemplateStepSchema = z.strictObject({
   data: DataRuleSchema,
   /** The connections this step may use: a subset of the template's. */
   uses: ConnectionUsesSchema.optional(),
-  /**
-   * The agent this step would run now, by the file that defines it: whose it is and what it may do.
-   * Absent when the agent cannot run (not set up, broken, or not supported yet).
-   */
-  agentAccess: z
-    .strictObject({
-      name: label,
-      /** Built in, the engineer's own, or shared by the template's repo. */
-      owner: z.enum(["builtin", "personal", "repo"]),
-      /** For a repo agent: the repo that shares it. */
-      repoId: RepoIdSchema.optional(),
-      /** The AI CLI and model this agent runs on, as resolved for this step. */
-      cliId: AiCliIdSchema.optional(),
-      model: label.optional(),
-      /** The first line of the agent's role text, cut to fit. */
-      role: z.string().min(1).max(200).optional(),
-      edit: z.boolean(),
-      /** Shell commands it may run, as command-policy rules. */
-      commands: z.array(z.string().min(1).max(200)).max(50),
-      web: z.boolean(),
-    })
-    .optional(),
+  /** The agent this step would run now. Absent when the agent cannot run (not set up, broken, or not supported yet). */
+  agentAccess: AgentAccessSchema.optional(),
   /** The checks Tokama runs after the step's agent: the picked repo's, or the template's own commands. */
   checks: z.union([z.strictObject({ from: z.literal("repo") }), z.strictObject({ commands: z.array(command).min(1).max(20) })]).optional(),
 });
@@ -134,6 +132,7 @@ export type AiCliId = z.output<typeof AiCliIdSchema>;
 export type RepoSummary = z.output<typeof RepoSummarySchema>;
 export type ConnectionSummary = z.output<typeof ConnectionSummarySchema>;
 export type AgentSummary = z.output<typeof AgentSummarySchema>;
+export type AgentAccess = z.output<typeof AgentAccessSchema>;
 export type TemplateStep = z.output<typeof TemplateStepSchema>;
 export type TemplateSummary = z.output<typeof TemplateSummarySchema>;
 export type CliHealth = z.output<typeof CliHealthSchema>;

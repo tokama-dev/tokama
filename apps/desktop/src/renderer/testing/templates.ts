@@ -19,8 +19,26 @@ export const planAndBuild = {
   budget: { timeMinutes: 90 },
   finish: ["commit", "pull-request"],
   steps: [
-    step({ id: "plan", name: "Plan", agentId: "architect", doneWhen: "you approve", data: "repo-and-diff", instructionsFile: "instructions/plan.md" }),
-    step({ id: "build", name: "Build", agentId: "local-builder", doneWhen: "checks pass", checks: { from: "repo" }, ifFailed: { action: "retry" }, maxAttempts: 3, sees: ["plan"] }),
+    step({
+      id: "plan",
+      name: "Plan",
+      agentId: "architect",
+      doneWhen: "you approve",
+      data: "repo-and-diff",
+      instructionsFile: "instructions/plan.md",
+      agentAccess: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change and name the files it touches.", edit: false, commands: [], web: false },
+    }),
+    step({
+      id: "build",
+      name: "Build",
+      agentId: "local-builder",
+      doneWhen: "checks pass",
+      checks: { from: "repo" },
+      ifFailed: { action: "retry" },
+      maxAttempts: 3,
+      sees: ["plan"],
+      agentAccess: { name: "Local builder", owner: "builtin", cliId: "claude-code", model: "qwen3-coder:30b", edit: true, commands: ["pnpm test"], web: false },
+    }),
     step({ id: "review", name: "Review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2, data: "repo-and-diff" }),
   ],
 } as unknown as TemplateView;

@@ -140,7 +140,8 @@ import type { HelperRuns } from "./real/helpers.js";
 import type { CheckTrials } from "./real/trials.js";
 import { RealEngine, type RealEngineOptions } from "./real/real.js";
 import { SampleEngine } from "./sample/sample.js";
-import { agentsFor, agentsRunCommands, loadConfig, startProblem, stepProblems } from "./real/config.js";
+import { agentAccessOf, agentsFor, agentsRunCommands, loadConfig, startProblem, stepProblems } from "./real/config.js";
+import { sampleAgentAccess } from "./sample/data.js";
 import { sampleTemplateLoads } from "./sample/templates.js";
 import { openSampleDiagnostics } from "./sample/diagnostics.js";
 import { sampleMachineReport } from "./sample/machine.js";
@@ -610,7 +611,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   // A loaded template also gets the reasons it cannot start now, as on the setup's summary.
   const templateFiles = async (): Promise<TemplateFiles> => {
     const samples = sample ? await sampleTemplateLoads() : [];
-    if (options.home === undefined) return { loads: samples, repoPath: () => undefined };
+    const sampleAccess: NonNullable<TemplateFiles["agentAccess"]> = (template, agentId) => (samples.some((load) => load.ok && load.template === template) ? sampleAgentAccess(agentId) : undefined);
+    if (options.home === undefined) return { loads: samples, repoPath: () => undefined, agentAccess: sampleAccess };
     const config = await loadConfig(options.home);
     const loads = config.templates.map((load) => {
       if (!load.ok) return load;
@@ -621,6 +623,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       loads: [...samples, ...loads],
       repoPath: (id) => config.repos.find((repo) => repo.id === id)?.path,
       agentsRunCommands: (template) => agentsRunCommands(template, agentsFor(config, template)),
+      agentAccess: (template, agentId) => sampleAccess(template, agentId) ?? agentAccessOf(agentsFor(config, template), agentId),
     };
   };
 

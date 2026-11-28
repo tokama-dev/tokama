@@ -144,6 +144,10 @@ describe("the templates queries in real mode", () => {
     expect((await detail("no-commands")).agentsRunCommands).toBe(false);
     expect((await detail("with-shared")).agentsRunCommands).toBe(true);
     expect((await detail("with-long-rule")).agentsRunCommands).toBe(true);
+    // Each step carries what its agent may do, the same fact the tooltip on the flow shows.
+    const access = (await detail("with-commands")).template?.steps[0]?.agentAccess;
+    expect(access).toMatchObject({ name: "Runner", owner: "personal", edit: false, commands: ["node"] });
+    expect((await detail("with-shared")).template?.steps[0]?.agentAccess).toMatchObject({ owner: "repo", repoId: "billing-api" });
 
     // New work reads the same fact from the step's agent access.
     const setup = await engine.query({ type: "setup" });
