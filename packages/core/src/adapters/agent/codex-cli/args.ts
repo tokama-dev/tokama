@@ -15,6 +15,10 @@ export const COMMAND_LIST_PROBLEM =
 /** How deep below the working directory Linux looks for the files a `**` pattern closes. macOS closes them at any depth. */
 const GLOB_SCAN_DEPTH = 8;
 
+/** `.env`, `a.env`, `.env.local`, direnv's `.envrc`, and every file in a `.env/` folder. */
+const ENV_PATTERNS = ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**"];
+const GLOB_CHARS = /[*?[\]{}]/;
+
 /** The name of the permission profile Tokama defines for every call. */
 const PROFILE = "tokama";
 
@@ -39,6 +43,8 @@ export interface CodexArgsOptions {
    * where it lies under `/tmp` (Linux).
    */
   readonly tempDir?: string;
+  /** Absolute folders whose environment files are closed at any depth, besides the working directory's own: the repo the working directory lies in. */
+  readonly envRoots?: readonly string[];
 }
 
 /** The argv of `buildArgs`, by what each part is for. Flattened in this order, it is the argv. */
@@ -90,8 +96,10 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
     // A path listed twice would be a duplicate key, and Codex would refuse the whole config.
     ...Object.fromEntries(closed.value.map((path) => [path, "none"])),
     ...(limits.edit ? { ":slash_tmp": "read", ...(temp === undefined ? {} : { [temp]: "write" }) } : {}),
-    // Environment files: `.env`, `a.env` and `.env.local`, at any depth of the working directory.
-    ":workspace_roots": { "**/*.env": "none", "**/.env.*": "none" },
+    // Environment files, at any depth of the working directory, and of each folder in `envRoots` (the repo: the
+    // working directory of an item lies inside it, and its own `.env` files are one `../` away).
+    ":workspace_roots": Object.fromEntries(ENV_PATTERNS.map((pattern) => [pattern, "none"])),
+    ...Object.fromEntries((options.envRoots ?? []).flatMap((root) => ENV_PATTERNS.map((pattern) => [`${root}/${pattern}`, "none"]))),
     // On Linux a `**` pattern is expanded by scanning the folder, and Codex warns when the scan has no depth limit.
     glob_scan_max_depth: GLOB_SCAN_DEPTH,
   };
@@ -164,6 +172,9 @@ function closedPaths(options: CodexArgsOptions): Result<string[], string> {
   const paths = [...CREDENTIAL_PATHS, tokamaHome, ...(options.closedDirs ?? [])];
   const bad = paths.find((path) => !(isAbsolute(path) || path.startsWith("~/")));
   if (bad !== undefined) return err(`"${bad}" is not an absolute path`);
+  // Codex reads a closed path as a glob: a path with glob characters would close something else, not itself.
+  const globbed = [...paths, ...(options.envRoots ?? [])].find((path) => GLOB_CHARS.test(path));
+  if (globbed !== undefined) return err(`"${globbed}" has a glob character (* ? [ ] { }), which Codex CLI cannot close as a plain path`);
   return ok([...new Set(paths)]);
 }
 
