@@ -22,9 +22,11 @@ import {
 import type { Agent, Repo } from "../config/index.js";
 import { EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { createWorktree } from "../worktrees/index.js";
-import { HEADLINE_RULE, PLAN_RULE } from "./headline.js";
+import { FINDINGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
 import { createRunLoop, parseVerdict, type RunLoop, type RunLoopDeps } from "./index.js";
 import { mayHandOverCheckOutput } from "./run-loop.js";
+import * as RULES from "./testing/rules-text.js";
+import { VERDICT_RULE } from "./verdict.js";
 import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenHangs, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
 
 const SLOW = { timeout: 60_000 };
@@ -2134,6 +2136,176 @@ describe("run loop: a step you approve says no change is needed", () => {
       await current.settled(id);
       expect(runtime.calls[1]?.request.prompt).toContain(`You asked for changes:\n${note}`);
       expect(item(id).steps[0]?.attempts[1]?.said?.plan?.choices).toHaveLength(1);
+    });
+  });
+
+  describe("the review and findings blocks", () => {
+    const REVIEWED = [
+      "The fetch leaks a timer.",
+      "HEADLINE: Needs work.",
+      "MUST: src/weather.js:41 | the 5 s timeout is never cleared",
+      "MUST: test/weather.test.js | no test for the fallback",
+      "VERDICT: changes",
+    ].join("\n");
+    const FOUND = ["Write-up.", "HEADLINE: A filter drops refunded orders.", "EVIDENCE: src/export/query.ts:88 | the filter, added in commit 4f1c2aa", "NEXT: Remove the filter."].join("\n");
+    const lines = (messages: string[]) => ({ log: (message: string) => messages.push(message) });
+    const REVIEW_TEMPLATE = () =>
+      template([
+        { id: "build" },
+        { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } },
+      ]);
+    const FINDINGS_TEMPLATE = (steps: readonly StepInput[] = [{ id: "investigate" }], finish = ["findings"]) =>
+      template(steps, { finish, uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } });
+    const withReviewer = (builder: AgentRuntime, reviewer: AgentRuntime, messages: string[] = []) => engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder), ...lines(messages) });
+
+    it("a reviewer is asked for MUST lines above the verdict line, and no other step is", SLOW, async () => {
+      const builder = fakeRuntime([edits(FIXED)]);
+      const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
+      await start(withReviewer(builder, reviewer), REVIEW_TEMPLATE());
+      const prompt = reviewer.calls[0]!.request.prompt;
+      expect(prompt).toContain(REVIEWER_HEADLINE_RULE + MUST_RULE + VERDICT_RULE);
+      expect(prompt.indexOf("MUST: <where")).toBeLessThan(prompt.indexOf("VERDICT: approve"));
+      expect(builder.calls[0]!.request.prompt).not.toMatch(/MUST:|EVIDENCE:|NEXT:/);
+    });
+
+    it("the last step of a findings template gets EVIDENCE and NEXT after the headline rule; a document finish and earlier steps get nothing", SLOW, async () => {
+      const last = fakeRuntime([says(FOUND)]);
+      await start(engine(last), FINDINGS_TEMPLATE());
+      expect(last.calls[0]!.request.prompt).toContain(HEADLINE_RULE + FINDINGS_RULE);
+      expect(last.calls[0]!.request.prompt).toContain("EVIDENCE: <where");
+
+      const two = fakeRuntime([says("Looked.\nHEADLINE: x"), says(FOUND)]);
+      await start(engine(two), FINDINGS_TEMPLATE([{ id: "look" }, { id: "answer" }]));
+      expect(two.calls[0]!.request.prompt).not.toMatch(/EVIDENCE:|NEXT:/);
+      expect(two.calls[1]!.request.prompt).toContain(FINDINGS_RULE);
+
+      const document = fakeRuntime([says("Doc.\nHEADLINE: x")]);
+      await start(engine(document), FINDINGS_TEMPLATE([{ id: "write" }], ["document"]));
+      expect(document.calls[0]!.request.prompt).toMatch(/HEADLINE: <one line[^]*$/);
+      expect(document.calls[0]!.request.prompt).not.toMatch(/EVIDENCE:|NEXT:/);
+      expect(document.calls[0]!.request.prompt).toContain(HEADLINE_RULE);
+      expect(document.calls[0]!.request.prompt).not.toContain(FINDINGS_RULE);
+    });
+
+    // The guard: what each kind of step is told, against the literal text of rules.ts, and nothing else after the step's own words.
+    it("every kind of step gets exactly the rules it got before, as the literal text", SLOW, async () => {
+      const after = (runtime: ReturnType<typeof fakeRuntime>, call: number, id: string) => {
+        const prompt = runtime.calls[call]!.request.prompt;
+        const at = prompt.indexOf(`Do the ${id} step.`);
+        expect(at, `the instructions of ${id}`).toBeGreaterThan(-1);
+        return prompt.slice(at + `Do the ${id} step.`.length);
+      };
+      const startsWith = (text: string, rules: string) => expect(text.slice(0, rules.length)).toBe(rules);
+
+      // Fix and Change: a step that only works gets the headline rule.
+      const fix = fakeRuntime([edits(FIXED)]);
+      await start(engine(fix), template([{ id: "build" }]));
+      startsWith(after(fix, 0, "build"), RULES.HEADLINE);
+      for (const rule of [RULES.PLAN, RULES.MUST, RULES.FINDINGS, RULES.NO_CHANGE]) expect(after(fix, 0, "build")).not.toContain(rule);
+
+      // Plan: headline, plan, no change. Build of Plan and build: the headline rule only.
+      const plan = fakeRuntime([says("A plan.\nHEADLINE: x")]);
+      await start(engine(plan), PLAN_BUILD());
+      startsWith(after(plan, 0, "plan"), RULES.HEADLINE + RULES.PLAN + RULES.NO_CHANGE);
+      const built = fakeRuntime([says("A plan.\nHEADLINE: x"), edits(FIXED)]);
+      const id = await started(built);
+      await answer(current, id, "approve");
+      startsWith(after(built, 1, "build"), RULES.HEADLINE);
+
+      // Plan after Build anyway: the plan rule stays, the no-change line goes.
+      const again = fakeRuntime([says("The answer.\nHEADLINE: Half a day.\nNO_CHANGE: yes"), says("The plan.\nHEADLINE: Add it.")]);
+      const asked = await started(again);
+      const resolved = await current.resolveDecision(asked, openDecision(asked)!.id, "request_changes", "Build it anyway.");
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      await current.settled(asked);
+      startsWith(after(again, 1, "plan"), RULES.HEADLINE + RULES.PLAN);
+      expect(after(again, 1, "plan")).not.toContain(RULES.NO_CHANGE);
+
+      // The last step of a document finish: the headline rule only. A findings template's last step: headline, findings.
+      const document = fakeRuntime([says("Doc.\nHEADLINE: x")]);
+      await start(engine(document), FINDINGS_TEMPLATE([{ id: "write" }], ["document"]));
+      startsWith(after(document, 0, "write"), RULES.HEADLINE);
+      expect(after(document, 0, "write")).not.toContain("EVIDENCE:");
+      const findings = fakeRuntime([says(FOUND)]);
+      await start(engine(findings), FINDINGS_TEMPLATE());
+      startsWith(after(findings, 0, "investigate"), RULES.HEADLINE + RULES.FINDINGS);
+
+      // Plan and build's Review: the reviewer's headline rule, the must-fix rule, the verdict rule last.
+      const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
+      await start(withReviewer(fakeRuntime([edits(FIXED)]), reviewer), REVIEW_TEMPLATE());
+      startsWith(after(reviewer, 0, "review"), RULES.REVIEWER_HEADLINE + RULES.MUST + RULES.VERDICT);
+    });
+
+    it("stores the MUST lines of a review that asks for changes, and logs the count", SLOW, async () => {
+      const messages: string[] = [];
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says(REVIEWED)]), messages), REVIEW_TEMPLATE());
+      const attempt = item(id).steps.find((s) => s.id === "review")?.attempts[0];
+      expect(attempt?.said?.review).toEqual({
+        mustFix: [
+          { where: "src/weather.js:41", what: "the 5 s timeout is never cleared" },
+          { where: "test/weather.test.js", what: "no test for the fallback" },
+        ],
+        moreMustFix: 0,
+      });
+      expect(messages).toEqual([expect.stringContaining("review block of step review: 2 must-fix, verdict changes")]);
+    });
+
+    it("a MUST line below the VERDICT line is no run failure", SLOW, async () => {
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Notes.\nHEADLINE: Needs work.\nVERDICT: changes\nMUST: a.ts:3 | leak")])), REVIEW_TEMPLATE());
+      expect(story(id)).toContain("attempt_ended review#1 failed");
+      expect(story(id).join("\n")).not.toContain("run_failed");
+      expect(item(id).steps.find((s) => s.id === "review")?.attempts[0]?.said?.review?.mustFix).toEqual([{ where: "a.ts:3", what: "leak" }]);
+    });
+
+    it("an approve with MUST lines passes, stores the lines and logs both", SLOW, async () => {
+      const messages: string[] = [];
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Fine.\nHEADLINE: Ready.\nMUST: a.ts | a nit\nVERDICT: approve")]), messages), REVIEW_TEMPLATE());
+      expect(story(id)).toContain("attempt_ended review#1 passed");
+      expect(item(id).steps.find((s) => s.id === "review")?.attempts[0]?.said?.review?.mustFix).toEqual([{ where: "a.ts", what: "a nit" }]);
+      expect(messages).toEqual([expect.stringContaining("review block of step review: 1 must-fix, verdict approve")]);
+    });
+
+    it("a review that asks for changes without MUST lines stores an empty record", SLOW, async () => {
+      const messages: string[] = [];
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Add a test.\nHEADLINE: Needs a test.\nVERDICT: changes")]), messages), REVIEW_TEMPLATE());
+      expect(item(id).steps.find((s) => s.id === "review")?.attempts[0]?.said?.review).toEqual({ mustFix: [], moreMustFix: 0 });
+      expect(messages).toEqual([expect.stringContaining("0 must-fix, verdict changes")]);
+    });
+
+    it("a step before the reviewer stores no review record", SLOW, async () => {
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says(REVIEWED)])), REVIEW_TEMPLATE());
+      expect(item(id).steps.find((s) => s.id === "build")?.attempts[0]?.said ?? {}).not.toHaveProperty("review");
+    });
+
+    it("stores the evidence and next step the last step of a findings template wrote, and logs the coverage", SLOW, async () => {
+      const messages: string[] = [];
+      const id = await start(engine(fakeRuntime([says(FOUND)]), lines(messages)), FINDINGS_TEMPLATE());
+      expect(item(id).steps[0]?.attempts[0]?.said?.findings).toEqual({ evidence: [{ where: "src/export/query.ts:88", what: "the filter, added in commit 4f1c2aa" }], moreEvidence: 0, next: "Remove the filter." });
+      expect(messages).toEqual([expect.stringContaining("findings block of step investigate: full")]);
+    });
+
+    it("stores an empty findings record when the agent wrote no lines, and logs it", SLOW, async () => {
+      const messages: string[] = [];
+      const id = await start(engine(fakeRuntime([says("Write-up.\nHEADLINE: Answer.")]), lines(messages)), FINDINGS_TEMPLATE());
+      expect(item(id).steps[0]?.attempts[0]?.said?.findings).toEqual({ evidence: [], moreEvidence: 0 });
+      expect(messages).toEqual([expect.stringContaining("findings block of step investigate: headline_only")]);
+      const none: string[] = [];
+      await start(engine(fakeRuntime([says("First line.\nSecond.")]), lines(none)), FINDINGS_TEMPLATE());
+      expect(none).toEqual([expect.stringContaining("findings block of step investigate: missing")]);
+    });
+
+    it("logs the findings coverage whatever ends the step, and stores the record", SLOW, async () => {
+      const messages: string[] = [];
+      current = engine(fakeRuntime([says(FOUND)]), lines(messages));
+      const id = await start(current, FINDINGS_TEMPLATE([{ id: "investigate", doneWhen: "you approve" }]));
+      expect(messages).toEqual([expect.stringContaining("findings block of step investigate: full")]);
+      expect(item(id).steps[0]?.attempts[0]?.said?.findings?.next).toBe("Remove the filter.");
+    });
+
+    it("a step of a document finish stores neither record", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([says(FOUND)])), FINDINGS_TEMPLATE([{ id: "write" }], ["document"]));
+      expect(item(id).steps[0]?.attempts[0]?.said).not.toHaveProperty("findings");
+      expect(item(id).steps[0]?.attempts[0]?.said).not.toHaveProperty("review");
     });
   });
 
