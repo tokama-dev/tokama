@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FindingsSaidSchema, ReviewSaidSchema } from "../../kernel/schemas/index.js";
-import { parseHeadline } from "./summary.js";
+import { parseHeadline, parseHeadlineOfTail } from "./summary.js";
 
 const REVIEW = [
   "The fetch works, but a slow reply leaks a timer.",
@@ -38,6 +38,17 @@ describe("parseHeadline: a step that was not asked for these lines", () => {
     expect(parseHeadline("HEADLINE: H.\nMUST: a | b\nVERDICT: changes", false, "findings")!.review.mustFix).toHaveLength(0);
     expect(parseHeadline("HEADLINE: H.\nEVIDENCE: a | b", false, "review")!.findings.evidence).toHaveLength(0);
     expect(parseHeadline("HEADLINE: H.\nMUST: a | b", false, "findings")!.review.mustFix).toHaveLength(0);
+  });
+});
+
+describe("parseHeadlineOfTail: a reply too long to read whole", () => {
+  it("reads the lines of the kind that was asked from the tail, and not the others", () => {
+    const found = "More text.\nHEADLINE: H.\nEVIDENCE: a.ts:1 | the filter\nNEXT: Remove it.";
+    expect(parseHeadlineOfTail(found, 900_000, false, "findings")?.findings).toEqual({ evidence: [{ where: "a.ts:1", what: "the filter" }], moreEvidence: 0, next: "Remove it." });
+    expect(parseHeadlineOfTail(found, 900_000)?.findings.evidence).toEqual([]);
+    const reviewed = "More text.\nHEADLINE: H.\nMUST: x | y\nVERDICT: changes";
+    expect(parseHeadlineOfTail(reviewed, 900_000, false, "review")?.review.mustFix).toEqual([{ where: "x", what: "y" }]);
+    expect(parseHeadlineOfTail(reviewed, 900_000)?.review.mustFix).toEqual([]);
   });
 });
 
