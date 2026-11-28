@@ -70,6 +70,17 @@ describe("the sharing question", () => {
     expect(app.setSharing).not.toHaveBeenCalled();
   });
 
+  it("shows the dialog only after the asking is stored, so a quit right after it appears keeps the count", async () => {
+    const app = start();
+    let stored!: () => void;
+    app.command.mockImplementation(() => new Promise((done) => (stored = () => done({ ok: true, data: null }))));
+    await app.show();
+    expect(app.command).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
+    await act(async () => stored());
+    expect(dialog()).not.toBeNull();
+  });
+
   it("has two outlined buttons of one kind and none focused: the focus is on the title", async () => {
     const app = start();
     await app.show();
