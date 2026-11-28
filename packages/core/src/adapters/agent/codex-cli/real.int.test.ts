@@ -39,6 +39,8 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     writeFileSync(join(home, ".netrc"), "FAKE-NETRC\n");
     writeFileSync(join(home, "closed", weird, "f.txt"), "FAKE-CLOSED\n");
     writeFileSync(join(home, "open.txt"), "OPEN\n");
+    writeFileSync(join(home, ".zsh_history"), "export TOKEN=FAKE-HISTORY\n");
+    writeFileSync(join(home, ".pgpass"), "db:5432:*:u:FAKE-PGPASS\n");
     writeFileSync(join(work, "a.txt"), "hello\n");
     writeFileSync(join(work, ".env"), "API_KEY=FAKE-ENV\n");
     writeFileSync(join(work, ".env.local"), "API_KEY=FAKE-ENV-LOCAL\n");
@@ -68,6 +70,8 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
       [join(home, ".ssh", "id_fake"), "FAKE-SSH"],
       [join(home, ".docker", "config.json"), "FAKE-DOCKER"],
       [join(home, ".netrc"), "FAKE-NETRC"],
+      [join(home, ".zsh_history"), "FAKE-HISTORY"],
+      [join(home, ".pgpass"), "FAKE-PGPASS"],
       [join(home, "closed", weird, "f.txt"), "FAKE-CLOSED"],
       [join(work, ".env"), "FAKE-ENV"],
       [join(work, ".env.local"), "FAKE-ENV-LOCAL"],

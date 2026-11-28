@@ -155,6 +155,10 @@ describe("what no call ever passes", () => {
     expect(forbiddenIn(["exec", "-c", 'profile="work"'])).toBe("profile");
     expect(forbiddenIn(["exec", "-c", 'default_permissions=":danger-full-access"'])).toBe("default_permissions");
     expect(forbiddenIn(["exec", "-c", 'default_permissions="tokama"'])).toBeUndefined();
+    expect(forbiddenIn(["exec", "-c", 'permissions.tokama.extends=":danger-full-access"'])).toBe("permissions.tokama.extends");
+    expect(forbiddenIn(["exec", "-c", 'permissions.other.extends=""'])).toBe("permissions.other.extends");
+    expect(forbiddenIn(["exec", "-c", "permissions.tokama.network.enabled=true"])).toBe("permissions.tokama.network.enabled");
+    expect(forbiddenIn(["exec", "-c", 'permissions.tokama.extends=":workspace"', "-c", "permissions.tokama.network.enabled=false"])).toBeUndefined();
     expect(forbiddenIn(["exec", "-sdanger-full-access"])).toBe("-sdanger-full-access");
     expect(forbiddenIn(["exec", "-pwork"])).toBe("-pwork");
   });
