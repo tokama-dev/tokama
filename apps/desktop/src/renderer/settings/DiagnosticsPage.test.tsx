@@ -178,7 +178,7 @@ describe("DiagnosticsPage", () => {
     const sw = () => $("[role=switch]") as HTMLButtonElement;
     expect(sw().getAttribute("aria-checked")).toBe("false");
     expect(sw().textContent).toBe("Off");
-    expect(sw().getAttribute("aria-labelledby")).toBe("dg-collect-label");
+    expect(document.getElementById(sw().getAttribute("aria-labelledby")!)?.textContent).toBe("Collect diagnostics");
     await click(sw());
     expect(page.command).toHaveBeenCalledWith({ type: "diagnostics_settings", collect: true });
     expect(sw().getAttribute("aria-checked")).toBe("true");

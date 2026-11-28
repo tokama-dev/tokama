@@ -300,67 +300,6 @@ div.dg-bar-end {
   color: var(--fail);
 }
 
-.dg-collect {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-10);
-  font-size: var(--text-base);
-  color: var(--text-2);
-}
-
-.dg-switch {
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-10);
-  min-height: 32px;
-  color: var(--muted);
-  font-size: var(--text-base);
-}
-
-.dg-switch[aria-checked="true"] {
-  color: var(--text);
-}
-
-.dg-switch:disabled {
-  cursor: default;
-}
-
-.dg-switch-word {
-  min-width: 22px;
-  text-align: right;
-}
-
-.dg-switch-track {
-  position: relative;
-  width: 34px;
-  height: 20px;
-  box-sizing: border-box;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-  background: var(--input);
-}
-
-.dg-switch-track[data-on] {
-  border-color: var(--primary-border);
-  background: var(--primary-fill);
-}
-
-.dg-switch-knob {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-
-.dg-switch-track[data-on] .dg-switch-knob {
-  left: 17px;
-  background: var(--primary-text);
-}
-
 .crash-prompt {
   max-width: 440px;
   container-type: inline-size;

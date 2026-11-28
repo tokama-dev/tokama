@@ -25,6 +25,7 @@ describe("markOf", () => {
     expect(markOf("needs_you")).toEqual({ symbol: "⏸", word: "needs you", tone: "warn" });
     expect(markOf("failed")).toEqual({ symbol: "✕", word: "failed", tone: "fail" });
     expect(markOf("checking")).toEqual({ symbol: "◐", word: "checking", tone: "live" });
+    expect(markOf("on", "On")).toEqual({ symbol: "●", word: "On", tone: "muted" });
   });
 
   it("keeps the symbol and tone when a screen words it its own way", () => {

@@ -72,6 +72,8 @@ export function useSharingQuestion(bridge: TokamaBridge, connection: ConnectionS
     update: phase.kind === "asking" && phase.update,
     busy,
     answer,
+    /** Asks the question again, from Settings, when the list changed; it does not count as an asking. */
+    reopen: () => setPhase({ kind: "asking", update: false }),
     line,
     /** The crash prompt and What's new wait. */
     held: phase.kind === "asking" || (phase.kind === "checking" && connection.status !== "failed"),

@@ -3,7 +3,7 @@
 // The automatic sender and Send all each build a body from a batch with `eventsBatchText`; the
 // entry texts are the ones the list gave, so a body holds nothing else.
 import type { EngineClient } from "@tokama/client";
-import { BODY_OVERHEAD_BYTES, type DiagnosticEntry, type DiagnosticId, type DiagnosticsList, MAX_BATCH_EVENTS, type PostFailure } from "@tokama/core";
+import { type BatchHeader, type DiagnosticEntry, type DiagnosticId, type DiagnosticsList, eventsBatchText, MAX_BATCH_EVENTS, type PostFailure } from "@tokama/core";
 import type { DiagnosticsSendFailure } from "../shared/bridge.js";
 import type { TelemetryUrls } from "./policy.js";
 
@@ -24,21 +24,24 @@ export interface BatchItem {
   readonly text: string;
 }
 
+/** What a body weighs without any entry, measured on the real header so the machine facts and the AI tool list count as they are. */
+export const headerBytes = (header: BatchHeader): number => Buffer.byteLength(eventsBatchText(header, []));
+
 /**
  * `items` cut into batches, in order: each at most MAX_BATCH_EVENTS entries and, with the header
- * of its body, at most BATCH_LIMIT_BYTES. An entry that is larger than a batch alone goes in a
- * batch of its own, which the post then refuses as too large.
+ * of its body (`overhead` bytes, from `headerBytes`), at most BATCH_LIMIT_BYTES. An entry that is
+ * larger than a batch alone goes in a batch of its own, which the post then refuses as too large.
  */
-export function splitBatches(items: readonly BatchItem[]): BatchItem[][] {
+export function splitBatches(items: readonly BatchItem[], overhead: number): BatchItem[][] {
   const batches: BatchItem[][] = [];
   let current: BatchItem[] = [];
-  let bytes = BODY_OVERHEAD_BYTES;
+  let bytes = overhead;
   for (const item of items) {
     const size = Buffer.byteLength(item.text) + 2;
     if (current.length > 0 && (current.length >= MAX_BATCH_EVENTS || bytes + size > BATCH_LIMIT_BYTES)) {
       batches.push(current);
       current = [];
-      bytes = BODY_OVERHEAD_BYTES;
+      bytes = overhead;
     }
     current.push(item);
     bytes += size;

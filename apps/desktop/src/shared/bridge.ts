@@ -88,6 +88,8 @@ export const CHANNELS = {
   getSharing: "tokama:sharing:get",
   setSharing: "tokama:sharing:set",
   sendSharingNow: "tokama:sharing:send-now",
+  resetSupportId: "tokama:sharing:reset-id",
+  includeEarlier: "tokama:sharing:include-earlier",
   getWhatsNew: "tokama:whats-new:get",
   closeWhatsNew: "tokama:whats-new:close",
   getUpdate: "tokama:update:get",
@@ -336,6 +338,13 @@ export interface TokamaBridge {
   setSharing(answer: "share" | "dont_share", options?: { readonly forget?: boolean }): Promise<SharingAnswerResult>;
   /** Sends the waiting entries now, under the support id, in as many batches as it takes. Only while sharing is on. */
   sendSharingNow(): Promise<SharingSendResult>;
+  /**
+   * A new support id, only while sharing is on. The main process waits for the batch in flight and deletes the
+   * entries the old id did not send first. The generic `command` refuses this field.
+   */
+  resetSupportId(): Promise<SharingAnswerResult>;
+  /** Lets automatic sends take the entries recorded before the answer, while the first id is in use. The generic `command` refuses this field. */
+  includeEarlier(): Promise<SharingAnswerResult>;
   /** The release notes of this version and earlier ones, and which of them are still to show. The main process reads them from files that ship with the app. */
   getWhatsNew(): Promise<WhatsNewInfo>;
   /** The card or the chip of this version was shown or closed: it never shows again. The main process ignores any version that is not the one due. */

@@ -6,13 +6,15 @@
 import type { Setup } from "@tokama/core";
 import { useState, type ComponentType } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
-import { AgentIcon, BellIcon, BookIcon, PulseIcon, TemplateListIcon, TerminalIcon } from "../ui/icons.js";
+import { AgentIcon, BellIcon, BookIcon, PrivacyIcon, PulseIcon, TemplateListIcon, TerminalIcon } from "../ui/icons.js";
 import { TemplatesPage } from "../templates/TemplatesPage.js";
 import { AgentsPage } from "./AgentsPage.js";
 import type { AgentTarget } from "./describe.js";
 import { AiClisPage } from "./AiClisPage.js";
 import { DiagnosticsPage } from "./DiagnosticsPage.js";
 import { NotificationsPage } from "./NotificationsPage.js";
+import { PrivacyPage } from "./PrivacyPage.js";
+import type { Target } from "./privacyState.js";
 import { ReposPage } from "./ReposPage.js";
 import { Button } from "../ui/Button.js";
 
@@ -20,7 +22,7 @@ type NavIcon = ComponentType;
 
 const TEXT = { nav: "Settings", back: "← Back", title: "Settings" } as const;
 
-export type SettingsPage = "notifications" | "repos" | "templates" | "agents" | "ai-clis" | "diagnostics";
+export type SettingsPage = "notifications" | "repos" | "templates" | "agents" | "ai-clis" | "diagnostics" | "privacy";
 
 type Entry = { readonly group: string; readonly label: string } & (
   | { readonly shown: true; readonly id: SettingsPage; readonly icon: NavIcon }
@@ -31,11 +33,11 @@ type Entry = { readonly group: string; readonly label: string } & (
 const ENTRIES: readonly Entry[] = [
   { group: "Personal", label: "Notifications", id: "notifications", icon: BellIcon, shown: true },
   { group: "Personal", label: "Diagnostics", id: "diagnostics", icon: PulseIcon, shown: true },
+  { group: "Personal", label: "Privacy", id: "privacy", icon: PrivacyIcon, shown: true },
   { group: "Setup", label: "Repos", id: "repos", icon: BookIcon, shown: true },
   { group: "Setup", label: "Connections", shown: false },
   { group: "Setup", label: "Templates", id: "templates", icon: TemplateListIcon, shown: true },
   { group: "Setup", label: "Agents", id: "agents", icon: AgentIcon, shown: true },
-  { group: "Setup", label: "Privacy", shown: false },
   { group: "Engine", label: "AI CLIs", id: "ai-clis", icon: TerminalIcon, shown: true },
   { group: "Engine", label: "Local models", shown: false },
   { group: "Engine", label: "Git & worktrees", shown: false },
@@ -61,15 +63,30 @@ export interface SettingsProps {
   readonly initialPage?: SettingsPage;
   /** On the Agents page: the agent to select first. */
   readonly initialAgent?: AgentTarget;
+  /** The Privacy page's links to the screens outside Settings, and the sharing question for a changed list. */
+  readonly onOpenAbout?: () => void;
+  readonly onOpenInsights?: () => void;
+  readonly onOpenGetStarted?: () => void;
+  readonly onReviewSharing?: () => void;
 }
 
-export function Settings({ bridge, connection, setup, onBack, initialPage = "agents", initialAgent }: SettingsProps) {
+/** The Settings page each Privacy link opens; the others leave Settings. */
+const INNER: Partial<Record<Target, SettingsPage>> = { diagnostics: "diagnostics", templates: "templates", "ai-clis": "ai-clis", repos: "repos" };
+
+export function Settings({ bridge, connection, setup, onBack, initialPage = "agents", initialAgent, onOpenAbout, onOpenInsights, onOpenGetStarted, onReviewSharing }: SettingsProps) {
   const [page, setPage] = useState<SettingsPage>(initialPage);
   // The agent the Agents page selects first: the one a screen sent us to, then the one picked on another page.
   const [agent, setAgent] = useState<AgentTarget | undefined>(initialAgent);
   const openAgent = (target: AgentTarget) => {
     setAgent(target);
     setPage("agents");
+  };
+  const openFromPrivacy = (target: Target) => {
+    const inner = INNER[target];
+    if (inner !== undefined) setPage(inner);
+    else if (target === "about") onOpenAbout?.();
+    else if (target === "insights") onOpenInsights?.();
+    else onOpenGetStarted?.();
   };
   return (
     <div className="settings">
@@ -102,6 +119,8 @@ export function Settings({ bridge, connection, setup, onBack, initialPage = "age
         <AiClisPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "diagnostics" ? (
         <DiagnosticsPage bridge={bridge} connection={connection} />
+      ) : page === "privacy" ? (
+        <PrivacyPage bridge={bridge} connection={connection} setup={setup} onOpen={openFromPrivacy} onReviewSharing={() => onReviewSharing?.()} />
       ) : (
         <AgentsPage bridge={bridge} connection={connection} setup={setup} initialAgent={agent} />
       )}

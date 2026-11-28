@@ -30,9 +30,9 @@ function withFullPath(command: Command, home: string): Command {
   return command;
 }
 
-/** The settings fields only the main process sets: the answer, its delete request and the receiver's confirmation. */
-const ownedBySender = (change: { readonly sharing?: unknown; readonly forget?: unknown; readonly forgetDone?: unknown }): boolean =>
-  change.sharing !== undefined || change.forget !== undefined || change.forgetDone !== undefined;
+/** The settings fields only the main process sets: the answer, its delete request, the receiver's confirmation, and the two changes of the sharing period. */
+const ownedBySender = (change: { readonly sharing?: unknown; readonly forget?: unknown; readonly forgetDone?: unknown; readonly resetSupportId?: unknown; readonly includeEarlier?: unknown }): boolean =>
+  change.sharing !== undefined || change.forget !== undefined || change.forgetDone !== undefined || change.resetSupportId !== undefined || change.includeEarlier !== undefined;
 
 /** `client` returns the connected client, or undefined when there is none. */
 export function engineApi(client: () => EngineClient | undefined, home: string = homedir()): EngineApi {

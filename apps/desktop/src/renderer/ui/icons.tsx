@@ -27,7 +27,9 @@ import {
   Pencil,
   Play,
   Search,
+  Server,
   Settings,
+  Shield,
   ShieldCheck,
   ShieldExclamationPoint,
   Sparkles,
@@ -68,6 +70,13 @@ export const BookIcon = lucide(GitBranch, 16);
 export const TemplateListIcon = lucide(Workflow, 16);
 export const AgentIcon = lucide(Bot, 16);
 export const TerminalIcon = lucide(SquareTerminal, 16);
+/** The Privacy page of Settings. */
+export const PrivacyIcon = lucide(Shield, 16);
+/** The Privacy page's group headings: Tokama's servers, your git host, commands. The AI tool group uses TerminalIcon, and "Never sent" uses PrivacyNeverIcon. */
+export const ServerIcon = lucide(Server, 16);
+export const GitHostIcon = lucide(GitBranch, 16);
+export const CommandsIcon = lucide(Package, 16);
+export const PrivacyNeverIcon = lucide(ShieldCheck, 16);
 /** A triangle with an exclamation mark: important. */
 export const WarningIcon = lucide(TriangleExclamationPoint, 18);
 export const SearchIcon = lucide(Search, 13);
