@@ -760,6 +760,19 @@ describe("status", () => {
     expect(sender.status()).toEqual({ sending: false });
   });
 
+  it("forgets a failure when nothing waits any more at the next try", async () => {
+    const { sender, state } = setup();
+    await share(sender);
+    record(1);
+    sender.connected();
+    state.reply = () => err<PostFailure>({ kind: "network" });
+    await advance(FIRST_SEND_MS);
+    expect(sender.status().failing).toBeDefined();
+    store.delete({ all: true });
+    await advance(HOUR);
+    expect(sender.status()).toEqual({ sending: false });
+  });
+
   it("forgets a failure when sharing is turned off", async () => {
     const { sender, state } = setup();
     await share(sender);

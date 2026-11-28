@@ -145,9 +145,9 @@ export function sharingLine(inputs: LineInputs): Line | undefined {
   if (inputs.sendingNow !== undefined || status.sending) return { mark: SENDING, lead: `Sending ${entries(inputs.sendingNow ?? waiting.length)}…` };
   const sentTimes = items.flatMap((item) => (item.mark?.state === "sent" ? [item.mark.at] : []));
   const lastSent = sentTimes.length === 0 ? undefined : Math.max(...sentTimes);
-  // Nothing went for 30 days while entries wait: the store keeps 30 days, so the oldest are gone unsent.
-  const since = lastSent ?? settings.sharing.answeredAt ?? now;
-  if (waiting.length > 0 && now - since >= KEPT_DAYS * DAY_MS) {
+  // The sender has failed for 30 days while entries wait: the store keeps 30 days, so the oldest are gone unsent.
+  // Only a failure the sender saw counts: an app that was closed for a month failed at nothing.
+  if (waiting.length > 0 && status.failing !== undefined && now - status.failing.since >= KEPT_DAYS * DAY_MS) {
     return { mark: WARN, lead: "No connection for 30 days or more.", text: "The oldest entries were dropped to stay within 30 days and 2 MB. They were never sent." };
   }
   if (status.failing !== undefined) {

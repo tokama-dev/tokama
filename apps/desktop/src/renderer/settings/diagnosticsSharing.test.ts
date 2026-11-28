@@ -158,11 +158,14 @@ describe("sharingLine", () => {
   });
 
   it("no connection for 30 days: the oldest entries were dropped and never sent", () => {
+    const failing = (daysAgo: number): SharingStatus => ({ sending: false, failing: { since: NOW - daysAgo * DAY, reason: "network", retryAt: NOW + HOUR } });
+    expect(line({ status: failing(40), items: [item(60_000)] })).toMatchObject({ lead: "No connection for 30 days or more.", text: "The oldest entries were dropped to stay within 30 days and 2 MB. They were never sent." });
+    // A failure of 3 days is the plain "Could not send". With nothing waiting there is nothing to say.
+    expect(line({ status: failing(3), items: [item(60_000)] })?.lead).toMatch(/^Could not send since/);
+    expect(line({ status: failing(40), items: [] })?.lead).toBe("Could not send since " + when(NOW - 40 * DAY, NOW) + ".");
+    // An old answer with no failure the sender saw (the app was closed for a month) is not a lost connection.
     const old = settings({ sharing: { answer: "share", listVersion: 1, answeredAt: NOW - 40 * DAY, asked: 0 }, sharingSince: NOW - 40 * DAY });
-    expect(line({ settings: old, items: [item(60_000)] })).toMatchObject({ lead: "No connection for 30 days or more.", text: "The oldest entries were dropped to stay within 30 days and 2 MB. They were never sent." });
-    // Something went 3 days ago: not that line. And with nothing waiting there is nothing to say.
-    expect(line({ settings: old, items: [item(60_000), item(3 * DAY, { state: "sent", at: NOW - 3 * DAY })] })?.lead).toBe("Sharing is on.");
-    expect(line({ settings: old, items: [] })?.lead).toBe("Sharing is on.");
+    expect(line({ settings: old, items: [item(60_000)] })?.lead).toBe("Sharing is on.");
   });
 
   it("entries from before sharing was on: offers to send them too", () => {

@@ -229,6 +229,9 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
       const batches = splitBatches([...listing.entries].reverse().map((entry) => ({ id: entry.id, text: entryText(entry) })), headerBytes(header));
       const batch = batches[0];
       if (batch === undefined) {
+        // Nothing waits any more (cleared, or sent some other way): there is no failure to keep showing.
+        sendFailures = 0;
+        failing = undefined;
         sendDue = clock.now() + SEND_INTERVAL_MS;
         return { ok: true, sent, dropped };
       }
