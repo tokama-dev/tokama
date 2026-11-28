@@ -108,7 +108,22 @@ describe("the start of a session", () => {
     expect(starts(diagnostics)).toEqual([]);
   });
 
-  it("is recorded again, with the reason start, when sharing begins a new session, and it is the first the new id sends", async () => {
+  it("is recorded by an app_start report with the real client and app version, and no usage is counted for it", async () => {
+    const diagnostics = await open();
+    diagnostics.beginSession(facts());
+    diagnostics.command({ type: "report_diagnostic", report: { type: "usage", action: "app_start" }, appVersion: "0.3.0" });
+    await settle();
+    expect(starts(diagnostics)).toEqual([expect.objectContaining({ client: "desktop", appVersion: "0.3.0" })]);
+    diagnostics.store.flushUsage();
+    expect(diagnostics.store.list({ types: ["usage"] }).entries).toEqual([]);
+    // Next to a real count, app_start stays out of the day's counts.
+    report(diagnostics);
+    diagnostics.command({ type: "report_diagnostic", report: { type: "usage", action: "app_start" }, appVersion: "0.3.0" });
+    diagnostics.store.flushUsage();
+    expect(diagnostics.store.list({ types: ["usage"] }).entries).toEqual([expect.objectContaining({ counts: [{ action: "expand_view", count: 1 }] })]);
+  });
+
+  it("is recorded again, with the run's reason, when the first Share begins a new session, and it is the first the new id sends", async () => {
     const diagnostics = await open();
     diagnostics.beginSession(facts());
     report(diagnostics);
@@ -119,12 +134,44 @@ describe("the start of a session", () => {
     expect(shared).toMatchObject({ ok: true, data: { sharing: { answer: "share" } } });
     const all = starts(diagnostics);
     expect(all).toHaveLength(2);
-    expect(all[0]).toMatchObject({ reason: "start", client: "desktop" });
+    expect(all[0]).toMatchObject({ reason: "first_run", client: "desktop" });
     expect(all[0]?.sessionId).not.toBe(all[1]?.sessionId);
     // The new id sends it: it is after the moment the id was made, not at it.
     const { sharingSince } = diagnostics.store.settings();
     expect(all[0]!.at).toBeGreaterThan(sharingSince!);
     expect(diagnostics.store.list({ unsent: true, types: ["session_start"] }).entries).toEqual([all[0]]);
+  });
+
+  it("keeps the run's reason for the first new id only: a later one is a plain start", async () => {
+    const diagnostics = await open();
+    diagnostics.beginSession(facts());
+    report(diagnostics);
+    await settle();
+    settings(diagnostics, { sharing: "share" });
+    await settle();
+    clock.advance(1000);
+    settings(diagnostics, { resetSupportId: true });
+    await settle();
+    expect(starts(diagnostics).map((entry) => entry.reason).sort()).toEqual(["first_run", "first_run", "start"]);
+  });
+
+  it("is a plain start for a Reset when the user already shared at the start of an update run", async () => {
+    const before = await open();
+    before.beginSession(facts());
+    report(before, "0.1.0");
+    await settle();
+    settings(before, { sharing: "share" });
+    await settle();
+    before.close();
+
+    const diagnostics = await open();
+    diagnostics.beginSession(facts());
+    report(diagnostics, "0.2.0");
+    await settle();
+    clock.advance(1000);
+    settings(diagnostics, { resetSupportId: true });
+    await settle();
+    expect(starts(diagnostics).map((entry) => entry.reason).filter((reason) => reason !== "first_run")).toEqual(["start", "after_update"]);
   });
 
   it("is not recorded twice for a new id before the first start: the pending one lands under the new id", async () => {
@@ -149,6 +196,11 @@ describe("the start of a session", () => {
     release();
     await settle();
     expect(starts(diagnostics)).toEqual([expect.objectContaining({ reason: "first_run", sessionId: diagnostics.store.sessionId })]);
+    // The pending start used the run's reason, so a later new id is a plain start.
+    clock.advance(1000);
+    settings(diagnostics, { resetSupportId: true });
+    await settle();
+    expect(starts(diagnostics).map((entry) => entry.reason).sort()).toEqual(["first_run", "start"]);
   });
 
   it("is not recorded for turning sharing off, which makes no id", async () => {

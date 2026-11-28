@@ -463,6 +463,8 @@ void app.whenReady().then(async () => {
     log: (message) => console.warn(message),
   });
   const watch = startWatch(() => {
+    // At every connect, so a restarted engine learns the client and the app version too; the engine counts nothing for it.
+    reporter.report({ type: "usage", action: "app_start" });
     void reporter.flush();
     void notifier.resync();
     sharing.connected();

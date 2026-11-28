@@ -405,7 +405,7 @@ export class DiagnosticsStore {
       case "warning":
         return this.warning(report.source, report.code);
       case "usage":
-        return this.count(report.action);
+        return report.action === "app_start" ? undefined : this.count(report.action);
       case "crash":
         return this.crash(report.source, report.kind);
     }

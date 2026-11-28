@@ -69,6 +69,8 @@ export class EngineDiagnostics {
   private clientSeen = false;
   private sessionStarted = false;
   private startPending = false;
+  /** Why this run began, until the first new id of the run (the install's first Share) uses it. */
+  private runReason: "first_run" | "start" | "after_update" | "after_crash" = "start";
   private clientWait: TimerHandle | undefined;
   private appVersion: string | undefined;
   private unwatch: (() => void) | undefined;
@@ -165,6 +167,8 @@ export class EngineDiagnostics {
     const { store } = this;
     const previous = store.previousAppVersion;
     const reason = store.firstUse ? "first_run" : previous !== null && this.appVersion !== undefined && previous !== this.appVersion ? "after_update" : store.crashedLastTime ? "after_crash" : "start";
+    // Only an install that does not share yet has a first Share still to come.
+    this.runReason = store.settings().supportId === null ? reason : "start";
     try {
       await this.writeSessionStart(reason, client, previous);
     } finally {
@@ -175,7 +179,15 @@ export class EngineDiagnostics {
   /** A new id (Share or Reset) starts a session of its own: its events would otherwise belong to a session the receiver never saw begin. */
   private renewed(): void {
     // A start still being written lands under the new id by itself.
-    if (this.sessionStarted && !this.startPending) void this.writeSessionStart("start", "desktop", this.store.previousAppVersion);
+    if (!this.sessionStarted) return;
+    if (this.startPending) {
+      // The pending start carries the run's reason under the new id.
+      this.runReason = "start";
+      return;
+    }
+    const reason = this.runReason;
+    this.runReason = "start";
+    void this.writeSessionStart(reason, "desktop", this.store.previousAppVersion);
   }
 
   private async writeSessionStart(reason: "first_run" | "start" | "after_update" | "after_crash", client: "desktop" | "none", previousAppVersion: string | null): Promise<void> {
