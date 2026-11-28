@@ -78,12 +78,17 @@
   white-space: nowrap;
 }
 
-.tp-status[data-tone="pass"] {
+/* The mark and its word take the status colour (StatusMark has no colour of its own). */
+.tp-status [data-tone="pass"] {
   color: var(--pass);
 }
 
-.tp-status[data-tone="fail"] {
+.tp-status [data-tone="fail"] {
   color: var(--fail);
+}
+
+.tp-head-text .tp-status {
+  padding-top: var(--space-4);
 }
 
 .tp-list-foot {
@@ -210,8 +215,7 @@
 
 .tp-problems,
 .tp-warnings,
-.tp-finish,
-.tp-steps {
+.tp-finish {
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
@@ -252,8 +256,7 @@
   line-height: var(--leading-text);
 }
 
-.tp-file:focus-visible,
-.tp-flow-scroll:focus-visible {
+.tp-file:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
 }
@@ -342,54 +345,313 @@
   color: var(--text-2);
 }
 
+/* A step box: its name (a button that covers the box), then the agent above that cover. */
 .tp-node {
   position: absolute;
   box-sizing: border-box;
-  height: 48px;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-6);
-  padding: 0 var(--space-8);
+  padding: var(--space-10);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
   background: var(--panel);
   font-size: var(--text-md);
   line-height: 1.3;
-  text-align: center;
+  text-align: left;
   color: var(--text);
 }
 
+.tp-node:hover,
+.tp-node:focus-within {
+  z-index: 8;
+}
+
+.tp-node[data-on] {
+  border-color: var(--live);
+  background: var(--raised);
+}
+
+/* Start and Finish: small pills. */
 .tp-node[data-kind="start"],
 .tp-node[data-kind="finish"] {
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-color: var(--muted);
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-2);
 }
 
-.tp-node-name {
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+.tp-node-step {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
-.tp-steps li {
+.tp-node-step::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: var(--radius);
+}
+
+.tp-node-step:focus-visible {
+  outline: none;
+}
+
+.tp-node-step:focus-visible::after {
+  outline: var(--focus-ring-wide);
+  outline-offset: var(--focus-offset);
+}
+
+.tp-agw {
+  position: relative;
+  z-index: 1;
+  align-self: stretch;
+  min-width: 0;
+}
+
+.tp-ag {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-6);
+  width: 100%;
+  box-sizing: border-box;
+  margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-4));
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--space-4);
+  font-size: var(--text-md);
+  line-height: 1.3;
+  text-align: left;
+}
+
+.tp-ag:hover,
+.tp-ag[data-open] {
+  background: var(--ground);
+}
+
+.tp-ag:focus-visible {
+  outline: var(--focus-ring-wide);
+  outline-offset: var(--focus-offset);
+}
+
+.tp-agt {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: 1px;
+  font-size: var(--text-md);
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+.tp-tool {
+  padding-top: 1px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* A narrow box puts the tool under the ring, over the box's full width. */
+.tp-node[data-compact] .tp-ag .tp-tool {
+  margin-left: calc(-1 * var(--space-24));
+  padding-top: var(--space-4);
+}
+
+.tp-bad {
+  color: var(--fail);
+}
+
+.tp-tip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  padding: var(--space-10) var(--space-12);
+  font-size: var(--text-md);
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+}
+
+.tp-tip-name {
+  font-weight: 600;
+}
+
+.tp-tip-quiet,
+.tp-tip-hint {
+  color: var(--muted);
+}
+
+.tp-tip-facts {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: var(--space-2) var(--space-8);
+  grid-template-columns: 68px minmax(0, 1fr);
+  gap: var(--space-2) var(--space-10);
+  margin: 0;
+}
+
+.tp-tip-facts dt {
+  color: var(--muted);
+}
+
+.tp-tip-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tp-tip-hint {
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-xs);
+}
+
+/* The Steps table. Under 560 px of the section's width it turns into stacked rows with the labels. */
+.tp-steps {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tp-steps-head,
+.tp-steps-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: var(--space-2) var(--space-14);
+  align-items: baseline;
+  padding: var(--space-8) var(--space-10);
+}
+
+.tp-steps-head {
+  padding-top: 0;
+  padding-bottom: var(--space-6);
+  font-size: var(--text-xs);
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.tp-steps-row {
+  position: relative;
+  border-top: 1px solid var(--hairline);
   color: var(--text-2);
 }
 
-.tp-steps strong,
+.tp-steps-row[data-on] {
+  border-top-color: transparent;
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.tp-steps-row[data-on] + .tp-steps-row {
+  border-top-color: transparent;
+}
+
+.tp-steps-cell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tp-steps-first {
+  display: flex;
+  align-items: baseline;
+}
+
+.tp-steps-k {
+  display: none;
+  color: var(--muted);
+}
+
+.tp-steps-n {
+  padding-right: var(--space-8);
+  color: var(--muted);
+}
+
+.tp-steps-pick {
+  padding: 0;
+  font-weight: 600;
+  text-align: left;
+  color: var(--text);
+}
+
+.tp-steps-pick::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+}
+
+.tp-steps-pick:focus-visible {
+  outline: none;
+}
+
+.tp-steps-pick:focus-visible::after {
+  outline: var(--focus-ring-wide);
+  outline-offset: -2px;
+}
+
+/* The agent's name is a link above the row's cover. */
+.tp-steps-agent {
+  position: relative;
+  z-index: 1;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+}
+
+.tp-steps-agent:hover,
+.tp-steps-agent:focus-visible {
+  text-decoration: underline dotted var(--muted);
+  text-underline-offset: 3px;
+}
+
+.tp-steps-sub {
+  color: var(--text-2);
+}
+
+.tp-steps-problem {
+  grid-column: 1 / -1;
+  font-size: var(--text-md);
+}
+
 .tp-finish strong {
   font-weight: 600;
   color: var(--text);
 }
 
-.tp-step-n {
-  color: var(--muted);
+@container (max-width: 560px) {
+  .tp-steps-head {
+    display: none;
+  }
+
+  .tp-steps-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    padding: var(--space-10);
+  }
+
+  .tp-steps-cell:not(.tp-steps-first) {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: var(--space-10);
+  }
+
+  .tp-steps-first {
+    padding-bottom: var(--space-2);
+  }
+
+  .tp-steps-k {
+    display: block;
+  }
 }
 
 .tp-finish li {

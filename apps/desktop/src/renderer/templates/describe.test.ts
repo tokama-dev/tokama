@@ -2,12 +2,12 @@ import { parseQueryResult, ROUND_TRIPS as ENGINE_ROUND_TRIPS, type TemplateStepV
 import { describe, expect, it } from "vitest";
 import { setup } from "../testing/sample.js";
 import { builtinEntry, flakyDetail, flakyEntry, planAndBuild, planDetail } from "../testing/templates.js";
-import { accessNote, agentPhrase, andList, budgetText, FINISH, placeOf, startSentence, statusOf, stepSentence, titleOf, usesOf } from "./describe.js";
+import { accessNote, andList, budgetText, FINISH, placeOf, retryWords, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
 import { ROUND_TRIPS } from "./limits.js";
 
 const agents = setup.agents;
 const [plan, build, review] = planAndBuild.steps as [TemplateStepView, TemplateStepView, TemplateStepView];
-const sentenceOf = (fields: Partial<TemplateStepView>, template: TemplateView = planAndBuild) => stepSentence({ ...build, ...fields } as TemplateStepView, template, agents);
+const rowOf = (fields: Partial<TemplateStepView>) => stepFacts({ steps: [{ ...build, ...fields } as TemplateStepView, plan, build] }, agents)[0]!;
 
 describe("the test data", () => {
   it("is valid engine data", () => {
@@ -16,72 +16,73 @@ describe("the test data", () => {
   });
 });
 
-describe("stepSentence", () => {
-  it("says each step of Plan and build in one sentence", () => {
-    expect(planAndBuild.steps.map((step) => stepSentence(step, planAndBuild, agents))).toEqual([
-      "Architect (Claude Code, cloud) works in the item’s worktree; sends the repo and diff to the cloud; done when you approve; if it fails, ask you.",
-      "Local builder (Claude Code, this machine) works in the item’s worktree; done when the repo’s checks pass; if checks fail, try again, up to 3 attempts.",
-      "Reviewer (Codex CLI, cloud) reviews the work; sends the repo and diff to the cloud; done when it approves; if it asks for changes, send the work back to Build and check again after each fix, up to 3 round trips, then ask you.",
+describe("stepFacts", () => {
+  it("gives each step of Plan and build a row of short facts", () => {
+    expect(stepFacts(planAndBuild, agents).map((row) => [row.number, row.name, row.agent.name, row.agent.tool, row.done, row.sends, row.fail])).toEqual([
+      [1, "Plan", "Architect", "Claude Code", "you approve", "repo + diff", "ask you"],
+      [2, "Build", "Local builder", "Claude Code", "checks pass", "nothing", "retry, up to 3"],
+      [3, "Review", "Reviewer", "Codex CLI", "it approves", "repo + diff", "back to Build, up to 3"],
     ]);
   });
 
+  it("colours the first three agents by their place in the setup's list", () => {
+    expect(stepFacts(planAndBuild, agents).map((row) => row.agent.hue)).toEqual([1, 2, 3]);
+    expect(rowOf({ agentId: "elsewhere" as never }).agent.hue).toBe("neutral");
+  });
+
+  it("takes what the agent may do from the step, and leaves it out when the engine did not say", () => {
+    const [first, second, third] = stepFacts(planAndBuild, agents);
+    expect(first!.agent).toMatchObject({ edit: false, commands: [], role: "You plan the change and name the files it touches.", model: "opus", runsOn: "cloud" });
+    expect(second!.agent).toMatchObject({ edit: true, commands: ["pnpm test"], runsOn: "local" });
+    expect(third!.agent).toMatchObject({ edit: undefined, commands: undefined, role: undefined });
+    expect(first!.agent.target).toEqual({ id: "architect", owner: "builtin", repoId: undefined });
+  });
+
   it.each([
-    [{ doneWhen: "agent finishes", ifFailed: { action: "stop" } }, "done when the agent finishes; if it fails, stop."],
-    [{ doneWhen: "checks pass", checks: { commands: ["pnpm test"] } }, "done when pnpm test passes;"],
-    [{ doneWhen: "checks pass", checks: { commands: ["pnpm test", "pnpm lint"] } }, "done when pnpm test and pnpm lint pass;"],
-    [{ ifFailed: { action: "back", stepId: "plan" }, maxAttempts: 2 }, "if checks fail, send the work back to Plan and run again after it, up to 3 round trips, then ask you."],
-    [{ ifFailed: { action: "back", stepId: "build" }, maxAttempts: 2 }, "if checks fail, try again, up to 2 attempts."],
-    [{ ifFailed: { action: "retry" }, maxAttempts: 1 }, "try again, up to 1 attempt."],
-    [{ doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }, "if it asks for changes, ask you."],
-    [{ doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 1 }, "if it asks for changes, try again, up to 1 attempt."],
-    [{ doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "plan" } }, "if it asks for changes, send the work back to Plan and check again after each fix, up to 3 round trips, then ask you."],
-  ] as const)("says %j as …%s", (fields, ending) => {
-    expect(sentenceOf(fields as Partial<TemplateStepView>)).toContain(ending);
+    [{ doneWhen: "agent finishes", ifFailed: { action: "stop" } }, "it finishes", "stop"],
+    [{ ifFailed: { action: "back", stepId: "plan" }, maxAttempts: 2 }, "checks pass", "back to Plan, up to 3"],
+    [{ ifFailed: { action: "back", stepId: "build" }, maxAttempts: 2 }, "checks pass", "retry, up to 2"],
+    [{ ifFailed: { action: "retry" }, maxAttempts: 1 }, "checks pass", "retry, up to 1"],
+    [{ doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }, "it approves", "ask you"],
+    [{ doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 1 }, "it approves", "retry, up to 1"],
+    [{ doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "plan" } }, "it approves", "back to Plan, up to 3"],
+  ] as const)("says %j as done %s, and %s when it fails", (fields, done, fail) => {
+    const row = rowOf(fields as Partial<TemplateStepView>);
+    expect([row.done, row.fail]).toEqual([done, fail]);
   });
 
   it("says only the changes-requested rule of a reviewer step, never its failure rule", () => {
-    const onlyFailed = sentenceOf({ doneWhen: "reviewer approves", ifFailed: { action: "back", stepId: "plan" }, ifChangesRequested: { action: "ask" } } as Partial<TemplateStepView>);
-    expect(onlyFailed).toContain("if it asks for changes, ask you.");
-    expect(onlyFailed).not.toContain("if it fails");
-    expect(onlyFailed).not.toContain("send the work back");
+    expect(rowOf({ doneWhen: "reviewer approves", ifFailed: { action: "back", stepId: "plan" }, ifChangesRequested: { action: "ask" } } as Partial<TemplateStepView>).fail).toBe("ask you");
     // A record with no changes rule at all still says what happens.
-    const none = sentenceOf({ doneWhen: "reviewer approves", ifChangesRequested: undefined } as Partial<TemplateStepView>);
-    expect(none).toContain("if it asks for changes, ask you.");
-    const both = sentenceOf({ doneWhen: "reviewer approves", ifFailed: { action: "stop" }, ifChangesRequested: { action: "back", stepId: "plan" } } as Partial<TemplateStepView>);
-    expect(both).toContain("if it asks for changes, send the work back to Plan");
-    expect(both).not.toContain("stop");
+    expect(rowOf({ doneWhen: "reviewer approves", ifChangesRequested: undefined } as Partial<TemplateStepView>).fail).toBe("ask you");
+    expect(rowOf({ doneWhen: "reviewer approves", ifFailed: { action: "stop" }, ifChangesRequested: { action: "back", stepId: "plan" } } as Partial<TemplateStepView>).fail).toBe("back to Plan, up to 3");
+  });
+
+  it("shares its words with the flow's loop lines", () => {
+    expect(retryWords({ action: "back", stepId: plan.id }, build, planAndBuild.steps)).toBe("back to Plan, up to 3");
+    expect(retryWords({ action: "back", stepId: "gone" as never }, build, planAndBuild.steps)).toBe("back to gone, up to 3");
   });
 
   it("does not tie the round trips to max_attempts", () => {
     const back = { ifFailed: { action: "back", stepId: plan.id } } as const;
-    expect(sentenceOf({ ...back, maxAttempts: 1 })).toBe(sentenceOf({ ...back, maxAttempts: 5 }));
+    expect(rowOf({ ...back, maxAttempts: 1 }).fail).toBe(rowOf({ ...back, maxAttempts: 5 }).fail);
   });
 
   it("keeps the round-trip cap equal to the engine's", () => {
     expect(ROUND_TRIPS).toBe(ENGINE_ROUND_TRIPS);
   });
 
-  it("names what a cloud step sends, and nothing for a local one", () => {
-    expect(sentenceOf({ agentId: "architect", data: "summary-after-approval" } as Partial<TemplateStepView>)).toContain("sends a summary to the cloud after you approve it");
-    expect(sentenceOf({ agentId: "architect", data: "none" } as Partial<TemplateStepView>)).toContain("sends nothing to the cloud");
-    expect(sentenceOf({ data: "repo-and-diff" })).not.toContain("cloud");
+  it("says what a cloud step sends, and nothing for a local one whatever its data rule", () => {
+    expect(rowOf({ agentId: "architect", data: "summary-after-approval" } as Partial<TemplateStepView>).sends).toBe("summary, after you approve");
+    expect(rowOf({ agentId: "architect", data: "none" } as Partial<TemplateStepView>).sends).toBe("nothing");
+    expect(rowOf({ agentId: "architect", data: "repo-and-diff" } as Partial<TemplateStepView>).sends).toBe("repo + diff");
+    expect(rowOf({ data: "repo-and-diff" }).sends).toBe("nothing");
   });
 
-  it("says how the step works by the repo access", () => {
-    const read = { ...planAndBuild, uses: { ...planAndBuild.uses, repos: { picked: "read", named: [] } } } as TemplateView;
-    const none = { ...planAndBuild, uses: { ...planAndBuild.uses, repos: { named: [] } } } as TemplateView;
-    expect(stepSentence(plan, read, agents)).toContain("reads the repo");
-    expect(stepSentence(plan, none, agents)).toContain("works on the task");
-  });
-
-  it("names the step's connections by their names", () => {
-    const step = { ...plan, connections: [{ connectionId: "app-insights-prod", access: "query" }] } as TemplateStepView;
-    expect(stepSentence(step, planAndBuild, agents, setup.connections as never)).toContain("uses App Insights · prod (query)");
-  });
-
-  it("names an agent that is not set up by its id", () => {
-    expect(agentPhrase("reviewr", agents)).toBe("reviewr (not set up)");
-    expect(stepSentence({ ...review, agentId: "reviewr" } as TemplateStepView, planAndBuild, agents)).toMatch(/^Reviewr \(not set up\) reviews the work;/);
+  it("marks an agent that is not set up, and names it by its id", () => {
+    const row = stepFacts({ steps: [{ ...review, agentId: "reviewr", agentAccess: undefined } as TemplateStepView] }, agents)[0]!;
+    expect(row.agent).toMatchObject({ id: "reviewr", name: "reviewr", known: false, tool: undefined });
+    expect(stepFacts(planAndBuild, agents).every((each) => each.agent.known)).toBe(true);
   });
 });
 

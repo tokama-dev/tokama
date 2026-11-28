@@ -36,8 +36,10 @@ function bridgeWith(options: { entries?: unknown[]; detail?: (query: { file?: st
   });
 }
 
-const render = async (fake: ReturnType<typeof fakeBridge>) => {
-  await act(async () => root.render(<TemplatesPage bridge={fake.bridge} connection={CONNECTED} agents={setup.agents as never} connections={setup.connections as never} />));
+const $$cells = (row: Element) => [...row.querySelectorAll('[role="cell"]')].filter((cell) => !cell.classList.contains("tp-steps-problem")).map((cell) => cell.textContent);
+
+const render = async (fake: ReturnType<typeof fakeBridge>, onOpenAgent?: (agent: unknown) => void) => {
+  await act(async () => root.render(<TemplatesPage bridge={fake.bridge} connection={CONNECTED} agents={setup.agents as never} connections={setup.connections as never} onOpenAgent={onOpenAgent as never} />));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 };
 const $ = (selector: string) => container.querySelector(selector);
@@ -78,15 +80,94 @@ describe("TemplatesPage", () => {
     expect(section("Start")).toContain("Needs a task description and one repo.");
     expect(section("Can use")).toContain("the repo you pick · edit · gets a worktree");
     expect(section("Can use")).not.toContain("Commands");
-    expect($('[role="img"]')?.getAttribute("aria-label")).toContain("Start → Plan → Build → Review → Finish");
-    expect($$(".tp-loop-label").map((el) => el.textContent)).toEqual(["checks fail · retry, up to 3", "changes · back to Build"]);
-    expect($$(".tp-steps li").map((li) => li.textContent)).toEqual([
-      "1Plan: Architect (Claude Code, cloud) works in the item’s worktree; sends the repo and diff to the cloud; done when you approve; if it fails, ask you.",
-      "2Build: Local builder (Claude Code, this machine) works in the item’s worktree; done when the repo’s checks pass; if checks fail, try again, up to 3 attempts.",
-      "3Review: Reviewer (Codex CLI, cloud) reviews the work; sends the repo and diff to the cloud; done when it approves; if it asks for changes, send the work back to Build and check again after each fix, up to 3 round trips, then ask you.",
+    expect($('.tp-flow[role="group"]')?.getAttribute("aria-label")).toContain("Start → Plan → Build → Review → Finish");
+    expect($$(".tp-loop-label").map((el) => el.textContent)).toEqual(["checks fail · retry, up to 3", "changes asked · back to Build, up to 3"]);
+    expect($$(".tp-steps-row").map((row) => $$cells(row))).toEqual([
+      ["1Plan", "AgentArchitect · Claude Code", "Done whenyou approve", "Sendsrepo + diff", "If it failsask you"],
+      ["2Build", "AgentLocal builder · Claude Code", "Done whenchecks pass", "Sendsnothing", "If it failsretry, up to 3"],
+      ["3Review", "AgentReviewer · Codex CLI", "Done whenit approves", "Sendsrepo + diff", "If it failsback to Build, up to 3"],
     ]);
+    expect($$(".tp-steps-head [role=columnheader]").map((el) => el.textContent)).toEqual(["Step", "Agent", "Done when", "Sends", "If it fails"]);
     expect(section("You get at the end")).toBe("You get at the end✓Commit · on the item’s branch✓Pull request · opened from the item’s branch");
     expect($(".tp-head")?.textContent).toContain("budget 1 h 30 m");
+  });
+
+  it("says who runs each step in its box: a grey ring, the name in the agent's colour, the tool in words", async () => {
+    await render(bridgeWith());
+    const boxes = $$(".tp-node[data-kind=step]");
+    expect(boxes.map((box) => box.textContent)).toEqual(["PlanArchitectClaude Code", "BuildLocal builderClaude Code", "ReviewReviewerCodex CLI"]);
+    expect(boxes.map((box) => box.querySelector(".agent-name")?.getAttribute("data-agent"))).toEqual(["1", "2", "3"]);
+    expect($$(".tp-node .ag-ring")).toHaveLength(3);
+    expect($$(".tp-node[data-kind=start], .tp-node[data-kind=finish]").map((node) => node.textContent)).toEqual(["Start", "Finish"]);
+  });
+
+  it("lights a step's box and its row together, and clears them on a second click, from either side", async () => {
+    await render(bridgeWith());
+    const lit = () => [$$(".tp-node[data-on]").map((el) => el.querySelector(".tp-node-step")?.textContent), $$(".tp-steps-row[data-on]").map((el) => el.querySelector(".tp-steps-pick")?.textContent)];
+    expect(lit()).toEqual([[], []]);
+    await click($$(".tp-node-step")[2]!);
+    expect(lit()).toEqual([["Review"], ["Review"]]);
+    expect($$(".tp-node-step").map((el) => el.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
+    await click($$(".tp-steps-pick")[0]!);
+    expect(lit()).toEqual([["Plan"], ["Plan"]]);
+    await click($$(".tp-steps-pick")[0]!);
+    expect(lit()).toEqual([[], []]);
+  });
+
+  it("opens the agent in Settings from its box and from the table, without lighting the step", async () => {
+    const opened: unknown[] = [];
+    await render(bridgeWith(), (agent) => opened.push(agent));
+    await click($$(".tp-ag")[0]!);
+    await click($$(".tp-steps-agent")[1]!);
+    expect(opened).toEqual([
+      { id: "architect", owner: "builtin", repoId: undefined },
+      { id: "local-builder", owner: "builtin", repoId: undefined },
+    ]);
+    expect($$("[data-on]")).toEqual([]);
+  });
+
+  it("shows the agent's tooltip on keyboard focus: role, tool, files, commands and the way to Settings", async () => {
+    await render(bridgeWith());
+    expect($('[role="tooltip"]')).toBeNull();
+    const builder = $$(".tp-ag")[1] as HTMLElement;
+    await act(async () => builder.focus());
+    const tip = $('[role="tooltip"]');
+    expect(tip?.querySelector(".tp-tip-name")?.textContent).toBe("Local builder");
+    expect(tip?.textContent).toContain("runs Build");
+    expect(tip?.textContent).toContain("ToolClaude Code · qwen3-coder:30b · this machine");
+    expect(tip?.textContent).toContain("Filesmay edit · the item’s worktree only");
+    expect(tip?.textContent).toContain("Commandspnpm test");
+    expect(tip?.textContent).toContain("Click to open this agent in Settings › Agents");
+    expect(builder.getAttribute("aria-describedby")).toBe(tip?.id);
+    // The tooltip of the agent that has the focus now (the one before it is on its way out).
+    const tipOf = async (index: number) => {
+      const trigger = $$(".tp-ag")[index] as HTMLElement;
+      await act(async () => trigger.focus());
+      return document.getElementById(trigger.getAttribute("aria-describedby") ?? "")?.textContent;
+    };
+    // Architect says it reads only and runs nothing.
+    expect(await tipOf(0)).toContain("Filesread-only");
+    expect(await tipOf(0)).toContain("Commandsnone");
+    // A step whose agent the engine did not resolve says nothing it does not know.
+    const unresolved = await tipOf(2);
+    expect(unresolved).toContain("Reviewer");
+    expect(unresolved).not.toContain("Files");
+    expect(unresolved).not.toContain("Commands");
+  });
+
+  it("marks a step whose agent is not set up, in its box and under its row", async () => {
+    const broken = { ...planDetail, template: { ...planAndBuild, steps: planAndBuild.steps.map((step, i) => (i === 2 ? { ...step, agentId: "reviewr", agentAccess: undefined } : step)) } };
+    await render(bridgeWith({ detail: () => ({ ok: true, data: broken }) }));
+    expect($$(".tp-node[data-kind=step]")[2]?.textContent).toBe("Review✕ reviewrunknown agent");
+    expect($$(".tp-steps-problem").map((el) => el.textContent)).toEqual(["✕ reviewr is not set up"]);
+    expect($$(".tp-ag")).toHaveLength(2);
+  });
+
+  it("shows the valid and problem marks in their colours, as a symbol and a word", async () => {
+    await render(bridgeWith());
+    const marks = $$(".tp-row .tp-status").map((el) => [...el.querySelectorAll("[data-tone]")].map((part) => [part.textContent, part.getAttribute("data-tone")]));
+    expect(marks[0]).toEqual([["✓", "pass"], ["valid", "pass"]]);
+    expect(marks[1]).toEqual([["✕", "fail"], ["2 problems", "fail"]]);
   });
 
   it("shows a broken file's problems with their lines; a line opens the file there", async () => {

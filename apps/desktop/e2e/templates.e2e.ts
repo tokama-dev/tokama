@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { flow } from "./harness.js";
 
-flow("shows templates with their flow, steps and problems in Settings", async ({ page, screenshot }) => {
+flow("shows templates with their flow, steps and problems in Settings", async ({ page, resize, screenshot }) => {
   await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
   await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Templates" }).click();
   const list = page.getByRole("list", { name: "Template files" });
@@ -18,10 +18,33 @@ flow("shows templates with their flow, steps and problems in Settings", async ({
 
   const detail = page.locator("main.tp-detail");
   await detail.getByRole("heading", { name: "Plan and build" }).waitFor();
-  await detail.getByRole("img", { name: /Start → Plan → Build → Review → Finish/ }).waitFor();
-  expect(await detail.locator(".tp-steps li").count()).toBe(3);
-  expect(await detail.locator(".tp-steps li").nth(1).textContent()).toContain("if checks fail, try again, up to 3 attempts");
+  const flowGroup = detail.getByRole("group", { name: /Start → Plan → Build → Review → Finish/ });
+  await flowGroup.waitFor();
+  expect(await detail.locator(".tp-steps-row").count()).toBe(3);
+  expect(await detail.locator(".tp-steps-row").nth(1).textContent()).toContain("retry, up to 3");
+  expect(await flowGroup.locator(".tp-node[data-kind=step]").allTextContents()).toEqual(["PlanArchitectClaude Code", "BuildLocal builderClaude Code", "ReviewReviewerCodex CLI"]);
   await screenshot("6-templates");
+
+  // The agent's tooltip on keyboard focus, and a step lit from its box.
+  await flowGroup.getByRole("button", { name: /Local builder/ }).focus();
+  const tip = page.getByRole("tooltip");
+  await tip.waitFor();
+  expect(await tip.textContent()).toContain("may edit · the item’s worktree only");
+  expect(await tip.textContent()).toContain("pnpm test");
+  await screenshot("6a-templates-tooltip");
+  await page.keyboard.press("Escape");
+  await tip.waitFor({ state: "detached" });
+  await flowGroup.getByRole("button", { name: "Review", exact: true }).click();
+  expect(await detail.locator(".tp-steps-row[data-on] .tp-steps-pick").allTextContents()).toEqual(["Review"]);
+  await screenshot("6b-templates-step-picked");
+  // Wider and narrower panes: the table is a table and then stacked rows; the boxes share the width.
+  for (const width of [1400, 900, 760]) {
+    await resize(width, 1000);
+    await detail.getByRole("heading", { name: "Steps" }).scrollIntoViewIfNeeded();
+    await screenshot(`6c-templates-${width}`);
+  }
+  await resize(1000, 800);
+  await flowGroup.getByRole("button", { name: "Review", exact: true }).click();
 
   // The broken sample template, picked by keyboard.
   await list.getByRole("button", { name: /flaky-test-fix\.yaml/ }).focus();
@@ -35,6 +58,23 @@ flow("shows templates with their flow, steps and problems in Settings", async ({
 
   await page.getByRole("button", { name: "← Back" }).click();
   await page.locator("nav.rail").waitFor();
+});
+
+flow("opens an agent from the flow and from the steps table in Settings › Agents", async ({ page }) => {
+  const settingsNav = page.getByRole("navigation", { name: "Settings" });
+  const openTemplates = async () => {
+    await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
+    await settingsNav.getByRole("button", { name: "Templates" }).click();
+    await page.getByRole("list", { name: "Template files" }).getByRole("button", { name: /Plan and build.*orders-api/ }).click();
+  };
+  await openTemplates();
+  const detail = page.locator("main.tp-detail");
+  await detail.getByRole("group", { name: /Start → Plan/ }).getByRole("button", { name: /Architect/ }).click();
+  expect(await settingsNav.locator('[aria-current="page"]').textContent()).toBe("Agents");
+  await page.getByRole("button", { name: /Architect/, pressed: true }).waitFor();
+  await settingsNav.getByRole("button", { name: "Templates" }).click();
+  await detail.getByRole("table", { name: "Steps" }).getByRole("button", { name: "Reviewer" }).click();
+  expect(await settingsNav.locator('[aria-current="page"]').textContent()).toBe("Agents");
 });
 
 flow(

@@ -1,18 +1,19 @@
 // The Templates page, read-only: every template file the engine finds (each repo's and the
 // built-ins), and the selected one: its problems with line numbers, the file, Start, what it can
-// use, the flow, each step as one sentence, and Finish. Files are changed in the editor; the page
+// use, the flow, the steps as a table, and Finish. Files are changed in the editor; the page
 // reads them again when the window gets focus back. Engine and file text render as text only.
 import type { ConnectionSummary, AgentSummary, TemplateDetail, TemplateEntry, TemplateFileKey } from "@tokama/core";
 import { useId, useMemo, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { TemplateIcon } from "../shell/TemplateIcon.js";
-import { accessNote, budgetText, FINISH, placeOf, startSentence, statusOf, stepSentence, titleOf, usesOf } from "./describe.js";
-import { flowOf } from "./flow.js";
+import type { AgentTarget } from "../settings/describe.js";
+import { accessNote, budgetText, FINISH, placeOf, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
 import { FlowDiagram } from "./FlowDiagram.js";
+import { StepsTable } from "./StepsTable.js";
 import { keyId, useReload, useTemplateDetail, useTemplateList } from "./useTemplates.js";
 import { Button } from "../ui/Button.js";
 import { Section, SectionList } from "../ui/Section.js";
-import { markOf } from "../ui/status.js";
+import { markOf, StatusMark } from "../ui/status.js";
 
 const FAIL = markOf("failed").symbol;
 
@@ -44,6 +45,7 @@ const TEXT = {
   flow: "Flow",
   flowNote: "read-only · from the file",
   steps: "Steps",
+  stepsNote: "Sends is what goes to the step’s AI tool.",
   finish: "You get at the end",
   budget: "budget",
   line: (n: number) => `line ${n}`,
@@ -54,9 +56,11 @@ export interface TemplatesPageProps {
   readonly connection: ConnectionState;
   readonly agents: readonly AgentSummary[];
   readonly connections: readonly ConnectionSummary[];
+  /** Opens an agent in Settings › Agents; without it the agent names do nothing. */
+  readonly onOpenAgent?: ((agent: AgentTarget) => void) | undefined;
 }
 
-export function TemplatesPage({ bridge, connection, agents, connections }: TemplatesPageProps) {
+export function TemplatesPage({ bridge, connection, agents, connections, onOpenAgent }: TemplatesPageProps) {
   const [reload, checkAgain] = useReload(bridge);
   const list = useTemplateList(bridge, connection, reload);
   const [filter, setFilter] = useState("");
@@ -104,7 +108,7 @@ export function TemplatesPage({ bridge, connection, agents, connections }: Templ
         ) : detail.state === "failed" ? (
           <p className="tp-quiet" role="alert">{`${FAIL} ${detail.message}`}</p>
         ) : (
-          <Detail key={keyId(selected)} bridge={bridge} detail={detail.value} agents={agents} connections={connections} />
+          <Detail key={keyId(selected)} bridge={bridge} detail={detail.value} agents={agents} connections={connections} onOpenAgent={onOpenAgent} />
         )}
       </main>
     </>
@@ -119,7 +123,11 @@ function countText(count: number, repos: number, builtins: number): string {
 
 function Status({ entry }: { readonly entry: Pick<TemplateEntry, "problemCount"> }) {
   const status = statusOf(entry);
-  return <span className="tp-status" data-tone={status.tone}>{`${status.symbol} ${status.word}`}</span>;
+  return (
+    <span className="tp-status">
+      <StatusMark status={status} word="visible" />
+    </span>
+  );
 }
 
 function EntryRow({ entry, selected, onPick }: { readonly entry: TemplateEntry; readonly selected: boolean; readonly onPick: () => void }) {
@@ -138,9 +146,10 @@ interface DetailProps {
   readonly detail: TemplateDetail;
   readonly agents: readonly AgentSummary[];
   readonly connections: readonly ConnectionSummary[];
+  readonly onOpenAgent: ((agent: AgentTarget) => void) | undefined;
 }
 
-function Detail({ bridge, detail, agents, connections }: DetailProps) {
+function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProps) {
   const { entry, template, problems, warnings, text, textTooLarge } = detail;
   const fileId = useId();
   const [fileOpen, setFileOpen] = useState(false);
@@ -157,7 +166,10 @@ function Detail({ bridge, detail, agents, connections }: DetailProps) {
     const result = await bridge.openTemplateFile({ origin: entry.origin, file: entry.file }).catch((error: unknown) => ({ ok: false as const, message: String(error) }));
     if (!result.ok) setOpenNote(`${FAIL} ${result.message}`);
   };
-  const flow = useMemo(() => (template === null ? undefined : flowOf(template)), [template]);
+  // The step lit in the flow and in the table; picking it again clears it.
+  const [pickedStep, setPickedStep] = useState<string | undefined>(undefined);
+  const pickStep = (id: string) => setPickedStep((now) => (now === id ? undefined : id));
+  const facts = useMemo(() => (template === null ? [] : stepFacts(template, agents)), [template, agents]);
   const uses = template === null ? undefined : usesOf(template, connections);
   const note = template === null ? undefined : accessNote(template, detail.agentsRunCommands);
 
@@ -245,7 +257,7 @@ function Detail({ bridge, detail, agents, connections }: DetailProps) {
         </section>
       )}
 
-      {template !== null && uses !== undefined && flow !== undefined && (
+      {template !== null && uses !== undefined && (
         <>
           <section className="tp-section" aria-label={TEXT.start}>
             <h2>{TEXT.start}</h2>
@@ -266,20 +278,13 @@ function Detail({ bridge, detail, agents, connections }: DetailProps) {
             <h2>
               {TEXT.flow} <span className="tp-quiet">{TEXT.flowNote}</span>
             </h2>
-            <FlowDiagram flow={flow} />
+            <FlowDiagram template={template} facts={facts} picked={pickedStep} onPick={pickStep} onOpenAgent={onOpenAgent} />
           </section>
           <section className="tp-section" aria-label={TEXT.steps}>
-            <h2>{TEXT.steps}</h2>
-            <ol className="tp-steps">
-              {template.steps.map((step, index) => (
-                <li key={step.id}>
-                  <span className="tp-step-n mono">{index + 1}</span>
-                  <span>
-                    <strong>{step.name}</strong>: {stepSentence(step, template, agents, connections)}
-                  </span>
-                </li>
-              ))}
-            </ol>
+            <h2>
+              {TEXT.steps} <span className="tp-quiet">{TEXT.stepsNote}</span>
+            </h2>
+            <StepsTable facts={facts} picked={pickedStep} onPick={pickStep} onOpenAgent={onOpenAgent} />
           </section>
           <section className="tp-section" aria-label={TEXT.finish}>
             <h2>{TEXT.finish}</h2>

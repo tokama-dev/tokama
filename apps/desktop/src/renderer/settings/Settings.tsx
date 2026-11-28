@@ -65,6 +65,12 @@ export interface SettingsProps {
 
 export function Settings({ bridge, connection, setup, onBack, initialPage = "agents", initialAgent }: SettingsProps) {
   const [page, setPage] = useState<SettingsPage>(initialPage);
+  // The agent the Agents page selects first: the one a screen sent us to, then the one picked on another page.
+  const [agent, setAgent] = useState<AgentTarget | undefined>(initialAgent);
+  const openAgent = (target: AgentTarget) => {
+    setAgent(target);
+    setPage("agents");
+  };
   return (
     <div className="settings">
       <nav className="settings-nav" aria-label={TEXT.nav}>
@@ -91,13 +97,13 @@ export function Settings({ bridge, connection, setup, onBack, initialPage = "age
       ) : page === "repos" ? (
         <ReposPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "templates" ? (
-        <TemplatesPage bridge={bridge} connection={connection} agents={setup?.agents ?? []} connections={setup?.connections ?? []} />
+        <TemplatesPage bridge={bridge} connection={connection} agents={setup?.agents ?? []} connections={setup?.connections ?? []} onOpenAgent={openAgent} />
       ) : page === "ai-clis" ? (
         <AiClisPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "diagnostics" ? (
         <DiagnosticsPage bridge={bridge} connection={connection} />
       ) : (
-        <AgentsPage bridge={bridge} connection={connection} setup={setup} initialAgent={initialAgent} />
+        <AgentsPage bridge={bridge} connection={connection} setup={setup} initialAgent={agent} />
       )}
     </div>
   );
