@@ -48,10 +48,19 @@ describe("checkSandboxSpec", () => {
     expect(checkSandboxSpec(spec({ readOnlyRoots: ["../x"] }), context(worktree))).toMatchObject({ ok: false });
   });
 
-  it("refuses a read-only folder that holds or sits in the writable one", () => {
+  it("refuses a read-only folder that is, or holds, the writable one", () => {
     expect(checkSandboxSpec(spec({ readOnlyRoots: [worktree] }), context(worktree)).ok).toBe(false);
-    expect(checkSandboxSpec(spec({ readOnlyRoots: [`${worktree}/docs`] }), context(worktree)).ok).toBe(false);
+    expect(checkSandboxSpec(spec({ readOnlyRoots: [`${worktree}/`] }), context(worktree)).ok).toBe(false);
     expect(checkSandboxSpec(spec({ readOnlyRoots: ["/home/northwind-dev/src/orders-api"] }), context(worktree)).ok).toBe(false);
+  });
+
+  it("accepts read-only folders inside the writable one (copies the agent reads but never changes)", () => {
+    const copies = [`${worktree}/orders-api`, `${worktree}/payments-api`];
+    expect(checkSandboxSpec(spec({ readOnlyRoots: copies }), context(worktree))).toMatchObject({ ok: true, value: { writableRoot: worktree, readOnlyRoots: copies } });
+    // A path that climbs out and back in is resolved first.
+    expect(checkSandboxSpec(spec({ readOnlyRoots: [`${worktree}/orders-api/../payments-api`] }), context(worktree))).toMatchObject({ ok: true, value: { readOnlyRoots: [`${worktree}/payments-api`] } });
+    // One that climbs out is not inside.
+    expect(checkSandboxSpec(spec({ readOnlyRoots: [`${worktree}/../other`] }), context(worktree))).toMatchObject({ ok: true, value: { readOnlyRoots: ["/home/northwind-dev/src/orders-api/.tokama/wt/other"] } });
   });
 
   it("refuses hosts that are not plain host names", () => {
