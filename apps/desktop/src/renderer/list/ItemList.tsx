@@ -117,7 +117,7 @@ function MoreRepos({ item }: { readonly item: ItemRecord }) {
   if (more === undefined) return null;
   return (
     <>
-      <span ref={ref} className="pl-more" style={{ anchorName: anchor } as CSSProperties}>
+      <span ref={ref} className="pl-also" style={{ anchorName: anchor } as CSSProperties}>
         {more.text}
         <span className="visually-hidden">: {more.names}</span>
       </span>

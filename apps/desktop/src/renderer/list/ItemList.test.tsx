@@ -42,8 +42,8 @@ describe("the repos on a row", () => {
   it("names the main repo and counts the others, with their names for the screen reader and the tooltip", async () => {
     await render([{ ...ITEMS.done, repoIds: ["orders-api"], reads } as unknown as ItemRecord]);
     expect(container.querySelector(".pl-repos")?.textContent).toBe("orders-api");
-    expect(container.querySelector(".pl-more")?.textContent).toBe("+ 2 more: Also reads payments-api and inventory-service");
-    expect(container.querySelector(".pl-more .visually-hidden")).not.toBeNull();
+    expect(container.querySelector(".pl-also")?.textContent).toBe("+ 2 more: Also reads payments-api and inventory-service");
+    expect(container.querySelector(".pl-also .visually-hidden")).not.toBeNull();
     expect(container.querySelector(".tooltip")).toBeNull();
     const row = container.querySelector(".pl-row")!;
     await act(async () => void row.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
@@ -52,7 +52,7 @@ describe("the repos on a row", () => {
 
   it("says nothing more for an item of one repo", async () => {
     await render([{ ...ITEMS.done, repoIds: ["orders-api"] } as unknown as ItemRecord]);
-    expect(container.querySelector(".pl-more")).toBeNull();
+    expect(container.querySelector(".pl-also")).toBeNull();
     expect(meta()?.textContent).not.toContain("more");
   });
 });

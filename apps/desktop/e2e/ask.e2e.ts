@@ -257,7 +257,7 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
   await page.locator(".np-start").click();
   const started = row(page, ACROSS);
   await started.waitFor();
-  expect(await started.locator(".pl-more").innerText()).toContain("+ 1 more");
+  expect(await started.locator(".pl-also").innerText()).toContain("+ 1 more");
   // The new item's drawer opens by itself.
   await drawer(page).locator(".reads").waitFor();
   expect(await drawer(page).locator(".reads-head").textContent()).toContain("Reads · 2 repos");
@@ -268,7 +268,7 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
   await openRow(page, SHIPPED);
   const reads = drawer(page).locator(".reads");
   await reads.waitFor();
-  expect(await row(page, SHIPPED).locator(".pl-more").innerText()).toContain("+ 2 more");
+  expect(await row(page, SHIPPED).locator(".pl-also").innerText()).toContain("+ 2 more");
   expect(await reads.locator(".reads-name").allInnerTexts()).toEqual(["orders-api", "payments-api", "inventory-service"]);
   expect(await reads.locator(".reads-sent").first().innerText()).toContain("code the agent reads → Claude Code");
   for (const width of [900, 760]) {

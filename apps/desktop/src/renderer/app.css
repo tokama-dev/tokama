@@ -883,7 +883,7 @@
 }
 
 /* "+ 2 more" after the main repo: it stays whole, the repo name gives way first. */
-.pl-more {
+.pl-also {
   flex: none;
   margin-left: calc(-1 * var(--space-4));
 }
