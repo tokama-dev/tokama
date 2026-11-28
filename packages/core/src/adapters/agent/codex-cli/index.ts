@@ -8,4 +8,4 @@ export { CODEX_MIN, LOGIN_COMMAND, UPDATE_COMMAND } from "./version.js";
 export { CODEX_CLI_COMMAND } from "./command.js";
 export { codexCliLaunch } from "./launch.js";
 // Why an agent with a list of commands cannot run on Codex CLI.
-export { COMMAND_LIST_PROBLEM } from "./args.js";
+export { COMMAND_LIST_PROBLEM, PLAIN_PROBLEM } from "./args.js";
