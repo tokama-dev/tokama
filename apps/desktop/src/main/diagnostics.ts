@@ -17,7 +17,9 @@ export function rendererErrorReport(input: unknown): DiagnosticReportInput | und
   const messageText = text(message);
   const stackText = text(stack);
   // A browser stack starts with `Name: message`; without one, the message is all there is.
-  const combined = stackText !== "" ? stackWithoutMessage(stackText, messageText) : messageText !== "" ? `Error: ${messageText}` : "";
+  // The stack's header holds the message as it was, so it is looked for untrimmed. Without a stack only the message's first line is kept: a later line could be in the shape of a frame.
+  const rawMessage = typeof message === "string" ? message : "";
+  const combined = stackText !== "" ? stackWithoutMessage(stackText, rawMessage) : messageText !== "" ? `Error: ${messageText.split("\n", 1)[0]}` : "";
   if (combined === "") return undefined;
   return { type: "error", source: "renderer", where: "uncaught", stack: combined.slice(0, MAX_REPORTED_STACK_CHARS) };
 }

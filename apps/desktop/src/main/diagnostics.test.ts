@@ -16,6 +16,9 @@ describe("rendererErrorReport", () => {
     // A message that holds a line in the shape of a frame never reaches the engine.
     const forged = new Error("x\n    at Secret (node:fs:1:1)");
     expect(rendererErrorReport({ message: forged.message, stack: forged.stack })).toMatchObject({ stack: expect.not.stringContaining("Secret") });
+    const padded = new Error("\nx\n    at Secret (node:fs:1:1)");
+    expect(rendererErrorReport({ message: padded.message, stack: padded.stack })).toMatchObject({ stack: expect.not.stringContaining("Secret") });
+    expect(rendererErrorReport({ message: "x\n    at Secret (node:fs:1:1)", stack: "" })).toMatchObject({ stack: "Error: x" });
     expect(rendererErrorReport({ message: "lost", stack: "" })).toEqual({ type: "error", source: "renderer", where: "uncaught", stack: "Error: lost" });
   });
 

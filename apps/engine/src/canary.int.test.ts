@@ -245,7 +245,7 @@ describe("the canary: no private word leaves", () => {
     const events = eventsPosts.flatMap((call) => (JSON.parse(call.body) as { events: { type: string }[] }).events.map((event) => event.type));
     // The run really produced what the test is about, so a clean result is not an empty one.
     expect(events).toEqual(expect.arrayContaining(["session_start", "agent_call", "item_outcome"]));
-    expect(listReply.ok && listReply.data.entries.some((entry) => entry.type === "error")).toBe(true);
+    expect(listReply.ok && listReply.data.entries.filter((entry) => entry.type === "error").map((entry) => entry.type === "error" && entry.source).sort()).toEqual(["desktop", "engine", "renderer"]);
 
     await sender.stop();
     const surfaces: Record<string, string> = {
