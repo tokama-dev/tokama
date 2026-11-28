@@ -150,8 +150,8 @@ describe("createCodexCliRuntime: calls", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
-  it("goes on with a call that only has a warning before the turn, as Codex prints on Linux", SLOW, async () => {
-    expect(endOf(await run(runtime(), request("warning-before-turn")))).toMatchObject({ outcome: "completed", usage: { input: 60, cacheRead: 40, output: 5, cacheWrite: 0 } });
+  it("fails a call that has a warning item before the turn, as Codex prints on Linux for a `**` pattern without a depth cap", SLOW, async () => {
+    expect(endOf(await run(runtime(), request("warning-before-turn")))).toMatchObject({ outcome: "failed", error: expect.stringContaining("unbounded `**`") });
   });
 
   it("stops and fails a call that searched the web in a step with web search off", SLOW, async () => {

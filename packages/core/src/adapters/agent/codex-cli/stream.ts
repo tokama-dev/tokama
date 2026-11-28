@@ -68,9 +68,9 @@ export interface StreamState {
   readonly completed: boolean;
   /** `turn.failed` came, with the CLI's words. */
   readonly failure?: string;
-  /** An `error` event before the turn started: the call never ran as configured. */
+  /** An error, as event or item, before the turn started: the call may not have run as configured. */
   readonly fatal?: string;
-  /** The last error or warning the CLI reported; it is often retried or only a notice, so it fails nothing alone. */
+  /** The last error the CLI reported while the turn ran; it is often retried, so it fails nothing alone. */
   readonly lastError?: string;
   /** What the call did that its step does not allow. The call must stop. */
   readonly violation?: string;
@@ -142,10 +142,13 @@ export function createStreamParser(options: StreamOptions): StreamParser {
   const itemEvents = (item: ItemLine, done: boolean): AgentCallEvent[] => {
     if (item.type === "agent_message") return done && item.text ? [...turn(), { type: "text", text: item.text }] : [];
     if (item.type === "error") {
-      // An error item is a warning of the CLI (a deprecation, a setting it adjusted, a fallback of the
-      // transport), whenever it comes: Codex goes on with the turn. Only an `error` event before the
-      // turn started stops the call. Whether the settings hold is what the sandbox check proves.
-      lastError = item.message ?? "Codex CLI reported an error";
+      // An error item before the turn started is as fatal as an `error` event, though Codex goes on with
+      // the turn after it: a setting it did not apply (a path it does not know) would otherwise drop a
+      // guard without a word. The warning Codex prints on Linux for a `**` pattern is why the profile
+      // sets `glob_scan_max_depth`. After the turn started, an item is only the last error.
+      const said = item.message ?? "Codex CLI reported an error";
+      if (!turnStarted) fatal ??= said;
+      else lastError = said;
       return [];
     }
     const call = toolCall(item);

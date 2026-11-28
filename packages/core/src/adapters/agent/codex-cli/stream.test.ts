@@ -76,18 +76,18 @@ describe("createStreamParser: failures", () => {
     expect(state.lastError).toContain("401");
   });
 
-  it("treats an error event before the turn started as fatal, and an error item as a warning whenever it comes", () => {
+  it("treats an error before the turn started as fatal, whether event or item", () => {
     expect(parse(fixture("error-before-turn")).state.fatal).toContain("unknown configuration field");
     expect(parse([JSON.stringify({ type: "thread.started", thread_id: "t" }), JSON.stringify({ type: "error", message: "bad setting" })]).state.fatal).toBe("bad setting");
-    // The warning Codex prints on Linux for a `**` pattern comes before the turn, and the turn goes on.
+    // The warning Codex prints on Linux for a `**` pattern is an item before the turn, and the turn goes on after it:
+    // the call is still failed, which is why the profile caps the scan depth (a check on Linux proves no such warning comes).
     const warned = parse(fixture("warning-before-turn"));
-    expect(warned.state.fatal).toBeUndefined();
-    expect(warned.state.lastError).toContain("unbounded `**`");
+    expect(warned.state.fatal).toContain("unbounded `**`");
     expect(warned.state.completed).toBe(true);
-    // The same error event after the turn started is only the last error.
-    const after = parse([JSON.stringify({ type: "turn.started" }), JSON.stringify({ type: "error", message: "Reconnecting... 1/5" })]);
+    // The same error after the turn started is only the last error.
+    const after = parse([JSON.stringify({ type: "turn.started" }), JSON.stringify({ type: "error", message: "Reconnecting... 1/5" }), JSON.stringify({ type: "item.completed", item: { id: "w", type: "error", message: "Falling back to HTTPS" } })]);
     expect(after.state.fatal).toBeUndefined();
-    expect(after.state.lastError).toBe("Reconnecting... 1/5");
+    expect(after.state.lastError).toBe("Falling back to HTTPS");
   });
 
   it("flags a web search in a step that has web search off, and allows it in one that has it on", () => {

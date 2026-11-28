@@ -233,10 +233,11 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, reaso
   const { durationMs } = result;
   // What the call did that its step does not allow outranks anything the agent said after it.
   if (state.violation !== undefined) return failed(parser, state.violation, "crash", durationMs);
+  // An error before the turn started fails the call, though the turn may have gone on and ended.
+  if (state.fatal !== undefined) return failed(parser, `Codex CLI reported an error before the step started: ${state.fatal}`, classifyFailure(state.fatal), durationMs);
   // The turn ended: its result wins over a stop that came after it.
   if (state.completed) return { type: "end", outcome: "completed", usage: state.usage, durationMs };
   if (state.failure !== undefined) return failed(parser, state.failure, classifyFailure(state.failure), durationMs);
-  if (state.fatal !== undefined) return failed(parser, `Codex CLI stopped before the step started: ${state.fatal}`, classifyFailure(state.fatal), durationMs);
   if (reason === "abort") return { type: "end", outcome: "aborted", usage: NO_TOKENS, durationMs };
   if (reason === "timeout") return failed(parser, `timed out after ${timeoutMs} ms`, "timeout", durationMs);
   // A CLI too old for a setting Tokama passes exits at once, before any event, with this on its output.
