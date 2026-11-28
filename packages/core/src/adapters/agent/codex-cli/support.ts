@@ -4,6 +4,7 @@
 // the sandbox cannot start (Linux without user namespaces) or does not hold is found here, before
 // a step runs, and never by the step.
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { replaceTextSync } from "../../../kernel/fs-safe/index.js";
@@ -104,5 +105,27 @@ async function run(options: CodexSandboxProbeOptions, made: (root: string) => vo
   const write = await sandboxed("sh", "-c", `echo x > ${JSON.stringify(target)}`);
   if (!write.started || write.exitCode === null) return unfinished();
   if (write.exitCode === 0 || existsSync(target)) return { ok: false, problem: `Codex CLI's sandbox let a command write ${options.edit ? "outside the working folder" : "in a read-only step"}, so Tokama will not run steps on it.` };
+  // The network is off: a command's connection to a listener on this machine never arrives.
+  if (await reachedByCommand((port) => sandboxed("bash", "-c", `exec 3<>/dev/tcp/127.0.0.1/${port}`))) return { ok: false, problem: "Codex CLI's sandbox let a command open a network connection, so Tokama will not run steps on it." };
   return { ok: true };
+}
+
+/** Starts a listener on this machine, runs `connect` with its port, and says whether anything connected. */
+async function reachedByCommand(connect: (port: number) => Promise<unknown>): Promise<boolean> {
+  let connections = 0;
+  const server = createServer((socket) => {
+    connections++;
+    socket.destroy();
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (address === null || typeof address === "string") return false;
+    await connect(address.port);
+    // The accept of a connection made just before the command ended can arrive a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    return connections > 0;
+  } finally {
+    server.close();
+  }
 }

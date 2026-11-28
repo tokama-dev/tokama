@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { connect } from "node:net";
 import { describe, expect, it } from "vitest";
 import type { ProcessRunner, RunRequest, RunResult } from "../../../kernel/process/index.js";
 import { BWRAP_BLOCKED_HINT } from "../../../kernel/sandbox/index.js";
@@ -39,7 +40,7 @@ describe("checkCodexSandbox", () => {
   it("runs the sandbox with the same profile a call gets, in a decoy home, never in the real one, and cleans up", async () => {
     const { runner, requests } = sandboxRunner(WORKING);
     await check(runner);
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
     const first = requests[0];
     const argv = first !== undefined && "argv" in first.command ? first.command.argv : [];
     expect(argv.slice(0, 5)).toEqual(["codex", "--no-daemon", "sandbox", "--disable", "daemon_auto_start"]);
@@ -71,6 +72,28 @@ describe("checkCodexSandbox", () => {
     expect(await check(leaks.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("read an environment file") });
   });
 
+  it("fails closed when a command can open a network connection to a listener on this machine, and passes when it cannot", async () => {
+    // A runner whose sandbox lets the `bash` command through: it really connects to the port in the command.
+    const open: ProcessRunner = {
+      run: async (request) => {
+        const argv: readonly string[] = "argv" in request.command ? request.command.argv : [];
+        const command = argv.slice(argv.indexOf("--") + 1);
+        const port = /\/dev\/tcp\/127\.0\.0\.1\/(\d+)/.exec(command[2] ?? "")?.[1];
+        if (command[0] === "bash" && port !== undefined) {
+          await new Promise<void>((resolve) => {
+            const socket = connect(Number(port), "127.0.0.1");
+            socket.on("error", () => resolve());
+            socket.on("connect", () => (socket.destroy(), resolve()));
+          });
+          return { kind: "finished", pid: 2, exitCode: 0, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 };
+        }
+        return sandboxRunner(WORKING).runner.run(request);
+      },
+    };
+    expect(await check(open)).toMatchObject({ ok: false, problem: expect.stringContaining("network connection") });
+    expect(await check(sandboxRunner(WORKING).runner)).toEqual({ ok: true });
+  });
+
   it("never throws: a runner that rejects or a temp folder that cannot be made is a failed check", async () => {
     const rejecting: ProcessRunner = { run: () => Promise.reject(new Error("spawn exploded")) };
     expect(await check(rejecting)).toMatchObject({ ok: false, problem: expect.stringContaining("spawn exploded") });
@@ -79,7 +102,7 @@ describe("checkCodexSandbox", () => {
   it("starts the CLI in the folder it is given, as the call does", async () => {
     const { runner, requests } = sandboxRunner(WORKING);
     await check(runner, { cwd: "/repos/orders-api" });
-    expect(requests.map((request) => request.cwd)).toEqual(["/repos/orders-api", "/repos/orders-api", "/repos/orders-api", "/repos/orders-api"]);
+    expect(requests.map((request) => request.cwd)).toEqual(Array(5).fill("/repos/orders-api"));
   });
 
   it("does not take a command that did not finish for a refusal", async () => {

@@ -14,9 +14,8 @@ export const codexCliAdapter: AiCliAdapter = {
   loginCommand: LOGIN_COMMAND,
   updateCommand: UPDATE_COMMAND,
   minimumVersion: CODEX_MIN,
-  helpersProblem: PLAIN_PROBLEM,
   createRuntime: (options) => createCodexCliRuntime(options),
-  limitsProblem: (limits) => (limits.commands.length > 0 ? COMMAND_LIST_PROBLEM : undefined),
+  limitsProblem: (limits, call) => (limits.commands.length > 0 ? COMMAND_LIST_PROBLEM : call?.plain === true ? PLAIN_PROBLEM : undefined),
   status: (options) => codexCliStatus(options),
   launch: codexCliLaunch,
 };

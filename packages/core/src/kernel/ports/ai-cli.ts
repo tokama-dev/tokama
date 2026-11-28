@@ -74,8 +74,6 @@ export interface AiCliAdapter {
   readonly updateCommand?: string;
   /** The oldest version that runs everything Tokama asks of it. */
   readonly minimumVersion?: string;
-  /** Why a helper (a call that must answer from its prompt alone) cannot run on this CLI, in plain words. Absent: it can. */
-  readonly helpersProblem?: string;
   /** Absent: this CLI cannot run agents yet, so `collectAiCliAdapters` leaves the adapter out and the engine lists the CLI as not supported. */
   createRuntime?(options: {
     runner: ProcessRunner;
@@ -83,9 +81,14 @@ export interface AiCliAdapter {
     closedDirs: readonly string[];
     /** The folders of every repo set up now, read at each call: a call cannot read the environment files of a repo it does not work in. */
     repoRoots?: () => readonly string[];
+    /** Where the runtime says what it left out of a call. */
+    log?: (message: string) => void;
   }): AgentRuntime;
-  /** Why an agent with these limits cannot run on this CLI, in plain words; undefined when it can. Absent: every limit can run. */
-  limitsProblem?(limits: ToolLimits): string | undefined;
+  /**
+   * Why an agent with these limits cannot run on this CLI, in plain words; undefined when it can. Absent: every limit can run.
+   * `plain`: the call must answer from its prompt alone, as a helper does (no instruction files, no skills, no shell).
+   */
+  limitsProblem?(limits: ToolLimits, call?: { readonly plain?: boolean }): string | undefined;
   /** Installed and logged in, read-only. */
   status(options: { runner: ProcessRunner; timeoutMs: number }): Promise<CliHealth>;
   launch(): AiCliLaunch;

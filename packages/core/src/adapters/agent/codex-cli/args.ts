@@ -50,6 +50,12 @@ export interface CodexArgsOptions {
   readonly tempDir?: string;
   /** Absolute folders whose environment files are closed at any depth, besides the working directory's own: the repo the working directory lies in. */
   readonly envRoots?: readonly string[];
+  /**
+   * Absolute folders inside the working directory that the step may read but not write (a read-only copy
+   * of another repo). `:workspace` would make them writable with the rest of the working directory, so a
+   * step that edits closes each one to writes. Only used when the step edits.
+   */
+  readonly readOnlyRoots?: readonly string[];
 }
 
 /** The argv of `buildArgs`, by what each part is for. Flattened in this order, it is the argv. */
@@ -95,6 +101,9 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
   if (request.plain === true) return err(PLAIN_PROBLEM);
   const closed = closedPaths(options);
   if (!closed.ok) return closed;
+  const readOnly = limits.edit ? (options.readOnlyRoots ?? []) : [];
+  const badRoot = readOnly.find((root) => !isAbsolute(root) || GLOB_CHARS.test(root));
+  if (badRoot !== undefined) return err(`"${badRoot}" cannot be closed to writes: it is not an absolute path, or it has a glob character (* ? [ ] { })`);
   const temp = options.tempDir;
   if (temp !== undefined && (!isAbsolute(temp) || closed.value.includes(temp))) return err(`"${temp}" cannot be the temp folder of a call`);
 
@@ -102,6 +111,7 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
     // A path listed twice would be a duplicate key, and Codex would refuse the whole config.
     ...Object.fromEntries(closed.value.map((path) => [path, "none"])),
     ...(limits.edit ? { ":slash_tmp": "read", ...(temp === undefined ? {} : { [temp]: "write" }) } : {}),
+    ...Object.fromEntries(readOnly.filter((root) => !closed.value.includes(root)).map((root) => [root, "read"])),
     // Environment files, at any depth of the working directory, and of each folder in `envRoots` (the repo: the
     // working directory of an item lies inside it, and its own `.env` files are one `../` away).
     ":workspace_roots": Object.fromEntries(ENV_PATTERNS.map((pattern) => [pattern, "none"])),

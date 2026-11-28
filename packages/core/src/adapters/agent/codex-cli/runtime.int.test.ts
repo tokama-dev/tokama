@@ -164,6 +164,33 @@ describe("createCodexCliRuntime: calls", () => {
     expect(await filesystem()).toContain('"/repos/billing/**/*.env"="none"');
   });
 
+  it("leaves out, and logs, another repo whose path has a glob character, instead of failing every call", SLOW, async () => {
+    const logged: string[] = [];
+    const rt = runtime(undefined, { repoRoots: () => ["/repos/[client]/api", "/repos/billing"], log: (message) => logged.push(message) });
+    const events = await run(rt, request("echo"));
+    expect(endOf(events).outcome).toBe("completed");
+    const seen = JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { argv: string[] };
+    const filesystem = seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
+    expect(filesystem).toContain('"/repos/billing/**/*.env"="none"');
+    expect(filesystem).not.toContain("[client]");
+    expect(logged).toEqual([expect.stringContaining("/repos/[client]/api")]);
+  });
+
+  it("refuses a call in a repo whose own path has a glob character, with the reason", SLOW, async () => {
+    const odd = join(dir, "repo[1]");
+    mkdirSync(odd);
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: odd });
+    const end = endOf(await run(runtime(), request("echo", { cwd: odd })));
+    expect(end).toMatchObject({ outcome: "failed", error: expect.stringContaining("glob character") });
+  });
+
+  it("refuses a call that must answer from its prompt alone (a helper), before any check", SLOW, async () => {
+    let checked = false;
+    const rt = runtime(undefined, { sandboxCheck: async () => ((checked = true), { ok: true }) });
+    expect(endOf(await run(rt, request("read-only", { plain: true })))).toMatchObject({ outcome: "failed", error: "Helpers can't run on Codex CLI yet: it always gives the model a shell." });
+    expect(checked).toBe(false);
+  });
+
   it("classifies a failure by the CLI's words, and keeps what was used", SLOW, async () => {
     expect(endOf(await run(runtime(), request("auth-failed")))).toMatchObject({ outcome: "failed", errorKind: "auth", error: expect.stringContaining("401") });
     expect(endOf(await run(runtime(), request("quota")))).toMatchObject({ outcome: "failed", errorKind: "quota" });

@@ -108,6 +108,24 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     expect(sandboxed(false, ["sh", "-c", `echo x > ${join(root, "tmp", "u.txt")}`]).code).not.toBe(0);
   });
 
+  it("keeps a read-only root inside the working folder unwritable for a step that edits, and the rest of it writable", () => {
+    const ro = join(work, "vendor", "shared");
+    mkdirSync(ro, { recursive: true });
+    writeFileSync(join(ro, "lib.txt"), "shared\n");
+    const overrides = profileOverrides({ edit: true }, { tokamaHome: join(home, ".tokama"), tempDir: join(root, "tmp"), readOnlyRoots: [ro] });
+    if (!overrides.ok) throw new Error(overrides.error);
+    const inSandbox = (script: string) =>
+      spawnSync(codex ?? "", [...NO_DAEMON, "sandbox", ...NO_DAEMON_FEATURE, "-C", work, ...overrides.value, "-P", "tokama", "--", "sh", "-c", script], {
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { PATH: `/usr/bin:/bin${delimiter}${dirname(process.execPath)}`, HOME: home, CODEX_HOME: join(root, "chome"), TMPDIR: join(root, "tmp") },
+      });
+    expect(inSandbox(`cat ${ro}/lib.txt`).stdout).toContain("shared");
+    expect(inSandbox(`echo x > ${ro}/new.txt`).status).not.toBe(0);
+    expect(inSandbox(`echo x >> ${ro}/lib.txt`).status).not.toBe(0);
+    expect(inSandbox(`echo x > ${work}/vendor/other.txt && echo done`).stdout).toContain("done");
+  });
+
   it.each([false, true])("gives commands no network, with edit=%s", (edit) => {
     const result = sandboxed(edit,["curl", "-sS", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com"]);
     expect(result.code).not.toBe(0);

@@ -66,6 +66,26 @@ describe("createStreamParser: sub-agents", () => {
   });
 });
 
+describe("createStreamParser: sub-agent tasks", () => {
+  const spawn = (id: string, prompt: string | null) => JSON.stringify({ type: "item.started", item: { id, type: "collab_tool_call", tool: "spawn_agent", prompt, status: "in_progress" } });
+  const inputOf = (line: string) => {
+    const call = createStreamParser({ cwd: "/w", web: false }).line(line).find((event) => event.type === "tool_call");
+    return call?.type === "tool_call" ? call.input : undefined;
+  };
+
+  it("tells sub-agents with different tasks apart, and the same task as one call, without keeping the task text", () => {
+    const a = inputOf(spawn("1", "Review the parser"));
+    expect(a).toEqual({ task: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(inputOf(spawn("2", "Review the parser"))).toEqual(a);
+    expect(inputOf(spawn("3", "Write the docs"))).not.toEqual(a);
+    expect(JSON.stringify(a)).not.toContain("parser");
+  });
+
+  it("has no task for a call that carries none (a wait)", () => {
+    expect(inputOf(spawn("4", null))).toEqual({});
+  });
+});
+
 describe("createStreamParser: failures", () => {
   it("keeps retried errors apart from the failure that ends the turn", () => {
     const { events, state } = parse(fixture("auth-failed"));

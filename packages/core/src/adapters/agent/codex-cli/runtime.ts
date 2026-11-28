@@ -3,11 +3,12 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
+import { createGit } from "../../../kernel/git/index.js";
 import { buildEnv, createProcessRunner, interruptTree, posixProcessTable, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
 import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
-import { checkSandboxSpec, type SandboxCheck } from "../../../kernel/sandbox/index.js";
+import { checkSandboxSpec, isWithin, type SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
-import { buildArgs, COMMAND_LIST_PROBLEM, DEFAULT_TOKAMA_HOME } from "./args.js";
+import { buildArgs, COMMAND_LIST_PROBLEM, DEFAULT_TOKAMA_HOME, PLAIN_PROBLEM } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
 import { classifyFailure, createStreamParser, type StreamParser } from "./stream.js";
 import { checkCodexSandbox } from "./support.js";
@@ -31,6 +32,8 @@ export interface CodexCliOptions {
   readonly closedDirs?: readonly string[];
   /** The folders of every repo set up now, read at each call. Their environment files are closed to the call's commands. */
   readonly repoRoots?: () => readonly string[];
+  /** Where the runtime says what it left out. Default: nowhere. */
+  readonly log?: (message: string) => void;
   /** The process table the stop reads the CLI's tree from. Default: the system's. */
   readonly table?: ProcessTable;
   /** Whether this machine can run Codex CLI's sandbox for a call that does or does not edit. Default: checked through `runner`. */
@@ -89,6 +92,11 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         yield refused(COMMAND_LIST_PROBLEM);
         return;
       }
+      // A call that must answer from its prompt alone (a helper) cannot be given a model without a shell.
+      if (request.plain === true) {
+        yield refused(PLAIN_PROBLEM);
+        return;
+      }
       // The shell is always on in Codex, so what holds a step is its profile. A step that edits must
       // say which folder it may write, and it must be the one the call runs in.
       if (limits.edit) {
@@ -138,9 +146,16 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       const cleanup = () => rmSync(tempDir, { recursive: true, force: true });
       // The working directory of an item lies inside its repo, and the repo's own `.env` files are one `../` away.
       // Every configured repo is closed too: a command in one item must not read the `.env` of another repo.
-      const repoRoot = await repoRootOf(runner, request.cwd, signal);
-      const envRoots = [...new Set([...(repoRoot === undefined ? [] : [repoRoot]), ...(options.repoRoots?.() ?? []).map((root) => resolve(root))])];
-      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, tempDir, ...(envRoots.length > 0 && { envRoots }) });
+      const repoRoot = await repoRootOf(runner, request.cwd);
+      // A path with a glob character cannot be closed as a plain path. For the call's own repo the call is refused
+      // (buildArgs says why); another repo with such a path is left out, and the engine's log says so.
+      const others = (options.repoRoots?.() ?? []).map((root) => resolve(root)).filter((root) => root !== repoRoot);
+      const skipped = others.filter((root) => GLOB_CHARS.test(root));
+      for (const root of skipped) options.log?.(`Codex CLI: the environment files of the repo at ${root} are not closed to this call, because its path has a glob character (* ? [ ] { }).`);
+      const envRoots = [...new Set([...(repoRoot === undefined ? [] : [repoRoot]), ...others.filter((root) => !GLOB_CHARS.test(root))])];
+      // A read-only root inside the working folder would be writable with the rest of it under `:workspace`.
+      const readOnlyRoots = limits.edit && request.sandbox !== undefined ? request.sandbox.readOnlyRoots.map((root) => resolve(root)).filter((root) => root !== resolve(request.cwd) && isWithin(root, resolve(request.cwd))) : [];
+      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, tempDir, ...(envRoots.length > 0 && { envRoots }), ...(readOnlyRoots.length > 0 && { readOnlyRoots }) });
       if (!args.ok) {
         cleanup();
         yield refused(args.error);
@@ -227,19 +242,13 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
 }
 
 /** The main checkout of the repo `cwd` is in (also when `cwd` is a linked worktree), or undefined when it is in no repo. */
-async function repoRootOf(runner: ProcessRunner, cwd: string, signal: AbortSignal): Promise<string | undefined> {
-  const lines: string[] = [];
-  const result = await runner.run({
-    command: { argv: ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"] },
-    cwd,
-    timeoutMs: 10_000,
-    signal,
-    stdout: { onLine: (line) => void (lines.length < 5 && lines.push(line)) },
-  });
-  const common = lines[0];
-  if (result.kind !== "finished" || result.exitCode !== 0 || common === undefined || basename(common) !== ".git") return undefined;
-  return dirname(common);
+async function repoRootOf(runner: ProcessRunner, cwd: string): Promise<string | undefined> {
+  const dirs = await createGit({ runner }).gitDirs(cwd);
+  if (!dirs.ok || basename(dirs.value.commonDir) !== ".git") return undefined;
+  return dirname(dirs.value.commonDir);
 }
+
+const GLOB_CHARS = /[*?[\]{}]/;
 
 type EndEvent = Extract<AgentCallEvent, { type: "end" }>;
 

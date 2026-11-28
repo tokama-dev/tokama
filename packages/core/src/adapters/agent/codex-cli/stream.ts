@@ -33,6 +33,8 @@ const Item = z.looseObject({
   tool: text,
   server: text,
   query: text,
+  /** What a sub-agent call asks of the sub-agent. */
+  prompt: z.string().nullable().optional().catch(undefined),
   changes: z.array(z.looseObject({ path: z.string(), kind: text })).optional().catch(undefined),
 });
 
@@ -133,7 +135,8 @@ export function createStreamParser(options: StreamOptions): StreamParser {
         return { name: "web_search", kind: "other", input: { query: scrub(item.query ?? "") } };
       // A sub-agent call. Codex cannot turn sub-agents off, so the loop guards count these calls.
       case "collab_tool_call":
-        return { name: `collab:${item.tool ?? ""}`, kind: "other", input: {} };
+        // The task is part of what makes two calls the same: sub-agents with different tasks are not a loop.
+        return { name: `collab:${item.tool ?? ""}`, kind: "other", input: typeof item.prompt === "string" && item.prompt !== "" ? { task: hash(item.prompt) } : {} };
       default:
         return undefined;
     }

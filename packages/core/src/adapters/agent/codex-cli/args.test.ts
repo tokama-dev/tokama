@@ -73,6 +73,14 @@ describe("buildArgs", () => {
     for (const pattern of ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**", "**/.npmrc"]) expect(filesystem).toContain(`"/repos/orders-api/${pattern}"="none"`);
   });
 
+  it("closes a read-only root inside the working folder to writes when the step edits, and only then", () => {
+    const edit = { limits: { edit: true, commands: [], web: false } };
+    expect(setting(argv(edit, { readOnlyRoots: ["/work/repo/vendor/shared"] }), "permissions.tokama.filesystem")).toContain('"/work/repo/vendor/shared"="read"');
+    expect(setting(argv({}, { readOnlyRoots: ["/work/repo/vendor/shared"] }), "permissions.tokama.filesystem")).not.toContain("vendor/shared");
+    expect(buildArgs(request(edit), { readOnlyRoots: ["/work/repo/a[1]"] })).toEqual({ ok: false, error: expect.stringContaining("cannot be closed to writes") });
+    expect(buildArgs(request(edit), { readOnlyRoots: ["vendor"] }).ok).toBe(false);
+  });
+
   it("refuses a closed folder or repo folder with a glob character, which Codex would read as a pattern", () => {
     expect(buildArgs(request(), { closedDirs: ["/run/engine[1]"] }).ok).toBe(false);
     expect(buildArgs(request(), { envRoots: ["/repos/a*b"] })).toEqual({ ok: false, error: expect.stringContaining("glob character") });
