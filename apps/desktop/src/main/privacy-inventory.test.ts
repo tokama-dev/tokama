@@ -137,6 +137,7 @@ const STARTS_PROCESSES: Record<string, RowId | string> = {
   "packages/core/src/adapters/agent/codex-cli/runtime.ts": "agent_calls",
   "packages/core/src/adapters/agent/codex-cli/status.ts": "login_ai",
   "packages/core/src/adapters/agent/codex-cli/version.ts": "runs `codex --version`, which reads no network",
+  "packages/core/src/adapters/agent/codex-cli/models.ts": "asks Codex CLI for its own bundled model list on this computer (`--bundled`: no network)",
   "packages/core/src/adapters/agent/codex-cli/support.ts": "a local probe of the Codex CLI",
   "apps/engine/src/engine.ts": "creates the runner",
   "packages/client/src/client.ts": "starts the engine on this computer",
