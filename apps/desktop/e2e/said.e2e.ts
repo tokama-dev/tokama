@@ -2,14 +2,15 @@
 // and its tag, and the headline on the Output tab's closed line. The sample data is in
 // apps/engine/src/sample/data.ts: "Fix the null check in cart totals" has a headline with three
 // points, "Slow query on order_items" a headline that is a must-read, the failed item none, and
-// the plan question of "Reserve stock when an order is placed" a must-read plan.
+// the plan question of "Show the cart count in the page title" a must-read plan (its agent wrote
+// no choice, reach and risk lines; "Reserve stock when an order is placed" has them, see plan-summary.e2e.ts).
 import { expect } from "vitest";
 import { drawer, flow, openRow, row, segment } from "./harness.js";
 
 const WITH_POINTS = "Fix the null check in cart totals";
 const MUST_READ = "Slow query on order_items";
 const FAILED = "Upgrade the Postgres driver in orders-api";
-const PLAN_QUESTION = "Reserve stock when an order is placed";
+const PLAN_QUESTION = "Show the cart count in the page title";
 
 flow("a done row's third line is its agent's headline, with +N points or the read time after it; a failed row has none", async ({ page, resize, screenshot }) => {
   await segment(page, "All").click();
@@ -56,7 +57,7 @@ flow("a question about a plan opens with what its agent says: the headline in fu
   await segment(page, "Needs you").click();
   await openRow(page, PLAN_QUESTION);
   const line = drawer(page).locator(".needs-you .said-line");
-  await expect.poll(() => line.innerText()).toMatch(/^Architect says\s+Reserve stock at checkout and release it when an order is cancelled: 6 files, one reversible migration\.\s+read · 2 min$/);
+  await expect.poll(() => line.innerText()).toMatch(/^Architect says\s+Set document\.title from the cart count in one effect in src\/CartBadge\.tsx\.\s+read · 1 min$/);
   await screenshot("12-question-said");
 });
 

@@ -11,6 +11,9 @@ export const DIFF_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6d";
 /** The Plan approval item's question: approve the plan its Plan step wrote, which changed no files. */
 export const PLAN_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6e";
 
+/** The plan item without choice, reach and risk lines: its question. */
+export const PLAN_NO_LINES_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b70";
+
 /** The Review limit item's question: Review asked for changes, Build fixed them, and Review may not run again. */
 export const LIMIT_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6f";
 
@@ -42,6 +45,8 @@ export const ITEM_IDS = {
   dependencyUpgrade: "item_1a2b3c4d-0015-4a1b-8c1d-000000000015",
   /** A done task that changed binary files only: its risk is not rated. */
   imageSwap: "item_1a2b3c4d-0016-4a1b-8c1d-000000000016",
+  /** A Plan and build task whose Plan step waits for approval, and whose agent wrote no choice, reach and risk lines. */
+  planNoLines: "item_1a2b3c4d-0018-4a1b-8c1d-000000000018",
 } as const;
 
 const agents = {
@@ -349,7 +354,7 @@ const SAID_MUST_READ = {
   readMinutes: 4,
 };
 
-/** What the Architect said of the stock reservation plan: a must-read with two points. */
+/** What the Architect said of the stock reservation plan: a must-read with two points, and its choices, reach and risks. */
 const SAID_PLAN = {
   source: "headline",
   headline: "Reserve stock at checkout and release it when an order is cancelled: 6 files, one reversible migration.",
@@ -357,6 +362,53 @@ const SAID_PLAN = {
   morePoints: 0,
   bodyBytes: 1_480,
   readMinutes: 2,
+  plan: {
+    choices: [
+      { open: "Hold time", picked: "30 minutes, then released", means: "an abandoned cart blocks stock for half an hour" },
+      { open: "When to reserve", picked: "at checkout, before the payment step", means: "an unpaid order holds stock until it expires" },
+      { open: "Inventory service down", picked: "checkout fails with \"out of stock\"", means: "no order is taken without a reservation" },
+      { open: "Cancelled order", picked: "release at once", unsure: true },
+    ],
+    moreChoices: 0,
+    reach: [
+      { kind: "files", value: "6 files: 4 in inventory-service, 2 in orders-api" },
+      { kind: "deps", none: true },
+      { kind: "services", value: "inventory-service POST /reservations", note: "called by orders-api when an order is placed" },
+      { kind: "secrets", none: true, note: "the call uses the existing service token" },
+    ],
+    risks: ["The reserve call adds a network hop to checkout.", "The migration adds a table; DROP TABLE undoes it."],
+    moreRisks: 0,
+  },
+};
+
+/** The Architect's first plan for the same item: it held stock for 60 minutes, so the second plan marks that row as changed. */
+const SAID_PLAN_FIRST = {
+  ...SAID_PLAN,
+  plan: {
+    ...SAID_PLAN.plan,
+    choices: [{ open: "Hold time", picked: "60 minutes, then released", means: "an abandoned cart blocks stock for an hour" }, ...SAID_PLAN.plan.choices.slice(1)],
+  },
+};
+
+/** The headline of the plan that waits without choice, reach and risk lines, with its read time. */
+const SAID_PLAN_NO_LINES_PENDING = {
+  source: "headline",
+  headline: "Set document.title from the cart count in one effect in src/CartBadge.tsx.",
+  points: ["One file changes; the title falls back to the shop name when the cart is empty."],
+  morePoints: 0,
+  bodyBytes: 620,
+  readMinutes: 1,
+  plan: { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 },
+};
+
+/** What the Architect said of a plan without the choice, reach and risk lines: only the headline, so the cards show the fallback. */
+const SAID_PLAN_NO_LINES = {
+  source: "headline",
+  headline: "Keep the start card's layout while it fades by moving the fade to opacity only.",
+  points: [],
+  morePoints: 0,
+  bodyBytes: 420,
+  plan: { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 },
 };
 
 /** What the Architect answered to a question: a must-read answer with two points. */
@@ -729,7 +781,20 @@ function rawItems(now: number): RawItem[] {
         ],
       },
       // The plan changed no file, so what the Architect says of it is a must-read.
-      steps: steps(templates.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) => (index === 0 ? { ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_PLAN }] } : step)),
+      // The first plan was sent back once; the second is the one waiting.
+      steps: steps(templates.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
+        index === 0
+          ? {
+              ...step,
+              runs: 2,
+              maxAttempts: 3,
+              attempts: [
+                { attempt: 1, result: "passed", checks: [], said: SAID_PLAN_FIRST },
+                { attempt: 2, result: "passed", checks: [], said: SAID_PLAN },
+              ],
+            }
+          : step,
+      ),
     },
     {
       ...base,
@@ -763,7 +828,7 @@ function rawItems(now: number): RawItem[] {
       },
       steps: steps(templates.planAndBuild, ["passed", "passed", "passed", "needs_you"], { 0: "plan approved", 1: "passed on attempt 2", 2: "passed on attempt 2", 3: "waits for you" }).map((step, index) => {
         const attempts = [
-          [{ attempt: 1, result: "passed", checks: [] }],
+          [{ attempt: 1, result: "passed", checks: [], said: SAID_PLAN_NO_LINES }],
           [
             { attempt: 1, result: "passed", checks: [] },
             { attempt: 2, result: "passed", checks: [] },
@@ -810,6 +875,36 @@ function rawItems(now: number): RawItem[] {
       cardLine: "attempt 2 of 3",
       steps: steps(templates.quickFix, ["running"], { 0: "waits for Local builder on Ollama" }),
     },
+    // A plan whose agent wrote a headline and none of the choice, reach and risk lines: the card says so.
+    {
+      ...base,
+      id: ITEM_IDS.planNoLines,
+      kind: "task",
+      templateId: templates.planAndBuild.id,
+      title: "Show the cart count in the page title",
+      text: "Show the number of items in the cart in the browser tab title of checkout-web.",
+      repoIds: ["checkout-web"],
+      privacy: "local_and_cloud",
+      state: "needs_you",
+      createdAt: ago(now, 5),
+      cardLine: "Build it this way?",
+      decision: {
+        id: PLAN_NO_LINES_DECISION_ID,
+        askedAt: ago(now, 3),
+        kind: "plan_approval",
+        stepIndex: 0,
+        question: "Build it this way?",
+        why: "Architect finished step Plan. Build starts after you approve.",
+        choices: [
+          { id: "approve", label: "Approve and start Build" },
+          { id: "request_changes", label: "Change the plan…" },
+          { id: "stop", label: "Stop" },
+        ],
+      },
+      steps: steps(templates.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
+        index === 0 ? { ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_PLAN_NO_LINES_PENDING }] } : step,
+      ),
+    },
   ];
 }
 
@@ -823,7 +918,8 @@ export const sampleOutputs: Readonly<Record<string, Readonly<Record<number, read
     ],
   },
   [ITEM_IDS.planApproval]: {
-    0: [
+    // The first plan held stock for 60 minutes; the second, which waits, for 30.
+    0: [60, 30].map((minutes) =>
       [
         "## Plan: reserve stock when an order is placed",
         "",
@@ -834,7 +930,7 @@ export const sampleOutputs: Readonly<Record<string, Readonly<Record<number, read
         "1. Add a `stock_reservations` table to inventory-service, with `order_id`, `sku`, `quantity` and `expires_at`.",
         "2. Add `POST /reservations` and `DELETE /reservations/{orderId}` to inventory-service.",
         "3. Call `POST /reservations` from `OrderService.place` in orders-api, before the payment step. A refusal ends checkout with \"out of stock\".",
-        "4. Release the reservation in `OrderService.cancel`, and in a job that removes reservations older than 30 minutes.",
+        `4. Release the reservation in \`OrderService.cancel\`, and in a job that removes reservations older than ${minutes} minutes.`,
         "",
         "### Tests",
         "",
@@ -853,7 +949,7 @@ export const sampleOutputs: Readonly<Record<string, Readonly<Record<number, read
         "",
         "Files to change: 6. Nothing is changed until Build runs.",
       ].join("\n"),
-    ],
+    ),
   },
   [ITEM_IDS.finished]: {
     0: [
@@ -881,7 +977,41 @@ export const sampleOutputs: Readonly<Record<string, Readonly<Record<number, read
       ].join("\n"),
     ],
   },
+  [ITEM_IDS.planNoLines]: {
+    0: [
+      [
+        "## Plan: show the cart count in the page title",
+        "",
+        "The tab title does not show the cart. This plan sets the title from the cart count, and puts the shop name back when the cart is empty.",
+        "",
+        "### Changes",
+        "",
+        "1. Add a `useCartTitle` effect to `src/CartBadge.tsx` that sets `document.title` from the cart count.",
+        "2. Show \"(3) Northwind shop\" when the cart holds items.",
+        "3. Show \"Northwind shop\" when it is empty.",
+        "4. Reset the title to the shop name in `CartBadge.reset`, so a closed cart leaves no count behind.",
+        "",
+        "### Tests",
+        "",
+        "- The title shows the count after an item is added.",
+        "- The title falls back to the shop name when the cart is emptied.",
+        "",
+        "### Risks",
+        "",
+        "- A browser may cut a long title in the tab.",
+        "- The effect runs on every cart change:",
+        "",
+        "```ts",
+        "document.title = SHOP;",
+        "```",
+        "",
+        "HEADLINE: Set document.title from the cart count in one effect in src/CartBadge.tsx.",
+        "POINT: One file changes; the title falls back to the shop name when the cart is empty.",
+      ].join("\n"),
+    ],
+  },
   [ITEM_IDS.reviewLimit]: {
+    0: ["Plan: keep the start card's layout while it fades. Fade with opacity only and leave `display` alone, so the two lines never jump onto one.\n\nHEADLINE: Keep the start card's layout while it fades by moving the fade to opacity only."],
     3: [
       [
         "**Needs changes.** The change follows the plan, but one visual bug needs fixing first.",

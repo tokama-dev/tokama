@@ -4,8 +4,10 @@
 // and the agent that wrote it beside it. The text is shown with StepOutput (React text only); the
 // outline holds the headings' own words as text.
 import type { ItemRecord, OutputSummary, Said, Setup, StepRecord } from "@tokama/core";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
+import { leadingPlan, planView, previousPlan } from "../../shared/plan-summary.js";
+import { FullPlan, PlanHeadline, PlanParts } from "./PlanSummary.js";
 import { AgentLabel } from "../agent/AgentLabel.js";
 import { agentInfo } from "../agent/agent-info.js";
 import type { AgentTarget } from "../settings/describe.js";
@@ -31,7 +33,15 @@ const TEXT = {
   approve: "approve",
   changes: "changes",
   mustFix: (count: number) => `${count} must-fix`,
+  fullPlan: "Full plan",
 } as const;
+
+/** The summary's parts, in the outline: the class of each part and the words that name it. */
+const SUMMARY_PARTS = [
+  ["plan-choices", "Choices made for you"],
+  ["plan-reach", "Reach"],
+  ["plan-risks", "Risks you accept"],
+] as const;
 
 /** The latest attempt of an agent's step that has ended, the one with an output to show. */
 export function shownAttempt(step: Pick<StepRecord, "agentId" | "attempts">): number | undefined {
@@ -173,6 +183,8 @@ function OutputStep({ bridge, item, setup, index, attempt, mark, full, onOpenAge
 export interface OutputDocProps extends OutputTabProps {
   readonly index: number;
   readonly attempt: number;
+  /** A plan with choices, reach and risks leads with them and shows its text as a closed line; true opens the line. */
+  readonly planOpen?: boolean;
   /** Links under the outline, for the reader. */
   readonly also?: ReactNode;
   /** The output as its step's line already asked for it; without it the document asks for itself. */
@@ -180,8 +192,12 @@ export interface OutputDocProps extends OutputTabProps {
 }
 
 /** One step's output as a document: the text, and in the full view its outline and agent beside it. */
-export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAgent, focus, also, state }: OutputDocProps) {
+export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAgent, focus, also, state, planOpen = false }: OutputDocProps) {
   const step = item.steps[index]!;
+  // A plan that wrote its choices, reach and risks: in the full view they lead, and the text is one closed line under them. The drawer's question card already leads with them.
+  const said = step.doneWhen === "reviewer approves" ? undefined : step.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
+  const plan = full ? leadingPlan(said) : undefined;
+  const [textOpen, setTextOpen] = useState(planOpen);
   const own = useStepOutput(bridge, item.id, index, attempt, state === undefined ? `${index} ${attempt}` : undefined);
   const output = state ?? own;
   const section = useRef<HTMLElement>(null);
@@ -202,14 +218,42 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
           {output?.kind === "loaded" && <span className="mono">{TEXT.meta(output.output.attempt, sizeOf(output.output.text))}</span>}
           {text !== undefined && text.trim() !== "" && <CopyButton size="sm" className="ot-copy" copy={toClipboard(text)} />}
         </p>
-        {output !== undefined && <StepOutput state={output} label={head} />}
+        {plan !== undefined && said !== undefined ? (
+          <>
+            <PlanHeadline said={said} agent={info.name} />
+            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} />
+            <FullPlan open={textOpen} onToggle={() => setTextOpen((was) => !was)} parts={headings.length} size={text === undefined ? undefined : sizeOf(text)} minutes={said.readMinutes}>
+              {output !== undefined && <StepOutput state={output} label={head} />}
+            </FullPlan>
+          </>
+        ) : (
+          output !== undefined && <StepOutput state={output} label={head} />
+        )}
       </article>
       {full && (
         <aside className="ot-aside" aria-label={TEXT.about}>
-          {headings.length > 0 && (
+          {(headings.length > 0 || plan !== undefined) && (
             <div className="ot-group">
               <span className="ot-label">{TEXT.outline}</span>
-              {headings.map((heading, at) => (
+              {plan !== undefined &&
+                SUMMARY_PARTS.map(([className, name]) => (
+                  <Button variant="link" key={className} className="ot-link" onClick={() => section.current?.querySelector(`.${className}`)?.scrollIntoView({ block: "start" })}>
+                    {name}
+                  </Button>
+                ))}
+              {plan !== undefined && (
+                <Button
+                  variant="link"
+                  className="ot-link"
+                  onClick={() => {
+                    setTextOpen(true);
+                    section.current?.querySelector(".plan-fold")?.scrollIntoView?.({ block: "start" });
+                  }}
+                >
+                  {TEXT.fullPlan}
+                </Button>
+              )}
+              {(plan === undefined || textOpen) && headings.map((heading, at) => (
                 <Button variant="link" key={at} className="ot-link" onClick={() => section.current?.querySelectorAll(".st-heading")[at]?.scrollIntoView({ block: "start" })}>
                   {heading}
                 </Button>
