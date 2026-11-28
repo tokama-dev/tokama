@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 3,
   "files": {
     "package.json": "{\n  \"name\": \"orders-api\",\n  \"scripts\": { \"test\": \"vitest run\", \"lint\": \"eslint .\", \"typecheck\": \"tsc --noEmit\", \"build\": \"tsc\" }\n}\n",
     "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
@@ -26,6 +26,11 @@
         "minutes": 1
       }
     ],
+    "setup": {
+      "command": "pnpm install --frozen-lockfile",
+      "why": "Installs the packages pnpm-lock.yaml lists, which a new worktree does not have.",
+      "minutes": 1
+    },
     "note": "Found from the package.json scripts. The build script is left out because tsc writes output files."
   }
 }

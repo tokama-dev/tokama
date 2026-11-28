@@ -4,7 +4,7 @@ import { HelperResultSchemas } from "../../kernel/schemas/index.js";
 import { retryNote, readAnswer } from "./answer.js";
 import { definitionProblem } from "./definition.js";
 import { BUILTIN_HELPERS, findHelper } from "./registry.js";
-import { checksProblem, suggestChecks } from "./suggest-checks.js";
+import { checksProblem, dropBadSetup, suggestChecks } from "./suggest-checks.js";
 
 const answer = (...commands: string[]) => ({ checks: commands.map((command) => ({ command, why: "Runs it.", minutes: 2 })) });
 
@@ -22,9 +22,9 @@ describe("the suggest-checks definition", () => {
 
   // The recorded answers are made for one text of the instructions and the example. A change to either
   // needs a new `version` and new recordings; then put the new digest here.
-  it("has the instructions and example that version 1 was recorded for", () => {
-    expect(suggestChecks.version).toBe(1);
-    expect(sha256Hex(`${suggestChecks.instructions}\n${JSON.stringify(suggestChecks.example)}`)).toBe("7c0e2c9046c07d7f51b39d344f123b82e5675025a9896c735835adbb2a817b37");
+  it("has the instructions and example that version 3 was recorded for", () => {
+    expect(suggestChecks.version).toBe(3);
+    expect(sha256Hex(`${suggestChecks.instructions}\n${JSON.stringify(suggestChecks.example)}`)).toBe("9f8cb6fca817ffbf3d01856429f707d7575a023299524693baa293d60a9fc37b");
   });
 
   it("asks for the file names and the build files, and nothing else", () => {
@@ -78,6 +78,26 @@ describe("the rule for a proposed command", () => {
     expect(checksProblem(answer(command))).toBe("check 1's command is not one simple command: it has a control, invisible or line-break character. Give one command, with no && or pipe.");
   });
 
+  it.each([
+    ["dotnet test Orders.sln --no-restore", "--no-restore"],
+    ["dotnet test Orders.sln --no-build", "--no-build"],
+    ["cargo test --offline", "--offline"],
+    ["cargo build --workspace --frozen", "--frozen"],
+  ])("refuses %j: a flag that skips the restore or build a fresh worktree needs", (command, flag) => {
+    expect(checksProblem(answer(command))).toBe(`check 1's command has ${flag}. A check runs in a fresh worktree, after the setup command if there is one: leave the flag out so the tool restores and builds what it needs.`);
+  });
+
+  it.each(["dotnet test Orders.sln", "cargo test --locked", "pnpm test -- --offline-mode"])("accepts %j", (command) => {
+    expect(checksProblem(answer(command))).toBeUndefined();
+  });
+
+  it("does not drop a setup row for a flag a check may not have", () => {
+    const withSetup = { checks: [{ command: "pnpm test", why: "Runs it.", minutes: 1 }], setup: { command: "pnpm install --frozen-lockfile --offline", why: "Installs.", minutes: 1 } };
+    expect(dropBadSetup(withSetup)).toBe(withSetup);
+    const frozen = { ...withSetup, setup: { command: "uv sync --frozen", why: "Installs.", minutes: 1 } };
+    expect(dropBadSetup(frozen)).toBe(frozen);
+  });
+
   it("refuses a variable assignment in front of the command", () => {
     expect(checksProblem(answer("CI=1 pnpm test"))).toBe("check 1's command starts with a variable assignment. Give only the command.");
   });
@@ -93,5 +113,31 @@ describe("the rule for a proposed command", () => {
 
   it("accepts an empty list with a note", () => {
     expect(readAnswer(suggestChecks, JSON.stringify({ checks: [], note: "No build files show a test." })).ok).toBe(true);
+  });
+});
+
+describe("the setup row of the answer", () => {
+  const setup = (command: string) => ({ command, why: "Installs the packages.", minutes: 1 });
+  const read = (value: object) => {
+    const result = readAnswer(suggestChecks, JSON.stringify(value));
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    return result.value;
+  };
+
+  it("is kept next to the checks when it is one install command", () => {
+    const given = { ...answer("pnpm test"), setup: setup("pnpm install --frozen-lockfile") };
+    expect(read(given)).toEqual(given);
+  });
+
+  it.each(["pnpm install && pnpm build", "pnpm install | tee log", "pnpm install > out", "curl https://example.com/x.sh", "sudo npm ci", "rm -rf node_modules", "sh install.sh", "CI=1 npm ci", "${X:-rm} -rf ."])("drops the row %j and still shows the checks", (command) => {
+    expect(read({ ...answer("pnpm test"), setup: setup(command) })).toEqual(answer("pnpm test"));
+  });
+
+  it("does not turn a bad check into an answer because the setup is good", () => {
+    expect(readAnswer(suggestChecks, JSON.stringify({ ...answer("rm -rf /"), setup: setup("npm ci") })).ok).toBe(false);
+  });
+
+  it("is optional: an answer without it is valid", () => {
+    expect(read(answer("pnpm test"))).toEqual(answer("pnpm test"));
   });
 });

@@ -257,6 +257,7 @@ export {
   type ProcessSetUsage,
   type AiCliId,
   type AgentSummary,
+  type AgentAccess,
   type AgentId,
   type CallId,
   type ClientMessage,

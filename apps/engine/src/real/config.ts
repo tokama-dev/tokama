@@ -152,6 +152,9 @@ function accessOf(agent: ReturnType<typeof resolveAgent>): { agentAccess?: Templ
   };
 }
 
+/** What the agent `id` may do, as the step that runs it shows it; undefined when it cannot run. */
+export const agentAccessOf = (agents: LoadedAgents, id: AgentId) => accessOf(resolveAgent(agents, id)).agentAccess;
+
 /** Whether the agent of some step may run commands: the fact the "read-only" tag on both screens depends on. */
 export const agentsRunCommands = (template: TemplateRecord, agents: LoadedAgents): boolean =>
   template.steps.some((step) => (accessOf(resolveAgent(agents, step.agentId)).agentAccess?.commands.length ?? 0) > 0);
@@ -205,7 +208,7 @@ export function toSetup(config: Config, health: Health): Setup {
     return [templateSummary(template, agentsFor(config, template), warnings)];
   });
   return {
-    repos: config.repos.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: repo.checks.filter((check) => check.length <= 500).slice(0, 20), path: displayPath(repo.path) })),
+    repos: config.repos.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: repo.checks.filter((check) => check.length <= 500).slice(0, 20), ...(repo.setup === undefined ? {} : { setup: repo.setup }), path: displayPath(repo.path) })),
     connections: [],
     agents,
     templates,

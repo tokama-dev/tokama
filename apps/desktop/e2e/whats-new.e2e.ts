@@ -73,6 +73,8 @@ flow(
     expect((await chip(page).innerText()).replace(/\s+/g, " ")).toBe(`Updated to ${FIXTURE_VERSION} · fixes`);
     expect(await card(page).count()).toBe(0);
     await screenshot("whats-new-chip");
+    // The seeded file holds no due chip either: wait for the app's own write first.
+    await expect.poll(() => saved(home).lastRunVersion, { message: "the version is recorded" }).toBe(FIXTURE_VERSION);
     await expect.poll(() => saved(home).whatsNewDue, { message: "the chip is marked as seen as it shows" }).toBeUndefined();
 
     await chip(page).click();

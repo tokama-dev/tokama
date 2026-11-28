@@ -53,16 +53,40 @@ function inside(real: string, root: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
-/** Opens the template file the engine has at `{ origin, file }`; `input` comes from the renderer. */
-export async function openTemplateFile(input: unknown, deps: TemplateFileDeps): Promise<OpenResult> {
+/** The checked path of the template file the engine has at `{ origin, file }`; `input` comes from the renderer. */
+async function namedFilePath(input: unknown, deps: Pick<TemplateFileDeps, "api" | "tokamaHome">): Promise<ReturnType<typeof openablePath>> {
   if (typeof input !== "object" || input === null) return { ok: false, message: "No template file was named." };
   const { origin, file } = input as { origin?: unknown; file?: unknown };
   const reply = await deps.api.query({ type: "template_detail", origin, file });
   if (!reply.ok) return { ok: false, message: reply.error.message };
   const path = (reply.data as { path?: unknown }).path;
   if (typeof path !== "string") return { ok: false, message: "This template has no file on this machine to open." };
-  const checked = openablePath(path, deps.tokamaHome);
+  return openablePath(path, deps.tokamaHome);
+}
+
+/** Opens the template file the engine has at `{ origin, file }`; `input` comes from the renderer. */
+export async function openTemplateFile(input: unknown, deps: TemplateFileDeps): Promise<OpenResult> {
+  const checked = await namedFilePath(input, deps);
   if (!checked.ok) return checked;
   const failure = await deps.openPath(checked.path);
   return failure === "" ? { ok: true } : { ok: false, message: `The file did not open: ${failure}` };
+}
+
+export interface ShowTemplateFileDeps {
+  readonly api: EngineApi;
+  readonly tokamaHome: string;
+  /** Electron's `shell.showItemInFolder`: shows the file selected in the system's file manager; it runs nothing. */
+  readonly showItemInFolder: (path: string) => void;
+}
+
+/** Shows the template file the engine has at `{ origin, file }` in the file manager, after the same checks as opening it. */
+export async function showTemplateFile(input: unknown, deps: ShowTemplateFileDeps): Promise<OpenResult> {
+  const checked = await namedFilePath(input, deps);
+  if (!checked.ok) return checked;
+  try {
+    deps.showItemInFolder(checked.path);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: `The folder did not open: ${error instanceof Error ? error.message : String(error)}` };
+  }
 }

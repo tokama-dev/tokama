@@ -2,6 +2,7 @@
 // every board stage, of both kinds and both privacy modes, one of them waiting for a decision.
 // Plain JSON shapes; sample.ts parses them with the engine's schemas when it loads them.
 // The "working" investigation is the one the tick moves (and loops); the others stay put.
+import type { AgentAccess } from "@tokama/core";
 
 export const DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6c";
 /** The Quick change item's question: approve the diff it shows. */
@@ -74,6 +75,12 @@ const access = {
     web: true,
   },
 } as const;
+
+/** What the sample agent `id` may do, as the Templates page shows it for a step; undefined for an unknown agent. The setup reply parses these same objects, so their shape is checked there. */
+export function sampleAgentAccess(id: string): AgentAccess | undefined {
+  const found: unknown = (access as Readonly<Record<string, unknown>>)[id];
+  return found as AgentAccess | undefined;
+}
 
 const templates = {
   emergency: {
@@ -204,7 +211,7 @@ function withAccess<T extends { steps: readonly { agentId?: string }[] }>(templa
 
 export const sampleSetup = {
   repos: [
-    { id: "orders-api", baseBranch: "main", checks: ["pnpm test", "pnpm lint"], path: "~/code/orders-api" },
+    { id: "orders-api", baseBranch: "main", checks: ["pnpm test", "pnpm lint"], setup: "pnpm install --frozen-lockfile", path: "~/code/orders-api" },
     { id: "checkout-web", baseBranch: "main", checks: ["npm test"] },
     { id: "inventory-service", baseBranch: "develop", checks: [] },
   ],

@@ -684,6 +684,19 @@ describe("run loop: counters", () => {
     });
   });
 
+  it("a token in a check command or its output never reaches the retry prompt, and the recorded output keeps it", SLOW, async () => {
+    const command = "API_KEY=hunter2value sh -c 'echo GITHUB_TOKEN=abcd1234efgh; exit 3'";
+    const runtime = fakeRuntime([edits(WRONG), edits(WRONG)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([{ ...BUILD_CHECKED, checks: { commands: [command] }, maxAttempts: 2 }]));
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).toContain("API_KEY=<redacted> sh -c");
+    expect(prompt).toContain("GITHUB_TOKEN=<redacted>");
+    expect(prompt).not.toContain("hunter2value");
+    expect(prompt).not.toContain("abcd1234efgh");
+    expect(readFileSync(join(tokamaHome, "items", id, "attempts", "build-1", "check-1.log"), "utf8")).toContain("abcd1234efgh");
+  });
+
   it("the same failure twice stops early and asks; then the limit asks; Retry once more grants one attempt", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(WRONG), edits(WRONG), edits(WRONG), edits(FIXED)]));
     const id = await start(loop, template([BUILD_CHECKED]));
@@ -1740,6 +1753,20 @@ describe("run loop: what the step's agent says", () => {
     expect(item(id).state).toBe("done");
     expect(runtime.calls).toHaveLength(1);
     expect(said(id)).toMatchObject({ source: "first_lines", headline: "Fixed app.txt.", points: ["It now says fixed.", "More."] });
+  });
+
+  it("a reply over 256 KB gets its headline from the block at its end, and body counts for the whole reply", SLOW, async () => {
+    const body = "one line of a long reply\n".repeat(12_000);
+    const id = await start(engine(fakeRuntime([edits(FIXED, `${body}\nHEADLINE: Fixed app.txt.\nPOINT: Long reply.\nREAD: yes`)])), template([{ id: "build" }]));
+    expect(item(id).state).toBe("done");
+    expect(said(id)).toMatchObject({ source: "headline", headline: "Fixed app.txt.", points: ["Long reply."], readMinutes: expect.any(Number) });
+    expect(said(id)?.bodyBytes).toBeGreaterThan(290_000);
+  });
+
+  it("a reply over 256 KB without a block records no headline, not a piece of its middle", SLOW, async () => {
+    const id = await start(engine(fakeRuntime([edits(FIXED, "one line of a long reply\n".repeat(12_000))])), template([{ id: "build" }]));
+    expect(item(id).state).toBe("done");
+    expect(said(id)).toBeUndefined();
   });
 
   it("an empty reply records no headline", SLOW, async () => {
