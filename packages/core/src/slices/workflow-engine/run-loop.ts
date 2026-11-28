@@ -63,7 +63,7 @@ import {
 } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, Repo } from "../config/index.js";
-import { type ActivityState, callUsage, agentCliGuardDefaults, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
+import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
 import { protectedSet, readChange, sharedGitSettings, summarizeChange, type ProtectedSet } from "../integrity/index.js";
 import { countedAttempts, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, runsInCloud, type StepResults } from "../prompting/index.js";
@@ -109,6 +109,20 @@ import { FINDINGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REV
 import { parseHeadline, parseHeadlineOfTail, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
 
+/** An agent call that ended, as the run loop saw it. */
+export interface AgentCallFact {
+  readonly itemId: ItemId;
+  /** The item's own copy of the workflow. */
+  readonly template: TemplateRecord;
+  readonly stepId: StepId;
+  /** Numbers every attempt of the step, from 1. */
+  readonly attempt: number;
+  readonly agent: Agent;
+  readonly call: GuardedCallResult;
+  /** Who stopped a call whose signal fired: the engineer (`user`) or the engine shutting down. Absent when nobody did. */
+  readonly abortedBy?: "user" | "engine_restart";
+}
+
 export interface RunLoopDeps {
   readonly store: ItemStore;
   readonly git: Git;
@@ -147,6 +161,11 @@ export interface RunLoopDeps {
    * only: none of it goes to the item's log.
    */
   readonly onActivity?: (itemId: ItemId, activity: ItemActivity | undefined) => void;
+  /**
+   * Told once about each agent call that ended, a stopped one too, right after its usage is
+   * recorded. Never called for a step that failed before its agent started. A throw is logged.
+   */
+  readonly onAgentCall?: (fact: AgentCallFact) => void;
 }
 
 export interface StartItemInput {
@@ -1134,6 +1153,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       },
     ]);
     if (!recorded.ok) deps.log?.(`item ${item.id}: the usage of step ${stepId} attempt ${attempt} was not recorded: ${recorded.error.message}`);
+    // Before the abort return below: a stopped call is told too, with who stopped it.
+    try {
+      deps.onAgentCall?.({ itemId: item.id, template: ctx.template, stepId, attempt, agent, call, ...(signal.aborted && { abortedBy: closing ? ("engine_restart" as const) : ("user" as const) }) });
+    } catch (error) {
+      deps.log?.(`item ${item.id}: the agent call of step ${stepId} attempt ${attempt} was not reported: ${String(error)}`);
+    }
     writeItemFile(item.id, `${dir}/agent.txt`, lastText);
     // What the agent opened in each repo: the Log tab lists it, and the attempt's end counts it.
     if (several) writeItemFile(item.id, `${dir}/${OPENED_FILE}`, openedLines.map((line) => `${line}\n`).join(""));

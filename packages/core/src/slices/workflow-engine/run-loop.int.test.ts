@@ -23,7 +23,7 @@ import type { Agent, Repo } from "../config/index.js";
 import { EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { createWorktree } from "../worktrees/index.js";
 import { FINDINGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
-import { createRunLoop, parseVerdict, type RunLoop, type RunLoopDeps } from "./index.js";
+import { type AgentCallFact, createRunLoop, parseVerdict, type RunLoop, type RunLoopDeps } from "./index.js";
 import { mayHandOverCheckOutput } from "./run-loop.js";
 import * as RULES from "./testing/rules-text.js";
 import { VERDICT_RULE } from "./verdict.js";
@@ -2577,5 +2577,105 @@ describe("the repo's setup command", () => {
     repo = { ...repo, setup: "sleep 30" };
     const slow = await start(engine(fakeRuntime([edits(FIXED)]), { commandTimeoutMs: 300 }), template([BUILD_CHECKED]));
     expect(openDecision(slow)?.setupFailed).toMatchObject({ when: "start", ended: "timed_out" });
+  });
+});
+
+describe("run loop: agent calls that ended", () => {
+  const GUARD = { turnCap: 150, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 60_000 };
+  const AGENT_ONLY: StepInput = { id: "build", agentId: "builder", doneWhen: "agent finishes", maxAttempts: 1 };
+
+  /** Runs a command again and again (the same one, or a new one each turn) until a guard stops the call. */
+  const keepsRunning = (distinct: boolean): Behavior =>
+    async function* (call) {
+      for (let i = 0; !call.signal.aborted && i < 1000; i++) {
+        yield { type: "turn" };
+        yield { type: "tool_call", id: `ls-${i}`, name: "Bash", kind: "command", input: { command: distinct ? `ls ${i}` : "ls" } };
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      yield { type: "end", outcome: "aborted", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    };
+
+  /** A loop that collects what it is told, and how many calls the item's log held at that moment. */
+  function watched(runtime: AgentRuntime, overrides: Partial<RunLoopDeps> = {}) {
+    const facts: { fact: AgentCallFact; usageRecorded: number }[] = [];
+    const loop = engine(runtime, { onAgentCall: (fact) => facts.push({ fact, usageRecorded: item(fact.itemId).calls?.length ?? 0 }), ...overrides });
+    return { loop, facts };
+  }
+
+  it("tells the call after its usage is recorded, with the first event and the tool calls", SLOW, async () => {
+    const { loop, facts } = watched(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(facts).toHaveLength(1);
+    const [{ fact, usageRecorded }] = facts as [(typeof facts)[number]];
+    expect(usageRecorded).toBe(1);
+    expect(fact).toMatchObject({ itemId: id, stepId: "build", attempt: 1, agent: { id: "builder" }, template: { id: "quick-fix" }, call: { end: { outcome: "completed" }, toolCalls: 1 } });
+    expect(fact.call.firstEventAt).toEqual(expect.any(Number));
+    expect(fact).not.toHaveProperty("abortedBy");
+  });
+
+  it("tells each attempt of a step once", SLOW, async () => {
+    const { loop, facts } = watched(fakeRuntime([edits(WRONG), edits(FIXED)]));
+    await start(loop, template([BUILD_CHECKED]));
+    expect(facts.map(({ fact }) => fact.attempt)).toEqual([1, 2]);
+  });
+
+  it.each([
+    ["a failed call", [crashes("quota")], GUARD, "failed", null],
+    ["a silent agent", [hangs()], { ...GUARD, silentMs: 300 }, "aborted", "silent"],
+    ["an agent frozen in a tool call", [hangs(undefined, true)], { ...GUARD, toolSilentMs: 300 }, "aborted", "tool_silent"],
+    ["a call past the timeout", [hangs()], { ...GUARD, timeoutMs: 300 }, "aborted", "timeout"],
+    ["an agent that repeats a command", [keepsRunning(false)], GUARD, "aborted", "repeat_limit"],
+    ["an agent past the turn cap", [keepsRunning(true)], { ...GUARD, repeatLimit: 0, turnCap: 5 }, "aborted", "turn_cap"],
+  ] as const)("tells %s, with the guard that stopped it and no one to blame", SLOW, async (_name, script, guard, outcome, stop) => {
+    const { loop, facts } = watched(fakeRuntime([...script]), { guard });
+    await start(loop, template([AGENT_ONLY]));
+    expect(facts[0]?.fact).toMatchObject({ call: { end: { outcome }, guard: { stop } } });
+    expect(facts[0]?.fact).not.toHaveProperty("abortedBy");
+  });
+
+  it("tells a call the engineer stopped before the abort returns, as stopped by the user", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const { loop, facts } = watched(fakeRuntime([hangs(() => running())]));
+    const started = await loop.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    if (!started.ok) throw new Error(started.error.message);
+    await underWay;
+    await loop.stopItem(started.value);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ usageRecorded: 1, fact: { abortedBy: "user", call: { end: { outcome: "aborted" }, guard: { stop: null } } } });
+  });
+
+  it("tells a call that the engine's close stopped, as an engine restart", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const { loop, facts } = watched(fakeRuntime([hangs(() => running())]));
+    const started = await loop.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    if (!started.ok) throw new Error(started.error.message);
+    await underWay;
+    await loop.close();
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ fact: { abortedBy: "engine_restart", call: { end: { outcome: "aborted" } } } });
+  });
+
+  it("tells nothing for a step that failed before its agent started", SLOW, async () => {
+    const { loop, facts } = watched(fakeRuntime([edits(FIXED)]), { agent: () => ({ problem: "agents/builder.md line 3: tools must be read-only or edit" }) });
+    await start(loop, template([BUILD_CHECKED]));
+    const noRuntime = watched(fakeRuntime([edits(FIXED)]), { runtime: () => undefined });
+    await start(noRuntime.loop, template([BUILD_CHECKED]));
+    expect(facts).toEqual([]);
+    expect(noRuntime.facts).toEqual([]);
+  });
+
+  it("goes on when the report throws", SLOW, async () => {
+    const logged: string[] = [];
+    const loop = engine(fakeRuntime([edits(FIXED)]), {
+      onAgentCall: () => {
+        throw new Error("boom");
+      },
+      log: (message) => logged.push(message),
+    });
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(item(id).state).toBe("done");
+    expect(logged.some((line) => line.includes("was not reported"))).toBe(true);
   });
 });

@@ -460,6 +460,27 @@ describe("DiagnosticsStore", () => {
       expect(store.list({ unsent: true }).entries).toHaveLength(2);
     });
 
+    it("gives the start of a session recorded the moment a new id was made a time after it, so the new id sends it", async () => {
+      const store = await open();
+      store.updateSettings({ sharing: "share" });
+      const { sharingSince } = store.settings();
+      store.sessionStart({ reason: "start", previousAppVersion: null, client: "desktop", setup: { clis: [], git: "ok", sandbox: "ok", repos: "0" } });
+      store.warning("engine", "index_rebuilt");
+      const [warning, start] = [store.list({ types: ["warning"] }).entries[0]!, store.list({ types: ["session_start"] }).entries[0]!];
+      expect(start.at).toBe(sharingSince! + 1);
+      // Only the start is moved: any other entry keeps the time it was recorded.
+      expect(warning.at).toBe(sharingSince);
+      expect(store.list({ unsent: true }).entries).toEqual([start]);
+    });
+
+    it("tells the version an AI CLI printed as it was last set, and null when it is not known or does not fit", async () => {
+      const store = await open();
+      store.setClis([{ cliId: "claude-code", version: "2.1.331" }, { cliId: "codex-cli", version: "has spaces and /paths" }]);
+      expect(store.cliVersion("claude-code")).toBe("2.1.331");
+      expect(store.cliVersion("codex-cli")).toBeNull();
+      expect(store.cliVersion("ollama")).toBeNull();
+    });
+
     it("keeps the id of a user who wants what was sent deleted aside until the receiver confirms, over a reopen and a new Share", async () => {
       const store = await open();
       const first = store.updateSettings({ sharing: "share" });
@@ -620,12 +641,12 @@ describe("DiagnosticsStore", () => {
 
     it("keeps only the name and the frames of a version 1 error's stack, and writes the file anew", async () => {
       mkdirSync(dir, { recursive: true });
-      const error = { ...V1_ENTRY, type: "error", where: "request", name: "Error", fingerprint: "0123456789abcdef", stack: "Error: the message CANARYMESSAGE is here\n    at run (file.js:1:1)" };
+      const error = { ...V1_ENTRY, type: "error", where: "request", name: "Error", fingerprint: "0123456789abcdef", stack: "Error: the message CANARYMESSAGE is here\n    at run (file.js:1:1)\n    at a (node:internal/a:1:1)" };
       delete (error as Record<string, unknown>).code;
       delete (error as Record<string, unknown>).source;
       writeFileSync(join(dir, ENTRIES_FILE), `${JSON.stringify({ ...error, source: "engine" })}\n`);
       const store = await open();
-      expect(store.list().entries[0]).toMatchObject({ type: "error", stack: "Error\n    at run (file.js:1:1)" });
+      expect(store.list().entries[0]).toMatchObject({ type: "error", stack: "Error\n    at a (node:internal/a:1:1)" });
       expect(allFiles()).not.toContain("CANARYMESSAGE");
     });
 

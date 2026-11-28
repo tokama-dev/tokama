@@ -97,6 +97,8 @@ export interface RealEngineOptions {
   readonly onError?: (error: unknown) => void;
   /** What a running item does now, for live display; `undefined` once nothing runs. */
   readonly onActivity?: RunLoopDeps["onActivity"];
+  /** Told about each agent call that ended. */
+  readonly onAgentCall?: RunLoopDeps["onAgentCall"];
   /** Where helper runs send their events: `helper_run_updated` and `usage_changed`. Default: nowhere. */
   readonly emit?: (event: EngineEvent) => void;
   /** The helpers this engine offers and how it collects their inputs. Default: the built-in list, with the repo gatherer. */
@@ -167,6 +169,7 @@ export class RealEngine {
       ...(options.ghCommand !== undefined && { ghCommand: options.ghCommand }),
       ...(sshAuthSock !== undefined && sshAuthSock !== "" && { sshAuthSock }),
       ...(options.onActivity !== undefined && { onActivity: options.onActivity }),
+      ...(options.onAgentCall !== undefined && { onAgentCall: options.onAgentCall }),
     });
     this.ready = this.loop.ready;
 
