@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { afterEach, expect, it } from "vitest";
+import { baseBranchButton, chooseBranch } from "../apps/desktop/e2e/base-branch.js";
 import {
   CHECK_COMMAND,
   claudeProblem,
@@ -96,7 +97,8 @@ it("adds the repo, runs Quick fix from New work and shows the commit in the draw
     await page.getByRole("button", { name: "+ Add repo" }).click({ timeout: START_TIMEOUT_MS });
     const add = page.getByRole("dialog", { name: "Add repo" });
     await expect.poll(() => add.getByLabel("Id", { exact: true }).inputValue(), { message: "the suggested id", timeout: 10_000 }).toBe(REPO_ID);
-    expect(await add.getByLabel("Base branch", { exact: true }).inputValue()).toBe("main");
+    await expect.poll(() => baseBranchButton(add).textContent(), { message: "the default branch is preselected" }).toContain("main default");
+    await chooseBranch(add, "main");
     await add.getByLabel("Checks", { exact: true }).fill(CHECK_COMMAND);
     await add.getByRole("button", { name: "Add repo" }).click();
     await add.waitFor({ state: "detached" });
