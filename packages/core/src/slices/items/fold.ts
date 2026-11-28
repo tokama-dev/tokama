@@ -154,14 +154,21 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
     case "check_result": {
       const running = runningAttempt(must(step), event.attempt);
       if (running === undefined) return fail(`attempt ${event.attempt} of ${event.stepId} is not running`);
-      running.checks.push({
+      const record = {
         command: event.command,
         exitCode: event.exitCode,
         passed: event.passed,
         ...(event.outputFile !== undefined && { outputFile: event.outputFile }),
         ...(event.durationMs !== undefined && { durationMs: event.durationMs }),
         at: event.at,
-      });
+      };
+      // The setup before the checks is kept apart: it is never a check, so counts and risk never see it.
+      if (event.setup === true) running.setup = record;
+      else {
+        // A check that ran after a failed setup means that setup no longer stands (its command was removed before the rerun).
+        if (running.setup?.passed === false) delete running.setup;
+        running.checks.push(record);
+      }
       break;
     }
 
@@ -207,6 +214,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         ...(event.tree !== undefined && { tree: event.tree }),
         ...(event.change !== undefined && { change: event.change }),
         ...(event.proposes !== undefined && { proposes: event.proposes }),
+        ...(event.setupFailed !== undefined && { setupFailed: event.setupFailed }),
       });
       if (step !== undefined && step.state === "running") step.state = "needs_you";
       break;
@@ -266,6 +274,12 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       break;
     }
 
+    case "branch_pushed": {
+      if (next.finish?.running !== "pull_request") return fail("branch_pushed without a running pull_request");
+      next.finish.pushed = { at: event.at };
+      break;
+    }
+
     case "merged":
     case "pr_opened":
     case "discarded":
@@ -317,7 +331,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
   return undefined;
 }
 
-const FINISH_EVENTS: ReadonlySet<string> = new Set(["finish_started", "merged", "pr_opened", "discarded", "finish_failed", "git_changes_accepted"]);
+const FINISH_EVENTS: ReadonlySet<string> = new Set(["finish_started", "merged", "branch_pushed", "pr_opened", "discarded", "finish_failed", "git_changes_accepted"]);
 /** The finish events of a discard: the only ones that may follow an item that ended with no action needed, whose unused worktree is removed. */
 const isDiscard = (event: ItemEvent): boolean => event.type === "discarded" || ((event.type === "finish_started" || event.type === "finish_failed") && event.action === "discard");
 const RESULT_OF ={ merged: "merge", pr_opened: "pull_request", discarded: "discard" } as const;

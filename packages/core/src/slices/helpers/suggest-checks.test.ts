@@ -4,7 +4,7 @@ import { HelperResultSchemas } from "../../kernel/schemas/index.js";
 import { retryNote, readAnswer } from "./answer.js";
 import { definitionProblem } from "./definition.js";
 import { BUILTIN_HELPERS, findHelper } from "./registry.js";
-import { checksProblem, suggestChecks } from "./suggest-checks.js";
+import { checksProblem, dropBadSetup, suggestChecks } from "./suggest-checks.js";
 
 const answer = (...commands: string[]) => ({ checks: commands.map((command) => ({ command, why: "Runs it.", minutes: 2 })) });
 
@@ -22,9 +22,9 @@ describe("the suggest-checks definition", () => {
 
   // The recorded answers are made for one text of the instructions and the example. A change to either
   // needs a new `version` and new recordings; then put the new digest here.
-  it("has the instructions and example that version 2 was recorded for", () => {
-    expect(suggestChecks.version).toBe(2);
-    expect(sha256Hex(`${suggestChecks.instructions}\n${JSON.stringify(suggestChecks.example)}`)).toBe("f100bf15393a5e668af3f74b39d4916742614be843b3c7485d06b58232566879");
+  it("has the instructions and example that version 3 was recorded for", () => {
+    expect(suggestChecks.version).toBe(3);
+    expect(sha256Hex(`${suggestChecks.instructions}\n${JSON.stringify(suggestChecks.example)}`)).toBe("9f8cb6fca817ffbf3d01856429f707d7575a023299524693baa293d60a9fc37b");
   });
 
   it("asks for the file names and the build files, and nothing else", () => {
@@ -76,6 +76,26 @@ describe("the rule for a proposed command", () => {
 
   it.each(["npmㅤtest", "npm test️", "npm​test", "npm ‮test"])("refuses %j: an invisible character, which the answer's shape lets through", (command) => {
     expect(checksProblem(answer(command))).toBe("check 1's command is not one simple command: it has a control, invisible or line-break character. Give one command, with no && or pipe.");
+  });
+
+  it.each([
+    ["dotnet test Orders.sln --no-restore", "--no-restore"],
+    ["dotnet test Orders.sln --no-build", "--no-build"],
+    ["cargo test --offline", "--offline"],
+    ["cargo build --workspace --frozen", "--frozen"],
+  ])("refuses %j: a flag that skips the restore or build a fresh worktree needs", (command, flag) => {
+    expect(checksProblem(answer(command))).toBe(`check 1's command has ${flag}. A check runs in a fresh worktree, after the setup command if there is one: leave the flag out so the tool restores and builds what it needs.`);
+  });
+
+  it.each(["dotnet test Orders.sln", "cargo test --locked", "pnpm test -- --offline-mode"])("accepts %j", (command) => {
+    expect(checksProblem(answer(command))).toBeUndefined();
+  });
+
+  it("does not drop a setup row for a flag a check may not have", () => {
+    const withSetup = { checks: [{ command: "pnpm test", why: "Runs it.", minutes: 1 }], setup: { command: "pnpm install --frozen-lockfile --offline", why: "Installs.", minutes: 1 } };
+    expect(dropBadSetup(withSetup)).toBe(withSetup);
+    const frozen = { ...withSetup, setup: { command: "uv sync --frozen", why: "Installs.", minutes: 1 } };
+    expect(dropBadSetup(frozen)).toBe(frozen);
   });
 
   it("refuses a variable assignment in front of the command", () => {

@@ -10,7 +10,10 @@ const DONE = "Slow query on order_items";
 const FAILED = "Upgrade the Postgres driver in orders-api";
 const QUICK_CHANGE = "Log the warehouse id on sync failures";
 const PLAN_APPROVAL = "Reserve stock when an order is placed";
+/** The plan whose agent wrote no choice, reach and risk lines: its card shows the plan as text. */
+const PLAN_NO_LINES = "Show the cart count in the page title";
 const REVIEW_LIMIT = "Keep the start card still while it fades";
+const SETUP_FAILED = "Add order export endpoint";
 
 flow("connects to the sample engine and selects list rows with Enter and Space", async ({ page, connection, engine }) => {
   expect((await connection()).status).toBe("connected");
@@ -40,7 +43,7 @@ flow("opens an item and approves its decision", async ({ page }) => {
   await note.getByRole("button", { name: "Approve and send" }).click();
 
   await note.waitFor({ state: "detached" });
-  await expect.poll(() => segment(page, "Needs you").innerText(), { message: "the Needs you count" }).toMatch(/3$/);
+  await expect.poll(() => segment(page, "Needs you").innerText(), { message: "the Needs you count" }).toMatch(/5$/);
   await row(page, NEEDS_YOU).waitFor({ state: "detached" });
   // The item runs on: it is in Running under Active.
   await segment(page, "Active").click();
@@ -59,7 +62,7 @@ flow("answers a decision on the Needs you page and the row leaves the list", asy
   expect(await page.locator(".nr-row .btn-primary").count()).toBe(1);
   expect(await page.locator(".nr-row").first().locator(".btn-primary").count()).toBe(1);
   expect(await page.locator(".nr-list").innerText()).not.toContain("Approve this step's result?");
-  await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^4 waiting · oldest (waits|item started) /);
+  await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^6 waiting · oldest (waits|item started) /);
   await screenshot("6-needs-you");
   await screenshot("7-needs-you-questions");
   await resize(1024, 700);
@@ -73,26 +76,28 @@ flow("answers a decision on the Needs you page and the row leaves the list", asy
   // The choice on the row sends the answer; the item runs on and the row goes.
   await waiting.getByRole("button", { name: /^Approve and send/ }).click();
   await waiting.waitFor({ state: "detached" });
-  await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^3 waiting/);
-  await expect.poll(() => rail.getByRole("button", { name: /^Needs you/ }).getAttribute("aria-label"), { message: "the rail's Needs you count" }).toBe("Needs you · 3");
+  await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^5 waiting/);
+  await expect.poll(() => rail.getByRole("button", { name: /^Needs you/ }).getAttribute("aria-label"), { message: "the rail's Needs you count" }).toBe("Needs you · 5");
 });
 
 flow("a plan approval shows the plan: a preview on Needs you, the whole plan as text in the drawer above Approve", async ({ page, resize, screenshot }) => {
   const rail = page.getByRole("navigation", { name: "App" });
   await rail.getByRole("button", { name: /^Needs you/ }).click();
-  const waiting = page.locator(".nr-row", { hasText: PLAN_APPROVAL });
-  await expect.poll(() => waiting.locator(".nr-preview").innerText(), { message: "the row's plan preview" }).toContain("Plan: reserve stock when an order is placed");
+  const waiting = page.locator(".nr-row", { hasText: PLAN_NO_LINES });
+  await expect.poll(() => waiting.locator(".nr-preview").innerText(), { message: "the row's plan preview" }).toContain("Plan: show the cart count in the page title");
+  // The agent wrote no choice, reach and risk lines: the row says so in one grey line.
+  expect(await waiting.locator(".plan-fallback").innerText()).toBe("Choices, reach and risks: not listed by Architect. Read the plan before you approve.");
   await screenshot("17-plan-row");
 
   await waiting.locator(".nr-title").click();
   const card = drawer(page).locator(".needs-you");
-  await drawer(page).getByRole("heading", { name: PLAN_APPROVAL }).waitFor();
+  await drawer(page).getByRole("heading", { name: PLAN_NO_LINES }).waitFor();
   const plan = card.getByRole("region", { name: "Plan · what Architect wrote" });
-  await expect.poll(() => plan.innerText(), { message: "the plan in the drawer" }).toContain("Release the reservation in OrderService.cancel");
+  await expect.poll(() => plan.innerText(), { message: "the plan in the drawer" }).toContain("Reset the title to the shop name in CartBadge.reset");
   // Markdown structure as text: headings and list items are elements, code is mono, nothing is HTML.
-  expect(await plan.locator(".st-heading").allInnerTexts()).toEqual(["Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks"]);
+  expect(await plan.locator(".st-heading").allInnerTexts()).toEqual(["Plan: show the cart count in the page title", "Changes", "Tests", "Risks"]);
   expect(await plan.locator("ol li").count()).toBe(4);
-  expect(await plan.locator("pre").innerText()).toBe("DROP TABLE stock_reservations;");
+  expect(await plan.locator("pre").innerText()).toBe("document.title = SHOP;");
   expect(await plan.locator("a, script, img").count()).toBe(0);
   await screenshot("18-plan-drawer");
 
@@ -122,7 +127,7 @@ flow("a plan approval shows the plan: a preview on Needs you, the whole plan as 
   await more.click();
   const full = page.locator(".expanded");
   const reader = full.getByRole("region", { name: "Reader" });
-  await expect.poll(() => reader.locator(".step-output-text").innerText(), { message: "the plan in the reader" }).toContain("Release the reservation in OrderService.cancel");
+  await expect.poll(() => reader.locator(".step-output-text").innerText(), { message: "the plan in the reader" }).toContain("Reset the title to the shop name in CartBadge.reset");
   expect(await full.getByRole("tab").count()).toBe(0);
 
   await full.locator(".ex-decision").getByRole("button", { name: "Approve and start Build", exact: true }).click();
@@ -193,7 +198,7 @@ flow("stops an item after its confirmation", async ({ page }) => {
 flow("switches status filters, workflow and repo views, and List and Board", async ({ page }) => {
   // Status filters on All work.
   await segment(page, "Needs you").click();
-  await expect.poll(() => titles(page)).toEqual([NEEDS_YOU, QUICK_CHANGE, PLAN_APPROVAL, REVIEW_LIMIT]);
+  await expect.poll(() => titles(page)).toEqual([NEEDS_YOU, QUICK_CHANGE, PLAN_APPROVAL, REVIEW_LIMIT, PLAN_NO_LINES, SETUP_FAILED]);
   await segment(page, "Done").click();
   await page.locator(".range").selectOption("30d");
   await expect.poll(() => titles(page)).toContain(DONE);
@@ -272,7 +277,7 @@ flow("reconnects after the engine restarts and loads its state again", async ({ 
   expect(seen, "the connection states the renderer saw").toContain("reconnecting");
   expect(seen.at(-1)).toBe("connected");
   // State reloaded from the new engine: the decision is waiting again.
-  await expect.poll(() => titles(page), { message: "the Needs you list after the restart" }).toEqual([NEEDS_YOU, QUICK_CHANGE, PLAN_APPROVAL, REVIEW_LIMIT]);
+  await expect.poll(() => titles(page), { message: "the Needs you list after the restart" }).toEqual([NEEDS_YOU, QUICK_CHANGE, PLAN_APPROVAL, REVIEW_LIMIT, PLAN_NO_LINES, SETUP_FAILED]);
   expect(await drawer(page).locator(".needs-you").count(), "the open drawer follows").toBe(1);
 });
 

@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "files": {
     "package.json": "{ \"name\": \"orders-api\", \"scripts\": { \"test\": \"vitest run\" } }\n",
     "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",

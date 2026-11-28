@@ -10,5 +10,8 @@ export default defineConfig({
     fileParallelism: false,
     testTimeout: 90_000,
     hookTimeout: 60_000,
+    // A poll waits for the state it names. The default stops after 1 s, and the app saves desktop.json
+    // 400 ms after its last change, so a poll on that file can run out on a busy machine.
+    expect: { poll: { timeout: 15_000 } },
   },
 });

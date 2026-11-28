@@ -1,0 +1,293 @@
+/* A plan's choices, reach and risks: on the question card (drawer, full view, Needs you page), in the
+   Output tab and in the reader. Colours and sizes come from the theme and the tokens only. */
+
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.plan-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.plan-said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+/* The one line that says what will be built: never cut, it wraps. */
+.plan-headline {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-lg);
+  line-height: var(--leading-text);
+  overflow-wrap: anywhere;
+}
+
+.plan-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-14);
+  min-width: 0;
+}
+
+.plan-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.plan-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-8);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.plan-note-line {
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: var(--text-md);
+}
+
+.plan-muted {
+  color: var(--muted);
+}
+
+.plan-rows,
+.plan-risk-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-row {
+  display: grid;
+  grid-template-columns: 8.25rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-12);
+  font-size: var(--text-base);
+}
+
+.plan-q {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.plan-a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.plan-row[data-open] .plan-a {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.plan-picked {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.plan-unsure,
+.plan-mark {
+  margin-right: var(--space-4);
+  font-size: var(--text-xs);
+}
+
+.plan-unsure {
+  color: var(--warn);
+}
+
+.plan-unsure::after {
+  content: " ·";
+}
+
+.plan-edit {
+  min-height: 0;
+}
+
+.plan-more {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+.plan-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.plan-fact {
+  display: grid;
+  grid-template-columns: 8.25rem minmax(0, 1fr);
+  gap: var(--space-12);
+}
+
+.plan-fact dt {
+  color: var(--text-2);
+}
+
+.plan-fact dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.plan-value.mono {
+  font-size: var(--text-sm);
+}
+
+.plan-risk-list li {
+  display: flex;
+  gap: var(--space-8);
+  font-size: var(--text-base);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* The "!" is amber and sits next to the words of the risk. */
+.plan-bang {
+  flex: none;
+  color: var(--warn);
+}
+
+.plan-fallback {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-base);
+}
+
+.plan-full {
+  margin-left: auto;
+  font-size: var(--text-base);
+}
+
+/* The change form: your words for each row you changed, a free note and the exact note the agent gets. */
+.plan-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.plan-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.plan-note-text {
+  max-height: 14rem;
+  margin: 0;
+  padding: var(--space-8) var(--space-10);
+  overflow: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--input);
+  color: var(--text);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plan-note-text:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.plan-over {
+  margin: 0;
+  color: var(--warn);
+}
+
+/* The plan's text under its summary: one closed line. */
+.plan-fold {
+  margin-top: var(--space-12);
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.plan-fold-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  padding: var(--space-8) 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+
+.plan-fold-line:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.plan-fold-facts {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.plan-fold[data-open] .sec-chev {
+  transform: rotate(90deg);
+}
+
+.plan-fold-body {
+  padding: var(--space-4) 0 var(--space-8);
+}
+
+/* A narrow card: a choice takes two lines, what was open and "Change…", then the answer. */
+@container (max-width: 520px) {
+  .plan-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .plan-a {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .plan-fact {
+    grid-template-columns: 7rem minmax(0, 1fr);
+  }
+}
+
+/* In the Output tab and the reader the summary is part of the document. */
+.ot-doc .plan-head,
+.ot-doc .plan-parts {
+  margin-bottom: var(--space-14);
+}

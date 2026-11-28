@@ -1,5 +1,6 @@
 import { API_VERSION, encodeLine, MAX_TEMPLATE_ENTRIES, parseQueryResult, type TemplateLoad } from "@tokama/core";
 import { describe, expect, it } from "vitest";
+import { sampleAgentAccess } from "./sample/data.js";
 import { sampleTemplateLoads } from "./sample/templates.js";
 import { templateDetail, templateEntries, type TemplateFiles } from "./templates.js";
 
@@ -65,6 +66,20 @@ describe("templateDetail", () => {
     // A file that does not load has no template to ask about.
     const broken = templateDetail({ ...(await files()), agentsRunCommands: () => true }, { origin: "checkout-web", file: ".tokama/templates/flaky-test-fix.yaml" });
     expect(broken).not.toHaveProperty("agentsRunCommands");
+  });
+
+  it("gives each step what its agent may do, only when the caller can tell", async () => {
+    const key = { origin: "orders-api", file: ".tokama/templates/plan-and-build.yaml" };
+    const plain = templateDetail(await files(), key);
+    expect(plain?.template?.steps.map((step) => step.agentAccess)).toEqual([undefined, undefined, undefined]);
+    const detail = templateDetail({ ...(await files()), agentAccess: (_template, agentId) => sampleAgentAccess(agentId) }, key);
+    const steps = detail?.template?.steps ?? [];
+    expect(steps.map((step) => step.agentAccess?.name)).toEqual(["Architect", "Local builder", "Reviewer"]);
+    expect(steps[1]?.agentAccess).toMatchObject({ edit: true, commands: ["pnpm test"] });
+    expect(parseQueryResult("template_detail", detail).ok).toBe(true);
+    // An agent that cannot run has no access to show.
+    const none = templateDetail({ ...(await files()), agentAccess: () => undefined }, key);
+    expect(none?.template?.steps.map((step) => step.agentAccess)).toEqual([undefined, undefined, undefined]);
   });
 
   it("gives the full path of a repo file on this machine", async () => {

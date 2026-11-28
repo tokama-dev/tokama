@@ -1,7 +1,7 @@
 import type { TemplateStepView, TemplateView } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { planAndBuild } from "../testing/templates.js";
-import { flowOf, NODE_HEIGHT, SLOT } from "./flow.js";
+import { BOX_HEIGHT, COMPACT_BOX_HEIGHT, DEFAULT_WIDTH, flowOf, MIN_BOX } from "./flow.js";
 
 const [plan, build, review] = planAndBuild.steps as [TemplateStepView, TemplateStepView, TemplateStepView];
 const withSteps = (...steps: TemplateStepView[]) => ({ steps }) as Pick<TemplateView, "steps">;
@@ -17,7 +17,7 @@ describe("flowOf", () => {
       ["step", "Review"],
       ["finish", "Finish"],
     ]);
-    expect(flow.width).toBe(5 * SLOT);
+    expect(flow.width).toBeLessThanOrEqual(DEFAULT_WIDTH);
     expect(flow.arrows).toHaveLength(4);
     for (const [i, arrow] of flow.arrows.entries()) {
       expect(arrow.x1).toBe(flow.nodes[i]!.x + flow.nodes[i]!.width);
@@ -25,15 +25,40 @@ describe("flowOf", () => {
     }
   });
 
+  it("makes Start and Finish small pills and the steps equal boxes that share the width", () => {
+    const [start, ...rest] = flow.nodes;
+    const boxes = rest.filter((node) => node.kind === "step");
+    expect(start!.width).toBeLessThan(boxes[0]!.width);
+    expect(new Set(boxes.map((box) => box.width)).size).toBe(1);
+    expect(boxes.map((box) => box.stepId)).toEqual(["plan", "build", "review"]);
+    expect(boxes.every((box) => box.height === flow.boxHeight && box.y === flow.top)).toBe(true);
+    // The last node ends within the width asked for.
+    const last = flow.nodes.at(-1)!;
+    expect(last.x + last.width).toBe(flow.width);
+  });
+
+  it("lays the boxes out to the width it is given, down to a minimum, then grows wider", () => {
+    const wide = flowOf(planAndBuild, 1100);
+    expect(wide.width).toBeGreaterThan(1000);
+    expect(wide.compact).toBe(false);
+    expect(wide.boxHeight).toBe(BOX_HEIGHT);
+    const narrow = flowOf(planAndBuild, 300);
+    const box = narrow.nodes.find((node) => node.kind === "step")!;
+    expect(box.width).toBe(MIN_BOX);
+    expect(narrow.width).toBeGreaterThan(300);
+    expect(narrow.compact).toBe(true);
+    expect(narrow.boxHeight).toBe(COMPACT_BOX_HEIGHT);
+  });
+
   it("draws a retry over its own step and a review loop back to Build", () => {
     expect(flow.loops.map((loop) => [loop.kind, loop.from, loop.to, loop.label])).toEqual([
       ["self", 2, 2, "checks fail · retry, up to 3"],
-      ["back", 3, 2, "changes · back to Build"],
+      ["back", 3, 2, "changes asked · back to Build, up to 3"],
     ]);
     const [self, back] = flow.loops;
     expect(self!.path.startsWith(`M${flow.nodes[2]!.x + flow.nodes[2]!.width / 2 + 16} ${flow.top}`)).toBe(true);
     // The back line leaves Review's bottom and ends on Build's bottom.
-    const bottom = flow.top + NODE_HEIGHT;
+    const bottom = flow.top + flow.boxHeight;
     expect(back!.path).toMatch(new RegExp(`^M${flow.nodes[3]!.x + flow.nodes[3]!.width / 2} ${bottom} C.* ${flow.nodes[2]!.x + flow.nodes[2]!.width / 2} ${bottom}$`));
     expect(back!.labelY).toBeGreaterThan(bottom);
     expect(flow.height).toBeGreaterThan(back!.labelY);
@@ -48,8 +73,8 @@ describe("flowOf", () => {
   it("draws a failed step's back: below, deeper for each further loop", () => {
     const twoBacks = flowOf(withSteps(plan, { ...build, ifFailed: { action: "back", stepId: "plan" } } as TemplateStepView, review));
     expect(twoBacks.loops.map((loop) => [loop.kind, loop.from, loop.to, loop.label])).toEqual([
-      ["back", 2, 1, "checks fail · back to Plan"],
-      ["back", 3, 2, "changes · back to Build"],
+      ["back", 2, 1, "checks fail · back to Plan, up to 3"],
+      ["back", 3, 2, "changes asked · back to Build, up to 3"],
     ]);
     expect(twoBacks.loops[1]!.labelY).toBeGreaterThan(twoBacks.loops[0]!.labelY);
     // No self loop: the row starts near the top.
@@ -75,7 +100,7 @@ describe("flowOf", () => {
     expect(onlyFailed.loops).toEqual([]);
     expect(onlyFailed.description).not.toContain("when it fails");
     const both = flowOf(withSteps(plan, build, { ...review, ifFailed: { action: "back", stepId: "plan" }, ifChangesRequested: { action: "back", stepId: "build" } } as TemplateStepView));
-    expect(both.loops.filter((loop) => loop.from === 3).map((loop) => loop.label)).toEqual(["changes · back to Build"]);
+    expect(both.loops.filter((loop) => loop.from === 3).map((loop) => loop.label)).toEqual(["changes asked · back to Build, up to 3"]);
   });
 
   it("draws a back: to the same step as a self loop", () => {
@@ -86,7 +111,7 @@ describe("flowOf", () => {
 
   it("draws a review step's changes back to its own step as a retry", () => {
     const same = flowOf(withSteps({ ...review, id: build.id, ifChangesRequested: { action: "back", stepId: build.id }, maxAttempts: 2 } as TemplateStepView));
-    expect(same.loops.map((loop) => [loop.kind, loop.from, loop.to, loop.label])).toEqual([["self", 1, 1, "changes · retry, up to 2"]]);
+    expect(same.loops.map((loop) => [loop.kind, loop.from, loop.to, loop.label])).toEqual([["self", 1, 1, "changes asked · retry, up to 2"]]);
     expect(same.description).toContain("Review tries again when it asks for changes, up to 2 attempts");
   });
 

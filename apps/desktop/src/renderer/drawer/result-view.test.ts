@@ -95,6 +95,13 @@ describe("the facts of a done item", () => {
     expect(rowsOf(pushed).at(-1)).toEqual(["sent", "↗", "The branch to github.com/northwind/orders-api", ""]);
   });
 
+  it("lists the pushed branch when gh then failed and no pull request was opened", () => {
+    const failed = item([{ ...plan, data: "none" }, build], { finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api", pushed: true, failed: { action: "pull_request", detail: "gh could not open the pull request" } } });
+    expect(rowsOf(failed).at(-1)).toEqual(["sent", "↗", "The branch to github.com/northwind/orders-api", ""]);
+    const notPushed = item([{ ...plan, data: "none" }, build], { finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api", failed: { action: "pull_request", detail: "Nothing was pushed." } } });
+    expect(rowsOf(notPushed).at(-1)?.[2]).not.toContain("The branch to");
+  });
+
   it("names a step's agent by its id when the setup does not list it", () => {
     const stranger = { ...plan, agentId: "retired-agent" };
     expect(rowsOf(item([stranger])).at(-1)?.[2]).toBe("Code and diffs to retired-agent");
@@ -258,6 +265,19 @@ describe("an item that did not finish", () => {
   it("shows no first lines of its output in the agent's place", () => {
     const silent = item([plan, { ...build, state: "failed", attempts: [attempt({ result: "failed" })] }], { state: "failed", outcome: undefined });
     expect(resultView(silent, setup).words).toBeUndefined();
+  });
+
+  it("says Not checked, with a ! and the number of checks, while the item waits on a setup that failed before them", () => {
+    const waiting = item([plan, build, { ...checks, state: "needs_you", attempts: [attempt({ result: undefined, checks: [], setup: { command: "pnpm install", passed: false, exitCode: 1 } })] }], {
+      state: "needs_you",
+      outcome: undefined,
+      decision: { id: "decision_1", kind: "run_failure", stepIndex: 2, question: "Setup failed, so the checks did not run. Run them again?", choices: [{ id: "stop", label: "Stop" }], setupFailed: { when: "checks", command: "pnpm install", ended: "failed", exitCode: 1, durationMs: 12_000, lastLine: "", checksNotRun: 3 } },
+    });
+    const row = resultView(waiting, setup).rows.find((entry) => entry.key === "checked");
+    expect(row).toMatchObject({ text: "Not checked · setup failed, 3 checks did not run", mark: { symbol: "!" } });
+    // One check reads in the singular, and a setup that failed at Start says nothing about checks.
+    const one = { ...waiting, decision: { ...waiting.decision!, setupFailed: { ...waiting.decision!.setupFailed!, checksNotRun: 1 } } };
+    expect(resultView(one, setup).rows.find((entry) => entry.key === "checked")?.text).toBe("Not checked · setup failed, 1 check did not run");
   });
 
   it("is the same for a stopped item", () => {

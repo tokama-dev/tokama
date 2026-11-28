@@ -83,7 +83,7 @@ describe("sample helpers", () => {
       {
         helperId: "suggest-checks",
         name: "Suggest checks",
-        version: 2,
+        version: 3,
         available: true,
         agent: { agentId: "helper", name: "Helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" },
         sends: ["file names", "build files"],

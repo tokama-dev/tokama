@@ -62,6 +62,7 @@ export const CHANNELS = {
   event: "tokama:engine:event",
   pickFolder: "tokama:dialog:pick-folder",
   openTemplateFile: "tokama:template:open",
+  showTemplateFile: "tokama:template:show",
   openAttemptFile: "tokama:attempt:open",
   getToolsPath: "tokama:engine:tools-path",
   getAboutInfo: "tokama:about:info",
@@ -155,12 +156,12 @@ export interface TemplateFileName {
   readonly file: string;
 }
 
-/** A saved file of a step's attempt: its transcript, or the output of check number `file` (from 1). */
+/** A saved file of a step's attempt: its transcript, the output of its setup command, or the output of check number `file` (from 1). */
 export interface AttemptFileName {
   readonly itemId: string;
   readonly stepIndex: number;
   readonly attempt: number;
-  readonly file: "transcript" | number;
+  readonly file: "transcript" | "setup" | number;
 }
 
 /** Whether a file opened; the message says why not, in plain words. */
@@ -227,6 +228,8 @@ export interface TokamaBridge {
    * where the file is and opens only template files in a `.tokama` folder or the Tokama home.
    */
   openTemplateFile(name: TemplateFileName): Promise<OpenResult>;
+  /** Shows a template file selected in the system's file manager, after the same checks as opening it. */
+  showTemplateFile(name: TemplateFileName): Promise<OpenResult>;
   /**
    * Opens a saved check log or agent transcript in the system's app for its type. The main process
    * asks the engine where the file is and opens only `.log` and `.txt` files in that item's folder.

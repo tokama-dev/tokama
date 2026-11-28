@@ -22,7 +22,9 @@ import {
 import type { Agent, Repo } from "../config/index.js";
 import { EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { createWorktree } from "../worktrees/index.js";
+import { HEADLINE_RULE, PLAN_RULE } from "./headline.js";
 import { createRunLoop, parseVerdict, type RunLoop, type RunLoopDeps } from "./index.js";
+import { mayHandOverCheckOutput } from "./run-loop.js";
 import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenHangs, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
 
 const SLOW = { timeout: 60_000 };
@@ -681,6 +683,19 @@ describe("run loop: counters", () => {
       end: { outcome: "completed" },
       guard: { stop: null },
     });
+  });
+
+  it("a token in a check command or its output never reaches the retry prompt, and the recorded output keeps it", SLOW, async () => {
+    const command = "API_KEY=hunter2value sh -c 'echo GITHUB_TOKEN=abcd1234efgh; exit 3'";
+    const runtime = fakeRuntime([edits(WRONG), edits(WRONG)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([{ ...BUILD_CHECKED, checks: { commands: [command] }, maxAttempts: 2 }]));
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).toContain("API_KEY=<redacted> sh -c");
+    expect(prompt).toContain("GITHUB_TOKEN=<redacted>");
+    expect(prompt).not.toContain("hunter2value");
+    expect(prompt).not.toContain("abcd1234efgh");
+    expect(readFileSync(join(tokamaHome, "items", id, "attempts", "build-1", "check-1.log"), "utf8")).toContain("abcd1234efgh");
   });
 
   it("the same failure twice stops early and asks; then the limit asks; Retry once more grants one attempt", SLOW, async () => {
@@ -1741,6 +1756,20 @@ describe("run loop: what the step's agent says", () => {
     expect(said(id)).toMatchObject({ source: "first_lines", headline: "Fixed app.txt.", points: ["It now says fixed.", "More."] });
   });
 
+  it("a reply over 256 KB gets its headline from the block at its end, and body counts for the whole reply", SLOW, async () => {
+    const body = "one line of a long reply\n".repeat(12_000);
+    const id = await start(engine(fakeRuntime([edits(FIXED, `${body}\nHEADLINE: Fixed app.txt.\nPOINT: Long reply.\nREAD: yes`)])), template([{ id: "build" }]));
+    expect(item(id).state).toBe("done");
+    expect(said(id)).toMatchObject({ source: "headline", headline: "Fixed app.txt.", points: ["Long reply."], readMinutes: expect.any(Number) });
+    expect(said(id)?.bodyBytes).toBeGreaterThan(290_000);
+  });
+
+  it("a reply over 256 KB without a block records no headline, not a piece of its middle", SLOW, async () => {
+    const id = await start(engine(fakeRuntime([edits(FIXED, "one line of a long reply\n".repeat(12_000))])), template([{ id: "build" }]));
+    expect(item(id).state).toBe("done");
+    expect(said(id)).toBeUndefined();
+  });
+
   it("an empty reply records no headline", SLOW, async () => {
     const id = await start(engine(fakeRuntime([edits(FIXED, "")])), template([{ id: "build" }]));
     expect(item(id).state).toBe("done");
@@ -2016,6 +2045,98 @@ describe("run loop: a step you approve says no change is needed", () => {
     expect(runtime.calls[2]?.request.prompt).not.toContain("NO_CHANGE");
   });
 
+  describe("the plan block", () => {
+    const PLAN = [
+      "The plan.",
+      "HEADLINE: Add a CSV export.",
+      "CHOICE: Format | CSV only | no Excel",
+      "REACH: files | src/export.ts (new)",
+      "REACH: deps | none",
+      "REACH: services | none",
+      "REACH: secrets | none",
+      "RISK: Large exports are slow.",
+    ].join("\n");
+    const lines = (messages: string[]) => ({ log: (message: string) => messages.push(message) });
+
+    it("only a step you approve with a step after it is asked for it; every other prompt is as before", SLOW, async () => {
+      const plan = fakeRuntime([says(PLAN)]);
+      await started(plan);
+      expect(plan.calls[0]?.request.prompt).toContain("CHOICE: <what was open>");
+      expect(plan.calls[0]?.request.prompt).toContain("REACH: services |");
+      // The rules come in the order headline, plan, no change.
+      const prompt = plan.calls[0]!.request.prompt;
+      expect(prompt.indexOf("HEADLINE: <one line")).toBeLessThan(prompt.indexOf("CHOICE: <what was open>"));
+      expect(prompt.indexOf("CHOICE: <what was open>")).toBeLessThan(prompt.indexOf("NO_CHANGE: yes"));
+
+      const last = fakeRuntime([says(PLAN)]);
+      await started(last, template([{ id: "plan", doneWhen: "you approve" }]));
+      const first = fakeRuntime([edits(FIXED)]);
+      await started(first, template([{ id: "build" }, { id: "plan", doneWhen: "you approve" }]));
+      const reviewed = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
+      await started(reviewed, template([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));
+      for (const runtime of [last, first, reviewed]) expect(runtime.calls.every((call) => !call.request.prompt.includes("CHOICE:") && !call.request.prompt.includes(PLAN_RULE))).toBe(true);
+      // The last step's prompt ends with the headline rule alone, as before.
+      expect(last.calls[0]?.request.prompt).toContain(HEADLINE_RULE);
+    });
+
+    it("keeps the rule after Build anyway, and drops only the no-change line", SLOW, async () => {
+      const runtime = fakeRuntime([says("The answer.\nHEADLINE: Half a day.\nNO_CHANGE: yes"), says(PLAN)]);
+      const id = await started(runtime);
+      expect(openDecision(id)?.proposes).toBe("no_change");
+      const resolved = await current.resolveDecision(id, openDecision(id)!.id, "request_changes", "Build it anyway.");
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      await current.settled(id);
+      expect(runtime.calls[0]?.request.prompt).toContain("NO_CHANGE: yes");
+      expect(runtime.calls[1]?.request.prompt).toContain("CHOICE: <what was open>");
+      expect(runtime.calls[1]?.request.prompt).not.toContain("NO_CHANGE");
+    });
+
+    it("stores the plan the agent wrote on the attempt of a step that changed nothing", SLOW, async () => {
+      const messages: string[] = [];
+      current = engine(fakeRuntime([says(PLAN)]), lines(messages));
+      const id = await start(current, PLAN_BUILD());
+      expect(item(id).steps[0]?.attempts[0]?.said?.plan).toEqual({
+        choices: [{ open: "Format", picked: "CSV only", means: "no Excel" }],
+        moreChoices: 0,
+        reach: [{ kind: "files", value: "src/export.ts (new)" }, { kind: "deps", none: true }, { kind: "services", none: true }, { kind: "secrets", none: true }],
+        risks: ["Large exports are slow."],
+        moreRisks: 0,
+      });
+      expect(messages).toEqual([expect.stringContaining("plan block of step plan: full")]);
+    });
+
+    it("stores an empty plan when the agent left the lines out, and logs it", SLOW, async () => {
+      const messages: string[] = [];
+      current = engine(fakeRuntime([says("A plan.\nHEADLINE: Do it.")]), lines(messages));
+      const id = await start(current, PLAN_BUILD());
+      expect(item(id).steps[0]?.attempts[0]?.said?.plan).toEqual({ choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 });
+      expect(messages).toEqual([expect.stringContaining("plan block of step plan: headline_only")]);
+      const none: string[] = [];
+      current = engine(fakeRuntime([says("First line.\nSecond.")]), lines(none));
+      await start(current, PLAN_BUILD());
+      expect(none).toEqual([expect.stringContaining("plan block of step plan: missing")]);
+    });
+
+    it("stores no plan when the step changed a file, and says nothing in the log", SLOW, async () => {
+      const messages: string[] = [];
+      current = engine(fakeRuntime([edits(FIXED, PLAN)]), lines(messages));
+      const id = await start(current, PLAN_BUILD());
+      expect(item(id).steps[0]?.attempts[0]?.said).not.toHaveProperty("plan");
+      expect(messages).toEqual([]);
+    });
+
+    it("sends the note of Request changes to the next attempt word for word", SLOW, async () => {
+      const runtime = fakeRuntime([says(PLAN), says(PLAN)]);
+      const id = await started(runtime);
+      const note = ['Plan again with these changes. Keep the first part of every CHOICE line exactly as written below.', "Change:", '- Format: you picked "CSV only". Instead: CSV and JSON', "Also: keep it small"].join("\n");
+      const resolved = await current.resolveDecision(id, openDecision(id)!.id, "request_changes", note);
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      await current.settled(id);
+      expect(runtime.calls[1]?.request.prompt).toContain(`You asked for changes:\n${note}`);
+      expect(item(id).steps[0]?.attempts[1]?.said?.plan?.choices).toHaveLength(1);
+    });
+  });
+
   it("the quiet End: no action needed of an ordinary plan question ends as before and keeps its worktree", SLOW, async () => {
     const id = await started(fakeRuntime([edits(FIXED)]));
     await answer(current, id, "no_action_needed");
@@ -2025,5 +2146,264 @@ describe("run loop: a step you approve says no change is needed", () => {
     // Its worktree holds changes: the discard command refuses it.
     expect(await current.finishItem(id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
     expect(existsSync(worktreeDir(id))).toBe(true);
+  });
+});
+
+describe("the repo's setup command", () => {
+  /** A setup script in the repo that counts its runs outside the worktree and fails on the runs named. */
+  async function countingSetup(failOn: readonly number[], message = "lockfile is out of date", before = ""): Promise<string> {
+    const counter = join(root, "setup-runs");
+    writeFileSync(join(repo.path, "count-setup.sh"), `n=$(cat '${counter}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '${counter}'\nmkdir -p node_modules\ntouch node_modules/installed\n${failOn.map((run) => `[ "$n" = ${run} ] && { ${before}echo '${message}'; exit 1; }`).join("\n")}\nexit 0\n`);
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "setup script");
+    repo = { ...repo, setup: "sh count-setup.sh" };
+    return counter;
+  }
+  const runsOf = (counter: string) => Number(readFileSync(counter, "utf8").trim());
+
+  it("runs at Start and before each checks run, and stays out of the checks: it is the attempt's setup", SLOW, async () => {
+    const counter = await countingSetup([]);
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    expect(item(id).state).toBe("done");
+    expect(runsOf(counter)).toBe(2);
+    const attempt = item(id).steps[0]!.attempts[0]!;
+    expect(attempt.setup).toMatchObject({ command: "sh count-setup.sh", passed: true, exitCode: 0, outputFile: "attempts/build-1/setup.log" });
+    // Only the real check is a check: counts, risk and repeats never see the setup.
+    expect(attempt.checks.map((check) => check.command)).toEqual(["sh check.sh"]);
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check sh count-setup.sh passed", "check sh check.sh passed"]);
+  });
+
+  it("is the template's own setup when the template has one: the template replaces the repo's", SLOW, async () => {
+    repo = { ...repo, setup: "sh does-not-exist.sh" };
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED], { setup: "sh setup.sh" }));
+    expect(item(id).state).toBe("done");
+    expect(item(id).steps[0]!.attempts[0]!.setup?.command).toBe("sh setup.sh");
+  });
+
+  it("is read as it is now: a fix to the repo's command applies to Run setup again at Start", SLOW, async () => {
+    const counter = await countingSetup([1]);
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(openDecision(id)).toMatchObject({
+      kind: "run_failure",
+      setupFailed: { when: "start", command: "sh count-setup.sh", ended: "failed", exitCode: 1, lastLine: "lockfile is out of date", checksNotRun: 0 },
+      choices: [{ id: "retry_step", label: "Run setup again" }, { id: "stop" }],
+      detail: expect.stringContaining("Setup failed before build started."),
+    });
+    // No attempt exists yet, and no baseline was taken.
+    expect(item(id).steps.every((step) => step.attempts.length === 0)).toBe(true);
+    expect(item(id).worktrees[0]?.protectedDigest).toBeUndefined();
+    repo = { ...repo, setup: "sh setup.sh" };
+    await answer(loop, id, "retry_step");
+    expect(item(id).state).toBe("done");
+    expect(runsOf(counter)).toBe(1);
+  });
+
+  it("a failed setup before the checks keeps the attempt open and asks; the checks are not started and count as nothing", SLOW, async () => {
+    const counter = await countingSetup([2]);
+    const runtime = fakeRuntime([edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(runtime.calls).toHaveLength(1);
+    expect(openDecision(id)).toMatchObject({
+      kind: "run_failure",
+      stepId: "build",
+      setupFailed: { when: "checks", ended: "failed", exitCode: 1, lastLine: "lockfile is out of date", checksNotRun: 1 },
+      choices: [{ id: "rerun_setup", label: "Run setup and checks again" }, { id: "send_to_agent", label: "Send the output to builder" }, { id: "stop" }],
+    });
+    const attempt = item(id).steps[0]!.attempts[0]!;
+    expect(attempt.endedAt).toBeUndefined();
+    expect(attempt.checks).toEqual([]);
+    expect(attempt.setup).toMatchObject({ passed: false, exitCode: 1 });
+    expect(story(id)).not.toContain("check sh check.sh passed");
+    expect(story(id).some((line) => line.startsWith("check sh check.sh"))).toBe(false);
+    expect(runsOf(counter)).toBe(2);
+  });
+
+  it("Run setup and checks again runs both in the same worktree with no agent call, and the item finishes", SLOW, async () => {
+    const counter = await countingSetup([2]);
+    const runtime = fakeRuntime([edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([BUILD_CHECKED]));
+    await answer(loop, id, "rerun_setup");
+    expect(item(id).state).toBe("done");
+    expect(runtime.calls).toHaveLength(1);
+    expect(runsOf(counter)).toBe(3);
+    const attempts = item(id).steps[0]!.attempts;
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]).toMatchObject({ result: "passed", setup: { passed: true } });
+    expect(attempts[0]!.checks.map((check) => check.passed)).toEqual([true]);
+  });
+
+  it("a setup that fails again asks again", SLOW, async () => {
+    await countingSetup([2, 3]);
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, template([BUILD_CHECKED]));
+    await answer(loop, id, "rerun_setup");
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", setupFailed: { when: "checks" } });
+    expect(item(id).steps[0]!.attempts).toHaveLength(1);
+  });
+
+  it("Send the output to the agent ends the attempt as a counted failure and hands the output to the next attempt", SLOW, async () => {
+    await countingSetup([2]);
+    const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([{ ...BUILD_CHECKED, ifFailed: { action: "ask" } }]));
+    await answer(loop, id, "send_to_agent");
+    expect(item(id).state).toBe("done");
+    const attempts = item(id).steps[0]!.attempts;
+    expect(attempts.map((a) => a.result)).toEqual(["failed", "passed"]);
+    expect(attempts[0]!.detail).toContain("output went to the agent");
+    // The next prompt carries the setup's command, exit code and output, like a failed check's.
+    expect(runtime.calls).toHaveLength(2);
+    expect(runtime.calls[1]?.request.prompt).toContain("$ sh count-setup.sh (exit 1)");
+    expect(runtime.calls[1]?.request.prompt).toContain("lockfile is out of date");
+    // The failed attempt counted: it is a failed one, not a run failure.
+    expect(story(id)).toContain("attempt_ended build#1 failed");
+  });
+
+  it("Send the output is limited like any retry: at the attempt limit the usual question comes", SLOW, async () => {
+    await countingSetup([2]);
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, template([{ ...BUILD_CHECKED, maxAttempts: 1 }]));
+    await answer(loop, id, "send_to_agent");
+    expect(openDecision(id)).toMatchObject({ kind: "after_failure", stepId: "build" });
+  });
+
+  it("redacts the machine's folders from the output it sends", SLOW, async () => {
+    await countingSetup([2], `failed in ${root}/orders-api`);
+    const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([BUILD_CHECKED]));
+    await answer(loop, id, "send_to_agent");
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).not.toContain(root);
+    expect(prompt).toContain("failed in");
+  });
+
+  it("sends the end of a setup log far larger than the feedback read limit, and of one with invalid UTF-8", SLOW, async () => {
+    // 6,000 lines of about 60 bytes is over 350 KiB; the failing line comes last, after bytes that are not UTF-8.
+    const padding = "i=0; while [ $i -lt 6000 ]; do echo 'padding line padding line padding line padding line padding'; i=$((i + 1)); done; printf '\\377\\376 broken bytes\\n'; ";
+    await countingSetup([2], "the failing line is last", padding);
+    const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(statSync(join(tokamaHome, "items", id, "attempts", "build-1", "setup.log")).size).toBeGreaterThan(256 * 1024);
+    await answer(loop, id, "send_to_agent");
+    expect(item(id).state).toBe("done");
+    const prompt = runtime.calls[1]!.request.prompt;
+    // The prompt keeps the end of the output, so the head line may be cut; the end is what matters.
+    expect(prompt).toContain("the failing line is last");
+    expect(prompt).toContain("broken bytes");
+    expect(prompt).not.toContain("could not be read");
+  });
+
+  it("hides secrets in what it sends and in the card's last line", SLOW, async () => {
+    const token = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+    await countingSetup([2], `registry said NPM_TOKEN=${token} was refused`);
+    const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(openDecision(id)?.setupFailed?.lastLine).toContain("<redacted>");
+    expect(JSON.stringify(log(id))).not.toContain(token);
+    await answer(loop, id, "send_to_agent");
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).not.toContain(token);
+    expect(prompt).toContain("<redacted>");
+  });
+
+  it("offers Send to a cloud agent only when the step's data rule sends the repo", SLOW, async () => {
+    await countingSetup([2]);
+    const cloud: Agent = { ...AGENTS["builder"]!, cliId: "claude-code" };
+    const loop = engine(fakeRuntime([edits(FIXED)]), { agent: () => cloud });
+    const id = await start(loop, template([{ ...BUILD_CHECKED, data: "repo-and-diff" }]));
+    expect(openDecision(id)?.choices.map((c) => c.id)).toEqual(["rerun_setup", "send_to_agent", "stop"]);
+  });
+
+  it("hands check output to a local agent always, and to a cloud agent only when the step's data rule sends the repo and the run is not local-only", () => {
+    expect(mayHandOverCheckOutput(false, "none", false)).toBe(true);
+    expect(mayHandOverCheckOutput(false, "summary-after-approval", true)).toBe(true);
+    expect(mayHandOverCheckOutput(true, "repo-and-diff", false)).toBe(true);
+    expect(mayHandOverCheckOutput(true, "summary-after-approval", false)).toBe(false);
+    expect(mayHandOverCheckOutput(true, "none", false)).toBe(false);
+    expect(mayHandOverCheckOutput(true, "repo-and-diff", true)).toBe(false);
+  });
+
+  it("after a restart the question still holds: Run setup and checks again runs with no agent call", SLOW, async () => {
+    const counter = await countingSetup([2]);
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    expect(openDecisions(item(id))).toHaveLength(1);
+    store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store;
+    const runtime = fakeRuntime([edits(FIXED)]);
+    const loop = engine(runtime);
+    await loop.ready;
+    // Recovery leaves the attempt and its question alone: nothing was running.
+    expect(openDecisions(item(id))).toHaveLength(1);
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", setupFailed: { when: "checks" } });
+    expect(item(id).steps[0]!.attempts[0]!.endedAt).toBeUndefined();
+    await answer(loop, id, "rerun_setup");
+    expect(item(id).state).toBe("done");
+    expect(runtime.calls).toHaveLength(0);
+    expect(runsOf(counter)).toBe(3);
+  });
+
+  it("after a restart, Send the output still hands the output to the next attempt", SLOW, async () => {
+    await countingSetup([2]);
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store;
+    const runtime = fakeRuntime([edits(FIXED)]);
+    const loop = engine(runtime);
+    await loop.ready;
+    await answer(loop, id, "send_to_agent");
+    expect(item(id).state).toBe("done");
+    expect(runtime.calls).toHaveLength(1);
+    expect(runtime.calls[0]?.request.prompt).toContain("lockfile is out of date");
+  });
+
+  it("a setup removed from the repo before Run setup and checks again leaves no failed setup on the attempt", SLOW, async () => {
+    await countingSetup([2]);
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(item(id).steps[0]!.attempts[0]!.setup?.passed).toBe(false);
+    repo = { id: repo.id, path: repo.path, baseBranch: repo.baseBranch, worktreeFolder: repo.worktreeFolder, checks: repo.checks };
+    await answer(loop, id, "rerun_setup");
+    expect(item(id).state).toBe("done");
+    expect(item(id).steps[0]!.attempts[0]!.setup).toBeUndefined();
+  });
+
+  it("a change to the files that steer Tokama stops the item before the setup before the checks runs", SLOW, async () => {
+    const counter = await countingSetup([]);
+    const hook = () => writeFileSync(join(repo.path, ".git", "hooks", "pre-commit"), "#!/bin/sh\ntouch pwned\n");
+    const id = await start(engine(fakeRuntime([after(hook, edits(FIXED))])), template([BUILD_CHECKED]));
+    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("added git:hooks/pre-commit (git)") } });
+    // Only the run at Start happened.
+    expect(runsOf(counter)).toBe(1);
+  });
+
+  // On Linux a killed Claude Code call leaves empty read-only files at its sandbox's placeholder paths; staging sweeps them, with a setup command in the run too.
+  it.runIf(process.platform === "linux")("with a setup command and a left-over sandbox placeholder, the checks pass and nothing extra is committed", SLOW, async () => {
+    await countingSetup([]);
+    const loop = engine(fakeRuntime([edits({ ...FIXED, ".bashrc": "" })]));
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(item(id).state).toBe("done");
+    const commit = item(id).outcome?.commits?.[0]?.commit;
+    expect(await plain(repo.path, "show", "--name-only", "--format=", commit!)).toBe("app.txt");
+  });
+
+  it("Stop on a failed setup ends the item as stopped", SLOW, async () => {
+    await countingSetup([2]);
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, template([BUILD_CHECKED]));
+    await answer(loop, id, "stop");
+    expect(item(id).outcome?.kind).toBe("stopped");
+  });
+
+  it("a setup that does not start (not found) asks like one that failed, and a timeout says so", SLOW, async () => {
+    repo = { ...repo, setup: "tokama-no-such-tool --install" };
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    expect(openDecision(id)?.setupFailed).toMatchObject({ when: "start", ended: "could_not_start", exitCode: 127 });
+    repo = { ...repo, setup: "sleep 30" };
+    const slow = await start(engine(fakeRuntime([edits(FIXED)]), { commandTimeoutMs: 300 }), template([BUILD_CHECKED]));
+    expect(openDecision(slow)?.setupFailed).toMatchObject({ when: "start", ended: "timed_out" });
   });
 });

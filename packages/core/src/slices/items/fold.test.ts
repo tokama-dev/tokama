@@ -140,6 +140,43 @@ describe("foldItem", () => {
     ]);
   });
 
+  it("check_result with setup: is the attempt's setup (the latest run), never one of its checks", () => {
+    const item = fold([
+      ...startBuild,
+      { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm install", exitCode: 1, passed: false, outputFile: "attempts/build-1/setup.log", durationMs: 12_000, setup: true },
+      { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm install", exitCode: 0, passed: true, outputFile: "attempts/build-1/setup.log", durationMs: 9000, setup: true },
+      { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm test", exitCode: 0, passed: true },
+    ]);
+    const attempt = item.steps[0]?.attempts[0];
+    expect(attempt?.setup).toEqual({ command: "pnpm install", exitCode: 0, passed: true, outputFile: "attempts/build-1/setup.log", durationMs: 9000, at: T0 + 4000 });
+    expect(attempt?.checks.map((check) => check.command)).toEqual(["pnpm test"]);
+    // Only a running attempt takes it.
+    expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed" }, { type: "check_result", stepId: BUILD, attempt: 1, command: "x", exitCode: 0, passed: true, setup: true }])).toMatch(/not running/);
+  });
+
+  it("a check after a failed setup ends that setup's standing: it was removed before the rerun", () => {
+    const item = fold([
+      ...startBuild,
+      { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm install", exitCode: 1, passed: false, setup: true },
+      { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm test", exitCode: 0, passed: true },
+    ]);
+    expect(item.steps[0]?.attempts[0]?.setup).toBeUndefined();
+    // A setup that passed stays.
+    const kept = fold([
+      ...startBuild,
+      { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm install", exitCode: 0, passed: true, setup: true },
+      { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm test", exitCode: 0, passed: true },
+    ]);
+    expect(kept.steps[0]?.attempts[0]?.setup?.passed).toBe(true);
+  });
+
+  it("decision_opened with setupFailed: the decision keeps how the setup ended", () => {
+    const setupFailed = { when: "checks", command: "pnpm install", ended: "failed", exitCode: 1, durationMs: 12_000, lastLine: "ERR_PNPM_OUTDATED_LOCKFILE", checksNotRun: 3 } as const;
+    const item = fold([...startBuild, { type: "decision_opened", decisionId, kind: "run_failure", stepId: BUILD, choices: [{ id: "rerun_setup", label: "Run setup and checks again" }, { id: "stop", label: "Stop" }], setupFailed }]);
+    expect(item.decisions[0]?.setupFailed).toEqual(setupFailed);
+    expect(item.steps[0]?.state).toBe("needs_you");
+  });
+
   it("attempt_ended: closes the attempt; run failures do not count, work failures do", () => {
     const item = fold([
       ...startBuild,
@@ -184,6 +221,13 @@ describe("foldItem", () => {
       { type: "attempt_ended", stepId: BUILD, attempt: 2, result: "failed" },
     ]);
     expect(item.steps[0]?.attempts.map((a) => a.said)).toEqual([said, undefined]);
+  });
+
+  it("attempt_ended: carries the plan summary of what the agent said whole", () => {
+    const plan = { choices: [{ open: "Port", picked: "8080" }], moreChoices: 0, reach: [{ kind: "deps" as const, none: true as const }], risks: ["Slow."], moreRisks: 0 };
+    const said = { source: "headline" as const, headline: "A plan.", points: [], morePoints: 0, bodyBytes: 120, plan };
+    const item = fold([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed", said }]);
+    expect(item.steps[0]?.attempts[0]?.said?.plan).toEqual(plan);
   });
 
   it("attempt_ended and item_ended: the checked tree on a passed attempt, the commits on a done item", () => {
@@ -428,6 +472,9 @@ describe("finish events", () => {
     const opened = fold([...done, start("merge"), { type: "finish_failed", action: "merge", detail: "dirty" }, start("pull_request"), { type: "pr_opened", repoId: "orders-api" as never, url: "https://github.com/acme/orders-api/pull/7" }]);
     expect(opened.finish).toMatchObject({ pullRequest: { url: "https://github.com/acme/orders-api/pull/7" }, worktreeRemoved: false });
     expect(opened.finish?.failed).toBeUndefined();
+    const pushedOnly = fold([...done, start("pull_request"), { type: "branch_pushed", repoId: "orders-api" as never }, { type: "finish_failed", action: "pull_request", detail: "gh said no" }]);
+    expect(pushedOnly.finish).toMatchObject({ pushed: { at: expect.any(Number) }, failed: { action: "pull_request" } });
+    expect(pushedOnly.finish?.pullRequest).toBeUndefined();
     const merged = fold([...done, start("merge"), { type: "merged", repoId: "orders-api" as never, baseBranch: "main", commit: COMMIT, worktreeRemoved: false, detail: "kept" }]);
     expect(merged.finish).toMatchObject({ merged: { baseBranch: "main", commit: COMMIT }, worktreeRemoved: false, detail: "kept" });
     expect(fold([...done, start("merge"), { type: "merged", repoId: "orders-api" as never, baseBranch: "main", commit: COMMIT, worktreeRemoved: false }, start("discard"), { type: "discarded", repoId: "orders-api" as never }]).finish?.worktreeRemoved).toBe(true);
@@ -474,6 +521,8 @@ describe("finish events", () => {
     expect(foldError([...done, start("merge"), { type: "finish_failed", action: "discard", detail: "x" }])).toMatch(/without a running discard/);
     expect(foldError([...done, start("discard"), { type: "discarded", repoId: "orders-api" as never }, start("discard")])).toMatch(/worktree is gone/);
     expect(foldError([...done, start("pull_request"), { type: "pr_opened", repoId: "orders-api" as never, url: "https://github.com/acme/orders-api/pull/7" }, start("merge")])).toMatch(/pull request/);
+    expect(foldError([...done, { type: "branch_pushed", repoId: "orders-api" as never }])).toMatch(/without a running pull_request/);
+    expect(foldError([...done, start("merge"), { type: "branch_pushed", repoId: "orders-api" as never }])).toMatch(/without a running pull_request/);
     expect(foldError([...done, start("discard"), { type: "tombstone" }])).toMatch(/still running/);
     expect(foldError([...done, { type: "step_started", stepId: BUILD }])).toMatch(/has ended/);
   });
@@ -500,7 +549,7 @@ describe("folding a whole log on one working copy", () => {
       { type: "item_ended", outcome: "done", commits: [{ repoId, commit: COMMIT }] },
     ];
     const refused: ItemEventBody[] = [...ran, { type: "finish_started", action: "merge" }, { type: "finish_failed", action: "merge", reason: "steering_changed", detail: "changed", gitDigest: "2".repeat(64) }, { type: "git_changes_accepted", repoId, protectedDigest: "2".repeat(64) }];
-    const opened: ItemEventBody[] = [...refused, { type: "finish_started", action: "pull_request" }, { type: "pr_opened", repoId, url: "https://github.com/acme/orders-api/pull/7" }, { type: "finish_started", action: "discard" }, { type: "discarded", repoId }, { type: "tombstone" }];
+    const opened: ItemEventBody[] = [...refused, { type: "finish_started", action: "pull_request" }, { type: "branch_pushed", repoId }, { type: "pr_opened", repoId, url: "https://github.com/acme/orders-api/pull/7" }, { type: "finish_started", action: "discard" }, { type: "discarded", repoId }, { type: "tombstone" }];
     const merged: ItemEventBody[] = [...ran, { type: "finish_started", action: "merge" }, { type: "merged", repoId, baseBranch: "main", commit: COMMIT, worktreeRemoved: false }];
     fold(opened);
     fold(merged);

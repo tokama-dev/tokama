@@ -125,6 +125,11 @@ function wordsOf(item: ItemRecord, setup: Setup | undefined): ResultWords | unde
 
 function checkedRow(item: ItemRecord, described: boolean): ResultRow | undefined {
   const label = "Checked";
+  // The item waits on a setup that failed before the checks: they were not run, which is neither passed nor failed.
+  const notRun = item.decision?.setupFailed;
+  if (notRun?.when === "checks") {
+    return { key: "checked", label, mark: MARKS.warn, text: `Not checked · setup failed, ${notRun.checksNotRun} ${notRun.checksNotRun === 1 ? "check" : "checks"} did not run` };
+  }
   const checks = checksOf(item);
   const latest = checkAttempts(item);
   if (checks !== undefined) {
@@ -192,8 +197,8 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
     to.set(step.data, tools);
   }
   const parts = [...to].map(([rule, tools]) => `${SENT_PHRASE[rule]} ${list.format(tools)}`);
-  // Open PR pushed the branch: that left the machine too.
-  if (item.finish?.pullRequest !== undefined) parts.push(`The branch to ${item.finish.pushTarget ?? "the remote"}`);
+  // Open PR pushed the branch: that left the machine too, even when gh then failed. An item from before the push was recorded has only its pull request.
+  if (item.finish?.pushed === true || item.finish?.pullRequest !== undefined) parts.push(`The branch to ${item.finish.pushTarget ?? "the remote"}`);
   if (parts.length === 0) return { key: "sent", label, text: "Nothing: local only" };
   return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · ") };
 }
