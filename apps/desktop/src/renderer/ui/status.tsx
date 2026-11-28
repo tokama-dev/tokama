@@ -31,6 +31,8 @@ const MARKS = {
   logged_out: { symbol: "○", word: "logged out", tone: "warn" },
   no_answer: { symbol: "…", word: "no answer", tone: "warn" },
   unknown: { symbol: "–", word: "unknown", tone: "muted" },
+  /** Something that works by itself and needs nothing: a grey dot, not the green of a result. */
+  on: { symbol: "●", word: "on", tone: "muted" },
 } as const satisfies Record<string, Mark>;
 
 export type Status = keyof typeof MARKS;

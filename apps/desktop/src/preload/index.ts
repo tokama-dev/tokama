@@ -96,6 +96,8 @@ export const bridge: TokamaBridge = {
   // Only the answer and the one flag cross, whatever else the renderer passes; main checks both.
   setSharing: (answer, options) => ipcRenderer.invoke(CHANNELS.setSharing, String(answer), { forget: options?.forget === true }) as Promise<SharingAnswerResult>,
   sendSharingNow: () => ipcRenderer.invoke(CHANNELS.sendSharingNow) as Promise<SharingSendResult>,
+  resetSupportId: () => ipcRenderer.invoke(CHANNELS.resetSupportId) as Promise<SharingAnswerResult>,
+  includeEarlier: () => ipcRenderer.invoke(CHANNELS.includeEarlier) as Promise<SharingAnswerResult>,
   getWhatsNew: () => ipcRenderer.invoke(CHANNELS.getWhatsNew) as Promise<WhatsNewInfo>,
   // Only the two values cross, as strings.
   closeWhatsNew: (version, what) => ipcRenderer.invoke(CHANNELS.closeWhatsNew, String(version), String(what)) as Promise<void>,

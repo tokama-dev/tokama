@@ -11,7 +11,7 @@ import type { EngineClient } from "@tokama/client";
 import { type Clock, type DiagnosticId, DiagnosticIdSchema, diagnosticsBody, entryText, eventsBatchText, postGzipJson, systemClock, utcDay } from "@tokama/core";
 import type { SaveDialogOptions, SaveDialogReturnValue } from "electron";
 import type { DiagnosticsLoad, DiagnosticsSaveResult, DiagnosticsSendResult } from "../shared/bridge.js";
-import { BATCH_LIMIT_BYTES, failureReason, listPages, newBatchId, POST_TIMEOUT_MS, splitBatches } from "./event-batches.js";
+import { BATCH_LIMIT_BYTES, failureReason, headerBytes, listPages, newBatchId, POST_TIMEOUT_MS, splitBatches } from "./event-batches.js";
 import type { TelemetryUrls } from "./policy.js";
 import { answerIsShare, manualSendable } from "./sharing-rules.js";
 
@@ -91,12 +91,14 @@ export function diagnosticsService(options: DiagnosticsServiceOptions): Diagnost
         const reports: string[] = [];
         let sent = 0;
         let kept = 0;
-        for (const batch of splitBatches(ids.map((id) => ({ id, text: shown.get(id) as string })))) {
+        const facts = { machine: listing.machine, clis: listing.clis };
+        const overhead = headerBytes({ mode: "manual", batchId: newBatchId(), sentAt: clock.now(), ...facts });
+        for (const batch of splitBatches(ids.map((id) => ({ id, text: shown.get(id) as string })), overhead)) {
           // Read again before each post: an answer of Share during a long send must stop the rest.
           const now = await client.query({ type: "diagnostics_settings" });
           if (!now.ok) return { ok: false, reason: "not_connected", count: total - sent };
           if (answerIsShare(now.data)) return { ok: false, reason: "sharing_on", count: total - sent };
-          const body = eventsBatchText({ mode: "manual", batchId: newBatchId(), sentAt: clock.now(), machine: listing.machine, clis: listing.clis }, batch.map((item) => item.text));
+          const body = eventsBatchText({ mode: "manual", batchId: newBatchId(), sentAt: clock.now(), ...facts }, batch.map((item) => item.text));
           const posted = await (options.post ?? postGzipJson)({ url, text: body, maxBytes: BATCH_LIMIT_BYTES, timeoutMs: POST_TIMEOUT_MS, ...(options.clock !== undefined && { clock: options.clock }) });
           if (!posted.ok) {
             const reason = failureReason(posted.error);

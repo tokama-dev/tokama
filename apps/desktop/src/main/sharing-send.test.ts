@@ -279,7 +279,31 @@ describe("failures", () => {
     expect(last.events).toHaveLength(1);
   });
 
-  it.each([408, 429, 500, 503])("does not count a %s toward Not sent: only a refusal of the whole batch does", async (code) => {
+  it.each([413, 415])("counts a %s as a refusal of the whole batch", async (code) => {
+    const { sender, state } = setup();
+    state.reply = () => status(code);
+    await share(sender);
+    sender.connected();
+    record(1);
+    await advance(FIRST_SEND_MS);
+    expect(Object.values(store.list().marks)).toEqual([]);
+    expect(store.list({ unsent: true }).entries).toHaveLength(1);
+    await advance(HOUR);
+    await advance(2 * HOUR);
+    expect(Object.values(store.list().marks).map((mark) => mark.state)).toEqual(["not_sent"]);
+  });
+
+  it("counts a body too large to post as a refusal", async () => {
+    const { sender, state } = setup();
+    state.reply = () => err<PostFailure>({ kind: "too_large" });
+    await share(sender);
+    sender.connected();
+    record(1);
+    await advance(FIRST_SEND_MS + HOUR + 2 * HOUR);
+    expect(Object.values(store.list().marks).map((mark) => mark.state)).toEqual(["not_sent"]);
+  });
+
+  it.each([403, 404, 408, 429, 500, 503])("does not count a %s toward Not sent: only a refusal of the whole batch does", async (code) => {
     const { sender, state } = setup();
     state.reply = () => status(code);
     await share(sender);
@@ -511,6 +535,168 @@ describe("Share", () => {
     await sender.setAnswer("dont_share");
     await share(sender);
     expect(store.settings().supportId).not.toBe(first);
+  });
+});
+
+/** A promise held shut until `open` is called. */
+function gate() {
+  let open: () => void = () => undefined;
+  const wait = new Promise<void>((done) => (open = done));
+  return { wait, open };
+}
+
+/** The client with every command of `type` held back by `hold`, or failing while `fail()` says so. */
+function wrapped(fake: ReturnType<typeof setup>["fake"], type: string, hold: () => Promise<void> | undefined, fail: () => boolean = () => false): EngineClient {
+  return {
+    ...fake.client,
+    command: async (command: { type: string }) => {
+      if (command.type !== type) return fake.client.command(command as never);
+      await hold();
+      return fail() ? { ok: false, error: { code: "disconnected", message: "gone" } } : fake.client.command(command as never);
+    },
+  } as unknown as EngineClient;
+}
+
+describe("marking what was sent", () => {
+  it("asks again when the engine does not take a mark", async () => {
+    const { sender, state, fake } = setup();
+    await share(sender);
+    record(2);
+    sender.connected();
+    let failures = 2;
+    state.client = wrapped(fake, "diagnostics_mark_sent", () => undefined, () => failures-- > 0);
+    await advance(FIRST_SEND_MS);
+    expect(Object.values(store.list().marks).map((mark) => mark.state)).toEqual(["sent", "sent"]);
+    expect(store.list({ unsent: true }).entries).toHaveLength(0);
+  });
+
+  it("gives up after three tries and says so, leaving the entries unsent", async () => {
+    const log = vi.fn();
+    const { sender, state, fake } = setup({ log });
+    await share(sender);
+    record(1);
+    sender.connected();
+    state.client = wrapped(fake, "diagnostics_mark_sent", () => undefined, () => true);
+    await advance(FIRST_SEND_MS);
+    expect(log).toHaveBeenCalledWith("could not mark 1 entries as sent");
+    expect(store.list({ unsent: true }).entries).toHaveLength(1);
+  });
+});
+
+describe("changes one at a time", () => {
+  it("runs a second change after the first, with the sender paused until both are done", async () => {
+    const { sender, state, fake, events } = setup();
+    await share(sender);
+    sender.connected();
+    record(1);
+    const gates = [gate(), gate()];
+    let held = 0;
+    state.client = wrapped(fake, "diagnostics_settings", () => gates[held++]?.wait);
+    const first = sender.resetSupportId();
+    const second = sender.resetSupportId();
+    await settle();
+    gates[0]!.open();
+    await settle();
+    // The first change is done, the second waits at its command: the sender must still be paused.
+    record(1);
+    await advance(FIRST_SEND_MS + SEND_INTERVAL_MS);
+    expect(events()).toHaveLength(0);
+    gates[1]!.open();
+    expect(await first).toEqual({ ok: true });
+    expect(await second).toEqual({ ok: true });
+  });
+
+  it("applies two answers in the order they came", async () => {
+    const { sender } = setup();
+    const results = await Promise.all([sender.setAnswer("share"), sender.setAnswer("dont_share")]);
+    expect(results).toEqual([{ ok: true }, { ok: true }]);
+    expect(store.settings().sharing.answer).toBe("dont_share");
+  });
+});
+
+describe("resetting the support id", () => {
+  it("makes a new id and deletes the entries the old id did not send, so none can go under another id", async () => {
+    const { sender } = setup();
+    await share(sender);
+    const first = store.settings().supportId;
+    record(2);
+    expect(await sender.resetSupportId()).toEqual({ ok: true });
+    expect(store.settings().supportId).toMatch(/^support_/);
+    expect(store.settings().supportId).not.toBe(first);
+    expect(store.list().entries).toHaveLength(0);
+  });
+
+  it("keeps the entries a batch took, marked sent", async () => {
+    const { sender } = setup();
+    await share(sender);
+    sender.connected();
+    record(2);
+    await advance(FIRST_SEND_MS);
+    record(1);
+    expect(await sender.resetSupportId()).toEqual({ ok: true });
+    const left = store.list();
+    expect(left.entries).toHaveLength(2);
+    expect(Object.values(left.marks).map((mark) => mark.state)).toEqual(["sent", "sent"]);
+  });
+
+  it("waits for a batch in flight before it deletes and changes the id", async () => {
+    const { sender, state, events } = setup();
+    await share(sender);
+    record(2);
+    sender.connected();
+    let release: () => void = () => undefined;
+    state.reply = async () => {
+      await new Promise<void>((done) => (release = done));
+      return ok<PostReply | null>({ id: "r_1", accepted: 2, dropped: 0 });
+    };
+    await advance(FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    const first = store.settings().supportId;
+    const reset = sender.resetSupportId();
+    await settle();
+    expect(store.settings().supportId).toBe(first);
+    release();
+    expect(await reset).toEqual({ ok: true });
+    expect(store.settings().supportId).not.toBe(first);
+    expect(Object.values(store.list().marks).map((mark) => mark.state)).toEqual(["sent", "sent"]);
+  });
+
+  it("changes nothing while sharing is off", async () => {
+    const { sender } = setup();
+    record(2);
+    expect(await sender.resetSupportId()).toEqual({ ok: false, reason: "failed" });
+    expect(store.settings().supportId).toBeNull();
+    expect(store.list().entries).toHaveLength(2);
+  });
+
+  it("does not change the id when the entries cannot be deleted", async () => {
+    const { sender, state, fake } = setup();
+    await share(sender);
+    record(1);
+    const first = store.settings().supportId;
+    state.client = wrapped(fake, "diagnostics_delete", () => undefined, () => true);
+    expect(await sender.resetSupportId()).toEqual({ ok: false, reason: "failed" });
+    expect(store.settings().supportId).toBe(first);
+  });
+
+  it("says when there is no engine", async () => {
+    const { sender, state } = setup();
+    state.client = undefined;
+    expect(await sender.resetSupportId()).toEqual({ ok: false, reason: "not_connected" });
+  });
+});
+
+describe("including the earlier entries", () => {
+  it("lets automatic sends take the entries from before the answer, and sends them 60 seconds later", async () => {
+    const { sender, events } = setup();
+    sender.connected();
+    record(2);
+    await share(sender);
+    expect(store.list({ unsent: true }).entries).toHaveLength(0);
+    expect(await sender.includeEarlier()).toEqual({ ok: true });
+    expect(store.list({ unsent: true }).entries).toHaveLength(2);
+    await advance(FIRST_SEND_MS);
+    expect(EventsBatchSchema.parse(JSON.parse(events().at(-1)?.text ?? "")).events).toHaveLength(2);
   });
 });
 

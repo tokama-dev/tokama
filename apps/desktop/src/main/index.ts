@@ -496,6 +496,8 @@ void app.whenReady().then(async () => {
     return answer === "share" || answer === "dont_share" ? sharing.setAnswer(answer, { forget }) : { ok: false, reason: "failed" };
   });
   handle(CHANNELS.sendSharingNow, () => sharing.sendNow());
+  handle(CHANNELS.resetSupportId, () => sharing.resetSupportId());
+  handle(CHANNELS.includeEarlier, () => sharing.includeEarlier());
   handle(CHANNELS.stopCrashPrompt, () => store.update((state) => ({ ...state, askAfterCrash: false })));
   // Looked up on each call, so the UI flow tests can stand in for the native picker.
   handle(CHANNELS.pickFolder, () => pickRepoFolder((options) => {

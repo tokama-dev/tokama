@@ -102,17 +102,40 @@ describe("Settings > Agents", () => {
     await open(withAgents());
     const nav = $('nav[aria-label="Settings"]')!;
     expect($$('nav[aria-label="Settings"] [role="group"]').map((group) => [group.getAttribute("aria-label"), [...group.querySelectorAll("button")].map((el) => el.textContent)])).toEqual([
-      ["Personal", ["Notifications", "Diagnostics"]],
+      ["Personal", ["Notifications", "Diagnostics", "Privacy"]],
       ["Setup", ["Repos", "Templates", "Agents"]],
       ["Engine", ["AI CLIs"]],
     ]);
     expect(nav.querySelector('[aria-disabled="true"]')).toBeNull();
   });
 
+  it("keeps the Privacy entry, with the Shield, on every Settings page, and opens the page", async () => {
+    await open(withAgents());
+    const pages = ["Notifications", "Diagnostics", "Repos", "Templates", "Agents", "AI CLIs", "Privacy"];
+    for (const name of pages) {
+      await click($$("nav button").find((el) => el.textContent === name));
+      const privacy = $$("nav[aria-label='Settings'] .settings-entry").find((el) => el.textContent === "Privacy")!;
+      expect(privacy.querySelector("svg")?.classList.contains("lucide-shield")).toBe(true);
+      expect(privacy.getAttribute("aria-current") === "page").toBe(name === "Privacy");
+    }
+    expect($("section[aria-label='Privacy'] h1")?.textContent).toBe("Privacy");
+  });
+
+  it("opens the page a Privacy link names, and leaves Settings for About and Insights", async () => {
+    await open(withAgents());
+    await click($$("nav button").find((el) => el.textContent === "Privacy"));
+    await click($$("section[aria-label='Privacy'] button").find((el) => el.textContent === "Settings › Repos"));
+    expect($("nav [aria-current='page']")?.textContent).toBe("Repos");
+    await click($$("nav button").find((el) => el.textContent === "Privacy"));
+    await click($$("section[aria-label='Privacy'] button").find((el) => el.textContent === "About › Updates"));
+    expect($("nav[aria-label='Settings']")).toBeNull();
+    expect($(".about, [aria-label='About']")).not.toBeNull();
+  });
+
   it("shows a decorative icon before the label of every nav entry, and the label is the name", async () => {
     await open(withAgents());
     const entries = $$("nav[aria-label='Settings'] .settings-entry");
-    expect(entries.map((el) => el.textContent)).toEqual(["Notifications", "Diagnostics", "Repos", "Templates", "Agents", "AI CLIs"]);
+    expect(entries.map((el) => el.textContent)).toEqual(["Notifications", "Diagnostics", "Privacy", "Repos", "Templates", "Agents", "AI CLIs"]);
     for (const entry of entries) {
       const icon = entry.firstElementChild!;
       expect(icon.tagName.toLowerCase()).toBe("svg");

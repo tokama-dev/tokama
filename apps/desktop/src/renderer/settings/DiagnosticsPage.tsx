@@ -10,6 +10,7 @@ import { useDiagnostics } from "./useDiagnostics.js";
 import { Button } from "../ui/Button.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { StatusMark } from "../ui/status.js";
+import { Switch } from "../ui/Switch.js";
 import { EmptyState, Placeholder } from "../ui/EmptyState.js";
 import { ErrorIcon, type IconProps, PulseIcon, UsageIcon, WarningIcon } from "../ui/icons.js";
 
@@ -28,8 +29,6 @@ const TEXT = {
   clear: "Clear all",
   save: "Save as file…",
   collect: "Collect diagnostics",
-  on: "On",
-  off: "Off",
   empty: "Nothing waiting",
   emptyHint: "New errors, warnings and the daily usage summary show up here.",
   loading: "Loading",
@@ -265,15 +264,5 @@ function BarStatus({ bar }: { readonly bar: Bar }) {
 }
 
 function CollectSwitch({ on, pending, onFlip }: { readonly on: boolean | undefined; readonly pending: boolean; readonly onFlip: () => void }) {
-  return (
-    <span className="dg-collect">
-      <span id="dg-collect-label">{TEXT.collect}</span>
-      <Button variant="plain" className="dg-switch" role="switch" aria-checked={on === true} aria-labelledby="dg-collect-label" disabled={on === undefined || pending} onClick={onFlip}>
-        <span className="dg-switch-word">{on === true ? TEXT.on : TEXT.off}</span>
-        <span className="dg-switch-track" data-on={on === true || undefined}>
-          <span className="dg-switch-knob" />
-        </span>
-      </Button>
-    </span>
-  );
+  return <Switch label={TEXT.collect} on={on} pending={pending} onFlip={onFlip} />;
 }
