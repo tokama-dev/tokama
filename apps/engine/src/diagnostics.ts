@@ -93,10 +93,10 @@ export class EngineDiagnostics {
 
   query(query: Extract<Query, { type: "diagnostics_list" | "diagnostics_settings" }>): ReplyResult {
     if (query.type === "diagnostics_settings") return { ok: true, data: this.store.settings() satisfies DiagnosticsSettingsResult };
-    const { types, since, until, limit } = query;
+    const { types, since, until, limit, unsent } = query;
     return {
       ok: true,
-      data: this.store.list({ ...(types && { types }), ...(since !== undefined && { since }), ...(until !== undefined && { until }), ...(limit !== undefined && { limit }) }) satisfies DiagnosticsListResult,
+      data: this.store.list({ ...(types && { types }), ...(since !== undefined && { since }), ...(until !== undefined && { until }), ...(limit !== undefined && { limit }), ...(unsent && { unsent }) }) satisfies DiagnosticsListResult,
     };
   }
 
@@ -109,9 +109,25 @@ export class EngineDiagnostics {
         return { ok: true, data: { deleted: this.store.delete(command.all ? { all: true } : { ids: command.ids ?? [] }) } };
       }
       case "diagnostics_settings": {
-        const { collect, resetInstallId, crashSeen } = command;
-        return { ok: true, data: this.store.updateSettings({ ...(collect !== undefined && { collect }), ...(resetInstallId && { resetInstallId }), ...(crashSeen && { crashSeen }) }) satisfies DiagnosticsSettingsResult };
+        const { collect, crashSeen, sharing, forget, asked, resetSupportId, includeEarlier, forgetDone } = command;
+        // Deleting what was sent belongs to turning sharing off.
+        if (forget === true && sharing !== "dont_share") {
+          return { ok: false, error: { code: "invalid_request" satisfies CommandErrorCode, message: "forget goes with sharing: dont_share" } };
+        }
+        const change = {
+          ...(collect !== undefined && { collect }),
+          ...(crashSeen && { crashSeen }),
+          ...(sharing !== undefined && { sharing }),
+          ...(forget && { forget }),
+          ...(asked && { asked }),
+          ...(resetSupportId && { resetSupportId }),
+          ...(includeEarlier && { includeEarlier }),
+          ...(forgetDone && { forgetDone }),
+        };
+        return { ok: true, data: this.store.updateSettings(change) satisfies DiagnosticsSettingsResult };
       }
+      case "diagnostics_mark_sent":
+        return { ok: true, data: { marked: this.store.markSent(command.ids, command.result) } };
       case "report_diagnostic":
         this.store.report(command.report, command.appVersion);
         return { ok: true, data: null };
@@ -130,10 +146,10 @@ export class EngineDiagnostics {
   }
 }
 
-export type DiagnosticsCommand = Extract<Command, { type: "diagnostics_delete" | "diagnostics_settings" | "report_diagnostic" }>;
+export type DiagnosticsCommand = Extract<Command, { type: "diagnostics_delete" | "diagnostics_settings" | "diagnostics_mark_sent" | "report_diagnostic" }>;
 
 export const isDiagnosticsCommand = (command: Command): command is DiagnosticsCommand =>
-  command.type === "diagnostics_delete" || command.type === "diagnostics_settings" || command.type === "report_diagnostic";
+  command.type === "diagnostics_delete" || command.type === "diagnostics_settings" || command.type === "diagnostics_mark_sent" || command.type === "report_diagnostic";
 
 
 /** The usage action of a command; undefined for one that is not counted. */

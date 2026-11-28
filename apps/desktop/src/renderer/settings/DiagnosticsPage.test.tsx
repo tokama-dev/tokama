@@ -29,13 +29,10 @@ const button = (name: string) => $$("button").find((b) => b.textContent === name
 const HOUR = 60 * 60 * 1000;
 
 const envelope = {
-  schemaVersion: 1,
-  installId: "install_00000000-0000-7000-8000-000000000001",
+  schemaVersion: 2,
   sessionId: "session_00000000-0000-7000-8000-000000000002",
   appVersion: "0.1.0",
   engineVersion: "0.1.0",
-  clis: [],
-  machine: { os: "macos", osVersion: "15.2", distro: null, arch: "arm64", cpu: { family: "Apple M3 Pro", cores: 12 }, ramGb: "16-32", gpu: null },
 };
 const id = (n: number) => `diag_00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const make = (n: number, ago: number, body: object): DiagnosticsItem => {
@@ -54,7 +51,7 @@ function render(options: { items?: DiagnosticsItem[]; collect?: boolean; connect
   let collect = options.collect ?? true;
   const fake = fakeBridge(options.connection ?? CONNECTED, {
     loadDiagnostics: async () => ({ ok: true, items }),
-    reply: (query): Reply | undefined => (query.type === "diagnostics_settings" ? { ok: true, data: { collect, installId: envelope.installId, crashWaiting: false } } : undefined),
+    reply: (query): Reply | undefined => (query.type === "diagnostics_settings" ? { ok: true, data: { collect, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: null } } : undefined),
     commandReply: (command) => {
       const c = command as { type: string; collect?: boolean; all?: true };
       if (c.type === "diagnostics_settings" && c.collect !== undefined) collect = c.collect;
