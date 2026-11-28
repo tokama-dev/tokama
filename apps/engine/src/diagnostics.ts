@@ -178,7 +178,12 @@ export class EngineDiagnostics {
   /** A new id (Share or Reset) starts a session of its own: its events would otherwise belong to a session the receiver never saw begin. */
   private renewed(): void {
     // A start still being written lands under the new id by itself.
-    if (!this.sessionStarted || this.startPending) return;
+    if (!this.sessionStarted) return;
+    if (this.startPending) {
+      // The pending start carries the run's reason under the new id.
+      this.runReason = "start";
+      return;
+    }
     const reason = this.runReason;
     this.runReason = "start";
     void this.writeSessionStart(reason, "desktop", this.store.previousAppVersion);

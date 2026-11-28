@@ -177,6 +177,11 @@ describe("the start of a session", () => {
     release();
     await settle();
     expect(starts(diagnostics)).toEqual([expect.objectContaining({ reason: "first_run", sessionId: diagnostics.store.sessionId })]);
+    // The pending start used the run's reason, so a later new id is a plain start.
+    clock.advance(1000);
+    settings(diagnostics, { resetSupportId: true });
+    await settle();
+    expect(starts(diagnostics).map((entry) => entry.reason).sort()).toEqual(["first_run", "start"]);
   });
 
   it("is not recorded for turning sharing off, which makes no id", async () => {
