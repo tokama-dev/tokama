@@ -5,7 +5,7 @@
 import { expect } from "vitest";
 import { flow } from "./harness.js";
 
-flow("shows Claude Code's launch settings from the engine, and Codex as not supported yet", async ({ page, resize, screenshot }) => {
+flow("shows the launch settings of Claude Code and Codex CLI from the engine", async ({ page, resize, screenshot }) => {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "AI CLIs" }).click();
   const rows = page.locator(".ai-clis-list .ai-cli-row");
@@ -29,7 +29,13 @@ flow("shows Claude Code's launch settings from the engine, and Codex as not supp
   await screenshot("11-ai-clis");
 
   await rows.filter({ hasText: "Codex" }).click();
-  await detail.getByText("Tokama cannot run this CLI yet.").waitFor();
+  await detail.getByRole("heading", { name: "Codex CLI", level: 2 }).waitFor();
+  const codex = await detail.innerText();
+  expect(codex).toContain("--no-daemon exec");
+  expect(codex).toContain("--strict-config");
+  expect(codex).toContain("Step prompt: stdin");
+  expect(codex).not.toContain("Tokama cannot run this CLI yet.");
+  expect(codex).not.toMatch(/dangerously|--trust|danger-full-access|--add-dir/);
   await screenshot("11-ai-clis-codex");
   // The macOS CI screen: narrower, and the three panes still fit.
   await rows.filter({ hasText: "Claude" }).click();

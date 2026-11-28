@@ -438,6 +438,17 @@ describe("health from the setup", () => {
     expect(cliIssuesOf(undefined)).toEqual([]);
   });
 
+  it("lists a missing CLI only while no other CLI is ready, and a logged-out one always", () => {
+    const clis = (claude: { installed: boolean; loggedIn: boolean }, codex: { installed: boolean; loggedIn: boolean }) => ({ git: { ok: true }, clis: [{ cliId: "claude-code", ...claude }, { cliId: "codex-cli", ...codex }], config: [] }) as never;
+    expect(cliIssuesOf(clis({ installed: true, loggedIn: true }, { installed: false, loggedIn: false }))).toEqual([]);
+    expect(cliIssuesOf(clis({ installed: false, loggedIn: false }, { installed: true, loggedIn: true }))).toEqual([]);
+    expect(cliIssuesOf(clis({ installed: true, loggedIn: true }, { installed: true, loggedIn: false }))).toEqual([{ cliId: "codex-cli", kind: "logged_out" }]);
+    expect(cliIssuesOf(clis({ installed: false, loggedIn: false }, { installed: false, loggedIn: false }))).toEqual([
+      { cliId: "claude-code", kind: "not_installed" },
+      { cliId: "codex-cli", kind: "not_installed" },
+    ]);
+  });
+
   it("shows a CLI that did not answer as a problem, not as logged out", () => {
     expect(cliIssuesOf(slow as never)).toEqual([]);
     expect(healthProblemsOf(slow as never)).toEqual([{ title: "Claude Code didn't answer", detail: "Claude Code didn't answer in time." }]);
