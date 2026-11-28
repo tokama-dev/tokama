@@ -81,6 +81,18 @@ describe("the sharing question", () => {
     expect(dialog()).not.toBeNull();
   });
 
+  it("does not show the dialog when the asking is not stored, so it comes at the next start", async () => {
+    for (const reply of [async () => ({ ok: false, error: { code: "timeout", message: "no reply" } }), async () => Promise.reject(new Error("gone"))]) {
+      const app = start();
+      app.command.mockImplementation(reply);
+      await app.show();
+      expect(app.command).toHaveBeenCalledTimes(1);
+      expect(dialog()).toBeNull();
+      act(() => root.unmount());
+      root = createRoot(container);
+    }
+  });
+
   it("has two outlined buttons of one kind and none focused: the focus is on the title", async () => {
     const app = start();
     await app.show();

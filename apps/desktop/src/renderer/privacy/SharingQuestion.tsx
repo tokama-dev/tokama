@@ -44,8 +44,10 @@ export function useSharingQuestion(bridge: TokamaBridge, connection: ConnectionS
       if (!current) return;
       if (!unanswered && !older) return settle({ kind: "done" });
       // Closing the app without an answer counts as one asking. The count is stored before the dialog shows, so a quit right after it appears cannot lose it.
-      await bridge.command({ type: "diagnostics_settings", asked: true }).catch(() => undefined);
+      // When it is not stored (the engine went away, or the store failed), the dialog waits for the next start.
+      const stored = await bridge.command({ type: "diagnostics_settings", asked: true }).catch(() => undefined);
       if (!current) return;
+      if (stored === undefined || !stored.ok) return settle({ kind: "done" });
       settle({ kind: "asking", update: unanswered && usedBefore });
     })();
     return () => {
