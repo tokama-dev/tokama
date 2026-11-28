@@ -151,10 +151,21 @@ export function stepRef(subject: Pick<WorkflowSubject, "builtin">, step: StepSig
   return { id: subject.builtin ? step.id : null, index: position + 1, of, role: builtinAgentIds.has(step.agentId) ? step.agentId : "custom" };
 }
 
-// After a public prefix only letters, digits, dots and hyphens: no `:` or `/`, so a fine-tune id or
-// an ARN is `custom`. `o1` to `o9` match exactly, so `orders-model` does not. The aliases are the
-// words agent files use for a Claude model.
-const CLOUD_MODEL = /^(?:(?:(?:us|eu|apac|global)\.anthropic\.claude-|claude-|gpt-|codex-)[a-z0-9.-]{1,40}|o[1-9](?:-[a-z0-9.-]{1,40})?|sonnet|opus|haiku|fable)$/;
+// Each family has one shape made of numbers and fixed words, so a deployment or gateway name a
+// team chose (`gpt-4o-northwind-prod`), a fine-tune id (`:`) and an ARN (`/`) are `custom`. `o1` to
+// `o9` match exactly, so `orders-model` does not. The aliases are the words agent files use for a
+// Claude model.
+const CLAUDE = "(?:(?:opus|sonnet|haiku|fable)-)?\\d{1,2}(?:-\\d{1,2})?(?:-(?:opus|sonnet|haiku|fable))?(?:-\\d{8}|-latest)?";
+const DATE = "\\d{4}-\\d{2}-\\d{2}";
+const CLOUD_SHAPES = [
+    `claude-${CLAUDE}`,
+    `(?:us|eu|apac|global)\\.anthropic\\.claude-${CLAUDE}(?:-v\\d{1,2})?`,
+    `gpt-\\d{1,2}(?:\\.\\d{1,2})?o?(?:-(?:mini|nano|pro|turbo|codex|preview|chat-latest|${DATE}|\\d{4}))*`,
+    `o[1-9](?:-(?:mini|pro|preview|${DATE}))*`,
+    `codex(?:-(?:mini|max|latest|${DATE}))+`,
+    "sonnet|opus|haiku|fable",
+];
+const CLOUD_MODEL = new RegExp(`^(?:${CLOUD_SHAPES.map((shape) => `(?:${shape})`).join("|")})$`);
 const MODEL_CHARS = /^[a-z0-9][a-z0-9._:-]{0,47}$/;
 
 /** Models people run on Ollama, by name before the tag; one that is not here is `custom`. */

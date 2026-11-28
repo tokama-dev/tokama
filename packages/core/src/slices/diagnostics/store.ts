@@ -267,7 +267,8 @@ export class DiagnosticsStore {
       : v1?.success
         ? // Entries of the install-id period are not for any support id to take later.
           { ...freshSettings(v1.data.collect), crashSeenAt: v1.data.crashSeenAt, idsMade: 2 }
-        : freshSettings(firstUse);
+        : // A file that did not load may have held earlier ids: no entry may be added under a new one.
+          { ...freshSettings(firstUse), idsMade: firstUse ? 0 : 2 };
 
     const kept: Kept[] = [];
     let dropped = false;

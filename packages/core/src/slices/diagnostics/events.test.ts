@@ -78,7 +78,7 @@ describe("ItemEndReasonSchema", () => {
 
 describe("modelLabel", () => {
   it("keeps the names of cloud models that start with a public prefix", () => {
-    for (const model of ["claude-sonnet-5-5", "claude-opus-4-5-20251101", "us.anthropic.claude-sonnet-4-5-v1", "eu.anthropic.claude-haiku-4-5", "apac.anthropic.claude-opus-4", "global.anthropic.claude-sonnet-5", "gpt-5", "gpt-4o-mini", "o1", "o3-mini", "o9-preview", "codex-mini-latest"]) {
+    for (const model of ["claude-sonnet-5-5", "claude-opus-4-5-20251101", "us.anthropic.claude-sonnet-4-5-v1", "eu.anthropic.claude-haiku-4-5", "apac.anthropic.claude-opus-4", "global.anthropic.claude-sonnet-5", "gpt-5", "gpt-4o-mini", "o1", "o3-mini", "o9-preview", "codex-mini-latest", "claude-3-5-sonnet-20241022", "claude-3-haiku", "gpt-5-codex", "gpt-4.1-2025-04-14", "o1-preview"]) {
       expect(modelLabel("claude-code", model)).toBe(model);
       expect(modelLabel("codex-cli", model)).toBe(model);
     }
@@ -91,7 +91,7 @@ describe("modelLabel", () => {
   });
 
   it("makes anything else custom, and never lets a name the user chose through", () => {
-    for (const model of ["northwind-finetune", "claude", "claude-", "Claude-Opus", "o0", "o10", "o1x", "orders-model", "gpt", "my claude-model", "claude-orders-api/billing", "claude-opus-4-5[1m]", "claude-3:ft-acme", "gpt-4o:ft:acme::abc", "us.anthropic.claude-sonnet-4-5-v1:0", "arn:aws:bedrock:us-east-1:1:inference-profile/us.anthropic.claude-x", "xx.anthropic.claude-sonnet", `claude-${"x".repeat(60)}`, "https://x.example/claude-1"]) {
+    for (const model of ["gpt-4o-northwind-prod", "claude-acme-litellm-alias", "o3-orders-team", "codex-mini-contoso", "us.anthropic.claude-northwind-ft", "claude-sonnet-northwind", "gpt-5-contoso", "northwind-finetune", "claude", "claude-", "Claude-Opus", "o0", "o10", "o1x", "orders-model", "gpt", "my claude-model", "claude-orders-api/billing", "claude-opus-4-5[1m]", "claude-3:ft-acme", "gpt-4o:ft:acme::abc", "us.anthropic.claude-sonnet-4-5-v1:0", "arn:aws:bedrock:us-east-1:1:inference-profile/us.anthropic.claude-x", "xx.anthropic.claude-sonnet", `claude-${"x".repeat(60)}`, "https://x.example/claude-1"]) {
       expect(modelLabel("claude-code", model)).toBe("custom");
     }
   });
