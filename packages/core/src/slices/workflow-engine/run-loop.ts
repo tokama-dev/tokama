@@ -488,9 +488,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /** The headline of a reply too long for `readItemFile`, read from its end; undefined for any other unreadable file. */
-  const headlineOfLongReply = async (itemId: ItemId, rel: string, planAsked: boolean): Promise<ParsedHeadline | undefined> => {
+  const headlineOfLongReply = async (itemId: ItemId, rel: string, planAsked: boolean, kind: BlockKind): Promise<ParsedHeadline | undefined> => {
     const read = await readTextTail(itemPath(itemId, rel), { maxBytes: FEEDBACK_MAX_BYTES, maxLines: Number.MAX_SAFE_INTEGER, countLinesUpTo: 0 });
-    return read.ok && read.value.totalBytes > ITEM_FILE_MAX_BYTES ? parseHeadlineOfTail(read.value.text, read.value.totalBytes, planAsked) : undefined;
+    return read.ok && read.value.totalBytes > ITEM_FILE_MAX_BYTES ? parseHeadlineOfTail(read.value.text, read.value.totalBytes, planAsked, kind) : undefined;
   };
 
   // ---- item context -----------------------------------------------------------------------
@@ -994,9 +994,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const whole = await readItemFile(item.id, replyFile);
     const reply = whole ?? "";
     const asked = plansWanted(ctx.template, step);
-    const parsed = whole === undefined ? await headlineOfLongReply(item.id, replyFile, asked) : parseHeadline(whole, asked);
-    const document = ctx.template.steps.at(-1)?.id === stepId && ctx.template.finish.some((finish) => finish === "findings" || finish === "document");
     const kind = blockKindOf(ctx.template, step);
+    const parsed = whole === undefined ? await headlineOfLongReply(item.id, replyFile, asked, kind) : parseHeadline(whole, asked, kind);
+    const document = ctx.template.steps.at(-1)?.id === stepId && ctx.template.finish.some((finish) => finish === "findings" || finish === "document");
     const said = (approvesText = false, noChangeOffered = false): Said | undefined =>
       saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.template, step), reviewAsked: kind === "review", findingsAsked: kind === "findings" });
     switch (step.doneWhen) {
