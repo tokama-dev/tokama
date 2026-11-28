@@ -67,7 +67,7 @@ async function engine(checks: HealthChecks = async () => ({ git: { ok: true }, c
   return { client, stop, dir };
 }
 
-async function list(client: EngineClient, query: { types?: ("error" | "warning" | "usage" | "crash")[] } = {}) {
+async function list(client: EngineClient, query: { types?: ("error" | "warning" | "usage" | "crash")[]; unsent?: true } = {}) {
   const reply = await client.query({ type: "diagnostics_list", ...query });
   if (!reply.ok) throw new Error(reply.error.message);
   return reply.data;
@@ -88,7 +88,8 @@ describe("engine diagnostics", () => {
     expect(reported).toEqual({ ok: true, data: null });
     const listed = await list(client);
     expectClean(JSON.stringify(listed));
-    expect(listed.entries).toMatchObject([{ type: "error", source: "renderer", where: "uncaught", appVersion: "0.4.2", engineVersion: "0.4.2", machine: MACHINE }]);
+    expect(listed.entries).toMatchObject([{ type: "error", source: "renderer", where: "uncaught", appVersion: "0.4.2", engineVersion: "0.4.2" }]);
+    expect(listed.machine).toEqual(MACHINE);
     await stop();
     expectClean(diagnosticsFiles());
   });
@@ -121,8 +122,12 @@ describe("engine diagnostics", () => {
     const usage = (await list(second.client, { types: ["usage"] })).entries;
     expect(usage).toHaveLength(1);
     expect(usage[0]).toMatchObject({ type: "usage", counts: expect.arrayContaining([{ action: "remove_repo", count: 1 }, { action: "expand_view", count: 2 }]) });
-    const [warning] = (await list(second.client, { types: ["warning"] })).entries;
-    expect(warning).toMatchObject({ code: "renderer_unresponsive", clis: [{ cliId: "claude-code", version: "2.1.331" }] });
+    // The AI tools are read when a client asks for the setup.
+    expect((await second.client.query({ type: "setup" })).ok).toBe(true);
+    const listed = await list(second.client, { types: ["warning"] });
+    expect(listed.entries[0]).toMatchObject({ code: "renderer_unresponsive" });
+    // The AI tools are the list's, not each entry's.
+    expect(listed.clis).toEqual([{ cliId: "claude-code", version: "2.1.331" }]);
     // A clean stop leaves no crash.
     expect((await list(second.client, { types: ["crash"] })).entries).toEqual([]);
   });
@@ -151,6 +156,22 @@ describe("engine diagnostics", () => {
     expect((await list(client)).entries).toEqual([]);
     expect(await client.query({ type: "diagnostics_settings" })).toMatchObject({ ok: true, data: { collect: false, crashWaiting: false } });
     expect(events).toContain("setup_changed");
+  });
+
+  it("answers the sharing commands, marks entries sent, and refuses forget without Don't share", async () => {
+    const { client } = await engine();
+    const shared = await client.command({ type: "diagnostics_settings", sharing: "share" });
+    expect(shared).toMatchObject({ ok: true, data: { sharing: { answer: "share", listVersion: 1 }, supportId: expect.stringMatching(/^support_/) } });
+    expect(await client.command({ type: "diagnostics_settings", sharing: "share", forget: true })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    await client.command({ type: "report_diagnostic", report: { type: "warning", source: "desktop", code: "renderer_unresponsive" } });
+    await client.command({ type: "report_diagnostic", report: { type: "warning", source: "desktop", code: "index_rebuilt" } });
+    const [newest, oldest] = (await list(client)).entries;
+    expect(await client.command({ type: "diagnostics_mark_sent", ids: [oldest!.id], result: "sent" })).toEqual({ ok: true, data: { marked: 1 } });
+    expect((await list(client, { unsent: true })).entries.map((entry) => entry.id)).toEqual([newest!.id]);
+    expect((await list(client)).marks).toEqual({ [oldest!.id]: { state: "sent", at: expect.any(Number) } });
+    const off = await client.command({ type: "diagnostics_settings", sharing: "dont_share", forget: true });
+    expect(off).toMatchObject({ ok: true, data: { supportId: null, pendingForget: (shared as { data: { supportId: string } }).data.supportId } });
+    expect(await client.command({ type: "diagnostics_settings", forgetDone: true })).toMatchObject({ ok: true, data: { pendingForget: null } });
   });
 
   it("keeps sample entries of every type in sample mode, in its engine dir and never in the Tokama home", async () => {
