@@ -75,7 +75,13 @@ export interface AiCliAdapter {
   /** The oldest version that runs everything Tokama asks of it. */
   readonly minimumVersion?: string;
   /** Absent: this CLI cannot run agents yet, so `collectAiCliAdapters` leaves the adapter out and the engine lists the CLI as not supported. */
-  createRuntime?(options: { runner: ProcessRunner; tokamaHome: string; closedDirs: readonly string[] }): AgentRuntime;
+  createRuntime?(options: {
+    runner: ProcessRunner;
+    tokamaHome: string;
+    closedDirs: readonly string[];
+    /** The folders of every repo set up now, read at each call: a call cannot read the environment files of a repo it does not work in. */
+    repoRoots?: () => readonly string[];
+  }): AgentRuntime;
   /** Why an agent with these limits cannot run on this CLI, in plain words; undefined when it can. Absent: every limit can run. */
   limitsProblem?(limits: ToolLimits): string | undefined;
   /** Installed and logged in, read-only. */

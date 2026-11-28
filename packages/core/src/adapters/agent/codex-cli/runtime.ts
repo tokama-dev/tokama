@@ -29,6 +29,8 @@ export interface CodexCliOptions {
   readonly tokamaHome?: string;
   /** Other absolute folders closed to the agent's commands, e.g. the engine's socket and token folder. */
   readonly closedDirs?: readonly string[];
+  /** The folders of every repo set up now, read at each call. Their environment files are closed to the call's commands. */
+  readonly repoRoots?: () => readonly string[];
   /** The process table the stop reads the CLI's tree from. Default: the system's. */
   readonly table?: ProcessTable;
   /** Whether this machine can run Codex CLI's sandbox for a call that does or does not edit. Default: checked through `runner`. */
@@ -135,8 +137,10 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       }
       const cleanup = () => rmSync(tempDir, { recursive: true, force: true });
       // The working directory of an item lies inside its repo, and the repo's own `.env` files are one `../` away.
+      // Every configured repo is closed too: a command in one item must not read the `.env` of another repo.
       const repoRoot = await repoRootOf(runner, request.cwd, signal);
-      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, tempDir, ...(repoRoot !== undefined && { envRoots: [repoRoot] }) });
+      const envRoots = [...new Set([...(repoRoot === undefined ? [] : [repoRoot]), ...(options.repoRoots?.() ?? []).map((root) => resolve(root))])];
+      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, tempDir, ...(envRoots.length > 0 && { envRoots }) });
       if (!args.ok) {
         cleanup();
         yield refused(args.error);

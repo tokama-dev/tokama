@@ -144,7 +144,7 @@ export class RealEngine {
     for (const item of items.list()) project(item);
     this.unsubscribe = items.subscribe(project);
 
-    const runtime = options.runtime ?? defaultRuntime(options.runner, options.home, options.engineDir);
+    const runtime = options.runtime ?? defaultRuntime(options.runner, options.home, options.engineDir, undefined, () => this.config.repos.map((repo) => repo.path));
     const sshAuthSock = "sshAuthSock" in options ? options.sshAuthSock : process.env["SSH_AUTH_SOCK"];
     this.git = createGit({ runner: options.runner });
     this.loop = createRunLoop({
@@ -368,14 +368,14 @@ export class RealEngine {
 }
 
 /** The runtime of the adapter for the CLI the agent runs on, made once per CLI. Keyed on where the agent runs, never on the CLI that drives a local model. */
-export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters): (agent: Agent) => AgentRuntime | undefined {
+export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, repoRoots?: () => readonly string[]): (agent: Agent) => AgentRuntime | undefined {
   const runtimes = new Map<AiCliId, AgentRuntime>();
   return (agent) => {
     const adapter = list.find((candidate) => candidate.id === agent.cliId);
     if (adapter === undefined) return undefined;
     let runtime = runtimes.get(adapter.id);
     if (runtime === undefined) {
-      runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir] });
+      runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir], ...(repoRoots !== undefined && { repoRoots }) });
       if (runtime !== undefined) runtimes.set(adapter.id, runtime);
     }
     return runtime;

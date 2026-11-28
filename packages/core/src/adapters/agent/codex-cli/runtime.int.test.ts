@@ -151,6 +151,19 @@ describe("createCodexCliRuntime: calls", () => {
     expect(await filesystemOf(dir)).not.toContain(`"${real}/`);
   });
 
+  it("closes the environment files of every repo the engine knows, read at each call", SLOW, async () => {
+    let repos = ["/repos/orders-api"];
+    const rt = runtime(undefined, { repoRoots: () => repos });
+    const filesystem = async () => {
+      const events = await run(rt, request("echo"));
+      const seen = JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { argv: string[] };
+      return seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
+    };
+    expect(await filesystem()).toContain('"/repos/orders-api/**/.env.*"="none"');
+    repos = ["/repos/orders-api", "/repos/billing"];
+    expect(await filesystem()).toContain('"/repos/billing/**/*.env"="none"');
+  });
+
   it("classifies a failure by the CLI's words, and keeps what was used", SLOW, async () => {
     expect(endOf(await run(runtime(), request("auth-failed")))).toMatchObject({ outcome: "failed", errorKind: "auth", error: expect.stringContaining("401") });
     expect(endOf(await run(runtime(), request("quota")))).toMatchObject({ outcome: "failed", errorKind: "quota" });
