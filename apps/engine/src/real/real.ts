@@ -362,7 +362,7 @@ export class RealEngine {
     const agents = agentsFor(config, template);
     const steps = stepProblems(template, agents);
     if (steps.length > 0) return fail("invalid_request", steps.join(" "));
-    const reads = await this.readsFor(command, template, repoId, agents, config);
+    const reads = await this.readsFor(command, template, repoId, agents, config, health.git.version ?? "");
     if (!reads.ok) return reads;
     const started = await this.loop.startItem({ template, repoId, text: command.text, ...(reads.value.length > 0 && { reads: reads.value }) });
     return started.ok ? ok({ itemId: started.value }) : started;
@@ -378,19 +378,31 @@ export class RealEngine {
     mainRepoId: RepoId,
     agents: LoadedAgents,
     config: Config,
+    gitVersion: string,
   ): Promise<Result<ReadRef[], CommandError>> {
     const ids = command.readRepoIds ?? [];
     if (ids.length === 0) return ok([]);
-    const cloud = template.steps.some((step) => {
+    const stepAgents = template.steps.flatMap((step) => {
       const agent = resolveAgent(agents, step.agentId);
-      return agent !== undefined && !("problem" in agent) && runsInCloud(agent.cliId);
+      return agent !== undefined && !("problem" in agent) ? [agent] : [];
     });
+    // Only Claude Code's file tools stay inside the item's folder; another CLI could read the repos' uncommitted work.
+    if (stepAgents.some((agent) => agent.cliId !== "claude-code")) {
+      return fail("reads_not_allowed", `${template.name} reads other repos only on Claude Code for now: one of its agents runs on another CLI.`);
+    }
+    const cloud = stepAgents.some((agent) => runsInCloud(agent.cliId));
     // No repo is local-only in repos.yaml yet; the check is the one a later setting plugs into.
     const checked = checkReadRepoIds({ template, mainRepoId, readRepoIds: ids, repo: (id) => (config.repos.some((repo) => repo.id === id) ? { id } : undefined), cloud });
     if (!checked.ok) return fail(checked.error.code, checked.error.message);
     const reads: ReadRef[] = [];
     for (const id of checked.value) {
       const repo = config.repos.find((candidate) => candidate.id === id)!;
+      // Older git ignores GIT_NO_LAZY_FETCH: a partial clone could fetch while the copy is made or checked.
+      if (!supportsNoLazyFetch(gitVersion)) {
+        const partial = await this.git.partialClone(repo.path);
+        if (!partial.ok) return fail("read_repo_unusable", `${id} cannot be read now: Tokama could not check whether it is a partial clone: ${partial.error.message}`);
+        if (partial.value) return fail("read_repo_unusable", `${id} is a partial clone. Update git to 2.44 or newer to read it.`);
+      }
       const commit = await this.git.revParse(repo.path, `refs/heads/${repo.baseBranch}^{commit}`);
       if (!commit.ok) return fail("read_repo_unusable", `${id} cannot be read now: its folder is missing, or it has no commit on ${repo.baseBranch}.`);
       reads.push({ repoId: id, baseBranch: repo.baseBranch, commit: commit.value });

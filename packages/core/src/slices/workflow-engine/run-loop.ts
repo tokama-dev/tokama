@@ -616,17 +616,27 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const stop = (repoId: string, what: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${what} the read-only copy of ${repoId}. The copy is kept in the item's folder.` });
     for (const copy of copies.value) {
       const recorded = ctx.item.readCopies?.some((c) => c.repoId === copy.repoId) === true;
-      if (options.remake || !recorded) {
-        const made = await createReadCopy(git, copy, { fresh: !recorded });
-        if (!made.ok) return made.error.reason === "folder" ? stop(copy.repoId, "something changed") : options.problem(`Cannot make the read-only copy of ${copy.repoId}: ${detail(made.error.message)}`);
-        if (!recorded) {
-          const dir = posix.join(posix.dirname(ctx.item.worktrees[0]!.dir), copy.repoId);
-          ctx = { ...ctx, item: append(ctx.item.id, [{ type: "read_copy_added", repoId: copy.repoId, dir }]) };
-        }
+      // Made now (nothing of it was recorded: no agent has seen the path), or made again after it was deleted.
+      const make = async (): Promise<Next | undefined> => {
+        const made = await createReadCopy(git, copy, { fresh: true });
+        return made.ok ? undefined : options.problem(`Cannot make the read-only copy of ${copy.repoId}: ${detail(made.error.message)}`);
+      };
+      if (!recorded) {
+        const problem = await make();
+        if (problem !== undefined) return problem;
+        const dir = posix.join(posix.dirname(ctx.item.worktrees[0]!.dir), copy.repoId);
+        ctx = { ...ctx, item: append(ctx.item.id, [{ type: "read_copy_added", repoId: copy.repoId, dir }]) };
+        continue;
       }
+      // One look at each recorded copy: the whole tree is hashed, so it is not done twice.
       const state = await checkReadCopy(git, copy);
       if (!state.ok) return options.problem(`Cannot check the read-only copy of ${copy.repoId}: ${detail(state.error)}`);
-      if (state.value !== "unchanged") return stop(copy.repoId, state.value === "missing" ? "something removed" : "something changed");
+      if (state.value === "changed") return stop(copy.repoId, "something changed");
+      if (state.value === "missing") {
+        if (!options.remake) return stop(copy.repoId, "something removed");
+        const problem = await make();
+        if (problem !== undefined) return problem;
+      }
     }
     return undefined;
   };
@@ -647,6 +657,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const repo = item === undefined ? undefined : deps.repo(item.repoIds[0]!);
       if (item === undefined || item.reads === undefined || item.outcome === undefined || main === undefined || repo === undefined) return;
       const folder = join(repo.path, ...posix.dirname(main.dir).split("/"));
+      // Nothing to do (and no git to run) once the item's folder is gone: each start looks at every old item.
+      if (!existsSync(folder)) return;
       let kept = false;
       for (const read of item.reads) {
         const other = deps.repo(read.repoId);
@@ -668,7 +680,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         }
       }
       await finisher.settled(itemId);
-      if (!kept) await removeItemFolder(folder);
+      if (!kept) {
+        const removed = await removeItemFolder(folder);
+        if (!removed.removed) deps.log?.(`item ${itemId}: the item folder was kept: ${detail(removed.left.join(", "))} is still in it`);
+      }
     })()
       .catch((error: unknown) => deps.log?.(`item ${itemId}: the read-only copies were not removed: ${String(error)}`))
       .finally(() => releasing.delete(itemId));

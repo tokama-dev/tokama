@@ -41,7 +41,8 @@ export async function createReadCopy(git: Git, copy: ReadCopy, options: { readon
   if (!options.fresh) {
     const state = await checkReadCopy(git, copy);
     if (state.ok && state.value === "unchanged") return ok(undefined);
-    if (state.ok && state.value === "changed") return refuse("folder", `The folder ${basename(copy.path)} is not an unchanged copy.`);
+    if (!state.ok) return refuse("folder", `The copy ${basename(copy.path)} could not be checked: ${state.error}`);
+    if (state.value === "changed") return refuse("folder", `The folder ${basename(copy.path)} is not an unchanged copy.`);
   }
   const known = await git.revParse(copy.repoPath, `${copy.commit}^{commit}`);
   if (!known.ok) return refuse("commit", `The repo no longer has the commit ${copy.commit.slice(0, 12)}.`);

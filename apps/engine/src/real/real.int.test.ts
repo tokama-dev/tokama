@@ -602,6 +602,12 @@ finish: [commit]
     expect(await code({ readRepoIds: ["orders-api" as never] })).toBe("invalid_request");
     expect(runtime.requests).toHaveLength(0);
 
+    // An Ask whose agent runs on another CLI cannot read other repos: only Claude Code keeps its file tools in the item's folder.
+    mkdirSync(join(home, "agents"));
+    writeFileSync(join(home, "agents", "architect.md"), "---\nformat: 1\nname: Architect\nruns_on: codex-cli\nmodel: gpt-5-codex\ntools: read-only\n---\nYou answer.\n");
+    expect(await code({ readRepoIds: ["payments-api" as never] })).toBe("reads_not_allowed");
+    rmSync(join(home, "agents"), { recursive: true });
+
     const itemId = await start(client, { templateId: "builtin/ask", text: "Why is the name cut?", readRepoIds: ["payments-api", "inventory-service"] as never });
     const done = await waitItem(client, itemId, (current) => current.state === "done", "the Ask to finish");
     expect(done.reads?.map((read) => [read.repoId, read.folder, read.role, read.branch])).toEqual([
