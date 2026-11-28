@@ -166,6 +166,15 @@ describe("DiagnosticsStore", () => {
     expect(readFileSync(join(dir, ENTRIES_FILE), "utf8")).toBe("");
   });
 
+  it("keeps collecting on while the answer is Share", async () => {
+    const store = await open();
+    store.updateSettings({ collect: false });
+    expect(store.updateSettings({ sharing: "share" }).collect).toBe(true);
+    expect(store.updateSettings({ collect: false }).collect).toBe(true);
+    store.updateSettings({ sharing: "dont_share" });
+    expect(store.updateSettings({ collect: false }).collect).toBe(false);
+  });
+
   it("stops writing when collecting is off, and keeps the switch across restarts", async () => {
     const store = await open();
     store.count("approve");
@@ -635,7 +644,7 @@ describe("DiagnosticsStore", () => {
       expect(entry).not.toHaveProperty("machine");
       // Both files are written anew: no install id stays on disk.
       expect(allFiles()).not.toContain("install_");
-      expect(JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8"))).toMatchObject({ schemaVersion: 2, collect: false, crashSeenAt: 5 });
+      expect(JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8"))).toMatchObject({ schemaVersion: 2, collect: true, crashSeenAt: 5 });
       expect(lines()).toEqual([entry]);
     });
 

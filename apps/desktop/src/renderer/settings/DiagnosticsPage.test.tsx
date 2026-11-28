@@ -378,6 +378,13 @@ describe("DiagnosticsPage", () => {
       expect(opened).toBe(1);
     });
 
+    it("answer Share with collecting off keeps the switch and shows no note", async () => {
+      const page = render({ items: SHARED, settings: { ...SHARING_ON, collect: false } });
+      await page.show();
+      expect($("[role=switch]")).not.toBeNull();
+      expect($(".dg-collect-note")).toBeNull();
+    });
+
     it("with nothing listed, shows the empty state and the note, and no switch", async () => {
       const page = render({ items: [], settings: SHARING_ON });
       await page.show();

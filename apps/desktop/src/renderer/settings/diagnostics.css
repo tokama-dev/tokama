@@ -332,8 +332,8 @@ div.dg-bar-end {
 }
 
 .dg-line-text {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 16rem;
 }
 
 .dg-line-text strong {

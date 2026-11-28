@@ -192,7 +192,8 @@ export function DiagnosticsPage({ bridge, connection, onOpenPrivacy, now: fixedN
   };
 
   // While sharing is on, collecting cannot be off, so the switch is not shown; the note says why.
-  const collectEnd = answerIsShare ? (
+  // A stored state with Share and collecting off keeps the switch: the note would be false.
+  const collectEnd = answerIsShare && settings?.collect === true ? (
     phase === "on" ? (
       <span className="dg-collect-note">
         {TEXT.collectOn}{" "}

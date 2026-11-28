@@ -78,6 +78,17 @@ async function share(sender: ReturnType<typeof setup>["sender"]): Promise<void> 
   expect(await sender.setAnswer("share")).toEqual({ ok: true });
 }
 
+describe("the Share answer", () => {
+  it("also turns collecting on in the same command", async () => {
+    const { sender, fake } = setup();
+    expect(await sender.setAnswer("share")).toEqual({ ok: true });
+    expect(fake.calls).toContainEqual({ type: "diagnostics_settings", sharing: "share", collect: true });
+    fake.calls.length = 0;
+    expect(await sender.setAnswer("dont_share")).toEqual({ ok: true });
+    expect(fake.calls[0]).not.toHaveProperty("collect");
+  });
+});
+
 describe("what is posted, and when", () => {
   it("posts nothing before an answer, and nothing after Don't share", async () => {
     const { sender, post } = setup();

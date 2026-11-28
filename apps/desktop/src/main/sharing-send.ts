@@ -313,7 +313,7 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
           // Deleted before the answer changes, while the sender is paused and nothing is in flight: a delete that fails
           // stops the change, so an entry that may have reached the receiver never stays free for a manual send.
           if (answer === "dont_share" && !(await deleteUnsentOfPeriod(client, before.data))) return { ok: false, reason: "failed" };
-          const reply = await client.command({ type: "diagnostics_settings", sharing: answer, ...(forget && { forget: true as const }) });
+          const reply = await client.command({ type: "diagnostics_settings", sharing: answer, ...(answer === "share" && { collect: true as const }), ...(forget && { forget: true as const }) });
           if (!reply.ok) return { ok: false, reason: "failed" };
           failing = undefined;
           if (answer === "share") sendDue = Math.min(sendDue ?? Infinity, clock.now() + FIRST_SEND_MS);

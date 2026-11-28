@@ -162,7 +162,8 @@ describe("sharingLine", () => {
     expect(line({ status: failing(40), items: [item(60_000)] })).toMatchObject({ lead: "No connection for 30 days or more.", text: "The oldest entries were dropped to stay within 30 days and 2 MB. They were never sent." });
     // A failure of 3 days is the plain "Could not send". With nothing waiting there is nothing to say.
     expect(line({ status: failing(3), items: [item(60_000)] })?.lead).toMatch(/^Could not send since/);
-    expect(line({ status: failing(40), items: [] })?.lead).toBe("Could not send since " + when(NOW - 40 * DAY, NOW) + ".");
+    // Once the list is cleared the failure shows nothing: the line goes back to "Sharing is on".
+    expect(line({ status: failing(40), items: [] })?.lead).toBe("Sharing is on.");
     // An old answer with no failure the sender saw (the app was closed for a month) is not a lost connection.
     const old = settings({ sharing: { answer: "share", listVersion: 1, answeredAt: NOW - 40 * DAY, asked: 0 }, sharingSince: NOW - 40 * DAY });
     expect(line({ settings: old, items: [item(60_000)] })?.lead).toBe("Sharing is on.");
@@ -181,7 +182,7 @@ describe("sharingLine", () => {
 
   it("a failure that is being retried comes before the offer, and a notice before both", () => {
     const failing: SharingStatus = { sending: false, failing: { since: NOW - 60_000, reason: "server", retryAt: NOW + HOUR } };
-    expect(line({ settings: settings({ canIncludeEarlier: true }), items: [item(2 * HOUR)], status: failing })?.lead).toMatch(/^Could not send since/);
+    expect(line({ settings: settings({ canIncludeEarlier: true }), items: [item(2 * HOUR), item(60_000)], status: failing })?.lead).toMatch(/^Could not send since/);
     expect(line({ status: failing, notice: "Couldn’t add them. Try again." })).toMatchObject({ lead: "Couldn’t add them. Try again.", mark: expect.objectContaining({ symbol: "✕" }) });
   });
 

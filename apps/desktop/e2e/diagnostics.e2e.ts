@@ -175,6 +175,8 @@ async function share(page: Page): Promise<void> {
   await question.waitFor();
   await question.getByRole("button", { name: "Share", exact: true }).click();
   await question.waitFor({ state: "detached" });
+  // The line that confirms the answer goes by itself; the screenshots are taken after it is gone.
+  await page.locator(".sharing-line").waitFor({ state: "detached" });
 }
 
 const sentCells = (page: Page) => page.locator(".dg-sent").allInnerTexts();

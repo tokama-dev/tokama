@@ -150,7 +150,8 @@ export function sharingLine(inputs: LineInputs): Line | undefined {
   if (waiting.length > 0 && status.failing !== undefined && now - status.failing.since >= KEPT_DAYS * DAY_MS) {
     return { mark: WARN, lead: "No connection for 30 days or more.", text: "The oldest entries were dropped to stay within 30 days and 2 MB. They were never sent." };
   }
-  if (status.failing !== undefined) {
+  // With nothing waiting (the list was cleared) the failure has nothing to say.
+  if (status.failing !== undefined && waiting.length > 0) {
     const { since: failedAt, reason, retryAt } = status.failing;
     return {
       mark: WARN,
