@@ -2,7 +2,7 @@
 // `electron`. It exposes `window.tokama` (TokamaBridge) and nothing else: no ipcRenderer, no
 // channel names, no Node.
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { type AboutInfo, type BridgeEvent, CHANNELS, type ConnectionState, type DiagnosticsLoad, type DiagnosticsSaveResult, type DiagnosticsSendResult, type NotificationStatus, type OpenResult, type SharingAnswerResult, type SharingInfo, type SharingSendResult, type ToolsPathInfo, type TokamaBridge, type WhatsNewInfo } from "../shared/bridge.js";
+import { type AboutInfo, type BridgeEvent, CHANNELS, type ConnectionState, type DiagnosticsLoad, type DiagnosticsSaveResult, type DiagnosticsSendResult, type NotificationStatus, type OpenResult, type SharingAnswerResult, type SharingInfo, type SharingSendResult, type SharingStatus, type ToolsPathInfo, type TokamaBridge, type WhatsNewInfo } from "../shared/bridge.js";
 import type { AwayInfo, DesktopState } from "../shared/desktop-state.js";
 import type { InstallResult, UpdateState } from "../shared/update.js";
 
@@ -98,6 +98,7 @@ export const bridge: TokamaBridge = {
   sendSharingNow: () => ipcRenderer.invoke(CHANNELS.sendSharingNow) as Promise<SharingSendResult>,
   resetSupportId: () => ipcRenderer.invoke(CHANNELS.resetSupportId) as Promise<SharingAnswerResult>,
   includeEarlier: () => ipcRenderer.invoke(CHANNELS.includeEarlier) as Promise<SharingAnswerResult>,
+  getSharingStatus: () => ipcRenderer.invoke(CHANNELS.getSharingStatus) as Promise<SharingStatus>,
   getWhatsNew: () => ipcRenderer.invoke(CHANNELS.getWhatsNew) as Promise<WhatsNewInfo>,
   // Only the two values cross, as strings.
   closeWhatsNew: (version, what) => ipcRenderer.invoke(CHANNELS.closeWhatsNew, String(version), String(what)) as Promise<void>,

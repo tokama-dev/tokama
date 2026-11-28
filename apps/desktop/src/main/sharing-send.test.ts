@@ -698,6 +698,79 @@ describe("including the earlier entries", () => {
     await advance(FIRST_SEND_MS);
     expect(EventsBatchSchema.parse(JSON.parse(events().at(-1)?.text ?? "")).events).toHaveLength(2);
   });
+
+  it("does not say ok when the engine changes nothing: sharing is off, a second id was made, or the earlier entries are in already", async () => {
+    const { sender } = setup();
+    record(1);
+    // Sharing is off: the engine would ignore it and still reply ok.
+    expect(await sender.includeEarlier()).toEqual({ ok: false, reason: "failed" });
+    await share(sender);
+    expect(await sender.includeEarlier()).toEqual({ ok: true });
+    // Again: nothing left to include.
+    expect(await sender.includeEarlier()).toEqual({ ok: false, reason: "failed" });
+    // After a reset the new id may not take entries recorded under the first.
+    expect(await sender.resetSupportId()).toEqual({ ok: true });
+    expect(await sender.includeEarlier()).toEqual({ ok: false, reason: "failed" });
+    expect(store.list({ unsent: true }).entries).toHaveLength(0);
+  });
+});
+
+describe("status", () => {
+  it("is idle before anything happens and while it sends nothing", async () => {
+    const { sender } = setup();
+    expect(sender.status()).toEqual({ sending: false });
+    await share(sender);
+    sender.connected();
+    await advance(FIRST_SEND_MS);
+    expect(sender.status()).toEqual({ sending: false });
+  });
+
+  it("says sending while a batch is on its way", async () => {
+    const { sender, state } = setup();
+    await share(sender);
+    record(1);
+    sender.connected();
+    let release: () => void = () => undefined;
+    state.reply = async () => {
+      await new Promise<void>((done) => (release = done));
+      return ok<PostReply | null>({ id: "r_1", accepted: 1, dropped: 0 });
+    };
+    await advance(FIRST_SEND_MS);
+    expect(sender.status()).toEqual({ sending: true });
+    release();
+    await settle();
+    expect(sender.status()).toEqual({ sending: false });
+  });
+
+  it("keeps the time of the first failure, the last reason and the next try, and clears them after a send that works", async () => {
+    const { sender, state } = setup();
+    await share(sender);
+    record(1);
+    sender.connected();
+    state.reply = () => err<PostFailure>({ kind: "network" });
+    const first = clock.now() + FIRST_SEND_MS;
+    await advance(FIRST_SEND_MS);
+    expect(sender.status()).toEqual({ sending: false, failing: { since: first, reason: "network", retryAt: first + HOUR } });
+    state.reply = () => status(503);
+    await advanceTo(first + HOUR);
+    // The second failure moves the next try to 2 hours on, and the reason to the latest; `since` stays.
+    expect(sender.status()).toEqual({ sending: false, failing: { since: first, reason: "busy_today", retryAt: first + HOUR + 2 * HOUR } });
+    state.reply = (options) => ok<PostReply | null>({ id: "r_9", accepted: (JSON.parse(options.text) as { events: unknown[] }).events.length, dropped: 0 });
+    await advanceTo(first + 3 * HOUR);
+    expect(sender.status()).toEqual({ sending: false });
+  });
+
+  it("forgets a failure when sharing is turned off", async () => {
+    const { sender, state } = setup();
+    await share(sender);
+    record(1);
+    sender.connected();
+    state.reply = () => err<PostFailure>({ kind: "timeout" });
+    await advance(FIRST_SEND_MS);
+    expect(sender.status().failing?.reason).toBe("timeout");
+    expect(await sender.setAnswer("dont_share")).toEqual({ ok: true });
+    expect(sender.status()).toEqual({ sending: false });
+  });
 });
 
 describe("stop", () => {

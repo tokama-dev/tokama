@@ -1,14 +1,16 @@
 // The words of Settings > Diagnostics: each entry's type, summary, time and size, and the bottom
 // bar's lines. Pure, so each state's text is tested without the page. Summaries come from the
 // entry's typed fields only; the entry's text is shown as it is elsewhere.
-import type { DiagnosticEntry } from "@tokama/core";
+import type { AgentCallReason, DiagnosticEntry, ItemEndReason } from "@tokama/core";
 import type { DiagnosticsSendFailure } from "../../shared/bridge.js";
+import { backendOf } from "../brand/backends/index.js";
 import { clock, dayLabel, dayStart, localDay, monthName } from "../format/time.js";
 
 /** The type filters. A crash counts as an error: the filter has no type of its own for it. */
-export type ShownType = "error" | "warning" | "usage";
+export type ShownType = "agent_run" | "error" | "warning" | "usage";
 export const TYPE_FILTERS = [
   { id: "all", label: "All" },
+  { id: "agent_run", label: "Agent run" },
   { id: "error", label: "Error" },
   { id: "warning", label: "Warning" },
   { id: "usage", label: "Usage" },
@@ -27,10 +29,11 @@ export const shownType = (entry: DiagnosticEntry): ShownType => {
   switch (entry.type) {
     case "crash":
       return "error";
-    // Listed under Usage until the page has a type for them.
-    case "session_start":
     case "agent_call":
     case "item_outcome":
+      return "agent_run";
+    // A start of Tokama is a count, like the daily summary.
+    case "session_start":
       return "usage";
     case "error":
     case "warning":
@@ -39,7 +42,7 @@ export const shownType = (entry: DiagnosticEntry): ShownType => {
   }
 };
 
-export const TYPE_WORD: Record<ShownType, string> = { error: "Error", warning: "Warning", usage: "Usage" };
+export const TYPE_WORD: Record<ShownType, string> = { agent_run: "Agent run", error: "Error", warning: "Warning", usage: "Usage" };
 
 const SOURCE_WORD = { engine: "engine", desktop: "app", renderer: "window" } as const;
 const WHERE_WORD = {
@@ -70,6 +73,35 @@ const CRASH_WORD = {
   memory_eviction: "was closed to free memory",
 } as const;
 const CRASH_SUBJECT = { engine: "Engine", desktop: "Tokama", renderer: "Window" } as const;
+/** Why an agent run or an item ended as it did; `ok` has no reason to say. */
+const REASON_WORD: Record<AgentCallReason | ItemEndReason, string> = {
+  ok: "",
+  loop_guard: "loop guard",
+  silent: "no output for too long",
+  tool_silent: "a tool call without output",
+  turn_cap: "turn limit",
+  timeout: "time limit",
+  user_stopped: "stopped by you",
+  engine_restart: "engine restarted",
+  quota: "plan quota used up",
+  rate_limit: "rate limit",
+  auth: "not logged in",
+  crash: "the AI tool crashed",
+  sandbox_refused: "the sandbox refused a call",
+  cli_missing: "AI tool not found",
+  output_unreadable: "output not readable",
+  other: "another reason",
+  checks_failed: "checks failed",
+  setup_failed: "setup failed",
+};
+const OUTCOME_WORD = { done: "done", no_action_needed: "needed no action", failed: "failed", stopped: "stopped" } as const;
+
+/** A step by its id ("write-tests" is "Write tests"), or by its place in a workflow of the user's own. */
+const stepWord = ({ id, index }: { readonly id: string | null; readonly index: number }): string => {
+  if (id === null) return `Step ${index}`;
+  const words = id.replace(/[-_]+/g, " ").trim();
+  return words === "" ? `Step ${index}` : words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 /** One line about the entry, from its typed fields. */
 export function summary(entry: DiagnosticEntry): string {
@@ -86,10 +118,15 @@ export function summary(entry: DiagnosticEntry): string {
       return `${CRASH_SUBJECT[entry.source]} ${CRASH_WORD[entry.kind]}`;
     case "session_start":
       return "Tokama started";
-    case "agent_call":
-      return "An agent run ended";
-    case "item_outcome":
-      return "An item ended";
+    case "agent_call": {
+      const reason = REASON_WORD[entry.reason];
+      const cli = `${backendOf(entry.cli.id).name}${entry.cli.version === null ? "" : ` ${entry.cli.version}`}`;
+      return `${stepWord(entry.step)} ${entry.result}${reason === "" ? "" : `: ${reason}`} · ${cli}${entry.attempt > 1 ? ` · attempt ${entry.attempt}` : ""}`;
+    }
+    case "item_outcome": {
+      const reason = entry.reason === null ? "" : REASON_WORD[entry.reason];
+      return `Item ${OUTCOME_WORD[entry.outcome]}${reason === "" ? "" : `: ${reason}`}${entry.endedAt === null ? "" : ` · at ${stepWord(entry.endedAt)}`}`;
+    }
   }
 }
 
@@ -124,9 +161,11 @@ const entries = (count: number) => (count === 1 ? "1 entry" : `${count} entries`
 export const sendLabel = (count: number) => `Send all (${count})`;
 export const sendingLine = (count: number) => `Sending all ${entries(count)}…`;
 export const sentLine = (count: number, kept = 0) =>
-  kept === 0 ? `Sent ${entries(count)}. ${count === 1 ? "It was" : "They were"} removed from this Mac.` : `Sent ${entries(count)}. ${entries(kept)} couldn’t be removed from this Mac and may be sent again.`;
+  kept === 0 ? `Sent ${entries(count)}. ${count === 1 ? "It was" : "They were"} removed from this computer.` : `Sent ${entries(count)}. ${entries(kept)} couldn’t be removed from this computer and may be sent again.`;
+/** The sent entries' report ids, as one text to show and copy. */
+export const reportIdText = (reports: readonly string[]) => reports.join(", ");
 
-const FAILURE_REASON: Record<DiagnosticsSendFailure, string> = {
+export const FAILURE_REASON: Record<DiagnosticsSendFailure, string> = {
   timeout: "tokama.dev didn’t answer within 30 seconds.",
   network: "tokama.dev couldn’t be reached. Check the connection.",
   rate_limited: "tokama.dev has too many reports right now; try again in a minute.",

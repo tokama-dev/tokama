@@ -22,7 +22,7 @@ const [, pushOpenGetStarted] = electron.on.mock.calls.find(([channel]) => channe
 describe("preload bridge", () => {
   it("exposes window.tokama with only the bridge methods", () => {
     expect(exposed).toEqual([["tokama", bridge]]);
-    expect(Object.keys(bridge).sort()).toEqual(["command", "copyBuildInfo", "countUsage", "getAboutInfo", "getConnection", "getDesktopState", "getToolsPath", "onConnection", "onEvent", "onOpenGetStarted", "onOpenItem", "openAttemptFile", "openTemplateFile", "showTemplateFile", "pickFolder", "query", "reportError", "restartEngine", "retryConnection", "saveLayout", "saveNotifications", "playSound", "notificationStatus", "sendTestNotification", "openNotificationSettings", "setViewedItem", "showDataFolder", "loadDiagnostics", "sendDiagnostics", "saveDiagnostics", "stopCrashPrompt", "getSharing", "setSharing", "sendSharingNow", "resetSupportId", "includeEarlier", "getWhatsNew", "closeWhatsNew", "getUpdate", "onUpdate", "checkForUpdates", "installUpdate", "openUpdateNotes", "openNotices", "getAway", "onAway", "closeAway"].sort());
+    expect(Object.keys(bridge).sort()).toEqual(["command", "copyBuildInfo", "countUsage", "getAboutInfo", "getConnection", "getDesktopState", "getToolsPath", "onConnection", "onEvent", "onOpenGetStarted", "onOpenItem", "openAttemptFile", "openTemplateFile", "showTemplateFile", "pickFolder", "query", "reportError", "restartEngine", "retryConnection", "saveLayout", "saveNotifications", "playSound", "notificationStatus", "sendTestNotification", "openNotificationSettings", "setViewedItem", "showDataFolder", "loadDiagnostics", "sendDiagnostics", "saveDiagnostics", "stopCrashPrompt", "getSharing", "setSharing", "sendSharingNow", "resetSupportId", "includeEarlier", "getSharingStatus", "getWhatsNew", "closeWhatsNew", "getUpdate", "onUpdate", "checkForUpdates", "installUpdate", "openUpdateNotes", "openNotices", "getAway", "onAway", "closeAway"].sort());
   });
 
   it("the release notes calls: one without arguments, and a close that sends only two strings", async () => {
@@ -119,6 +119,8 @@ describe("preload bridge", () => {
     expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.resetSupportId);
     await bridge.includeEarlier();
     expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.includeEarlier);
+    await bridge.getSharingStatus();
+    expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.getSharingStatus);
   });
 
   it("the update calls send no argument, and onUpdate follows the pushed channel", async () => {

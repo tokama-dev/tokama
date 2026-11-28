@@ -61,7 +61,10 @@ export function diagnosticsService(options: DiagnosticsServiceOptions): Diagnost
       const load = ++loads;
       const listing = await listPages(client);
       if (listing === undefined) return { ok: false, reason: "unavailable" };
-      const items = listing.entries.map((entry) => ({ entry, text: entryText(entry) }));
+      const items = listing.entries.map((entry) => {
+        const mark = listing.marks[entry.id];
+        return { entry, text: entryText(entry), ...(mark !== undefined && { mark }) };
+      });
       if (load === loads) shown = new Map(items.map((item) => [item.entry.id, item.text]));
       return { ok: true, items };
     },

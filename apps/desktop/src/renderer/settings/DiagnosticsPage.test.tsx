@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
-import { type DiagnosticEntry, DiagnosticEntrySchema, entryText } from "@tokama/core";
+import { type DiagnosticEntry, DiagnosticEntrySchema, type DiagnosticsSettings, entryText, sampleEvents, SupportIdSchema } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ConnectionState, DiagnosticsItem, DiagnosticsSendResult } from "../../shared/bridge.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConnectionState, DiagnosticsItem, DiagnosticsSendResult, SharingAnswerResult, SharingInfo, SharingSendResult, SharingStatus } from "../../shared/bridge.js";
 import { CONNECTED, fakeBridge, type Reply } from "../testing/bridge.js";
 import { NOW } from "../testing/sample.js";
 import { DiagnosticsPage } from "./DiagnosticsPage.js";
+import { STATUS_EVERY_MS } from "./useDiagnostics.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,12 +47,38 @@ const ITEMS: DiagnosticsItem[] = [
   make(4, 3 * 24 * HOUR, { type: "usage", day: "2025-10-17", counts: [{ action: "approve", count: 2 }] }),
 ];
 
-function render(options: { items?: DiagnosticsItem[]; collect?: boolean; connection?: ConnectionState; send?: () => Promise<DiagnosticsSendResult> } = {}) {
+const SUPPORT_ID = SupportIdSchema.parse("support_5c7e3b0a-4f1d-4c2a-9a6e-1b2c3d4e5f60");
+/** Sharing on since 14:02 today, with the first id in use. */
+const SHARING_SINCE = NOW - HOUR + 2 * 60 * 1000;
+const SHARING_ON: Partial<DiagnosticsSettings> = { sharing: { answer: "share", listVersion: 1, answeredAt: SHARING_SINCE, asked: 0 }, supportId: SUPPORT_ID, sharingSince: SHARING_SINCE, canIncludeEarlier: false };
+
+interface RenderOptions {
+  items?: DiagnosticsItem[];
+  collect?: boolean;
+  connection?: ConnectionState;
+  send?: () => Promise<DiagnosticsSendResult>;
+  /** Overrides of the diagnostics settings, such as SHARING_ON. */
+  settings?: Partial<DiagnosticsSettings>;
+  sharingStatus?: SharingStatus;
+  sendNow?: () => Promise<SharingSendResult>;
+  includeEarlier?: () => Promise<SharingAnswerResult>;
+  info?: SharingInfo;
+  onOpenPrivacy?: () => void;
+}
+
+function render(options: RenderOptions = {}) {
   let items = options.items ?? ITEMS;
   let collect = options.collect ?? true;
   const fake = fakeBridge(options.connection ?? CONNECTED, {
     loadDiagnostics: async () => ({ ok: true, items }),
-    reply: (query): Reply | undefined => (query.type === "diagnostics_settings" ? { ok: true, data: { collect, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] } } : undefined),
+    ...(options.sharingStatus !== undefined && { sharingStatus: options.sharingStatus }),
+    ...(options.sendNow !== undefined && { sendSharingNow: options.sendNow }),
+    ...(options.includeEarlier !== undefined && { includeEarlier: options.includeEarlier }),
+    ...(options.info !== undefined && { sharing: options.info }),
+    reply: (query): Reply | undefined =>
+      query.type === "diagnostics_settings"
+        ? { ok: true, data: { collect, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, canIncludeEarlier: false, pendingForget: [], ...options.settings } }
+        : undefined,
     commandReply: (command) => {
       const c = command as { type: string; collect?: boolean; all?: true };
       if (c.type === "diagnostics_settings" && c.collect !== undefined) collect = c.collect;
@@ -62,7 +89,7 @@ function render(options: { items?: DiagnosticsItem[]; collect?: boolean; connect
     saveDiagnostics: async () => ({ ok: true }),
   });
   const setItems = (next: DiagnosticsItem[]) => (items = next);
-  return { ...fake, setItems, show: () => act(async () => root.render(<DiagnosticsPage bridge={fake.bridge} connection={options.connection ?? CONNECTED} now={NOW} />)) };
+  return { ...fake, setItems, show: () => act(async () => root.render(<DiagnosticsPage bridge={fake.bridge} connection={options.connection ?? CONNECTED} now={NOW} {...(options.onOpenPrivacy !== undefined && { onOpenPrivacy: options.onOpenPrivacy })} />)) };
 }
 
 describe("DiagnosticsPage", () => {
@@ -70,9 +97,10 @@ describe("DiagnosticsPage", () => {
     const page = render();
     await page.show();
     expect($("h1")?.textContent).toBe("Diagnostics");
-    expect(container.textContent).toContain("Kept on this Mac: last 30 days, up to 2 MB.");
+    expect(container.textContent).toContain("Kept on this computer: last 30 days, up to 2 MB.");
+    expect(container.textContent).toContain("What you read here is exactly what is sent.");
     const rows = $$(".dg-entry");
-    // Last 7 days: all four.
+    // Last 7 days: all four; sharing is off, so the Sent column is empty.
     expect(rows.map((row) => row.textContent)).toEqual([
       "Today 14:00ErrorTypeError in the engine, while answering a request",
       "Today 13:00WarningThe window stopped answering for a while",
@@ -92,9 +120,9 @@ describe("DiagnosticsPage", () => {
   it("filters only the view: crashes count as errors, and Send all still names every entry", async () => {
     const page = render();
     await page.show();
-    expect($$(".dg-type").map((b) => b.textContent)).toEqual(["All4", "Error2", "Warning1", "Usage1"]);
+    expect($$(".dg-type").map((b) => b.textContent)).toEqual(["All4", "Agent run0", "Error2", "Warning1", "Usage1"]);
     expect(container.textContent).toContain("Filters only change what you see; Send all sends everything.");
-    await click($$(".dg-type")[1]);
+    await click($$(".dg-type")[2]);
     expect($$(".dg-entry").map((row) => row.querySelector(".dg-summary")?.textContent)).toEqual(["TypeError in the engine, while answering a request", "Engine stopped unexpectedly"]);
     await act(async () => {
       const select = $(".dg-date select") as HTMLSelectElement;
@@ -117,7 +145,9 @@ describe("DiagnosticsPage", () => {
     expect(["Send all (4)", "Clear all", "Save as file…"].map((name) => button(name)?.disabled)).toEqual([true, true, true]);
     page.setItems([]);
     await act(async () => finish({ ok: true, sent: 4, reports: ["rep_1"] }));
-    expect($(".dg-status")?.textContent).toBe("✓Sent 4 entries. They were removed from this Mac.");
+    // Sharing is off: the result ends with the report id and a Copy button.
+    expect($(".dg-status")?.textContent).toBe("✓Sent 4 entries. They were removed from this computer.Report idrep_1CopySend this id when you report a problem.");
+    expect($(".dg-report")?.textContent).toBe("rep_1");
     expect(button("Send all (0)")?.disabled).toBe(true);
     expect(container.textContent).toContain("Nothing waiting");
   });
@@ -148,7 +178,7 @@ describe("DiagnosticsPage", () => {
     const page = render({ send: async () => ({ ok: true, sent: 4, kept: 4, reports: ["rep_1"] }) });
     await page.show();
     await click(button("Send all (4)"));
-    expect($(".dg-status")?.textContent).toBe("✓Sent 4 entries. 4 entries couldn’t be removed from this Mac and may be sent again.");
+    expect($(".dg-status")?.textContent).toContain("✓Sent 4 entries. 4 entries couldn’t be removed from this computer and may be sent again.");
     expect($$(".dg-entry")).toHaveLength(4);
   });
 
@@ -203,5 +233,168 @@ describe("DiagnosticsPage", () => {
     page.setItems([ITEMS[1]!]);
     await page.pushEvent({ type: "diagnostics_changed" });
     expect($$(".dg-entry")).toHaveLength(1);
+  });
+
+  it("sharing off: the line says so with a link to Settings > Privacy, Send all stays filled, and the Sent column is empty", async () => {
+    let opened = 0;
+    const page = render({ onOpenPrivacy: () => opened++ });
+    await page.show();
+    expect($(".dg-line")?.textContent).toBe("–Sharing is off. Nothing is sent until you press Send all.Turn on sharing in Settings › Privacy");
+    await click(button("Turn on sharing in Settings › Privacy"));
+    expect(opened).toBe(1);
+    expect(button("Send all (4)")?.className).toContain("btn-primary");
+    expect(button("Send now (0 waiting)")).toBeUndefined();
+    expect($$(".dg-sent").map((cell) => cell.textContent)).toEqual(["", "", "", ""]);
+    expect($("[role=switch]")).not.toBeNull();
+  });
+
+  it("sharing off: entries a send took stay listed with their time, and Send all counts and sends only the others", async () => {
+    const sent: DiagnosticsItem = { ...ITEMS[3]!, mark: { state: "sent", at: NOW - 25 * 60_000 } };
+    const page = render({ items: [ITEMS[0]!, sent] });
+    await page.show();
+    expect($$(".dg-sent").map((cell) => cell.textContent)).toEqual(["", "✓Sent 14:35"]);
+    expect(button("Send all (1)")).toBeDefined();
+    await click(button("Send all (1)"));
+    expect(page.bridge.sendDiagnostics).toHaveBeenCalledWith([ITEMS[0]!.entry.id]);
+  });
+
+  describe("sharing on", () => {
+    const [, agentCall, , outcome] = sampleEvents();
+    const sampleItem = (n: number, ago: number, entry: DiagnosticEntry | undefined, mark?: DiagnosticsItem["mark"]): DiagnosticsItem => {
+      const own = DiagnosticEntrySchema.parse({ ...entry, ...envelope, id: id(n), at: NOW - ago });
+      return { entry: own, text: entryText(own), ...(mark !== undefined && { mark }) };
+    };
+    const SHARED: DiagnosticsItem[] = [
+      sampleItem(11, 10 * 60 * 1000, agentCall),
+      sampleItem(12, 20 * 60 * 1000, outcome),
+      { ...ITEMS[0]!, mark: { state: "sent", at: NOW - 25 * 60 * 1000 } },
+      { ...ITEMS[2]!, mark: { state: "not_sent", at: NOW - HOUR } },
+    ];
+
+    it("shows the line, the Agent run type and each row's Sent word with a symbol; no Send all, no Collect switch", async () => {
+      const page = render({ items: SHARED, settings: SHARING_ON });
+      await page.show();
+      expect($(".dg-line")?.textContent).toBe("●Sharing is on. Entries are sent by themselves, about every 30 minutes.Last sent today 14:35 · 2 waiting");
+      expect($$(".dg-type").map((b) => b.textContent)).toEqual(["All4", "Agent run2", "Error2", "Warning0", "Usage0"]);
+      expect($$(".dg-entry").map((row) => [row.querySelector(".dg-type-label")?.textContent, row.querySelector(".dg-sent")?.textContent])).toEqual([
+        ["Agent run", "○Waiting"],
+        ["Agent run", "○Waiting"],
+        ["Error", "✓Sent 14:35"],
+        ["Error", "–Not sent"],
+      ]);
+      expect($$(".dg-summary").map((cell) => cell.textContent)).toEqual(["Build finished · Claude Code 2.1.331", "Item failed: checks failed · at Build", "TypeError in the engine, while answering a request", "Engine stopped unexpectedly"]);
+      expect(container.textContent).toContain("Filters only change what you see.");
+      expect(container.textContent).not.toContain("Send all");
+      expect($("[role=switch]")).toBeNull();
+      expect($(".dg-collect-note")?.textContent).toBe("Collecting is on while sharing is on. Turn sharing off");
+    });
+
+    it("Send now is an outlined button that names what waits, and the detail says what the Sent word means", async () => {
+      const page = render({ items: SHARED, settings: SHARING_ON });
+      await page.show();
+      expect(button("Send now (2 waiting)")?.className).toContain("btn-secondary");
+      expect(["Send now (2 waiting)", "Save as file…", "Clear the list"].map((name) => button(name) !== undefined)).toEqual([true, true, true]);
+      expect($(".dg-detail-sent")?.textContent).toBe("○Waiting · Goes with the next send.");
+      await click($$(".dg-entry")[3]);
+      expect($(".dg-detail-sent")?.textContent).toBe("–Not sent · The server refused it three times. It stays here and does not block the others.");
+      await click($$(".dg-entry")[2]);
+      expect($(".dg-detail-sent")?.textContent).toContain("✓Sent Today 14:35 · Sent by itself at that time.");
+    });
+
+    it("Send now sends through the main process, with the buttons waiting and the line saying Sending", async () => {
+      let finish: (result: SharingSendResult) => void = () => undefined;
+      const page = render({ items: SHARED, settings: SHARING_ON, sendNow: () => new Promise((resolve) => (finish = resolve)) });
+      await page.show();
+      await click(button("Send now (2 waiting)"));
+      expect(page.bridge.sendSharingNow).toHaveBeenCalledTimes(1);
+      expect($(".dg-line")?.textContent).toBe("◐Sending 2 entries…");
+      expect(["Send now (2 waiting)", "Save as file…", "Clear the list"].map((name) => button(name)?.disabled)).toEqual([true, true, true]);
+      page.setItems(SHARED.map((entry) => (entry.mark === undefined ? { ...entry, mark: { state: "sent" as const, at: NOW } } : entry)));
+      await act(async () => finish({ ok: true, sent: 2, dropped: 0 }));
+      expect($(".dg-line")?.textContent).toContain("Last sent today 15:00 · nothing waiting");
+      expect(button("Send now (0 waiting)")?.disabled).toBe(true);
+    });
+
+    it("entries marked sent no longer show as waiting, and Send now does not count them", async () => {
+      const page = render({ items: [{ ...SHARED[0]!, mark: { state: "sent", at: NOW - 60_000 } }, SHARED[1]!], settings: SHARING_ON });
+      await page.show();
+      expect($$(".dg-sent").map((cell) => cell.textContent)).toEqual(["✓Sent 14:59", "○Waiting"]);
+      expect(button("Send now (1 waiting)")).toBeDefined();
+    });
+
+    it("says when a send by itself failed, and Try now sends at once", async () => {
+      const page = render({ items: SHARED, settings: SHARING_ON, sharingStatus: { sending: false, failing: { since: NOW - 26 * HOUR, reason: "network", retryAt: NOW + HOUR } }, sendNow: async () => ({ ok: false, reason: "network" }) });
+      await page.show();
+      expect($(".dg-line")?.textContent).toBe("!Could not send since yesterday 13:00. api.tokama.dev did not answer. 2 entries wait here. Tokama tries again in 1 hour.Try now");
+      await click(button("Try now"));
+      expect(page.bridge.sendSharingNow).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells a refusal the sender did not record itself, in the line", async () => {
+      let result: SharingSendResult = { ok: false, reason: "busy" };
+      const page = render({ items: SHARED, settings: SHARING_ON, sendNow: async () => result });
+      await page.show();
+      await click(button("Send now (2 waiting)"));
+      expect($(".dg-line")?.textContent).toBe("✕Couldn’t send 2 entries. A send is running already. They are kept here.");
+      result = { ok: true, sent: 2, dropped: 0 };
+      await click(button("Send now (2 waiting)"));
+      expect($(".dg-line")?.textContent).not.toContain("Couldn’t send");
+    });
+
+    it("offers the entries from before sharing was on, and says when that did not work", async () => {
+      const early = [make(21, 3 * HOUR, { type: "warning", source: "renderer", code: "renderer_unresponsive" }), make(22, 4 * HOUR, { type: "warning", source: "renderer", code: "renderer_unresponsive" })];
+      const result: SharingAnswerResult = { ok: false, reason: "failed" };
+      const page = render({ items: early, settings: { ...SHARING_ON, canIncludeEarlier: true }, includeEarlier: async () => result });
+      await page.show();
+      expect($(".dg-line")?.textContent).toBe("●Sharing is on since today 14:02. 2 entries from before that are still here and were not sent.Send these 2 too");
+      expect($$(".dg-sent").map((cell) => cell.textContent)).toEqual(["–Not sent", "–Not sent"]);
+      await click(button("Send these 2 too"));
+      expect(page.bridge.includeEarlier).toHaveBeenCalledTimes(1);
+      expect($(".dg-line")?.textContent).toBe("✕Couldn’t add them. Try again.");
+    });
+
+    it("reads the sender's status again while the page is open, because a send by itself makes no engine event", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        const page = render({ items: SHARED, settings: SHARING_ON });
+        await page.show();
+        expect($(".dg-line")?.textContent).toContain("Sharing is on.");
+        vi.mocked(page.bridge.getSharingStatus).mockResolvedValue({ sending: true });
+        await act(async () => vi.advanceTimersByTimeAsync(STATUS_EVERY_MS));
+        expect($(".dg-line")?.textContent).toBe("◐Sending 2 entries…");
+        vi.mocked(page.bridge.getSharingStatus).mockResolvedValue({ sending: false });
+        await act(async () => vi.advanceTimersByTimeAsync(STATUS_EVERY_MS));
+        expect($(".dg-line")?.textContent).toContain("Sharing is on.");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("Turn sharing off opens Settings > Privacy", async () => {
+      let opened = 0;
+      const page = render({ items: SHARED, settings: SHARING_ON, onOpenPrivacy: () => opened++ });
+      await page.show();
+      await click(button("Turn sharing off"));
+      expect(opened).toBe(1);
+    });
+
+    it("with nothing listed, shows the empty state and the note, and no switch", async () => {
+      const page = render({ items: [], settings: SHARING_ON });
+      await page.show();
+      expect(container.textContent).toContain("Nothing waiting");
+      expect($(".dg-collect-note")).not.toBeNull();
+      expect($("[role=switch]")).toBeNull();
+      expect($(".dg-line")?.textContent).toContain("Nothing sent yet · nothing waiting");
+    });
+
+    it("paused for a changed list: says so, offers no send, and shows no switch", async () => {
+      const page = render({ items: SHARED, settings: SHARING_ON, info: { available: true, listVersion: 2 } });
+      await page.show();
+      expect($(".dg-line")?.textContent).toBe("–Sharing is paused. The list of what is shared changed. Nothing is sent until you answer.Settings › Privacy");
+      expect(container.textContent).not.toContain("Send all");
+      expect(container.textContent).not.toContain("Send now");
+      expect(button("Clear all")).toBeDefined();
+      expect($("[role=switch]")).toBeNull();
+    });
   });
 });

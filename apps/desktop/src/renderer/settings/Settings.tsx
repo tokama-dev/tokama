@@ -118,7 +118,7 @@ export function Settings({ bridge, connection, setup, onBack, initialPage = "age
       ) : page === "ai-clis" ? (
         <AiClisPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "diagnostics" ? (
-        <DiagnosticsPage bridge={bridge} connection={connection} />
+        <DiagnosticsPage bridge={bridge} connection={connection} onOpenPrivacy={() => setPage("privacy")} />
       ) : page === "privacy" ? (
         <PrivacyPage bridge={bridge} connection={connection} setup={setup} onOpen={openFromPrivacy} onReviewSharing={() => onReviewSharing?.()} />
       ) : (

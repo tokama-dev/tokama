@@ -125,7 +125,7 @@
 
 .dg-row {
   display: grid;
-  grid-template-columns: 112px 104px minmax(0, 1fr);
+  grid-template-columns: 112px 104px minmax(0, 1fr) 76px;
   align-items: center;
   gap: 0 var(--space-10);
   padding: 0 var(--space-20) 0 var(--space-18);
@@ -192,6 +192,8 @@
   color: var(--warn);
 }
 
+[data-type="agent_run"].dg-type-label,
+.dg-symbol[data-type="agent_run"],
 [data-type="usage"].dg-type-label,
 .dg-symbol[data-type="usage"] {
   color: var(--text-2);
@@ -298,6 +300,102 @@ div.dg-bar-end {
 
 .dg-status-symbol[data-tone="fail"] {
   color: var(--fail);
+}
+
+.dg-report-label,
+.dg-report-hint {
+  color: var(--text-2);
+}
+
+.dg-report {
+  padding: var(--space-2) var(--space-8);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--input);
+  color: var(--text);
+  font-size: var(--text-md);
+}
+
+/* The line under the title: what sharing does by itself, in every state. */
+.dg-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-14);
+  margin: 0 var(--space-28) var(--space-12);
+  padding: var(--space-10) var(--space-16);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.dg-line-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dg-line-text strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.dg-line-tail {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.dg-line-action {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.dg-line-mark[data-tone="live"] {
+  color: var(--live);
+}
+
+.dg-line-mark[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.dg-line-mark[data-tone="fail"] {
+  color: var(--fail);
+}
+
+.dg-line-mark[data-tone="muted"] {
+  color: var(--muted);
+}
+
+.dg-collect-note {
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+/* The Sent column: a symbol and a word per row, in the type's tone, never colour alone. */
+.dg-sent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: var(--text-md);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.dg-sent-symbol[data-tone="pass"] {
+  color: var(--pass);
+}
+
+.dg-sent-symbol[data-tone="muted"] {
+  color: var(--muted);
+}
+
+.dg-detail-sent {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-6);
+  color: var(--text-2);
+  font-size: var(--text-md);
 }
 
 .crash-prompt {

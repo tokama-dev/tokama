@@ -1,5 +1,25 @@
+import { sampleEvents } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { inDateRange } from "./diagnosticsText.js";
+import { inDateRange, shownType, summary, TYPE_FILTERS } from "./diagnosticsText.js";
+
+describe("agent run entries", () => {
+  const [start, finished, stopped, outcome] = sampleEvents();
+
+  it("have a type of their own, with the item outcome; a start of Tokama stays a usage count", () => {
+    expect([start, finished, stopped, outcome].map((entry) => shownType(entry!))).toEqual(["usage", "agent_run", "agent_run", "agent_run"]);
+    expect(TYPE_FILTERS.map(({ label }) => label)).toEqual(["All", "Agent run", "Error", "Warning", "Usage"]);
+  });
+
+  it("say the step, how the call ended and why, the AI tool and the attempt, from typed fields only", () => {
+    expect(summary(finished!)).toBe("Build finished · Claude Code 2.1.331");
+    // A step of the user's own workflow has no id, so it is named by its place; a local model has no version.
+    expect(summary(stopped!)).toBe("Step 1 stopped: loop guard · Ollama · attempt 2");
+  });
+
+  it("say how an item ended, and at which step", () => {
+    expect(summary(outcome!)).toBe("Item failed: checks failed · at Build");
+  });
+});
 
 describe("inDateRange", () => {
   let zone: string | undefined;
