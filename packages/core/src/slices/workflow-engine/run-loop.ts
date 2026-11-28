@@ -223,6 +223,8 @@ const DETAIL_MAX = 500;
 const FEEDBACK_MAX_BYTES = 64 * 1024;
 /** The most of an item file the loop reads whole: a longer reply is read from its end for the headline block. */
 const ITEM_FILE_MAX_BYTES = FEEDBACK_MAX_BYTES * 4;
+/** How much of the end of a setup's log is read to send it: a log can be far larger. */
+const SETUP_FEEDBACK_READ_BYTES = 128 * 1024;
 /** How much of the end of a cut step output the loop reads for its verdict. */
 const OUTPUT_TAIL_BYTES = 16 * 1024;
 const TITLE_MAX = 200;
@@ -439,7 +441,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       ended: result.outcome === "timed-out" ? "timed_out" : couldNotStart ? "could_not_start" : "failed",
       ...(result.exitCode !== null && { exitCode: result.exitCode }),
       durationMs: Math.max(0, Math.round(result.durationMs)),
-      lastLine: cutText(scrub(lastLine ?? ""), 300),
+      lastLine: cutText(scrubTokens(scrub(lastLine ?? "")), 300),
       checksNotRun,
     };
   };
@@ -1067,7 +1069,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const allowed = who !== undefined && mayHandOverCheckOutput(cloud, step.data, deps.localOnly === true);
     const label = who === undefined ? undefined : cutText(`Send the output to ${who.name}`, 64);
     const choices = [RERUN_SETUP, ...(allowed && label !== undefined ? [choice(SEND_SETUP_OUTPUT_ID, label)] : []), STOP];
-    const why = who !== undefined && !allowed ? ` ${who.name} runs on a cloud agent whose data rule doesn't send check output.` : "";
+    // The sentence names the cause: local-only mode, or the step's data rule. Both say "cloud agent", which the card keys on.
+    const why =
+      who === undefined || allowed
+        ? ""
+        : deps.localOnly === true
+          ? ` Local-only mode is on, so check output does not go to ${who.name}, a cloud agent.`
+          : ` ${who.name} runs on a cloud agent whose data rule doesn't send check output.`;
     const text = `Setup failed, so the checks did not run. Run them again? ${commandFailure(setup)}${why}`;
     append(ctx.item.id, [decision("run_failure", stepId, choices, text, { setupFailed: setupFailureOf(setup, "checks", notRun) })]);
     return WAIT;
@@ -1087,7 +1095,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     mkdirSync(itemPath(item.id, dir), { recursive: true, mode: 0o700 });
     const setupCommand = setupOf(ctx);
     if (setupCommand !== undefined) {
-      // A changed lockfile or install script stops the item before the install runs it.
+      // Only git settings, hooks and the files under .tokama are checked here. A change to the lockfile, package.json or the setup script is judged after setup, when the tree is staged.
       const before = await intact(ctx, worktree);
       if (before !== undefined) return before;
       reportActivity(item, stepId, attempt, "tokama", commandActivity(setupCommand));
@@ -1401,9 +1409,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const { stepId } = asked;
     const attempt = open.attempt.attempt;
     const failed = asked.setupFailed;
-    const output = (await readItemFile(item.id, `${attemptDir(stepId, attempt)}/setup.log`)) ?? "";
-    const head = `$ ${failed.command} (${failed.exitCode === undefined ? failed.ended.replaceAll("_", " ") : `exit ${failed.exitCode}`})`;
-    writeItemFile(item.id, `${attemptDir(stepId, attempt)}/feedback.txt`, scrub(`${head}\n${terminalText(output)}`).slice(-FEEDBACK_MAX_BYTES));
+    // The end of the log only (it can be large, and may hold invalid UTF-8): read the tail, take the
+    // terminal codes out, hide our folders, then secrets, and only then cut to the feedback size.
+    const tail = await readTextTail(itemPath(item.id, `${attemptDir(stepId, attempt)}/setup.log`), { maxBytes: SETUP_FEEDBACK_READ_BYTES, maxLines: 5000, countLinesUpTo: 0 });
+    const output = tail.ok ? terminalText(tail.value.text) : "(the setup's output could not be read)";
+    const head = scrubTokens(scrub(`$ ${failed.command} (${failed.exitCode === undefined ? failed.ended.replaceAll("_", " ") : `exit ${failed.exitCode}`})`));
+    const body = scrubTokens(scrub(output)).slice(-Math.max(0, FEEDBACK_MAX_BYTES - head.length - 1));
+    writeItemFile(item.id, `${attemptDir(stepId, attempt)}/feedback.txt`, `${head}\n${body}`);
     return append(item.id, [attemptEnded(stepId, attempt, "failed", { detail: "The setup failed before the checks; its output went to the agent." })]);
   };
 

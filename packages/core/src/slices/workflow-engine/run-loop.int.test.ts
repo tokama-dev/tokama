@@ -2058,9 +2058,9 @@ describe("run loop: a step you approve says no change is needed", () => {
 
 describe("the repo's setup command", () => {
   /** A setup script in the repo that counts its runs outside the worktree and fails on the runs named. */
-  async function countingSetup(failOn: readonly number[], message = "lockfile is out of date"): Promise<string> {
+  async function countingSetup(failOn: readonly number[], message = "lockfile is out of date", before = ""): Promise<string> {
     const counter = join(root, "setup-runs");
-    writeFileSync(join(repo.path, "count-setup.sh"), `n=$(cat '${counter}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '${counter}'\nmkdir -p node_modules\ntouch node_modules/installed\n${failOn.map((run) => `[ "$n" = ${run} ] && { echo '${message}'; exit 1; }`).join("\n")}\nexit 0\n`);
+    writeFileSync(join(repo.path, "count-setup.sh"), `n=$(cat '${counter}' 2>/dev/null || echo 0)\nn=$((n + 1))\necho $n > '${counter}'\nmkdir -p node_modules\ntouch node_modules/installed\n${failOn.map((run) => `[ "$n" = ${run} ] && { ${before}echo '${message}'; exit 1; }`).join("\n")}\nexit 0\n`);
     await plain(repo.path, "add", "-A");
     await plain(repo.path, "commit", "-q", "-m", "setup script");
     repo = { ...repo, setup: "sh count-setup.sh" };
@@ -2186,6 +2186,37 @@ describe("the repo's setup command", () => {
     const prompt = runtime.calls[1]!.request.prompt;
     expect(prompt).not.toContain(root);
     expect(prompt).toContain("failed in");
+  });
+
+  it("sends the end of a setup log far larger than the feedback read limit, and of one with invalid UTF-8", SLOW, async () => {
+    // 6,000 lines of about 60 bytes is over 350 KiB; the failing line comes last, after bytes that are not UTF-8.
+    const padding = "i=0; while [ $i -lt 6000 ]; do echo 'padding line padding line padding line padding line padding'; i=$((i + 1)); done; printf '\\377\\376 broken bytes\\n'; ";
+    await countingSetup([2], "the failing line is last", padding);
+    const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(statSync(join(tokamaHome, "items", id, "attempts", "build-1", "setup.log")).size).toBeGreaterThan(256 * 1024);
+    await answer(loop, id, "send_to_agent");
+    expect(item(id).state).toBe("done");
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).toContain("$ sh count-setup.sh (exit 1)");
+    expect(prompt).toContain("the failing line is last");
+    expect(prompt).toContain("broken bytes");
+    expect(prompt).not.toContain("could not be read");
+  });
+
+  it("hides secrets in what it sends and in the card's last line", SLOW, async () => {
+    const token = `ghp_${"a1B2c3D4e5".repeat(4)}`;
+    await countingSetup([2], `registry said NPM_TOKEN=${token} was refused`);
+    const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, template([BUILD_CHECKED]));
+    expect(openDecision(id)?.setupFailed?.lastLine).toContain("<redacted>");
+    expect(JSON.stringify(log(id))).not.toContain(token);
+    await answer(loop, id, "send_to_agent");
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).not.toContain(token);
+    expect(prompt).toContain("<redacted>");
   });
 
   it("offers Send to a cloud agent only when the step's data rule sends the repo", SLOW, async () => {
