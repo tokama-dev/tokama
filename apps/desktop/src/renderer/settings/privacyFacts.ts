@@ -50,6 +50,8 @@ export function span(ms: number): string {
 export const SHARED_SENT = "Feature counts, how agent runs end (AI tool and version, model, workflow, step, result and reason, time, token counts), errors and crashes of Tokama with paths and names removed, the app version, your system, and your support id.";
 /** The same row while sharing is off: Send all sends the entries with no id. */
 export const UNSHARED_SENT = "Feature counts, how agent runs end (AI tool and version, model, workflow, step, result and reason, time, token counts), errors and crashes of Tokama with paths and names removed, the app version, your system.";
+/** The "when" line of the same row while sharing is off. */
+export const UNSHARED_WHEN = "Sharing is off. Entries go only when you press Send all on Diagnostics.";
 export const EVERY_ENTRY = "Every entry is on the Diagnostics page, exactly as sent.";
 
 export type GroupId ="tokama" | "ai_tool" | "git_host" | "commands";
@@ -136,8 +138,8 @@ export const GROUPS: readonly Group[] = [
       {
         id: "login_ai",
         name: "Login check",
-        when: "By itself, when Tokama checks your setup: it asks Claude Code whether you are logged in.",
-        goes: [{ text: "Claude Code" }],
+        when: "By itself, when Tokama checks your setup: it asks each AI tool you set up (Claude Code, Codex CLI) whether you are logged in.",
+        goes: [{ text: "Claude Code, Codex CLI" }],
         goesNote: "Asked on this computer; the tool may contact its own service.",
         sent: "The question \"am I logged in?\". No code and no text of yours.",
       },

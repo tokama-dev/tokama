@@ -146,6 +146,8 @@ describe("PrivacyPage", () => {
       expect($(".pv-id-code")).toBeNull();
       expect(container.textContent).toContain("Nothing is sent by itself.");
       expect(container.textContent).not.toContain("and your support id");
+      expect(container.textContent).toContain("Sharing is off. Entries go only when you press Send all on Diagnostics.");
+      expect(container.textContent).not.toContain("By itself while sharing is on");
     });
 
     it("shows the support id in full with Copy and Reset id…, and since when it is on", async () => {
@@ -272,6 +274,10 @@ describe("PrivacyPage", () => {
       expect($(".pv-full")?.textContent).toContain("A model you named yourself on a local AI is sent as “custom”.");
       expect($(".pv-full a")?.getAttribute("href")).toBe("https://tokama.dev/privacy/");
       expect($(".pv-full code")?.textContent).toBe("<path>");
+      // Each line is one grid item next to its bullet, so code pieces cannot wrap into the bullet column.
+      const lines = [...container.querySelectorAll(".pv-full-list li")];
+      expect(lines.length).toBeGreaterThan(3);
+      expect(lines.filter((li) => li.children.length !== 1 || li.firstElementChild?.tagName !== "SPAN")).toEqual([]);
       await click(button("Hide the full list"));
       expect($(".pv-full")).toBeNull();
     });

@@ -104,12 +104,57 @@ describe("every file that makes a network call", () => {
 const SPAWNED: readonly { readonly path: string; readonly shows: RegExp; readonly row: RowId }[] = [
   { path: "packages/core/src/slices/worktrees/pull-request.ts", shows: /"auth", "status", "--hostname"/, row: "login_git" },
   { path: "packages/core/src/adapters/agent/claude-code/status.ts", shows: /"auth", "status", "--json"/, row: "login_ai" },
+  { path: "packages/core/src/adapters/agent/codex-cli/status.ts", shows: /run\(\["login", "status"\]\)/, row: "login_ai" },
   { path: "packages/core/src/adapters/agent/claude-code/plan-usage.ts", shows: /subtype: "get_usage"/, row: "plan_limits" },
   { path: "packages/core/src/kernel/git/git.ts", shows: /"push", "--no-verify"/, row: "push_pr" },
   { path: "packages/core/src/slices/worktrees/pull-request.ts", shows: /"api", "--hostname", repo\.host, "--method", "POST"/, row: "push_pr" },
 ];
 
+/**
+ * Every file that starts a process, with the row it belongs to or the reason it reaches no network.
+ * This pins the set of files only: it fails when a new file starts a process. The commands that
+ * reach a network are pinned one by one in SPAWNED below.
+ */
+const STARTS_PROCESSES: Record<string, RowId | string> = {
+  "packages/core/src/kernel/process/runner.ts": "the runner every start goes through",
+  "packages/core/src/kernel/process/detached.ts": "starts the engine on this computer",
+  "packages/core/src/kernel/process/leftover.ts": "reads the process table (ps)",
+  "packages/core/src/kernel/process/login-path.ts": "reads the login shell's PATH",
+  "packages/core/src/kernel/metrics/macos.ts": "reads local system numbers",
+  "packages/core/src/kernel/secrets/keychain.ts": "reads the macOS keychain",
+  "packages/core/src/kernel/sandbox/linux.ts": "probes the Linux sandbox tool",
+  "packages/core/src/kernel/git/git.ts": "push_pr",
+  "packages/core/src/slices/worktrees/pull-request.ts": "login_git",
+  "packages/core/src/slices/verification/checks.ts": "repo_commands",
+  "packages/core/src/slices/workflow-engine/run-loop.ts": "repo_commands",
+  "apps/engine/src/real/helpers.ts": "helpers",
+  "apps/engine/src/real/trials.ts": "repo_commands",
+  "packages/core/src/adapters/agent/claude-code/runtime.ts": "agent_calls",
+  "packages/core/src/adapters/agent/claude-code/plan-usage.ts": "plan_limits",
+  "packages/core/src/adapters/agent/claude-code/status.ts": "login_ai",
+  "packages/core/src/adapters/agent/claude-code/version.ts": "runs `claude --version`, which reads no network",
+  "packages/core/src/adapters/agent/claude-code/git-exclude.ts": "a local git command",
+  "packages/core/src/adapters/agent/codex-cli/runtime.ts": "agent_calls",
+  "packages/core/src/adapters/agent/codex-cli/status.ts": "login_ai",
+  "packages/core/src/adapters/agent/codex-cli/version.ts": "runs `codex --version`, which reads no network",
+  "packages/core/src/adapters/agent/codex-cli/support.ts": "a local probe of the Codex CLI",
+  "apps/engine/src/engine.ts": "creates the runner",
+  "packages/client/src/client.ts": "starts the engine on this computer",
+  "apps/desktop/src/main/index.ts": "makes the runner for the sound player",
+  "apps/desktop/src/main/sound/player.ts": "plays a sound file with a local player",
+};
+const STARTS_PROCESS_CODE = /from "(node:)?child_process"|createProcessRunner\(|spawnDetached\(|[rR]unner\.run\(|\brun\(\[|runner\)?\.(run|start)\(/;
+
 describe("every tool the product starts that reaches a network", () => {
+  it("is found only in the files that start processes and are listed here, so a new one fails until it is read", () => {
+    const starting = sources.filter((path) => STARTS_PROCESS_CODE.test(text(path)) && !path.startsWith("apps/desktop/scripts/"));
+    expect(starting.sort()).toEqual(Object.keys(STARTS_PROCESSES).sort());
+  });
+
+  it("names rows that exist for the files it ties to a row", () => {
+    for (const [path, row] of Object.entries(STARTS_PROCESSES)) if (/^[a-z_]+$/.test(row)) expect(ROW_IDS.has(row), `${row} for ${path}`).toBe(true);
+  });
+
   it.each(SPAWNED)("$row: $path still starts it", ({ path, shows, row }) => {
     expect(ROW_IDS.has(row)).toBe(true);
     expect(text(path)).toMatch(shows);

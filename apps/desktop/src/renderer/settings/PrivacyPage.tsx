@@ -16,7 +16,7 @@ import { CommandsIcon, GitHostIcon, type IconProps, PrivacyNeverIcon, ServerIcon
 import { DialogFrame, Modal } from "../ui/Modal.js";
 import { StatusMark } from "../ui/status.js";
 import { Switch } from "../ui/Switch.js";
-import { BROWSER_NOTE, EVERY_ENTRY, FULL_LIST, GROUPS, type GroupId, NEVER_SENT, REGISTRIES_SHOWN, REGISTRY_HOSTS, type Row, SHARED_SENT, UNSHARED_SENT } from "./privacyFacts.js";
+import { BROWSER_NOTE, EVERY_ENTRY, FULL_LIST, GROUPS, type GroupId, NEVER_SENT, RECEIVER_KEEPS_DAYS, REGISTRIES_SHOWN, REGISTRY_HOSTS, type Row, SHARED_SENT, UNSHARED_SENT, UNSHARED_WHEN } from "./privacyFacts.js";
 import { type RowState, sharingState, stateOf, type Target } from "./privacyState.js";
 
 const TEXT = {
@@ -48,13 +48,13 @@ const TEXT = {
   fewerRegistries: "Show fewer",
   offTitle: "Turn sharing off?",
   offText: "Nothing more is sent, and the support id is removed from this computer.",
-  offNote: "What was already sent stays on Tokama’s server for up to 90 days, unless you choose to delete it now. Deleting cannot be undone.",
+  offNote: `What was already sent stays on Tokama’s server for up to ${RECEIVER_KEEPS_DAYS} days, unless you choose to delete it now. Deleting cannot be undone.`,
   cancel: "Cancel",
   turnOff: "Turn off",
   turnOffDelete: "Turn off and delete what was sent",
   resetTitle: "Reset the support id?",
   resetText: "This install gets a new random id. Entries sent from now on carry the new id.",
-  resetNote: "Entries already sent keep the old id, and are deleted after 90 days. If you gave us the old id for a problem report, we can no longer match new entries to it. Entries not sent yet under the old id are deleted from this computer.",
+  resetNote: `Entries already sent keep the old id, and are deleted after ${RECEIVER_KEEPS_DAYS} days. If you gave us the old id for a problem report, we can no longer match new entries to it. Entries not sent yet under the old id are deleted from this computer.`,
   resetButton: "Reset id",
 } as const;
 
@@ -208,7 +208,7 @@ export function PrivacyPage({ bridge, connection, setup, onOpen, onReviewSharing
                 group.rows.map((row) =>
                   row.id === "diagnostics" ? (
                     <div key={row.id}>
-                      <RowView row={{ ...row, sent: view.supportId === null ? UNSHARED_SENT : SHARED_SENT }} stateCell={<SharingCell view={view} busy={busy} failed={failed} onFlip={flip} onOpen={onOpen} onReview={onReviewSharing} />} extra={<FullListLine open={fullList} onToggle={() => setFullList(!fullList)} />} />
+                      <RowView row={view.supportId === null ? { ...row, sent: UNSHARED_SENT, when: UNSHARED_WHEN } : { ...row, sent: SHARED_SENT }} stateCell={<SharingCell view={view} busy={busy} failed={failed} onFlip={flip} onOpen={onOpen} onReview={onReviewSharing} />} extra={<FullListLine open={fullList} onToggle={() => setFullList(!fullList)} />} />
                       {fullList && <FullList />}
                       {view.available && <SupportId id={view.supportId} busy={busy} onReset={() => setDialog("reset")} />}
                     </div>
@@ -342,7 +342,9 @@ function FullList() {
       <ul className="pv-full-list">
         {FULL_LIST.sent.map((text) => (
           <li key={text}>
-            <WithCode text={text} />
+            <span>
+              <WithCode text={text} />
+            </span>
           </li>
         ))}
       </ul>
@@ -350,7 +352,9 @@ function FullList() {
       <ul className="pv-full-list">
         {FULL_LIST.keptOut.map((text) => (
           <li key={text}>
-            <WithCode text={text} />
+            <span>
+              <WithCode text={text} />
+            </span>
           </li>
         ))}
       </ul>
