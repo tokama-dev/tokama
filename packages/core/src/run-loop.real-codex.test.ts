@@ -81,6 +81,21 @@ describe.skipIf(!enabled || adapter?.createRuntime === undefined)("run loop agai
             connections: [],
             commands: [],
           },
+          {
+            // A read-only step on Codex CLI: it reads the diff and the repo, and answers with a verdict.
+            id: "review",
+            name: "Review",
+            agentId: "reviewer",
+            instructions: { text: "Review the change. It is fine when greeting.txt says exactly `hello world`. Do not run any command." },
+            doneWhen: "reviewer approves",
+            ifFailed: { action: "stop" },
+            ifChangesRequested: { action: "ask" },
+            maxAttempts: 1,
+            data: "repo-and-diff",
+            sees: [],
+            connections: [],
+            commands: [],
+          },
         ],
       });
       if (!template.ok) throw new Error(JSON.stringify(template.error));
@@ -104,7 +119,7 @@ describe.skipIf(!enabled || adapter?.createRuntime === undefined)("run loop agai
         clock: systemClock,
         processes: posixProcessTable,
         repo: (id) => (id === repo.id ? repo : undefined),
-        agent: () => agent,
+        agent: (_repo, id) => (id === "reviewer" ? { ...agent, id: "reviewer" as never, name: "Reviewer", limits: { edit: false, commands: [], web: false }, role: "You review a change to this repository." } : agent),
         runtime: (): AgentRuntime => adapter!.createRuntime!(options),
         guard: { turnCap: 40, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 240_000 },
       });
