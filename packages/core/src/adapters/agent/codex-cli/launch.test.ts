@@ -33,6 +33,7 @@ describe("codexCliLaunch", () => {
       promptVia: launch.promptVia,
       roleArgs: launch.roleArgs,
       envNames: launch.envNames,
+      models: [],
       usedBy: [],
     });
     expect(parsed.error?.message).toBeUndefined();

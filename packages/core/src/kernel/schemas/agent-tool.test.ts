@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { AgentToolSchema, AiCliListSchema, API_VERSION, CommandSchema, parseClientMessage, parseCommandResult, parseQueryResult, TemplateStepSchema, TemplateStepViewSchema } from "./index.js";
+
+describe("set_agent_tool and reset_agent", () => {
+  const message = (command: unknown) => parseClientMessage({ apiVersion: API_VERSION, requestId: "r1", kind: "command", command });
+
+  it("round-trips both commands and their replies", () => {
+    for (const command of [
+      { type: "set_agent_tool", agentId: "builder", cliId: "codex-cli", model: "gpt-6.2-sol" },
+      { type: "reset_agent", agentId: "builder" },
+    ]) expect(message(command)).toMatchObject({ ok: true, value: { command } });
+    expect(parseCommandResult("set_agent_tool", { source: "agents/builder.md" })).toMatchObject({ ok: true });
+    expect(parseCommandResult("reset_agent", {})).toMatchObject({ ok: true });
+    expect(parseCommandResult("set_agent_tool", { source: "agents/builder.md", path: "/home/me/.tokama/agents/builder.md" }).ok).toBe(false);
+  });
+
+  it("takes no path from a client: the agent id is an id, the CLI one Tokama knows, the model short", () => {
+    const parse = (fields: Record<string, unknown>) => CommandSchema.safeParse({ type: "set_agent_tool", agentId: "builder", cliId: "claude-code", model: "opus", ...fields }).success;
+    expect(parse({})).toBe(true);
+    for (const agentId of ["../builder", "a/b", "/etc/passwd", "Builder", "", "builder.md"]) expect(parse({ agentId })).toBe(false);
+    expect(parse({ cliId: "gemini-cli" })).toBe(false);
+    expect(parse({ model: "" })).toBe(false);
+    expect(parse({ model: "m".repeat(101) })).toBe(false);
+    expect(parse({ path: "/tmp/x.md" })).toBe(false);
+    expect(CommandSchema.safeParse({ type: "reset_agent", agentId: "../x" }).success).toBe(false);
+    expect(CommandSchema.safeParse({ type: "reset_agent", agentId: "builder", path: "x" }).success).toBe(false);
+  });
+});
+
+describe("agentTool", () => {
+  it("is the CLI, its state and an optional sentence", () => {
+    expect(AgentToolSchema.safeParse({ cliId: "codex-cli", state: "ready" }).success).toBe(true);
+    expect(AgentToolSchema.safeParse({ cliId: "codex-cli", state: "needs_fix", problem: "Builder runs on Codex CLI 0.169.0, which is too old. Tokama needs 0.172.0 or newer." }).success).toBe(true);
+    expect(AgentToolSchema.safeParse({ cliId: "codex-cli", state: "broken" }).success).toBe(false);
+    expect(AgentToolSchema.safeParse({ cliId: "codex-cli", state: "ready", problem: "" }).success).toBe(false);
+  });
+
+  it("is on the step of the setup and on the step of the template detail", () => {
+    const tool = { cliId: "claude-code", state: "not_installed", problem: "Builder runs on Claude Code, which is not installed." };
+    expect(TemplateStepSchema.parse({ name: "Fix", stage: "working", agentId: "builder", data: "none", agentTool: tool }).agentTool).toEqual(tool);
+    expect(TemplateStepViewSchema.shape.agentTool.safeParse(tool).success).toBe(true);
+  });
+});
+
+describe("ai_clis models", () => {
+  const row = { supported: true, cliId: "codex-cli", name: "Codex CLI", description: "x", state: "needs_fix", message: "Too old.", loginCommand: "codex login", command: "codex", headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], envNames: [], usedBy: [] };
+
+  it("lists the models, the default and the reason a list is missing; needs_fix is a state", () => {
+    expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { id: "x" }], defaultModel: "gpt-6.2-sol" }] }).success).toBe(true);
+    expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [], modelsProblem: "Codex CLI did not answer in time." }] }).success).toBe(true);
+    expect(parseQueryResult("ai_clis", { clis: [{ ...row, models: [] }] }).ok).toBe(true);
+  });
+
+  it("requires the models field, which may be empty, and refuses an unknown key in a model", () => {
+    expect(AiCliListSchema.safeParse({ clis: [row] }).success).toBe(false);
+    expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "x", price: 1 }] }] }).success).toBe(false);
+    expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "" }] }] }).success).toBe(false);
+  });
+});

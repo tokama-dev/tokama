@@ -1,7 +1,7 @@
 // What one AI CLI (Claude Code, Codex CLI, ...) gives the engine, as one object. The engine lists
 // the adapters it was built with and loops over them; it never looks a CLI up by name.
 import type { ProcessRunner } from "../process/index.js";
-import { type AiCliId, AiCliIdSchema, type CliHealth, type PlanReading, type TokenUsage } from "../schemas/index.js";
+import { type AiCliId, AiCliIdSchema, type AiCliModel, type CliHealth, type PlanReading, type TokenUsage } from "../schemas/index.js";
 import type { Result } from "../result/index.js";
 import type { AgentRuntime, ToolLimits } from "./index.js";
 
@@ -18,6 +18,12 @@ export interface AiCliLaunch {
   readonly roleArgs: readonly string[];
   /** Names only. These are the only variables the CLI gets from Tokama's own environment. */
   readonly envNames: readonly string[];
+}
+
+/** The models an agent can pick on a CLI, best first; `defaultModel` is the one to offer first. */
+export interface AiCliModelList {
+  readonly models: readonly AiCliModel[];
+  readonly defaultModel: string;
 }
 
 /** One assistant message's usage, from a CLI's own session logs. */
@@ -92,6 +98,11 @@ export interface AiCliAdapter {
   /** Installed and logged in, read-only. */
   status(options: { runner: ProcessRunner; timeoutMs: number }): Promise<CliHealth>;
   launch(): AiCliLaunch;
+  /**
+   * The models an agent can name on this CLI. Never throws: a list that cannot be read is a `problem` in plain words.
+   * Absent: this CLI has no list. The engine keeps a good answer per CLI path and version.
+   */
+  models?(options: { runner: ProcessRunner }): Promise<AiCliModelList | { readonly problem: string }>;
   /** Plan windows. Absent: this CLI has no source. */
   readonly plan?: {
     /** Asks the CLI itself. Absent: never asked. */
