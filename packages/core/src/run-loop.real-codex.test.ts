@@ -6,7 +6,7 @@ import * as composition from "./composition.js";
 import { createRunLoop, ItemStore, loadHostId, parseTemplateRecord, posixProcessTable, systemClock, type RepoId, type RunLoopDeps } from "./index.js";
 import { createGit } from "./kernel/git/index.js";
 import type { AgentRuntime, AiCliAdapter } from "./kernel/ports/index.js";
-import { createProcessRunner, type ProcessRunner } from "./kernel/process/index.js";
+import { createProcessRunner } from "./kernel/process/index.js";
 
 // One item through the run loop with the real `codex` CLI on the user's own login: an agent that may
 // edit fixes one line in an item worktree, a write outside the worktree is asked for and refused,
