@@ -21,6 +21,8 @@ Codex CLI 0.172.0 or newer (`CODEX_MIN`), read with `codex --version` before eve
 
 A stop sends SIGINT to the CLI and then SIGKILL to each process of the tree it had when the stop began (`interruptTree` in the kernel). Codex does not stop the command it started when it gets SIGTERM, and a sandboxed command can leave the CLI's process group.
 
+Known limit of Stop: the tree is found by parent id, so a command that detaches a child (a second fork, `setsid`, so that its parent becomes init) leaves it. On macOS that child stays inside the sandbox profile and can write the working directory after the call or Stop has ended. The checks and the commit run on the live worktree, so such a child could change a file between staging and a check. Closing this needs a sweep of orphans started during the call, or checks on an export of the staged tree; neither is built. The same holds for commands of the Claude Code adapter.
+
 Calls run the sandbox on the machine's own mechanism: Seatbelt on macOS, bubblewrap on Linux (Codex brings its own; on Ubuntu 24.04 and newer an AppArmor rule can block it, see the check's message).
 
 Tests run against `testing/fake-codex.ts`, which replays recorded JSON lines (`testing/fixtures`, folders rewritten to neutral ones). `real.int.test.ts` runs the profile, the sandbox check and Stop through the real `codex sandbox` (no login, no model call, a decoy home folder); opt in with `TOKAMA_REAL_CODEX=<absolute path of codex>`. `real-run.int.test.ts` makes a few real model calls on the person's login (with a decoy home): add `TOKAMA_REAL_CODEX_RUN=1`.
