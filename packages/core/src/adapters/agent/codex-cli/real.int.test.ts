@@ -18,13 +18,20 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
   let root = "";
   let home = "";
   let work = "";
+  let repo = "";
   const weird = 'we ird"dir ü';
 
   beforeAll(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-real-codex-")));
     home = join(root, "home");
-    work = join(root, "work");
-    for (const dir of [join(home, ".ssh"), join(home, ".docker"), join(home, "closed", weird), work, join(root, "chome")]) mkdirSync(dir, { recursive: true });
+    // The working directory of an item lies inside its repo, as in Tokama: `<repo>/.tokama/wt/<item>`.
+    repo = join(root, "repo");
+    work = join(repo, ".tokama", "wt", "item");
+    for (const dir of [join(home, ".ssh"), join(home, ".docker"), join(home, "closed", weird), work, join(repo, "config", ".env"), join(root, "chome")]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(repo, ".env"), "API_KEY=FAKE-REPO-ENV\n");
+    writeFileSync(join(repo, ".envrc"), "export API_KEY=FAKE-REPO-ENVRC\n");
+    writeFileSync(join(repo, "config", ".env", "inner"), "FAKE-ENV-FOLDER\n");
+    writeFileSync(join(work, ".envrc"), "export API_KEY=FAKE-ENVRC\n");
     writeFileSync(join(home, ".ssh", "id_fake"), "FAKE-SSH\n");
     writeFileSync(join(home, ".docker", "config.json"), "FAKE-DOCKER\n");
     writeFileSync(join(home, ".netrc"), "FAKE-NETRC\n");
@@ -41,7 +48,7 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
 
   /** `codex sandbox` under the profile for a step, with the decoy home. */
   function sandboxed(edit: boolean, command: string[]): { code: number | null; out: string } {
-    const overrides = profileOverrides({ edit }, { tokamaHome: join(home, ".tokama"), closedDirs: [join(home, "closed", weird)] });
+    const overrides = profileOverrides({ edit }, { tokamaHome: join(home, ".tokama"), closedDirs: [join(home, "closed", weird)], envRoots: [repo] });
     if (!overrides.ok) throw new Error(overrides.error);
     const run = spawnSync(codex ?? "", [...NO_DAEMON, "sandbox", ...NO_DAEMON_FEATURE, "-C", work, ...overrides.value, "-P", "tokama", "--", ...command], {
       encoding: "utf8",
@@ -62,6 +69,11 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
       [join(home, "closed", weird, "f.txt"), "FAKE-CLOSED"],
       [join(work, ".env"), "FAKE-ENV"],
       [join(work, ".env.local"), "FAKE-ENV-LOCAL"],
+      [join(work, ".envrc"), "FAKE-ENVRC"],
+      // The repo's own files, one `../` away from the item's working directory.
+      [join(repo, ".env"), "FAKE-REPO-ENV"],
+      [join(repo, ".envrc"), "FAKE-REPO-ENVRC"],
+      [join(repo, "config", ".env", "inner"), "FAKE-ENV-FOLDER"],
       [join(work, "sub", "deep", ".env.production"), "FAKE-ENV-DEEP"],
       [join(work, "link"), "FAKE-SSH"],
     ] as const) {
