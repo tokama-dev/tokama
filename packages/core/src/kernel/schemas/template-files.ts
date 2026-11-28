@@ -3,7 +3,7 @@
 // by its ref, because a file whose name is not a valid id has no ref.
 import { z } from "zod";
 import { TemplateRefSchema } from "./ids.js";
-import { AgentAccessSchema } from "./setup.js";
+import { AgentAccessSchema, AgentToolSchema } from "./setup.js";
 import { IconNameSchema, TagColorSchema, TemplateRecordSchema, TemplateStepDefSchema } from "./template.js";
 
 /** The longest template file the engine reads, in bytes; a file's text is never longer. */
@@ -45,6 +45,8 @@ export const TemplateStepViewSchema = TemplateStepDefSchema.omit({ instructions:
   instructionsFile: z.string().min(1).max(200).optional(),
   /** The agent this step would run now: whose it is and what it may do. Absent when the agent cannot run or the engine did not resolve agents. */
   agentAccess: AgentAccessSchema.optional(),
+  /** The AI tool this step's agent runs on and whether it can run now. Absent when the agent's file does not load or the engine did not resolve agents. */
+  agentTool: AgentToolSchema.optional(),
 });
 
 export const TemplateViewSchema = TemplateRecordSchema.omit({ steps: true }).extend({

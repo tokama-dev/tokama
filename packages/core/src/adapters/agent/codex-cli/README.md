@@ -6,6 +6,8 @@ AgentRuntime adapter: runs one headless `codex exec --json` call per launch thro
 
 Codex CLI 0.172.0 or newer (`CODEX_MIN`), read with `codex --version` before every call. `status.ts` runs `codex --version` and `codex login status` (the exit code is the answer; the text is never read), then a sandbox check. Every `codex` call carries `--no-daemon` and `--disable daemon_auto_start`, so Tokama's calls are plain children of Tokama and never clients of Codex's background daemon.
 
+`models.ts` lists the models an agent can pick: `codex debug models --bundled` (the CLI's own copy of the list, no network call; the same no-daemon words, a 10 s limit, output capped at 4 MB), keeping the models it shows (`visibility` `list`), best `priority` first, the first as the default. A call that fails, times out or answers something else is a `problem` in words, never a throw.
+
 `args.ts` builds the argv of one call. Rules it holds, checked by its tests:
 - No user config, no rules, no hooks, no repo `.codex/` (never `--trust`), no repo agent instructions, `--ephemeral`, `--strict-config` (an unknown setting fails the call instead of being ignored).
 - `approval_policy="never"`: a command the sandbox refuses stays refused.

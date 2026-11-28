@@ -63,6 +63,8 @@ export const TEXT = {
   cliCannotRun: "is installed and logged in, but Tokama cannot run it yet.",
   cliReady: "is installed and logged in.",
   cliName: "Claude Code",
+  /** The name of a CLI that can be the ready one: Claude Code first, then any other. */
+  cliNames: { "claude-code": "Claude Code", "codex-cli": "Codex CLI" } as Readonly<Record<string, string>>,
 
   gitCouldNot: "Tokama could not look for git, because its engine did not answer. Check again. If this stays, quit Tokama and open it again.",
   gitReady: (version: string) => `git ${version}.`,

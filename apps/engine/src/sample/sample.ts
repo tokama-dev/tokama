@@ -46,7 +46,7 @@ import type { HelperCommand } from "../helpers.js";
 import type { MemoryItemStore } from "../store.js";
 import { SampleHelpers } from "./helpers.js";
 import { checksReply, logReply, sampleChecks, sampleLogs, sampleSetups } from "./attempts.js";
-import { DIFF_DECISION_ID, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleHistory, sampleItems, sampleOutputs, sampleSetup, sampleSetupItems } from "./data.js";
+import { DIFF_DECISION_ID, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleHistory, sampleItems, sampleOutputs, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
 
 /** How often the fake engine moves a working item on by one step. */
 export const SAMPLE_TICK_MS = 20_000;
@@ -109,9 +109,11 @@ export class SampleEngine {
     historyOnly = false,
     /** Where helper and Try checks updates go: the engine's event stream. */
     emit?: (event: EngineEvent) => void,
+    /** The id of an AI CLI the sample machine does not have, to try a step whose tool is missing. */
+    missingCli?: string,
   ) {
     this.helpers = new SampleHelpers(clock, emit);
-    const setup = parseQueryResult("setup", sampleSetup);
+    const setup = parseQueryResult("setup", missingCli === undefined ? sampleSetup : sampleSetupFor(missingCli));
     if (!setup.ok) throw new Error(`invalid sample setup: ${JSON.stringify(setup.error.issues)}`);
     this.setup = setup.value;
     const own = historyOnly && history > 0 ? [] : [...sampleItems(clock.now()), ...sampleChangedItems(clock.now()), ...sampleSetupItems(clock.now())];
@@ -149,7 +151,7 @@ export class SampleEngine {
   }
 
   /** Item commands; repo, diagnostics and helper commands are answered elsewhere. */
-  command(command: Exclude<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" | "diagnostics_delete" | "diagnostics_settings" | "diagnostics_mark_sent" | "report_diagnostic" | HelperCommand["type"] }>): Result<CommandResult<Command["type"]>, CommandError> {
+  command(command: Exclude<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" | "set_agent_tool" | "reset_agent" | "diagnostics_delete" | "diagnostics_settings" | "diagnostics_mark_sent" | "report_diagnostic" | HelperCommand["type"] }>): Result<CommandResult<Command["type"]>, CommandError> {
     switch (command.type) {
       case "start_item":
         return this.startItem(command);

@@ -5,7 +5,7 @@
 // parser returns (ids branded).
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
-import { CheckTrialIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, TemplateRefSchema } from "./ids.js";
+import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, TemplateRefSchema } from "./ids.js";
 import { CheckTrialSchema, HelperRunRequestSchema, HelperRunSchema, HelperSummarySchema, MAX_TRIAL_CHECKS } from "./helpers.js";
 import {
   DiagnosticReportSchema,
@@ -28,7 +28,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_TEMPLATE_ENTRIES, TemplateDetailSchema, TemplateEntrySchema, TemplateFileKeySchema } from "./template-files.js";
 
-export const API_VERSION = 17;
+export const API_VERSION = 18;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -169,6 +169,13 @@ export const CommandSchema = z.discriminatedUnion("type", [
     })
     .refine((command) => command.checks.length > 0 || command.setup !== undefined, { message: "give at least one check or a setup command", path: ["checks"] }),
   z.strictObject({ type: z.literal("cancel_check_trial"), trialId: CheckTrialIdSchema }),
+  // Changes the AI CLI and the model of one agent by writing the agent's personal file
+  // (`agents/<agentId>.md` in Tokama's home): its `runs_on:` and `model:` lines only. A built-in
+  // agent gets a full personal copy. Refused for an agent a repo shares, a file that does not load,
+  // a link, and a CLI that cannot run the agent's limits. Replies with the file's name.
+  z.strictObject({ type: z.literal("set_agent_tool"), agentId: AgentIdSchema, cliId: AiCliIdSchema, model: z.string().min(1).max(100) }),
+  // Deletes the personal file of a built-in agent, so the built-in is used again.
+  z.strictObject({ type: z.literal("reset_agent"), agentId: AgentIdSchema }),
 ]);
 
 /** One attempt of one step: the step by index, as the item record lists steps. */
@@ -436,6 +443,9 @@ export const CommandResultSchemas = {
   cancel_helper: z.null(),
   try_checks: z.strictObject({ trialId: CheckTrialIdSchema }),
   cancel_check_trial: z.null(),
+  // The agent file written, relative to Tokama's home: `agents/<agentId>.md`.
+  set_agent_tool: z.strictObject({ source: z.string().min(1).max(300) }),
+  reset_agent: z.strictObject({}),
 } as const satisfies Record<z.output<typeof CommandSchema>["type"], z.ZodType>;
 
 /** The codes this engine sends in a command's error reply. Clients accept any code. */
@@ -454,7 +464,7 @@ export const COMMAND_ERROR_CODES = [
   "helper_unavailable",
   /** The helper's agent is a cloud agent and the command did not carry `cloud: "accepted"`; the message says what would be sent where. */
   "cloud_not_accepted",
-  /** Too many helper runs, or a check trial, already run. */
+  /** Too many helper runs, or a check trial, already run; or another change to an agent file is still being written. */
   "busy",
   /** `start_item` carried `readRepoIds` for a template that cannot read other repos. */
   "reads_not_allowed",
@@ -688,4 +698,6 @@ export type AddRepoResult = CommandResult<"add_repo">;
 export type UpdateRepoResult = CommandResult<"update_repo">;
 export type RunHelperResult = CommandResult<"run_helper">;
 export type TryChecksResult = CommandResult<"try_checks">;
+export type SetAgentToolResult = CommandResult<"set_agent_tool">;
+export type ResetAgentResult = CommandResult<"reset_agent">;
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];

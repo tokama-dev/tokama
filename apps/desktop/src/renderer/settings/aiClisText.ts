@@ -8,6 +8,7 @@ export type StateWords = Mark;
 
 const STATES: Readonly<Record<AiCliState, StateWords>> = {
   ready: markOf("ready", "Logged in"),
+  needs_fix: markOf("warning", "Needs a fix"),
   not_logged_in: markOf("logged_out", "Not logged in"),
   not_installed: markOf("failed", "Not found"),
   no_answer: markOf("no_answer", "Did not answer"),

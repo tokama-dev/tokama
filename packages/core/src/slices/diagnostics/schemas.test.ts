@@ -208,7 +208,8 @@ describe("fromV1", () => {
 
 describe("the API of sharing", () => {
   it("is a new version", () => {
-    expect(API_VERSION).toBe(17);
+    // Sharing came with version 17; later versions keep it.
+    expect(API_VERSION).toBeGreaterThanOrEqual(17);
   });
 
   it("takes the settings commands and refuses an unknown word", () => {

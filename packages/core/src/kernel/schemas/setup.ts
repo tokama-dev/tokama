@@ -2,6 +2,7 @@
 // work input and the per-template board view need. Templates here are summaries; the full
 // template file format comes with the templates slice.
 import { z } from "zod";
+import { AiCliStateSchema } from "./ai-clis.js";
 import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, RepoIdSchema, TemplateRefSchema } from "./ids.js";
 import { ConnectionUsesSchema, DataRuleSchema, ItemKindSchema, StageSchema } from "./item.js";
 import { IconNameSchema, StartNeedSchema, TagColorSchema } from "./template.js";
@@ -65,6 +66,17 @@ export const AgentAccessSchema = z.strictObject({
   web: z.boolean(),
 });
 
+/**
+ * The AI tool a step's agent runs on and how far it can run now. Present for every step with an
+ * agent whose file loads, also when `agentAccess` is left out because the agent cannot run.
+ * `problem` is the engine's own sentence for a tool that is not `ready`; start_item refuses with it.
+ */
+export const AgentToolSchema = z.strictObject({
+  cliId: AiCliIdSchema,
+  state: AiCliStateSchema,
+  problem: z.string().min(1).max(1000).optional(),
+});
+
 export const TemplateStepSchema = z.strictObject({
   name: label,
   stage: StageSchema,
@@ -75,6 +87,7 @@ export const TemplateStepSchema = z.strictObject({
   uses: ConnectionUsesSchema.optional(),
   /** The agent this step would run now. Absent when the agent cannot run (not set up, broken, or not supported yet). */
   agentAccess: AgentAccessSchema.optional(),
+  agentTool: AgentToolSchema.optional(),
   /** The checks Tokama runs after the step's agent: the picked repo's, or the template's own commands. */
   checks: z.union([z.strictObject({ from: z.literal("repo") }), z.strictObject({ commands: z.array(command).min(1).max(20) })]).optional(),
 });
@@ -137,6 +150,7 @@ export type RepoSummary = z.output<typeof RepoSummarySchema>;
 export type ConnectionSummary = z.output<typeof ConnectionSummarySchema>;
 export type AgentSummary = z.output<typeof AgentSummarySchema>;
 export type AgentAccess = z.output<typeof AgentAccessSchema>;
+export type AgentTool = z.output<typeof AgentToolSchema>;
 export type TemplateStep = z.output<typeof TemplateStepSchema>;
 export type TemplateSummary = z.output<typeof TemplateSummarySchema>;
 export type CliHealth = z.output<typeof CliHealthSchema>;

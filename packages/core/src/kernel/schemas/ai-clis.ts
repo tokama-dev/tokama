@@ -8,8 +8,23 @@ const text = z.string().min(1).max(500);
 // One word can be a whole setting: Codex CLI's list of closed paths is one `-c` value.
 const words = z.array(z.string().min(1).max(4000)).max(50);
 
-/** How far the CLI can run agents. `not_checked`: this engine runs no health checks (sample mode). */
-export const AiCliStateSchema = z.enum(["ready", "not_installed", "not_logged_in", "no_answer", "not_checked"]);
+/**
+ * How far the CLI can run agents. `needs_fix`: installed and logged in, but it cannot run what Tokama asks
+ * (too old, or its sandbox does not work here): `message` says what to fix. `not_checked`: this engine runs
+ * no health checks (sample mode).
+ */
+export const AiCliStateSchema = z.enum(["ready", "needs_fix", "not_installed", "not_logged_in", "no_answer", "not_checked"]);
+
+/** What a model name may be when Tokama writes it into an agent file or lists it: one word of letters, digits and `. _ - : / @ +`, starting with a letter or digit. */
+export const SAFE_MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
+
+/** A model an agent can name on a CLI. */
+export const AiCliModelSchema = z.strictObject({
+  /** What goes in an agent file's `model:` line. */
+  id: z.string().min(1).max(100),
+  /** The name people see; absent: the id is the name. */
+  label: z.string().min(1).max(100).optional(),
+});
 
 const base = { cliId: AiCliIdSchema, name: text, description: text };
 
@@ -38,6 +53,12 @@ export const AiCliSchema = z.discriminatedUnion("supported", [
     roleArgs: words,
     /** Names of the environment variables the CLI gets. */
     envNames: z.array(z.string().min(1).max(100)).max(50),
+    /** The models an agent can pick on this CLI, best first. Empty when `modelsProblem` is set. */
+    models: z.array(AiCliModelSchema).max(100),
+    /** The model to offer first; absent when there are no models. */
+    defaultModel: z.string().min(1).max(100).optional(),
+    /** Why the list could not be read, in plain words. An agent file may still name any model. */
+    modelsProblem: z.string().min(1).max(500).optional(),
     /** Names of the agents that run on this CLI. */
     usedBy: z.array(z.string().min(1).max(100)).max(200),
   }),
@@ -45,6 +66,7 @@ export const AiCliSchema = z.discriminatedUnion("supported", [
 
 export const AiCliListSchema = z.strictObject({ clis: z.array(AiCliSchema).max(10) });
 
+export type AiCliModel = z.output<typeof AiCliModelSchema>;
 export type AiCliState = z.output<typeof AiCliStateSchema>;
 export type AiCli = z.output<typeof AiCliSchema>;
 export type AiCliList = z.output<typeof AiCliListSchema>;

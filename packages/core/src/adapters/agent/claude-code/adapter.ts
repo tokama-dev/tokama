@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import type { AiCliAdapter } from "../../../kernel/ports/index.js";
 import { claudeCodeLaunch } from "./launch.js";
+import { CLAUDE_MODELS } from "./models.js";
 import { readClaudePlanCache, requestClaudePlan } from "./plan-usage.js";
 import { createClaudeCodeRuntime } from "./runtime.js";
 import { scanClaudeLogs } from "./session-logs.js";
@@ -16,9 +17,12 @@ export const claudeCodeAdapter: AiCliAdapter = {
   loginCommand: LOGIN_COMMAND,
   updateCommand: UPDATE_COMMAND,
   minimumVersion: SHELL_CALLS_FROM,
+  // Only a call with a command list runs inside the sandbox and needs the newer version.
+  healthProblemStopsOnlyCommands: true,
   createRuntime: (options) => createClaudeCodeRuntime(options),
   status: (options) => claudeCodeStatus(options),
   launch: claudeCodeLaunch,
+  models: () => Promise.resolve(CLAUDE_MODELS),
   plan: {
     request: (signal) => requestClaudePlan(signal === undefined ? {} : { signal }),
     cache: () => readClaudePlanCache(),

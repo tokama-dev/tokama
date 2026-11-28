@@ -1,7 +1,7 @@
 import { type Agent, type AgentId, type AgentRuntime, type AiCliAdapter, aiCliAdapters, type CliHealth, type ProcessRunner } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { fakeAiCli } from "../testing/fake-ai-cli.js";
-import { cliName, cliReadiness, cliState, defaultCli } from "./clis.js";
+import { agentTool, cliName, cliReadiness, cliState, defaultCli, toolProblem } from "./clis.js";
 import { defaultRuntime } from "./real.js";
 
 const claude: CliHealth = { cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.331" };
@@ -18,12 +18,70 @@ describe("cliState", () => {
       "ready",
     ]);
   });
+
+  it("is needs_fix for a CLI that is installed and logged in but whose check has a message (too old, or a sandbox that does not run)", () => {
+    expect(cliState({ ...codex, message: "Codex CLI 0.172.0 or newer is needed; this is Codex CLI 0.169.0." })).toBe("needs_fix");
+  });
+
+  it("is not needs_fix for a CLI that is not logged in, even with a message", () => {
+    expect(cliState({ ...claude, loggedIn: false, message: "Claude Code is not logged in." })).toBe("not_logged_in");
+  });
+});
+
+describe("toolProblem and agentTool", () => {
+  const list = [...aiCliAdapters];
+  const old: CliHealth = { ...codex, version: "0.169.0", message: "Codex CLI 0.172.0 or newer is needed; this is Codex CLI 0.169.0." };
+
+  it("has no sentence for a ready CLI, for a CLI nobody checked, or for one whose check ran out of time", () => {
+    expect(toolProblem("Builder", "claude-code", claude, list)).toBeUndefined();
+    expect(toolProblem("Builder", "claude-code", undefined, list)).toBeUndefined();
+    // A slow CLI is not a missing one: Start goes on, and the state still says it did not answer.
+    expect(toolProblem("Builder", "claude-code", { ...claude, installed: false, loggedIn: false, timedOut: true }, list)).toBeUndefined();
+    expect(agentTool({ name: "Builder", cliId: "claude-code" }, [{ ...claude, timedOut: true }], list)).toEqual({ cliId: "claude-code", state: "no_answer" });
+  });
+
+  it("names the agent and the tool for a CLI that is missing or logged out", () => {
+    expect(toolProblem("Builder", "claude-code", { ...claude, installed: false }, list)).toBe("Builder runs on Claude Code, which is not installed.");
+    expect(toolProblem("Builder", "claude-code", { ...claude, loggedIn: false }, list)).toBe("Builder runs on Claude Code, which is not logged in.");
+  });
+
+  it("says a CLI below the minimum is too old, with both versions", () => {
+    expect(toolProblem("Reviewer", "codex-cli", old, list)).toBe("Reviewer runs on Codex CLI 0.169.0, which is too old. Tokama needs 0.172.0 or newer.");
+    expect(toolProblem("Reviewer", "codex-cli", { ...old, version: "0.172.0-alpha.2" }, list)).toContain("too old");
+  });
+
+  it("gives the health check's own words for a CLI that needs a fix for another reason", () => {
+    const sandbox: CliHealth = { ...codex, version: "0.172.0", message: "Codex CLI's sandbox cannot run here. Install bubblewrap." };
+    expect(toolProblem("Builder", "codex-cli", sandbox, list)).toBe("Builder runs on Codex CLI, which needs a fix. Codex CLI's sandbox cannot run here. Install bubblewrap.");
+  });
+
+  it("lets a step with no command list run on a Claude Code that needs a fix, and stops one with a list; Codex CLI stops both", () => {
+    const oldClaude: CliHealth = { ...claude, version: "2.1.294", message: "Claude Code 2.1.294 is older than 2.1.315." };
+    const plain = { name: "Reviewer", cliId: "claude-code" as const, limits: { commands: [] } };
+    expect(agentTool(plain, [oldClaude], list)).toEqual({ cliId: "claude-code", state: "needs_fix" });
+    expect(agentTool({ ...plain, limits: { commands: ["pnpm test:*"] } }, [oldClaude], list)?.problem).toContain("too old");
+    expect(agentTool({ name: "Reviewer", cliId: "codex-cli", limits: { commands: [] } }, [old], list)?.problem).toContain("too old");
+  });
+
+  it("builds the tool of a step: the CLI, its state and the sentence when there is one", () => {
+    expect(agentTool({ name: "Builder", cliId: "claude-code" }, [claude], list)).toEqual({ cliId: "claude-code", state: "ready" });
+    expect(agentTool({ name: "Builder", cliId: "codex-cli" }, [old], list)).toEqual({ cliId: "codex-cli", state: "needs_fix", problem: expect.stringContaining("too old") });
+  });
+
+  it("names no tool for a CLI this build has no adapter for", () => {
+    expect(agentTool({ name: "Builder", cliId: "codex-cli" }, [codex], [])).toBeUndefined();
+    expect(agentTool({ name: "Local", cliId: "ollama" }, [], list)).toBeUndefined();
+  });
 });
 
 describe("defaultCli", () => {
   it("is undefined when no CLI is ready", () => {
     expect(defaultCli([], both)).toBeUndefined();
     expect(defaultCli([{ ...claude, loggedIn: false }, { ...codex, installed: false }], both)).toBeUndefined();
+  });
+
+  it("counts a CLI that needs a fix: a helper runs no commands, so it needs none of what a newer version adds", () => {
+    expect(defaultCli([{ ...claude, message: "Claude Code 2.1.294 is older than 2.1.315." }, codex], both)).toBe("claude-code");
   });
 
   it("is the first CLI of the list that is ready, so the second when only it is", () => {
@@ -51,6 +109,10 @@ describe("cliReadiness", () => {
   it("is ready for an installed, logged-in CLI, whatever its version", () => {
     expect(cliReadiness("claude-code", [claude])).toEqual({ ready: true });
     expect(cliReadiness("claude-code", [{ ...claude, version: "1.0.0" }])).toEqual({ ready: true });
+  });
+
+  it("is ready for a CLI that needs a fix: the helper path keeps its own rule", () => {
+    expect(cliReadiness("claude-code", [{ ...claude, version: "2.1.294", message: "Claude Code 2.1.294 is older than 2.1.315." }])).toEqual({ ready: true });
   });
 
   it("says why a CLI is not ready, with the health check's own message when it has one", () => {

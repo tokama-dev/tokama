@@ -65,7 +65,8 @@ export { runsInCloud } from "./slices/prompting/index.js";
 // Git and child processes, for the engine service's run loop and its startup checks.
 export { MIN_GIT_VERSION, supportsNoLazyFetch } from "./kernel/git/index.js";
 export type { RunRequest, RunResult } from "./kernel/process/index.js";
-export type { AgentCallRequest, AgentRuntime, AiCliAdapter, AiCliLaunch, LocalUsageMessage, LogMark, LogScanFn, ToolLimits } from "./kernel/ports/index.js";
+export type { AgentCallRequest, AgentRuntime, AiCliAdapter, AiCliLaunch, AiCliModelList, LocalUsageMessage, LogMark, LogScanFn, ToolLimits } from "./kernel/ports/index.js";
+export { compareVersions } from "./kernel/version/index.js";
 // The AI CLI adapters this build has, in id order. An adapter can be removed, so callers loop over the list.
 import * as adapters from "./composition.js";
 import { collectAiCliAdapters } from "./kernel/ports/index.js";
@@ -195,6 +196,9 @@ export { removeTrialWorktree } from "./slices/worktrees/index.js";
 // repos.yaml: load it, and the changes the engine makes to it.
 export {
   addRepo,
+  resetAgent,
+  setAgentTool,
+  type AgentEditError,
   DEFAULT_WORKTREE_FOLDER,
   formatProblem,
   loadRepos,
@@ -331,6 +335,7 @@ export {
   type AiCliId,
   type AgentSummary,
   type AgentAccess,
+  type AgentTool,
   type AgentId,
   type CallId,
   type ClientMessage,
@@ -427,6 +432,7 @@ export {
   type AgentsList,
   type AgentsListResult,
   type AiCli,
+  type AiCliModel,
   type AiCliState,
   type AiClisResult,
   type BrokenAgentDetail,
@@ -505,6 +511,8 @@ export {
   type SuggestChecksResult,
   type SuggestedCheck,
   type TryChecksResult,
+  type ResetAgentResult,
+  type SetAgentToolResult,
 } from "./kernel/schemas/index.js";
 // Template files for the Templates page: the validator, for the engine service's sample
 // templates, and the records the page shows.

@@ -73,10 +73,17 @@ describe("the built-in Helper agent", () => {
     expect((await choose({ adapters: [] })).choice).toEqual({ ok: false, problem: HELPER_NO_CLI });
   });
 
-  it("ignores a ready CLI that has no row in the targets", async () => {
+  it("does not run on a ready CLI that has no row in the targets, and says so after the set-up words", async () => {
     const { choice, asked } = await choose({ adapters: ["claude-code", "codex-cli"], status: { "claude-code": { ready: false }, "codex-cli": { ready: true } } });
-    expect(choice).toEqual({ ok: false, problem: HELPER_NO_CLI });
-    expect(asked).toEqual(["claude-code"]);
+    expect(choice).toEqual({ ok: false, problem: `${HELPER_NO_CLI} Helpers can't run on Codex CLI yet.` });
+    // The helper was only offered to the targets; the other CLI was asked about for the sentence.
+    expect(asked).toEqual(["claude-code", "codex-cli"]);
+  });
+
+  it("says nothing about a CLI that is not ready or that this build cannot run", async () => {
+    const down = { "claude-code": { ready: false }, "codex-cli": { ready: false } };
+    expect((await choose({ adapters: ["claude-code", "codex-cli"], status: down })).choice).toEqual({ ok: false, problem: HELPER_NO_CLI });
+    expect((await choose({ adapters: ["claude-code"], status: { "claude-code": { ready: false }, "codex-cli": { ready: true } } })).choice).toEqual({ ok: false, problem: HELPER_NO_CLI });
   });
 
   it("accepts a CLI older than the one Tokama needs for commands: a helper runs none", async () => {

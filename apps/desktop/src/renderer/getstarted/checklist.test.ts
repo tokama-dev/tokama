@@ -166,6 +166,37 @@ describe("step 1: the AI CLI", () => {
     expect(aiCliBlock(undefined)).toBeUndefined();
     expect(aiCliState(health({ cli: undefined })).kind).toBe("could_not_check");
   });
+
+  describe("a machine with Codex CLI", () => {
+    const codex = (overrides: Partial<CliHealth> = {}): CliHealth => ({ cliId: "codex-cli", installed: true, loggedIn: true, version: "0.172.0", ...overrides });
+    const gone = claude({ installed: false, loggedIn: false, version: undefined });
+    const withClis = (...clis: CliHealth[]): Health => ({ ...health(), clis });
+
+    it("ticks step 1 and does not block New work when only Codex CLI is ready", () => {
+      const only = withClis(gone, codex());
+      expect(aiCliBlock(only)).toBeUndefined();
+      expect(aiCliState(only)).toEqual({ kind: "ready", version: "0.172.0", cliId: "codex-cli" });
+      const row = first({ health: only });
+      expect([row.done, row.word]).toEqual([true, "Ready"]);
+      expect(textOf(row)).toBe("Codex CLI 0.172.0 is installed and logged in.");
+    });
+
+    it("keeps Claude Code first when both are ready", () => {
+      expect(aiCliState(withClis(claude(), codex()))).toEqual({ kind: "ready", version: "2.1.332", cliId: "claude-code" });
+    });
+
+    it("does not count a Codex CLI that is logged out, too old (the engine's message), silent, or missing", () => {
+      for (const bad of [codex({ loggedIn: false }), codex({ message: "Codex CLI 0.172.0 or newer is needed." }), codex({ timedOut: true }), codex({ installed: false, loggedIn: false })]) {
+        expect(aiCliBlock(withClis(gone, bad))).toBe("Not installed");
+        expect(aiCliState(withClis(gone, bad)).kind).toBe("not_installed");
+      }
+    });
+
+    it("shows Claude Code's own problem, in its own words, when it is the one that is logged out and Codex is not ready", () => {
+      const row = first({ health: withClis(claude({ loggedIn: false }), codex({ loggedIn: false })) });
+      expect([row.word, row.command]).toEqual(["Logged out", "claude auth login"]);
+    });
+  });
 });
 
 describe("step 2: git", () => {

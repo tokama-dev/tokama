@@ -2,6 +2,7 @@
 import type { AiCliAdapter } from "../../../kernel/ports/index.js";
 import { COMMAND_LIST_PROBLEM, PLAIN_PROBLEM } from "./args.js";
 import { codexCliLaunch } from "./launch.js";
+import { codexModels } from "./models.js";
 import { createCodexCliRuntime } from "./runtime.js";
 import { codexCliStatus } from "./status.js";
 import { CODEX_MIN, LOGIN_COMMAND, UPDATE_COMMAND } from "./version.js";
@@ -18,4 +19,5 @@ export const codexCliAdapter: AiCliAdapter = {
   limitsProblem: (limits, call) => (limits.commands.length > 0 ? COMMAND_LIST_PROBLEM : call?.plain === true ? PLAIN_PROBLEM : undefined),
   status: (options) => codexCliStatus(options),
   launch: codexCliLaunch,
+  models: ({ runner }) => codexModels({ runner }),
 };
