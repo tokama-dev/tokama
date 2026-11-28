@@ -127,7 +127,7 @@ export class SampleHelpers {
   }
 
   helpers(): HelpersResult {
-    return { helpers: [{ helperId: "suggest-checks", name: "Suggest checks", version: 2, available: true, agent: AGENT, sends: SENDS }] };
+    return { helpers: [{ helperId: "suggest-checks", name: "Suggest checks", version: 3, available: true, agent: AGENT, sends: SENDS }] };
   }
 
   helperRun(runId: string): Result<HelperRun, CommandError> {
@@ -165,7 +165,7 @@ export class SampleHelpers {
     const runId = `hrun_${randomUUID()}` as HelperRun["runId"];
     const folder = basename(path).toLowerCase();
     const startedAt = this.clock.now();
-    const entry = this.runs.add(runId, { runId, helperId: "suggest-checks", helperVersion: 2, state: "running", phase: "gathering", startedAt, agent: AGENT });
+    const entry = this.runs.add(runId, { runId, helperId: "suggest-checks", helperVersion: 3, state: "running", phase: "gathering", startedAt, agent: AGENT });
     const at = (ms: number, step: () => void) => entry.timers.push(this.clock.setTimeout(step, ms));
     const phase = (next: "asking" | "retrying") => () => this.setRun(runId, { ...entry.value, phase: next });
     const done = (result: HelperResult<"suggest-checks">, usage?: HelperRun["usage"]) => () =>

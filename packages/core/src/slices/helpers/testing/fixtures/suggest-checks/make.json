@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "files": {
     "Makefile": "test:\n\t./run-tests.sh\n\nlint:\n\t./lint.sh\n",
     "run-tests.sh": "#!/bin/sh\n"
