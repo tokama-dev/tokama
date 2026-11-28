@@ -2346,11 +2346,11 @@ describe("ItemDrawer: an answer that needs no change", () => {
 
 describe("reviews and findings lead with what matters", () => {
   const NOTES = "## Notes\nA long review <script>alert(1)</script>\nMore.";
-  const withOutput = (item: ItemRecord) => {
+  const withOutput = (item: ItemRecord, summary: object = { kind: "lines", format: "none", lines: ["A long review"] }) => {
     const fake = fakeBridge([item]);
     const base = fake.query.getMockImplementation()!;
     fake.query.mockImplementation(async (q: { type: string; itemId?: string; attempt?: number }) =>
-      q.type === "step_output" ? { ok: true as const, data: { attempt: q.attempt ?? 1, text: NOTES, truncated: false, summary: { kind: "lines", format: "none", lines: ["A long review"] } } } : base(q),
+      q.type === "step_output" ? { ok: true as const, data: { attempt: q.attempt ?? 1, text: NOTES, truncated: false, summary } } : base(q),
     );
     return fake;
   };
@@ -2426,6 +2426,27 @@ describe("reviews and findings lead with what matters", () => {
     expect(text(".sn-grey")).toBe("Reviewer did not list what must be fixed. Its notes are open below.");
     expect($(".sn-card .plan-fold-line")?.getAttribute("aria-expanded")).toBe("true");
     expect($(".step-output-text")?.textContent).toContain("A long review");
+  });
+
+  it.each(["failed", "passed"] as const)("a review that ended %s with an empty block, whose text has a must-fix section the engine read, keeps what the Output tab always drew", async (result) => {
+    const found = { kind: "verdict", verdict: "changes", mustFix: [{ ref: "src/a.ts:3", text: "leak" }], more: 0, lines: [] };
+    const item = reviewed(result, said({ review: { mustFix: [], moreMustFix: 0 } }));
+    await renderDrawer(withOutput(item, found).bridge, item.id);
+    await showTab("Output");
+    // No card claims that nothing was listed when the text lists it.
+    expect(reviewLine().closest(".sec")?.querySelector(".sec-sum")?.textContent).toBe("changes · 1 must-fix · src/a.ts:3");
+    await click(reviewLine());
+    expect($(".sn-card")).toBeNull();
+    expect($(".step-output-text")?.textContent).toContain("A long review");
+  });
+
+  it("a reviewer that wrote no headline gets no line of its own above the rows, and one with a step after it names that step", async () => {
+    const item = reviewed("passed", said({ source: "first_lines", headline: "First line of the reply.", review: must })) as unknown as ItemRecord & { steps: object[] };
+    const withNext = { ...item, steps: [...item.steps, { name: "Polish", stage: "working", state: "pending", agentId: "local-builder", data: "none" }] } as unknown as ItemRecord;
+    await renderDrawer(withOutput(withNext).bridge, withNext.id);
+    await open();
+    expect($(".sn-headline")).toBeNull();
+    expect(text(".sn-grey")).toBe("The verdict line said approve, so Polish went on.");
   });
 
   it("a review from before the lines existed looks as it did: the line from its text, the text open", async () => {

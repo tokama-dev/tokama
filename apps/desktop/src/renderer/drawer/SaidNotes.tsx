@@ -69,8 +69,8 @@ export function MustFix({ view }: { readonly view: ReviewView }) {
 export interface ReviewSummaryProps {
   readonly view: ReviewView;
   readonly agent: string;
-  /** The reviewer's one line. */
-  readonly headline: string;
+  /** The reviewer's one line; none when it wrote no headline (its first line is not that). */
+  readonly headline: string | undefined;
   /** What went on after an approve with must-fix lines: the next step's name, or "Finish". */
   readonly next: string;
   /** The notes under the summary, behind one line; undefined while they are not loaded. */
@@ -85,7 +85,7 @@ export function ReviewSummary({ view, agent, headline, next, notes, notesFacts, 
   return (
     <div className="sn-card">
       <VerdictHead view={view} />
-      <p className="sn-headline">{headline}</p>
+      {headline !== undefined && <p className="sn-headline">{headline}</p>}
       {view.approvedWithMust && <p className="sn-grey">{approvedWithMustLine(next)}</p>}
       {view.notesOpen && <p className="sn-grey">{TEXT.unlisted(agent)}</p>}
       <MustFix view={view} />
