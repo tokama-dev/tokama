@@ -143,11 +143,15 @@ describe("createCodexCliRuntime: calls", () => {
     expect(end).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining(UPDATE_COMMAND) });
   });
 
-  it("stops and fails a call whose stream has an error before the turn started", SLOW, async () => {
+  it("stops and fails a call whose stream has an error event before the turn started", SLOW, async () => {
     const started = Date.now();
-    const end = endOf(await run(runtime(), request("fatal-before-turn")));
-    expect(end).toMatchObject({ outcome: "failed", error: expect.stringContaining("Code Mode is unavailable") });
+    const end = endOf(await run(runtime(), request("error-before-turn")));
+    expect(end).toMatchObject({ outcome: "failed", error: expect.stringContaining("unknown configuration field") });
     expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  it("goes on with a call that only has a warning before the turn, as Codex prints on Linux", SLOW, async () => {
+    expect(endOf(await run(runtime(), request("warning-before-turn")))).toMatchObject({ outcome: "completed", usage: { input: 60, cacheRead: 40, output: 5, cacheWrite: 0 } });
   });
 
   it("stops and fails a call that searched the web in a step with web search off", SLOW, async () => {
@@ -190,6 +194,17 @@ describe("createCodexCliRuntime: refusals", () => {
     expect(calls).toBe(2);
     expect(endOf(await run(rt, editing("read-only"))).outcome).toBe("completed");
     expect(calls).toBe(3);
+  });
+
+  it("ends a call whose sandbox check throws with a failed end event, not a throw", SLOW, async () => {
+    const rt = runtime(undefined, { sandboxCheck: () => Promise.reject(new Error("disk full")) });
+    expect(endOf(await run(rt, request("read-only")))).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("disk full") });
+  });
+
+  it("gives the check the folder the call runs in", SLOW, async () => {
+    const seen: string[] = [];
+    await run(runtime(undefined, { sandboxCheck: async (_edit, _signal, cwd) => (seen.push(cwd), { ok: true }) }), request("read-only"));
+    expect(seen).toEqual([dir]);
   });
 
   it("ends as aborted, without starting anything, when the signal fired before the start", SLOW, async () => {

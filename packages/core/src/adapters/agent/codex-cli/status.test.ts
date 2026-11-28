@@ -90,6 +90,19 @@ describe("codexCliStatus", () => {
     expect(ran).toBe(false);
   });
 
+  it("calls a sandbox check that ran out of time unknown, not a sandbox that does not work", async () => {
+    const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: { exitCode: 0 } });
+    // The default budget is 12 s of real time; a check that fails after the budget signal fired is the same case, so the test fires it by failing late on a short fake.
+    const sandboxCheck = async (signal: AbortSignal): Promise<SandboxCheck> => {
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return { ok: false, problem: "The check was stopped." };
+    };
+    const started = Date.now();
+    const status = await checkStatus({ runner, sandboxCheck, sandboxBudgetMs: 50 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(status).toMatchObject({ installed: true, loggedIn: false, timedOut: true, version: "0.172.0" });
+  });
+
   it("starts the command it is given", async () => {
     const runner = fakeRunner({ "/opt/codex --no-daemon --version --disable daemon_auto_start": { exitCode: 0, out: "codex-cli 0.172.0" }, "/opt/codex --no-daemon login status --disable daemon_auto_start": { exitCode: 0 } });
     expect(await codexCliStatus({ runner, command: ["/opt/codex"] })).toMatchObject({ loggedIn: true });

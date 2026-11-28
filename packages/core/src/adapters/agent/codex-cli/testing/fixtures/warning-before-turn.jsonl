@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a22254-d454-7cb3-af17-04e21d0fb906"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Filesystem deny-read glob `**/*.env` uses `**`. Non-macOS sandboxing does not support unbounded `**` natively; set `glob_scan_max_depth` in this filesystem profile to cap Linux glob expansion and silence this warning."}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Done."}}
+{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"cache_write_input_tokens":0,"output_tokens":5,"reasoning_output_tokens":0}}

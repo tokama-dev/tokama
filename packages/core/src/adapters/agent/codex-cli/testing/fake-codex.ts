@@ -2,9 +2,10 @@
 // prompt names the scenario.
 //
 // Fixtures: `read-only`, `edit` and `subagent` are recorded from Codex CLI 0.172.0 and trimmed;
-// their folders are rewritten to neutral ones. `auth-failed` and `fatal-before-turn` are recorded
-// and trimmed. `web-search`, `quota` and `rate-limited` are constructed from the event shapes of
-// the recorded ones, since a quota or rate-limit failure cannot be produced on demand.
+// their folders are rewritten to neutral ones. `auth-failed` is recorded and trimmed.
+// `web-search`, `quota`, `rate-limited`, `warning-before-turn` (the warning Codex prints on Linux
+// for a `**` pattern, as its source words it) and `error-before-turn` are constructed from the
+// event shapes of the recorded ones, since they cannot be produced on demand here.
 //
 // `--version` prints FAKE_CODEX_VERSION (default "codex-cli 0.172.0"), or exits 3 with no output
 // when it is `exit-3`.
@@ -35,7 +36,7 @@ function command(): number {
   return child.pid ?? 0;
 }
 
-const REPLAYS: Record<string, number> = { "read-only": 0, edit: 0, subagent: 0, "web-search": 0, "auth-failed": 1, quota: 1, "rate-limited": 1 };
+const REPLAYS: Record<string, number> = { "read-only": 0, edit: 0, subagent: 0, "web-search": 0, "warning-before-turn": 0, "auth-failed": 1, quota: 1, "rate-limited": 1 };
 
 function run(prompt: string): void {
   const exit = REPLAYS[prompt];
@@ -62,8 +63,8 @@ function run(prompt: string): void {
       process.stderr.write("Error loading config.toml: unknown configuration field `permissions` in -c/--config override\n");
       process.exitCode = 1;
       return;
-    case "fatal-before-turn":
-      replay("fatal-before-turn");
+    case "error-before-turn":
+      replay("error-before-turn");
       hang();
       return;
     case "hang":

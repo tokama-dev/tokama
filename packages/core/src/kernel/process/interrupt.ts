@@ -55,7 +55,8 @@ export async function interruptTree(rootPid: number, options: InterruptOptions):
   if (root === undefined) return { kind: "gone" };
   const tree = descendants(snapshot, root).filter((p) => p.pid !== selfPid);
   const members = new Set(tree.map(identity));
-  const remaining = async () => (await options.table.list()).filter((p) => members.has(identity(p)));
+  // A process table that cannot be read leaves the tree as it was: it gets SIGKILL at the end of the grace time.
+  const remaining = async () => (await options.table.list().then((all) => all.filter((p) => members.has(identity(p))), () => tree));
 
   send(rootPid, "SIGINT");
   const deadline = clock.now() + graceMs;

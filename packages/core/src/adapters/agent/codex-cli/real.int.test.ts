@@ -88,8 +88,8 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     expect(sandboxed(false, ["sh", "-c", `echo x > ${join(root, "tmp", "u.txt")}`]).code).not.toBe(0);
   });
 
-  it("gives commands no network", () => {
-    const result = sandboxed(true, ["curl", "-sS", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com"]);
+  it.each([false, true])("gives commands no network, with edit=%s", (edit) => {
+    const result = sandboxed(edit,["curl", "-sS", "-m", "8", "-o", "/dev/null", "-w", "%{http_code}", "https://example.com"]);
     expect(result.code).not.toBe(0);
     expect(result.out).not.toContain("200");
   });

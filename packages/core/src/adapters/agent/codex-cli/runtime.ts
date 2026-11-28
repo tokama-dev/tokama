@@ -32,7 +32,7 @@ export interface CodexCliOptions {
   /** The process table the stop reads the CLI's tree from. Default: the system's. */
   readonly table?: ProcessTable;
   /** Whether this machine can run Codex CLI's sandbox for a call that does or does not edit. Default: checked through `runner`. */
-  readonly sandboxCheck?: (edit: boolean, signal: AbortSignal) => Promise<SandboxCheck>;
+  readonly sandboxCheck?: (edit: boolean, signal: AbortSignal, cwd: string) => Promise<SandboxCheck>;
 }
 
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -71,7 +71,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
   const passed = new Set<string>();
   const sandboxCheck =
     options.sandboxCheck ??
-    ((edit: boolean, signal: AbortSignal) => checkCodexSandbox({ command, runner, ...(options.env !== undefined && { env: options.env }), edit, signal }));
+    ((edit: boolean, signal: AbortSignal, cwd: string) => checkCodexSandbox({ command, runner, ...(options.env !== undefined && { env: options.env }), edit, signal, cwd }));
   const refused = (error: string): EndEvent => ({ type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind: "crash" });
   const aborted: EndEvent = { type: "end", outcome: "aborted", usage: NO_TOKENS };
 
@@ -113,7 +113,8 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       }
       const passKey = `${limits.edit}|${read.kind === "version" ? read.version : ""}`;
       if (!passed.has(passKey)) {
-        const support = await sandboxCheck(limits.edit, signal);
+        // The stream never throws: a check that fails by throwing is a check that failed.
+        const support = await sandboxCheck(limits.edit, signal, request.cwd).catch((error: unknown): SandboxCheck => ({ ok: false, problem: `Tokama could not check Codex CLI's sandbox: ${String(error).slice(0, ERROR_CHARS)}` }));
         if (signal.aborted) {
           yield aborted;
           return;
@@ -156,7 +157,8 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       let stopped: Promise<void> | undefined;
       let finished = false;
       const stopTree = (why: StopReason) => {
-        if (stopped !== undefined) return;
+        // Once the call has ended its pid may be another process's.
+        if (stopped !== undefined || finished) return;
         reason ??= why;
         stopped = (pid === undefined ? Promise.resolve() : interruptTree(pid, { table, clock, graceMs: stopGraceMs }).then(() => undefined, () => undefined)).then(() => backstop.abort());
       };

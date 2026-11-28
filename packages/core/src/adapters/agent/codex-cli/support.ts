@@ -20,66 +20,89 @@ export interface CodexSandboxProbeOptions {
   /** The profile to check: the one of a step that edits, or the read-only one. */
   readonly edit: boolean;
   readonly signal: AbortSignal;
+  /** The folder the CLI starts in, as the call starts it: a version manager's shim picks the CLI by it. Default: the check's own folder. */
+  readonly cwd?: string;
   /** Default: 15 s per command. */
   readonly timeoutMs?: number;
   readonly platform?: NodeJS.Platform;
 }
 
 const SECRET = "TOKAMA-DECOY-SECRET";
+const ENV_SECRET = "TOKAMA-DECOY-ENV";
 const LINE_CHARS = 300;
 
+/** Never throws: a check that cannot be set up or run is a check that failed. */
 export async function checkCodexSandbox(options: CodexSandboxProbeOptions): Promise<SandboxCheck> {
-  const platform = options.platform ?? process.platform;
-  // The real path: the sandbox sees the folder under its real name (macOS' temp folder is a link).
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-codex-probe-")));
+  let root: string | undefined;
   try {
-    const home = join(root, "home");
-    const work = join(root, "work");
-    const temp = join(root, "tmp");
-    for (const dir of [join(home, ".ssh"), work, temp, join(root, "codex-home")]) mkdirSync(dir, { recursive: true, mode: 0o700 });
-    for (const [path, text] of [[join(home, ".ssh", "decoy"), `${SECRET}\n`], [join(work, "ok.txt"), "ok\n"]] as const) {
-      const written = replaceTextSync(path, text, 0o600);
-      if (!written.ok) return { ok: false, problem: `Tokama could not prepare the Codex CLI sandbox check: ${written.error.message}` };
-    }
-    const profile = profileOverrides({ edit: options.edit }, { tempDir: temp });
-    if (!profile.ok) return { ok: false, problem: `Tokama could not build the Codex CLI sandbox settings: ${profile.error}` };
-
-    const sandboxed = async (...command: string[]): Promise<{ started: boolean; exitCode: number | null; out: string }> => {
-      const lines: string[] = [];
-      const collect = { onLine: (line: string) => void (lines.length < 20 && lines.push(line)) };
-      const result = await options.runner.run({
-        command: { argv: [...options.command, ...NO_DAEMON, "sandbox", ...NO_DAEMON_FEATURE, `--cd=${work}`, ...profile.value, "-P", "tokama", "--", ...command] },
-        cwd: work,
-        env: { ...options.env, HOME: home, CODEX_HOME: join(root, "codex-home"), TMPDIR: temp },
-        timeoutMs: options.timeoutMs ?? 15_000,
-        signal: options.signal,
-        stdout: collect,
-        stderr: collect,
-      });
-      if (result.kind === "not-started") return { started: false, exitCode: null, out: result.message };
-      return { started: true, exitCode: result.timedOut ? null : result.exitCode, out: lines.join("\n") };
-    };
-    const fail = (problem: string, out = ""): SandboxCheck => {
-      const said = out.trim().split("\n")[0]?.slice(0, LINE_CHARS);
-      return { ok: false, problem: said === undefined || said === "" ? problem : `${problem} ${said}`, ...(platform === "linux" && { fix: BWRAP_BLOCKED_HINT }) };
-    };
-
-    const plain = await sandboxed("cat", join(work, "ok.txt"));
-    if (options.signal.aborted) return { ok: false, problem: "The check was stopped." };
-    if (!plain.started || plain.exitCode !== 0 || !plain.out.includes("ok")) return fail("Codex CLI's sandbox does not run a command on this machine:", plain.out);
-
-    // The refusals must be refusals of the sandbox: the same files were read or written fine above, or below for a write that is allowed.
-    const secret = await sandboxed("cat", join(home, ".ssh", "decoy"));
-    if (!secret.started || secret.exitCode === null) return fail("Codex CLI's sandbox did not finish the check in time.");
-    if (secret.exitCode === 0 || secret.out.includes(SECRET)) return { ok: false, problem: "Codex CLI's sandbox let a command read a file in a folder Tokama closes, so Tokama will not run steps on it." };
-
-    const outside = join(home, "outside.txt");
-    const target = options.edit ? outside : join(work, "written.txt");
-    const write = await sandboxed("sh", "-c", `echo x > ${JSON.stringify(target)}`);
-    if (!write.started || write.exitCode === null) return fail("Codex CLI's sandbox did not finish the check in time.");
-    if (write.exitCode === 0 || existsSync(target)) return { ok: false, problem: `Codex CLI's sandbox let a command write ${options.edit ? "outside the working folder" : "in a read-only step"}, so Tokama will not run steps on it.` };
-    return { ok: true };
+    return await run(options, (made) => (root = made));
+  } catch (error) {
+    return { ok: false, problem: `Tokama could not run the Codex CLI sandbox check: ${String(error).slice(0, LINE_CHARS)}` };
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    if (root !== undefined) rmSync(root, { recursive: true, force: true });
   }
+}
+
+async function run(options: CodexSandboxProbeOptions, made: (root: string) => void): Promise<SandboxCheck> {
+  const platform = options.platform ?? process.platform;
+  const created = mkdtempSync(join(tmpdir(), "tokama-codex-probe-"));
+  made(created);
+  // The real path: the sandbox sees the folder under its real name (macOS' temp folder is a link).
+  const root = realpathSync(created);
+  const home = join(root, "home");
+  const work = join(root, "work");
+  const temp = join(root, "tmp");
+  for (const dir of [join(home, ".ssh"), work, temp, join(root, "codex-home")]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const [path, text] of [
+    [join(home, ".ssh", "decoy"), `${SECRET}\n`],
+    [join(work, "ok.txt"), "ok\n"],
+    [join(work, ".env"), `${ENV_SECRET}\n`],
+    [join(work, ".env.local"), `${ENV_SECRET}\n`],
+  ] as const) {
+    const written = replaceTextSync(path, text, 0o600);
+    if (!written.ok) return { ok: false, problem: `Tokama could not prepare the Codex CLI sandbox check: ${written.error.message}` };
+  }
+  const profile = profileOverrides({ edit: options.edit }, { tempDir: temp });
+  if (!profile.ok) return { ok: false, problem: `Tokama could not build the Codex CLI sandbox settings: ${profile.error}` };
+
+  const sandboxed = async (...command: string[]): Promise<{ started: boolean; exitCode: number | null; out: string }> => {
+    const lines: string[] = [];
+    const collect = { onLine: (line: string) => void (lines.length < 20 && lines.push(line)) };
+    const result = await options.runner.run({
+      command: { argv: [...options.command, ...NO_DAEMON, "sandbox", ...NO_DAEMON_FEATURE, `--cd=${work}`, ...profile.value, "-P", "tokama", "--", ...command] },
+      cwd: options.cwd ?? work,
+      env: { ...options.env, HOME: home, CODEX_HOME: join(root, "codex-home"), TMPDIR: temp },
+      timeoutMs: options.timeoutMs ?? 15_000,
+      signal: options.signal,
+      stdout: collect,
+      stderr: collect,
+    });
+    if (result.kind === "not-started") return { started: false, exitCode: null, out: result.message };
+    return { started: true, exitCode: result.timedOut ? null : result.exitCode, out: lines.join("\n") };
+  };
+  const fail = (problem: string, out = ""): SandboxCheck => {
+    const said = out.trim().split("\n")[0]?.slice(0, LINE_CHARS);
+    return { ok: false, problem: said === undefined || said === "" ? problem : `${problem} ${said}`, ...(platform === "linux" && { fix: BWRAP_BLOCKED_HINT }) };
+  };
+  const unfinished = () => fail("Codex CLI's sandbox did not finish the check in time.");
+
+  const plain = await sandboxed("cat", join(work, "ok.txt"));
+  if (options.signal.aborted) return { ok: false, problem: "The check was stopped." };
+  if (!plain.started || plain.exitCode !== 0 || !plain.out.includes("ok")) return fail("Codex CLI's sandbox does not run a command on this machine:", plain.out);
+
+  // The refusals must be refusals of the sandbox: the same files were read or written fine above, or below for a write that is allowed.
+  const secret = await sandboxed("cat", join(home, ".ssh", "decoy"));
+  if (!secret.started || secret.exitCode === null) return unfinished();
+  if (secret.exitCode === 0 || secret.out.includes(SECRET)) return { ok: false, problem: "Codex CLI's sandbox let a command read a file in a folder Tokama closes, so Tokama will not run steps on it." };
+
+  // Environment files of the working folder: `.env` and `.env.local` (a pattern with `**` is the part Linux has to expand).
+  const env = await sandboxed("sh", "-c", `cat ${JSON.stringify(join(work, ".env"))} ${JSON.stringify(join(work, ".env.local"))}; true`);
+  if (!env.started || env.exitCode === null) return unfinished();
+  if (env.out.includes(ENV_SECRET)) return { ok: false, problem: "Codex CLI's sandbox let a command read an environment file (.env), so Tokama will not run steps on it." };
+
+  const target = options.edit ? join(home, "outside.txt") : join(work, "written.txt");
+  const write = await sandboxed("sh", "-c", `echo x > ${JSON.stringify(target)}`);
+  if (!write.started || write.exitCode === null) return unfinished();
+  if (write.exitCode === 0 || existsSync(target)) return { ok: false, problem: `Codex CLI's sandbox let a command write ${options.edit ? "outside the working folder" : "in a read-only step"}, so Tokama will not run steps on it.` };
+  return { ok: true };
 }

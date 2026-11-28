@@ -39,7 +39,7 @@ describe("checkCodexSandbox", () => {
   it("runs the sandbox with the same profile a call gets, in a decoy home, never in the real one, and cleans up", async () => {
     const { runner, requests } = sandboxRunner(WORKING);
     await check(runner);
-    expect(requests).toHaveLength(3);
+    expect(requests).toHaveLength(4);
     const first = requests[0];
     const argv = first !== undefined && "argv" in first.command ? first.command.argv : [];
     expect(argv.slice(0, 5)).toEqual(["codex", "--no-daemon", "sandbox", "--disable", "daemon_auto_start"]);
@@ -64,6 +64,22 @@ describe("checkCodexSandbox", () => {
     const writes = sandboxRunner((command) => (command[0] === "sh" ? { exitCode: 0 } : WORKING(command)));
     expect(await check(writes.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("write outside the working folder") });
     expect(await check(writes.runner, { edit: false })).toMatchObject({ ok: false, problem: expect.stringContaining("write in a read-only step") });
+  });
+
+  it("fails closed when the sandbox lets a command read an environment file of the working folder", async () => {
+    const leaks = sandboxRunner((command) => (command[0] === "sh" && command[2]?.includes(".env") ? { exitCode: 0, out: "TOKAMA-DECOY-ENV" } : WORKING(command)));
+    expect(await check(leaks.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("read an environment file") });
+  });
+
+  it("never throws: a runner that rejects or a temp folder that cannot be made is a failed check", async () => {
+    const rejecting: ProcessRunner = { run: () => Promise.reject(new Error("spawn exploded")) };
+    expect(await check(rejecting)).toMatchObject({ ok: false, problem: expect.stringContaining("spawn exploded") });
+  });
+
+  it("starts the CLI in the folder it is given, as the call does", async () => {
+    const { runner, requests } = sandboxRunner(WORKING);
+    await check(runner, { cwd: "/repos/orders-api" });
+    expect(requests.map((request) => request.cwd)).toEqual(["/repos/orders-api", "/repos/orders-api", "/repos/orders-api", "/repos/orders-api"]);
   });
 
   it("does not take a command that did not finish for a refusal", async () => {

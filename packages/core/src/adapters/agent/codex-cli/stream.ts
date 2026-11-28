@@ -68,9 +68,9 @@ export interface StreamState {
   readonly completed: boolean;
   /** `turn.failed` came, with the CLI's words. */
   readonly failure?: string;
-  /** An error before the turn started: the call never ran as configured (an unknown setting, a missing tool host). */
+  /** An `error` event before the turn started: the call never ran as configured. */
   readonly fatal?: string;
-  /** The last error the CLI reported while the turn ran; it is often retried, so it fails nothing alone. */
+  /** The last error or warning the CLI reported; it is often retried or only a notice, so it fails nothing alone. */
   readonly lastError?: string;
   /** What the call did that its step does not allow. The call must stop. */
   readonly violation?: string;
@@ -142,10 +142,10 @@ export function createStreamParser(options: StreamOptions): StreamParser {
   const itemEvents = (item: ItemLine, done: boolean): AgentCallEvent[] => {
     if (item.type === "agent_message") return done && item.text ? [...turn(), { type: "text", text: item.text }] : [];
     if (item.type === "error") {
-      // An error item before the turn started is as fatal as an error event: the call did not get the configuration it was given.
-      const said = item.message ?? "Codex CLI reported an error";
-      if (!turnStarted) fatal ??= said;
-      else lastError = said;
+      // An error item is a warning of the CLI (a deprecation, a setting it adjusted, a fallback of the
+      // transport), whenever it comes: Codex goes on with the turn. Only an `error` event before the
+      // turn started stops the call. Whether the settings hold is what the sandbox check proves.
+      lastError = item.message ?? "Codex CLI reported an error";
       return [];
     }
     const call = toolCall(item);

@@ -76,10 +76,15 @@ describe("createStreamParser: failures", () => {
     expect(state.lastError).toContain("401");
   });
 
-  it("treats an error before the turn started as fatal, whether event or item", () => {
-    expect(parse(fixture("fatal-before-turn")).state.fatal).toContain("Code Mode is unavailable");
+  it("treats an error event before the turn started as fatal, and an error item as a warning whenever it comes", () => {
+    expect(parse(fixture("error-before-turn")).state.fatal).toContain("unknown configuration field");
     expect(parse([JSON.stringify({ type: "thread.started", thread_id: "t" }), JSON.stringify({ type: "error", message: "bad setting" })]).state.fatal).toBe("bad setting");
-    // The same error after the turn started is only the last error.
+    // The warning Codex prints on Linux for a `**` pattern comes before the turn, and the turn goes on.
+    const warned = parse(fixture("warning-before-turn"));
+    expect(warned.state.fatal).toBeUndefined();
+    expect(warned.state.lastError).toContain("unbounded `**`");
+    expect(warned.state.completed).toBe(true);
+    // The same error event after the turn started is only the last error.
     const after = parse([JSON.stringify({ type: "turn.started" }), JSON.stringify({ type: "error", message: "Reconnecting... 1/5" })]);
     expect(after.state.fatal).toBeUndefined();
     expect(after.state.lastError).toBe("Reconnecting... 1/5");

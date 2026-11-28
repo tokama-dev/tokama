@@ -58,6 +58,15 @@ describe("interruptTree", () => {
     expect(w.signals).toEqual([[100, "SIGINT"]]);
   });
 
+  it("kills the tree at the end of the grace time when the process table can no longer be read", async () => {
+    const w = fakeWorld(world(), (pid, signal, live) => (signal === "SIGKILL" ? live.filter((p) => p.pid !== pid) : live));
+    let reads = 0;
+    const table: ProcessTable = { ...w.table, list: async () => (++reads === 1 ? w.table.list() : Promise.reject(new Error("ps failed"))) };
+    const outcome = await interruptTree(100, { ...options, table, signalPid: w.signalPid });
+    expect(outcome).toEqual({ kind: "stopped", forced: [100, 101, 110, 111] });
+    expect(w.signals).toEqual([[100, "SIGINT"], [100, "SIGKILL"], [101, "SIGKILL"], [110, "SIGKILL"], [111, "SIGKILL"]]);
+  });
+
   it("does nothing for a root that is gone", async () => {
     const w = fakeWorld([proc(900, 1, 900)], (_pid, _signal, live) => live);
     expect(await interruptTree(100, { ...options, table: w.table, signalPid: w.signalPid })).toEqual({ kind: "gone" });
