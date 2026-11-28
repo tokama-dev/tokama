@@ -122,7 +122,7 @@ export class EngineDiagnostics {
           ...(asked && { asked }),
           ...(resetSupportId && { resetSupportId }),
           ...(includeEarlier && { includeEarlier }),
-          ...(forgetDone && { forgetDone }),
+          ...(forgetDone !== undefined && { forgetDone }),
         };
         return { ok: true, data: this.store.updateSettings(change) satisfies DiagnosticsSettingsResult };
       }

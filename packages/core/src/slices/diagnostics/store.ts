@@ -69,6 +69,7 @@ const MAX_BYTES = MAX_DIAGNOSTICS_BYTES;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 /** How long a request to forget an id waits: the receiver keeps rows 90 days, so after that there is nothing to delete. */
 const FORGET_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+const MAX_PENDING_FORGET = 20;
 /** The outbox holds an id per kept entry; this is far more than a full store has. */
 const OUTBOX_MAX_BYTES = 4 * 1024 * 1024;
 
@@ -84,10 +85,8 @@ const StoredSettingsSchema = z.strictObject({
   sharingSince: EpochMsSchema.nullable(),
   /** How many support ids this home has made: after the second, entries from before may no longer be added. */
   idsMade: z.int().min(0),
-  /** The id of a user who asked to delete what was sent, until the receiver confirms. */
-  pendingForget: SupportIdSchema.nullable(),
-  /** When `pendingForget` was set: it is dropped after 90 days, when the receiver has deleted the rows anyway. */
-  pendingForgetAt: EpochMsSchema.nullable(),
+  /** The ids of users who asked to delete what was sent, each until the receiver confirms it; one is dropped after 90 days, when the receiver has deleted the rows anyway. */
+  pendingForget: z.array(z.strictObject({ id: SupportIdSchema, at: EpochMsSchema })).max(MAX_PENDING_FORGET),
   /** The secret that makes item and workflow codes; 32 random bytes in hex. It never leaves this computer. */
   codeSalt: z.string().regex(/^[0-9a-f]{64}$/),
   /** The desktop app's version the last time one talked to the engine. */
@@ -121,8 +120,7 @@ function freshSettings(collect: boolean): StoredSettings {
     supportId: null,
     sharingSince: null,
     idsMade: 0,
-    pendingForget: null,
-    pendingForgetAt: null,
+    pendingForget: [],
     codeSalt: newSalt(),
     lastAppVersion: null,
   };
@@ -167,7 +165,8 @@ export interface SettingsChange {
   readonly asked?: true;
   readonly resetSupportId?: true;
   readonly includeEarlier?: true;
-  readonly forgetDone?: true;
+  /** The receiver confirmed the delete of this id. */
+  readonly forgetDone?: string;
 }
 
 type Body =
@@ -209,6 +208,8 @@ export class DiagnosticsStore {
   private kept: Kept[];
   private bytes: number;
   private readonly outbox: Outbox;
+  /** False while the settings file did not load: nothing writes it until the user changes a setting. */
+  private settingsLoaded = true;
   private appVersion: string | null = null;
   private clis: DiagnosticCli[] = [];
   /** Usage counts not written yet, per UTC day. */
@@ -264,7 +265,8 @@ export class DiagnosticsStore {
     const settings: StoredSettings = parsed?.success
       ? parsed.data
       : v1?.success
-        ? { ...freshSettings(v1.data.collect), crashSeenAt: v1.data.crashSeenAt }
+        ? // Entries of the install-id period are not for any support id to take later.
+          { ...freshSettings(v1.data.collect), crashSeenAt: v1.data.crashSeenAt, idsMade: 2 }
         : freshSettings(firstUse);
 
     const kept: Kept[] = [];
@@ -293,6 +295,7 @@ export class DiagnosticsStore {
     // taken whether or not there was a marker, so a stale one never waits for a later crash.
     const killedByApp = await takeStoppedByApp(dir, await runningPid(marker), clock.now());
     const store = new DiagnosticsStore(options, settings, kept, outbox, crashed && !killedByApp, firstUse);
+    store.settingsLoaded = firstUse || parsed?.success === true || v1?.success === true;
     if (firstUse || v1?.success) store.saveSettings();
     const pruned = store.prune();
     if (dropped || !pruned) store.rewrite();
@@ -306,7 +309,8 @@ export class DiagnosticsStore {
   setAppVersion(version: string): void {
     if (!VersionLabelSchema.safeParse(version).success) return;
     this.appVersion = version;
-    if (this.settingsValue.lastAppVersion !== version && !this.closed) {
+    // A settings file that did not load is left as it is until the user changes a setting.
+    if (this.settingsValue.lastAppVersion !== version && !this.closed && this.settingsLoaded) {
       this.settingsValue = { ...this.settingsValue, lastAppVersion: version };
       this.saveSettings();
     }
@@ -478,19 +482,20 @@ export class DiagnosticsStore {
     return deleted;
   }
 
-  /** Drops a forget request older than the receiver keeps rows: it has deleted them by itself. */
+  /** Drops each forget request older than the receiver keeps rows: it has deleted them by itself. */
   private expireForget(): void {
-    const { pendingForget, pendingForgetAt } = this.settingsValue;
-    if (pendingForget === null || (pendingForgetAt !== null && this.clock.now() - pendingForgetAt <= FORGET_MAX_AGE_MS)) return;
-    this.settingsValue = { ...this.settingsValue, pendingForget: null, pendingForgetAt: null };
-    if (!this.closed) this.saveSettings();
+    const now = this.clock.now();
+    const pending = this.settingsValue.pendingForget.filter((request) => now - request.at <= FORGET_MAX_AGE_MS);
+    if (pending.length === this.settingsValue.pendingForget.length) return;
+    this.settingsValue = { ...this.settingsValue, pendingForget: pending };
+    if (!this.closed && this.settingsLoaded) this.saveSettings();
   }
 
   settings(): DiagnosticsSettings {
     this.expireForget();
     const { collect, crashSeenAt, sharing, supportId, sharingSince, pendingForget } = this.settingsValue;
     const crashWaiting = collect && this.kept.some((item) => item.entry.type === "crash" && (crashSeenAt === null || item.entry.at > crashSeenAt));
-    return { collect, crashWaiting, sharing, supportId, sharingSince, pendingForget };
+    return { collect, crashWaiting, sharing, supportId, sharingSince, pendingForget: pendingForget.map((request) => request.id) };
   }
 
   updateSettings(change: SettingsChange): DiagnosticsSettings {
@@ -521,24 +526,20 @@ export class DiagnosticsStore {
     } else if (change.sharing === "dont_share") {
       next.sharing = { answer: "dont_share", listVersion: null, answeredAt: now, asked: 0 };
       // The id of a user who also wants what was sent deleted waits until the receiver confirms.
-      if (change.forget === true && was.supportId !== null) {
-        next.pendingForget = was.supportId;
-        next.pendingForgetAt = now;
-      }
+      if (change.forget === true && was.supportId !== null) next.pendingForget = [...was.pendingForget, { id: was.supportId, at: now }].slice(-MAX_PENDING_FORGET);
       next.supportId = null;
       next.sharingSince = null;
     }
     if (change.resetSupportId === true && next.supportId !== null && !renewed) renew();
     // Entries from before the answer may be added only while no second id exists to link them to.
     if (change.includeEarlier === true && next.supportId !== null && next.idsMade <= 1) next.sharingSince = 0;
-    if (change.forgetDone === true) {
-      next.pendingForget = null;
-      next.pendingForgetAt = null;
-    }
+    if (change.forgetDone !== undefined) next.pendingForget = next.pendingForget.filter((request) => request.id !== change.forgetDone);
     // Off means nothing more is written, counts not yet written included; a new id starts fresh
     // too, so no count from before it is written under it.
     if (!next.collect || renewed) this.pending.clear();
     this.settingsValue = next;
+    // A choice made on purpose replaces a file that did not load.
+    this.settingsLoaded = true;
     this.saveSettings();
     this.options.onChange?.();
     return this.settings();
@@ -577,7 +578,7 @@ export class DiagnosticsStore {
       for (const sentOnly of [true, false]) {
         for (const item of this.kept) {
           if (bytes <= this.maxBytes * 0.8) break;
-          if (dropped.has(item) || (sentOnly && !this.outbox.sent.has(item.entry.id))) continue;
+          if (dropped.has(item) || (sentOnly && this.markOf(item.entry.id) === undefined)) continue;
           dropped.add(item);
           bytes -= item.bytes;
         }

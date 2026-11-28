@@ -401,8 +401,8 @@ export const DiagnosticsSettingsSchema = z.strictObject({
   supportId: SupportIdSchema.nullable(),
   /** Automatic sends cover only entries recorded at or after this time; null while not sharing. */
   sharingSince: EpochMsSchema.nullable(),
-  /** An id whose data the user asked to delete and the server has not confirmed yet. */
-  pendingForget: SupportIdSchema.nullable(),
+  /** Ids whose data the user asked to delete and the server has not confirmed yet; an id is dropped after 90 days. */
+  pendingForget: z.array(SupportIdSchema).max(20),
 });
 
 /** What a send did to an entry: it went (accepted or dropped by the receiver), or was refused three times. */

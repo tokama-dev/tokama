@@ -170,8 +170,9 @@ describe("engine diagnostics", () => {
     expect((await list(client, { unsent: true })).entries.map((entry) => entry.id)).toEqual([newest!.id]);
     expect((await list(client)).marks).toEqual({ [oldest!.id]: { state: "sent", at: expect.any(Number) } });
     const off = await client.command({ type: "diagnostics_settings", sharing: "dont_share", forget: true });
-    expect(off).toMatchObject({ ok: true, data: { supportId: null, pendingForget: (shared as { data: { supportId: string } }).data.supportId } });
-    expect(await client.command({ type: "diagnostics_settings", forgetDone: true })).toMatchObject({ ok: true, data: { pendingForget: null } });
+    const id = (shared as { data: { supportId: string } }).data.supportId;
+    expect(off).toMatchObject({ ok: true, data: { supportId: null, pendingForget: [id] } });
+    expect(await client.command({ type: "diagnostics_settings", forgetDone: id as never })).toMatchObject({ ok: true, data: { pendingForget: [] } });
   });
 
   it("keeps sample entries of every type in sample mode, in its engine dir and never in the Tokama home", async () => {

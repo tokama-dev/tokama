@@ -5,7 +5,7 @@
 // parser returns (ids branded).
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
-import { CheckTrialIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, ItemIdSchema, RepoIdSchema, TemplateRefSchema } from "./ids.js";
+import { CheckTrialIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, TemplateRefSchema } from "./ids.js";
 import { CheckTrialSchema, HelperRunRequestSchema, HelperRunSchema, HelperSummarySchema, MAX_TRIAL_CHECKS } from "./helpers.js";
 import {
   DiagnosticReportSchema,
@@ -116,7 +116,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // - `collect`: turn recording on or off. `crashSeen`: mark the waiting crash as seen.
   // - `sharing`: the answer to the sharing question. "share" makes a new support id (it keeps the
   //   id when the user already shares and only agrees to a newer list); "dont_share" removes it.
-  //   `forget`, only with "dont_share", keeps the id aside as `pendingForget` until `forgetDone`.
+  //   `forget`, only with "dont_share", keeps the id aside in `pendingForget` until `forgetDone` names it.
   // - `asked`: the question was shown once more. `resetSupportId`: a new id, while sharing.
   // - `includeEarlier`: let automatic sends take the entries recorded before the answer; it does
   //   nothing once the id has been replaced, so no entry reaches a second id.
@@ -129,7 +129,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     asked: z.literal(true).optional(),
     resetSupportId: z.literal(true).optional(),
     includeEarlier: z.literal(true).optional(),
-    forgetDone: z.literal(true).optional(),
+    forgetDone: SupportIdSchema.optional(),
   }),
   // Marks entries as sent (the receiver took the batch) or as refused (it refused the whole batch;
   // an entry refused MAX_SEND_REFUSALS times is marked "not sent"). Unknown ids are ignored.

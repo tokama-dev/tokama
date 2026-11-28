@@ -197,7 +197,7 @@ describe("the API of sharing", () => {
     const ok = (command: object) => CommandSchema.safeParse({ type: "diagnostics_settings", ...command }).success;
     expect(ok({ sharing: "share" })).toBe(true);
     expect(ok({ sharing: "dont_share", forget: true })).toBe(true);
-    expect(ok({ asked: true, resetSupportId: true, includeEarlier: true, forgetDone: true, collect: false, crashSeen: true })).toBe(true);
+    expect(ok({ asked: true, resetSupportId: true, includeEarlier: true, forgetDone: "support_5c7e3b0a-4f1d-4c2a-9a6e-1b2c3d4e5f60", collect: false, crashSeen: true })).toBe(true);
     expect(ok({ sharing: "maybe" })).toBe(false);
     expect(ok({ forget: false })).toBe(false);
     expect(ok({ resetInstallId: true })).toBe(false);
@@ -219,7 +219,7 @@ describe("the API of sharing", () => {
   });
 
   it("answers settings without an install id, and a list with marks, machine and AI tools", () => {
-    const settings = { collect: true, crashWaiting: false, sharing: { answer: "share", listVersion: 1, answeredAt: 5, asked: 0 }, supportId: "support_5c7e3b0a-4f1d-4c2a-9a6e-1b2c3d4e5f60", sharingSince: 5, pendingForget: null };
+    const settings = { collect: true, crashWaiting: false, sharing: { answer: "share", listVersion: 1, answeredAt: 5, asked: 0 }, supportId: "support_5c7e3b0a-4f1d-4c2a-9a6e-1b2c3d4e5f60", sharingSince: 5, pendingForget: [] };
     expect(DiagnosticsSettingsSchema.safeParse(settings).success).toBe(true);
     expect(DiagnosticsSettingsSchema.safeParse({ ...settings, installId: "install_0197a3b0-0000-7000-8000-000000000001" }).success).toBe(false);
     expect(DiagnosticsSettingsSchema.safeParse({ ...settings, sharing: { ...settings.sharing, asked: 3 } }).success).toBe(false);

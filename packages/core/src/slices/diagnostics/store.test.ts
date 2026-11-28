@@ -354,12 +354,12 @@ describe("DiagnosticsStore", () => {
   });
 
   describe("sharing", () => {
-    const saved = () => JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8")) as { supportId: string | null; codeSalt: string; pendingForget: string | null };
+    const saved = () => JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8")) as { supportId: string | null; codeSalt: string; pendingForget: unknown[] };
 
     it("starts unanswered, with no support id and no sharing", async () => {
       const store = await open();
       expect(store.firstUse).toBe(true);
-      expect(store.settings()).toEqual({ collect: true, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: null });
+      expect(store.settings()).toEqual({ collect: true, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] });
       expect((await open()).firstUse).toBe(false);
     });
 
@@ -418,13 +418,38 @@ describe("DiagnosticsStore", () => {
       const store = await open();
       const first = store.updateSettings({ sharing: "share" });
       const off = store.updateSettings({ sharing: "dont_share", forget: true });
-      expect(off).toMatchObject({ supportId: null, pendingForget: first.supportId });
-      expect((await open()).settings().pendingForget).toBe(first.supportId);
+      expect(off).toMatchObject({ supportId: null, pendingForget: [first.supportId] });
+      expect((await open()).settings().pendingForget).toEqual([first.supportId]);
       const on = store.updateSettings({ sharing: "share" });
-      expect(on.pendingForget).toBe(first.supportId);
+      expect(on.pendingForget).toEqual([first.supportId]);
       expect(on.supportId).not.toBe(first.supportId);
-      expect(store.updateSettings({ forgetDone: true }).pendingForget).toBeNull();
-      expect(saved().pendingForget).toBeNull();
+      expect(store.updateSettings({ forgetDone: first.supportId as string }).pendingForget).toEqual([]);
+      expect(saved().pendingForget).toEqual([]);
+    });
+
+    it("keeps every request to forget: a second one does not replace the first, and a confirmation clears only its own id", async () => {
+      const store = await open();
+      const a = store.updateSettings({ sharing: "share" }).supportId as string;
+      store.updateSettings({ sharing: "dont_share", forget: true });
+      const b = store.updateSettings({ sharing: "share" }).supportId as string;
+      expect(store.updateSettings({ sharing: "dont_share", forget: true }).pendingForget).toEqual([a, b]);
+      expect(store.updateSettings({ forgetDone: a }).pendingForget).toEqual([b]);
+      expect(store.updateSettings({ forgetDone: a }).pendingForget).toEqual([b]);
+      expect(store.updateSettings({ forgetDone: b }).pendingForget).toEqual([]);
+    });
+
+    it("leaves a settings file that does not load as it is, however many reports carry the app version", async () => {
+      const store = await open();
+      store.close();
+      const newer = JSON.stringify({ schemaVersion: 3, collect: true, pendingForget: ["support_5c7e3b0a-4f1d-4c2a-9a6e-1b2c3d4e5f60"] });
+      writeFileSync(join(dir, SETTINGS_FILE), newer);
+      const again = await open();
+      again.setAppVersion("0.1.1");
+      expect(again.settings().pendingForget).toEqual([]);
+      expect(readFileSync(join(dir, SETTINGS_FILE), "utf8")).toBe(newer);
+      // The user's own choice replaces it.
+      again.updateSettings({ collect: true });
+      expect(JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8")).schemaVersion).toBe(2);
     });
 
     it("keeps the request to forget for 90 days, however long the computer cannot send, and drops it after", async () => {
@@ -432,16 +457,16 @@ describe("DiagnosticsStore", () => {
       const first = store.updateSettings({ sharing: "share" });
       store.updateSettings({ sharing: "dont_share", forget: true });
       clock.advance(89 * DAY);
-      expect((await open()).settings().pendingForget).toBe(first.supportId);
+      expect((await open()).settings().pendingForget).toEqual([first.supportId]);
       clock.advance(2 * DAY);
-      expect(store.settings().pendingForget).toBeNull();
-      expect(saved().pendingForget).toBeNull();
-      expect((await open()).settings().pendingForget).toBeNull();
+      expect(store.settings().pendingForget).toEqual([]);
+      expect(saved().pendingForget).toEqual([]);
+      expect((await open()).settings().pendingForget).toEqual([]);
     });
 
     it("keeps no id aside when there was none to forget", async () => {
       const store = await open();
-      expect(store.updateSettings({ sharing: "dont_share", forget: true }).pendingForget).toBeNull();
+      expect(store.updateSettings({ sharing: "dont_share", forget: true }).pendingForget).toEqual([]);
     });
 
     it("resets the id with a new salt, session and start time, only while sharing", async () => {
@@ -534,7 +559,9 @@ describe("DiagnosticsStore", () => {
       writeFileSync(join(dir, ENTRIES_FILE), `${JSON.stringify(V1_ENTRY)}\n`);
       const store = await open();
       expect(store.firstUse).toBe(false);
-      expect(store.settings()).toEqual({ collect: false, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: null });
+      expect(store.settings()).toEqual({ collect: false, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] });
+      // Entries of the install-id period never go out under a support id.
+      expect(store.updateSettings({ sharing: "share", includeEarlier: true }).sharingSince).toBe(START);
       const [entry] = store.list().entries;
       expect(entry).toMatchObject({ schemaVersion: 2, id: V1_ENTRY.id, type: "warning", code: "index_rebuilt" });
       expect(entry).not.toHaveProperty("installId");

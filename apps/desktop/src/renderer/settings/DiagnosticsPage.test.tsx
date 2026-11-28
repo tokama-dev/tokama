@@ -51,7 +51,7 @@ function render(options: { items?: DiagnosticsItem[]; collect?: boolean; connect
   let collect = options.collect ?? true;
   const fake = fakeBridge(options.connection ?? CONNECTED, {
     loadDiagnostics: async () => ({ ok: true, items }),
-    reply: (query): Reply | undefined => (query.type === "diagnostics_settings" ? { ok: true, data: { collect, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: null } } : undefined),
+    reply: (query): Reply | undefined => (query.type === "diagnostics_settings" ? { ok: true, data: { collect, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] } } : undefined),
     commandReply: (command) => {
       const c = command as { type: string; collect?: boolean; all?: true };
       if (c.type === "diagnostics_settings" && c.collect !== undefined) collect = c.collect;
