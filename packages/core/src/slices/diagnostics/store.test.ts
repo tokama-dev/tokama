@@ -830,9 +830,10 @@ describe("DiagnosticsStore", () => {
     // Long stacks, so the cap is passed well before the last entry.
     const stack = `Error: big\n${Array.from({ length: 29 }, (_, i) => `    at frame${i}${"x".repeat(90)} (node:internal/x:${i}:1)`).join("\n")}`;
     store.report({ type: "error", source: "renderer", where: "uncaught", stack });
-    // The first 2700 by one write; the last 300 are real reports, which prune as they pass the cap.
+    // The first 2700 by one write (the reopen prunes them); the last 600 are real reports, which prune as they pass the cap.
     store = await fill(store, 2699);
-    for (let i = 0; i < 300; i++) {
+    const oldestAfterOpen = (lines()[0] as { at: number }).at;
+    for (let i = 0; i < 600; i++) {
       clock.advance(1);
       store.report({ type: "error", source: "renderer", where: "uncaught", stack });
     }
@@ -844,6 +845,8 @@ describe("DiagnosticsStore", () => {
     expect(kept.length).toBeLessThan(3000);
     expect(kept.at(-1)?.at).toBe(clock.now());
     expect(kept[0]?.at).toBeGreaterThan(START + 1);
+    // The reports pruned too, not only the reopen.
+    expect(kept[0]?.at).toBeGreaterThan(oldestAfterOpen);
   });
 
   it("counts the cap in bytes of the sent body, so a store full of small entries still goes out in one request", async () => {

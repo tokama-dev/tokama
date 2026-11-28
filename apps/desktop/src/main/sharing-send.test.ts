@@ -364,8 +364,8 @@ describe("batches", () => {
   it("splits at 2000 entries: the rest goes a minute later", async () => {
     const { sender, events, state } = setup();
     await share(sender);
-    sender.connected();
     await seed(2400, state);
+    sender.connected();
     await advance(FIRST_SEND_MS);
     expect(events()).toHaveLength(1);
     expect(EventsBatchSchema.parse(JSON.parse(events()[0]?.text ?? "")).events).toHaveLength(2000);
