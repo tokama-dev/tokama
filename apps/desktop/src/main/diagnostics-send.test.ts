@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { EngineClient } from "@tokama/client";
-import { DiagnosticsStore, diagnosticsBody, type DiagnosticId, entryText, EventsBatchSchema, manualClock, type ManualClock, MAX_BATCH_EVENTS } from "@tokama/core";
+import { DiagnosticsStore, diagnosticsBody, type DiagnosticId, entryText, EventsBatchSchema, manualClock, type ManualClock, MAX_BATCH_EVENTS, newId } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { diagnosticsService, saveToFile } from "./diagnostics-send.js";
 import { BATCH_LIMIT_BYTES, listPages, POST_TIMEOUT_MS, TELEMETRY_URLS } from "./event-batches.js";
@@ -39,6 +39,25 @@ function record(count: number): DiagnosticId[] {
     store.warning("engine", "index_rebuilt");
   }
   return store.list().entries.map((entry) => entry.id).filter((id) => !before.has(id)).reverse();
+}
+
+/**
+ * Fills an empty store with `count` warnings by one file write and one reopen, where `record` costs one
+ * file append each: 6000 appends took seconds on a busy machine. The lines are copies of one real
+ * warning, each with its own id and a millisecond after the one before.
+ */
+async function seed(count: number): Promise<void> {
+  record(1);
+  const file = join(dir, "entries.jsonl");
+  const line = readFileSync(file, "utf8").trim();
+  const warning = JSON.parse(line) as { id: string; at: number };
+  store.close();
+  const lines = Array.from({ length: count - 1 }, () => {
+    clock.advance(1);
+    return JSON.stringify({ ...warning, id: newId("diag", clock.now()), at: clock.now() });
+  });
+  appendFileSync(file, `${lines.join("\n")}\n`);
+  store = await DiagnosticsStore.open({ dir, engineVersion: "0.1.0", machine: MACHINE, redaction: () => ({ codeRoots: [], paths: [], repoNames: [] }), clock });
 }
 
 /** A local receiver: records each unpacked body and answers `status` (null: never answers). */
@@ -166,7 +185,7 @@ describe("diagnosticsService", () => {
   });
 
   it("cuts a full store into batches of at most 2000 entries and 2 MB, each valid, and deletes in chunks", async () => {
-    record(6000);
+    await seed(6000);
     const { urls, bodies } = await receiver();
     const send = service(storeClient(store).client, { urls });
     const loaded = await send.load();
@@ -184,7 +203,7 @@ describe("diagnosticsService", () => {
   });
 
   it("when a later batch fails, says how many were not sent; the earlier batches are gone", async () => {
-    record(2500);
+    await seed(2500);
     const { urls } = await receiver((n) => (n === 1 ? 201 : 503));
     const send = service(storeClient(store).client, { urls });
     const loaded = await send.load();
@@ -194,7 +213,7 @@ describe("diagnosticsService", () => {
   });
 
   it("stops a long Send all when the answer becomes Share between two batches", async () => {
-    record(2500);
+    await seed(2500);
     const { urls, bodies } = await receiver();
     const fake = storeClient(store);
     const send = service(fake.client, { urls });
