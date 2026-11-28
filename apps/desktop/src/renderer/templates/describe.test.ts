@@ -2,7 +2,7 @@ import { parseQueryResult, ROUND_TRIPS as ENGINE_ROUND_TRIPS, type TemplateStepV
 import { describe, expect, it } from "vitest";
 import { setup } from "../testing/sample.js";
 import { builtinEntry, flakyDetail, flakyEntry, planAndBuild, planDetail } from "../testing/templates.js";
-import { accessNote, andList, budgetText, FINISH, placeOf, retryWords, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
+import { accessNote, andList, commandsOf, budgetText, FINISH, placeOf, retryWords, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
 import { ROUND_TRIPS } from "./limits.js";
 
 const agents = setup.agents;
@@ -32,10 +32,18 @@ describe("stepFacts", () => {
 
   it("takes what the agent may do from the step, and leaves it out when the engine did not say", () => {
     const [first, second, third] = stepFacts(planAndBuild, agents);
-    expect(first!.agent).toMatchObject({ edit: false, commands: [], role: "You plan the change and name the files it touches.", model: "opus", runsOn: "cloud" });
-    expect(second!.agent).toMatchObject({ edit: true, commands: ["pnpm test"], runsOn: "local" });
-    expect(third!.agent).toMatchObject({ edit: undefined, commands: undefined, role: undefined });
+    expect(first!.agent).toMatchObject({ access: { edit: false, commands: [], role: "You plan the change and name the files it touches.", owner: "builtin" }, model: "opus", runsOn: "cloud" });
+    expect(second!.agent).toMatchObject({ access: { edit: true, commands: ["pnpm test"] }, runsOn: "local" });
+    expect(third!.agent.access).toBeUndefined();
     expect(first!.agent.target).toEqual({ id: "architect", owner: "builtin", repoId: undefined });
+  });
+
+  it("lists the commands the agents may run once, and says nothing when no agent was resolved", () => {
+    expect(commandsOf(stepFacts(planAndBuild, agents))).toEqual(["pnpm test"]);
+    const twice = { steps: [build, { ...build, id: "again" }] } as unknown as TemplateView;
+    expect(commandsOf(stepFacts(twice, agents))).toEqual(["pnpm test"]);
+    expect(commandsOf(stepFacts({ steps: [review] }, agents))).toBeUndefined();
+    expect(commandsOf(stepFacts({ steps: [plan] }, agents))).toEqual([]);
   });
 
   it.each([

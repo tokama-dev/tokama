@@ -29,18 +29,26 @@ flow("shows templates with their flow, steps and problems in Settings", async ({
   await flowGroup.getByRole("button", { name: /Local builder/ }).focus();
   const tip = page.getByRole("tooltip");
   await tip.waitFor();
-  expect(await tip.textContent()).toContain("may edit · the item’s worktree only");
-  expect(await tip.textContent()).toContain("pnpm test");
+  expect(await tip.textContent()).toContain("edits files");
+  expect(await tip.textContent()).toContain("runs: pnpm test");
+  expect(await tip.textContent()).toContain("Open in Settings →");
   await screenshot("6a-templates-tooltip");
   await page.keyboard.press("Escape");
   await tip.waitFor({ state: "detached" });
   await flowGroup.getByRole("button", { name: "Review", exact: true }).click();
   expect(await detail.locator(".tp-steps-row[data-on] .tp-steps-pick").allTextContents()).toEqual(["Review"]);
   await screenshot("6b-templates-step-picked");
-  // Wider and narrower panes: the table is a table and then stacked rows; the boxes share the width.
-  for (const width of [1400, 900, 760]) {
+  // The pane is the window less the Settings nav and the list (about 500 px): 1400 px gives a wide pane,
+  // 1260 px one of about 760 px (a table), 1040 px one of about 540 px (stacked rows, like the board's T3).
+  const table = detail.getByRole("table", { name: "Steps" });
+  for (const width of [1400, 1260, 1040]) {
     await resize(width, 1000);
-    await detail.getByRole("heading", { name: "Steps" }).scrollIntoViewIfNeeded();
+    await table.scrollIntoViewIfNeeded();
+    const stacked = width === 1040;
+    expect(await detail.locator(".tp-steps-head").isVisible()).toBe(!stacked);
+    expect(await detail.locator(".tp-steps-k").first().isVisible()).toBe(stacked);
+    // No row runs past the table, wide or stacked.
+    expect(await detail.locator(".tp-steps-row").evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth))).toBe(true);
     await screenshot(`6c-templates-${width}`);
   }
   await resize(1000, 800);
@@ -91,6 +99,9 @@ flow(
       const opened: string[] = [];
       (globalThis as { opened?: string[] }).opened = opened;
       (shell as { openPath: unknown }).openPath = async (path: string) => (opened.push(path), "");
+      const shown: string[] = [];
+      (globalThis as { shown?: string[] }).shown = shown;
+      (shell as { showItemInFolder: unknown }).showItemInFolder = (path: string) => void shown.push(path);
     });
 
     await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
@@ -104,6 +115,40 @@ flow(
 
     await detail.getByRole("button", { name: "Open in editor" }).click();
     await expect.poll(() => app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? [])).toEqual([realpathSync(file)]);
+    await detail.getByRole("button", { name: "Show in folder" }).click();
+    await expect.poll(() => app.evaluate(() => (globalThis as { shown?: string[] }).shown ?? [])).toEqual([realpathSync(file)]);
+  },
+  "real",
+);
+
+flow(
+  "cuts a long agent name to one line inside its step box, and says what the agents may run",
+  async ({ page, tmp, home }) => {
+    const repo = join(tmp, "billing-api");
+    mkdirSync(join(repo, ".tokama", "templates"), { recursive: true });
+    mkdirSync(join(home, ".tokama", "agents"), { recursive: true });
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+    const name = "Security reviewer bot for the orders service and its billing";
+    writeFileSync(join(home, ".tokama", "agents", "long-bot.md"), `---\nformat: 1\nname: ${name}\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\ncommands: [node]\n---\nReview the change.\n`);
+    writeFileSync(join(repo, ".tokama", "templates", "long-name.yaml"), "format: 1\nname: Long name\nuses:\n  repos: read\nstart:\n  needs: [text, repo]\nsteps:\n  - id: review\n    name: Review\n    agent: long-bot\n    instructions: Review the change.\n    data: repo-and-diff\n  - id: sum\n    name: Summarise\n    agent: long-bot\n    instructions: Summarise the review.\n    data: repo-and-diff\nfinish: [findings]\n");
+    writeFileSync(join(home, ".tokama", "repos.yaml"), `format: 1\nrepos:\n  - id: billing-api\n    path: ${realpathSync(repo)}\n    base_branch: main\n    checks: []\n`);
+
+    await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Templates" }).click();
+    await page.getByRole("list", { name: "Template files" }).getByRole("button", { name: /long-name\.yaml|Long name/ }).click();
+    const detail = page.locator("main.tp-detail");
+    const box = detail.locator(".tp-node[data-kind=step]").first();
+    await box.waitFor();
+    const agentName = box.locator(".tp-agt > .agent-name");
+    expect(await agentName.textContent()).toBe(name);
+    // Cut with an ellipsis (the text is wider than its line), and the agent stays inside the box.
+    expect(await agentName.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const outer = (await box.boundingBox())!;
+    const inner = (await box.locator(".tp-ag").boundingBox())!;
+    expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height);
+    expect(await detail.getByRole("group", { name: /Start → Review → Summarise → Finish/ }).count()).toBe(1);
+    // What the agent may run is listed under Can use.
+    expect(await detail.locator('section[aria-label="Can use"]').textContent()).toContain("Commandsnode");
   },
   "real",
 );

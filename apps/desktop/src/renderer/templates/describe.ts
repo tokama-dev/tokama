@@ -3,6 +3,7 @@
 // the template can use. Pure functions, tested without React. Everything here comes from the
 // template's fields; nothing is guessed from names or instruction text.
 import type { AiCliId, ConnectionSummary, AgentSummary, Finish, StartNeed, TemplateEntry, TemplateStepView, TemplateView } from "@tokama/core";
+import type { AgentAccess as StepAccess } from "../agent/agent-info.js";
 import { formatDuration } from "../format/duration.js";
 import { cliName } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
@@ -79,10 +80,8 @@ export interface StepAgentFacts {
   readonly model: string | undefined;
   readonly icon: string | undefined;
   readonly runsOn: AgentSummary["runsOn"] | undefined;
-  readonly role: string | undefined;
-  /** What the agent may do; absent when the engine did not resolve it. */
-  readonly edit: boolean | undefined;
-  readonly commands: readonly string[] | undefined;
+  /** Whose it is and what it may do; absent when the engine did not resolve it. */
+  readonly access: StepAccess | undefined;
   /** False for an agent the setup does not list and the engine could not resolve. */
   readonly known: boolean;
   /** To find the agent in Settings › Agents. */
@@ -120,9 +119,7 @@ export function stepFacts(template: Pick<TemplateView, "steps">, agents: readonl
       model: access?.model ?? listed?.model,
       icon: listed?.icon,
       runsOn: listed?.runsOn,
-      role: access?.role,
-      edit: access?.edit,
-      commands: access?.commands,
+      access: access && { owner: access.owner, repoId: access.repoId, role: access.role, edit: access.edit, commands: access.commands, web: access.web },
       known: listed !== undefined || access !== undefined,
       target: { id: step.agentId, owner: access?.owner, repoId: access?.repoId },
     };
@@ -137,6 +134,17 @@ export function stepFacts(template: Pick<TemplateView, "steps">, agents: readonl
       fail: failText(step, template.steps),
     };
   });
+}
+
+/**
+ * The commands the template's agents may run, each once, in step order; undefined when the engine
+ * resolved no agent (it does not say, so the page says nothing). A template lists no commands of
+ * its own: they come from its agents' command rules.
+ */
+export function commandsOf(facts: readonly StepFacts[]): string[] | undefined {
+  const known = facts.filter((step) => step.agent.access !== undefined);
+  if (known.length === 0) return undefined;
+  return [...new Set(known.flatMap((step) => step.agent.access?.commands ?? []))];
 }
 
 /** What a template does to code, in two words: the same notes the New work list shows by item kind. */

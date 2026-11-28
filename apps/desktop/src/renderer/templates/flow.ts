@@ -10,7 +10,7 @@ import { attempts, ROUND_TRIPS } from "./limits.js";
 /** The width the flow is laid out to until the pane has been measured. */
 export const DEFAULT_WIDTH = 720;
 /** A step box never gets narrower than this; the flow scrolls sideways instead. */
-export const MIN_BOX = 116;
+export const MIN_BOX = 100;
 /** Below this a box puts the tool label under the agent's ring, over the box's full width. */
 const COMPACT_BELOW = 150;
 export const BOX_HEIGHT = 80;

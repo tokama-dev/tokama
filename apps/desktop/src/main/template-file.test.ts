@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineApi } from "./api.js";
-import { openablePath, openTemplateFile } from "./template-file.js";
+import { openablePath, openTemplateFile, showTemplateFile } from "./template-file.js";
 
 let root: string;
 let home: string;
@@ -91,6 +91,24 @@ describe("openTemplateFile", () => {
     expect(await openTemplateFile({ origin: "orders-api", file: "x" }, { api: api({ path: "/bin/sh" }), tokamaHome: home, openPath })).toMatchObject({ ok: false, message: expect.stringContaining("only template files") });
     expect(await openTemplateFile("orders-api/x", { api: api({ path: file }), tokamaHome: home, openPath })).toMatchObject({ ok: false });
     expect(openPath).not.toHaveBeenCalled();
+  });
+
+  it("shows the checked file in the file manager, and shows nothing the guard refuses", async () => {
+    const showItemInFolder = vi.fn();
+    expect(await showTemplateFile({ origin: "orders-api", file: "x" }, { api: api({ path: file }), tokamaHome: home, showItemInFolder })).toEqual({ ok: true });
+    expect(showItemInFolder).toHaveBeenCalledWith(file);
+    showItemInFolder.mockClear();
+    expect(await showTemplateFile({ origin: "orders-api", file: "x" }, { api: api({ path: "/bin/sh" }), tokamaHome: home, showItemInFolder })).toMatchObject({ ok: false, message: expect.stringContaining("only template files") });
+    expect(await showTemplateFile({ origin: "builtin", file: "builtin/quick-fix" }, { api: api({ path: null }), tokamaHome: home, showItemInFolder })).toMatchObject({ ok: false });
+    expect(await showTemplateFile(null, { api: api({ path: file }), tokamaHome: home, showItemInFolder })).toMatchObject({ ok: false });
+    expect(showItemInFolder).not.toHaveBeenCalled();
+  });
+
+  it("says why the folder did not show when the system throws", async () => {
+    const showItemInFolder = () => {
+      throw new Error("no file manager");
+    };
+    expect(await showTemplateFile({ origin: "orders-api", file: "x" }, { api: api({ path: file }), tokamaHome: home, showItemInFolder })).toEqual({ ok: false, message: "The folder did not open: no file manager" });
   });
 
   it("passes on the system's error", async () => {

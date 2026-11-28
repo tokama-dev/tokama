@@ -6,29 +6,16 @@
 // text only.
 import type { TemplateView } from "@tokama/core";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useAgentTip } from "../agent/AgentLabel.js";
+import { AgentTip, useAgentTip } from "../agent/AgentLabel.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { TemplateIcon } from "../shell/TemplateIcon.js";
 import { AgentName } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
 import { markOf } from "../ui/status.js";
-import { Tooltip } from "../ui/Tooltip.js";
 import type { StepAgentFacts, StepFacts } from "./describe.js";
 import { DEFAULT_WIDTH, flowOf, type FlowNode } from "./flow.js";
 
-const TEXT = {
-  runs: "runs",
-  tool: "Tool",
-  files: "Files",
-  commands: "Commands",
-  readOnly: "read-only",
-  mayEdit: "may edit · the item’s worktree only",
-  none: "none",
-  cloud: "cloud",
-  local: "this machine",
-  open: "Click to open this agent in Settings › Agents",
-  unknown: "unknown agent",
-} as const;
+const TEXT = { unknown: "unknown agent" } as const;
 
 /** The room the flow has, measured; the default until it has been (and where nothing can measure). */
 function useWidth() {
@@ -129,7 +116,7 @@ function AgentLink({ step, onOpenAgent }: { readonly step: StepFacts; readonly o
       <Button variant="plain" ref={button} className="tp-ag" data-open={open || undefined} aria-describedby={open ? tipId : undefined} style={anchorStyle} onClick={() => onOpenAgent?.(agent.target)}>
         <Who agent={agent} />
       </Button>
-      {open && <AgentTip id={tipId} anchor={anchor} step={step} />}
+      {open && <AgentTip id={tipId} anchor={anchor} info={agent} onOpen={onOpenAgent} />}
     </span>
   );
 }
@@ -159,40 +146,3 @@ function UnknownAgent({ agent }: { readonly agent: StepAgentFacts }) {
   );
 }
 
-function AgentTip({ id, anchor, step }: { readonly id: string; readonly anchor: string; readonly step: StepFacts }) {
-  const { agent } = step;
-  const where = agent.runsOn === undefined ? undefined : agent.runsOn === "cloud" ? TEXT.cloud : TEXT.local;
-  const tool = [agent.tool, agent.model, where].filter((part) => part !== undefined);
-  return (
-    <Tooltip id={id} anchor={anchor} className="tp-tip">
-      <span>
-        <b className="tp-tip-name">
-          <AgentName name={agent.name} hue={agent.hue} coloured />
-        </b>
-        <span className="tp-tip-quiet">{` · ${TEXT.runs} ${step.name}`}</span>
-      </span>
-      {agent.role !== undefined && <span>{agent.role}</span>}
-      <dl className="tp-tip-facts">
-        {tool.length > 0 && (
-          <>
-            <dt>{TEXT.tool}</dt>
-            <dd>{tool.join(" · ")}</dd>
-          </>
-        )}
-        {agent.edit !== undefined && (
-          <>
-            <dt>{TEXT.files}</dt>
-            <dd>{agent.edit ? TEXT.mayEdit : TEXT.readOnly}</dd>
-          </>
-        )}
-        {agent.commands !== undefined && (
-          <>
-            <dt>{TEXT.commands}</dt>
-            <dd className={agent.commands.length > 0 ? "mono" : undefined}>{agent.commands.length > 0 ? agent.commands.join(", ") : TEXT.none}</dd>
-          </>
-        )}
-      </dl>
-      <span className="tp-tip-hint">{TEXT.open}</span>
-    </Tooltip>
-  );
-}

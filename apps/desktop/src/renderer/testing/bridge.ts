@@ -30,7 +30,7 @@ export const CONNECTED: ConnectionState = { status: "connected", engineId: "e-1"
 /** What an app remembers once setup is done: the Get started list neither shows nor leaves a line. */
 export const SETUP_DONE: DesktopState = { ...DEFAULT_DESKTOP_STATE, getStarted: { done: true, lineClosed: true } };
 
-export function fakeBridge(initial: ConnectionState, options: { boardItems?: ItemRecord[]; reply?: (query: { type: string }) => Reply | Promise<Reply> | undefined; commandReply?: (command: { type: string }) => Reply; pickFolder?: () => Promise<string | null>; openTemplateFile?: () => Promise<OpenResult>; openAttemptFile?: () => Promise<OpenResult>; about?: AboutInfo; toolsPath?: ToolsPathInfo; copyBuildInfo?: () => Promise<void>; showDataFolder?: () => Promise<OpenResult>; openNotices?: () => Promise<OpenResult>; desktopState?: DesktopState; loadDiagnostics?: () => Promise<DiagnosticsLoad>; sendDiagnostics?: (ids: readonly string[]) => Promise<DiagnosticsSendResult>; saveDiagnostics?: (ids: readonly string[]) => Promise<DiagnosticsSaveResult>; whatsNew?: WhatsNewInfo | (() => Promise<WhatsNewInfo>); update?: UpdateState; installUpdate?: () => Promise<InstallResult>; away?: AwayInfo } = {}) {
+export function fakeBridge(initial: ConnectionState, options: { boardItems?: ItemRecord[]; reply?: (query: { type: string }) => Reply | Promise<Reply> | undefined; commandReply?: (command: { type: string }) => Reply; pickFolder?: () => Promise<string | null>; openTemplateFile?: () => Promise<OpenResult>; showTemplateFile?: () => Promise<OpenResult>; openAttemptFile?: () => Promise<OpenResult>; about?: AboutInfo; toolsPath?: ToolsPathInfo; copyBuildInfo?: () => Promise<void>; showDataFolder?: () => Promise<OpenResult>; openNotices?: () => Promise<OpenResult>; desktopState?: DesktopState; loadDiagnostics?: () => Promise<DiagnosticsLoad>; sendDiagnostics?: (ids: readonly string[]) => Promise<DiagnosticsSendResult>; saveDiagnostics?: (ids: readonly string[]) => Promise<DiagnosticsSaveResult>; whatsNew?: WhatsNewInfo | (() => Promise<WhatsNewInfo>); update?: UpdateState; installUpdate?: () => Promise<InstallResult>; away?: AwayInfo } = {}) {
   let connectionListener: ((state: ConnectionState) => void) | undefined;
   let openListener: ((itemId: string) => void) | undefined;
   let getStartedListener: (() => void) | undefined;
@@ -68,6 +68,7 @@ export function fakeBridge(initial: ConnectionState, options: { boardItems?: Ite
     command: vi.fn(async (c: { type: string }): Promise<Reply> => options.commandReply?.(c) ?? { ok: false, error: { code: "not_implemented", message: c.type } }),
     pickFolder: vi.fn(options.pickFolder ?? (async () => null)),
     openTemplateFile: vi.fn(options.openTemplateFile ?? (async (): Promise<OpenResult> => ({ ok: true }))),
+    showTemplateFile: vi.fn(options.showTemplateFile ?? (async (): Promise<OpenResult> => ({ ok: true }))),
     openAttemptFile: vi.fn(options.openAttemptFile ?? (async (): Promise<OpenResult> => ({ ok: true }))),
     getToolsPath: vi.fn(async (): Promise<ToolsPathInfo> => options.toolsPath ?? { source: "inherited" }),
     getAboutInfo: vi.fn(async () => options.about ?? ABOUT_INFO),
@@ -141,6 +142,7 @@ export function fakeBridge(initial: ConnectionState, options: { boardItems?: Ite
   const command = bridge.command as unknown as ReturnType<typeof vi.fn>;
   const retryConnection = bridge.retryConnection as unknown as ReturnType<typeof vi.fn>;
   const openTemplateFile = bridge.openTemplateFile as unknown as ReturnType<typeof vi.fn>;
+  const showTemplateFile = bridge.showTemplateFile as unknown as ReturnType<typeof vi.fn>;
   const copyBuildInfo = bridge.copyBuildInfo as unknown as ReturnType<typeof vi.fn>;
   const showDataFolder = bridge.showDataFolder as unknown as ReturnType<typeof vi.fn>;
   const openNotices = bridge.openNotices as unknown as ReturnType<typeof vi.fn>;
@@ -173,7 +175,7 @@ export function fakeBridge(initial: ConnectionState, options: { boardItems?: Ite
   const openItem = (itemId: string) => act(async () => openListener?.(itemId));
   /** Help > Get started: the main process asks the window to open the checklist. */
   const openGetStarted = () => act(async () => getStartedListener?.());
-  return { bridge, openGetStarted, query, saveLayout, saveNotifications, playSound, notificationStatus, sendTestNotification, openNotificationSettings, setViewedItem, getWhatsNew, closeWhatsNew, openItem, copyBuildInfo, showDataFolder, openNotices, command, retryConnection, openTemplateFile, setConnection, pushItem, emitItem, pushEvent, stops, installUpdate, checkForUpdates, openUpdateNotes, setUpdate, closeAway, setAway };
+  return { bridge, openGetStarted, query, saveLayout, saveNotifications, playSound, notificationStatus, sendTestNotification, openNotificationSettings, setViewedItem, getWhatsNew, closeWhatsNew, openItem, copyBuildInfo, showDataFolder, openNotices, command, retryConnection, openTemplateFile, showTemplateFile, setConnection, pushItem, emitItem, pushEvent, stops, installUpdate, checkForUpdates, openUpdateNotes, setUpdate, closeAway, setAway };
 }
 
 export interface ListQuery {

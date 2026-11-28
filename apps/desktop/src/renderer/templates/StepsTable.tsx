@@ -73,7 +73,7 @@ export function StepsTable({ facts, picked, onPick, onOpenAgent }: StepsTablePro
               <span>{step.fail}</span>
             </span>
             {!agent.known && (
-              <span className="tp-steps-problem tp-bad" aria-hidden="true">
+              <span className="tp-steps-problem tp-bad" role="cell">
                 {`${markOf("failed").symbol} ${agent.id} ${TEXT.notSetUp}`}
               </span>
             )}

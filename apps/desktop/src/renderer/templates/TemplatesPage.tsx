@@ -7,7 +7,8 @@ import { useId, useMemo, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { TemplateIcon } from "../shell/TemplateIcon.js";
 import type { AgentTarget } from "../settings/describe.js";
-import { accessNote, budgetText, FINISH, placeOf, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
+import { clock } from "../format/time.js";
+import { accessNote, budgetText, commandsOf, FINISH, placeOf, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
 import { FlowDiagram } from "./FlowDiagram.js";
 import { StepsTable } from "./StepsTable.js";
 import { keyId, useReload, useTemplateDetail, useTemplateList } from "./useTemplates.js";
@@ -31,6 +32,9 @@ const TEXT = {
   builtin: "Ships with Tokama.",
   readOnly: "Read-only here: change the file and Tokama checks it again.",
   open: "Open in editor",
+  showInFolder: "Show in folder",
+  checked: "checked",
+  commands: "Commands",
   noFile: "There is no file on this machine to open.",
   tooLarge: "The file is too large to show here; open it in your editor.",
   file: "File",
@@ -161,15 +165,18 @@ function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProp
     // After the file is drawn: bring the line into view.
     requestAnimationFrame(() => document.getElementById(`${fileId}-${line}`)?.scrollIntoView({ block: "center" }));
   };
-  const open = async () => {
+  const openFile = async (how: "openTemplateFile" | "showTemplateFile") => {
     setOpenNote(undefined);
-    const result = await bridge.openTemplateFile({ origin: entry.origin, file: entry.file }).catch((error: unknown) => ({ ok: false as const, message: String(error) }));
+    const result = await bridge[how]({ origin: entry.origin, file: entry.file }).catch((error: unknown) => ({ ok: false as const, message: String(error) }));
     if (!result.ok) setOpenNote(`${FAIL} ${result.message}`);
   };
+  // When the engine's answer came: the page asks again on focus, so this is the last time the file was read.
+  const checkedAt = useMemo(() => Date.now(), [detail]);
   // The step lit in the flow and in the table; picking it again clears it.
   const [pickedStep, setPickedStep] = useState<string | undefined>(undefined);
   const pickStep = (id: string) => setPickedStep((now) => (now === id ? undefined : id));
   const facts = useMemo(() => (template === null ? [] : stepFacts(template, agents)), [template, agents]);
+  const commands = useMemo(() => commandsOf(facts), [facts]);
   const uses = template === null ? undefined : usesOf(template, connections);
   const note = template === null ? undefined : accessNote(template, detail.agentsRunCommands);
 
@@ -187,7 +194,10 @@ function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProp
               {TEXT.budget} <span className="mono">{budgetText(template.budget.timeMinutes)}</span>
             </span>
           )}
-          <Status entry={entry} />
+          <span className="tp-head-status">
+            <Status entry={entry} />
+            <span className="tp-quiet">{`${TEXT.checked} ${clock(checkedAt)}`}</span>
+          </span>
         </div>
       </header>
       <p className="tp-source">
@@ -201,9 +211,14 @@ function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProp
       </p>
       <div className="tp-actions">
         {entry.openable ? (
-          <Button variant="link" className="tp-link" onClick={() => void open()}>
-            {TEXT.open}
-          </Button>
+          <>
+            <Button variant="link" className="tp-link" onClick={() => void openFile("openTemplateFile")}>
+              {TEXT.open}
+            </Button>
+            <Button variant="link" className="tp-link" onClick={() => void openFile("showTemplateFile")}>
+              {TEXT.showInFolder}
+            </Button>
+          </>
         ) : (
           entry.origin !== "builtin" && <span className="tp-quiet">{TEXT.noFile}</span>
         )}
@@ -272,6 +287,12 @@ function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProp
               <dd>{uses.repos.length === 0 ? TEXT.none_ : uses.repos.map((repo) => <span key={repo.name}>{`${repo.name} · ${repo.detail}`}</span>)}</dd>
               <dt>{TEXT.connections}</dt>
               <dd>{uses.connections.length === 0 ? TEXT.none_ : uses.connections.map((use) => <span key={use.name}>{`${use.name} · ${use.detail}`}</span>)}</dd>
+              {commands !== undefined && (
+                <>
+                  <dt>{TEXT.commands}</dt>
+                  <dd>{commands.length === 0 ? TEXT.none_ : commands.map((command) => <code key={command} className="mono">{command}</code>)}</dd>
+                </>
+              )}
             </dl>
           </section>
           <section className="tp-section" aria-label={TEXT.flow}>
