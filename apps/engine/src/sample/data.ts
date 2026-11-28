@@ -46,7 +46,7 @@ export const ITEM_IDS = {
   /** A done task that changed binary files only: its risk is not rated. */
   imageSwap: "item_1a2b3c4d-0016-4a1b-8c1d-000000000016",
   /** A Plan and build task whose Plan step waits for approval, and whose agent wrote no choice, reach and risk lines. */
-  planNoLines: "item_1a2b3c4d-0017-4a1b-8c1d-000000000017",
+  planNoLines: "item_1a2b3c4d-0018-4a1b-8c1d-000000000018",
 } as const;
 
 const agents = {

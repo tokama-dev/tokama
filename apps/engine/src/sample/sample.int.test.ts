@@ -129,7 +129,7 @@ describe("fake engine mode", () => {
     expect(new Set(items.map(itemStage))).toEqual(new Set(["queued", "working", "verifying", "review", "done"]));
     expect(new Set(items.map((entry) => entry.kind))).toEqual(new Set(["task", "investigation"]));
     expect(new Set(items.map((entry) => entry.privacy))).toEqual(new Set(["local_only", "local_and_cloud"]));
-    expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.setupFailed, ITEM_IDS.planNoLines]);
+    expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.planNoLines, ITEM_IDS.setupFailed]);
     expect(items.filter((entry) => entry.state === "failed").map((entry) => entry.id)).toEqual([ITEM_IDS.failed]);
     // Every card has its line, and every step that has started has a detail line.
     expect(items.every((entry) => entry.cardLine !== undefined)).toBe(true);

@@ -43,7 +43,7 @@ flow("opens an item and approves its decision", async ({ page }) => {
   await note.getByRole("button", { name: "Approve and send" }).click();
 
   await note.waitFor({ state: "detached" });
-  await expect.poll(() => segment(page, "Needs you").innerText(), { message: "the Needs you count" }).toMatch(/4$/);
+  await expect.poll(() => segment(page, "Needs you").innerText(), { message: "the Needs you count" }).toMatch(/5$/);
   await row(page, NEEDS_YOU).waitFor({ state: "detached" });
   // The item runs on: it is in Running under Active.
   await segment(page, "Active").click();
@@ -62,7 +62,7 @@ flow("answers a decision on the Needs you page and the row leaves the list", asy
   expect(await page.locator(".nr-row .btn-primary").count()).toBe(1);
   expect(await page.locator(".nr-row").first().locator(".btn-primary").count()).toBe(1);
   expect(await page.locator(".nr-list").innerText()).not.toContain("Approve this step's result?");
-  await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^5 waiting · oldest (waits|item started) /);
+  await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^6 waiting · oldest (waits|item started) /);
   await screenshot("6-needs-you");
   await screenshot("7-needs-you-questions");
   await resize(1024, 700);
@@ -76,8 +76,8 @@ flow("answers a decision on the Needs you page and the row leaves the list", asy
   // The choice on the row sends the answer; the item runs on and the row goes.
   await waiting.getByRole("button", { name: /^Approve and send/ }).click();
   await waiting.waitFor({ state: "detached" });
-  await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^4 waiting/);
-  await expect.poll(() => rail.getByRole("button", { name: /^Needs you/ }).getAttribute("aria-label"), { message: "the rail's Needs you count" }).toBe("Needs you · 4");
+  await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^5 waiting/);
+  await expect.poll(() => rail.getByRole("button", { name: /^Needs you/ }).getAttribute("aria-label"), { message: "the rail's Needs you count" }).toBe("Needs you · 5");
 });
 
 flow("a plan approval shows the plan: a preview on Needs you, the whole plan as text in the drawer above Approve", async ({ page, resize, screenshot }) => {
@@ -198,7 +198,7 @@ flow("stops an item after its confirmation", async ({ page }) => {
 flow("switches status filters, workflow and repo views, and List and Board", async ({ page }) => {
   // Status filters on All work.
   await segment(page, "Needs you").click();
-  await expect.poll(() => titles(page)).toEqual([NEEDS_YOU, QUICK_CHANGE, PLAN_APPROVAL, REVIEW_LIMIT, SETUP_FAILED, PLAN_NO_LINES]);
+  await expect.poll(() => titles(page)).toEqual([NEEDS_YOU, QUICK_CHANGE, PLAN_APPROVAL, REVIEW_LIMIT, PLAN_NO_LINES, SETUP_FAILED]);
   await segment(page, "Done").click();
   await page.locator(".range").selectOption("30d");
   await expect.poll(() => titles(page)).toContain(DONE);
@@ -277,7 +277,7 @@ flow("reconnects after the engine restarts and loads its state again", async ({ 
   expect(seen, "the connection states the renderer saw").toContain("reconnecting");
   expect(seen.at(-1)).toBe("connected");
   // State reloaded from the new engine: the decision is waiting again.
-  await expect.poll(() => titles(page), { message: "the Needs you list after the restart" }).toEqual([NEEDS_YOU, QUICK_CHANGE, PLAN_APPROVAL, REVIEW_LIMIT, SETUP_FAILED, PLAN_NO_LINES]);
+  await expect.poll(() => titles(page), { message: "the Needs you list after the restart" }).toEqual([NEEDS_YOU, QUICK_CHANGE, PLAN_APPROVAL, REVIEW_LIMIT, PLAN_NO_LINES, SETUP_FAILED]);
   expect(await drawer(page).locator(".needs-you").count(), "the open drawer follows").toBe(1);
 });
 
