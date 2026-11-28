@@ -47,8 +47,12 @@ describe("saidOf", () => {
       expect(saidOf(loaded("text", summary), "Reviewer", "Review")).toEqual(found);
     });
 
-    it("an output that is not loaded says so, as before", () => {
-      expect(saidOf({ kind: "missing" }, "Reviewer", "Review", review)).toEqual({ kind: "note", text: "Nothing. The call ended before Reviewer wrote any output." });
+    it("they show whether or not the text is loaded: the rows are in the item's record", () => {
+      for (const state of [{ kind: "missing" }, { kind: "loading" }, { kind: "failed", message: "x" }] as const) {
+        expect(saidOf(state, "Reviewer", "Review", review)).toMatchObject({ kind: "verdict", head: "Asked for changes · 4 must fix", items: [{ ref: "a.ts:3", text: "leaks" }, { text: "no test" }] });
+      }
+      // Without them, an output that is not loaded says so, as before.
+      expect(saidOf({ kind: "missing" }, "Reviewer", "Review", { mustFix: [], moreMustFix: 0 })).toEqual({ kind: "note", text: "Nothing. The call ended before Reviewer wrote any output." });
     });
 
     it("the line of what ran after says them, not it, when the lines name several", () => {

@@ -97,6 +97,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A row with no place: its words use the whole row, no empty cell beside them. */
+.sn-what[data-alone] {
+  grid-column: 1 / -1;
+}
+
 .sn-next {
   margin: 0;
   color: var(--text);

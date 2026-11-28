@@ -205,7 +205,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
       page.style.removeProperty("--sec-top");
       return;
     }
-    const measure = () => page.style.setProperty("--sec-top", `${bar.offsetHeight}px`);
+    // The bar's real height, fractions included: a rounded one leaves a gap under it, or a line behind it, of up to a pixel.
+    const measure = () => page.style.setProperty("--sec-top", `${bar.getBoundingClientRect().height}px`);
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const watcher = new ResizeObserver(measure);

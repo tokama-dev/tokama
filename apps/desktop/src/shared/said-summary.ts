@@ -78,8 +78,9 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /**
  * The text "Start work from this…" puts in New work: the question, the answer, the evidence and
- * the next step. Over the limit the next step goes first, then the evidence rows from the last,
- * then the end of the text is cut (never between the two halves of an emoji).
+ * the next step. Over the limit the evidence rows go first, from the last, then the next step
+ * (the line the work starts from stays longest), then the end of the text is cut (never between
+ * the two halves of an emoji).
  */
 export function followUp(question: string, headline: string, points: readonly string[], findings: FindingsView | undefined): string {
   const head = [question.trim(), "", `The answer: ${headline}`, ...points.map((point) => `- ${point}`)];
@@ -87,8 +88,8 @@ export function followUp(question: string, headline: string, points: readonly st
   const next = findings?.next === undefined ? undefined : `Next step: ${oneLine(findings.next)}`;
   const build = (evidence: readonly string[], withNext: boolean): string => [...head, ...(evidence.length > 0 ? ["", "Evidence:", ...evidence] : []), ...(withNext && next !== undefined ? ["", next] : [])].join("\n");
   let text = build(rows, true);
-  if (text.length > FOLLOW_UP_LIMIT) text = build(rows, false);
-  for (let shown = rows.length; text.length > FOLLOW_UP_LIMIT && shown > 0; shown--) text = build(rows.slice(0, shown - 1), false);
+  for (let shown = rows.length; text.length > FOLLOW_UP_LIMIT && shown > 0; shown--) text = build(rows.slice(0, shown - 1), true);
+  if (text.length > FOLLOW_UP_LIMIT) text = build([], false);
   if (text.length <= FOLLOW_UP_LIMIT) return text;
   // The limit counts UTF-16 units; a cut between the two halves of an emoji drops the first half.
   const cut = text.slice(0, FOLLOW_UP_LIMIT);

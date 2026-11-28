@@ -94,18 +94,23 @@ describe("followUp", () => {
     expect(text).toContain("Next step: x y");
   });
 
-  it("over the limit the next step goes first, then the last evidence rows, then the end of the text", () => {
+  it("over the limit the last evidence rows go first, then the next step, then the end of the text", () => {
     const rows = Array.from({ length: 5 }, (_, i) => ({ where: `f${i}.ts`, what: "w".repeat(150) }));
     const big = findingsView({ evidence: rows, moreEvidence: 0, next: "Do it." });
-    const question = "q".repeat(FOLLOW_UP_LIMIT - 480);
-    const text = followUp(question, "A.", [], big);
+    const text = followUp("q".repeat(FOLLOW_UP_LIMIT - 480), "A.", [], big);
     expect(text.length).toBeLessThanOrEqual(FOLLOW_UP_LIMIT);
-    expect(text).not.toContain("Next step");
+    // The next step stays while there is any room for it; the last rows are the ones that go.
+    expect(text).toContain("Next step: Do it.");
     expect(text).toContain("f0.ts");
     expect(text).not.toContain("f4.ts");
+    // No room for any row: the next step is still there.
+    const tight = followUp("q".repeat(FOLLOW_UP_LIMIT - 80), "A.", [], big);
+    expect(tight).not.toContain("Evidence");
+    expect(tight).toContain("Next step: Do it.");
+    // Not even for that: the end of the text goes.
     const huge = followUp("q".repeat(FOLLOW_UP_LIMIT + 50), "A.", [], big);
     expect(huge).toHaveLength(FOLLOW_UP_LIMIT);
-    expect(huge).not.toContain("Evidence");
+    expect(huge).not.toContain("Next step");
   });
 
   it("does not cut an emoji in two", () => {

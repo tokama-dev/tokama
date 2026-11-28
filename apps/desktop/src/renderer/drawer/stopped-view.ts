@@ -46,8 +46,8 @@ export type Said =
  * without a summary (an older engine) shows its first lines as written.
  */
 export function saidOf(state: OutputState, agent: string, step: string, review?: ReviewSaid): Said {
-  // The must-fix lines the reviewer wrote win over what the summary of its text found: the same rows, each with its place.
-  if (review !== undefined && review.mustFix.length > 0 && state.kind === "loaded") {
+  // The must-fix lines the reviewer wrote win over what the summary of its text found: the same rows, each with its place. They are in the item's record, so they show whether or not the text is loaded.
+  if (review !== undefined && review.mustFix.length > 0) {
     const count = review.mustFix.length + review.moreMustFix;
     return { kind: "verdict", head: TEXT.changes(count), items: review.mustFix.map((row) => ({ ref: row.where, text: row.what })), ...(review.moreMustFix > 0 && { more: TEXT.more(review.moreMustFix, agent) }), lines: [] };
   }

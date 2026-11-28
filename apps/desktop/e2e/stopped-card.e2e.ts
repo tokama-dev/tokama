@@ -55,7 +55,8 @@ flow("a step that stopped at its limit explains itself: what the reviewer said, 
   await page.locator(".expanded").getByRole("tab", { name: "Log" }).click();
   const stopped = page.locator(".expanded .lg > .sec-wrap > .sec-list > .sec").filter({ hasText: "Review" }).locator(":scope > .sec-h > .sec-head");
   await stopped.click();
-  const barHeight = (await bar.boundingBox())!.height;
+  // The bar's own height, fractions included: the page keeps no gap below it and no line behind it.
+  const barHeight = await bar.evaluate((el) => el.getBoundingClientRect().height);
   expect(await page.locator(".expanded").evaluate((el) => el.style.getPropertyValue("--sec-top"))).toBe(`${barHeight}px`);
   await stopped.evaluate((el) => el.scrollIntoView({ block: "start" }));
   await expect

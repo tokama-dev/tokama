@@ -41,6 +41,15 @@ describe("FindingsParts", () => {
     expect($(".sn-grey")?.textContent).toBe("No next step given.");
   });
 
+  it("a row with no place has no cell for it, and its words take the row", async () => {
+    await show(<FindingsParts view={findingsView({ evidence: [{ what: "no test" }, { where: "a.ts:1", what: "w" }], moreEvidence: 0 })!} />);
+    const [alone, placed] = $$(".sn-row");
+    expect(alone!.children).toHaveLength(1);
+    expect(alone!.querySelector(".sn-what")?.hasAttribute("data-alone")).toBe(true);
+    expect(placed!.children).toHaveLength(2);
+    expect(placed!.querySelector(".sn-what")?.hasAttribute("data-alone")).toBe(false);
+  });
+
   it("agent text is text: no element comes out of it", async () => {
     const view = findingsView({ evidence: [{ where: "<img src=x onerror=alert(1)>", what: "<b>bold</b> <script>alert(1)</script>" }], moreEvidence: 0, next: "<i>next</i>" })!;
     await show(<FindingsParts view={view} />);

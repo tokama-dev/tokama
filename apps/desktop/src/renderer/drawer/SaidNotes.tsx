@@ -32,8 +32,10 @@ export function NoteRows({ rows, className }: { readonly rows: readonly PlacedNo
     <ul className={["sn-rows", className].filter(Boolean).join(" ")}>
       {rows.map((row, index) => (
         <li className="sn-row" key={index}>
-          {row.where !== undefined ? <code className="sn-where mono">{row.where}</code> : <span aria-hidden="true" />}
-          <span className="sn-what">{row.what}</span>
+          {row.where !== undefined && <code className="sn-where mono">{row.where}</code>}
+          <span className="sn-what" data-alone={row.where === undefined || undefined}>
+            {row.what}
+          </span>
         </li>
       ))}
     </ul>
@@ -89,7 +91,7 @@ export function ReviewSummary({ view, agent, headline, next, notes, notesFacts, 
       {view.approvedWithMust && <p className="sn-grey">{approvedWithMustLine(next)}</p>}
       {view.notesOpen && <p className="sn-grey">{TEXT.unlisted(agent)}</p>}
       <MustFix view={view} />
-      <NotesFold name={view.rows.length > 0 ? TEXT.otherNotes : TEXT.allNotes} facts={notesFacts} open={notesOpen} onToggle={onToggleNotes}>
+      <NotesFold name={view.rows.length > 0 ? TEXT.otherNotes : view.verdict === "approve" ? TEXT.notes : TEXT.allNotes} facts={notesFacts} open={notesOpen} onToggle={onToggleNotes}>
         {notes}
       </NotesFold>
     </div>

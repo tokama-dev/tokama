@@ -2412,7 +2412,8 @@ describe("reviews and findings lead with what matters", () => {
     await click(reviewLine());
     expect(text(".sn-verdict")).toBe("✓Approved · nothing to fix");
     expect($(".sn-label")).toBeNull();
-    expect($(".sn-card .plan-fold-line")?.textContent).toMatch(/^All notes/);
+    // As on the board: a clean approve has "Notes"; changes with no rows have "All notes".
+    expect($(".sn-card .plan-fold-line")?.textContent).toMatch(/^Notes/);
     expect($(".sn-card .plan-fold-line")?.getAttribute("aria-expanded")).toBe("false");
   });
 
@@ -2424,6 +2425,7 @@ describe("reviews and findings lead with what matters", () => {
     await click(reviewLine());
     expect(text(".sn-verdict")).toBe("✕Changes needed");
     expect(text(".sn-grey")).toBe("Reviewer did not list what must be fixed. Its notes are open below.");
+    expect(text(".sn-card .plan-fold-line")).toMatch(/^All notes/);
     expect($(".sn-card .plan-fold-line")?.getAttribute("aria-expanded")).toBe("true");
     expect($(".step-output-text")?.textContent).toContain("A long review");
   });
