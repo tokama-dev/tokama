@@ -18,6 +18,11 @@ const GLOB_SCAN_DEPTH = 16;
 /** `.env`, `a.env`, `.env.local`, direnv's `.envrc`, every file in a `.env/` folder, and a project's `.npmrc` and `.pypirc` (they often hold registry tokens). */
 const ENV_PATTERNS = ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**", "**/.npmrc", "**/.pypirc"];
 const GLOB_CHARS = /[*?[\]{}]/;
+// A filesystem entry that gives access to the whole disk or the whole home folder: `":root"="write"`, `"/"="read"`, `"~"="write"`.
+const OPEN_ROOT = /"(?::root|\/|~|~\/)"\s*=\s*"(?:read|write)"/;
+
+/** Why a call that must answer from its prompt alone (a helper) cannot run on Codex CLI: it always gives the model a shell. */
+export const PLAIN_PROBLEM = "Helpers can't run on Codex CLI yet: it always gives the model a shell.";
 
 /** The name of the permission profile Tokama defines for every call. */
 const PROFILE = "tokama";
@@ -87,6 +92,7 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
   const limits = request.limits ?? READ_ONLY;
   if (request.model === "" || request.model.startsWith("-")) return err(`not a model name: "${request.model}"`);
   if (limits.commands.length > 0) return err(COMMAND_LIST_PROBLEM);
+  if (request.plain === true) return err(PLAIN_PROBLEM);
   const closed = closedPaths(options);
   if (!closed.ok) return closed;
   const temp = options.tempDir;
@@ -204,6 +210,8 @@ export function forbiddenIn(argv: readonly string[]): string | undefined {
     // A profile that extends the full-access one, or turns the network on.
     if (/^permissions\.[^.]+\.extends$/.test(key) && value !== '":read-only"' && value !== '":workspace"') return key;
     if (/^permissions\.[^.]+\.network\.enabled$/.test(key) && value !== "false") return key;
+    // A filesystem entry that opens the root or the home folder.
+    if (/^permissions\.[^.]+\.filesystem$/.test(key) && OPEN_ROOT.test(value)) return key;
   }
   return undefined;
 }

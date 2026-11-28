@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentCallRequest, ToolLimits } from "../../../kernel/ports/index.js";
 import { CREDENTIAL_PATHS } from "../../../kernel/sandbox/index.js";
-import { buildArgs, COMMAND_LIST_PROBLEM, forbiddenIn, profileOverrides } from "./args.js";
+import { buildArgs, COMMAND_LIST_PROBLEM, forbiddenIn, PLAIN_PROBLEM, profileOverrides } from "./args.js";
 
 const request = (extra: Partial<AgentCallRequest> = {}): AgentCallRequest => ({ model: "gpt-6.2-sol", prompt: "p", cwd: "/work/repo", ...extra });
 const argv = (extra: Partial<AgentCallRequest> = {}, options = {}): string[] => {
@@ -103,6 +103,12 @@ describe("buildArgs", () => {
     expect(argv({ model: "gpt-6.2-sol" })).toContain("--model=gpt-6.2-sol");
   });
 
+  it("refuses a call that must answer from its prompt alone (a helper): Codex CLI always gives the model a shell", () => {
+    expect(buildArgs(request({ plain: true }))).toEqual({ ok: false, error: PLAIN_PROBLEM });
+    expect(PLAIN_PROBLEM).toBe("Helpers can't run on Codex CLI yet: it always gives the model a shell.");
+    expect(buildArgs(request({ plain: false })).ok).toBe(true);
+  });
+
   it("refuses an agent with a list of commands, with the reason a person reads", () => {
     for (const edit of [false, true]) {
       expect(buildArgs(request({ limits: { edit, commands: ["npm test:*"], web: false } }))).toEqual({ ok: false, error: COMMAND_LIST_PROBLEM });
@@ -159,6 +165,9 @@ describe("what no call ever passes", () => {
     expect(forbiddenIn(["exec", "-c", 'permissions.other.extends=""'])).toBe("permissions.other.extends");
     expect(forbiddenIn(["exec", "-c", "permissions.tokama.network.enabled=true"])).toBe("permissions.tokama.network.enabled");
     expect(forbiddenIn(["exec", "-c", 'permissions.tokama.extends=":workspace"', "-c", "permissions.tokama.network.enabled=false"])).toBeUndefined();
+    expect(forbiddenIn(["exec", "-c", 'permissions.tokama.filesystem={":root"="write"}'])).toBe("permissions.tokama.filesystem");
+    expect(forbiddenIn(["exec", "-c", 'permissions.tokama.filesystem={"~"="read","~/.ssh"="none"}'])).toBe("permissions.tokama.filesystem");
+    expect(forbiddenIn(["exec", "-c", 'permissions.tokama.filesystem={"/run/tmp/x"="write","~/.ssh"="none"}'])).toBeUndefined();
     expect(forbiddenIn(["exec", "-sdanger-full-access"])).toBe("-sdanger-full-access");
     expect(forbiddenIn(["exec", "-pwork"])).toBe("-pwork");
   });

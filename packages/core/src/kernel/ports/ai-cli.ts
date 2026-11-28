@@ -74,6 +74,8 @@ export interface AiCliAdapter {
   readonly updateCommand?: string;
   /** The oldest version that runs everything Tokama asks of it. */
   readonly minimumVersion?: string;
+  /** Why a helper (a call that must answer from its prompt alone) cannot run on this CLI, in plain words. Absent: it can. */
+  readonly helpersProblem?: string;
   /** Absent: this CLI cannot run agents yet, so `collectAiCliAdapters` leaves the adapter out and the engine lists the CLI as not supported. */
   createRuntime?(options: {
     runner: ProcessRunner;

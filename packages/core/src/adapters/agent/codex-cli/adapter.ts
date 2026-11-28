@@ -1,6 +1,6 @@
 // Codex CLI as one AI CLI adapter: everything the engine asks of a CLI, from the functions of this folder.
 import type { AiCliAdapter } from "../../../kernel/ports/index.js";
-import { COMMAND_LIST_PROBLEM } from "./args.js";
+import { COMMAND_LIST_PROBLEM, PLAIN_PROBLEM } from "./args.js";
 import { codexCliLaunch } from "./launch.js";
 import { createCodexCliRuntime } from "./runtime.js";
 import { codexCliStatus } from "./status.js";
@@ -14,6 +14,7 @@ export const codexCliAdapter: AiCliAdapter = {
   loginCommand: LOGIN_COMMAND,
   updateCommand: UPDATE_COMMAND,
   minimumVersion: CODEX_MIN,
+  helpersProblem: PLAIN_PROBLEM,
   createRuntime: (options) => createCodexCliRuntime(options),
   limitsProblem: (limits) => (limits.commands.length > 0 ? COMMAND_LIST_PROBLEM : undefined),
   status: (options) => codexCliStatus(options),
