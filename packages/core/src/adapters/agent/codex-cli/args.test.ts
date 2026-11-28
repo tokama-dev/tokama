@@ -40,7 +40,8 @@ describe("buildArgs", () => {
     const filesystem = setting(args, "permissions.tokama.filesystem") ?? "";
     expect(filesystem).toContain('"~/.ssh"="none"');
     expect(filesystem).toContain('"~/.tokama"="none"');
-    expect(filesystem).toContain('":workspace_roots"={"**/*.env"="none"}');
+    expect(filesystem).toContain('":workspace_roots"={"**/*.env"="none","**/.env.*"="none"}');
+    expect(filesystem).toContain('"glob_scan_max_depth"=8');
     expect(filesystem).not.toContain("slash_tmp");
     for (const path of CREDENTIAL_PATHS) expect(filesystem).toContain(`"${path}"="none"`);
   });

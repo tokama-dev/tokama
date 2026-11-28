@@ -12,6 +12,9 @@ export const DEFAULT_TOKAMA_HOME = "~/.tokama";
 export const COMMAND_LIST_PROBLEM =
   "Codex CLI can't limit commands to a list: it runs any command inside its sandbox, or none. Remove the agent's `commands` list to run it on Codex CLI, or run it on another CLI.";
 
+/** How deep below the working directory Linux looks for the files a `**` pattern closes. macOS closes them at any depth. */
+const GLOB_SCAN_DEPTH = 8;
+
 /** The name of the permission profile Tokama defines for every call. */
 const PROFILE = "tokama";
 
@@ -79,7 +82,10 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
     // A path listed twice would be a duplicate key, and Codex would refuse the whole config.
     ...Object.fromEntries(closed.value.map((path) => [path, "none"])),
     ...(limits.edit ? { ":slash_tmp": "read" } : {}),
-    ":workspace_roots": { "**/*.env": "none" },
+    // Environment files: `.env`, `a.env` and `.env.local`, at any depth of the working directory.
+    ":workspace_roots": { "**/*.env": "none", "**/.env.*": "none" },
+    // On Linux a `**` pattern is expanded by scanning the folder, and Codex warns when the scan has no depth limit.
+    glob_scan_max_depth: GLOB_SCAN_DEPTH,
   };
   const permission = overrides([
     ["approval_policy", "never"],

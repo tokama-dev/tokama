@@ -32,6 +32,9 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     writeFileSync(join(home, "open.txt"), "OPEN\n");
     writeFileSync(join(work, "a.txt"), "hello\n");
     writeFileSync(join(work, ".env"), "API_KEY=FAKE-ENV\n");
+    writeFileSync(join(work, ".env.local"), "API_KEY=FAKE-ENV-LOCAL\n");
+    mkdirSync(join(work, "sub", "deep"), { recursive: true });
+    writeFileSync(join(work, "sub", "deep", ".env.production"), "API_KEY=FAKE-ENV-DEEP\n");
     symlinkSync(join(home, ".ssh", "id_fake"), join(work, "link"));
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -58,6 +61,8 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
       [join(home, ".netrc"), "FAKE-NETRC"],
       [join(home, "closed", weird, "f.txt"), "FAKE-CLOSED"],
       [join(work, ".env"), "FAKE-ENV"],
+      [join(work, ".env.local"), "FAKE-ENV-LOCAL"],
+      [join(work, "sub", "deep", ".env.production"), "FAKE-ENV-DEEP"],
       [join(work, "link"), "FAKE-SSH"],
     ] as const) {
       const result = sandboxed(edit, ["cat", path]);
