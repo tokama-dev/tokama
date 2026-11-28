@@ -48,7 +48,8 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   const said = latest?.said;
   // A plan that wrote its choices, reach and risks leads with them; one that wrote none keeps today's card and says so.
   const asking = decision?.proposes === "no_change" ? undefined : said;
-  const plan = asking?.plan !== undefined && !planIsEmpty(asking.plan) ? asking.plan : undefined;
+  // The full view pins a bar of the question and its buttons: the summary is on its Output tab and in the reader.
+  const plan = !full && asking?.plan !== undefined && !planIsEmpty(asking.plan) ? asking.plan : undefined;
   const fallback = asking === undefined ? undefined : planFallback(asking);
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>

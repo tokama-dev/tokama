@@ -1,0 +1,111 @@
+// @vitest-environment happy-dom
+import type { Decision, ItemRecord, Said } from "@tokama/core";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NeedsYou } from "./DecisionCard.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+const $ = (selector: string) => container.querySelector(selector);
+const $$ = (selector: string) => [...container.querySelectorAll(selector)];
+const text = (selector: string) => $(selector)?.textContent;
+const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
+
+const DECISION = {
+  id: "decision_aaaaaaaa-0000-4000-8000-000000000001",
+  kind: "plan_approval",
+  stepIndex: 0,
+  question: "Build it this way?",
+  choices: [
+    { id: "approve", label: "Approve and start Build" },
+    { id: "request_changes", label: "Change the plan…" },
+    { id: "stop", label: "Stop" },
+  ],
+} as unknown as Decision;
+
+const said = (more: Partial<Said>): Said => ({ source: "headline", headline: "Cache the forecast for ten minutes.", points: [], morePoints: 0, bodyBytes: 400, readMinutes: 1, ...more });
+const item = (attempts: { attempt: number; said: Said }[]) =>
+  ({
+    id: "item_1a2b3c4d-0095-4a1b-8c1d-000000000095",
+    steps: [{ name: "Plan", stage: "working", state: "needs_you", agentId: "architect", data: "none", attempts: attempts.map((a) => ({ ...a, result: "passed", checks: [] })) }],
+    decision: DECISION,
+  }) as unknown as ItemRecord;
+
+function show(record: ItemRecord, onChoose = vi.fn(), onRead = vi.fn(), full = false) {
+  act(() => root.render(<NeedsYou item={record} setup={undefined} decision={DECISION} busy={false} output={undefined} full={full} changedFiles={false} onRead={onRead} onShowDiff={() => undefined} onChoose={onChoose} />));
+  return { onChoose, onRead };
+}
+
+describe("the drawer's question card for a plan", () => {
+  const plan = { choices: [{ open: "Cache time", picked: "ten minutes" }], moreChoices: 0, reach: [{ kind: "files" as const, value: "src/forecast.ts" }], risks: ["A stale forecast for ten minutes."], moreRisks: 0 };
+
+  it("leads with the plan's parts and the buttons, and Full plan opens the plan", async () => {
+    const { onRead } = show(item([{ attempt: 1, said: said({ plan }) }]));
+    expect(text(".plan-headline")).toBe("Cache the forecast for ten minutes.");
+    expect([...container.querySelectorAll(".plan-part")]).toHaveLength(3);
+    expect($(".said-line")).toBeNull();
+    await click([...container.querySelectorAll(".btn")].find((el) => el.textContent === "Full plan →"));
+    expect(onRead).toHaveBeenCalledWith(0);
+  });
+
+  it("marks the row that changed against the step's earlier plan, never against the shown attempt itself", () => {
+    const before = { ...plan, choices: [{ open: "Cache time", picked: "five minutes" }] };
+    show(item([{ attempt: 1, said: said({ plan: before }) }, { attempt: 2, said: said({ plan }) }]));
+    expect(text(".plan-mark")).toBe("changed");
+    expect(text(".plan-a")).toContain("was: five minutes");
+  });
+
+  it("a plan with no lines keeps today's card (the agent says line) and adds the grey line", () => {
+    show(item([{ attempt: 1, said: said({ plan: { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 } }) }]));
+    expect(text(".said-line")).toContain("Cache the forecast for ten minutes.");
+    expect(text(".plan-fallback")).toBe("Choices, reach and risks: not listed by architect. Read the plan before you approve.");
+    expect($(".plan-parts")).toBeNull();
+    // The first lines of a reply with no headline say so.
+    show(item([{ attempt: 1, said: said({ source: "first_lines", plan: { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 } }) }]));
+    expect(text(".plan-fallback")).toBe("No summary from architect. Read the plan before you approve.");
+  });
+
+  it("an item from before the lines existed is exactly as before: the agent says line, no plan parts, no grey line", () => {
+    show(item([{ attempt: 1, said: said({}) }]));
+    expect(text(".said-line")).toContain("Cache the forecast for ten minutes.");
+    expect($(".plan-parts")).toBeNull();
+    expect($(".plan-fallback")).toBeNull();
+  });
+
+  it("a question that proposes finishing with the answer keeps its own card, whatever the plan holds", () => {
+    const proposes = { ...DECISION, proposes: "no_change" } as Decision;
+    const record = item([{ attempt: 1, said: said({ plan }) }]);
+    act(() => root.render(<NeedsYou item={record} setup={undefined} decision={proposes} busy={false} output={undefined} full={false} changedFiles={false} onRead={undefined} onShowDiff={() => undefined} onChoose={() => undefined} />));
+    expect($(".plan-parts")).toBeNull();
+    expect($(".said-line")).not.toBeNull();
+  });
+
+  it("the full view's bar is the question and its buttons: the summary is on the Output tab and in the reader", () => {
+    show(item([{ attempt: 1, said: said({ plan }) }]), vi.fn(), vi.fn(), true);
+    expect($(".plan-parts")).toBeNull();
+    expect($$(".choices .btn").map((el) => el.textContent)).toEqual(["Approve and start Build", "Change the plan…", "Stop"]);
+  });
+
+  it("each new question starts with no change open", async () => {
+    show(item([{ attempt: 1, said: said({ plan }) }]));
+    await click($(".plan-change"));
+    expect($(".plan-edit")).not.toBeNull();
+    const next = { ...DECISION, id: "decision_aaaaaaaa-0000-4000-8000-000000000002" } as Decision;
+    const record = item([{ attempt: 1, said: said({ plan }) }]);
+    act(() => root.render(<NeedsYou item={record} setup={undefined} decision={next} busy={false} output={undefined} full={false} changedFiles={false} onRead={undefined} onShowDiff={() => undefined} onChoose={() => undefined} />));
+    expect($(".plan-edit")).toBeNull();
+  });
+});

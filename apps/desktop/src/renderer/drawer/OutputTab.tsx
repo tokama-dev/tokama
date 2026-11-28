@@ -194,9 +194,9 @@ export interface OutputDocProps extends OutputTabProps {
 /** One step's output as a document: the text, and in the full view its outline and agent beside it. */
 export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAgent, focus, also, state, planOpen = false }: OutputDocProps) {
   const step = item.steps[index]!;
-  // A plan that wrote its choices, reach and risks: they lead, and the text is one closed line under them.
+  // A plan that wrote its choices, reach and risks: in the full view they lead, and the text is one closed line under them. The drawer's question card already leads with them.
   const said = step.doneWhen === "reviewer approves" ? undefined : step.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
-  const plan = said?.plan !== undefined && !planIsEmpty(said.plan) ? said.plan : undefined;
+  const plan = full && said?.plan !== undefined && !planIsEmpty(said.plan) ? said.plan : undefined;
   const [textOpen, setTextOpen] = useState(planOpen);
   const own = useStepOutput(bridge, item.id, index, attempt, state === undefined ? `${index} ${attempt}` : undefined);
   const output = state ?? own;

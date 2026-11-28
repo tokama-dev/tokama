@@ -255,6 +255,101 @@ describe("the Needs you page", () => {
     expect(fake.command).toHaveBeenCalledWith({ type: "resolve_decision", itemId: change.id, decisionId: change.decision!.id, choice: "approve" });
   });
 
+  describe("a plan that wrote its choices, reach and risks", () => {
+    const said = {
+      source: "headline",
+      headline: "Reserve stock at checkout <b>and</b> release it on cancel.",
+      points: [],
+      morePoints: 0,
+      bodyBytes: 900,
+      readMinutes: 2,
+      plan: {
+        choices: [{ open: "Hold time", picked: "30 minutes <i>then</i> released", means: "a cart blocks stock for half an hour" }, { open: "When", picked: "at checkout" }],
+        moreChoices: 0,
+        reach: [{ kind: "files", value: "src/reserve.ts (new)" }, { kind: "deps", none: true }],
+        risks: ["One more network hop in checkout."],
+        moreRisks: 0,
+      },
+    };
+    const planItem = (said_: unknown): ItemRecord =>
+      ({
+        ...older,
+        id: "item_1a2b3c4d-0096-4a1b-8c1d-000000000096",
+        title: "Reserve stock when an order is placed",
+        decision: {
+          id: "decision_aaaaaaaa-0000-4000-8000-0000000000e2",
+          kind: "plan_approval",
+          stepIndex: 0,
+          question: "Build it this way?",
+          choices: [
+            { id: "approve", label: "Approve and start Build" },
+            { id: "request_changes", label: "Change the plan…" },
+            { id: "stop", label: "Stop" },
+          ],
+        },
+        steps: [{ ...older.steps[0]!, attempts: [{ attempt: 1, result: "passed", checks: [], said: said_ }] }, older.steps[1]!],
+      }) as unknown as ItemRecord;
+    const open = async (plan: ItemRecord) => {
+      const fake = fakeBridge(CONNECTED, {
+        boardItems: [...withoutWaiting, plan],
+        reply: (q) => (q.type === "step_output" ? { ok: true, data: { attempt: 1, text: "## Plan\n\n- one", truncated: false } } : q.type === "item" && (q as { itemId?: string }).itemId === plan.id ? { ok: true, data: { item: plan } } : undefined),
+      });
+      await render(fake.bridge);
+      await openPage();
+      await wait(0);
+      return fake;
+    };
+
+    it("leads with the headline, choices, reach and risks as text, in place of the plan preview", async () => {
+      await open(planItem(said));
+      expect($(".nr-preview")).toBeNull();
+      expect($(".nr-read")).toBeNull();
+      expect(text(".plan-headline")).toBe("Reserve stock at checkout <b>and</b> release it on cancel.");
+      expect($$(".plan-part .plan-label span:first-child").map((el) => el.textContent)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+      expect(text(".plan-picked")).toBe("30 minutes <i>then</i> released");
+      expect($$(".nr-row b, .nr-row i")).toEqual([]);
+      expect($$(".plan-fact dd").map((el) => el.textContent)).toEqual(["src/reserve.ts (new)", "none", "– not said", "– not said"]);
+    });
+
+    it("Change… on a row, then Send, answers Request changes with the note the card shows", async () => {
+      const fake = await open(planItem(said));
+      await click($$(".plan-change")[0]);
+      expect(choiceButtons($(".nr-row")!).map((el) => el.textContent)).toEqual(["Send and plan again", "Undo all", "Stop"]);
+      const field = $(".plan-edit") as HTMLTextAreaElement;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "15 minutes");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const note = text(".plan-note-text")!;
+      expect(note).toContain('- Hold time: you picked "30 minutes <i>then</i> released". Instead: 15 minutes');
+      expect(note).toContain("Keep:\n- When: at checkout");
+      await click(choiceButtons($(".nr-row")!)[0]);
+      expect(fake.command).toHaveBeenCalledWith({ type: "resolve_decision", itemId: "item_1a2b3c4d-0096-4a1b-8c1d-000000000096", decisionId: "decision_aaaaaaaa-0000-4000-8000-0000000000e2", choice: "request_changes", note });
+    });
+
+    it("Approve answers as before", async () => {
+      const fake = await open(planItem(said));
+      await click(choiceButtons($(".nr-row")!)[0]);
+      expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "resolve_decision", choice: "approve" }));
+    });
+
+    it("a plan whose agent wrote no lines keeps today's row with the preview, and says so in one grey line", async () => {
+      await open(planItem({ ...said, plan: { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 } }));
+      expect(text(".plan-fallback")).toBe("Choices, reach and risks: not listed by Architect. Read the plan before you approve.");
+      expect($(".nr-preview")).not.toBeNull();
+      expect($(".plan-parts")).toBeNull();
+      expect(choiceButtons($(".nr-row")!).map((el) => el.textContent)).toEqual(["Approve and start Build", "Change the plan…", "Stop"]);
+    });
+
+    it("an item recorded before the lines existed looks as it did: the preview and Read the plan, no grey line", async () => {
+      await open(planItem({ ...said, plan: undefined }));
+      expect($(".plan-fallback")).toBeNull();
+      expect($(".plan-parts")).toBeNull();
+      expect($(".nr-preview")).not.toBeNull();
+      expect(text(".nr-read")).toBe("Read the plan");
+    });
+  });
+
   it("a plan approval row previews the first lines of the plan as text, and Read the plan opens the reader, which Esc closes with focus back on the button", async () => {
     const plan = {
       ...older,

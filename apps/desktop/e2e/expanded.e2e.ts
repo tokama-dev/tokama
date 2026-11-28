@@ -3,7 +3,8 @@
 import { expect } from "vitest";
 import { drawer, flow, openRow, segment } from "./harness.js";
 
-const PLAN_APPROVAL = "Reserve stock when an order is placed";
+// The plan whose agent wrote no choice, reach and risk lines: its card and its Output tab show the plan as text.
+const PLAN_APPROVAL = "Show the cart count in the page title";
 const QUICK_CHANGE = "Log the warehouse id on sync failures";
 const SAMPLE_DONE = "Fix the null check in cart totals";
 
@@ -45,7 +46,7 @@ flow("approves a plan from the expanded view: the plan reads as a document and A
   await segment(page, "Needs you").click();
   await openRow(page, PLAN_APPROVAL);
   const plan = drawer(page).getByRole("region", { name: "Plan · what Architect wrote" });
-  await expect.poll(() => plan.innerText(), { message: "the plan in the drawer" }).toContain("Release the reservation");
+  await expect.poll(() => plan.innerText(), { message: "the plan in the drawer" }).toContain("Reset the title to the shop name");
   // One expand button, in the drawer header; the card and the Output tab have none.
   expect(await drawer(page).getByRole("button", { name: "Open full view" }).count()).toBe(1);
   expect(await drawer(page).getByRole("button", { name: "Open output in full view" }).count()).toBe(0);
@@ -54,9 +55,9 @@ flow("approves a plan from the expanded view: the plan reads as a document and A
 
   const full = page.locator(".expanded");
   const doc = full.locator('.ot-step[aria-label="Plan step · output"]');
-  await expect.poll(() => doc.locator(".step-output-text").innerText(), { message: "the plan in the full view" }).toContain("Release the reservation in OrderService.cancel");
+  await expect.poll(() => doc.locator(".step-output-text").innerText(), { message: "the plan in the full view" }).toContain("Reset the title to the shop name in CartBadge.reset");
   expect(await full.getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
-  expect(await doc.locator(".ot-link").allInnerTexts()).toEqual(["Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks"]);
+  expect(await doc.locator(".ot-link").allInnerTexts()).toEqual(["Plan: show the cart count in the page title", "Changes", "Tests", "Risks"]);
   // The agent chips carry the app's own tool icons, which are files of the app itself, never engine text.
   expect(await doc.locator("a, script, img:not(.backend-mark)").count()).toBe(0);
   for (const src of await doc.locator("img.backend-mark").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("src") ?? ""))) expect(src).toMatch(/^file:\/\/\/.*\/renderer\/assets\/[\w.-]+\.svg$/);
@@ -143,7 +144,7 @@ flow("reads a plan in the reader from Read the plan and from Show full plan: Esc
   await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
   const read = page.getByRole("button", { name: `Read the plan: ${PLAN_APPROVAL}` });
   await read.click();
-  await expect.poll(readerText, { message: "the plan in the reader" }).toContain("Release the reservation in OrderService.cancel");
+  await expect.poll(readerText, { message: "the plan in the reader" }).toContain("Reset the title to the shop name in CartBadge.reset");
   expect(await full.locator(".ex-back").innerText()).toBe("← Needs you");
   expect(await full.getByRole("tab").count()).toBe(0);
   await screenshot("9-reader-from-needs-you");
@@ -158,7 +159,7 @@ flow("reads a plan in the reader from Read the plan and from Show full plan: Esc
   await segment(page, "Needs you").click();
   await openRow(page, PLAN_APPROVAL);
   await drawer(page).getByRole("button", { name: "Show full plan" }).click();
-  await expect.poll(readerText, { message: "the plan in the reader" }).toContain("Release the reservation in OrderService.cancel");
+  await expect.poll(readerText, { message: "the plan in the reader" }).toContain("Reset the title to the shop name in CartBadge.reset");
   expect(await full.getByRole("tab").count()).toBe(0);
   expect(await full.locator(".ex-back").innerText()).toBe("← All work");
   // About 72 characters a line at the reading size.
@@ -190,7 +191,7 @@ flow("reads a plan in the reader from Read the plan and from Show full plan: Esc
   await reader.waitFor();
   await full.locator(".ex-decision").getByRole("button", { name: "Approve and start Build", exact: true }).click();
   await full.locator(".ex-decision").waitFor({ state: "detached" });
-  expect(await readerText()).toContain("Release the reservation in OrderService.cancel");
+  expect(await readerText()).toContain("Reset the title to the shop name in CartBadge.reset");
 });
 
 flow("shows a running item's header in the full view: the agent's badge, the state line in words and the step track", async ({ page, resize, screenshot }) => {
