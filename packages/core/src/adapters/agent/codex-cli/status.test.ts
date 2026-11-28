@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ProcessRunner, RunRequest, RunResult } from "../../../kernel/process/index.js";
-import { codexCliStatus } from "./status.js";
+import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
+import { codexCliStatus as checkStatus, type CodexCliStatusOptions } from "./status.js";
+
+// The sandbox check runs commands; every test but the sandbox ones brings its own answer.
+const READY = async (): Promise<SandboxCheck> => ({ ok: true });
+const codexCliStatus = (options: CodexCliStatusOptions) => checkStatus({ sandboxCheck: READY, ...options });
 
 type Reply = { readonly exitCode: number; readonly out?: string } | "missing" | "timeout";
 
@@ -66,6 +71,23 @@ describe("codexCliStatus", () => {
     expect(await codexCliStatus({ runner: fakeRunner({ [VERSION]: "timeout" }) })).toMatchObject({ installed: true, loggedIn: false, timedOut: true });
     const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: "timeout" });
     expect(await codexCliStatus({ runner })).toMatchObject({ installed: true, loggedIn: false, timedOut: true, version: "0.172.0" });
+  });
+
+  it("says what is wrong with a sandbox that does not work, and what to do, once the CLI itself is fine", async () => {
+    const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: { exitCode: 0 } });
+    const sandboxCheck = async (): Promise<SandboxCheck> => ({ ok: false, problem: "Codex CLI's sandbox does not run a command on this machine.", fix: "Allow it: https://tokama.dev/docs/linux-sandbox" });
+    expect(await checkStatus({ runner, sandboxCheck })).toEqual({
+      cliId: "codex-cli",
+      installed: true,
+      loggedIn: true,
+      version: "0.172.0",
+      message: "Codex CLI's sandbox does not run a command on this machine. Allow it: https://tokama.dev/docs/linux-sandbox Then check again.",
+    });
+    // A version problem comes first, and the sandbox is not run for it.
+    let ran = false;
+    const old = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.171.0" }, [LOGIN]: { exitCode: 0 } });
+    expect(await checkStatus({ runner: old, sandboxCheck: async () => ((ran = true), { ok: true }) })).toMatchObject({ message: expect.stringContaining("0.172.0 or newer") });
+    expect(ran).toBe(false);
   });
 
   it("starts the command it is given", async () => {

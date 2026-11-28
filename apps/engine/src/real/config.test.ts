@@ -1,6 +1,22 @@
-import { loadBuiltins } from "@tokama/core";
+import { type Agent, aiCliAdapters, type AgentId, loadBuiltins } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { roleLine, templateSummary } from "./config.js";
+import { resolveAgent, roleLine, templateSummary } from "./config.js";
+
+describe("resolveAgent: limits the CLI cannot run", () => {
+  const agent = (cliId: Agent["cliId"], commands: string[]): Agent => ({ id: "worker" as AgentId, name: "Worker", cliId, model: "m", limits: { edit: true, commands, web: false }, role: "", owner: { kind: "personal" } });
+  const resolve = (found: Agent) => resolveAgent({ agents: [found], broken: [], problems: [] }, found.id, aiCliAdapters);
+
+  it("refuses an agent with a list of commands on Codex CLI, with the reason, before any step starts", () => {
+    expect(resolve(agent("codex-cli", ["npm test:*"]))).toEqual({ problem: expect.stringMatching(/^Codex CLI can't limit commands to a list/) });
+  });
+
+  it("runs the same agent without commands on Codex CLI, and one with commands on Claude Code", () => {
+    const plain = agent("codex-cli", []);
+    expect(resolve(plain)).toBe(plain);
+    const claude = agent("claude-code", ["npm test:*"]);
+    expect(resolve(claude)).toBe(claude);
+  });
+});
 
 describe("templateSummary", () => {
   it("passes the warnings of the template's load on, after the problems found here", async () => {

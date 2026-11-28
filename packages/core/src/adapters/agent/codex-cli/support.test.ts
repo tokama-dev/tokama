@@ -1,0 +1,88 @@
+import { existsSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { ProcessRunner, RunRequest, RunResult } from "../../../kernel/process/index.js";
+import { BWRAP_BLOCKED_HINT } from "../../../kernel/sandbox/index.js";
+import { checkCodexSandbox } from "./support.js";
+
+type Answer = { readonly exitCode: number | null; readonly out?: string } | "not-started";
+
+/** A runner standing in for `codex sandbox`: it answers by the command after `--`, and records every request. */
+function sandboxRunner(answer: (command: string[]) => Answer) {
+  const requests: RunRequest[] = [];
+  const runner: ProcessRunner = {
+    run: async (request: RunRequest): Promise<RunResult> => {
+      requests.push(request);
+      const argv: readonly string[] = "argv" in request.command ? request.command.argv : [];
+      const reply = answer(argv.slice(argv.indexOf("--") + 1));
+      if (reply === "not-started") return { kind: "not-started", reason: "spawn-error", message: "spawn codex ENOENT", code: "ENOENT" };
+      for (const line of (reply.out ?? "").split("\n")) request.stdout?.onLine?.(line);
+      return { kind: "finished", pid: 2, exitCode: reply.exitCode, signal: null, timedOut: reply.exitCode === null, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 };
+    },
+  };
+  return { runner, requests };
+}
+
+const WORKING = (command: string[]): Answer => {
+  if (command[0] === "cat" && command[1]?.endsWith("ok.txt")) return { exitCode: 0, out: "ok" };
+  return { exitCode: 1, out: "Operation not permitted" };
+};
+const check = (runner: ProcessRunner, extra: Partial<Parameters<typeof checkCodexSandbox>[0]> = {}) =>
+  checkCodexSandbox({ command: ["codex"], runner, edit: true, signal: new AbortController().signal, platform: "darwin", ...extra });
+
+describe("checkCodexSandbox", () => {
+  it("passes a sandbox that runs a command and refuses the decoy secret and the write", async () => {
+    const { runner } = sandboxRunner(WORKING);
+    expect(await check(runner)).toEqual({ ok: true });
+    expect(await check(runner, { edit: false })).toEqual({ ok: true });
+  });
+
+  it("runs the sandbox with the same profile a call gets, in a decoy home, never in the real one, and cleans up", async () => {
+    const { runner, requests } = sandboxRunner(WORKING);
+    await check(runner);
+    expect(requests).toHaveLength(3);
+    const first = requests[0];
+    const argv = first !== undefined && "argv" in first.command ? first.command.argv : [];
+    expect(argv.slice(0, 5)).toEqual(["codex", "--no-daemon", "sandbox", "--disable", "daemon_auto_start"]);
+    expect(argv).toContain("default_permissions=\"tokama\"");
+    expect(argv).toContain("-P");
+    const env = first?.env ?? {};
+    expect(env["HOME"]).toMatch(/tokama-codex-probe-[^/]+\/home$/);
+    expect(env["CODEX_HOME"]).toMatch(/tokama-codex-probe-[^/]+\/codex-home$/);
+    expect(env["TMPDIR"]).toMatch(/tokama-codex-probe-[^/]+\/tmp$/);
+    expect(existsSync(env["HOME"] ?? "/")).toBe(false);
+  });
+
+  it("fails when no command runs: not found, a non-zero exit, or no output", async () => {
+    expect(await check(sandboxRunner(() => "not-started").runner)).toMatchObject({ ok: false, problem: expect.stringContaining("does not run a command on this machine") });
+    expect(await check(sandboxRunner(() => ({ exitCode: 1, out: "bwrap: No permissions to create new namespace" })).runner)).toMatchObject({ ok: false, problem: expect.stringContaining("No permissions to create new namespace") });
+    expect(await check(sandboxRunner(() => ({ exitCode: 0, out: "" })).runner)).toMatchObject({ ok: false });
+  });
+
+  it("fails closed when the sandbox lets a command read a closed folder, or write where it may not", async () => {
+    const leaks = sandboxRunner((command) => (command[1]?.endsWith("decoy") ? { exitCode: 0, out: "TOKAMA-DECOY-SECRET" } : WORKING(command)));
+    expect(await check(leaks.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("read a file in a folder Tokama closes") });
+    const writes = sandboxRunner((command) => (command[0] === "sh" ? { exitCode: 0 } : WORKING(command)));
+    expect(await check(writes.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("write outside the working folder") });
+    expect(await check(writes.runner, { edit: false })).toMatchObject({ ok: false, problem: expect.stringContaining("write in a read-only step") });
+  });
+
+  it("does not take a command that did not finish for a refusal", async () => {
+    const slow = sandboxRunner((command) => (command[1]?.endsWith("decoy") ? { exitCode: null } : WORKING(command)));
+    expect(await check(slow.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("did not finish the check in time") });
+  });
+
+  it("names the Linux fix, and only on Linux", async () => {
+    const broken = () => sandboxRunner(() => ({ exitCode: 1, out: "bwrap: ..." })).runner;
+    expect(await check(broken(), { platform: "linux" })).toMatchObject({ ok: false, fix: BWRAP_BLOCKED_HINT });
+    expect(await check(broken(), { platform: "darwin" })).not.toHaveProperty("fix");
+  });
+
+  it("stops when the signal fires", async () => {
+    const controller = new AbortController();
+    const { runner } = sandboxRunner(() => {
+      controller.abort();
+      return { exitCode: 1 };
+    });
+    expect(await check(runner, { signal: controller.signal })).toEqual({ ok: false, problem: "The check was stopped." });
+  });
+});

@@ -1,18 +1,26 @@
 # codex-cli
 
-AI CLI adapter (`codexCliAdapter`, in `adapter.ts`, the one export `composition.ts` wires): the CLI's name, login and update commands, minimum version, health check, launch description and runtime as one object the engine loops over.
+AI CLI adapter (`codexCliAdapter`, in `adapter.ts`, the one export `composition.ts` wires): the CLI's name, login and update commands, minimum version, runtime, health check, launch description and the limits it cannot run, as one object the engine loops over.
 
-Codex CLI 0.172.0 or newer (`CODEX_MIN`). `status.ts` runs `codex --version` and `codex login status`, read-only; the exit code of the second is the answer, its text is never read. Every `codex` call carries `--no-daemon` and `--disable daemon_auto_start`, so Tokama's calls are plain children of Tokama and never clients of Codex's background daemon.
+AgentRuntime adapter: runs one headless `codex exec --json` call per launch through the kernel process runner, the prompt on stdin, parses the JSON lines into typed events, and classifies failures (quota, rate limit, auth, crash, timeout).
 
-`args.ts` builds the argv of one headless `codex exec` call (prompt on stdin). Rules it holds, checked by its tests:
+Codex CLI 0.172.0 or newer (`CODEX_MIN`), read with `codex --version` before every call. `status.ts` runs `codex --version` and `codex login status` (the exit code is the answer; the text is never read), then a sandbox check. Every `codex` call carries `--no-daemon` and `--disable daemon_auto_start`, so Tokama's calls are plain children of Tokama and never clients of Codex's background daemon.
+
+`args.ts` builds the argv of one call. Rules it holds, checked by its tests:
 - No user config, no rules, no hooks, no repo `.codex/` (never `--trust`), no repo agent instructions, `--ephemeral`, `--strict-config` (an unknown setting fails the call instead of being ignored).
 - `approval_policy="never"`: a command the sandbox refuses stays refused.
-- One permission profile, `tokama`, set with `default_permissions` and never with `-s` (with a profile the legacy sandbox settings are silently ignored). A read-only step extends `:read-only`; a step that edits extends `:workspace` with `/tmp` read-only (the writable temp folder is the `TMPDIR` the runtime sets). Network is off in both, whatever hosts a step lists: Codex cannot filter by host. Well-known secret paths, Tokama's folder and the given folders are closed with `"none"`, and so is every `.env` file under the working directory.
-- It never passes `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`, `--approve-for-me`, `--trust`, `--add-dir` or `-s`, nor a setting that sets another sandbox or trusts a folder. `buildArgs` refuses an argv that holds one.
-- An agent with a list of commands is refused (`COMMAND_LIST_PROBLEM`): Codex runs any command inside its sandbox or none, and cannot limit commands to a list.
+- One permission profile, `tokama`, set with `default_permissions` and never with `-s` (with a profile the legacy sandbox settings are silently ignored). A read-only step extends `:read-only`; a step that edits extends `:workspace`, with `/tmp` read-only and the call's own temp folder (`TMPDIR`, made per call, removed after it) the one writable temp folder. Network is off in both, whatever hosts a step lists: Codex cannot filter by host. Well-known secret paths, Tokama's folder, Codex's own folder, the engine's folders and every `.env` file under the working directory are closed with `"none"`.
+- It never passes `--dangerously-bypass-approvals-and-sandbox`, `--dangerously-bypass-hook-trust`, `--approve-for-me`, `--trust`, `--add-dir` or `-s`, nor a setting that sets another sandbox, a config profile or a trusted folder. `buildArgs` refuses an argv that holds one, in every spelling Codex reads.
+- An agent with a list of commands is refused (`COMMAND_LIST_PROBLEM`), by `limitsProblem` where agents are resolved and again by the runtime: Codex runs any command inside its sandbox or none.
 
 `toml.ts` writes the `-c key=value` values. Codex reads a value that is not valid TOML as a plain string, so a wrongly built value would not fail; every value is built there, with escaping, and a text with a broken character is refused.
 
-There is no runtime yet: `collectAiCliAdapters` leaves an adapter without `createRuntime` out, so the engine lists Codex CLI as not supported until it has one.
+`support.ts` checks the sandbox by running it: `codex sandbox` with the same profile, in a decoy home folder. A command must run, a read of a decoy secret and a write the profile does not allow must fail. The runtime checks before a call and keeps only a pass, per profile and version. On Linux the failure names the AppArmor fix.
 
-`real.int.test.ts` runs the profile through the real `codex sandbox` (no login, no model call, a decoy home folder). Opt in with `TOKAMA_REAL_CODEX=<absolute path of codex>`.
+`stream.ts` reads the events. The stream is not a full audit: a command that only hits a sandbox denial can leave no item, and a sub-agent's commands show only as `collab_tool_call` items of its parent. The sandbox holds the limits, not the stream. Sub-agents cannot be turned off, so each `collab_tool_call` is a tool call for the loop guards. An error before `turn.started`, a web search in a step with web off, and a turn that ends without a result fail the call. Tokens are the call's totals: input without its cached part, the cached part as cache read.
+
+A stop sends SIGINT to the CLI and then SIGKILL to each process of the tree it had when the stop began (`interruptTree` in the kernel). Codex does not stop the command it started when it gets SIGTERM, and a sandboxed command can leave the CLI's process group.
+
+Calls run the sandbox on the machine's own mechanism: Seatbelt on macOS, bubblewrap on Linux (Codex brings its own; on Ubuntu 24.04 and newer an AppArmor rule can block it, see the check's message).
+
+Tests run against `testing/fake-codex.ts`, which replays recorded JSON lines (`testing/fixtures`, folders rewritten to neutral ones). `real.int.test.ts` runs the profile, the sandbox check and Stop through the real `codex sandbox` (no login, no model call, a decoy home folder); opt in with `TOKAMA_REAL_CODEX=<absolute path of codex>`. `real-run.int.test.ts` makes a few real model calls on the person's login (with a decoy home): add `TOKAMA_REAL_CODEX_RUN=1`.

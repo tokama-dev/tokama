@@ -1,0 +1,126 @@
+// A fake `codex --no-daemon exec --json` for the adapter tests. It reads the prompt on stdin; the
+// prompt names the scenario.
+//
+// Fixtures: `read-only`, `edit` and `subagent` are recorded from Codex CLI 0.172.0 and trimmed;
+// their folders are rewritten to neutral ones. `auth-failed` and `fatal-before-turn` are recorded
+// and trimmed. `web-search`, `quota` and `rate-limited` are constructed from the event shapes of
+// the recorded ones, since a quota or rate-limit failure cannot be produced on demand.
+//
+// `--version` prints FAKE_CODEX_VERSION (default "codex-cli 0.172.0"), or exits 3 with no output
+// when it is `exit-3`.
+//
+// Run with `node fake-codex.ts <codex args...>`; Node runs the TypeScript as is.
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const FIXTURES = join(import.meta.dirname, "fixtures");
+const THREAD = "01a22254-0000-7000-8000-000000000000";
+
+const emit = (value: unknown) => process.stdout.write(`${JSON.stringify(value)}\n`);
+const replay = (name: string) => process.stdout.write(readFileSync(join(FIXTURES, `${name}.jsonl`), "utf8"));
+const hang = () => setInterval(() => {}, 1_000);
+const start = () => {
+  emit({ type: "thread.started", thread_id: THREAD });
+  emit({ type: "turn.started" });
+};
+const message = (id: number, text: string) => emit({ type: "item.completed", item: { id: `item_${id}`, type: "agent_message", text } });
+const completed = () => emit({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 4, cache_write_input_tokens: 0, output_tokens: 3, reasoning_output_tokens: 0 } });
+
+/** A command of the agent: a program in a group of its own, as Codex starts a sandboxed command. */
+function command(): number {
+  const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+  child.unref();
+  emit({ type: "item.started", item: { id: "item_1", type: "command_execution", command: "/bin/sh -c 'sleep 60'", aggregated_output: "", exit_code: null, status: "in_progress" } });
+  return child.pid ?? 0;
+}
+
+const REPLAYS: Record<string, number> = { "read-only": 0, edit: 0, subagent: 0, "web-search": 0, "auth-failed": 1, quota: 1, "rate-limited": 1 };
+
+function run(prompt: string): void {
+  const exit = REPLAYS[prompt];
+  if (exit !== undefined) {
+    process.stderr.write("2026-11-28T00:00:00.000000Z ERROR codex_api: a log line on stderr\n");
+    process.stdout.write("warning: a line that is not JSON\n");
+    replay(prompt);
+    process.exitCode = exit;
+    return;
+  }
+  switch (prompt) {
+    case "echo":
+      start();
+      message(0, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), tmpdir: process.env["TMPDIR"] ?? null }));
+      completed();
+      return;
+    case "crash":
+      start();
+      process.stderr.write("Error: something broke\n");
+      process.exitCode = 3;
+      return;
+    case "unknown-config":
+      // A CLI older than a setting Tokama passes, with --strict-config: it exits at once.
+      process.stderr.write("Error loading config.toml: unknown configuration field `permissions` in -c/--config override\n");
+      process.exitCode = 1;
+      return;
+    case "fatal-before-turn":
+      replay("fatal-before-turn");
+      hang();
+      return;
+    case "hang":
+      start();
+      hang();
+      return;
+    case "result-then-hang":
+      replay("read-only");
+      hang();
+      return;
+    case "hang-with-command": {
+      // On SIGINT it ends its command, as Codex CLI does, and exits.
+      start();
+      const pid = command();
+      message(2, `command ${pid}`);
+      process.on("SIGINT", () => {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+        process.exit(130);
+      });
+      hang();
+      return;
+    }
+    case "leave-command-on-interrupt": {
+      // On SIGINT it exits and leaves its command running: what SIGTERM does to Codex CLI.
+      start();
+      const pid = command();
+      message(2, `command ${pid}`);
+      process.on("SIGINT", () => process.exit(130));
+      hang();
+      return;
+    }
+    case "ignore-interrupt": {
+      start();
+      const pid = command();
+      message(2, `command ${pid}`);
+      process.on("SIGINT", () => message(3, "got SIGINT"));
+      hang();
+      return;
+    }
+    default:
+      process.stderr.write(`fake-codex: unknown scenario "${prompt}"\n`);
+      process.exitCode = 2;
+  }
+}
+
+if (process.argv.includes("--version")) {
+  const version = process.env["FAKE_CODEX_VERSION"] ?? "codex-cli 0.172.0";
+  if (version === "exit-3") process.exit(3);
+  process.stdout.write(`${version}\n`);
+  process.exit(0);
+}
+
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk: string) => (input += chunk));
+process.stdin.on("end", () => run(input.trim()));

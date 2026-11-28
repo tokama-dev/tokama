@@ -3,7 +3,7 @@
 import type { ProcessRunner } from "../process/index.js";
 import { type AiCliId, AiCliIdSchema, type CliHealth, type PlanReading, type TokenUsage } from "../schemas/index.js";
 import type { Result } from "../result/index.js";
-import type { AgentRuntime } from "./index.js";
+import type { AgentRuntime, ToolLimits } from "./index.js";
 
 /** What a call on this CLI runs, for the AI CLIs page: argument groups with placeholders, never values. */
 export interface AiCliLaunch {
@@ -76,6 +76,8 @@ export interface AiCliAdapter {
   readonly minimumVersion?: string;
   /** Absent: this CLI cannot run agents yet, so `collectAiCliAdapters` leaves the adapter out and the engine lists the CLI as not supported. */
   createRuntime?(options: { runner: ProcessRunner; tokamaHome: string; closedDirs: readonly string[] }): AgentRuntime;
+  /** Why an agent with these limits cannot run on this CLI, in plain words; undefined when it can. Absent: every limit can run. */
+  limitsProblem?(limits: ToolLimits): string | undefined;
   /** Installed and logged in, read-only. */
   status(options: { runner: ProcessRunner; timeoutMs: number }): Promise<CliHealth>;
   launch(): AiCliLaunch;

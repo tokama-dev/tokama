@@ -1,0 +1,256 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
+import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
+import { buildEnv, createProcessRunner, interruptTree, posixProcessTable, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
+import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
+import { checkSandboxSpec, type SandboxCheck } from "../../../kernel/sandbox/index.js";
+import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
+import { buildArgs, COMMAND_LIST_PROBLEM, DEFAULT_TOKAMA_HOME } from "./args.js";
+import { CODEX_CLI_COMMAND } from "./command.js";
+import { classifyFailure, createStreamParser, type StreamParser } from "./stream.js";
+import { checkCodexSandbox } from "./support.js";
+import { readCodexVersion, UPDATE_COMMAND, versionProblem } from "./version.js";
+
+export interface CodexCliOptions {
+  /** argv that starts the CLI. Default: `[CODEX_CLI_COMMAND]`, found on the allowlisted PATH. */
+  readonly command?: readonly [string, ...string[]];
+  /** Variables added to the allowlisted environment, e.g. `CODEX_HOME`. */
+  readonly env?: Readonly<Record<string, string>>;
+  readonly runner?: ProcessRunner;
+  /** Timers for the stops. Default: the system clock. */
+  readonly clock?: Clock;
+  /** How long the CLI may keep running after it reported its result. Default: 10 s. */
+  readonly resultGraceMs?: number;
+  /** How long the CLI has to stop after SIGINT before its tree is killed. Default: 3 s. */
+  readonly stopGraceMs?: number;
+  /** Tokama's own folder, absolute: closed to the agent's commands. Default: `~/.tokama`. */
+  readonly tokamaHome?: string;
+  /** Other absolute folders closed to the agent's commands, e.g. the engine's socket and token folder. */
+  readonly closedDirs?: readonly string[];
+  /** The process table the stop reads the CLI's tree from. Default: the system's. */
+  readonly table?: ProcessTable;
+  /** Whether this machine can run Codex CLI's sandbox for a call that does or does not edit. Default: checked through `runner`. */
+  readonly sandboxCheck?: (edit: boolean, signal: AbortSignal) => Promise<SandboxCheck>;
+}
+
+const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const STDERR_LINES = 20;
+const ERROR_CHARS = 1_000;
+const RESULT_GRACE_MS = 10_000;
+const STOP_GRACE_MS = 3_000;
+// How much longer than its own timeout the runner may hold the process before it stops it too.
+const RUNNER_SLACK_MS = 30_000;
+
+/** Why a call is stopped before the CLI ends it. */
+type StopReason = "abort" | "timeout" | "violation" | "fatal" | "after-result";
+
+/**
+ * Drives `codex exec --json`: one call per launch, the prompt on stdin. Every request needs
+ * `timeoutMs`: the runtime owns the call's timeout and reports it as a run failure. A step that
+ * edits needs a `SandboxSpec` whose writable folder is the working directory.
+ *
+ * The CLI starts as a plain child (no daemon). A stop sends SIGINT first, then SIGKILL to every
+ * process of the tree that is still there: Codex starts each sandboxed command in a group of its
+ * own, which a plain group kill would not reach.
+ */
+export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRuntime {
+  const command = options.command ?? [CODEX_CLI_COMMAND];
+  const runner = options.runner ?? createProcessRunner();
+  const clock = options.clock ?? systemClock;
+  const resultGraceMs = options.resultGraceMs ?? RESULT_GRACE_MS;
+  const stopGraceMs = options.stopGraceMs ?? STOP_GRACE_MS;
+  const table = options.table ?? posixProcessTable;
+  const childEnv = buildEnv(process.env, options.env);
+  const home = childEnv["HOME"] ?? homedir();
+  const customHome = options.tokamaHome === undefined ? undefined : resolve(options.tokamaHome);
+  const tokamaHomeDir = customHome ?? join(home, ".tokama");
+  const closedDirs = [...(options.closedDirs ?? []).map((dir) => resolve(dir)), resolve(childEnv["CODEX_HOME"] ?? join(home, ".codex"))];
+  // A machine that can run the sandbox keeps doing so; only a pass is remembered, per profile and version.
+  const passed = new Set<string>();
+  const sandboxCheck =
+    options.sandboxCheck ??
+    ((edit: boolean, signal: AbortSignal) => checkCodexSandbox({ command, runner, ...(options.env !== undefined && { env: options.env }), edit, signal }));
+  const refused = (error: string): EndEvent => ({ type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind: "crash" });
+  const aborted: EndEvent = { type: "end", outcome: "aborted", usage: NO_TOKENS };
+
+  return {
+    async *launch(request, signal) {
+      if (request.timeoutMs === undefined) {
+        yield refused("a Codex CLI call needs timeoutMs");
+        return;
+      }
+      const timeoutMs = request.timeoutMs;
+      const limits = request.limits ?? READ_ONLY;
+      if (limits.commands.length > 0) {
+        yield refused(COMMAND_LIST_PROBLEM);
+        return;
+      }
+      // The shell is always on in Codex, so what holds a step is its profile. A step that edits must
+      // say which folder it may write, and it must be the one the call runs in.
+      if (limits.edit) {
+        if (request.sandbox === undefined) {
+          yield refused("Tokama did not give this call a sandbox, so it will not let Codex CLI edit files. This is a Tokama bug; please report it.");
+          return;
+        }
+        const checked = checkSandboxSpec(request.sandbox, { cwd: request.cwd, tokamaHome: tokamaHomeDir });
+        if (!checked.ok) {
+          yield refused(`The sandbox for this step is not valid: ${checked.error}.`);
+          return;
+        }
+      }
+      // The version is read on every call: the runtime outlives updates and downgrades of the CLI.
+      const read = await readCodexVersion({ command, runner, signal, cwd: request.cwd, ...(options.env !== undefined && { env: options.env }) });
+      if (read.kind === "aborted") {
+        yield aborted;
+        return;
+      }
+      const problem = versionProblem(read.kind === "version" ? read.version : undefined);
+      if (problem !== undefined) {
+        yield refused(read.kind === "unknown" ? `${problem} (${read.why})` : problem);
+        return;
+      }
+      const passKey = `${limits.edit}|${read.kind === "version" ? read.version : ""}`;
+      if (!passed.has(passKey)) {
+        const support = await sandboxCheck(limits.edit, signal);
+        if (signal.aborted) {
+          yield aborted;
+          return;
+        }
+        if (!support.ok) {
+          yield refused([support.problem, support.fix, support.fix === undefined ? undefined : "Then retry the step."].filter((part) => part !== undefined).join(" "));
+          return;
+        }
+        passed.add(passKey);
+      }
+
+      let tempDir: string;
+      try {
+        tempDir = realpathSync(mkdtempSync(join(tmpdir(), "tokama-codex-")));
+      } catch (error) {
+        yield refused(`could not make the call's temp folder: ${String(error)}`);
+        return;
+      }
+      const cleanup = () => rmSync(tempDir, { recursive: true, force: true });
+      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, tempDir });
+      if (!args.ok) {
+        cleanup();
+        yield refused(args.error);
+        return;
+      }
+
+      if (signal.aborted) {
+        cleanup();
+        yield aborted;
+        return;
+      }
+      // The runner's own stop (SIGTERM, then SIGKILL, to the group) is only the last resort behind `stopTree`.
+      const backstop = new AbortController();
+      const events = createAsyncQueue<AgentCallEvent>();
+      const parser = createStreamParser({ cwd: request.cwd, web: limits.web });
+      const stderr: string[] = [];
+      let pid: number | undefined;
+      let reason: StopReason | undefined;
+      let grace: TimerHandle | undefined;
+      let stopped: Promise<void> | undefined;
+      let finished = false;
+      const stopTree = (why: StopReason) => {
+        if (stopped !== undefined) return;
+        reason ??= why;
+        stopped = (pid === undefined ? Promise.resolve() : interruptTree(pid, { table, clock, graceMs: stopGraceMs }).then(() => undefined, () => undefined)).then(() => backstop.abort());
+      };
+      const onLine = (line: string) => {
+        parser.line(line).forEach(events.push);
+        const state = parser.state();
+        if (state.violation !== undefined) stopTree("violation");
+        else if (state.fatal !== undefined) stopTree("fatal");
+        else if (grace === undefined && (state.completed || state.failure !== undefined)) grace = clock.setTimeout(() => stopTree("after-result"), resultGraceMs);
+      };
+      const onAbort = () => stopTree("abort");
+      signal.addEventListener("abort", onAbort, { once: true });
+      const timer = clock.setTimeout(() => stopTree("timeout"), timeoutMs);
+
+      const run = runner
+        .run({
+          command: { argv: [...command, ...args.value] },
+          cwd: request.cwd,
+          env: { ...options.env, TMPDIR: tempDir },
+          stdin: request.prompt,
+          timeoutMs: timeoutMs + stopGraceMs + RUNNER_SLACK_MS,
+          signal: backstop.signal,
+          onSpawn: (spawned) => {
+            pid = spawned;
+            events.push({ type: "started", pid: spawned });
+            // An abort that came while the process started.
+            if (signal.aborted) stopTree("abort");
+          },
+          stdout: { onLine },
+          stderr: {
+            onLine: (line) => {
+              stderr.push(line);
+              if (stderr.length > STDERR_LINES) stderr.shift();
+            },
+          },
+        })
+        .then(
+          (result) => endEvent(result, parser, stderr.join("\n"), reason, timeoutMs),
+          (error: unknown) => failed(parser, `the call failed: ${String(error)}`, "crash"),
+        )
+        .then((end) => {
+          finished = true;
+          events.push(end);
+          events.close();
+        });
+      try {
+        yield* events;
+      } finally {
+        // The caller stopped reading before the end: the tree never outlives the call.
+        if (!finished) stopTree("abort");
+        await run;
+        await stopped;
+        signal.removeEventListener("abort", onAbort);
+        clock.clearTimeout(timer);
+        if (grace !== undefined) clock.clearTimeout(grace);
+        cleanup();
+      }
+    },
+  };
+}
+
+type EndEvent = Extract<AgentCallEvent, { type: "end" }>;
+
+const UPDATE_CODEX = `Update Codex CLI (for example with \`${UPDATE_COMMAND}\`), then try again.`;
+
+function endEvent(result: RunResult, parser: StreamParser, stderr: string, reason: StopReason | undefined, timeoutMs: number): EndEvent {
+  const state = parser.state();
+  if (result.kind === "not-started") {
+    if (result.reason === "aborted") return { type: "end", outcome: "aborted", usage: NO_TOKENS };
+    return failed(parser, `Codex CLI did not start: ${parser.scrub(result.message)}`, "crash");
+  }
+  const { durationMs } = result;
+  // What the call did that its step does not allow outranks anything the agent said after it.
+  if (state.violation !== undefined) return failed(parser, state.violation, "crash", durationMs);
+  // The turn ended: its result wins over a stop that came after it.
+  if (state.completed) return { type: "end", outcome: "completed", usage: state.usage, durationMs };
+  if (state.failure !== undefined) return failed(parser, state.failure, classifyFailure(state.failure), durationMs);
+  if (state.fatal !== undefined) return failed(parser, `Codex CLI stopped before the step started: ${state.fatal}`, classifyFailure(state.fatal), durationMs);
+  if (reason === "abort") return { type: "end", outcome: "aborted", usage: NO_TOKENS, durationMs };
+  if (reason === "timeout") return failed(parser, `timed out after ${timeoutMs} ms`, "timeout", durationMs);
+  // A CLI too old for a setting Tokama passes exits at once, before any event, with this on its output.
+  if (/unknown configuration field|unknown variant|unknown option|unexpected argument/i.test(stderr)) return failed(parser, UPDATE_CODEX, "crash", durationMs);
+  const exit = result.exitCode !== null ? `exit code ${result.exitCode}` : `signal ${result.signal ?? "unknown"}`;
+  const said = state.lastError ?? (stderr.trim() || `Codex CLI ended without a result (${exit})`);
+  return failed(parser, said, classifyFailure(said), durationMs);
+}
+
+function failed(parser: StreamParser, error: string, errorKind: AgentCallErrorKind, durationMs?: number): EndEvent {
+  return {
+    type: "end",
+    outcome: "failed",
+    usage: parser.state().usage,
+    error: parser.scrub(error).slice(0, ERROR_CHARS),
+    errorKind,
+    ...(durationMs !== undefined && { durationMs }),
+  };
+}

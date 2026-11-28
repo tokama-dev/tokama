@@ -33,6 +33,12 @@ export interface CodexArgsOptions {
   readonly tokamaHome?: string;
   /** Other absolute folders closed to the agent's commands, e.g. the engine's socket and token folder. */
   readonly closedDirs?: readonly string[];
+  /**
+   * The call's own temp folder, absolute: the runtime sets it as `TMPDIR`. A step that edits writes
+   * it, and no other temp folder: `/tmp` is read-only, and an explicit entry brings this folder back
+   * where it lies under `/tmp` (Linux).
+   */
+  readonly tempDir?: string;
 }
 
 /** The argv of `buildArgs`, by what each part is for. Flattened in this order, it is the argv. */
@@ -77,11 +83,13 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
   if (limits.commands.length > 0) return err(COMMAND_LIST_PROBLEM);
   const closed = closedPaths(options);
   if (!closed.ok) return closed;
+  const temp = options.tempDir;
+  if (temp !== undefined && (!isAbsolute(temp) || closed.value.includes(temp))) return err(`"${temp}" cannot be the temp folder of a call`);
 
   const filesystem: Record<string, TomlValue> = {
     // A path listed twice would be a duplicate key, and Codex would refuse the whole config.
     ...Object.fromEntries(closed.value.map((path) => [path, "none"])),
-    ...(limits.edit ? { ":slash_tmp": "read" } : {}),
+    ...(limits.edit ? { ":slash_tmp": "read", ...(temp === undefined ? {} : { [temp]: "write" }) } : {}),
     // Environment files: `.env`, `a.env` and `.env.local`, at any depth of the working directory.
     ":workspace_roots": { "**/*.env": "none", "**/.env.*": "none" },
     // On Linux a `**` pattern is expanded by scanning the folder, and Codex warns when the scan has no depth limit.

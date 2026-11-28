@@ -2,8 +2,10 @@
 // `codex login status`, whose exit code is the answer (the text it prints can hold account data and is not read).
 import { tmpdir } from "node:os";
 import { createProcessRunner, type ProcessRunner } from "../../../kernel/process/index.js";
+import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { CliHealth } from "../../../kernel/schemas/index.js";
 import { CODEX_CLI_COMMAND, NO_DAEMON, NO_DAEMON_FEATURE } from "./command.js";
+import { checkCodexSandbox } from "./support.js";
 import { LOGIN_COMMAND, parseVersion, versionProblem } from "./version.js";
 
 export interface CodexCliStatusOptions {
@@ -12,14 +14,18 @@ export interface CodexCliStatusOptions {
   readonly runner?: ProcessRunner;
   /** Per command. Default: 8 s. */
   readonly timeoutMs?: number;
+  /** Whether this machine can run Codex CLI's sandbox. Default: run it, through `runner`. */
+  readonly sandboxCheck?: (signal: AbortSignal) => Promise<SandboxCheck>;
 }
 
+const passedChecks = new Set<string>();
 const LOGIN_HINT = `Run \`${LOGIN_COMMAND}\` in a terminal, then check again.`;
 
 export async function codexCliStatus(options: CodexCliStatusOptions = {}): Promise<CliHealth> {
   const command = options.command ?? [CODEX_CLI_COMMAND];
   const runner = options.runner ?? createProcessRunner();
   const timeoutMs = options.timeoutMs ?? 8_000;
+  const sandboxCheck = options.sandboxCheck ?? ((signal: AbortSignal) => checkCodexSandbox({ command, runner, edit: true, signal }));
   const run = async (args: readonly string[]): Promise<{ started: boolean; timedOut: boolean; exitCode: number | null; out: string; err: string }> => {
     const lines: string[] = [];
     const errors: string[] = [];
@@ -53,5 +59,15 @@ export async function codexCliStatus(options: CodexCliStatusOptions = {}): Promi
   }
   const ready = { ...withVersion, installed: true, loggedIn: true };
   const problem = versionProblem(parsed);
-  return problem === undefined ? ready : { ...ready, message: problem };
+  if (problem !== undefined) return { ...ready, message: problem };
+  // Only checked once the CLI itself is fine: one problem at a time on the screen.
+  // A pass is kept for the same CLI and version (the check runs commands); a failure is always checked again.
+  const key = `${command.join(" ")}|${parsed ?? ""}`;
+  if (options.sandboxCheck === undefined && passedChecks.has(key)) return ready;
+  const support = await sandboxCheck(new AbortController().signal);
+  if (support.ok) {
+    if (options.sandboxCheck === undefined) passedChecks.add(key);
+    return ready;
+  }
+  return { ...ready, message: [support.problem, support.fix, support.fix === undefined ? undefined : "Then check again."].filter((part) => part !== undefined).join(" ") };
 }
