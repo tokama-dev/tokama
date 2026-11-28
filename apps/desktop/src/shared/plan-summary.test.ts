@@ -1,6 +1,6 @@
 import { MAX_NOTE_CHARS, type PlanChoice, type PlanSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { CARD_CHOICES, CARD_RISKS, PLAN_NOTE_LIMIT, planFallback, planIsEmpty, planMarks, planNote, planView, previousPlan } from "./plan-summary.js";
+import { CARD_CHOICES, CARD_RISKS, leadingPlan, PLAN_NOTE_LIMIT, planFallback, planIsEmpty, planMarks, planNote, planView, previousPlan } from "./plan-summary.js";
 
 const EMPTY: PlanSummary = { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 };
 const choice = (open: string, picked: string, more: Partial<PlanChoice> = {}): PlanChoice => ({ open, picked, ...more });
@@ -23,6 +23,19 @@ describe("planFallback", () => {
     expect(planIsEmpty(plan({ reach: [{ kind: "deps", none: true }] }))).toBe(false);
   });
 });
+
+describe("leadingPlan", () => {
+  it("is the plan of a record that has one, and none for an old record, an empty plan, or an answer that says no change is needed", () => {
+    expect(leadingPlan({ plan: PLAN_ONE })).toBe(PLAN_ONE);
+    expect(leadingPlan({})).toBeUndefined();
+    expect(leadingPlan(undefined)).toBeUndefined();
+    expect(leadingPlan({ plan: EMPTY })).toBeUndefined();
+    expect(leadingPlan({ plan: PLAN_ONE, noChange: true })).toBeUndefined();
+    expect(planFallback({ source: "headline", plan: EMPTY, noChange: true })).toBeUndefined();
+  });
+});
+
+const PLAN_ONE: PlanSummary = { ...EMPTY, risks: ["slow"] };
 
 describe("planView", () => {
   it("draws the four reach rows in a fixed order, and keeps none apart from not said", () => {
@@ -61,7 +74,7 @@ describe("planView", () => {
   it("counts changed, new and unchanged rows against the earlier plan", () => {
     const before = plan({ choices: WEATHER });
     const now = plan({ choices: [choice("Weather source", "our proxy"), choice("Refresh", "every 15 min"), choice("Location prompt", "asked once")] });
-    expect(planView(now, before).changes).toBe("1 changed after your note · 1 new · 1 as before");
+    expect(planView(now, before).changes).toBe("1 changed since the last plan · 1 new · 1 as before");
     expect(planView(plan({ choices: WEATHER }), before).changes).toBeUndefined();
     expect(planView(now, undefined).changes).toBeUndefined();
   });

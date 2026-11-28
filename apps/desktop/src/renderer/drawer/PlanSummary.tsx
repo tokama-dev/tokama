@@ -4,7 +4,7 @@
 // parts, "Change…" on each choice, and the form that sends the changes as one note. Everything the
 // agent wrote is rendered as React text only.
 import type { Decision, PlanSummary, Said } from "@tokama/core";
-import { type ReactNode, type Ref, useEffect, useId, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { CARD_CHOICES, CARD_RISKS, type ChoiceRow, PLAN_NOTE_LIMIT, planNote, type PlanView, planView, type ReachRow } from "../../shared/plan-summary.js";
 import { Button } from "../ui/Button.js";
 import { ChevronIcon } from "../ui/icons.js";
@@ -60,6 +60,8 @@ export interface RowEdit {
   readonly open: ReadonlySet<number>;
   readonly edits: ReadonlyMap<number, string>;
   readonly busy: boolean;
+  /** The item's name, where several cards share a page: it ends each button's accessible name. */
+  readonly context?: string | undefined;
   readonly onOpen: (id: number) => void;
   readonly onUndo: (id: number) => void;
   readonly onText: (id: number, text: string) => void;
@@ -178,7 +180,7 @@ function ChoiceItem({ row, edit }: { readonly row: ChoiceRow; readonly edit: Row
         )}
       </span>
       {edit !== undefined && (
-        <Button variant="link" className="plan-change" disabled={edit.busy} aria-label={opened ? TEXT.undoRow(label) : TEXT.changeRow(label)} onClick={() => (opened ? edit.onUndo(row.id) : edit.onOpen(row.id))}>
+        <Button variant="link" className="plan-change" disabled={edit.busy} aria-label={`${opened ? TEXT.undoRow(label) : TEXT.changeRow(label)}${edit.context === undefined ? "" : ` · ${edit.context}`}`} onClick={() => (opened ? edit.onUndo(row.id) : edit.onOpen(row.id))}>
           {opened ? TEXT.undo : TEXT.change}
         </Button>
       )}
@@ -274,20 +276,31 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
   const changing = form || open.size > 0;
   const note = planNote(plan.choices, edits, free);
   const named = (label: string) => (context === undefined ? undefined : `${label}: ${context}`);
+  const root = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
   const undoAll = () => {
+    refocus.current = true;
     setForm(false);
     setOpen(new Set());
     setEdits(new Map());
     setFree("");
   };
+  // The button that had focus is gone with the form: focus goes to the card's first button, not to the page.
+  useEffect(() => {
+    if (changing || !refocus.current) return;
+    refocus.current = false;
+    root.current?.querySelector<HTMLElement>(".choices .btn")?.focus();
+  }, [changing]);
 
-  // Escape undoes the change before anything else handles it (the drawer, the full view), unless you are typing.
+  // Escape undoes the change before anything else handles it (the drawer, the full view), only in this card:
+  // another card on the page keeps what was typed in it. In a field of this card it only keeps the drawer from
+  // closing on what you typed; Undo all is the way out.
   useEffect(() => {
     if (!changing) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || inTextField(event.target)) return;
+      if (event.key !== "Escape" || event.defaultPrevented || !(event.target instanceof Node) || root.current?.contains(event.target) !== true) return;
       event.preventDefault();
-      undoAll();
+      if (!inTextField(event.target)) undoAll();
     };
     document.addEventListener("keydown", onKey, { capture: true });
     return () => document.removeEventListener("keydown", onKey, { capture: true });
@@ -297,6 +310,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
     open,
     edits,
     busy,
+    context,
     onOpen: (id) => setOpen((rows) => new Set(rows).add(id)),
     onUndo: (id) => {
       setOpen((rows) => new Set([...rows].filter((row) => row !== id)));
@@ -312,7 +326,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
       </Button>
     );
   return (
-    <div className="plan-card">
+    <div className="plan-card" ref={root}>
       <PlanHeadline said={said} agent={who} />
       <PlanParts view={view} agent={who} edit={edit} />
       {children}
@@ -327,7 +341,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
           <label className="plan-also" htmlFor={alsoId}>
             {TEXT.also(who)}
           </label>
-          <input id={alsoId} className="decision-note-text" type="text" maxLength={PLAN_NOTE_LIMIT} placeholder={TEXT.alsoExample} aria-describedby={hintId} value={free} onChange={(event) => setFree(event.target.value)} />
+          <input id={alsoId} className="decision-note-text" type="text" autoFocus={open.size === 0} maxLength={PLAN_NOTE_LIMIT} placeholder={TEXT.alsoExample} aria-describedby={hintId} value={free} onChange={(event) => setFree(event.target.value)} />
           {note.text !== "" && (
             <div className="plan-note">
               <p className="plan-label">
@@ -354,7 +368,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
             <Button variant="primary" type="submit" disabled={busy || note.text === "" || note.tooLong} aria-label={named(TEXT.send(note.changes))}>
               {TEXT.send(note.changes)}
             </Button>
-            <Button variant="secondary" disabled={busy} onClick={undoAll}>
+            <Button variant="secondary" disabled={busy} aria-label={named(TEXT.undoAll)} onClick={undoAll}>
               {TEXT.undoAll}
             </Button>
             {stop !== undefined && (

@@ -6,7 +6,7 @@
 import type { ItemRecord, OutputSummary, Said, Setup, StepRecord } from "@tokama/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
-import { planIsEmpty, planView, previousPlan } from "../../shared/plan-summary.js";
+import { leadingPlan, planView, previousPlan } from "../../shared/plan-summary.js";
 import { FullPlan, PlanHeadline, PlanParts } from "./PlanSummary.js";
 import { AgentLabel } from "../agent/AgentLabel.js";
 import { agentInfo } from "../agent/agent-info.js";
@@ -196,7 +196,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
   const step = item.steps[index]!;
   // A plan that wrote its choices, reach and risks: in the full view they lead, and the text is one closed line under them. The drawer's question card already leads with them.
   const said = step.doneWhen === "reviewer approves" ? undefined : step.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
-  const plan = full && said?.plan !== undefined && !planIsEmpty(said.plan) ? said.plan : undefined;
+  const plan = full ? leadingPlan(said) : undefined;
   const [textOpen, setTextOpen] = useState(planOpen);
   const own = useStepOutput(bridge, item.id, index, attempt, state === undefined ? `${index} ${attempt}` : undefined);
   const output = state ?? own;
@@ -241,8 +241,15 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
                     {name}
                   </Button>
                 ))}
-              {plan !== undefined && !textOpen && headings.length > 0 && (
-                <Button variant="link" className="ot-link" onClick={() => setTextOpen(true)}>
+              {plan !== undefined && (
+                <Button
+                  variant="link"
+                  className="ot-link"
+                  onClick={() => {
+                    setTextOpen(true);
+                    section.current?.querySelector(".plan-fold")?.scrollIntoView?.({ block: "start" });
+                  }}
+                >
                   {TEXT.fullPlan}
                 </Button>
               )}

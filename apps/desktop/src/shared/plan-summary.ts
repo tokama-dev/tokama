@@ -36,19 +36,24 @@ export interface PlanView {
   readonly reach: readonly ReachRow[];
   readonly risks: readonly string[];
   readonly moreRisks: number;
-  /** "2 changed after your note · 1 new · 3 as before"; undefined without an earlier plan. */
+  /** "2 changed since the last plan · 1 new · 3 as before"; undefined without an earlier plan. */
   readonly changes?: string | undefined;
 }
 
 /** The plan has nothing in it: the agent left the lines out. */
 export const planIsEmpty = (plan: PlanSummary): boolean => plan.choices.length === 0 && plan.reach.length === 0 && plan.risks.length === 0;
 
+/** The plan a card, the Output tab and the reader lead with; none for an old record, an empty plan, and an answer that says no change is needed. */
+export function leadingPlan(said: Pick<Said, "plan" | "noChange"> | undefined): PlanSummary | undefined {
+  return said?.plan === undefined || said.noChange === true || planIsEmpty(said.plan) ? undefined : said.plan;
+}
+
 /**
  * What a card says when the agent did not write the lines: `first_lines` when it wrote no headline
  * either, `headline` when it wrote the headline only. Undefined when the plan has something.
  */
-export function planFallback(said: Pick<Said, "source" | "plan">): "first_lines" | "headline" | undefined {
-  if (said.plan === undefined || !planIsEmpty(said.plan)) return undefined;
+export function planFallback(said: Pick<Said, "source" | "plan" | "noChange">): "first_lines" | "headline" | undefined {
+  if (said.plan === undefined || said.noChange === true || !planIsEmpty(said.plan)) return undefined;
   return said.source === "headline" ? "headline" : "first_lines";
 }
 
@@ -84,7 +89,7 @@ export function planView(plan: PlanSummary, previous: PlanSummary | undefined, l
   const changed = rows.filter((row) => row.mark?.kind === "changed").length;
   const fresh = rows.filter((row) => row.mark?.kind === "new").length;
   const same = rows.length - changed - fresh;
-  const changes = previous === undefined || previous.choices.length === 0 || (changed === 0 && fresh === 0) ? undefined : [changed > 0 ? `${changed} changed after your note` : undefined, fresh > 0 ? `${fresh} new` : undefined, same > 0 ? `${same} as before` : undefined].filter(Boolean).join(" · ");
+  const changes = previous === undefined || previous.choices.length === 0 || (changed === 0 && fresh === 0) ? undefined : [changed > 0 ? `${changed} changed since the last plan` : undefined, fresh > 0 ? `${fresh} new` : undefined, same > 0 ? `${same} as before` : undefined].filter(Boolean).join(" · ");
   return { choices, moreChoices: plan.choices.length - choices.length + plan.moreChoices, reach, risks, moreRisks: plan.risks.length - risks.length + plan.moreRisks, changes };
 }
 

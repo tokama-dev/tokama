@@ -133,7 +133,7 @@ describe("PlanCard", () => {
     expect(first.querySelector(".plan-mark")?.textContent).toBe("changed");
     expect($$(".plan-row").find((row) => row.querySelector(".plan-q")?.textContent === "Location")!.querySelector(".plan-mark")?.textContent).toBe("new");
     expect($$(".plan-row").find((row) => row.querySelector(".plan-q")?.textContent === "Refresh")!.querySelector(".plan-mark")).toBeNull();
-    expect(text(".plan-choices .plan-note-line")).toBe("1 changed after your note · 5 new · 1 as before");
+    expect(text(".plan-choices .plan-note-line")).toBe("1 changed since the last plan · 5 new · 1 as before");
   });
 
   it("draws the agent's words as text, never as HTML", async () => {
@@ -235,12 +235,59 @@ describe("PlanCard: Change…", () => {
     expect(($(".plan-edit") as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("Escape outside a field undoes the change", async () => {
+  const escape = (from: Element) => act(async () => from.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+
+  it("Escape on a button of the card undoes the change and puts focus on the card's first button", async () => {
     await show();
     await click(rowButton("Weather source"));
-    await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    await escape(button("Undo all"));
     expect($(".plan-edit")).toBeNull();
     expect(buttons()).toContain("Approve and start Build");
+    expect(document.activeElement?.textContent).toBe("Approve and start Build");
+  });
+
+  it("Escape in a field of the card keeps what was typed, and only stops the drawer from closing on it", async () => {
+    await show();
+    await click(rowButton("Weather source"));
+    await type($(".plan-edit")!, "words");
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => $(".plan-edit")!.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(($(".plan-edit") as HTMLTextAreaElement).value).toBe("words");
+  });
+
+  it("Escape in one card never undoes another card's change", async () => {
+    const other = document.createElement("div");
+    document.body.append(other);
+    const otherRoot = createRoot(other);
+    try {
+      await show();
+      await act(async () => otherRoot.render(card().element));
+      await click(rowButton("Weather source"));
+      const second = other.querySelector<HTMLElement>(".plan-change")!;
+      await click(second);
+      await type(other.querySelector(".plan-edit")!, "typed in the second");
+      // Escape from a button of the first card: only the first card undoes.
+      await escape(button("Undo all"));
+      expect($(".plan-edit")).toBeNull();
+      expect((other.querySelector(".plan-edit") as HTMLTextAreaElement).value).toBe("typed in the second");
+    } finally {
+      act(() => otherRoot.unmount());
+      other.remove();
+    }
+  });
+
+  it("Escape from the page body, outside every card, changes nothing", async () => {
+    await show();
+    await click(rowButton("Weather source"));
+    await escape(document.body);
+    expect($(".plan-edit")).not.toBeNull();
+  });
+
+  it("puts focus in the free note when the form opens from Change the plan…", async () => {
+    await show();
+    await click(button("Change the plan…"));
+    expect(document.activeElement).toBe($(".plan-form input"));
   });
 
   it("cannot send a note over the limit, and says by how much", async () => {

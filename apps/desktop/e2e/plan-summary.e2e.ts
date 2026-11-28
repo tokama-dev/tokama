@@ -32,7 +32,7 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   const hold = row.locator(".plan-row", { hasText: "Hold time" });
   expect((await hold.innerText()).replace(/\s+/g, " ")).toContain("30 minutes, then released · an abandoned cart blocks stock for half an hour · was: 60 minutes, then released changed");
   expect(await row.locator(".plan-mark").count()).toBe(1);
-  expect(await row.locator(".plan-choices .plan-note-line").innerText()).toBe("1 changed after your note · 3 as before");
+  expect(await row.locator(".plan-choices .plan-note-line").innerText()).toBe("1 changed since the last plan · 3 as before");
   // Four reach rows in a fixed order; none and "not said" apart; the outside service has its arrow.
   expect(await row.locator(".plan-fact dt").allInnerTexts()).toEqual(["Files", "New dependencies", "Outside services", "Secrets"]);
   expect((await row.locator(".plan-fact dd").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual([
@@ -135,7 +135,7 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   await screenshot("44-output-summary");
   await fold.click();
   await expect.poll(() => doc.locator(".step-output-text").innerText()).toContain("Release the reservation in OrderService.cancel");
-  expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Choices made for you", "Reach", "Risks you accept", "Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks"]);
+  expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Choices made for you", "Reach", "Risks you accept", "Full plan", "Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks"]);
   expect(await doc.locator("a, script, img:not(.backend-mark)").count()).toBe(0);
 
   // The reader: the same summary, the plan open. "Full plan →" is on the card, so close the full view first.
