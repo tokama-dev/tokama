@@ -12,6 +12,7 @@ import {
   DiagnosticsListSchema,
   DiagnosticsSettingsSchema,
   DiagnosticTypeSchema,
+  MAX_BATCH_EVENTS,
   MAX_LISTED_DIAGNOSTICS,
   VersionLabelSchema,
 } from "./diagnostics.js";
@@ -27,7 +28,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_TEMPLATE_ENTRIES, TemplateDetailSchema, TemplateEntrySchema, TemplateFileKeySchema } from "./template-files.js";
 
-export const API_VERSION = 16;
+export const API_VERSION = 17;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -111,13 +112,31 @@ export const CommandSchema = z.discriminatedUnion("type", [
     ids: z.array(DiagnosticIdSchema).min(1).max(1000).optional(),
     all: z.literal(true).optional(),
   }),
-  // Changes the diagnostics settings: turn collecting on or off, make a new install id, or mark
-  // the waiting crash as seen. Replies with the settings after the change.
+  // Changes the diagnostics settings. Replies with the settings after the change.
+  // - `collect`: turn recording on or off. `crashSeen`: mark the waiting crash as seen.
+  // - `sharing`: the answer to the sharing question. "share" makes a new support id (it keeps the
+  //   id when the user already shares and only agrees to a newer list); "dont_share" removes it.
+  //   `forget`, only with "dont_share", keeps the id aside as `pendingForget` until `forgetDone`.
+  // - `asked`: the question was shown once more. `resetSupportId`: a new id, while sharing.
+  // - `includeEarlier`: let automatic sends take the entries recorded before the answer; it does
+  //   nothing once the id has been replaced, so no entry reaches a second id.
   z.strictObject({
     type: z.literal("diagnostics_settings"),
     collect: z.boolean().optional(),
-    resetInstallId: z.literal(true).optional(),
     crashSeen: z.literal(true).optional(),
+    sharing: z.enum(["share", "dont_share"]).optional(),
+    forget: z.literal(true).optional(),
+    asked: z.literal(true).optional(),
+    resetSupportId: z.literal(true).optional(),
+    includeEarlier: z.literal(true).optional(),
+    forgetDone: z.literal(true).optional(),
+  }),
+  // Marks entries as sent (the receiver took the batch) or as refused (it refused the whole batch;
+  // an entry refused MAX_SEND_REFUSALS times is marked "not sent"). Unknown ids are ignored.
+  z.strictObject({
+    type: z.literal("diagnostics_mark_sent"),
+    ids: z.array(DiagnosticIdSchema).min(1).max(MAX_BATCH_EVENTS),
+    result: z.enum(["sent", "refused"]),
   }),
   // An error, warning, usage count or crash a client saw. The engine cleans and records it when
   // collecting is on, and does nothing when it is off. `appVersion` is the client app's version.
@@ -244,7 +263,8 @@ export const QuerySchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("machine") }),
   /**
    * Diagnostics entries, newest first: of the given types (default all) recorded from `since` up to
-   * `until` (inclusive, epoch ms), at most `limit` (default and most: MAX_LISTED_DIAGNOSTICS).
+   * `until` (inclusive, epoch ms), at most `limit` (default and most: MAX_LISTED_DIAGNOSTICS). With
+   * `unsent`, only entries that no send has marked, or marked refused fewer than MAX_SEND_REFUSALS times.
    */
   z.strictObject({
     type: z.literal("diagnostics_list"),
@@ -252,8 +272,9 @@ export const QuerySchema = z.discriminatedUnion("type", [
     since: EpochMsSchema.optional(),
     until: EpochMsSchema.optional(),
     limit: z.int().min(1).max(MAX_LISTED_DIAGNOSTICS).optional(),
+    unsent: z.literal(true).optional(),
   }),
-  /** Whether diagnostics are collected, the install id, and whether a crash report waits. */
+  /** Whether diagnostics are collected, the sharing answer and support id, and whether a crash report waits. */
   z.strictObject({ type: z.literal("diagnostics_settings") }),
   /** The helpers, whether each can run now and why not, and what a run sends to which agent. */
   z.strictObject({ type: z.literal("helpers") }),
@@ -402,6 +423,7 @@ export const CommandResultSchemas = {
   remove_repo: z.null(),
   diagnostics_delete: z.strictObject({ deleted: z.int().min(0) }),
   diagnostics_settings: DiagnosticsSettingsSchema,
+  diagnostics_mark_sent: z.strictObject({ marked: z.int().min(0) }),
   report_diagnostic: z.null(),
   run_helper: z.strictObject({ runId: HelperRunIdSchema }),
   cancel_helper: z.null(),

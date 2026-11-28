@@ -39,8 +39,19 @@ export const DiagnosticIdSchema = generated("diag").brand<"DiagnosticId">();
  * the user resets it. Unlike the host id, it ties no record to a machine for good.
  */
 export const InstallIdSchema = generated("install").brand<"InstallId">();
+/**
+ * The id of one install while it shares usage: `support_<uuid v4>`. Random, never derived from the
+ * machine and never made by `newId`, whose UUIDv7 holds the time. It is an opaque string to a receiver.
+ */
+export const SupportIdSchema = generated("support").brand<"SupportId">();
+/** One upload of diagnostics events. */
+export const BatchIdSchema = generated("batch").brand<"BatchId">();
 /** One run of the engine, from its start to its stop. */
 export const SessionIdSchema = generated("session").brand<"SessionId">();
+/** An item as events name it: 16 hex of an HMAC with this install's secret salt, so it joins one item's events and cannot be turned back. */
+export const ItemCodeSchema = z.string().regex(/^[0-9a-f]{16}$/, "must be 16 hex characters").brand<"ItemCode">();
+/** A workflow of the user's own as events name it: made like an item code, so two installs never match. */
+export const WorkflowCodeSchema = z.string().regex(/^[0-9a-f]{16}$/, "must be 16 hex characters").brand<"WorkflowCode">();
 
 /** The small AI tasks Tokama runs for itself, by id. Clients map the id to a label. */
 export const HelperIdSchema = z.enum(["suggest-checks"]);
@@ -65,9 +76,18 @@ export type HostId = z.output<typeof HostIdSchema>;
 export type DiagnosticId = z.output<typeof DiagnosticIdSchema>;
 export type InstallId = z.output<typeof InstallIdSchema>;
 export type SessionId = z.output<typeof SessionIdSchema>;
+export type SupportId = z.output<typeof SupportIdSchema>;
+export type BatchId = z.output<typeof BatchIdSchema>;
+export type ItemCode = z.output<typeof ItemCodeSchema>;
+export type WorkflowCode = z.output<typeof WorkflowCodeSchema>;
 
 /** Milliseconds since the Unix epoch, as the kernel clock returns them. */
 export const EpochMsSchema = z.int().nonnegative();
+
+/** A new support id: a random UUID (v4), so it holds no time and nothing of the machine. */
+export function newSupportId(): `support_${string}` {
+  return `support_${globalThis.crypto.randomUUID()}`;
+}
 
 /**
  * A new generated id: `<prefix>_<UUIDv7>`. The first 48 bits are `nowMs`, so ids sort by creation

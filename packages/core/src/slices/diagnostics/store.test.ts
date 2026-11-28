@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock, type ManualClock } from "../../kernel/clock/index.js";
-import { DiagnosticEntrySchema, type DiagnosticId, type MachineFacts, MAX_DIAGNOSTICS_BYTES } from "../../kernel/schemas/index.js";
-import { diagnosticsBody, diagnosticsDirOf, DiagnosticsStore, ENTRIES_FILE, entryText, markStoppedByApp, RUNNING_FILE, SETTINGS_FILE, STOPPED_BY_APP_FILE, STOPPED_BY_APP_MAX_AGE_MS, type DiagnosticsStoreOptions } from "./index.js";
+import { DiagnosticEntrySchema, type DiagnosticId, type MachineFacts, MAX_DIAGNOSTICS_BYTES, SHARING_LIST_VERSION } from "../../kernel/schemas/index.js";
+import { diagnosticsBody, diagnosticsDirOf, DiagnosticsStore, ENTRIES_FILE, entryBodyBytes, entryText, markStoppedByApp, OUTBOX_FILE, RUNNING_FILE, sampleEvents, SETTINGS_FILE, STOPPED_BY_APP_FILE, STOPPED_BY_APP_MAX_AGE_MS, type DiagnosticsStoreOptions } from "./index.js";
 import { FORBIDDEN, SENTINEL, SENTINEL_CONTEXT, sentinelStack } from "./testing.js";
 
 const MACHINE: MachineFacts = { os: "linux", osVersion: "24.04", distro: "ubuntu", arch: "x64", cpu: { family: "AMD Ryzen 7", cores: 16 }, ramGb: "16-32", gpu: null };
@@ -57,10 +57,24 @@ describe("DiagnosticsStore", () => {
     expectNoSentinel(JSON.stringify(listed));
     expect(listed.entries).toHaveLength(3);
     const [renderer] = listed.entries;
-    expect(renderer).toMatchObject({ type: "error", source: "renderer", where: "uncaught", name: "Error", appVersion: "0.2.0", engineVersion: "0.1.0", machine: MACHINE });
+    expect(renderer).toMatchObject({ type: "error", source: "renderer", where: "uncaught", name: "Error", appVersion: "0.2.0", engineVersion: "0.1.0" });
+    expect(listed.machine).toEqual(MACHINE);
     for (const line of lines()) expect(DiagnosticEntrySchema.safeParse(line).success).toBe(true);
     expect(lstatSync(join(dir, ENTRIES_FILE)).mode & 0o777).toBe(0o600);
     expect(lstatSync(dir).mode & 0o777).toBe(0o700);
+  });
+
+  it("keeps an error's code when it is a fixed word, from a thrown error and from a reported stack, and never otherwise", async () => {
+    const store = await open();
+    const enoent = Object.assign(new Error("open /home/northwind-dev/x"), { code: "ENOENT" });
+    store.error("engine", "request", enoent);
+    store.error("engine", "request", Object.assign(new Error("x"), { code: "orders-api failed" }));
+    store.error("engine", "request", Object.assign(new Error("x"), { code: 42 }));
+    store.report({ type: "error", source: "renderer", where: "uncaught", stack: "Error [ERR_INVALID_ARG_TYPE]: secret\n    at a (node:x/a:1:1)" });
+    store.report({ type: "error", source: "renderer", where: "uncaught", stack: "Error [not a code]: y\n    at a (node:x/a:1:1)" });
+    const codes = store.list({ types: ["error"] }).entries.map((entry) => (entry.type === "error" ? entry.code : "x")).reverse();
+    expect(codes).toEqual(["ENOENT", undefined, undefined, "ERR_INVALID_ARG_TYPE", undefined]);
+    expectNoSentinel(allFiles());
   });
 
   it("never keeps a name the redactor would change", async () => {
@@ -86,22 +100,17 @@ describe("DiagnosticsStore", () => {
     expect(JSON.stringify(store.list())).not.toContain("invoicing-core");
   });
 
-  it("gives entries the envelope: ids, UTC time, install and session ids, versions, CLIs", async () => {
+  it("gives entries the envelope: id, UTC time, session id, versions; the AI tools and machine are the list's", async () => {
     const store = await open();
     store.setClis([{ cliId: "claude-code", version: "2.1.331" }, { cliId: "codex-cli", version: "not a version!" }, { cliId: "unknown-cli" }]);
     store.warning("engine", "index_rebuilt");
-    const [entry] = store.list().entries;
-    expect(entry).toMatchObject({
-      schemaVersion: 1,
-      at: START,
-      installId: store.settings().installId,
-      sessionId: store.sessionId,
-      appVersion: null,
-      clis: [{ cliId: "claude-code", version: "2.1.331" }, { cliId: "codex-cli", version: null }],
-      type: "warning",
-      code: "index_rebuilt",
-    });
+    const listed = store.list();
+    const [entry] = listed.entries;
+    expect(entry).toEqual({ schemaVersion: 2, id: entry?.id, at: START, sessionId: store.sessionId, appVersion: null, engineVersion: "0.1.0", type: "warning", source: "engine", code: "index_rebuilt" });
     expect(entry?.id).toMatch(/^diag_/);
+    expect(listed.clis).toEqual([{ cliId: "claude-code", version: "2.1.331" }, { cliId: "codex-cli", version: null }]);
+    expect(listed.machine).toEqual(MACHINE);
+    expect(allFiles()).not.toContain("install_");
   });
 
   it("counts usage per UTC day, written on flush and on a new day", async () => {
@@ -344,13 +353,327 @@ describe("DiagnosticsStore", () => {
     expect(store.settings().crashWaiting).toBe(true);
   });
 
-  it("resets the install id on request and keeps it otherwise", async () => {
-    const store = await open();
-    const before = store.settings().installId;
-    expect((await open()).settings().installId).toBe(before);
-    const after = store.updateSettings({ resetInstallId: true }).installId;
-    expect(after).not.toBe(before);
-    expect(JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8"))).toMatchObject({ installId: after });
+  describe("sharing", () => {
+    const saved = () => JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8")) as { supportId: string | null; codeSalt: string; pendingForget: string | null };
+
+    it("starts unanswered, with no support id and no sharing", async () => {
+      const store = await open();
+      expect(store.firstUse).toBe(true);
+      expect(store.settings()).toEqual({ collect: true, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: null });
+      expect((await open()).firstUse).toBe(false);
+    });
+
+    it("makes a v4 support id on Share, with a new salt, session and the time sharing began, and keeps it over a reopen", async () => {
+      const store = await open();
+      const salt = saved().codeSalt;
+      const session = store.sessionId;
+      clock.advance(5000);
+      const shared = store.updateSettings({ sharing: "share" });
+      expect(shared.sharing).toEqual({ answer: "share", listVersion: SHARING_LIST_VERSION, answeredAt: START + 5000, asked: 0 });
+      expect(shared.supportId).toMatch(/^support_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(shared.sharingSince).toBe(START + 5000);
+      expect(saved().codeSalt).not.toBe(salt);
+      expect(store.sessionId).not.toBe(session);
+      expect((await open()).settings().supportId).toBe(shared.supportId);
+    });
+
+    it("keeps the id when the user agrees again, as to a longer list", async () => {
+      const store = await open();
+      const first = store.updateSettings({ sharing: "share" });
+      const session = store.sessionId;
+      clock.advance(1000);
+      const again = store.updateSettings({ sharing: "share" });
+      expect(again.supportId).toBe(first.supportId);
+      expect(again.sharingSince).toBe(first.sharingSince);
+      expect(store.sessionId).toBe(session);
+    });
+
+    it("makes no id for Don't share, and counts how often the question was shown, at most twice", async () => {
+      const store = await open();
+      store.updateSettings({ asked: true });
+      store.updateSettings({ asked: true });
+      expect(store.updateSettings({ asked: true }).sharing.asked).toBe(2);
+      const answered = store.updateSettings({ sharing: "dont_share" });
+      expect(answered).toMatchObject({ sharing: { answer: "dont_share", listVersion: null, answeredAt: START, asked: 0 }, supportId: null, sharingSince: null });
+    });
+
+    it("removes the id on Dont share, and makes a new one, salt and session on Share again", async () => {
+      const store = await open();
+      const first = store.updateSettings({ sharing: "share" });
+      const salt = saved().codeSalt;
+      const session = store.sessionId;
+      const off = store.updateSettings({ sharing: "dont_share" });
+      expect(off.supportId).toBeNull();
+      expect(saved().supportId).toBeNull();
+      expect(allFiles()).not.toContain(first.supportId as string);
+      clock.advance(1000);
+      const on = store.updateSettings({ sharing: "share" });
+      expect(on.supportId).not.toBe(first.supportId);
+      expect(on.sharingSince).toBe(START + 1000);
+      expect(saved().codeSalt).not.toBe(salt);
+      expect(store.sessionId).not.toBe(session);
+    });
+
+    it("keeps the id of a user who wants what was sent deleted aside until the receiver confirms, over a reopen and a new Share", async () => {
+      const store = await open();
+      const first = store.updateSettings({ sharing: "share" });
+      const off = store.updateSettings({ sharing: "dont_share", forget: true });
+      expect(off).toMatchObject({ supportId: null, pendingForget: first.supportId });
+      expect((await open()).settings().pendingForget).toBe(first.supportId);
+      const on = store.updateSettings({ sharing: "share" });
+      expect(on.pendingForget).toBe(first.supportId);
+      expect(on.supportId).not.toBe(first.supportId);
+      expect(store.updateSettings({ forgetDone: true }).pendingForget).toBeNull();
+      expect(saved().pendingForget).toBeNull();
+    });
+
+    it("keeps the request to forget for 90 days, however long the computer cannot send, and drops it after", async () => {
+      const store = await open();
+      const first = store.updateSettings({ sharing: "share" });
+      store.updateSettings({ sharing: "dont_share", forget: true });
+      clock.advance(89 * DAY);
+      expect((await open()).settings().pendingForget).toBe(first.supportId);
+      clock.advance(2 * DAY);
+      expect(store.settings().pendingForget).toBeNull();
+      expect(saved().pendingForget).toBeNull();
+      expect((await open()).settings().pendingForget).toBeNull();
+    });
+
+    it("keeps no id aside when there was none to forget", async () => {
+      const store = await open();
+      expect(store.updateSettings({ sharing: "dont_share", forget: true }).pendingForget).toBeNull();
+    });
+
+    it("resets the id with a new salt, session and start time, only while sharing", async () => {
+      const store = await open();
+      expect(store.updateSettings({ resetSupportId: true }).supportId).toBeNull();
+      const first = store.updateSettings({ sharing: "share" });
+      const salt = saved().codeSalt;
+      const session = store.sessionId;
+      clock.advance(1000);
+      const reset = store.updateSettings({ resetSupportId: true });
+      expect(reset.supportId).not.toBe(first.supportId);
+      expect(reset.sharingSince).toBe(START + 1000);
+      expect(reset.sharing.answer).toBe("share");
+      expect(saved().codeSalt).not.toBe(salt);
+      expect(store.sessionId).not.toBe(session);
+    });
+
+    it("lets automatic sends take the entries from before the answer, while no second id exists", async () => {
+      const store = await open();
+      store.warning("engine", "index_rebuilt");
+      clock.advance(1000);
+      expect(store.updateSettings({ sharing: "share", includeEarlier: true }).sharingSince).toBe(0);
+    });
+
+    it("never lets entries from an earlier id reach a new one: after a reset or Share again, includeEarlier does nothing", async () => {
+      const store = await open();
+      store.updateSettings({ sharing: "share" });
+      clock.advance(1000);
+      const reset = store.updateSettings({ resetSupportId: true, includeEarlier: true });
+      expect(reset.sharingSince).toBe(START + 1000);
+      store.updateSettings({ sharing: "dont_share" });
+      clock.advance(1000);
+      const again = store.updateSettings({ sharing: "share", includeEarlier: true });
+      expect(again.sharingSince).toBe(START + 2000);
+      expect(store.updateSettings({ includeEarlier: true }).sharingSince).toBe(START + 2000);
+    });
+
+    it("never gives the salt to a reply, an entry or a list", async () => {
+      const store = await open();
+      store.updateSettings({ sharing: "share" });
+      store.itemCode("item_1");
+      store.warning("engine", "index_rebuilt");
+      const salt = saved().codeSalt;
+      expect(JSON.stringify([store.settings(), store.list()])).not.toContain(salt);
+      expect(readFileSync(join(dir, ENTRIES_FILE), "utf8")).not.toContain(salt);
+    });
+
+    it("makes item and workflow codes of 16 hex that depend on the salt and the kind", async () => {
+      const store = await open();
+      const item = store.itemCode("item_1");
+      expect(item).toMatch(/^[0-9a-f]{16}$/);
+      expect(store.itemCode("item_1")).toBe(item);
+      expect(store.itemCode("item_2")).not.toBe(item);
+      expect(store.workflowCode("item_1")).not.toBe(item);
+      store.updateSettings({ sharing: "share" });
+      expect(store.itemCode("item_1")).not.toBe(item);
+    });
+
+    it("remembers the app version of the last session, as the previous one for the next", async () => {
+      const store = await open();
+      expect(store.previousAppVersion).toBeNull();
+      store.setAppVersion("0.1.0");
+      store.setAppVersion("not a version!");
+      const next = await open();
+      expect(next.previousAppVersion).toBe("0.1.0");
+      next.setAppVersion("0.1.1");
+      expect((await open()).previousAppVersion).toBe("0.1.1");
+    });
+  });
+
+  describe("upgrade from version 1", () => {
+    const V1_ENTRY = {
+      schemaVersion: 1,
+      id: "diag_0197a3b0-0000-7000-8000-000000000003",
+      at: START - 1000,
+      installId: "install_0197a3b0-0000-7000-8000-000000000001",
+      sessionId: "session_0197a3b0-0000-7000-8000-000000000002",
+      appVersion: "0.1.0",
+      engineVersion: "0.1.0",
+      clis: [{ cliId: "claude-code", version: "2.1.3" }],
+      machine: MACHINE,
+      type: "warning",
+      source: "engine",
+      code: "index_rebuilt",
+    };
+
+    it("reads version 1 settings and entries, keeps the choices, drops the install id, and answers no sharing question for the user", async () => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, SETTINGS_FILE), JSON.stringify({ schemaVersion: 1, collect: false, installId: "install_0197a3b0-0000-7000-8000-000000000001", crashSeenAt: 5 }));
+      writeFileSync(join(dir, ENTRIES_FILE), `${JSON.stringify(V1_ENTRY)}\n`);
+      const store = await open();
+      expect(store.firstUse).toBe(false);
+      expect(store.settings()).toEqual({ collect: false, crashWaiting: false, sharing: { answer: null, listVersion: null, answeredAt: null, asked: 0 }, supportId: null, sharingSince: null, pendingForget: null });
+      const [entry] = store.list().entries;
+      expect(entry).toMatchObject({ schemaVersion: 2, id: V1_ENTRY.id, type: "warning", code: "index_rebuilt" });
+      expect(entry).not.toHaveProperty("installId");
+      expect(entry).not.toHaveProperty("machine");
+      // Both files are written anew: no install id stays on disk.
+      expect(allFiles()).not.toContain("install_");
+      expect(JSON.parse(readFileSync(join(dir, SETTINGS_FILE), "utf8"))).toMatchObject({ schemaVersion: 2, collect: false, crashSeenAt: 5 });
+      expect(lines()).toEqual([entry]);
+    });
+
+    it("drops a version 1 entry that does not fit", async () => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, ENTRIES_FILE), `${JSON.stringify({ ...V1_ENTRY, code: "not_a_code" })}\n${JSON.stringify({ ...V1_ENTRY, schemaVersion: 3 })}\n`);
+      expect((await open()).list().entries).toEqual([]);
+    });
+  });
+
+  describe("events", () => {
+    const SAMPLE_CALL = sampleEvents().find((event) => event.type === "agent_call");
+    const SAMPLE_OUTCOME = sampleEvents().find((event) => event.type === "item_outcome");
+    const SAMPLE_START = sampleEvents().find((event) => event.type === "session_start");
+    /** An event's own fields, without the envelope the store adds. */
+    const envelope = ["schemaVersion", "id", "at", "sessionId", "appVersion", "engineVersion", "type"];
+    const strip = (event: object | undefined): Record<string, unknown> => Object.fromEntries(Object.entries(event ?? {}).filter(([key]) => !envelope.includes(key)));
+
+    it("records a session start, an agent call and an item outcome from their fields", async () => {
+      const store = await open();
+      store.sessionStart(strip(SAMPLE_START) as never);
+      store.agentCall(strip(SAMPLE_CALL) as never);
+      store.itemOutcome(strip(SAMPLE_OUTCOME) as never);
+      expect(store.list().entries.map((entry) => entry.type).reverse()).toEqual(["session_start", "agent_call", "item_outcome"]);
+      expect(lines()).toHaveLength(3);
+    });
+
+    it("drops an event that does not fit its schema, and records none while collecting is off", async () => {
+      const logged: string[] = [];
+      const store = await open({ log: (message) => logged.push(message) });
+      store.agentCall({ ...strip(SAMPLE_CALL), reason: "because I said so" } as never);
+      store.agentCall({ ...strip(SAMPLE_CALL), step: { id: null, index: 5, of: 2, role: "custom" } } as never);
+      store.agentCall({ ...strip(SAMPLE_CALL), model: "a model with spaces and Northwind" } as never);
+      expect(store.list().entries).toEqual([]);
+      expect(logged.filter((message) => message.startsWith("dropped a diagnostic"))).toHaveLength(3);
+      store.updateSettings({ collect: false });
+      store.agentCall(strip(SAMPLE_CALL) as never);
+      expect(store.list().entries).toEqual([]);
+    });
+  });
+
+  describe("sent marks", () => {
+    const record = (store: DiagnosticsStore, count: number): DiagnosticId[] => {
+      for (let i = 0; i < count; i++) {
+        clock.advance(1);
+        store.warning("engine", "item_not_loaded");
+      }
+      return store.list({ limit: 200 }).entries.map((entry) => entry.id as DiagnosticId).reverse();
+    };
+
+    it("lists the unsent entries, with the marks of the sent ones apart from the entries", async () => {
+      const store = await open();
+      const [a, b, c] = record(store, 3) as [DiagnosticId, DiagnosticId, DiagnosticId];
+      expect(store.markSent([a, b], "sent")).toBe(2);
+      expect(store.list({ unsent: true }).entries.map((entry) => entry.id)).toEqual([c]);
+      const all = store.list();
+      expect(all.entries).toHaveLength(3);
+      expect(all.marks).toEqual({ [a]: { state: "sent", at: clock.now() }, [b]: { state: "sent", at: clock.now() } });
+      expect(JSON.stringify(all.entries)).not.toContain("sent");
+    });
+
+    it("marks an entry not sent after its third refusal, and then lists it no more as unsent", async () => {
+      const store = await open();
+      const [a, b] = record(store, 2) as [DiagnosticId, DiagnosticId];
+      store.markSent([a, b], "refused");
+      store.markSent([a], "refused");
+      expect(store.list({ unsent: true }).entries).toHaveLength(2);
+      expect(store.list().marks).toEqual({});
+      store.markSent([a], "refused");
+      expect(store.list({ unsent: true }).entries.map((entry) => entry.id)).toEqual([b]);
+      expect(store.list().marks).toEqual({ [a]: { state: "not_sent", at: clock.now() } });
+    });
+
+    it("lets a late success take an entry that was refused, ignores unknown ids and entries sent already, and does not send twice", async () => {
+      const store = await open();
+      const [a] = record(store, 1) as [DiagnosticId];
+      store.markSent([a], "refused");
+      expect(store.markSent([a, "diag_0197a3b0-0000-7000-8000-0000000000ff" as DiagnosticId], "sent")).toBe(1);
+      const sentAt = clock.now();
+      clock.advance(10);
+      expect(store.markSent([a], "sent")).toBe(0);
+      expect(store.markSent([a], "refused")).toBe(0);
+      expect(store.list().marks).toEqual({ [a]: { state: "sent", at: sentAt } });
+    });
+
+    it("keeps the marks over a reopen, and drops the marks of entries that are gone", async () => {
+      const store = await open();
+      const [a, b] = record(store, 2) as [DiagnosticId, DiagnosticId];
+      store.markSent([a, b], "sent");
+      store.delete({ ids: [b] });
+      store.close();
+      expect(JSON.parse(readFileSync(join(dir, OUTBOX_FILE), "utf8")).sent).toEqual({ [a]: clock.now() });
+      expect((await open()).list().marks).toEqual({ [a]: { state: "sent", at: clock.now() } });
+    });
+
+    it("starts with no marks when the outbox does not load", async () => {
+      const store = await open();
+      const [a] = record(store, 1) as [DiagnosticId];
+      store.markSent([a], "sent");
+      store.close();
+      writeFileSync(join(dir, OUTBOX_FILE), "not json");
+      expect((await open()).list({ unsent: true }).entries).toHaveLength(1);
+    });
+
+    it("drops the entries a send took first when the file is full, before older ones that were not sent", async () => {
+      const store = await open();
+      const ids = record(store, 10);
+      store.markSent([ids[5]!, ids[6]!], "sent");
+      store.close();
+      const sizes = lines().map((line) => entryBodyBytes(DiagnosticEntrySchema.parse(line)));
+      const total = sizes.reduce((sum, size) => sum + size, 0);
+      // A cap whose 80% is reached when exactly the two sent entries are gone.
+      const again = await open({ maxBytes: Math.ceil((total - sizes[5]! - sizes[6]!) / 0.8) + 5 });
+      const kept = again.list({ limit: 200 }).entries.map((entry) => entry.id);
+      expect(kept).toHaveLength(8);
+      expect(kept).not.toContain(ids[5]);
+      expect(kept).not.toContain(ids[6]);
+      expect(kept).toContain(ids[0]);
+    });
+
+    it("drops the oldest entries when the sent ones are not enough", async () => {
+      const store = await open();
+      const ids = record(store, 10);
+      store.markSent([ids[9]!], "sent");
+      store.close();
+      const sizes = lines().map((line) => entryBodyBytes(DiagnosticEntrySchema.parse(line)));
+      const again = await open({ maxBytes: Math.ceil((sizes.reduce((sum, size) => sum + size, 0) - 4 * sizes[0]!) / 0.8) + 5 });
+      const kept = again.list({ limit: 200 }).entries.map((entry) => entry.id);
+      expect(kept).not.toContain(ids[9]);
+      expect(kept).not.toContain(ids[0]);
+      expect(kept).toContain(ids[8]);
+    });
   });
 
   it("drops entries older than the age cap, and the oldest past the size cap", async () => {
@@ -431,7 +754,7 @@ describe("DiagnosticsStore", () => {
     const store = await open();
     store.updateSettings({ collect: false });
     store.close();
-    const newer = JSON.stringify({ schemaVersion: 2, collect: false, installId: store.settings().installId, crashSeenAt: null, extra: true });
+    const newer = JSON.stringify({ schemaVersion: 3, collect: false, crashSeenAt: null, extra: true });
     writeFileSync(join(dir, SETTINGS_FILE), newer);
     const again = await open();
     expect(again.settings().collect).toBe(false);
@@ -449,12 +772,13 @@ describe("DiagnosticsStore", () => {
     expect(readFileSync(join(dir, ENTRIES_FILE), "utf8")).toBe("");
   });
 
-  it("writes no counts from before a delete or an install id reset, and nothing after close", async () => {
+  it("writes no counts from before a delete or a support id reset, and nothing after close", async () => {
     const store = await open();
+    store.updateSettings({ sharing: "share" });
     store.count("approve");
     store.delete({ all: true });
     store.count("stop_item");
-    store.updateSettings({ resetInstallId: true });
+    store.updateSettings({ resetSupportId: true });
     store.flushUsage();
     expect(store.list().entries).toEqual([]);
     store.close();

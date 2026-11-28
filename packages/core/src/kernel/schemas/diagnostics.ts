@@ -1,13 +1,57 @@
 // Diagnostics entries: what Tokama records about its own errors and use, so a user can choose to
 // send it. One schema for the stored line, the engine API and a server that receives them.
 //
-// Every field is typed: enums, ids, versions, counts and ranges. The one text field is an error's
-// stack, cleaned by the diagnostics redactor before it is written. No field holds code, prompts,
-// agent output, file or repo names, paths, emails, tokens or git config.
+// Every field is typed: enums, ids, codes, versions, counts and ranges. The one text field is an
+// error's stack, cleaned by the diagnostics redactor before it is written: the error's name and
+// its frames, never its message. No field holds code, prompts, agent output, file, repo, workflow
+// or item names, paths, emails, tokens or git config.
+//
+// An entry has no install, machine or AI tool facts; a batch that sends entries carries them once.
 import { z } from "zod";
-import { AiCliIdSchema, DiagnosticIdSchema, EpochMsSchema, InstallIdSchema, SessionIdSchema } from "./ids.js";
+import { AiCliStateSchema } from "./ai-clis.js";
+import { AgentIdSchema, AiCliIdSchema, BatchIdSchema, DiagnosticIdSchema, EpochMsSchema, ItemCodeSchema, SessionIdSchema, StepIdSchema, SupportIdSchema, TemplateIdSchema, WorkflowCodeSchema } from "./ids.js";
+import { DataRuleSchema, ItemKindSchema, ItemOutcomeSchema } from "./item.js";
+import { TokenUsageSchema } from "./usage.js";
 
-export const DIAGNOSTICS_SCHEMA_VERSION = 1;
+export const DIAGNOSTICS_SCHEMA_VERSION = 2;
+
+/**
+ * The version of the list of what sharing sends, which the user agrees to. Raise it when a new
+ * kind of data is added (a new event type, a new group of fields); a new value inside a field that
+ * is already listed does not raise it. Every shared batch carries the version it was agreed to, and
+ * the text the user saw for each version stays in this file's history.
+ */
+export const SHARING_LIST_VERSION = 1;
+
+/**
+ * The words of the question for list version 1, as the user reads them. A change to any word
+ * needs a new list version and a new constant; the test pins this one.
+ */
+export const SHARING_DIALOG_V1 = {
+  title: "Share usage and diagnostics with Tokama?",
+  intro: "This helps us see what works and fix what breaks. The data goes to Tokama’s own server, run by Tokama’s maker. Tokama works the same with either answer.",
+  sharedLabel: "What is shared",
+  shared: [
+    "Which features you use, and how often.",
+    "How agent runs end: finished or stopped and why, how long, token counts, and which AI tool, model and workflow step ran.",
+    "Errors and crashes of Tokama itself, with paths and names removed.",
+    "The app version, your system (for example macOS 15 or Ubuntu 24.04), your hardware as ranges, how setup went (which AI tools, git and the sandbox were found, number of repos as a range), and a random support id for this install.",
+  ],
+  neverLabel: "Never shared",
+  never: "Your code, task texts, chats, agent answers, file paths, repo and branch names.",
+  closing:
+    "Entries are sent by themselves while Tokama runs, and are kept 90 days. We open the entries of this install only when you send us its support id with a problem report. You can turn sharing off, or delete what was sent, at any time in Settings › Privacy.",
+  privacyLink: "Privacy notice · tokama.dev/privacy",
+  dontShare: "Don’t share",
+  share: "Share",
+  /** Shown above the question once, after the update that adds sharing. */
+  updateNote: "Until now nothing was sent unless you pressed Send. That stays so unless you choose Share.",
+} as const;
+
+/** The most events one batch holds. */
+export const MAX_BATCH_EVENTS = 2000;
+/** The most refusals of a whole batch an entry takes before it is marked "not sent". */
+export const MAX_SEND_REFUSALS = 3;
 
 /** The longest cleaned stack an entry holds, in characters. */
 export const MAX_STACK_CHARS = 3000;
@@ -24,7 +68,7 @@ export const MAX_DIAGNOSTICS_BYTES = 2 * 1024 * 1024;
 /** The most entries one diagnostics_list reply carries. */
 export const MAX_LISTED_DIAGNOSTICS = 200;
 
-export const DiagnosticTypeSchema = z.enum(["error", "warning", "usage", "crash"]);
+export const DiagnosticTypeSchema = z.enum(["error", "warning", "usage", "crash", "session_start", "agent_call", "item_outcome"]);
 /** The process an entry comes from. */
 export const DiagnosticSourceSchema = z.enum(["engine", "desktop", "renderer"]);
 /** The sources a client reports for; the engine records its own entries itself. */
@@ -126,14 +170,128 @@ const envelope = {
   id: DiagnosticIdSchema,
   /** When it was recorded: milliseconds since the Unix epoch (UTC). */
   at: EpochMsSchema,
-  installId: InstallIdSchema,
   sessionId: SessionIdSchema,
   /** The desktop app's version; null when no app has talked to this engine session yet. */
   appVersion: VersionLabelSchema.nullable(),
   engineVersion: VersionLabelSchema,
-  clis: z.array(DiagnosticCliSchema).max(AiCliIdSchema.options.length),
-  machine: MachineFactsSchema,
 };
+
+const count = z.int().min(0);
+
+/**
+ * Why an agent call ended as it did. `ok`: it finished. Stopped: a loop guard, the user, or an
+ * engine restart (`loop_guard` covers a repeated tool call and no file change for too long). Failed:
+ * the run, not the work (the plan's quota, rate limit, login, a crash, a sandbox that refused the
+ * call, a missing CLI, output that could not be read, anything else). New values are added at the end.
+ */
+export const AgentCallReasonSchema = z.enum([
+  "ok",
+  "loop_guard",
+  "silent",
+  "tool_silent",
+  "turn_cap",
+  "timeout",
+  "user_stopped",
+  "engine_restart",
+  "quota",
+  "rate_limit",
+  "auth",
+  "crash",
+  "sandbox_refused",
+  "cli_missing",
+  "output_unreadable",
+  "other",
+]);
+export const AgentCallResultSchema = z.enum(["finished", "stopped", "failed"]);
+/** Why an item did not end done: any reason of an agent call except `ok`, or a check or the repo setup that failed. */
+export const ItemEndReasonSchema = z.enum([...AgentCallReasonSchema.exclude(["ok"]).options, "checks_failed", "setup_failed"]);
+
+/**
+ * The workflow an event belongs to. A workflow that ships with Tokama and is not edited is named by
+ * its id and a version (8 hex of a hash of its file). A workflow of the user's own is only a code
+ * made on this computer, and `basedOn` names the built-in one it was copied from, or is null.
+ */
+export const WorkflowRefSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("builtin"), id: TemplateIdSchema, version: z.string().regex(/^[0-9a-f]{8}$/, "must be 8 hex characters") }),
+  z.strictObject({ kind: z.literal("custom"), code: WorkflowCodeSchema, basedOn: TemplateIdSchema.nullable() }),
+]);
+
+const stepPlace = { index: z.int().min(1).max(20), of: z.int().min(1).max(20) };
+const inRange = ({ index, of }: { index: number; of: number }) => index <= of;
+
+/**
+ * A step of a workflow: its place (1-based `index` of `of` steps), its id only in a built-in
+ * workflow (null in the user's own), and `role`, a built-in agent's id such as `planner`, or `custom`.
+ */
+export const StepRefSchema = z.strictObject({ id: StepIdSchema.nullable(), ...stepPlace, role: AgentIdSchema }).refine(inRange, "index must not pass of");
+/** Where an item ended: a step's place, as `StepRef` without the role. */
+export const StepPlaceSchema = z.strictObject({ id: StepIdSchema.nullable(), ...stepPlace }).refine(inRange, "index must not pass of");
+
+/** A model as events name it: the name a cloud AI tool reports if it starts with a public prefix, a public local model, or `custom`. Never text a user typed. */
+export const ModelLabelSchema = z.string().regex(/^[a-z0-9][a-z0-9._:-]{0,47}$/, "must be a model label");
+
+const callCli = z.strictObject({ id: AiCliIdSchema, version: VersionLabelSchema.nullable() });
+
+/** The fields of an `agent_call` entry: one each time an AI tool was called for a step and the call ended. */
+export const AgentCallFieldsSchema = z.strictObject({
+  /** Joins the calls of one item. */
+  item: ItemCodeSchema,
+  itemKind: ItemKindSchema,
+  workflow: WorkflowRefSchema,
+  step: StepRefSchema,
+  attempt: z.int().min(1).max(50),
+  cli: callCli,
+  model: ModelLabelSchema.nullable(),
+  runsOn: z.enum(["local", "cloud"]),
+  dataRule: DataRuleSchema,
+  sandbox: z.enum(["on", "off", "unavailable"]),
+  result: AgentCallResultSchema,
+  reason: AgentCallReasonSchema,
+  exitCode: z.int().nullable(),
+  durationMs: count,
+  /** Time to the first output; null when there was none. Tells a start that hangs from a run that hangs. */
+  firstOutputMs: count.nullable(),
+  turns: count,
+  /** How many tool calls; never their names or commands. */
+  toolCalls: count,
+  tokens: TokenUsageSchema,
+});
+
+/** The fields of an `item_outcome` entry: one when an item ends. */
+export const ItemOutcomeFieldsSchema = z.strictObject({
+  item: ItemCodeSchema,
+  itemKind: ItemKindSchema,
+  workflow: WorkflowRefSchema,
+  outcome: ItemOutcomeSchema,
+  /** Null when the item ended done or needed no action. */
+  reason: ItemEndReasonSchema.nullable(),
+  /** The step the item ended at; null when it ended before its first step. */
+  endedAt: StepPlaceSchema.nullable(),
+  agentCalls: count,
+  attempts: count,
+  durationMs: count,
+  /** How long the item waited for the user to answer a question. */
+  waitedOnUserMs: count,
+  checks: z.strictObject({ run: count, failed: count }),
+  /** How many repos, 3 for three or more. */
+  repos: z.int().min(0).max(3),
+  tokens: TokenUsageSchema,
+});
+
+/** The fields of a `session_start` entry: one per engine start. */
+export const SessionStartFieldsSchema = z.strictObject({
+  reason: z.enum(["first_run", "start", "after_update", "after_crash"]),
+  /** The app version of the last session; null on a first run. */
+  previousAppVersion: VersionLabelSchema.nullable(),
+  client: z.enum(["desktop", "cli", "none"]),
+  setup: z.strictObject({
+    clis: z.array(z.strictObject({ cliId: AiCliIdSchema, state: AiCliStateSchema })).max(AiCliIdSchema.options.length),
+    git: z.enum(["ok", "too_old", "missing"]),
+    sandbox: z.enum(["ok", "unavailable"]),
+    /** How many repos are added, as a range. */
+    repos: z.enum(["0", "1", "2-5", "6+"]),
+  }),
+});
 
 const ErrorEntrySchema = z.strictObject({
   ...envelope,
@@ -142,6 +300,8 @@ const ErrorEntrySchema = z.strictObject({
   where: ErrorWhereSchema,
   /** The error's class, such as `TypeError`; `Error` when it has no usable name. */
   name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/),
+  /** The error's own code when it is a fixed word such as `ENOENT` or `ERR_INVALID_ARG_TYPE`: it tells two `Error` rows apart without the message. */
+  code: z.string().regex(/^[A-Z][A-Z0-9_]{1,40}$/).optional(),
   /** Stable across runs and versions for the same failure: from the cleaned stack, without line numbers. */
   fingerprint: z.string().regex(/^[0-9a-f]{16}$/),
   /** The cleaned stack: paths, repo names, emails, URLs and tokens replaced by placeholders. */
@@ -160,13 +320,57 @@ const UsageEntrySchema = z.strictObject({
 
 const CrashEntrySchema = z.strictObject({ ...envelope, type: z.literal("crash"), source: DiagnosticSourceSchema, kind: CrashKindSchema });
 
-export const DiagnosticEntrySchema = z.discriminatedUnion("type", [ErrorEntrySchema, WarningEntrySchema, UsageEntrySchema, CrashEntrySchema]);
+const SessionStartEntrySchema = z.strictObject({ ...envelope, type: z.literal("session_start"), ...SessionStartFieldsSchema.shape });
+const AgentCallEntrySchema = z.strictObject({ ...envelope, type: z.literal("agent_call"), ...AgentCallFieldsSchema.shape });
+const ItemOutcomeEntrySchema = z.strictObject({ ...envelope, type: z.literal("item_outcome"), ...ItemOutcomeFieldsSchema.shape });
+
+export const DiagnosticEntrySchema = z.discriminatedUnion("type", [
+  ErrorEntrySchema,
+  WarningEntrySchema,
+  UsageEntrySchema,
+  CrashEntrySchema,
+  SessionStartEntrySchema,
+  AgentCallEntrySchema,
+  ItemOutcomeEntrySchema,
+]);
 
 /**
- * What Send all posts (gzipped) and Save as file writes: every waiting entry, as stored, and nothing
- * else. Its text is at most MAX_DIAGNOSTICS_BYTES before gzip.
+ * An entry of schema version 1, which also held the install id, the machine facts and the AI tools
+ * (they are sent once per batch now), as a current entry; undefined when it is not a version 1
+ * entry or does not fit. Used when stored entries are read.
+ */
+export function fromV1(value: unknown): DiagnosticEntry | undefined {
+  if (typeof value !== "object" || value === null || !("schemaVersion" in value) || value.schemaVersion !== 1) return undefined;
+  const dropped = ["installId", "machine", "clis"];
+  const rest = Object.fromEntries(Object.entries(value).filter(([key]) => !dropped.includes(key)));
+  const parsed = DiagnosticEntrySchema.safeParse({ ...rest, schemaVersion: DIAGNOSTICS_SCHEMA_VERSION });
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * What Save as file writes: the entries, as stored, and nothing else. Its text is at most
+ * MAX_DIAGNOSTICS_BYTES.
  */
 export const DiagnosticsBodySchema = z.strictObject({ entries: z.array(DiagnosticEntrySchema).min(1) });
+
+const batchBase = {
+  schemaVersion: z.literal(DIAGNOSTICS_SCHEMA_VERSION),
+  batchId: BatchIdSchema,
+  sentAt: EpochMsSchema,
+  machine: MachineFactsSchema,
+  clis: z.array(DiagnosticCliSchema).max(AiCliIdSchema.options.length),
+  events: z.array(DiagnosticEntrySchema).min(1).max(MAX_BATCH_EVENTS),
+};
+
+/**
+ * What a client posts to the events receiver (gzipped): the entries with the machine facts and AI
+ * tools once. `shared` is the automatic send of a user who agreed: it carries the support id and
+ * the list version. `manual` is Send all by a user who did not: it carries no id at all.
+ */
+export const EventsBatchSchema = z.discriminatedUnion("mode", [
+  z.strictObject({ ...batchBase, mode: z.literal("shared"), supportId: SupportIdSchema, consentVersion: z.int().min(1).max(1000) }),
+  z.strictObject({ ...batchBase, mode: z.literal("manual") }),
+]);
 
 /** What a client reports to the engine; the engine adds the envelope and cleans the stack. */
 export const DiagnosticReportSchema = z.discriminatedUnion("type", [
@@ -176,20 +380,44 @@ export const DiagnosticReportSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("crash"), source: ClientSourceSchema, kind: CrashKindSchema }),
 ]);
 
+/** The user's answer to the sharing question and what it covered. */
+export const SharingStateSchema = z.strictObject({
+  answer: z.enum(["share", "dont_share"]).nullable(),
+  /** The list version the answer was given for; null while unanswered or not sharing. */
+  listVersion: z.int().min(1).nullable(),
+  answeredAt: EpochMsSchema.nullable(),
+  /** How many times the question was shown without an answer, at most 2. */
+  asked: z.int().min(0).max(2),
+});
+
 /** The diagnostics switch and state, as diagnostics_settings answers. */
 export const DiagnosticsSettingsSchema = z.strictObject({
   /** Off: nothing new is recorded. Entries already recorded stay until deleted. */
   collect: z.boolean(),
-  installId: InstallIdSchema,
   /** A crash was recorded that the user has not seen yet. */
   crashWaiting: z.boolean(),
+  sharing: SharingStateSchema,
+  /** The id of this install while the answer is Share; null otherwise. */
+  supportId: SupportIdSchema.nullable(),
+  /** Automatic sends cover only entries recorded at or after this time; null while not sharing. */
+  sharingSince: EpochMsSchema.nullable(),
+  /** An id whose data the user asked to delete and the server has not confirmed yet. */
+  pendingForget: SupportIdSchema.nullable(),
 });
+
+/** What a send did to an entry: it went (accepted or dropped by the receiver), or was refused three times. */
+export const EntryMarkSchema = z.strictObject({ state: z.enum(["sent", "not_sent"]), at: EpochMsSchema });
 
 export const DiagnosticsListSchema = z.strictObject({
   /** Newest first. */
   entries: z.array(DiagnosticEntrySchema).max(MAX_LISTED_DIAGNOSTICS),
   /** More entries match than the reply carries. */
   truncated: z.boolean(),
+  /** The entries above that a send marked, by id. Kept apart from the entries, whose text is what is sent. */
+  marks: z.record(DiagnosticIdSchema, EntryMarkSchema),
+  /** Facts a batch of these entries carries once. */
+  machine: MachineFactsSchema,
+  clis: z.array(DiagnosticCliSchema).max(AiCliIdSchema.options.length),
 });
 
 export type DiagnosticType = z.output<typeof DiagnosticTypeSchema>;
@@ -204,6 +432,22 @@ export type VramRange = z.output<typeof VramRangeSchema>;
 export type MachineFacts = z.output<typeof MachineFactsSchema>;
 export type DiagnosticCli = z.output<typeof DiagnosticCliSchema>;
 export type DiagnosticEntry = z.output<typeof DiagnosticEntrySchema>;
+export type AgentCallReason = z.output<typeof AgentCallReasonSchema>;
+export type AgentCallResult = z.output<typeof AgentCallResultSchema>;
+export type ItemEndReason = z.output<typeof ItemEndReasonSchema>;
+export type WorkflowRef = z.output<typeof WorkflowRefSchema>;
+export type StepRef = z.output<typeof StepRefSchema>;
+export type StepPlace = z.output<typeof StepPlaceSchema>;
+/** What a builder makes (ids as plain strings); the schemas brand them. */
+export type WorkflowRefInput = z.input<typeof WorkflowRefSchema>;
+export type StepRefInput = z.input<typeof StepRefSchema>;
+/** What the engine records for an agent call, an item outcome and a session start; it adds the envelope. */
+export type AgentCallFields = z.input<typeof AgentCallFieldsSchema>;
+export type ItemOutcomeFields = z.input<typeof ItemOutcomeFieldsSchema>;
+export type SessionStartFields = z.input<typeof SessionStartFieldsSchema>;
+export type EventsBatch = z.output<typeof EventsBatchSchema>;
+export type SharingState = z.output<typeof SharingStateSchema>;
+export type EntryMark = z.output<typeof EntryMarkSchema>;
 export type DiagnosticReport = z.output<typeof DiagnosticReportSchema>;
 export type DiagnosticReportInput = z.input<typeof DiagnosticReportSchema>;
 export type DiagnosticsSettings = z.output<typeof DiagnosticsSettingsSchema>;
