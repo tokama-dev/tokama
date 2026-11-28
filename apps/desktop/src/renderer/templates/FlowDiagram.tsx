@@ -112,7 +112,7 @@ function StepBox({ node, step, compact, on, onPick, onOpenAgent }: StepBoxProps)
   const { agent } = step;
   return (
     <div className="tp-node" data-kind="step" data-on={on || undefined} data-compact={compact || undefined} style={box(node)}>
-      <Button variant="plain" className="tp-node-step" aria-pressed={on} onClick={() => onPick(step.id)}>
+      <Button variant="plain" className="tp-node-step" title={step.name} aria-pressed={on} onClick={() => onPick(step.id)}>
         {step.name}
       </Button>
       {agent.known ? <AgentLink step={step} onOpenAgent={onOpenAgent} /> : <UnknownAgent agent={agent} />}

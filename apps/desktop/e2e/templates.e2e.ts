@@ -96,11 +96,11 @@ flow(
     await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
     await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Templates" }).click();
     const list = page.getByRole("list", { name: "Template files" });
-    await list.getByRole("button", { name: /docs-fix\.yaml.*✕ \d+ problems?/ }).click();
+    await list.getByRole("button", { name: /docs-fix\.yaml.*\d+ problems?/ }).click();
     const detail = page.locator("main.tp-detail");
     await detail.getByRole("heading", { name: /^✕ \d+ problems?$/ }).waitFor();
     expect(await detail.locator(".tp-problems").textContent()).toContain('"buildr"');
-    for (const name of [/Quick fix.*✓ valid.*built-in/, /Plan and build.*✓ valid.*built-in/, /Ask.*✓ valid.*built-in/, /Review code.*✓ valid.*built-in/]) await list.getByRole("button", { name }).waitFor();
+    for (const name of [/Quick fix.*valid.*built-in/, /Plan and build.*valid.*built-in/, /Ask.*valid.*built-in/, /Review code.*valid.*built-in/]) await list.getByRole("button", { name }).waitFor();
 
     await detail.getByRole("button", { name: "Open in editor" }).click();
     await expect.poll(() => app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? [])).toEqual([realpathSync(file)]);

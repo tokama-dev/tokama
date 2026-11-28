@@ -98,6 +98,8 @@ describe("TemplatesPage", () => {
     expect(boxes.map((box) => box.textContent)).toEqual(["PlanArchitectClaude Code", "BuildLocal builderClaude Code", "ReviewReviewerCodex CLI"]);
     expect(boxes.map((box) => box.querySelector(".agent-name")?.getAttribute("data-agent"))).toEqual(["1", "2", "3"]);
     expect($$(".tp-node .ag-ring")).toHaveLength(3);
+    // The name is cut to one line in a narrow box; the title keeps the whole name.
+    expect($$(".tp-node-step").map((el) => el.getAttribute("title"))).toEqual(["Plan", "Build", "Review"]);
     expect($$(".tp-node[data-kind=start], .tp-node[data-kind=finish]").map((node) => node.textContent)).toEqual(["Start", "Finish"]);
   });
 
