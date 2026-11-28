@@ -7,7 +7,9 @@ import type { ItemRecord, OutputSummary, Said, Setup, StepRecord } from "@tokama
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { leadingPlan, planView, previousPlan } from "../../shared/plan-summary.js";
+import { reviewView, verdictOf } from "../../shared/said-summary.js";
 import { FullPlan, PlanHeadline, PlanParts } from "./PlanSummary.js";
+import { ReviewSummary } from "./SaidNotes.js";
 import { AgentLabel } from "../agent/AgentLabel.js";
 import { agentInfo } from "../agent/agent-info.js";
 import type { AgentTarget } from "../settings/describe.js";
@@ -163,7 +165,12 @@ function OutputStep({ bridge, item, setup, index, attempt, mark, full, onOpenAge
   const facts = stepFacts(step, now, loaded === undefined ? undefined : { text: sizeOf(loaded.text), spoken: spokenSize(bytesOf(loaded.text)) });
   const info = agentInfo(item, index, setup)!;
   // A reviewer's closed line keeps its verdict and must-fix items: that is what it decided.
-  const said = step.doneWhen === "reviewer approves" ? undefined : step.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
+  const reviewer = step.doneWhen === "reviewer approves";
+  const record = step.attempts?.find((candidate) => candidate.attempt === attempt);
+  const said = reviewer ? undefined : record?.said;
+  // A reviewer that wrote must-fix lines: the verdict and its first place; any other reviewer keeps the line from its text.
+  const review = reviewer ? reviewView(record?.said?.review, verdictOf(record?.result)) : undefined;
+  const line = review === undefined ? summaryLine(loaded?.summary, said) : [review.head, ...(review.firstWhere === undefined ? [] : [review.firstWhere])].join(" · ");
   return (
     <Section
       title={step.name}
@@ -171,7 +178,7 @@ function OutputStep({ bridge, item, setup, index, attempt, mark, full, onOpenAge
       state={mark}
       facts={facts.text}
       spokenFacts={facts.spoken}
-      summary={summaryLine(loaded?.summary, said)}
+      summary={line}
       open={open}
       onToggle={onToggle}
     >
@@ -197,7 +204,11 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
   // A plan that wrote its choices, reach and risks: in the full view they lead, and the text is one closed line under them. The drawer's question card already leads with them.
   const said = step.doneWhen === "reviewer approves" ? undefined : step.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
   const plan = full ? leadingPlan(said) : undefined;
-  const [textOpen, setTextOpen] = useState(planOpen);
+  // A reviewer's attempt with must-fix lines (or an approve or changes it said in the lines' words) leads with the verdict; its text is one closed line, open when nothing says what must be fixed.
+  const record = step.attempts?.find((candidate) => candidate.attempt === attempt);
+  const reviewSaid = step.doneWhen === "reviewer approves" ? record?.said : undefined;
+  const review = reviewView(reviewSaid?.review, verdictOf(record?.result));
+  const [textOpen, setTextOpen] = useState(planOpen || review?.notesOpen === true);
   const own = useStepOutput(bridge, item.id, index, attempt, state === undefined ? `${index} ${attempt}` : undefined);
   const output = state ?? own;
   const section = useRef<HTMLElement>(null);
@@ -226,13 +237,24 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
               {output !== undefined && <StepOutput state={output} label={head} />}
             </FullPlan>
           </>
+        ) : review !== undefined && reviewSaid !== undefined ? (
+          <ReviewSummary
+            view={review}
+            agent={info.name}
+            headline={reviewSaid.headline}
+            next={item.steps[index + 1]?.name ?? "Finish"}
+            notes={output !== undefined && <StepOutput state={output} label={head} />}
+            notesFacts={text === undefined ? undefined : sizeOf(text)}
+            notesOpen={textOpen}
+            onToggleNotes={() => setTextOpen((was) => !was)}
+          />
         ) : (
           output !== undefined && <StepOutput state={output} label={head} />
         )}
       </article>
       {full && (
         <aside className="ot-aside" aria-label={TEXT.about}>
-          {(headings.length > 0 || plan !== undefined) && (
+          {(headings.length > 0 || plan !== undefined) && (plan !== undefined || review === undefined || textOpen) && (
             <div className="ot-group">
               <span className="ot-label">{TEXT.outline}</span>
               {plan !== undefined &&
@@ -253,7 +275,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
                   {TEXT.fullPlan}
                 </Button>
               )}
-              {(plan === undefined || textOpen) && headings.map((heading, at) => (
+              {((plan === undefined && review === undefined) || textOpen) && headings.map((heading, at) => (
                 <Button variant="link" key={at} className="ot-link" onClick={() => section.current?.querySelectorAll(".st-heading")[at]?.scrollIntoView({ block: "start" })}>
                   {heading}
                 </Button>

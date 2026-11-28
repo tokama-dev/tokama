@@ -1,7 +1,7 @@
 import type { ItemRecord } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { setup } from "../testing/drawer.js";
-import { followUpText, resultView } from "./result-view.js";
+import { followUpText, hasFindings, resultView } from "./result-view.js";
 
 const attempt = (over: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed", checks: [], ...over });
 const check = (command: string, passed = true) => ({ command, passed, exitCode: passed ? 0 : 1 });
@@ -206,6 +206,30 @@ describe("followUpText", () => {
     expect(long.endsWith("a")).toBe(true);
     const plain = followUpText(withText("a".repeat(5000)))!;
     expect(plain.length).toBe(4000);
+  });
+});
+
+describe("the evidence and next step of an answer or investigation", () => {
+  const findings = { evidence: [{ where: "src/export/query.ts:88", what: "the filter" }, { what: "no test has a refunded order" }], moreEvidence: 1, next: "Remove the filter." };
+  const found = (over: Record<string, unknown> = {}, kind: "investigation" | "task" = "investigation") =>
+    item([{ ...build, attempts: [attempt({ said: said({ headline: "A filter drops refunded orders.", findings, ...over }) })] }], { text: "Why does the export drop orders?", kind });
+  const wordsOf = (record: ItemRecord) => resultView(record, setup).words;
+
+  it("the card carries them under the one line, with no label of its own for the line", () => {
+    expect(wordsOf(found())).toMatchObject({ kind: "said", headline: "A filter drops refunded orders.", findings: { count: 3, more: 1, next: "Remove the filter.", evidence: findings.evidence } });
+  });
+
+  it("an item from before the lines, and a reply that wrote none, have no findings: today's card", () => {
+    expect(wordsOf(found({ findings: undefined }))).not.toHaveProperty("findings");
+    expect(wordsOf(found({ findings: { evidence: [], moreEvidence: 0 } }))).not.toHaveProperty("findings");
+  });
+
+  it("Start work from this adds the evidence and the next step, for any investigation with findings", () => {
+    expect(followUpText(found())).toBe("Why does the export drop orders?\n\nThe answer: A filter drops refunded orders.\n\nEvidence:\n- src/export/query.ts:88: the filter\n- no test has a refunded order\n\nNext step: Remove the filter.");
+    expect(hasFindings(found())).toBe(true);
+    expect(hasFindings(found({ findings: undefined }))).toBe(false);
+    // A task is no investigation: it has no such link.
+    expect(hasFindings(found({}, "task"))).toBe(false);
   });
 });
 

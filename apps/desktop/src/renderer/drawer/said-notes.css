@@ -1,0 +1,124 @@
+/* A reviewer's must-fix lines and the evidence of an answer: in the Output tab, the limit card, the
+   result card and the reader. Colours and sizes come from the theme and the tokens only. */
+
+.sn-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+  width: 100%;
+  container-type: inline-size;
+}
+
+.sn-verdict {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.sn-headline {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-base);
+  line-height: var(--leading-text);
+  overflow-wrap: anywhere;
+}
+
+.sn-grey {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-base);
+}
+
+.sn-findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+  /* A size container has no width of its own: in a flex column it must be told to fill it. */
+  width: 100%;
+  container-type: inline-size;
+}
+
+.sn-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.sn-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-8);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.sn-label-note {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.sn-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sn-row {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-4) var(--space-12);
+  font-size: var(--text-base);
+}
+
+.sn-where {
+  max-width: 16rem;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+
+.sn-what {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sn-next {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.sn-more {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+/* A narrow card: the place gets its own line above what is wrong there. */
+@container (max-width: 520px) {
+  .sn-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* In the Output tab and the reader the summary is part of the document. */
+.ot-doc .sn-card,
+.ot-doc .sn-findings {
+  margin-bottom: var(--space-14);
+}

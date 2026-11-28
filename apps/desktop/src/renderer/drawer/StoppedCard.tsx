@@ -38,7 +38,9 @@ export function StoppedCard({ bridge, item, setup, decision, busy, full, onChoos
   const attempt = step === undefined ? undefined : shownAttempt(step);
   const output = useStepOutput(bridge, item.id, stepIndex, attempt, attempt === undefined ? undefined : `stopped ${decision.id} ${attempt}`);
   const name = step?.name ?? `Step ${stepIndex + 1}`;
-  const then = thenLine(stopped.then, item.steps, output);
+  // What the reviewer listed as must-fix in that attempt; a step with no such record keeps what the output's summary found.
+  const review = step?.attempts?.find((candidate) => candidate.attempt === attempt)?.said?.review;
+  const then = thenLine(stopped.then, item.steps, output, review);
   const link = stoppedLink(output, agent);
   return (
     <section className={full ? "needs-you stopped ex-decision" : "needs-you stopped"} aria-label={TEXT.needsYou}>
@@ -52,7 +54,7 @@ export function StoppedCard({ bridge, item, setup, decision, busy, full, onChoos
             <div className="stopped-fact">
               <dt>{saidLabel(agent)}</dt>
               <dd>
-                <Said said={saidOf(output, agent, name)} />
+                <Said said={saidOf(output, agent, name, review)} />
               </dd>
             </div>
           )}

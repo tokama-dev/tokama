@@ -366,13 +366,13 @@ const SAID_MUST_READ = {
 /** What the Reviewer said when Review asked for changes after Build: two must-fix lines with their place in the code. */
 const SAID_REVIEW_MUST = {
   source: "headline",
-  headline: "The fade is fixed, but the start card still jumps on narrow screens and the new rule has no test.",
+  headline: "The change follows the plan, but the start card still changes layout while it fades and nothing tests it.",
   points: [],
   morePoints: 0,
   bodyBytes: 1_320,
   review: {
     mustFix: [
-      { where: "src/start-card.css:41", what: "the narrow-screen rule sets display again, so the two lines still jump onto one" },
+      { where: "src/start-card.css:31", what: "the start card changes layout while it fades out, so its two lines jump onto one" },
       { where: "src/start-card.test.tsx", what: "no test checks that the card keeps its height while it fades" },
     ],
     moreMustFix: 0,
@@ -1059,6 +1059,9 @@ export const sampleOutputs: Readonly<Record<string, Readonly<Record<number, read
         "**Minor (optional)**",
         "- `src/start-card.ts:40`: the timer is not cleared when the card is removed.",
         "",
+        "HEADLINE: The change follows the plan, but the start card still changes layout while it fades and nothing tests it.",
+        "MUST: src/start-card.css:31 | the start card changes layout while it fades out, so its two lines jump onto one",
+        "MUST: src/start-card.test.tsx | no test checks that the card keeps its height while it fades",
         "VERDICT: changes",
       ].join("\n"),
     ],

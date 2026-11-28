@@ -7,6 +7,7 @@
 import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { checkAttempts, checksOf, failureLine } from "../../shared/item-facts.js";
 import { answeredNoChange, readTag, saidOf } from "../../shared/item-said.js";
+import { type FindingsView, followUp, leadingFindings } from "../../shared/said-summary.js";
 import { changeText, RISK_MARKS, riskWords, touchesText } from "../../shared/risk-words.js";
 import { agentInfo } from "../agent/agent-info.js";
 import { backendOf } from "../brand/backends/index.js";
@@ -55,6 +56,8 @@ export interface SaidWords {
   readonly read: string | undefined;
   /** The size of the output ("2.4 KB") when there is more than the card shows. */
   readonly more: string | undefined;
+  /** The evidence and next step the agent wrote; the card shows them under the headline. Undefined for an old item or a reply without the lines. */
+  readonly findings?: FindingsView | undefined;
 }
 
 /** The first lines of an output, for an agent that wrote no headline, as the engine kept them. */
@@ -117,7 +120,8 @@ function wordsOf(item: ItemRecord, setup: Setup | undefined): ResultWords | unde
     const mustRead = said.readMinutes !== undefined;
     // A reply that is only the headline block has nothing more to read, whatever points it carries.
     const more = !mustRead && said.bodyBytes > 0 && (said.points.length + said.morePoints > 0 || said.bodyBytes >= LONG_BODY_BYTES);
-    return { kind: "said", agent, stepIndex, headline: said.headline, points: said.points, morePoints: said.morePoints, read: readTag(said), more: more ? size : undefined };
+    const findings = leadingFindings(said);
+    return { kind: "said", agent, stepIndex, headline: said.headline, points: said.points, morePoints: said.morePoints, read: readTag(said), more: more ? size : undefined, ...(findings !== undefined && { findings }) };
   }
   const step = outputStep(item);
   return step === undefined ? undefined : { kind: "fetch", agent: stepAgent(item.steps[step.stepIndex]!, agents).name, ...step };
@@ -203,23 +207,19 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
   return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · ") };
 }
 
-/** The longest text New work takes. */
-const NEW_WORK_MAX = 4000;
-
 /**
- * What "Start work from this…" puts in New work: the question, then the headline and the points
- * of the answer. Undefined when the item has no headline to carry.
+ * What "Start work from this…" puts in New work: the question, the headline and the points of the
+ * answer, then the evidence and the next step when the agent wrote them. Undefined when the item
+ * has no headline to carry.
  */
 export function followUpText(item: ItemRecord): string | undefined {
   const said = saidOf(item)?.said;
   if (said === undefined) return undefined;
-  const text = [item.text.trim(), "", `The answer: ${said.headline}`, ...said.points.map((point) => `- ${point}`)].join("\n");
-  if (text.length <= NEW_WORK_MAX) return text;
-  // The limit counts UTF-16 units; a cut between the two halves of an emoji drops the first half.
-  const cut = text.slice(0, NEW_WORK_MAX);
-  const last = cut.charCodeAt(cut.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+  return followUp(item.text, said.headline, said.points, leadingFindings(said));
 }
+
+/** An investigation whose agent wrote evidence or a next step can start work from it, whatever its template. */
+export const hasFindings = (item: ItemRecord): boolean => item.kind === "investigation" && leadingFindings(saidOf(item)?.said) !== undefined;
 
 /** What an item that ended on a no-change answer changed, and which steps ran: its answer is the result, and Build never started. */
 function noChangeRows(item: ItemRecord): ResultRow[] {

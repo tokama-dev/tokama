@@ -14,10 +14,12 @@ flow("a step that stopped at its limit explains itself: what the reviewer said, 
   await card.waitFor();
   expect(await card.locator(".stopped-title").innerText()).toContain("Review stopped at its limit");
   const fact = (label: string) => card.locator(".stopped-fact", { has: page.getByText(label, { exact: true }) }).locator("dd");
-  await expect.poll(() => fact("Reviewer said").innerText(), { message: "the verdict" }).toContain("Asked for changes · 1 must fix");
-  expect(await card.locator(".stopped-items code").allInnerTexts()).toEqual(["src/start-card.css:31"]);
+  await expect.poll(() => fact("Reviewer said").innerText(), { message: "the verdict" }).toContain("Asked for changes · 2 must fix");
+  // The two must-fix lines the reviewer wrote, each with its place in the code.
+  expect(await card.locator(".stopped-items code").allInnerTexts()).toEqual(["src/start-card.css:31", "src/start-card.test.tsx"]);
   expect(await fact("Reviewer said").innerText()).toContain("the start card changes layout while it fades out");
-  expect(await fact("Then").innerText()).toContain("Build fixed it in attempt 2 (checks passed).");
+  expect(await fact("Reviewer said").innerText()).toContain("no test checks that the card keeps its height while it fades");
+  expect(await fact("Then").innerText()).toContain("Build fixed them in attempt 2 (checks passed).");
   expect(await fact("Why it stopped").innerText()).toBe("Review may run once per round, so it has not checked the fix.");
   expect(await card.locator(".choices .btn").allInnerTexts()).toEqual(["Run Review again", "Stop", "End: no action needed"]);
   expect(await card.locator("a, script, img").count()).toBe(0);
@@ -27,14 +29,21 @@ flow("a step that stopped at its limit explains itself: what the reviewer said, 
 
   await card.getByRole("button", { name: "See Reviewer’s notes →" }).click();
   expect(await drawer(page).getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
-  await expect.poll(() => drawer(page).locator('.ot-step[aria-label="Review step · output"]').innerText(), { message: "the reviewer's notes" }).toContain("VERDICT: changes");
+  // The Review section leads with the verdict and the two must-fix rows; its notes are one closed line, and open on a click.
+  const step = drawer(page).locator('.ot-step[aria-label="Review step · output"]');
+  await expect.poll(() => step.locator(".sn-verdict").innerText(), { message: "the verdict" }).toContain("Changes needed · 2 must-fix");
+  expect(await step.locator(".sn-where").allInnerTexts()).toEqual(["src/start-card.css:31", "src/start-card.test.tsx"]);
+  expect(await step.locator(".st-heading, .step-output-text").count()).toBe(0);
+  await screenshot("73-review-section-drawer");
+  await step.getByRole("button", { name: /Other notes/ }).click();
+  await expect.poll(() => step.innerText(), { message: "the reviewer's notes" }).toContain("VERDICT: changes");
 
   // The full view pins the same card as a bar, labels on the left and the buttons on the right.
   await drawer(page).getByRole("button", { name: "Open full view" }).click();
   const bar = page.locator(".expanded .ex-decision.stopped");
   await bar.waitFor();
   expect(await page.locator(".expanded").getByRole("button", { name: "Stop", exact: true }).count()).toBe(1);
-  await expect.poll(() => bar.locator(".stopped-fact dd").first().innerText(), { message: "the verdict in the full view" }).toContain("Asked for changes · 1 must fix");
+  await expect.poll(() => bar.locator(".stopped-fact dd").first().innerText(), { message: "the verdict in the full view" }).toContain("Asked for changes · 2 must fix");
   const labels = await bar.locator(".stopped-fact dt").first().boundingBox();
   const buttons = await bar.locator(".stopped-actions").boundingBox();
   expect(labels!.x).toBeLessThan(buttons!.x);
@@ -57,4 +66,13 @@ flow("a step that stopped at its limit explains itself: what the reviewer said, 
     }, { message: "the line is below the pinned bar" })
     .toBe(true);
   await screenshot("72-stopped-log-full");
+
+  // Narrow windows: the review's rows and the card wrap; nothing scrolls sideways.
+  await page.locator(".expanded").getByRole("tab", { name: "Output" }).click();
+  for (const width of [900, 760]) {
+    await resize(width, 900);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(wide, `the page does not scroll sideways at ${width} px`).toBe(false);
+    await screenshot(`74-review-section-${width}`);
+  }
 });

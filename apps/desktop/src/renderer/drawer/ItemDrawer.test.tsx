@@ -2000,6 +2000,32 @@ describe("the card of a step that stopped", () => {
     expect(document.activeElement).not.toBe($$(".lg .sec-head")[2]);
   });
 
+  describe("with the must-fix lines the reviewer wrote", () => {
+    const review = { mustFix: [{ where: "src/start-card.css:41", what: "the rule sets <b>display</b> again" }, { what: "no test for the fade" }], moreMustFix: 0 };
+    const reviewed = (said: object | undefined) => ({ ...stoppedReview, steps: stoppedReview.steps.map((step, index) => (index === 3 ? { ...step, attempts: [{ ...step.attempts![0]!, ...(said === undefined ? {} : { said }) }] } : step)) }) as ItemRecord;
+    const said = (extra: object) => ({ source: "headline", headline: "Needs work.", points: [], morePoints: 0, bodyBytes: 200, ...extra });
+
+    it("shows those rows in place of what the summary of the text found, with their places, as text", async () => {
+      const item = reviewed(said({ review }));
+      const { bridge } = withOutput({ ok: true, data: { attempt: 1, text: REVIEW, truncated: false, summary } }, item);
+      await renderDrawer(bridge, item.id);
+      expect(facts()[0]).toEqual(["Reviewer said", "Asked for changes · 2 must fixsrc/start-card.css:41the rule sets <b>display</b> againno test for the fade"]);
+      expect($$(".stopped-items code").map((el) => el.textContent)).toEqual(["src/start-card.css:41"]);
+      expect($(".stopped b")).toBeNull();
+      expect(facts()[1]).toEqual(["Then", "✓Build fixed them in attempt 2 (checks passed)."]);
+    });
+
+    it.each([
+      ["an old record", undefined],
+      ["a review that listed none", said({ review: { mustFix: [], moreMustFix: 0 } })],
+    ])("%s keeps what the summary of the text found", async (_label, found) => {
+      const item = reviewed(found);
+      const { bridge } = withOutput({ ok: true, data: { attempt: 1, text: REVIEW, truncated: false, summary } }, item);
+      await renderDrawer(bridge, item.id);
+      expect(facts()[0]![1]).toBe("Asked for changes · 4 must fixsrc/start-card.css:31the card <b>shifts</b> while it fadessrc/a.ts:2twothree1 more in Reviewer’s notes");
+    });
+  });
+
   it("an output in an unknown format shows its first lines as written", async () => {
     const lines = ["Looks mostly fine. Two things:", "1) the fade timing feels off", "2) <img src=x onerror=alert(1)>"];
     const { bridge } = withOutput({ ok: true, data: { attempt: 1, text: lines.join("\n"), truncated: false, summary: { kind: "lines", format: "no_verdict", lines } } });
@@ -2315,6 +2341,101 @@ describe("ItemDrawer: an answer that needs no change", () => {
     const plain = { ...noChangeDone, steps: noChangeDone.steps.map((step, index) => (index === 0 ? { ...step, attempts: [{ attempt: 1, result: "passed", checks: [] }] } : step)) } as unknown as ItemRecord;
     await renderDrawer(fakeBridge([plain]).bridge, plain.id);
     expect(text(".rc-label")).toBe("Result");
+  });
+});
+
+describe("reviews and findings lead with what matters", () => {
+  const NOTES = "## Notes\nA long review <script>alert(1)</script>\nMore.";
+  const withOutput = (item: ItemRecord) => {
+    const fake = fakeBridge([item]);
+    const base = fake.query.getMockImplementation()!;
+    fake.query.mockImplementation(async (q: { type: string; itemId?: string; attempt?: number }) =>
+      q.type === "step_output" ? { ok: true as const, data: { attempt: q.attempt ?? 1, text: NOTES, truncated: false, summary: { kind: "lines", format: "none", lines: ["A long review"] } } } : base(q),
+    );
+    return fake;
+  };
+  const said = (extra: object) => ({ source: "headline", headline: "The fade works, but a slow reply leaks a timer.", points: [], morePoints: 0, bodyBytes: 300, ...extra });
+  const must = { mustFix: [{ where: "src/weather.js:41", what: "the 5 s timeout is never cleared <b>ever</b>" }, { what: "no test for the fallback" }], moreMustFix: 0 };
+  /** The limit-stop item with its Review attempt changed: how it ended and what the reviewer said. */
+  let made = 0;
+  const reviewed = (result: "passed" | "failed", found: object | undefined) =>
+    ({
+      ...stoppedReview,
+      // A new id each time: which steps are open is remembered per item.
+      id: `item_1a2b3c4d-0013-4a1b-8c1d-0000000001${String(++made).padStart(2, "0")}`,
+      state: "running",
+      decision: undefined,
+      steps: stoppedReview.steps.map((step, index) => (index === 3 ? { ...step, doneWhen: "reviewer approves", state: result === "passed" ? "passed" : "failed", attempts: [{ attempt: 1, result, checks: [], ...(found === undefined ? {} : { said: found }) }] } : step)),
+    }) as unknown as ItemRecord;
+  const reviewLine = () => $$(".ot > .sec-wrap > .sec-list > .sec > .sec-h > .sec-head").find((line) => line.querySelector(".sec-name")?.textContent === "Review")!;
+  const open = async () => {
+    await showTab("Output");
+    await click(reviewLine());
+  };
+
+  it("a review with must-fix lines: the closed line says the verdict and the first place; opened it leads with the rows, and its text is one closed line", async () => {
+    const item = reviewed("failed", said({ review: must }));
+    await renderDrawer(withOutput(item).bridge, item.id);
+    await showTab("Output");
+    expect(reviewLine().closest(".sec")?.querySelector(".sec-sum")?.textContent).toBe("Changes needed · 2 must-fix · src/weather.js:41");
+    await click(reviewLine());
+    expect(text(".sn-verdict")).toBe("✕Changes needed · 2 must-fix");
+    expect(text(".sn-headline")).toBe("The fade works, but a slow reply leaks a timer.");
+    expect($$(".sn-row").map((row) => row.textContent)).toEqual(["src/weather.js:41the 5 s timeout is never cleared <b>ever</b>", "no test for the fallback"]);
+    expect($$(".sn-where").map((el) => el.textContent)).toEqual(["src/weather.js:41"]);
+    expect(text(".sn-label")).toBe("Must fix· 2");
+    expect($(".sn-card b")).toBeNull();
+    expect($(".sn-grey")).toBeNull();
+    // The notes are behind one closed line with their size, and open on a click, as text.
+    const fold = $(".sn-card .plan-fold-line") as HTMLElement;
+    expect(fold.textContent).toMatch(/^Other notes/);
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect($(".step-output-text")).toBeNull();
+    await click(fold);
+    expect($(".step-output-text")?.textContent).toContain("A long review <script>alert(1)</script>");
+    expect($(".sn-card script")).toBeNull();
+  });
+
+  it("an approve with must-fix lines reads as changes needed, with a grey line that the loop went on", async () => {
+    const item = reviewed("passed", said({ review: must }));
+    await renderDrawer(withOutput(item).bridge, item.id);
+    await open();
+    expect(text(".sn-verdict")).toBe("✕Changes needed · 2 must-fix");
+    expect(text(".sn-grey")).toBe("The verdict line said approve, so Finish went on.");
+  });
+
+  it("a clean approve says nothing to fix, and all notes stay closed", async () => {
+    const item = reviewed("passed", said({ review: { mustFix: [], moreMustFix: 0 } }));
+    await renderDrawer(withOutput(item).bridge, item.id);
+    await showTab("Output");
+    expect(reviewLine().closest(".sec")?.querySelector(".sec-sum")?.textContent).toBe("Approved · nothing to fix");
+    await click(reviewLine());
+    expect(text(".sn-verdict")).toBe("✓Approved · nothing to fix");
+    expect($(".sn-label")).toBeNull();
+    expect($(".sn-card .plan-fold-line")?.textContent).toMatch(/^All notes/);
+    expect($(".sn-card .plan-fold-line")?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("changes without must-fix lines say so, and the notes are open", async () => {
+    const item = reviewed("failed", said({ review: { mustFix: [], moreMustFix: 0 } }));
+    await renderDrawer(withOutput(item).bridge, item.id);
+    await showTab("Output");
+    expect(reviewLine().closest(".sec")?.querySelector(".sec-sum")?.textContent).toBe("Changes needed");
+    await click(reviewLine());
+    expect(text(".sn-verdict")).toBe("✕Changes needed");
+    expect(text(".sn-grey")).toBe("Reviewer did not list what must be fixed. Its notes are open below.");
+    expect($(".sn-card .plan-fold-line")?.getAttribute("aria-expanded")).toBe("true");
+    expect($(".step-output-text")?.textContent).toContain("A long review");
+  });
+
+  it("a review from before the lines existed looks as it did: the line from its text, the text open", async () => {
+    const item = reviewed("failed", undefined);
+    await renderDrawer(withOutput(item).bridge, item.id);
+    await showTab("Output");
+    expect(reviewLine().closest(".sec")?.querySelector(".sec-sum")?.textContent).toBe("A long review");
+    await click(reviewLine());
+    expect($(".sn-card")).toBeNull();
+    expect($(".step-output-text")?.textContent).toContain("A long review");
   });
 });
 
