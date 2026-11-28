@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineClient } from "@tokama/client";
-import { DiagnosticsStore, EventsBatchSchema, err, manualClock, type ManualClock, ok, type PostFailure, type PostJsonOptions, type PostReply, SHARING_LIST_VERSION } from "@tokama/core";
+import { DiagnosticsStore, EventsBatchSchema, err, manualClock, type ManualClock, newId, ok,type PostFailure, type PostJsonOptions, type PostReply, SHARING_LIST_VERSION } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TELEMETRY_URLS } from "./event-batches.js";
 import { FIRST_SEND_MS, NEXT_BATCH_MS, SEND_INTERVAL_MS, type SharingSenderOptions, sharingSender } from "./sharing-send.js";
@@ -35,7 +35,27 @@ function record(count: number): void {
   }
 }
 
-type PostResult = ReturnType<typeof ok<PostReply | null>> | ReturnType<typeof err<PostFailure>>;
+/**
+ * Like `record(count)`, with one file write and one reopen of the store where `record` costs one file
+ * append each (2400 appends took seconds on a busy machine). The lines are copies of one real warning,
+ * each with its own id and a millisecond after the one before. The reopened store replaces `store`, so
+ * the sender gets a client over it.
+ */
+async function seed(count: number, state: { client: EngineClient | undefined }): Promise<void> {
+  record(1);
+  const file = join(dir, "entries.jsonl");
+  const warning = JSON.parse(readFileSync(file, "utf8").trim()) as { id: string; at: number };
+  store.close();
+  const lines = Array.from({ length: count - 1 }, () => {
+    clock.advance(1);
+    return JSON.stringify({ ...warning, id: newId("diag", clock.now()), at: clock.now() });
+  });
+  appendFileSync(file, `${lines.join("\n")}\n`);
+  store = await DiagnosticsStore.open({ dir, engineVersion: "0.1.0", machine: MACHINE, redaction: () => ({ codeRoots: [], paths: [], repoNames: [] }), clock });
+  state.client = storeClient(store).client;
+}
+
+type PostResult =ReturnType<typeof ok<PostReply | null>> | ReturnType<typeof err<PostFailure>>;
 const status = (code: number) => err<PostFailure>({ kind: "status", status: code });
 
 /** A sender over the store, with a fake post that records each call and answers what `reply` says (default: stored). */
@@ -342,10 +362,10 @@ describe("failures", () => {
 
 describe("batches", () => {
   it("splits at 2000 entries: the rest goes a minute later", async () => {
-    const { sender, events } = setup();
+    const { sender, events, state } = setup();
     await share(sender);
     sender.connected();
-    record(2400);
+    await seed(2400, state);
     await advance(FIRST_SEND_MS);
     expect(events()).toHaveLength(1);
     expect(EventsBatchSchema.parse(JSON.parse(events()[0]?.text ?? "")).events).toHaveLength(2000);
@@ -367,7 +387,7 @@ describe("Send now", () => {
       return ok<PostReply | null>({ id: "r_1", accepted: count - 1, dropped: 1 });
     };
     await share(sender);
-    record(2100);
+    await seed(2100, state);
     sender.connected();
     expect(await sender.sendNow()).toEqual({ ok: true, sent: 2100, dropped: 2 });
     expect(events()).toHaveLength(2);

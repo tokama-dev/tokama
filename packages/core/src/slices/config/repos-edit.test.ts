@@ -409,13 +409,22 @@ describe("first commit", () => {
     expect((await suggestRepo(options(), join(root, "sub"))) as { value: { firstCommit: unknown } }).toMatchObject({ value: { firstCommit: undefined } });
   });
 
-  it("refuses the home folder, and a folder with more than 5,000 files", async () => {
+  it("refuses a folder with more than 5,000 files", async () => {
     const path = folder("many", {});
     for (let i = 0; i < 5001; i++) writeFileSync(join(path, `f${i}`), "");
     const many = await suggestRepo(options(), path);
     expect(many).toMatchObject({ ok: true, value: { firstCommit: { refusal: expect.stringContaining("up to 5,000 files") } } });
-    expect(await setUpRepo(options(), { path })).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("up to 5,000 files") } });
+    expect(calls).toEqual([]);
+  });
 
+  it("does not set up git in a folder with more than 5,000 files", async () => {
+    const path = folder("many", {});
+    for (let i = 0; i < 5001; i++) writeFileSync(join(path, `f${i}`), "");
+    expect(await setUpRepo(options(), { path })).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("up to 5,000 files") } });
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses the home folder", async () => {
     const homeDir = folder("home-dir");
     const atHome = { ...options(), home: homeDir };
     expect(await suggestRepo(atHome, homeDir)).toMatchObject({ ok: true, value: { firstCommit: { refusal: expect.stringContaining("home folder") } } });

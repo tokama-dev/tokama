@@ -1,9 +1,9 @@
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync,mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock, type ManualClock } from "../../kernel/clock/index.js";
-import { DiagnosticEntrySchema, type DiagnosticId, type MachineFacts, MAX_DIAGNOSTICS_BYTES, SHARING_LIST_VERSION } from "../../kernel/schemas/index.js";
+import { DiagnosticEntrySchema, type DiagnosticId, type MachineFacts, MAX_DIAGNOSTICS_BYTES, newId, SHARING_LIST_VERSION } from "../../kernel/schemas/index.js";
 import { diagnosticsBody, diagnosticsDirOf, DiagnosticsStore, ENTRIES_FILE, entryBodyBytes, entryText, markStoppedByApp, OUTBOX_FILE, RUNNING_FILE, sampleEvents, SETTINGS_FILE, STOPPED_BY_APP_FILE, STOPPED_BY_APP_MAX_AGE_MS, type DiagnosticsStoreOptions } from "./index.js";
 import { FORBIDDEN, SENTINEL, SENTINEL_CONTEXT, sentinelStack } from "./testing.js";
 
@@ -31,6 +31,22 @@ function allFiles(): string {
 
 function lines(): unknown[] {
   return readFileSync(join(dir, ENTRIES_FILE), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/**
+ * Closes the store, adds `count` copies of its newest entry by one file write, and reopens it. Each
+ * copy has its own id and a millisecond after the one before. A `report` per entry is one file append
+ * each and can prune: thousands took seconds on a busy machine.
+ */
+async function fill(store: DiagnosticsStore, count: number, options: Partial<DiagnosticsStoreOptions> = {}): Promise<DiagnosticsStore> {
+  store.close();
+  const newest = lines().at(-1) as { id: string; at: number };
+  const copies = Array.from({ length: count }, () => {
+    clock.advance(1);
+    return JSON.stringify({ ...newest, id: newId("diag", clock.now()), at: clock.now() });
+  });
+  appendFileSync(join(dir, ENTRIES_FILE), `${copies.join("\n")}\n`);
+  return open(options);
 }
 
 /** The body that would send every stored entry, from the file. */
@@ -810,10 +826,13 @@ describe("DiagnosticsStore", () => {
 
   it("keeps the file within 2 MB by default, oldest dropped first", async () => {
     expect(MAX_DIAGNOSTICS_BYTES).toBe(2 * 1024 * 1024);
-    const store = await open();
+    let store = await open();
     // Long stacks, so the cap is passed well before the last entry.
     const stack = `Error: big\n${Array.from({ length: 29 }, (_, i) => `    at frame${i}${"x".repeat(90)} (node:internal/x:${i}:1)`).join("\n")}`;
-    for (let i = 0; i < 3000; i++) {
+    store.report({ type: "error", source: "renderer", where: "uncaught", stack });
+    // The first 2700 by one write; the last 300 are real reports, which prune as they pass the cap.
+    store = await fill(store, 2699);
+    for (let i = 0; i < 300; i++) {
       clock.advance(1);
       store.report({ type: "error", source: "renderer", where: "uncaught", stack });
     }
@@ -828,9 +847,12 @@ describe("DiagnosticsStore", () => {
   });
 
   it("counts the cap in bytes of the sent body, so a store full of small entries still goes out in one request", async () => {
-    const store = await open();
+    let store = await open();
     // Warnings have the most indentation for their size: the body is about 1.3 times the file.
-    for (let i = 0; i < 6000; i++) {
+    store.warning("engine", "index_rebuilt");
+    // The first 5800 by one write, the last 200 as real warnings.
+    store = await fill(store, 5799);
+    for (let i = 0; i < 200; i++) {
       clock.advance(1);
       store.warning("engine", "index_rebuilt");
     }

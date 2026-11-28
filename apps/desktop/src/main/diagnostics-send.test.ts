@@ -42,12 +42,13 @@ function record(count: number): DiagnosticId[] {
 }
 
 /**
- * Fills an empty store with `count` warnings by one file write and one reopen, where `record` costs one
- * file append each: 6000 appends took seconds on a busy machine. The lines are copies of one real
- * warning, each with its own id and a millisecond after the one before.
+ * Fills an empty store with `count` entries by one file write and one reopen, where `record` costs one
+ * file append each: 6000 appends took seconds on a busy machine. The lines are copies of the one real
+ * entry `add` records (a warning by default), each with its own id and a millisecond after the one before.
+ * `maxBytes` raises the store's size cap, for a store that must hold more than the default 2 MB.
  */
-async function seed(count: number): Promise<void> {
-  record(1);
+async function seed(count: number, add: () => void = () => record(1), maxBytes?: number): Promise<void> {
+  add();
   const file = join(dir, "entries.jsonl");
   const line = readFileSync(file, "utf8").trim();
   const warning = JSON.parse(line) as { id: string; at: number };
@@ -57,7 +58,7 @@ async function seed(count: number): Promise<void> {
     return JSON.stringify({ ...warning, id: newId("diag", clock.now()), at: clock.now() });
   });
   appendFileSync(file, `${lines.join("\n")}\n`);
-  store = await DiagnosticsStore.open({ dir, engineVersion: "0.1.0", machine: MACHINE, redaction: () => ({ codeRoots: [], paths: [], repoNames: [] }), clock });
+  store = await DiagnosticsStore.open({ dir, engineVersion: "0.1.0", machine: MACHINE, redaction: () => ({ codeRoots: [], paths: [], repoNames: [] }), clock, ...(maxBytes !== undefined && { maxBytes }) });
 }
 
 /** A local receiver: records each unpacked body and answers `status` (null: never answers). */
@@ -184,7 +185,7 @@ describe("diagnosticsService", () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it("cuts a full store into batches of at most 2000 entries and 2 MB, each valid, and deletes in chunks", async () => {
+  it("cuts a full store of small entries into batches of 2000 entries, each valid, and deletes in chunks", async () => {
     await seed(6000);
     const { urls, bodies } = await receiver();
     const send = service(storeClient(store).client, { urls });
@@ -193,12 +194,32 @@ describe("diagnosticsService", () => {
     expect(loaded.items.length).toBeGreaterThan(MAX_BATCH_EVENTS);
     const result = await send.send(loaded.items.map((item) => item.entry.id));
     expect(result).toMatchObject({ ok: true, sent: loaded.items.length });
-    expect(bodies.length).toBeGreaterThan(1);
-    for (const body of bodies) {
-      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(BATCH_LIMIT_BYTES);
-      expect(EventsBatchSchema.parse(JSON.parse(body)).events.length).toBeLessThanOrEqual(MAX_BATCH_EVENTS);
-    }
-    expect(bodies.flatMap((body) => EventsBatchSchema.parse(JSON.parse(body)).events)).toHaveLength(loaded.items.length);
+    const batches = bodies.map((body) => EventsBatchSchema.parse(JSON.parse(body)).events);
+    // The count decides: 6000 small entries are about 1.5 MB, under the byte limit.
+    expect(batches.map((events) => events.length)).toEqual([MAX_BATCH_EVENTS, MAX_BATCH_EVENTS, MAX_BATCH_EVENTS]);
+    for (const body of bodies) expect(Buffer.byteLength(body)).toBeLessThanOrEqual(BATCH_LIMIT_BYTES);
+    expect(batches.flat()).toHaveLength(loaded.items.length);
+    expect(store.list().entries).toEqual([]);
+  });
+
+  it("cuts a store of large entries at 2 MB, before 2000 entries", async () => {
+    const stack = `Error: big\n${Array.from({ length: 29 }, (_, i) => `    at frame${i}${"x".repeat(90)} (node:internal/x:${i}:1)`).join("\n")}`;
+    await seed(2500,() => store.report({ type: "error", source: "renderer", where: "uncaught", stack }), 16 * 1024 * 1024);
+    const { urls, bodies } = await receiver();
+    const send = service(storeClient(store).client, { urls });
+    const loaded = await send.load();
+    if (!loaded.ok) throw new Error("not loaded");
+    expect(loaded.items).toHaveLength(2500);
+    const result = await send.send(loaded.items.map((item) => item.entry.id));
+    expect(result).toMatchObject({ ok: true, sent: 2500 });
+    const batches = bodies.map((body) => EventsBatchSchema.parse(JSON.parse(body)).events);
+    // The bytes decide: 2500 entries are about 3.7 MB, so no batch holds as many as 2000, and each but the last is nearly full.
+    expect(batches.length).toBeGreaterThanOrEqual(2);
+    for (const events of batches) expect(events.length).toBeLessThan(MAX_BATCH_EVENTS);
+    const entryBytes = Buffer.byteLength(bodies[0] ?? "") / (batches[0]?.length ?? 1);
+    for (const body of bodies) expect(Buffer.byteLength(body)).toBeLessThanOrEqual(BATCH_LIMIT_BYTES);
+    for (const body of bodies.slice(0, -1)) expect(Buffer.byteLength(body)).toBeGreaterThan(BATCH_LIMIT_BYTES - 2 * entryBytes);
+    expect(batches.flat()).toHaveLength(2500);
     expect(store.list().entries).toEqual([]);
   });
 

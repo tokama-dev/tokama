@@ -236,11 +236,14 @@ describe("file names", () => {
   });
 
   it("stays within its cap and says that names are left out", async () => {
-    for (let i = 0; i < 2_000; i++) writeFileSync(join(repo, `some-quite-long-file-name-${String(i).padStart(5, "0")}.ts`), "x");
+    // Long names, so a few files pass the cap: 100 names of 200 bytes are 20,000 bytes.
+    const name = (i: number) => `${String(i).padStart(5, "0")}${"n".repeat(195)}`;
+    for (let i = 0; i < 100; i++) writeFileSync(join(repo, name(i)), "x");
     const { names } = await gather();
     expect(bytes(names)).toBeLessThanOrEqual(NAMES_CAP);
     expect(names.endsWith("... (more names are not listed)\n")).toBe(true);
-    expect(lines(names)[0]).toBe("some-quite-long-file-name-00000.ts");
+    expect(lines(names)[0]).toBe(name(0));
+    expect(lines(names).length).toBeLessThan(100);
   });
 
   it("lists every name when they fit the cap exactly, even within the room kept for the closing line", async () => {
