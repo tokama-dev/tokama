@@ -11,7 +11,7 @@ import { errnoCode } from "../../kernel/errno/index.js";
 import { readTextFile, replaceTextSync } from "../../kernel/fs-safe/index.js";
 import type { AiCliAdapter } from "../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import { AgentIdSchema } from "../../kernel/schemas/index.js";
+import { AgentIdSchema, SAFE_MODEL_NAME } from "../../kernel/schemas/index.js";
 import { type Agent, BUILTIN_AGENT_FILES, loadAgents, parseAgentFile } from "./agents.js";
 import { MAX_CONFIG_BYTES } from "./read.js";
 import { loadRepos } from "./repos.js";
@@ -37,7 +37,7 @@ export interface SetAgentToolInput {
 }
 
 /** What goes in a `model:` line without quotes: names such as `opus`, `gpt-6.2-sol`, `qwen3-coder:30b`, `org/model`. */
-const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
+const SAFE_MODEL = SAFE_MODEL_NAME;
 const MAX_MODEL = 100;
 
 const FENCE = /^---[ \t]*\r?$/;

@@ -38,7 +38,7 @@ describe("parseCodexModels", () => {
   });
 
   it("leaves out a model name an agent file would refuse, and a repeated one", () => {
-    const text = JSON.stringify({ models: [{ slug: "two words", visibility: "list", priority: 1 }, { slug: "-flag", visibility: "list", priority: 2 }, { slug: "ok", visibility: "list", priority: 3 }, { slug: "ok", visibility: "list", priority: 4 }] });
+    const text = JSON.stringify({ models: [{ slug: "two words", visibility: "list", priority: 1 }, { slug: "-flag", visibility: "list", priority: 2 }, { slug: ".hidden", visibility: "list", priority: 2 }, { slug: "a#b", visibility: "list", priority: 2 }, { slug: "ok", visibility: "list", priority: 3 }, { slug: "ok", visibility: "list", priority: 4 }] });
     expect(parseCodexModels(text)).toEqual({ models: [{ id: "ok" }], defaultModel: "ok" });
   });
 

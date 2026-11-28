@@ -32,7 +32,9 @@ export function modelLists(runner: ProcessRunner): ModelsOf {
   const kept = new Map<string, Promise<ModelsAnswer>>();
   return (adapter, health, path) => {
     if (adapter.models === undefined) return Promise.resolve({ problem: `${adapter.name} has no model list.` });
-    if (cliState(health) === "no_answer") return Promise.resolve({ problem: `Tokama could not check ${adapter.name}, so it cannot list its models. Check again in a moment.` });
+    const state = cliState(health);
+    if (state === "no_answer") return Promise.resolve({ problem: `Tokama could not check ${adapter.name}, so it cannot list its models. Check again in a moment.` });
+    if (state === "not_installed") return Promise.resolve({ problem: `${adapter.name} is not installed, so Tokama cannot list its models.` });
     const key = `${adapter.id}\0${path ?? ""}\0${health?.version ?? ""}`;
     const known = kept.get(key);
     if (known !== undefined) return known;

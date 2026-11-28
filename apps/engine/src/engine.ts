@@ -657,7 +657,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     const sampleAccess: NonNullable<TemplateFiles["agentAccess"]> = (template, agentId) => (isSample(template) ? sampleAgentAccess(agentId) : undefined);
     const sampleTool: NonNullable<TemplateFiles["agentTool"]> = (template, agentId) => {
       const access = isSample(template) ? sampleAgentAccess(agentId) : undefined;
-      return access?.cliId === undefined || sample === undefined ? undefined : agentTool({ name: access.name, cliId: access.cliId }, sample.setup.health.clis);
+      return access?.cliId === undefined || sample === undefined ? undefined : agentTool({ name: access.name, cliId: access.cliId, limits: { commands: access.commands } }, sample.setup.health.clis);
     };
     if (options.home === undefined) return { loads: samples, repoPath: () => undefined, agentAccess: sampleAccess, agentTool: sampleTool };
     const config = await loadConfig(options.home);

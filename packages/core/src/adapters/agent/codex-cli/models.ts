@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { z } from "zod";
 import type { AiCliModelList } from "../../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../../kernel/process/index.js";
+import { SAFE_MODEL_NAME } from "../../../kernel/schemas/index.js";
 import { CODEX_CLI_COMMAND, NO_DAEMON, NO_DAEMON_FEATURE } from "./command.js";
 
 /** The most output read from the call; more is a CLI Tokama does not understand. */
@@ -27,8 +28,8 @@ const ListSchema = z.object({
   ),
 });
 
-// The rule the agent file's `model:` line has: one word, not starting with "-".
-const usable = (slug: string): boolean => slug.length > 0 && slug.length <= 100 && !slug.startsWith("-") && !/\s/.test(slug);
+// A model the list offers must be one `set_agent_tool` accepts.
+const usable = (slug: string): boolean => slug.length <= 100 && SAFE_MODEL_NAME.test(slug);
 
 /** The shown models of `codex debug models --bundled` output, best first; the first is the default. Never throws. */
 export function parseCodexModels(text: string): CodexModelsResult {

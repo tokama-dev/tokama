@@ -55,6 +55,14 @@ describe("toolProblem and agentTool", () => {
     expect(toolProblem("Builder", "codex-cli", sandbox, list)).toBe("Builder runs on Codex CLI, which needs a fix. Codex CLI's sandbox cannot run here. Install bubblewrap.");
   });
 
+  it("lets a step with no command list run on a Claude Code that needs a fix, and stops one with a list; Codex CLI stops both", () => {
+    const oldClaude: CliHealth = { ...claude, version: "2.1.294", message: "Claude Code 2.1.294 is older than 2.1.315." };
+    const plain = { name: "Reviewer", cliId: "claude-code" as const, limits: { commands: [] } };
+    expect(agentTool(plain, [oldClaude], list)).toEqual({ cliId: "claude-code", state: "needs_fix" });
+    expect(agentTool({ ...plain, limits: { commands: ["pnpm test:*"] } }, [oldClaude], list)?.problem).toContain("too old");
+    expect(agentTool({ name: "Reviewer", cliId: "codex-cli", limits: { commands: [] } }, [old], list)?.problem).toContain("too old");
+  });
+
   it("builds the tool of a step: the CLI, its state and the sentence when there is one", () => {
     expect(agentTool({ name: "Builder", cliId: "claude-code" }, [claude], list)).toEqual({ cliId: "claude-code", state: "ready" });
     expect(agentTool({ name: "Builder", cliId: "codex-cli" }, [old], list)).toEqual({ cliId: "codex-cli", state: "needs_fix", problem: expect.stringContaining("too old") });

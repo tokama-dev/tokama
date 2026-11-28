@@ -150,6 +150,13 @@ describe("modelLists", () => {
     expect(cli.calls.count).toBe(0);
   });
 
+  it("does not start a CLI that is not installed to ask for its models", async () => {
+    const cli = adapter([async () => list]);
+    const answer = await modelLists(runner)(cli, { cliId: "codex-cli", installed: false, loggedIn: false }, undefined);
+    expect(answer).toEqual({ problem: expect.stringContaining("not installed") });
+    expect(cli.calls.count).toBe(0);
+  });
+
   it("says so for a CLI with no model list", async () => {
     // fakeAiCli has no `models`.
     expect(await modelLists(runner)(fakeAiCli(), undefined, undefined)).toEqual({ problem: expect.stringContaining("no model list") });

@@ -50,10 +50,13 @@ export function cliReadiness(cliId: AiCliId, clis: readonly CliHealth[], list: r
  * time: a slow CLI is not a missing one, so Start goes on and the step fails by itself if it must).
  * The sentence names the agent and the tool so a screen can show it as it is.
  */
-export function toolProblem(agentName: string, cliId: AiCliId, health: CliHealth | undefined, list: readonly AiCliAdapter[] = aiCliAdapters): string | undefined {
+export function toolProblem(agentName: string, cliId: AiCliId, health: CliHealth | undefined, list: readonly AiCliAdapter[] = aiCliAdapters, hasCommands = true): string | undefined {
   const adapter = list.find((candidate) => candidate.id === cliId);
   const name = cliName(cliId, list);
-  switch (cliState(health)) {
+  const state = cliState(health);
+  // A CLI whose health problem stops only calls with a command list (Claude Code) still runs the other steps.
+  if (state === "needs_fix" && !hasCommands && adapter?.healthProblemStopsOnlyCommands === true) return undefined;
+  switch (state) {
     case "ready":
     case "not_checked":
     case "no_answer":
@@ -76,10 +79,10 @@ export function toolProblem(agentName: string, cliId: AiCliId, health: CliHealth
 }
 
 /** The tool of an agent's steps and how far it can run now; undefined for a CLI this build has no adapter for. */
-export function agentTool(agent: Pick<Agent, "name" | "cliId">, clis: readonly CliHealth[], list: readonly AiCliAdapter[] = aiCliAdapters): AgentTool | undefined {
+export function agentTool(agent: Pick<Agent, "name" | "cliId"> & { readonly limits?: Pick<Agent["limits"], "commands"> }, clis: readonly CliHealth[], list: readonly AiCliAdapter[] = aiCliAdapters): AgentTool | undefined {
   if (!list.some((adapter) => adapter.id === agent.cliId)) return undefined;
   const health = clis.find((entry) => entry.cliId === agent.cliId);
-  const problem = toolProblem(agent.name, agent.cliId, health, list);
+  const problem = toolProblem(agent.name, agent.cliId, health, list, agent.limits === undefined || agent.limits.commands.length > 0);
   return { cliId: agent.cliId, state: cliState(health), ...(problem === undefined ? {} : { problem: problem.slice(0, 1000) }) };
 }
 

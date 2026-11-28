@@ -17,6 +17,8 @@ export const claudeCodeAdapter: AiCliAdapter = {
   loginCommand: LOGIN_COMMAND,
   updateCommand: UPDATE_COMMAND,
   minimumVersion: SHELL_CALLS_FROM,
+  // Only a call with a command list runs inside the sandbox and needs the newer version.
+  healthProblemStopsOnlyCommands: true,
   createRuntime: (options) => createClaudeCodeRuntime(options),
   status: (options) => claudeCodeStatus(options),
   launch: claudeCodeLaunch,

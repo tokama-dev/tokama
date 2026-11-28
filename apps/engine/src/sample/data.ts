@@ -218,7 +218,7 @@ function withAccess<T extends { steps: readonly { agentId?: string }[] }>(templa
     steps: template.steps.map((step) => {
       const agentAccess = step.agentId === undefined ? undefined : access[step.agentId as keyof typeof access];
       if (agentAccess === undefined) return step;
-      const tool = agentTool(agentAccess, clis);
+      const tool = agentTool({ name: agentAccess.name, cliId: agentAccess.cliId, limits: { commands: agentAccess.commands } }, clis);
       return { ...step, agentAccess, ...(tool !== undefined && { agentTool: tool }) };
     }),
   };

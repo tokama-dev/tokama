@@ -15,6 +15,9 @@ const words = z.array(z.string().min(1).max(4000)).max(50);
  */
 export const AiCliStateSchema = z.enum(["ready", "needs_fix", "not_installed", "not_logged_in", "no_answer", "not_checked"]);
 
+/** What a model name may be when Tokama writes it into an agent file or lists it: one word of letters, digits and `. _ - : / @ +`, starting with a letter or digit. */
+export const SAFE_MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
+
 /** A model an agent can name on a CLI. */
 export const AiCliModelSchema = z.strictObject({
   /** What goes in an agent file's `model:` line. */

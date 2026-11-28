@@ -695,6 +695,13 @@ describe("the tool of each step", () => {
     expect(await startQuickFix(client)).toEqual({ ok: false, error: { code: "invalid_request", message: "Builder runs on Codex CLI 0.169.0, which is too old. Tokama needs 0.172.0 or newer." } });
   });
 
+  it("still starts a step with no command list on a Claude Code that needs a fix, which only command steps need", SLOW, async () => {
+    const old = { cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.294", message: "Claude Code 2.1.294 is older than 2.1.315." } as const;
+    const { client } = await engine(scripted([{ writes: { "greeting.txt": "hello world\n" } }]), undefined, { checks: checksWith([old]) });
+    const started = await startQuickFix(client);
+    expect(started.ok).toBe(true);
+  });
+
   it("starts work on a machine that has only Codex CLI, once the agent runs on it", SLOW, async () => {
     personalBuilder("codex-cli", "gpt-6.2-sol");
     const runtime = scripted([{ writes: { "greeting.txt": "hello world\n" } }]);

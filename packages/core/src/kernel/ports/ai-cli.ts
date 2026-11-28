@@ -78,6 +78,8 @@ export interface AiCliAdapter {
   /** What a person types in a terminal to sign in. */
   readonly loginCommand: string;
   readonly updateCommand?: string;
+  /** True: a health problem (too old, no sandbox) stops only the steps whose agent has a command list; the others still run. Absent: it stops every step. */
+  readonly healthProblemStopsOnlyCommands?: boolean;
   /** The oldest version that runs everything Tokama asks of it. */
   readonly minimumVersion?: string;
   /** Absent: this CLI cannot run agents yet, so `collectAiCliAdapters` leaves the adapter out and the engine lists the CLI as not supported. */
