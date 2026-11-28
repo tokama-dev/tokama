@@ -24,14 +24,14 @@ afterEach(() => {
 const dialog = () => container.querySelector("dialog[aria-label='Tokama stopped unexpectedly']");
 const click = (name: string) => act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent === name)?.click());
 
-function start(options: { crashWaiting?: boolean; askAfterCrash?: boolean } = {}) {
+function start(options: { crashWaiting?: boolean; askAfterCrash?: boolean; sharing?: boolean } = {}) {
   let crashWaiting = options.crashWaiting ?? true;
   // The crash entries on disk: the prompt's flag is "not seen yet", an entry stays until it is sent or deleted.
   let crashEntries = options.crashWaiting === false ? 0 : 1;
   const fake = fakeBridge(CONNECTED, {
     reply: (query): Reply | undefined => {
       if (query.type === "diagnostics_list") return { ok: true, data: { entries: Array.from({ length: crashEntries }, () => ({ type: "crash" })), truncated: false } };
-      return query.type === "diagnostics_settings" ? { ok: true, data: { collect: true, crashWaiting, sharing: { answer: "dont_share", listVersion: null, answeredAt: 1, asked: 0 }, supportId: null, sharingSince: null, pendingForget: [] } } : undefined;
+      return query.type === "diagnostics_settings" ? { ok: true, data: { collect: true, crashWaiting, sharing: options.sharing === true ? { answer: "share", listVersion: 1, answeredAt: 1, asked: 0 } : { answer: "dont_share", listVersion: null, answeredAt: 1, asked: 0 }, supportId: options.sharing === true ? "support_5c7e3b0a-4f1d-4c2a-9a6e-1b2c3d4e5f60" : null, sharingSince: null, pendingForget: [] } } : undefined;
     },
     commandReply: (command) => {
       if ((command as { crashSeen?: true }).crashSeen) crashWaiting = false;
@@ -42,7 +42,10 @@ function start(options: { crashWaiting?: boolean; askAfterCrash?: boolean } = {}
   return {
     ...fake,
     show,
-    crash: () => (crashWaiting = true),
+    crash: () => {
+      crashWaiting = true;
+      crashEntries = 1;
+    },
     /** The user deleted or sent the crash entry. */
     clear: async () => {
       crashEntries = 0;
@@ -126,6 +129,21 @@ describe("crash prompt", () => {
     root = createRoot(container);
     await start({ askAfterCrash: false }).show();
     expect(settings().querySelector(".badge")).toBeNull();
+  });
+
+  it("does not ask while sharing is on, and puts no ! on Settings: the crash entry goes by itself", async () => {
+    const app = start({ sharing: true });
+    await app.show();
+    expect(dialog()).toBeNull();
+    expect([settings().getAttribute("aria-label"), settings().querySelector(".badge")]).toEqual(["Settings", null]);
+    expect(app.command).not.toHaveBeenCalledWith({ type: "diagnostics_settings", crashSeen: true });
+  });
+
+  it("does not ask for a crash entry a send took, which the engine still counts as not seen", async () => {
+    const app = start();
+    await app.clear();
+    await app.show();
+    expect(dialog()).toBeNull();
   });
 
   it("shows once a crash is recorded while the app runs", async () => {

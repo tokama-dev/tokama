@@ -547,6 +547,8 @@ export class DiagnosticsStore {
         renewed = true;
       }
     }
+    // Collecting cannot be off while the answer is Share: the page says it is on and offers no switch.
+    if (next.sharing.answer === "share" && (change.collect === false || change.sharing === "share")) next.collect = true;
     if (change.resetSupportId === true && next.supportId !== null && !renewed) renew();
     // Entries from before the answer may be added only while no second id exists to link them to.
     if (change.includeEarlier === true && next.supportId !== null && next.idsMade <= 1) next.sharingSince = 0;

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
+import type { TokamaBridge } from "../src/shared/bridge.js";
 import { flow, type Session } from "./harness.js";
 
 interface Received {
@@ -22,9 +23,10 @@ const server = createServer((request, response) => {
   const chunks: Buffer[] = [];
   request.on("data", (chunk: Buffer) => chunks.push(chunk));
   request.on("end", () => {
-    received.push({ headers: request.headers, body: gunzipSync(Buffer.concat(chunks)).toString("utf8") });
+    const body = gunzipSync(Buffer.concat(chunks)).toString("utf8");
+    received.push({ headers: request.headers, body });
     response.writeHead(status, { "content-type": "application/json" });
-    response.end(status < 300 ? '{"id":"rep_e2e"}' : '{"error":"daily budget used up"}');
+    response.end(status < 300 ? `{"id":"rep_e2e","accepted":${(JSON.parse(body) as { events: unknown[] }).events.length},"dropped":0}` : '{"error":"daily budget used up"}');
   });
 });
 
@@ -54,7 +56,7 @@ async function openDiagnostics(page: Page): Promise<void> {
 const rows = (page: Page) => page.locator(".dg-entry").allInnerTexts();
 const statusLine = (page: Page) => page.locator(".dg-status").innerText();
 
-flow("reads an entry, marks Settings for the waiting crash report only, and clears them all", async ({ page, screenshot }) => {
+flow("reads an entry, marks Settings for the waiting crash report only, and clears them all", async ({ page, resize, screenshot }) => {
   // Ten entries wait, and one is a crash report: the gear says that one, never the count.
   await expect.poll(() => settingsButton(page).getAttribute("aria-label")).toBe("Settings · Tokama stopped unexpectedly. Send the report?");
   expect(await settingsButton(page).locator(".badge").allInnerTexts()).toEqual(["!"]);
@@ -72,7 +74,18 @@ flow("reads an entry, marks Settings for the waiting crash report only, and clea
   expect(text).toContain("node:internal/process/task_queues");
   expect(text).not.toContain("/opt/tokama");
   await page.getByRole("button", { name: `Send all (${SAMPLE_COUNT})` }).waitFor();
+  // Sharing is off (D2): the line says so, the Sent column is empty, Send all is the filled button, and the switch shows.
+  expect(await page.locator(".dg-line").innerText()).toContain("Sharing is off. Nothing is sent until you press Send all.");
+  expect(await page.locator(".dg-sent").allInnerTexts()).toEqual(Array(SAMPLE_COUNT).fill(""));
+  expect(await page.getByRole("button", { name: /^Send all/ }).evaluate((node) => node.className)).toContain("btn-primary");
+  expect(await page.getByRole("switch", { name: "Collect diagnostics" }).count()).toBe(1);
   await screenshot("14-diagnostics");
+  for (const width of [900, 760]) {
+    await resize(width, 800);
+    expect(await page.locator(".dg").evaluate((node) => node.scrollWidth <= node.clientWidth), `no sideways scroll at ${width}`).toBe(true);
+    await screenshot(`14-diagnostics-off-${width}`);
+  }
+  await resize(1200, 800);
 
   await page.getByRole("button", { name: "Clear all" }).click();
   await page.getByRole("heading", { name: "Nothing waiting" }).waitFor();
@@ -88,11 +101,19 @@ flow("sends every entry in one gzipped request and removes them after the receiv
   await openDiagnostics(page);
   // A filter changes only the view.
   await page.getByRole("radio", { name: /^Usage/ }).click();
-  // The page lists the session, agent call and item outcome entries under Usage for now.
-  expect(await rows(page)).toHaveLength(6);
+  // Usage: the start of Tokama and the two daily summaries. The agent calls and the item outcome are Agent runs.
+  expect(await rows(page)).toHaveLength(3);
+  await page.getByRole("radio", { name: /^Agent run/ }).click();
+  expect(await rows(page)).toHaveLength(3);
+  await page.locator(".dg-entry").first().click();
+  expect(JSON.parse(await page.locator(".dg-text").innerText())).toMatchObject({ type: expect.stringMatching(/^(agent_call|item_outcome)$/) });
   await page.getByRole("button", { name: `Send all (${SAMPLE_COUNT})` }).click();
-  await page.getByText(`Sent ${SAMPLE_COUNT} entries. They were removed from this Mac.`).waitFor();
+  await page.getByText(`Sent ${SAMPLE_COUNT} entries. They were removed from this computer.`).waitFor();
   expect(await statusLine(page)).toContain("✓");
+  // Sharing is off: the result ends with the report id to give us, and a Copy button.
+  expect(await page.locator(".dg-report").innerText()).toBe("rep_e2e");
+  await page.locator(".dg-status").getByRole("button", { name: "Copy report id" }).waitFor();
+  expect(await page.locator(".dg-status").innerText()).toContain("Send this id when you report a problem.");
   await page.getByRole("heading", { name: "Nothing waiting" }).waitFor();
   await screenshot("14-diagnostics-sent");
 
@@ -144,6 +165,131 @@ flow("saves exactly what Send all would send to a file", async ({ app, page, tmp
   expect(saved).toBe(`{"entries": [\n${texts.join(",\n")}\n]}\n`);
   expect(received).toEqual([]);
 });
+
+const ASK = { sharing: "ask" } as const;
+type Window = { tokama: TokamaBridge };
+
+/** Answers Share to the first-start question. */
+async function share(page: Page): Promise<void> {
+  const question = page.getByRole("dialog", { name: "Share usage and diagnostics with Tokama?" });
+  await question.waitFor();
+  await question.getByRole("button", { name: "Share", exact: true }).click();
+  await question.waitFor({ state: "detached" });
+  // The line that confirms the answer goes by itself; the screenshots are taken after it is gone.
+  await page.locator(".sharing-line").waitFor({ state: "detached" });
+}
+
+const sentCells = (page: Page) => page.locator(".dg-sent").allInnerTexts();
+const sendNowButton = (page: Page, waiting: number) => page.getByRole("button", { name: `Send now (${waiting} waiting)` });
+
+flow(
+  "sharing on: the line, the Sent column, Send these N too and an outlined Send now, with no Send all and no Collect switch",
+  async ({ page, resize, screenshot }) => {
+    await share(page);
+    await openDiagnostics(page);
+    const line = page.locator(".dg-line");
+    // The ten sample entries were recorded before the answer: they are here, and none was sent.
+    await expect.poll(() => line.innerText()).toMatch(/^.?\s*Sharing is on since today \d\d:\d\d\. 10 entries from before that are still here and were not sent\./);
+    expect(await sentCells(page)).toEqual(Array(SAMPLE_COUNT).fill(expect.stringContaining("Not sent")));
+    expect(await page.getByRole("button", { name: /^Send all/ }).count()).toBe(0);
+    expect(await page.getByRole("switch").count()).toBe(0);
+    expect(await page.locator(".dg-collect-note").innerText()).toBe("Collecting is on while sharing is on. Turn sharing off");
+    expect(await page.getByRole("radio", { name: /^Agent run/ }).innerText()).toContain("3");
+    expect(await sendNowButton(page, 0).isDisabled()).toBe(true);
+    expect(await sendNowButton(page, 0).evaluate((node) => node.className)).toContain("btn-secondary");
+    expect(await page.getByRole("button", { name: "Clear the list" }).count()).toBe(1);
+    // Nothing leaves until a send: the offer is not a send.
+    expect(received).toEqual([]);
+    await screenshot("14-diagnostics-sharing-earlier");
+    for (const width of [900, 760]) {
+      await resize(width, 800);
+      expect(await page.locator(".dg").evaluate((node) => node.scrollWidth <= node.clientWidth), `no sideways scroll at ${width}`).toBe(true);
+      await screenshot(`14-diagnostics-sharing-earlier-${width}`);
+    }
+    await resize(1200, 800);
+
+    // The engine takes the earlier entries in: they wait for the next send, and the offer is gone.
+    await page.getByRole("button", { name: "Send these 10 too" }).click();
+    await sendNowButton(page, SAMPLE_COUNT).waitFor();
+    await expect.poll(() => line.innerText()).toMatch(/Sharing is on\. Entries are sent by themselves, about every 30 minutes\.\s*Nothing sent yet · 10 waiting/);
+    expect(await sentCells(page)).toEqual(Array(SAMPLE_COUNT).fill(expect.stringContaining("Waiting")));
+    expect(await page.getByRole("button", { name: /^Send these/ }).count()).toBe(0);
+    await screenshot("14-diagnostics-sharing-waiting");
+
+    // Send now: one shared batch, every entry marked with its time, nothing waiting.
+    await sendNowButton(page, SAMPLE_COUNT).click();
+    await sendNowButton(page, 0).waitFor();
+    expect(received).toHaveLength(1);
+    const batch = JSON.parse(received[0]?.body ?? "") as { mode: string; supportId: string; events: unknown[] };
+    expect(batch).toMatchObject({ mode: "shared", supportId: expect.stringMatching(/^support_/) });
+    expect(batch.events).toHaveLength(SAMPLE_COUNT);
+    expect(await sentCells(page)).toEqual(Array(SAMPLE_COUNT).fill(expect.stringMatching(/Sent\s+\d\d:\d\d$/)));
+    await expect.poll(() => line.innerText()).toMatch(/Last sent today \d\d:\d\d · nothing waiting/);
+    expect(await sendNowButton(page, 0).isDisabled()).toBe(true);
+    // The entry stays readable, and says it was sent.
+    await page.locator(".dg-entry").first().click();
+    expect(await page.locator(".dg-detail-sent").innerText()).toMatch(/Sent Today \d\d:\d\d · Sent by itself at that time\./);
+    await screenshot("14-diagnostics-sharing-sent");
+    await resize(900, 800);
+    await screenshot("14-diagnostics-sharing-sent-900");
+    await resize(760, 800);
+    await screenshot("14-diagnostics-sharing-sent-760");
+  },
+  "sample",
+  undefined,
+  ASK,
+);
+
+flow(
+  "sharing on: a failed send says since when and why, and Try now sends it",
+  async ({ page, screenshot }) => {
+    status = 503;
+    await share(page);
+    await openDiagnostics(page);
+    await page.getByRole("button", { name: "Send these 10 too" }).click();
+    await sendNowButton(page, SAMPLE_COUNT).click();
+    const line = page.locator(".dg-line");
+    await expect.poll(() => line.innerText()).toMatch(/^.?\s*Could not send since today \d\d:\d\d\. The server is busy today; try tomorrow\. 10 entries wait here\. Tokama tries again in 1 hour\.\s*Try now$/);
+    expect(received).toHaveLength(1);
+    // Nothing was marked: every entry still waits.
+    expect(await sentCells(page)).toEqual(Array(SAMPLE_COUNT).fill(expect.stringContaining("Waiting")));
+    await screenshot("14-diagnostics-sharing-failed");
+    status = 201;
+    await page.getByRole("button", { name: "Try now" }).click();
+    await expect.poll(() => line.innerText()).toMatch(/Last sent today \d\d:\d\d · nothing waiting/);
+    expect(received).toHaveLength(2);
+  },
+  "sample",
+  undefined,
+  ASK,
+);
+
+flow(
+  "sharing on: no crash prompt and no ! on Settings, because the crash entry is sent by itself",
+  async (session) => {
+    const { page } = session;
+    await share(page);
+    crashEngine(session);
+    await expect.poll(async () => (await session.connection()).status === "connected" && session.engine()?.pid !== undefined, { timeout: 30_000 }).toBe(true);
+    await page.locator(".rail").waitFor();
+    // The engine did record the crash, and would ask without sharing: the flag says a crash is not yet seen.
+    await expect
+      .poll(() => page.evaluate(async () => ((await (globalThis as unknown as Window).tokama.query({ type: "diagnostics_settings" })) as { ok: boolean; data: { crashWaiting: boolean } }).data.crashWaiting))
+      .toBe(true);
+    await new Promise((done) => setTimeout(done, 1500));
+    expect(await prompt(page).count()).toBe(0);
+    expect(await settingsButton(page).getAttribute("aria-label")).toBe("Settings");
+    expect(await settingsButton(page).locator(".badge").count()).toBe(0);
+    // It goes by itself: the next send takes it.
+    const sent = await page.evaluate(() => (globalThis as unknown as Window).tokama.sendSharingNow());
+    expect(sent).toMatchObject({ ok: true });
+    const types = received.flatMap((request) => (JSON.parse(request.body) as { events: { type: string }[] }).events.map((event) => event.type));
+    expect(types).toContain("crash");
+  },
+  "sample",
+  undefined,
+  ASK,
+);
 
 /** Kills the sample engine without a clean stop; the app starts a new one, which finds the crash. */
 function crashEngine(session: Session): void {

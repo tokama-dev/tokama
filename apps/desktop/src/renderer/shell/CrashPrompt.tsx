@@ -1,6 +1,7 @@
 // The crash prompt: after Tokama or its engine stopped unexpectedly, the next start asks once
 // whether to send a report. Review and send opens Settings > Diagnostics; nothing is sent from here.
-// Every button marks the crash seen, so it asks once per crash, and at most once per run.
+// Every button marks the crash seen, so it asks once per crash, and at most once per run. It does not
+// ask while sharing is on: the crash entry is sent by itself then.
 import { useEffect, useRef, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { Button } from "../ui/Button.js";
@@ -32,8 +33,12 @@ export function useCrashPrompt(bridge: TokamaBridge, connection: ConnectionState
     let current = true;
     bridge
       .query({ type: "diagnostics_settings" })
-      .then((reply) => {
-        if (!current || shown.current || !reply.ok || !reply.data.crashWaiting) return;
+      .then(async (reply) => {
+        // While sharing is on the crash entry is sent by itself: nothing to ask.
+        if (!current || shown.current || !reply.ok || !reply.data.crashWaiting || reply.data.sharing.answer === "share") return;
+        // A crash entry that a send took earlier (sharing was on, then off) waits for nothing.
+        const unsent = await bridge.query({ type: "diagnostics_list", types: ["crash"], unsent: true, limit: 1 });
+        if (!current || shown.current || !unsent.ok || unsent.data.entries.length === 0) return;
         shown.current = true;
         setOpen(true);
       })

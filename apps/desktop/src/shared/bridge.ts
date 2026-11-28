@@ -1,7 +1,7 @@
 // The contract between the main process, the preload bridge and the renderer. Types and
 // constants only: the renderer and the sandboxed preload import nothing else from outside.
 import type { ClientEvent, CommandReply, QueryReply } from "@tokama/client";
-import type { CommandInput, DiagnosticEntry, PostFailure, QueryInput, UsageAction } from "@tokama/core";
+import type { CommandInput, DiagnosticEntry, EntryMark, PostFailure, QueryInput, UsageAction } from "@tokama/core";
 import type { AwayInfo, DesktopState, LayoutPatch, NotificationSettings, SoundName, SoundSet } from "./desktop-state.js";
 import type { InstallResult, UpdateState } from "./update.js";
 import type { Note } from "./whats-new.js";
@@ -90,6 +90,7 @@ export const CHANNELS = {
   sendSharingNow: "tokama:sharing:send-now",
   resetSupportId: "tokama:sharing:reset-id",
   includeEarlier: "tokama:sharing:include-earlier",
+  getSharingStatus: "tokama:sharing:status",
   getWhatsNew: "tokama:whats-new:get",
   closeWhatsNew: "tokama:whats-new:close",
   getUpdate: "tokama:update:get",
@@ -172,10 +173,11 @@ export interface AttemptFileName {
 /** Whether a file opened; the message says why not, in plain words. */
 export type OpenResult = { readonly ok: true } | { readonly ok: false; readonly message: string };
 
-/** A waiting diagnostics entry and its text: exactly what Send all and Save as file put out for it. */
+/** A diagnostics entry and its text: exactly what Send all and Save as file put out for it. `mark`: a send took it (sent), or the receiver refused it three times (not_sent). */
 export interface DiagnosticsItem {
   readonly entry: DiagnosticEntry;
   readonly text: string;
+  readonly mark?: EntryMark;
 }
 
 /** Every waiting diagnostics entry, newest first. */
@@ -230,6 +232,15 @@ export interface SharingInfo {
  * sent: `done` (the receiver deleted it) or `pending` (it could not be reached; the request is kept and tried again).
  */
 export type SharingAnswerResult = { readonly ok: true; readonly forget?: "done" | "pending" } | { readonly ok: false; readonly reason: "not_connected" | "failed" };
+
+/**
+ * What the automatic sender is doing: `sending` while a batch is on its way; `failing` after a send
+ * failed, with the time of the first failure of the run, the reason of the last, and when the next try is due.
+ */
+export interface SharingStatus {
+  readonly sending: boolean;
+  readonly failing?: { readonly since: number; readonly reason: DiagnosticsSendFailure; readonly retryAt: number };
+}
 
 /** Send now: `sent` entries went out in the batches the receiver took, `dropped` of them it did not know. */
 export type SharingSendResult = { readonly ok: true; readonly sent: number; readonly dropped: number } | { readonly ok: false; readonly reason: DiagnosticsSendFailure };
@@ -345,6 +356,8 @@ export interface TokamaBridge {
   resetSupportId(): Promise<SharingAnswerResult>;
   /** Lets automatic sends take the entries recorded before the answer, while the first id is in use. The generic `command` refuses this field. */
   includeEarlier(): Promise<SharingAnswerResult>;
+  /** What the automatic sender is doing now. Reads state in the main process; sends nothing. */
+  getSharingStatus(): Promise<SharingStatus>;
   /** The release notes of this version and earlier ones, and which of them are still to show. The main process reads them from files that ship with the app. */
   getWhatsNew(): Promise<WhatsNewInfo>;
   /** The card or the chip of this version was shown or closed: it never shows again. The main process ignores any version that is not the one due. */

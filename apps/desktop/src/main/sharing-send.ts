@@ -11,7 +11,7 @@
 // is tested with a fake client, a fake post and a manual clock.
 import type { EngineClient } from "@tokama/client";
 import { type Clock, type DiagnosticId, type DiagnosticsSettings, entryText, eventsBatchText, type PostFailure, postGzipJson, SHARING_LIST_VERSION, systemClock, type TimerHandle } from "@tokama/core";
-import type { SharingAnswerResult, SharingSendResult } from "../shared/bridge.js";
+import type { DiagnosticsSendFailure, SharingAnswerResult, SharingSendResult, SharingStatus } from "../shared/bridge.js";
 import { BATCH_LIMIT_BYTES, failureReason, headerBytes, listPages, newBatchId, POST_TIMEOUT_MS, splitBatches } from "./event-batches.js";
 import type { TelemetryUrls } from "./policy.js";
 import { idsToDeleteOnTurnOff, sharesNow } from "./sharing-rules.js";
@@ -66,8 +66,13 @@ export interface SharingSender {
    * deletes the unsent entries of the old id first, so none can reach the new id or a manual send.
    */
   resetSupportId(): Promise<SharingAnswerResult>;
-  /** Lets automatic sends take the entries recorded before the answer (only while the first id is in use). */
+  /**
+   * Lets automatic sends take the entries recorded before the answer (only while the first id is in use).
+   * Fails when the engine changed nothing, so the window never says it worked when it did not.
+   */
   includeEarlier(): Promise<SharingAnswerResult>;
+  /** Whether a batch is on its way, and since when the automatic send fails. Reads state only; sends nothing. */
+  status(): SharingStatus;
   /** The app quits: no more timers, and waits for a batch in flight. */
   stop(): Promise<void>;
 }
@@ -99,6 +104,10 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
   let sendDue: number | undefined;
   let forgetDue: number | undefined;
   let sendFailures = 0;
+  /** A batch is posting. */
+  let posting = false;
+  /** The first failure of the run of failures in a row, and the last one's reason; undefined after a success. */
+  let failing: { readonly since: number; reason: DiagnosticsSendFailure } | undefined;
   let forgetFailures = 0;
   let timer: TimerHandle | undefined;
   let running: Promise<unknown> | undefined;
@@ -220,19 +229,25 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
       const batches = splitBatches([...listing.entries].reverse().map((entry) => ({ id: entry.id, text: entryText(entry) })), headerBytes(header));
       const batch = batches[0];
       if (batch === undefined) {
+        // Nothing waits any more (cleared, or sent some other way): there is no failure to keep showing.
+        sendFailures = 0;
+        failing = undefined;
         sendDue = clock.now() + SEND_INTERVAL_MS;
         return { ok: true, sent, dropped };
       }
       const body = eventsBatchText(header, batch.map((item) => item.text));
       const ids = batch.map((item) => item.id);
-      const posted = await post({ url: urls.events, text: body, maxBytes: BATCH_LIMIT_BYTES, timeoutMs: POST_TIMEOUT_MS, clock });
+      posting = true;
+      const posted = await post({ url: urls.events, text: body, maxBytes: BATCH_LIMIT_BYTES, timeoutMs: POST_TIMEOUT_MS, clock }).finally(() => (posting = false));
       if (!posted.ok) {
         // Only a refusal of the whole batch counts toward "not sent": an entry the receiver
         // refuses three times is marked, so it never blocks the rest. A busy or failing receiver does not.
         if (refusesBatch(posted.error)) await mark(client, ids, "refused");
         sendFailures++;
         sendDue = clock.now() + retryDelay(sendFailures);
-        return { ok: false, reason: failureReason(posted.error) };
+        const reason = failureReason(posted.error);
+        failing = { since: failing?.since ?? clock.now(), reason };
+        return { ok: false, reason };
       }
       // Every event of the batch counts as sent, the ones the receiver dropped as unknown too: it will not take them later.
       // A mark that still fails after its tries leaves the entries unsent; they go again and the receiver ignores the copies.
@@ -240,6 +255,7 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
       sent += ids.length;
       dropped += posted.value.dropped ?? 0;
       sendFailures = 0;
+      failing = undefined;
       const more = batches.length > 1;
       sendDue = clock.now() + (more ? NEXT_BATCH_MS : SEND_INTERVAL_MS);
       if (!more || !drain || paused || stopped) return { ok: true, sent, dropped };
@@ -297,8 +313,9 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
           // Deleted before the answer changes, while the sender is paused and nothing is in flight: a delete that fails
           // stops the change, so an entry that may have reached the receiver never stays free for a manual send.
           if (answer === "dont_share" && !(await deleteUnsentOfPeriod(client, before.data))) return { ok: false, reason: "failed" };
-          const reply = await client.command({ type: "diagnostics_settings", sharing: answer, ...(forget && { forget: true as const }) });
+          const reply = await client.command({ type: "diagnostics_settings", sharing: answer, ...(answer === "share" && { collect: true as const }), ...(forget && { forget: true as const }) });
           if (!reply.ok) return { ok: false, reason: "failed" };
+          failing = undefined;
           if (answer === "share") sendDue = Math.min(sendDue ?? Infinity, clock.now() + FIRST_SEND_MS);
           if (!forget) return { ok: true };
           forgetFailures = 0;
@@ -319,7 +336,9 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
           // The new id starts clean: what the old id did not send is deleted, so it can never go under another id or in a manual batch.
           if (!(await deleteUnsentOfPeriod(client, before.data))) return { ok: false, reason: "failed" };
           const reply = await client.command({ type: "diagnostics_settings", resetSupportId: true });
-          return reply.ok ? { ok: true } : { ok: false, reason: "failed" };
+          if (!reply.ok) return { ok: false, reason: "failed" };
+          failing = undefined;
+          return { ok: true };
         } catch (error) {
           options.log?.(`could not reset the support id: ${String(error)}`);
           return { ok: false, reason: "failed" };
@@ -330,8 +349,12 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
         const client = options.client();
         if (client === undefined) return { ok: false, reason: "not_connected" };
         try {
+          // The engine ignores the change once a second id was made (or sharing is off), and still replies ok.
+          // Read first, and check the reply, so "ok" always means the earlier entries now go.
+          const before = await client.query({ type: "diagnostics_settings" });
+          if (!before.ok || !before.data.canIncludeEarlier) return { ok: false, reason: "failed" };
           const reply = await client.command({ type: "diagnostics_settings", includeEarlier: true });
-          if (!reply.ok) return { ok: false, reason: "failed" };
+          if (!reply.ok || reply.data.sharingSince !== 0) return { ok: false, reason: "failed" };
           sendDue = Math.min(sendDue ?? Infinity, clock.now() + FIRST_SEND_MS);
           return { ok: true };
         } catch (error) {
@@ -339,6 +362,7 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
           return { ok: false, reason: "failed" };
         }
       }),
+    status: () => ({ sending: posting, ...(failing !== undefined && sendDue !== undefined && { failing: { since: failing.since, reason: failing.reason, retryAt: sendDue } }) }),
     stop: async () => {
       stopped = true;
       arm();

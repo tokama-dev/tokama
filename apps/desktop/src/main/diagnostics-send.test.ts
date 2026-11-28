@@ -111,6 +111,18 @@ describe("diagnosticsService", () => {
     expect(bodies[0]).not.toContain("install_");
   });
 
+  it("gives each item the mark a send left on its entry, so the page can show Sent and Not sent", async () => {
+    const [sent, refused, waiting] = record(3);
+    store.markSent([sent as DiagnosticId], "sent");
+    for (let n = 0; n < 3; n++) store.markSent([refused as DiagnosticId], "refused");
+    const loaded = await service(storeClient(store).client).load();
+    if (!loaded.ok) throw new Error("not loaded");
+    const markOf = (id: DiagnosticId | undefined) => loaded.items.find((item) => item.entry.id === id)?.mark;
+    expect(markOf(sent)).toEqual({ state: "sent", at: clock.now() });
+    expect(markOf(refused)).toEqual({ state: "not_sent", at: clock.now() });
+    expect(loaded.items.find((item) => item.entry.id === waiting)).not.toHaveProperty("mark");
+  });
+
   it("removes only the sent entries; one recorded during the send stays", async () => {
     const [first, second, third] = record(3);
     const fake = storeClient(store);
