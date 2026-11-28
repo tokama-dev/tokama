@@ -279,7 +279,7 @@ describe("App shell", () => {
   it("queries the setup and the board", async () => {
     const { bridge, query } = fakeBridge(CONNECTED);
     await render(bridge);
-    expect(query.mock.calls.map(([q]) => q)).toEqual([{ type: "setup" }, { type: "board" }, { type: "usage", window: "current" }, { type: "diagnostics_list", types: ["crash"], limit: 1 }, { type: "diagnostics_settings" }]);
+    expect(query.mock.calls.map(([q]) => q)).toEqual([{ type: "setup" }, { type: "board" }, { type: "usage", window: "current" }, { type: "diagnostics_list", types: ["crash"], limit: 1 }, { type: "diagnostics_settings" }, { type: "diagnostics_settings" }]);
   });
 
   it("shows the All work header and the list", async () => {
@@ -344,12 +344,12 @@ describe("App live updates", () => {
   it("queries again on every return to connected", async () => {
     const fake = fakeBridge(CONNECTED);
     await render(fake.bridge);
-    // The setup, the board, usage, the diagnostics badge and the crash flag.
-    expect(fake.query).toHaveBeenCalledTimes(5);
+    // The setup, the board, usage, the diagnostics badge, the crash flag, and the sharing answer (read once per run: a return to connected does not ask the question again).
+    expect(fake.query).toHaveBeenCalledTimes(6);
     await fake.setConnection({ status: "reconnecting" });
-    expect(fake.query).toHaveBeenCalledTimes(5);
+    expect(fake.query).toHaveBeenCalledTimes(6);
     await fake.setConnection({ status: "connected", engineId: "e-1" });
-    expect(fake.query).toHaveBeenCalledTimes(10);
+    expect(fake.query).toHaveBeenCalledTimes(11);
   });
 
   it("replaces the board with the engine's current one after a reconnect, whatever the events said", async () => {
@@ -374,7 +374,7 @@ describe("App live updates", () => {
     await render(fake.bridge);
     expect(fake.query).not.toHaveBeenCalled();
     await fake.setConnection(CONNECTED);
-    expect(fake.query).toHaveBeenCalledTimes(5);
+    expect(fake.query).toHaveBeenCalledTimes(6);
   });
 
   it("shows a failed load as text", async () => {

@@ -115,7 +115,22 @@ describe("engineApi.command and diagnostics", () => {
   it("forwards the diagnostics settings and delete commands", async () => {
     const { client, command } = fakeClient();
     await engineApi(() => client).command({ type: "diagnostics_settings", collect: false });
+    await engineApi(() => client).command({ type: "diagnostics_settings", asked: true });
+    await engineApi(() => client).command({ type: "diagnostics_settings", resetSupportId: true });
     await engineApi(() => client).command({ type: "diagnostics_delete", all: true });
-    expect(command).toHaveBeenCalledTimes(2);
+    expect(command).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([
+    { type: "diagnostics_settings", sharing: "share" },
+    { type: "diagnostics_settings", sharing: "dont_share" },
+    { type: "diagnostics_settings", sharing: "dont_share", forget: true },
+    { type: "diagnostics_settings", forgetDone: "support_00000000-0000-4000-8000-000000000000" },
+    { type: "diagnostics_mark_sent", ids: ["diag_00000000-0000-4000-8000-000000000000"], result: "sent" },
+  ])("refuses %j from the window: the main process changes the answer and marks entries in its own order", async (input) => {
+    const { client, command } = fakeClient();
+    const reply = await engineApi(() => client).command(input);
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(command).not.toHaveBeenCalled();
   });
 });

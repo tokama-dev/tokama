@@ -22,7 +22,7 @@ const [, pushOpenGetStarted] = electron.on.mock.calls.find(([channel]) => channe
 describe("preload bridge", () => {
   it("exposes window.tokama with only the bridge methods", () => {
     expect(exposed).toEqual([["tokama", bridge]]);
-    expect(Object.keys(bridge).sort()).toEqual(["command", "copyBuildInfo", "countUsage", "getAboutInfo", "getConnection", "getDesktopState", "getToolsPath", "onConnection", "onEvent", "onOpenGetStarted", "onOpenItem", "openAttemptFile", "openTemplateFile", "showTemplateFile", "pickFolder", "query", "reportError", "restartEngine", "retryConnection", "saveLayout", "saveNotifications", "playSound", "notificationStatus", "sendTestNotification", "openNotificationSettings", "setViewedItem", "showDataFolder", "loadDiagnostics", "sendDiagnostics", "saveDiagnostics", "stopCrashPrompt", "getWhatsNew", "closeWhatsNew", "getUpdate", "onUpdate", "checkForUpdates", "installUpdate", "openUpdateNotes", "openNotices", "getAway", "onAway", "closeAway"].sort());
+    expect(Object.keys(bridge).sort()).toEqual(["command", "copyBuildInfo", "countUsage", "getAboutInfo", "getConnection", "getDesktopState", "getToolsPath", "onConnection", "onEvent", "onOpenGetStarted", "onOpenItem", "openAttemptFile", "openTemplateFile", "showTemplateFile", "pickFolder", "query", "reportError", "restartEngine", "retryConnection", "saveLayout", "saveNotifications", "playSound", "notificationStatus", "sendTestNotification", "openNotificationSettings", "setViewedItem", "showDataFolder", "loadDiagnostics", "sendDiagnostics", "saveDiagnostics", "stopCrashPrompt", "getSharing", "setSharing", "sendSharingNow", "getWhatsNew", "closeWhatsNew", "getUpdate", "onUpdate", "checkForUpdates", "installUpdate", "openUpdateNotes", "openNotices", "getAway", "onAway", "closeAway"].sort());
   });
 
   it("the release notes calls: one without arguments, and a close that sends only two strings", async () => {
@@ -103,6 +103,18 @@ describe("preload bridge", () => {
     expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.loadDiagnostics);
     await bridge.stopCrashPrompt();
     expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.stopCrashPrompt);
+  });
+
+  it("the sharing calls pass the answer and one flag only, never a URL or an id", async () => {
+    await bridge.getSharing();
+    expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.getSharing);
+    const options = Object.assign({ forget: true }, { url: "https://evil.example", supportId: "support_x" }) as { forget: boolean };
+    await bridge.setSharing("dont_share", options);
+    expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.setSharing, "dont_share", { forget: true });
+    await bridge.setSharing("share");
+    expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.setSharing, "share", { forget: false });
+    await bridge.sendSharingNow();
+    expect(electron.invoke).toHaveBeenLastCalledWith(CHANNELS.sendSharingNow);
   });
 
   it("the update calls send no argument, and onUpdate follows the pushed channel", async () => {

@@ -2,7 +2,7 @@
 // page behind is inert. Escape closes it through `onClose`, and is marked
 // handled so the drawer's own Escape does not also close the drawer. Focus goes back to what had
 // it before, when that is still on the page.
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, type Ref, useLayoutEffect, useRef } from "react";
 import { CloseButton } from "./Button.js";
 
 export interface ModalProps {
@@ -56,23 +56,27 @@ export interface DialogFrameProps {
   /** A line under the title, in the mono font, such as the folder. */
   readonly subtitle?: string | undefined;
   readonly onClose: () => void;
+  /** What the ✕ does, when "Close" does not say it. */
+  readonly closeLabel?: string;
+  /** The heading takes focus when the dialog opens: for a dialog that must not put focus on a button. */
+  readonly titleRef?: Ref<HTMLHeadingElement>;
   readonly children: ReactNode;
   /** The buttons, right-aligned in the footer. */
   readonly footer: ReactNode;
 }
 
 /** A dialog's layout: a header with the close button, a body and a footer. Close is ✕. */
-export function DialogFrame({ titleId, title, subtitle, onClose, children, footer }: DialogFrameProps) {
+export function DialogFrame({ titleId, title, subtitle, onClose, closeLabel, titleRef, children, footer }: DialogFrameProps) {
   return (
     <div className="dlg">
       <div className="dlg-head">
         <div className="dlg-titles">
-          <h2 id={titleId} className="modal-title">
+          <h2 id={titleId} className="modal-title" ref={titleRef} tabIndex={titleRef === undefined ? undefined : -1}>
             {title}
           </h2>
           {subtitle !== undefined && <span className="dlg-sub mono">{subtitle}</span>}
         </div>
-        <CloseButton className="dlg-close" onClick={onClose} />
+        <CloseButton className="dlg-close" onClick={onClose} {...(closeLabel !== undefined && { label: closeLabel })} />
       </div>
       <div className="dlg-body">{children}</div>
       <div className="dlg-foot">{footer}</div>

@@ -30,6 +30,10 @@ function withFullPath(command: Command, home: string): Command {
   return command;
 }
 
+/** The settings fields only the main process sets: the answer, its delete request and the receiver's confirmation. */
+const ownedBySender = (change: { readonly sharing?: unknown; readonly forget?: unknown; readonly forgetDone?: unknown }): boolean =>
+  change.sharing !== undefined || change.forget !== undefined || change.forgetDone !== undefined;
+
 /** `client` returns the connected client, or undefined when there is none. */
 export function engineApi(client: () => EngineClient | undefined, home: string = homedir()): EngineApi {
   const own = mainQuery(client);
@@ -49,6 +53,11 @@ export function engineApi(client: () => EngineClient | undefined, home: string =
       // composes the report, so the window never names its source or fields.
       if (command.value.type === "report_diagnostic") {
         return { ok: false, error: { code: BRIDGE_ERROR_CODES.invalidRequest, message: "the app sends diagnostics reports itself" } };
+      }
+      // The sender's marks, and the answer to the sharing question, go through the main process:
+      // turning sharing off has an order (stop, wait for the batch in flight, flip, delete, forget).
+      if (command.value.type === "diagnostics_mark_sent" || (command.value.type === "diagnostics_settings" && ownedBySender(command.value))) {
+        return { ok: false, error: { code: BRIDGE_ERROR_CODES.invalidRequest, message: "the app changes the sharing answer and marks sent entries itself" } };
       }
       return (await client()?.command(withFullPath(command.value, home))) ?? notConnected();
     },

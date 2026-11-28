@@ -138,6 +138,8 @@ const FAILURE_REASON: Record<DiagnosticsSendFailure, string> = {
   bad_reply: "tokama.dev’s answer didn’t confirm they were stored.",
   not_connected: "The engine isn’t running.",
   no_receiver: "This development build sends to no server.",
+  sharing_on: "Sharing is on, so entries go by themselves.",
+  sharing_off: "Sharing is off.",
   busy: "A send is running already.",
   nothing: "Nothing was waiting.",
 };

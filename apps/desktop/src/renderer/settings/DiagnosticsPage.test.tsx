@@ -116,7 +116,7 @@ describe("DiagnosticsPage", () => {
     expect($(".dg-status")?.textContent).toBe("◐Sending all 4 entries…");
     expect(["Send all (4)", "Clear all", "Save as file…"].map((name) => button(name)?.disabled)).toEqual([true, true, true]);
     page.setItems([]);
-    await act(async () => finish({ ok: true, sent: 4 }));
+    await act(async () => finish({ ok: true, sent: 4, reports: ["rep_1"] }));
     expect($(".dg-status")?.textContent).toBe("✓Sent 4 entries. They were removed from this Mac.");
     expect(button("Send all (0)")?.disabled).toBe(true);
     expect(container.textContent).toContain("Nothing waiting");
@@ -145,7 +145,7 @@ describe("DiagnosticsPage", () => {
   });
 
   it("says when sent entries could not be removed from this machine", async () => {
-    const page = render({ send: async () => ({ ok: true, sent: 4, kept: 4 }) });
+    const page = render({ send: async () => ({ ok: true, sent: 4, kept: 4, reports: ["rep_1"] }) });
     await page.show();
     await click(button("Send all (4)"));
     expect($(".dg-status")?.textContent).toBe("✓Sent 4 entries. 4 entries couldn’t be removed from this Mac and may be sent again.");

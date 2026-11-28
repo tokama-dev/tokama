@@ -4,10 +4,10 @@
 // touched: HOME points into it in every mode, so the engine's Tokama home (items, repos.yaml) is
 // `<home>/.tokama` of this test. The app, then the engine, are stopped at the end of every test.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { _electron, type ElectronApplication, type Locator, type Page } from "playwright-core";
 import { it } from "vitest";
 import type { ConnectionState, TokamaBridge } from "../src/shared/bridge.js";
@@ -109,6 +109,35 @@ export interface FlowOptions {
    * the test's temp dir, for a value that points into it (a PATH with fake tools).
    */
   readonly env?: Readonly<Record<string, string>> | ((tmp: string) => Readonly<Record<string, string>>);
+  /**
+   * `ask`: the home has not answered the sharing question, so the app asks it at the start. By
+   * default the flow starts with the answer Don't share written, so the question never covers a
+   * flow that is about something else.
+   */
+  readonly sharing?: "ask";
+}
+
+/**
+ * Writes the diagnostics settings of a home that answered Don't share, unless the home has them
+ * already (a flow's seed). Exactly the stored shape: a file the store cannot read turns collecting off.
+ */
+function answerNoSharing(diagnosticsParent: string): void {
+  const file = join(diagnosticsParent, "diagnostics", "settings.json");
+  if (existsSync(file)) return;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const settings = {
+    schemaVersion: 2,
+    collect: true,
+    crashSeenAt: null,
+    sharing: { answer: "dont_share", listVersion: null, answeredAt: Date.now(), asked: 0 },
+    supportId: null,
+    sharingSince: null,
+    idsMade: 0,
+    pendingForget: [],
+    codeSalt: "0".repeat(64),
+    lastAppVersion: null,
+  };
+  writeFileSync(file, `${JSON.stringify(settings)}\n`, { mode: 0o600 });
 }
 
 /**
@@ -132,6 +161,8 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
         mkdirSync(homeOf(tmp), { recursive: true });
         await seed(homeOf(tmp), tmp);
       }
+      // The engine's diagnostics folder: the sample engine's own dir, or the Tokama home of a real engine.
+      if (options.sharing !== "ask" && mode !== "unavailable") answerNoSharing(mode === "real" ? join(homeOf(tmp), ".tokama") : engineDir);
       trace(name, "launching");
       app = await launch(tmp, baseDir, output, mode, options.env);
       trace(name, "launched");

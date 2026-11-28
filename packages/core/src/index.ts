@@ -150,9 +150,10 @@ export { createMachineSource, type MachineSource } from "./kernel/metrics/index.
 export { createMonitor, type ItemGroup, type Monitor, type MonitorOptions } from "./slices/machine/index.js";
 // Diagnostics: the store that cleans and keeps them, and the machine facts they carry.
 export { readMachineFacts } from "./kernel/metrics/index.js";
-export { postGzipJson, type PostFailure, type PostJsonOptions } from "./kernel/egress/index.js";
+export { postGzipJson, type PostFailure, type PostJsonOptions, type PostReply } from "./kernel/egress/index.js";
 export {
   basedOn,
+  BODY_OVERHEAD_BYTES,
   type BatchHeader,
   callReason,
   callResult,

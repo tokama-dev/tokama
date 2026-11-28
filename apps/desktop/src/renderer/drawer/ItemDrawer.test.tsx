@@ -49,6 +49,7 @@ function fakeBridge(start: ItemRecord[], activities = new Map<string, ItemActivi
     query,
     command,
     getToolsPath: vi.fn(async () => ({ source: "inherited" as const })),
+    getSharing: vi.fn(async () => ({ available: false, listVersion: 1 })),
     saveLayout: vi.fn(async () => undefined),
     setViewedItem: vi.fn(async () => undefined),
     onOpenItem: vi.fn(() => () => undefined),
