@@ -62,22 +62,38 @@ describe("Rail: the AI tools", () => {
     const children = [...container.querySelector(".rail")!.children];
     expect(children.at(-1)?.classList.contains("rail-user")).toBe(true);
     expect(children.at(-2)?.classList.contains("rail-tools")).toBe(true);
-    expect(button("Insights")).toBeUndefined();
   });
 
-  it("keeps the plain Insights icon, without a mark, while no AI tool is set up or the setup is not loaded", () => {
+  it("keeps the Insights icon in the top group, after Needs you and before Settings, with zero, one and three tools", () => {
+    const names = () => [...container.querySelectorAll<HTMLButtonElement>(".rail > button")].map((el) => el.getAttribute("aria-label")).slice(0, 5);
+    const order = ["Sidebar", "Board", "Needs you", "Insights", "Settings"];
     render({ usage: undefined, setup: undefined });
     expect(tools()).toEqual([]);
-    expect(container.querySelector(".rail-tools")).toBeNull();
-    expect([button("Insights").getAttribute("aria-label"), mark("Insights"), button("Insights").hasAttribute("aria-current")]).toEqual(["Insights", null, false]);
-    // It stands in the tools' place, directly above the user button.
-    expect(button("Insights").nextElementSibling?.classList.contains("rail-user")).toBe(true);
+    expect(names()).toEqual(order);
+    render({ usage: undefined, setup: { ...setup, health: { ...setup.health, clis: health.clis.slice(0, 1) } } });
+    expect([tools().length, names()]).toEqual([1, order]);
+    render();
+    expect([tools().length, names()]).toEqual([3, order]);
+  });
+
+  it("draws the Insights icon without a mark, as the current page while Insights is open, and opens the page with no tool on a click", () => {
     const onInsights = vi.fn();
-    render({ usage: undefined, setup, onInsights, insightsOpen: true });
+    render({ onInsights });
+    expect([button("Insights").getAttribute("aria-label"), mark("Insights"), button("Insights").hasAttribute("aria-current")]).toEqual(["Insights", null, false]);
+    render({ onInsights, insightsOpen: true });
     expect(button("Insights").getAttribute("aria-current")).toBe("page");
+    expect(button("Board").hasAttribute("aria-current")).toBe(false);
     act(() => button("Insights").click());
-    expect(onInsights).toHaveBeenCalledOnce();
-    // The setup finds one tool: its icon takes the place.
+    expect(onInsights.mock.calls).toEqual([[]]);
+  });
+
+  it("puts nothing at the bottom, above the user button, while no AI tool is set up or the setup is not loaded", () => {
+    render({ usage: undefined, setup: undefined });
+    expect(container.querySelector(".rail-tools")).toBeNull();
+    expect(container.querySelector(".rail-user")?.previousElementSibling?.classList.contains("rail-spacer")).toBe(true);
+    render({ usage: undefined, setup });
+    expect(container.querySelector(".rail-tools")).toBeNull();
+    // The setup finds one tool: its icon appears at the bottom.
     render({ usage: undefined, setup: { ...setup, health: { ...setup.health, clis: health.clis.slice(0, 1) } } });
     expect(tools().map((tool) => tool.getAttribute("aria-label"))).toEqual(["Claude Code · usage not loaded yet"]);
   });
@@ -307,21 +323,38 @@ describe("Rail: the AI tools", () => {
     });
   });
 
-  it("opens Insights on a click, closes the tooltip, and marks the group as the current page while Insights shows", () => {
+  it("opens Insights at that tool on a click and closes the tooltip; the group is never marked as the current page", () => {
     const onInsights = vi.fn();
     render({ onInsights });
     const group = container.querySelector(".rail-tools")!;
-    expect(group.hasAttribute("aria-current")).toBe(false);
     focus("Codex CLI");
     expect(tipOf()).not.toBeNull();
     act(() => button("Codex CLI").click());
-    expect(onInsights).toHaveBeenCalledOnce();
+    expect(onInsights.mock.calls).toEqual([["codex-cli"]]);
     expect(tipOf()).toBeNull();
+    act(() => button("Claude Code").click());
+    expect(onInsights.mock.calls.at(-1)).toEqual(["claude-code"]);
     render({ onInsights, insightsOpen: true });
-    expect(group.getAttribute("aria-current")).toBe("page");
-    // The buttons inside are not the current page one by one, and Board is not the current page.
+    expect(group.hasAttribute("aria-current")).toBe(false);
     expect(tools().filter((tool) => tool.hasAttribute("aria-current"))).toEqual([]);
-    expect(button("Board").hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("keeps the tooltip open while the pointer crosses from the icon into it, and closes it once the pointer is away", () => {
+    vi.useFakeTimers();
+    render();
+    hover("Codex CLI");
+    wait(TIP_OPEN_MS);
+    const tip = tipOf()!;
+    expect(tip).not.toBeNull();
+    // The pointer leaves the icon for the tooltip: both sit inside the wrap, so the leave never reaches the wrap.
+    expect(wrapOf("Codex CLI").contains(tip)).toBe(true);
+    leaveTo("Codex CLI", tip);
+    wait(TIP_CLOSE_MS * 2);
+    expect(tipOf()).not.toBeNull();
+    leaveTo("Codex CLI", document.body);
+    wait(TIP_CLOSE_MS);
+    expect(tipOf()).toBeNull();
+    vi.useRealTimers();
   });
 });
 

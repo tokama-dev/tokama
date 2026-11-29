@@ -57,6 +57,7 @@ describe("App shell", () => {
       "Sidebar",
       "Board",
       "Needs you · 1",
+      "Insights",
       "Settings",
       "Claude Code · 82% of the weekly window used, near limit · running: Local builder",
       "Codex CLI · 30% of the weekly window used",
@@ -97,7 +98,7 @@ describe("App shell", () => {
     expect($(".settings-entry[aria-current='page']")?.textContent).toBe("Agents");
   });
 
-  it("keeps the plain Insights icon, with no mark, until the setup or the usage finds an AI tool", async () => {
+  it("keeps the Insights icon, with no mark, in the top group even while no AI tool is set up", async () => {
     await render(fakeBridge(CONNECTED).bridge);
     expect($(".rail-tools")).toBeNull();
     expect($('.rail button[aria-label="Insights"]')).not.toBeNull();
@@ -210,7 +211,8 @@ describe("App shell", () => {
   it("leaves focus on the rail button that hid the drawer, also after a round trip", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
     await click($(".pl-row")!);
-    const insights = $(".rail-tool") as HTMLElement;
+    // A tool icon would move the focus to that tool's list; the Insights icon leaves it where it was.
+    const insights = $('.rail button[aria-label="Insights"]') as HTMLElement;
     for (let trip = 0; trip < 2; trip++) {
       insights.focus();
       await click(insights);
@@ -223,10 +225,11 @@ describe("App shell", () => {
 
   it("opens the Insights page from the rail and goes back with Board", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
-    await click($(".rail-tool")!);
+    await click($('.rail button[aria-label="Insights"]')!);
     expect(text(".main-header h1")).toBe("Insights");
+    expect($('.rail button[aria-label="Insights"]')?.getAttribute("aria-current")).toBe("page");
     expect($(".tool-tip")).toBeNull();
-    expect($(".rail-tools")?.getAttribute("aria-current")).toBe("page");
+    expect($(".rail-tools")?.hasAttribute("aria-current")).toBe(false);
     expect($('.rail button[aria-label="Board"]')?.hasAttribute("aria-current")).toBe(false);
     expect($$(".ins-limit-tool").map((tool) => tool.textContent)).toEqual(["Claude CodeMAX", "Codex CLIPLUS", "OLOllama"]);
     await click($('.rail button[aria-label="Board"]')!);
@@ -246,8 +249,52 @@ describe("App shell", () => {
     root = createRoot(container);
     const again = fakeBridge(CONNECTED, { reply });
     await act(async () => root.render(<App bridge={again.bridge} retryDelayMs={10} now={NOW} initial={{ ...DEFAULT_DESKTOP_STATE, usageTool: "ollama" }} />));
-    await click($(".rail-tool")!);
+    await click($('.rail button[aria-label="Insights"]')!);
     expect($('[aria-label="AI tool"] [aria-checked="true"]')?.getAttribute("aria-label")).toBe("Ollama");
+  });
+
+  describe("a click on an AI tool icon", () => {
+    const reply = (q: { type: string }) => (q.type === "usage" ? { ok: true as const, data: planReport } : undefined);
+    const checked = () => {
+      const radio = $('[aria-label="AI tool"] [aria-checked="true"]');
+      return radio?.getAttribute("aria-label") ?? radio?.textContent;
+    };
+    /** The AI filter values saved so far, in order. */
+    const savedTools = (fake: ReturnType<typeof fakeBridge>) => fake.saveLayout.mock.calls.flatMap(([layout]) => (layout !== undefined && "usageTool" in layout ? [layout.usageTool] : []));
+    const toolHeading =() => document.activeElement?.textContent;
+
+    it("moves the AI filter to All and saves it when the filter was on another tool, and focuses that tool's list", async () => {
+      const fake = fakeBridge(CONNECTED, { reply });
+      await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={NOW} initial={{ ...DEFAULT_DESKTOP_STATE, usageTool: "ollama" }} />));
+      await click($$(".rail-tool")[1]!);
+      expect(checked()).toContain("All");
+      expect(savedTools(fake)).toEqual([undefined]);
+      expect(toolHeading()).toBe("Codex CLI");
+    });
+
+    it("saves nothing when the filter is on that tool or on All, and goes back to this week", async () => {
+      const fake = fakeBridge(CONNECTED, { reply });
+      await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={NOW} initial={{ ...DEFAULT_DESKTOP_STATE, usageTool: "codex-cli" }} />));
+      await click($$(".rail-tool")[1]!);
+      expect(checked()).toBe("Codex CLI");
+      await click($$(".rail-tool")[2]!);
+      expect(checked()).toContain("All");
+      expect(savedTools(fake)).toEqual([undefined]);
+      await click($$(".rail-tool")[0]!);
+      expect(savedTools(fake)).toEqual([undefined]);
+      // Last week is chosen, then a tool click brings back this week.
+      await click($$('[aria-label="Week"] [role="radio"]')[1]!);
+      expect($('[aria-label="Week"] [aria-checked="true"]')?.textContent).toContain("Last week");
+      await click($$(".rail-tool")[0]!);
+      expect($('[aria-label="Week"] [aria-checked="true"]')?.textContent).toContain("This week");
+    });
+
+    it("opens the page as it was left on a click on the Insights icon, with no tool landed on", async () => {
+      await render(fakeBridge(CONNECTED, { reply }).bridge);
+      await click($('.rail button[aria-label="Insights"]')!);
+      expect(text(".main-header h1")).toBe("Insights");
+      expect(document.activeElement?.tagName).not.toBe("H3");
+    });
   });
 
   it("opens the board and its New work composer from the Machine tab's empty state", async () => {

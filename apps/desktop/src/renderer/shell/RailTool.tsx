@@ -1,6 +1,6 @@
 // One AI tool's button in the rail: its icon inside a ring that fills to its fullest plan window, a
 // red mark near and at the limit, a breathing icon and a still blue dot while an agent works on it.
-// Hover or keyboard focus opens its usage tooltip (text only); a click opens Insights.
+// Hover or keyboard focus opens its usage tooltip (text only); a click opens Insights at that tool's list.
 import type { AiCliId, CliHealth, UsageReport } from "@tokama/core";
 import { type CSSProperties, useEffect, useId } from "react";
 import { LEVEL_MARK, LEVEL_TONE, ringOf } from "../insights/usage-model.js";
@@ -24,7 +24,7 @@ export interface RailToolProps {
   /** The agents working on this tool now. */
   readonly running: readonly string[];
   readonly now: number;
-  readonly onInsights: (() => void) | undefined;
+  readonly onInsights: ((tool: AiCliId) => void) | undefined;
   /** This tool's tooltip opened (true) or closed (false). */
   readonly onTip: (cliId: AiCliId, shown: boolean) => void;
   /** The tool whose tooltip opened last; any other tool's open tooltip closes. */
@@ -58,7 +58,7 @@ export function RailTool({ cliId, usage, issue, health, running, now, onInsights
         style={{ anchorName: anchor } as CSSProperties}
         onClick={() => {
           tip.dismiss();
-          onInsights?.();
+          onInsights?.(cliId);
         }}
       >
         <RingMeter percent={ring.kind === "reading" ? ring.percent : undefined} tone={level === undefined ? "pass" : LEVEL_TONE[level]} />

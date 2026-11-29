@@ -8,7 +8,7 @@ import { AiFilter } from "./AiFilter.js";
 import { Forecast } from "./Forecast.js";
 import { Limits } from "./Limits.js";
 import { ModelTable } from "./ModelTable.js";
-import { WeeklyUse } from "./Ranking.js";
+import { type UsageFocus, WeeklyUse } from "./Ranking.js";
 import { Retries } from "./Retries.js";
 import { usageTools } from "./usage-model.js";
 
@@ -25,9 +25,11 @@ export interface UsageTabProps {
   readonly now: number;
   readonly onSelectItem: (itemId: string) => void;
   readonly onNewWork: () => void;
+  readonly focusTool?: UsageFocus | undefined;
+  readonly onLanded?: (() => void) | undefined;
 }
 
-export function UsageTab({ report, window, onWindow, tool, onTool, onRefresh, setup, issues, now, onSelectItem, onNewWork }: UsageTabProps) {
+export function UsageTab({ report, window, onWindow, tool, onTool, onRefresh, setup, issues, now, onSelectItem, onNewWork, focusTool, onLanded }: UsageTabProps) {
   const tools = usageTools(report, setup);
   // A choice of a tool that is gone (removed since) counts as All.
   const only = tool !== undefined && tools.includes(tool) ? tool : undefined;
@@ -39,7 +41,7 @@ export function UsageTab({ report, window, onWindow, tool, onTool, onRefresh, se
         <Forecast report={report} only={only} now={now} />
       </div>
       <Limits report={report} tools={shown} issues={issues} now={now} onRefresh={onRefresh} />
-      <WeeklyUse report={report} only={only} tools={tools} setup={setup} now={now} window={window} onWindow={onWindow} onSelectItem={onSelectItem} onNewWork={onNewWork} />
+      <WeeklyUse report={report} only={only} tools={tools} setup={setup} now={now} window={window} onWindow={onWindow} onSelectItem={onSelectItem} onNewWork={onNewWork} focusTool={focusTool} onLanded={onLanded} />
       {report.week?.window === window && <Retries report={report} only={only} setup={setup} />}
       <ModelTable report={report} only={only} setup={setup} />
     </>

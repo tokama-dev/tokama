@@ -259,6 +259,74 @@ describe("Insights: what uses the weekly limits", () => {
   });
 });
 
+describe("Insights: a click on an AI tool icon lands on that tool's list", () => {
+  const focused = () => document.activeElement;
+  const headOf = (tool: string) => listOf(tool).querySelector<HTMLElement>(".ins-list-head")!;
+  afterEach(() => void vi.useRealTimers());
+
+  it("opens the Usage tab even when Machine was open, focuses the tool's heading and raises its line", async () => {
+    const onLanded = vi.fn<() => void>();
+    render();
+    await click($$('[role="tab"]').find((tab) => tab.textContent === "Machine") ?? null);
+    expect($('[role="tabpanel"][aria-label="Usage"]')).toBeNull();
+    render({ focusTool: { tool: "codex-cli", at: 1 }, onLanded });
+    expect($('[role="tabpanel"][aria-label="Usage"]')).not.toBeNull();
+    expect([focused()?.tagName, focused()?.textContent]).toEqual(["H3", "Codex CLI"]);
+    expect(headOf("Codex CLI").hasAttribute("data-landed")).toBe(true);
+    expect(headOf("Claude Code").hasAttribute("data-landed")).toBe(false);
+    expect(onLanded).toHaveBeenCalledOnce();
+  });
+
+  it("scrolls the heading to the top of the view, smoothly unless motion is reduced", () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      render({ focusTool: { tool: "codex-cli", at: 1 } });
+      expect(scroll).toHaveBeenLastCalledWith({ block: "start", behavior: "smooth" });
+      const match = vi.spyOn(globalThis, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+      render({ focusTool: { tool: "codex-cli", at: 2 } });
+      expect(scroll).toHaveBeenLastCalledWith({ block: "start", behavior: "auto" });
+      match.mockRestore();
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("drops the raised ground after 2 s, and a second click on the same tool lands again", () => {
+    vi.useFakeTimers();
+    render({ focusTool: { tool: "codex-cli", at: 1 } });
+    expect(headOf("Codex CLI").hasAttribute("data-landed")).toBe(true);
+    act(() => void vi.advanceTimersByTime(1999));
+    expect(headOf("Codex CLI").hasAttribute("data-landed")).toBe(true);
+    act(() => void vi.advanceTimersByTime(1));
+    expect(headOf("Codex CLI").hasAttribute("data-landed")).toBe(false);
+    (document.activeElement as HTMLElement).blur();
+    render({ focusTool: { tool: "codex-cli", at: 2 } });
+    expect(focused()?.textContent).toBe("Codex CLI");
+    expect(headOf("Codex CLI").hasAttribute("data-landed")).toBe(true);
+  });
+
+  it("lands on the section's heading when the tool has no list this week", () => {
+    render({ focusTool: { tool: "claude-code", at: 1 } }, quiet);
+    expect($(".ins-list")).toBeNull();
+    expect([focused()?.tagName, focused()?.id]).toEqual(["H2", "ins-use-title"]);
+    expect(focused()?.closest(".ins-section-head")?.hasAttribute("data-landed")).toBe(true);
+  });
+
+  it("waits for the week's report, then lands", () => {
+    render({ focusTool: { tool: "codex-cli", at: 1 }, window: "previous" });
+    expect(focused()).toBe(document.body);
+    render({ focusTool: { tool: "codex-cli", at: 1 }, window: "current" });
+    expect(focused()?.textContent).toBe("Codex CLI");
+  });
+
+  it("lands on nothing without a click", () => {
+    render();
+    expect(focused()).toBe(document.body);
+    expect($$(".ins-list-head[data-landed]")).toEqual([]);
+  });
+});
+
 describe("Insights: a plan, an API key, no reading", () => {
   const dollars = () => container.querySelector(".ins-body")?.textContent?.match(/\$\d/) ?? null;
 

@@ -1,11 +1,12 @@
 // The Insights page: its header and tabs, the Usage tab (UsageTab) once the first report has come,
 // and the Machine tab (MachineTab).
 import type { AiCliId, ItemRecord, Setup, UsageWindow } from "@tokama/core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import type { CliIssue } from "../model.js";
 import { ConnectionFailure } from "../shell/ConnectionStatus.js";
 import { MachineTab } from "./MachineTab.js";
+import type { UsageFocus } from "./Ranking.js";
 import { UsageTab } from "./UsageTab.js";
 import type { UsageView } from "./useUsage.js";
 import { Tabs } from "../ui/Tabs.js";
@@ -37,12 +38,19 @@ export interface InsightsProps {
   readonly now: number;
   readonly onSelectItem: (itemId: string) => void;
   readonly onNewWork: () => void;
+  /** A click on an AI tool's icon in the rail: the Usage tab opens with that tool's list at the top. */
+  readonly focusTool?: UsageFocus | undefined;
+  readonly onLanded?: (() => void) | undefined;
 }
 
 const TABS = ["usage", "machine"] as const;
 
-export function Insights({ bridge, connection, onRetryConnection, usage, window, onWindow, tool, onTool, setup, items, issues, now, onSelectItem, onNewWork }: InsightsProps) {
+export function Insights({ bridge, connection, onRetryConnection, usage, window, onWindow, tool, onTool, setup, items, issues, now, onSelectItem, onNewWork, focusTool, onLanded }: InsightsProps) {
   const [tab, setTab] = useState<"usage" | "machine">("usage");
+  const focusAt = focusTool?.at;
+  useEffect(() => {
+    if (focusAt !== undefined) setTab("usage");
+  }, [focusAt]);
   const { report } = usage;
   return (
     <main className="main insights-page" tabIndex={-1}>
@@ -60,7 +68,7 @@ export function Insights({ bridge, connection, onRetryConnection, usage, window,
           ) : report === undefined ? (
             <Placeholder>{usage.error === undefined ? TEXT.loading : `${TEXT.failed}: ${usage.error}`}</Placeholder>
           ) : (
-            <UsageTab report={report} window={window} onWindow={onWindow} tool={tool} onTool={onTool} onRefresh={usage.refresh} setup={setup} issues={issues} now={now} onSelectItem={onSelectItem} onNewWork={onNewWork} />
+            <UsageTab report={report} window={window} onWindow={onWindow} tool={tool} onTool={onTool} onRefresh={usage.refresh} setup={setup} issues={issues} now={now} onSelectItem={onSelectItem} onNewWork={onNewWork} focusTool={focusTool} onLanded={onLanded} />
           )}
         </section>
       )}

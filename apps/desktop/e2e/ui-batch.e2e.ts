@@ -53,14 +53,15 @@ flow("keeps the Insights header apart from the Usage and Machine tabs at narrow 
   }
 });
 
-flow("shows a tool's tooltip again over the Insights page, where its group is the current page", async ({ page }) => {
+flow("shows a tool's tooltip again over the Insights page, where the Insights icon is the current page", async ({ page }) => {
   const tool = page.locator(".rail-tool").first();
   const tip = page.locator(".tool-tip");
   await tool.hover();
   await tip.waitFor({ state: "visible" });
   await tool.click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
-  expect(await page.locator(".rail-tools").getAttribute("aria-current")).toBe("page");
+  expect(await page.locator('nav.rail button[aria-label="Insights"]').getAttribute("aria-current")).toBe("page");
+  expect(await page.locator(".rail-tools").getAttribute("aria-current")).toBeNull();
   const box = await tool.boundingBox();
   if (box === null) throw new Error("the tool button has no box");
   // The pointer leaves the button and comes back, as an edge of the button sends it.

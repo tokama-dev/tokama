@@ -1,10 +1,10 @@
-// The icon rail: panel toggle, Board, Needs you, Settings, Attention, then at the bottom one icon per
+// The icon rail: panel toggle, Board, Needs you, Insights, Settings, Attention, then at the bottom one icon per
 // AI tool and the user. A mark on an icon means the user has to do something, never that something exists: a number
 // on Needs you (1 to 9, then 9+), one "!" on any other icon. The reason is in the icon's name and its
 // tooltip. The AI tools are the usage entry: each has a ring that fills to its fullest plan window (a
 // meter with its own red "!" and "✕", not a call to act), hovering or focusing it shows that tool's
-// plan limits, and clicking opens the Insights page. With no tool set up a plain Insights icon stands
-// in. Settings shows a "!" only while a crash report waits for an answer, and then opens on Diagnostics.
+// plan limits, and clicking opens Insights at that tool's list. The Insights icon is always in the top
+// group and opens the page as it was left; with no tool set up the bottom group is not there. Settings shows a "!" only while a crash report waits for an answer, and then opens on Diagnostics.
 // Attention is in the rail only while something is broken, and opens a popup with the issues and
 // how to fix them. A ready update shows above the user button while the sidebar is closed. The
 // user button opens About. Needs you opens its page, Settings opens Settings.
@@ -55,7 +55,8 @@ export interface RailProps {
   readonly now?: number;
   /** The Insights page is the open view. */
   readonly insightsOpen?: boolean;
-  readonly onInsights?: () => void;
+  /** Insights opens: at that tool's list when a tool icon was clicked, as it was left when the Insights icon was. */
+  readonly onInsights?: (tool?: AiCliId) => void;
   /** Some tool's tooltip opened (true) or the last one closed (false): the numbers should be current while one shows. */
   readonly onInsightsTip?: (shown: boolean) => void;
   /** The agents working on each AI tool now, by name. */
@@ -205,6 +206,9 @@ export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, prob
         <InboxIcon />
         <Badge count={needsYou ?? 0} tone="warn" />
       </RailButton>
+      <RailButton label={TEXT.insights} aria-current={insightsOpen ? "page" : undefined} onClick={() => onInsights?.()}>
+        <InsightsIcon />
+      </RailButton>
       <RailButton label={settingsLabel} onClick={onSettings}>
         <SettingsIcon />
         {crashWaiting && <Badge count={1} tone="warn" symbol="!" />}
@@ -212,12 +216,8 @@ export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, prob
       {attention > 0 && <AttentionButton issues={issues} problems={problems} onOpen={onAttention} returnFocus={boardButton} />}
       <div className="rail-spacer" />
       {update !== undefined && <UpdateRailIcon view={update.view} onActivate={update.onActivate} onOpenNotes={update.onOpenNotes} />}
-      {tools.length === 0 ? (
-        <RailButton label={TEXT.insights} aria-current={insightsOpen ? "page" : undefined} onClick={onInsights}>
-          <InsightsIcon />
-        </RailButton>
-      ) : (
-        <div role="group" aria-label={TEXT.tools} className="rail-tools" aria-current={insightsOpen ? "page" : undefined}>
+      {tools.length > 0 && (
+        <div role="group" aria-label={TEXT.tools} className="rail-tools">
           {tools.map((cliId) => (
             <RailTool
               key={cliId}

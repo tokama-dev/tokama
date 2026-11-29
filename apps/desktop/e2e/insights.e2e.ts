@@ -31,7 +31,9 @@ flow("shows plan usage in a tool's tooltip, then the Usage tab: forecast, limits
   await screenshot("6-insights-tooltip");
 
   await resize(1440, 2600);
-  await insights.click();
+  // The Insights icon opens the page as it was left; a tool icon would also scroll to that tool's list.
+  const open = page.locator('nav.rail button[aria-label="Insights"]');
+  await open.click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
   // The sentence: the weekly limit runs out before it resets.
   await expect.poll(() => page.locator(".ins-forecast-line").innerText(), { message: "the first sentence" }).toMatch(/^!\s*At this pace your Claude Code weekly limit runs out \w{3} ~\d\d:\d\d$/);
@@ -52,7 +54,7 @@ flow("shows plan usage in a tool's tooltip, then the Usage tab: forecast, limits
   await expect.poll(() => page.locator(".ins-rank-sub").count(), { message: "the step's items" }).toBeGreaterThan(0);
   await page.locator(".ins-rank-sub .btn").first().click();
   await page.locator(".drawer, .expanded").first().waitFor();
-  await insights.click();
+  await open.click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
 
   // Grouping and the week.

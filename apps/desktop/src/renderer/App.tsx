@@ -11,6 +11,7 @@ import { aiCliBlock, checklist } from "./getstarted/checklist.js";
 import { GetStarted } from "./getstarted/GetStarted.js";
 import { SetupDoneLine } from "./getstarted/SetupDoneLine.js";
 import { Insights } from "./insights/Insights.js";
+import type { UsageFocus } from "./insights/Ranking.js";
 import { fitPanels, sidebarMax } from "./layout/fit.js";
 import { ResizeEdge } from "./layout/ResizeEdge.js";
 import { useWindowWidth } from "./layout/useWindowWidth.js";
@@ -89,6 +90,19 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     },
     [bridge],
   );
+  // A click on an AI tool's icon opens Insights at that tool's list for this week; the AI filter moves to All when it was on another tool, so the list is there. The Insights icon opens the page as it was left.
+  const [usageFocus, setUsageFocus] = useState<UsageFocus | undefined>(undefined);
+  const openInsights = useCallback(
+    (tool?: AiCliId) => {
+      setPage("insights");
+      setUsageFocus(tool === undefined ? undefined : { tool, at: Date.now() });
+      if (tool === undefined) return;
+      setUsageWindow("current");
+      if (usageTool !== undefined && usageTool !== tool) chooseUsageTool(undefined);
+    },
+    [usageTool, chooseUsageTool],
+  );
+  const clearUsageFocus = useCallback(() => setUsageFocus(undefined), []);
   // The report loads every minute only while someone looks at it: the page, or a rail tool's tooltip.
   const [tipShown, setTipShown] = useState(false);
   const usage = useUsage(bridge, connection, usageWindow, page === "insights" || tipShown);
@@ -540,7 +554,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
         usage={usage.report}
         now={now}
         insightsOpen={page === "insights"}
-        onInsights={() => setPage("insights")}
+        onInsights={openInsights}
         onInsightsTip={(shown) => {
           setTipShown(shown);
           if (shown) usage.refresh();
@@ -610,6 +624,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           onWindow={setUsageWindow}
           tool={usageTool}
           onTool={chooseUsageTool}
+          focusTool={usageFocus}
+          onLanded={clearUsageFocus}
           setup={setup}
           items={items}
           issues={issues}

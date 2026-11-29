@@ -134,9 +134,35 @@
 }
 
 .ins-limit-name {
+  margin: 0;
+  font-size: inherit;
   color: var(--text);
   font-weight: 500;
   white-space: nowrap;
+  scroll-margin-top: var(--space-12);
+}
+
+/* A tool icon's click lands on a heading: its line keeps the raised ground for a moment, then the ground fades. */
+.ins-list-head,
+.ins-section-head {
+  border-radius: var(--radius-md);
+  transition: background-color 300ms, box-shadow 300ms;
+}
+
+.ins-list-head[data-landed],
+.ins-section-head[data-landed] {
+  background: var(--raised);
+  box-shadow: 0 0 0 var(--space-6) var(--raised);
+}
+
+.ins-limit-name:focus-visible,
+.ins-h2:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.ins-h2 {
+  scroll-margin-top: var(--space-12);
 }
 
 .ins-badge {
