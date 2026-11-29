@@ -100,6 +100,25 @@ describe("buildHelperPrompt", () => {
     expect(refused({ inputs: [at(half), { ...at(half + 1), name: "repo-build-files" }] })).toMatchObject({ code: "too-large" });
   });
 
+  it("hides tokens in every input, as in a check run's output, and keeps the rest of the text", () => {
+    const token = `ghp_${"a1B2c3D4e5F6g7H8i9J0".repeat(2)}`;
+    const output = { name: "check-output", text: `$ NPM_TOKEN=abc123xyz pnpm test (exit 1)\nFAIL src/a.test.ts\nfetch failed: ${token}\n`, maxBytes: 4096 };
+    const { user, record } = built({ inputs: [names, output] });
+    expect(user).toContain("$ NPM_TOKEN=<redacted> pnpm test (exit 1)");
+    expect(user).toContain("FAIL src/a.test.ts");
+    expect(user).not.toContain("abc123xyz");
+    expect(user).not.toContain(token);
+    // The record counts what is sent, not what was given.
+    expect(record.included[1]!.bytes).toBeLessThan(Buffer.byteLength(output.text, "utf8"));
+  });
+
+  it("counts the size after the scrub: an input that grows past its cap is refused", () => {
+    const text = "PASSWORD=a\n".repeat(10);
+    const under = { name: "repo-build-files", text, maxBytes: Buffer.byteLength(text, "utf8") };
+    // The text fits its cap as given, but `<redacted>` is longer than `a`.
+    expect(refused({ inputs: [under] })).toMatchObject({ code: "too-large" });
+  });
+
   it("adds the note for a second try after the inputs", () => {
     const { user } = built({ retryNote: "Your last answer held no JSON object." });
     expect(user.endsWith("Your last answer held no JSON object.\n")).toBe(true);
