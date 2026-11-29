@@ -157,10 +157,17 @@ describe("toolProblems", () => {
   it("names each agent as Settings finds it, so a repo agent that shares an id with a built-in one is not mixed up", () => {
     const problems = toolProblems(templateOf(step("builder", { owner: "repo", repoId: "orders-api", name: "Builder" }), step("builder", { owner: "builtin", name: "Builder" })));
     expect(problems).toHaveLength(1);
+    expect(problems[0]?.names).toEqual(["Builder", "Builder"]);
     expect(problems[0]?.agents).toEqual([
       { id: "builder", owner: "repo", repoId: "orders-api" },
       { id: "builder", owner: "builtin", repoId: undefined },
     ]);
+  });
+
+  it("keeps the names in the order of the agents, so a link carries the name of the agent it opens", () => {
+    const problems = toolProblems(templateOf(step("architect", { owner: "builtin", name: "Architect" }), step("reviewer", { owner: "builtin", name: "Reviewer" })));
+    expect(problems[0]?.agents.map((agent) => agent.id)).toEqual(["architect", "reviewer"]);
+    expect(problems[0]?.names).toEqual(["Architect", "Reviewer"]);
   });
 
   it("lists an agent once when two steps run it", () => {
