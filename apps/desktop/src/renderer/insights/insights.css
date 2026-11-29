@@ -356,10 +356,10 @@
   color: var(--text-2);
 }
 
-/* Step rows, sub rows, the header: the same seven columns. */
+/* The tree's rows and its header: name, agent, model, bar, measure, runs. */
 .ins-rank-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) 150px 150px minmax(70px, 1fr) 100px 126px;
+  grid-template-columns: minmax(0, 1.5fr) 150px 150px minmax(70px, 1fr) 70px 126px;
   column-gap: var(--space-14);
   align-items: center;
   box-sizing: border-box;
@@ -382,9 +382,49 @@
 }
 
 .ins-rank-sub {
-  min-height: 30px;
   border-top: 0;
   font-size: var(--text-base);
+}
+
+/* Tree rows: 38, 32 and 30 px high, each level 22 px further in; a click anywhere on a workflow or a step opens it. */
+.ins-tree-row {
+  min-height: 38px;
+  padding-inline: var(--space-6);
+}
+
+.ins-tree-row[data-level="2"] {
+  min-height: 32px;
+}
+
+.ins-tree-row[data-level="3"] {
+  min-height: 30px;
+}
+
+.ins-tree-row[data-level="2"] > .ins-rank-first {
+  padding-left: var(--space-22);
+}
+
+.ins-tree-row[data-level="3"] > .ins-rank-first {
+  padding-left: calc(2 * var(--space-22));
+}
+
+.ins-tree-row[aria-expanded] {
+  cursor: pointer; /* pointer: not a button */
+}
+
+.ins-tree-row:hover {
+  background: var(--raised);
+}
+
+.ins-tree-row:focus-visible {
+  outline: var(--focus-ring-wide);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+/* The tree's header lines up with its rows. */
+.ins-rank[role="treegrid"] > .ins-rank-head {
+  padding-inline: var(--space-6);
 }
 
 .ins-rank-name {
@@ -402,31 +442,14 @@
   min-width: 0;
 }
 
-.ins-rank-toggle {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-
-.ins-sub-first {
-  padding-left: var(--space-18);
-}
-
 .ins-rank-cell {
   display: flex;
   min-width: 0;
 }
 
-/* Without a Model column (workflow and item): the agents sit side by side on one line. */
-.ins-rank[data-group="workflow"] .ins-rank-row,
+/* The Item view: item, workflow, agents side by side on one line, bar, measure, runs. */
 .ins-rank[data-group="item"] .ins-rank-row {
-  grid-template-columns: minmax(0, 1.5fr) minmax(150px, 1.2fr) minmax(70px, 1fr) 100px 126px;
+  grid-template-columns: minmax(0, 1.5fr) 180px 180px minmax(60px, 1fr) 70px 110px;
 }
 
 .ins-rank-agents {
@@ -450,22 +473,54 @@
   color: var(--muted);
 }
 
+/* The arrow of a workflow or a step, turned down while it is open. */
 .ins-chevron {
   display: flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
   width: var(--space-18);
   color: var(--muted);
 }
 
-/* The bar: thin, anchored left, in the AI tool's colour, with its end rounded. */
+.ins-chevron svg {
+  transition: transform var(--motion-turn) ease;
+}
+
+.ins-tree-row[aria-expanded="true"] .ins-chevron svg {
+  transform: rotate(90deg);
+}
+
+/* A workflow's icon in its tag colour, then its name. */
+.ins-wf {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+}
+
+.ins-wf-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The bar: thin, anchored left, in the AI tool's colour, with its end rounded. In a tree the steps and items are thinner and paler. */
 .ins-bar {
   display: block;
   height: 6px;
 }
 
-.ins-bar[data-thin] {
+.ins-bar[data-level="2"] {
+  height: 5px;
+  opacity: 0.75;
+}
+
+.ins-bar[data-level="3"] {
   height: 4px;
-  opacity: 0.55;
+  opacity: 0.5;
 }
 
 .ins-bar > span {
