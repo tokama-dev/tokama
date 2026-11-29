@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { apparmorProfile, apparmorReport, applicationsDir, devEntry, electronBinary, installCommands, installedBinary, isSymlink, profileStatus } from "./linux-dev-entry.js";
+import { apparmorProfile, apparmorReport, applicationsDir, backupFile, devEntry, electronBinary, failure, installCommands, installedBinary, isSymlink, profileStatus } from "./linux-dev-entry.js";
 import { parseDesktopEntry } from "./verify-package-linux.js";
 
 describe("devEntry", () => {
@@ -54,7 +54,7 @@ const OLD_BINARY = "/work/tokama/node_modules/.pnpm/electron@45.3.0/node_modules
 
 describe("apparmorProfile", () => {
   it("attaches a user-namespace profile to the binary and leaves it unconfined otherwise", () => {
-    expect(apparmorProfile(BINARY)).toBe(`profile tokama-dev-electron ${BINARY} flags=(unconfined) { userns, }\n`);
+    expect(apparmorProfile(BINARY)).toBe(`abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile tokama-dev-electron ${BINARY} flags=(unconfined) {\n  userns,\n}\n`);
   });
 
   it.each([
@@ -123,11 +123,37 @@ describe("apparmorReport", () => {
 });
 
 describe("installCommands", () => {
+  const write = `printf '%s\\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' 'profile tokama-dev-electron ${BINARY} flags=(unconfined) {' '  userns,' '}' | sudo tee /etc/apparmor.d/tokama-dev-electron > /dev/null`;
+
   it("writes the profile and loads it, as two sudo commands", () => {
-    expect(installCommands(apparmorProfile(BINARY))).toEqual([
-      `printf '%s\\n' 'profile tokama-dev-electron ${BINARY} flags=(unconfined) { userns, }' | sudo tee /etc/apparmor.d/tokama-dev-electron > /dev/null`,
-      "sudo apparmor_parser -r /etc/apparmor.d/tokama-dev-electron",
-    ]);
+    expect(installCommands(apparmorProfile(BINARY))).toEqual([write, "sudo apparmor_parser -r /etc/apparmor.d/tokama-dev-electron"]);
+  });
+
+  it("copies an existing profile away first", () => {
+    const commands = installCommands(apparmorProfile(BINARY), "/etc/apparmor.d/tokama-dev-electron.bak-2026-11-29");
+    expect(commands[0]).toBe("sudo cp /etc/apparmor.d/tokama-dev-electron /etc/apparmor.d/tokama-dev-electron.bak-2026-11-29");
+    expect(commands).toHaveLength(3);
+  });
+});
+
+describe("backups and failures", () => {
+  const now = new Date("2026-11-29T23:30:00Z");
+
+  it("names the backup after the date", () => {
+    expect(backupFile(now)).toBe("/etc/apparmor.d/tokama-dev-electron.bak-2026-11-29");
+  });
+
+  it("says where an existing different profile goes, and nothing when none exists", () => {
+    expect(apparmorReport(BINARY, "profile x /y {}\n", true, now).join("\n")).toContain("is copied to /etc/apparmor.d/tokama-dev-electron.bak-2026-11-29 before it is replaced");
+    const fresh = apparmorReport(BINARY, undefined, true, now).join("\n");
+    expect(fresh).not.toContain("copied");
+    expect(fresh).not.toContain("sudo cp");
+  });
+
+  it("tells a stop by a signal from an exit code and a spawn error", () => {
+    expect(failure("sudo tee x", { status: null, signal: "SIGINT" })).toBe("sudo tee x stopped (SIGINT).");
+    expect(failure("sudo tee x", { status: 1, signal: null })).toBe("sudo tee x failed (exit 1).");
+    expect(failure("sudo tee x", { status: null, signal: null, error: new Error("spawn sudo ENOENT") })).toBe("sudo tee x failed (spawn sudo ENOENT).");
   });
 });
 

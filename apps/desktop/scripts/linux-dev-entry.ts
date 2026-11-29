@@ -15,7 +15,7 @@
 // is installed names this checkout's binary. The sandbox stays on. With --apparmor the helper runs
 // those commands with sudo; without the flag it never runs sudo.
 //   pnpm --filter @tokama/desktop linux:dev-entry --apparmor   install the profile too
-import { spawnSync } from "node:child_process";
+import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
@@ -42,7 +42,13 @@ export function electronBinary(fromDir: string): string {
 export function apparmorProfile(binary: string): string {
   // These characters are special to AppArmor or to the shell commands printed below; no real checkout path has one.
   if (!isAbsolute(binary) || /[\s"'\\*?[\]{}^,]/.test(binary) || [...binary].some((char) => char < " " || char === "\u007f")) throw new Error(`The Electron path cannot go into an AppArmor profile: ${JSON.stringify(binary)}`);
-  return `profile ${PROFILE_NAME} ${binary} flags=(unconfined) { userns, }\n`;
+  // The shape of Ubuntu's own userns profiles (chrome, code): the 4.0 ABI is what makes the parser accept `userns`.
+  return ["abi <abi/4.0>,", "include <tunables/global>", "", `profile ${PROFILE_NAME} ${binary} flags=(unconfined) {`, "  userns,", "}", ""].join("\n");
+}
+
+/** Where --apparmor copies an existing, different profile to before it replaces it. */
+export function backupFile(date: Date): string {
+  return `${PROFILE_FILE}.bak-${date.toISOString().slice(0, 10)}`;
 }
 
 /** The binary path that the installed profile text is attached to, or undefined when it has no such line. */
@@ -64,13 +70,19 @@ export function profileStatus(installedText: string | undefined, binary: string)
 }
 
 /** The shell commands that install `profile`; they are what --apparmor runs, apart from the shell. */
-export function installCommands(profile: string): string[] {
-  return [`printf '%s\\n' '${profile.trimEnd()}' | sudo tee ${PROFILE_FILE} > /dev/null`, `sudo apparmor_parser -r ${PROFILE_FILE}`];
+export function installCommands(profile: string, backup?: string): string[] {
+  const lines = profile.trimEnd().split("\n").map((line) => `'${line}'`).join(" ");
+  return [
+    ...(backup === undefined ? [] : [`sudo cp ${PROFILE_FILE} ${backup}`]),
+    `printf '%s\\n' ${lines} | sudo tee ${PROFILE_FILE} > /dev/null`,
+    `sudo apparmor_parser -r ${PROFILE_FILE}`,
+  ];
 }
 
 /** The lines the helper prints about the profile; `installedText` is the profile file, undefined when it is missing. */
-export function apparmorReport(binary: string, installedText: string | undefined, apply = false): string[] {
+export function apparmorReport(binary: string, installedText: string | undefined, apply = false, now = new Date()): string[] {
   const profile = apparmorProfile(binary);
+  const backup = installedText === undefined ? undefined : backupFile(now);
   const status = profileStatus(installedText, binary);
   const lines = ["", `Electron binary of this checkout: ${binary}`];
   if (installedText === profile) {
@@ -93,8 +105,9 @@ export function apparmorReport(binary: string, installedText: string | undefined
     "",
     profile.trimEnd(),
     "",
+    ...(backup === undefined ? [] : [`The profile that is installed now is copied to ${backup} before it is replaced.`, ""]),
     apply ? "Running these commands (sudo asks for your password):" : "Install it with --apparmor, or by hand:",
-    ...installCommands(profile).map((command) => `  ${command}`),
+    ...installCommands(profile, backup).map((command) => `  ${command}`),
   );
   return lines;
 }
@@ -150,26 +163,39 @@ function main(): void {
   const apply = args[0] === "--apparmor";
   const binary = electronBinary(appDir);
   const installedText = readInstalledProfile();
-  console.log(apparmorReport(binary, installedText, apply).join("\n"));
-  if (apply && installedText !== apparmorProfile(binary)) installProfile(apparmorProfile(binary));
+  const now = new Date();
+  console.log(apparmorReport(binary, installedText, apply, now).join("\n"));
+  if (apply && installedText !== apparmorProfile(binary)) installProfile(apparmorProfile(binary), installedText === undefined ? undefined : backupFile(now));
 }
 
 function readInstalledProfile(): string | undefined {
   try {
     return readFileSync(PROFILE_FILE, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return undefined;
+    throw new Error(`Cannot read ${PROFILE_FILE} (${code ?? "unknown error"}). Check its permissions or move it away, then run the helper again.`, { cause: error });
   }
 }
 
-/** Writes and loads the profile with sudo; the one place the helper runs sudo. */
-function installProfile(profile: string): void {
+/** Why a finished sudo command failed, in words. */
+export function failure(command: string, result: Pick<SpawnSyncReturns<unknown>, "status" | "signal"> & { error?: Error }): string {
+  if (result.error !== undefined) return `${command} failed (${result.error.message}).`;
+  if (result.status === null) return `${command} stopped (${result.signal ?? "no exit code"}).`;
+  return `${command} failed (exit ${String(result.status)}).`;
+}
+
+/** Backs up, writes and loads the profile with sudo; the one place the helper runs sudo. */
+function installProfile(profile: string, backup: string | undefined): void {
   if (!existsSync(dirname(PROFILE_FILE))) throw new Error(`There is no ${dirname(PROFILE_FILE)}; this system does not use AppArmor, so there is nothing to install.`);
+  if (backup !== undefined) {
+    const copy = spawnSync("sudo", ["cp", PROFILE_FILE, backup], { stdio: "inherit" });
+    if (copy.status !== 0) throw new Error(failure(`sudo cp ${PROFILE_FILE} ${backup}`, copy));
+  }
   const write = spawnSync("sudo", ["tee", PROFILE_FILE], { input: profile, stdio: ["pipe", "ignore", "inherit"] });
-  if (write.status !== 0) throw new Error(`sudo tee ${PROFILE_FILE} failed (${write.error?.message ?? `exit ${String(write.status)}`}).`);
+  if (write.status !== 0) throw new Error(failure(`sudo tee ${PROFILE_FILE}`, write));
   const load = spawnSync("sudo", ["apparmor_parser", "-r", PROFILE_FILE], { stdio: "inherit" });
-  if (load.status !== 0) throw new Error(`sudo apparmor_parser -r ${PROFILE_FILE} failed (${load.error?.message ?? `exit ${String(load.status)}`}).`);
+  if (load.status !== 0) throw new Error(failure(`sudo apparmor_parser -r ${PROFILE_FILE}`, load));
   console.log("Profile loaded. Start pnpm dev again.");
 }
 
