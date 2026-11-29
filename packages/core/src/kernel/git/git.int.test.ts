@@ -686,6 +686,19 @@ describe("API on a real repo", () => {
     expect(existsSync(join(repo, "main.log"))).toBe(true);
   });
 
+  it("returns git output above the runner's file cap whole, with no cut mark", SLOW, async () => {
+    const small = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home }, maxFileBytes: 64 * 1024 }) });
+    const base = value(await small.revParse(repo, "HEAD^{tree}"));
+    for (let i = 0; i < 4000; i++) write(join(repo, `f${String(i).padStart(5, "0")}-${"x".repeat(40)}.txt`), "a\n");
+    value(await small.addAll(repo));
+    const tree = value(await small.writeTree(repo));
+    const listing = value(await small.diffTreeRaw(repo, base, tree));
+    expect(listing).toHaveLength(4000);
+    const patch = value(await small.diffTrees(repo, base, tree));
+    expect(patch.length).toBeGreaterThan(256 * 1024);
+    expect(patch).not.toContain("cut by Tokama");
+  });
+
   it("diffTreeRaw lists changed paths with blob ids; diffTrees shows the text diff between two trees", SLOW, async () => {
     const base = value(await git.revParse(repo, "HEAD^{tree}"));
     write(join(repo, "a.txt"), "two\n");
