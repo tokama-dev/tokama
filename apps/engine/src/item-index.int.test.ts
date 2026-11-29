@@ -219,6 +219,28 @@ describe("ItemIndex", () => {
       expect(index.planSample("codex-cli")).toEqual({ windows: [], asOf: T0 + 5 });
     });
 
+    it("read a plan sample whose windows are wrong as none, and say so", () => {
+      const file = join(home, "tokama.db");
+      openIndex(file).close();
+      cleanups.pop();
+      const raw = new DatabaseSync(file);
+      const put = raw.prepare("INSERT INTO plan_samples (cli_id, as_of, record) VALUES (?, ?, ?)");
+      put.run("claude-code", T0, JSON.stringify({ windows: [{ window: "five_hour", usedPercent: "many" }], asOf: T0 }));
+      put.run("codex-cli", T0, JSON.stringify({ windows: [], asOf: "yesterday" }));
+      raw.close();
+      const lines: string[] = [];
+      const index = ItemIndex.open(file, (line) => lines.push(line));
+      cleanups.push(() => index.close());
+      expect(index.planSample("claude-code")).toBeUndefined();
+      expect(index.planSample("codex-cli")).toBeUndefined();
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain("claude-code");
+      // A sample that is not damaged still reads, and the next write replaces the damaged one.
+      index.savePlanSample("claude-code", { windows: [], asOf: T0 + 1 });
+      expect(index.planSample("claude-code")).toEqual({ windows: [], asOf: T0 + 1 });
+      expect(lines).toHaveLength(2);
+    });
+
     it("drop the entries of a stored list that are wrong, and keep the rest", () => {
       const file = join(home, "tokama.db");
       openIndex(file).close();
