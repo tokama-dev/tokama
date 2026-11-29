@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { updateChip } from "../../shared/update.js";
-import { NOW, setup } from "../testing/sample.js";
+import { ITEMS, NOW, setup } from "../testing/sample.js";
 import { atLimit, planReport } from "../testing/usage.js";
 import { Rail, TIP_CLOSE_MS, TIP_OPEN_MS } from "./Rail.js";
 
@@ -200,6 +200,68 @@ describe("Rail: the AI tools", () => {
       blur("Claude Code");
       focus("Claude Code");
       expect(tipOf()).not.toBeNull();
+    });
+
+    describe("the Today block", () => {
+      const block = (name: string) => {
+        focus(name);
+        return tipOf()!.querySelector('[aria-label="Today"]');
+      };
+      const rows = (today: Element | null | undefined) => [...(today?.querySelectorAll(".it-item") ?? [])].map((row) => [...row.children].map((cell) => cell.textContent));
+      /** The plan report with Codex CLI's today entry replaced by `patch`, or taken out when it is `undefined`. */
+      const codexToday = (patch: Partial<UsageReport["today"][number]> | undefined): UsageReport => ({ ...planReport, today: planReport.today.flatMap((entry) => (entry.cliId !== "codex-cli" ? [entry] : patch === undefined ? [] : [{ ...entry, ...patch }])) });
+
+      it("shows the tool's own items with agents, tokens and agent time, its total, and its helper calls", () => {
+        render({ setup: { ...setup, health } });
+        const today = block("Claude Code");
+        expect(today?.querySelector(".it-section-head")?.textContent).toBe("Today2 items");
+        expect(rows(today)).toEqual([
+          [ITEMS.verifying.title, "Architect", "101k · 19 m"],
+          [ITEMS.needsYou.title, "Local builder", "63k · 18 m"],
+        ]);
+        expect(today?.querySelector(".it-total")?.textContent).toBe("210k tokens · 37 m agent time");
+        expect(today?.querySelector(".it-note")?.textContent).toBe("includes 2 helper calls");
+        // Another tool shows only its own part of the same item, and no helper line without helper calls.
+        escape();
+        blur("Claude Code");
+        const codex = block("Codex CLI");
+        expect(codex?.querySelector(".it-section-head")?.textContent).toBe("Today1 item");
+        expect(rows(codex)).toEqual([[ITEMS.verifying.title, "Reviewer", "40k · 7 m"]]);
+        expect(codex?.querySelector(".it-total")?.textContent).toBe("32k tokens · 7 m agent time");
+        expect(codex?.querySelector(".it-note")).toBeNull();
+      });
+
+      it("has no Today block for a tool without an entry, never '0 items'", () => {
+        render({ usage: codexToday(undefined) });
+        expect(block("Codex CLI")).toBeNull();
+        expect(tipOf()?.textContent).not.toContain("0 items");
+      });
+
+      it("says 'top 3' when the tool had more items than it lists", () => {
+        const item = planReport.today[1]!.items[0]!;
+        const items = [0, 1, 2].map((n) => ({ ...item, itemId: `${item.itemId.slice(0, -1)}${n}` as typeof item.itemId, title: `Item ${n}` }));
+        render({ usage: codexToday({ items, itemCount: 8 }), setup: { ...setup, health } });
+        expect(block("Codex CLI")?.querySelector(".it-section-head")?.textContent).toBe("Today8 items · top 3");
+      });
+
+      it("tells a tool with only helper calls: no items, the totals and the reason", () => {
+        render({ usage: codexToday({ items: [], itemCount: 0, helperCalls: 2 }) });
+        const today = block("Codex CLI");
+        expect(today?.querySelector(".it-section-head")?.textContent).toBe("Todayno items");
+        expect(today?.querySelector(".it-items")).toBeNull();
+        expect(today?.querySelector(".it-total")?.textContent).toBe("32k tokens · 7 m agent time");
+        expect(today?.querySelector(".it-note")?.textContent).toBe("2 helper calls, in no item");
+      });
+
+      it("says '1 helper call' for one", () => {
+        render({ usage: codexToday({ helperCalls: 1 }), setup: { ...setup, health } });
+        expect(block("Codex CLI")?.querySelector(".it-note")?.textContent).toBe("includes 1 helper call");
+      });
+
+      it("lists the items as text, with no button or link", () => {
+        render({ setup: { ...setup, health } });
+        expect(block("Claude Code")?.querySelectorAll("button, a")).toHaveLength(0);
+      });
     });
 
     it("opens after the pointer rests and does not flicker on the events an edge sends", () => {
