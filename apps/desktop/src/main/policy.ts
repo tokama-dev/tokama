@@ -122,7 +122,8 @@ export function sampleEngineEnabled(value: string | undefined, isPackaged: boole
 /**
  * Whether the app runs in the background for UI tests (`TOKAMA_E2E=1`, set by the test harness):
  * only outside a packaged app, and only on macOS, where a test window would take the developer's
- * focus. It then shows no Dock icon, never takes focus and keeps rendering while hidden. Linux
+ * focus. It then shows no Dock icon and never takes focus; its window is on screen but fully
+ * transparent and click-through, so it keeps rendering. Linux
  * runs under a virtual display and keeps the normal, visible window.
  */
 export function backgroundModeEnabled(value: string | undefined, isPackaged: boolean, platform: NodeJS.Platform): boolean {
