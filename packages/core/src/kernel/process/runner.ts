@@ -26,11 +26,18 @@ export type ProcessCommand = { readonly argv: readonly [string, ...string[]] } |
 export interface OutputSink {
   /**
    * Created or truncated with mode 0600 (transcripts can hold secrets); a symlink at the path is
-   * refused. Raw bytes are written as they arrive, before any callback runs. stdout and stderr
-   * may name the same file. The file is capped (`RunnerOptions.maxFileBytes`): past the cap its
-   * middle is cut and marked, so it keeps the start and the real end of the output.
+   * refused. A regular file: bytes are written at their offset, so a FIFO fails. Raw bytes are
+   * written as they arrive, before any callback runs (a capped file, past its head, may lag by up
+   * to a second). stdout and stderr may name the same file; the sink that opens it first decides
+   * `capFile`.
    */
   readonly file?: string;
+  /**
+   * Cap the file (`RunnerOptions.maxFileBytes`): past the cap its middle is cut and marked, so it
+   * keeps the start and the real end of the output, and the result has `outputFileCut`. For a log
+   * a person reads. Without it the file holds all of the output, for a caller that reads it back as data.
+   */
+  readonly capFile?: true;
   /**
    * Called once per line, without the line break. A throw stops the process and rejects the run.
    * `cut` is true when the line was over the runner's line limit: `line` is then only its start, the
@@ -119,8 +126,8 @@ export interface RunnerOptions {
    */
   readonly maxLineChars?: number;
   /**
-   * The most one output file holds, in bytes, plus up to one chunk (64 KiB) and the one-line mark:
-   * the first quarter and the last three quarters of the output. Default: `MAX_FILE_BYTES`.
+   * The most a file with `OutputSink.capFile` holds, in bytes, plus up to one chunk (64 KiB) and
+   * the one-line mark: the first quarter and the last three quarters of the output. Default: `MAX_FILE_BYTES`.
    */
   readonly maxFileBytes?: number;
 }
@@ -173,13 +180,14 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
       if (file === undefined) return Promise.reject(new TypeError("empty argv"));
       const env = buildEnv(parentEnv, request.env);
       const files = new Map<string, RawOutputFile>();
-      const openFile = (path: string | undefined) => {
+      const openFile = (sink: OutputSink | undefined) => {
+        const path = sink?.file;
         if (path === undefined) return undefined;
         const key = resolvePath(path);
         let file = files.get(key);
         if (file === undefined) {
           const fd = openSync(path, OUTPUT_FLAGS, 0o600);
-          file = new RawOutputFile(fd, clock, headBytes, maxFileBytes - headBytes);
+          file = sink?.capFile === true ? new RawOutputFile(fd, clock, headBytes, maxFileBytes - headBytes) : new RawOutputFile(fd, clock, Infinity, 0);
           files.set(key, file);
           // The mode above applies only to a new file.
           fchmodSync(fd, 0o600);
@@ -198,8 +206,8 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
         let stdoutFile: RawOutputFile | undefined;
         let stderrFile: RawOutputFile | undefined;
         try {
-          stdoutFile = openFile(request.stdout?.file);
-          stderrFile = openFile(request.stderr?.file);
+          stdoutFile = openFile(request.stdout);
+          stderrFile = openFile(request.stderr);
         } catch (error) {
           closeFiles();
           reject(error);

@@ -314,7 +314,7 @@ describe("process runner: output streaming", SLOW, () => {
           process.stdout.write("THE END\\n");`),
       },
       cwd: dir,
-      stdout: { file },
+      stdout: { file, capFile: true },
     });
     expect(result).toMatchObject({ kind: "finished", exitCode: 0, outputFileCut: true });
     // The cap, one chunk (64 KiB) of room for the tail, and the mark.
@@ -332,17 +332,49 @@ describe("process runner: output streaming", SLOW, () => {
       command: { argv: node(`setInterval(() => process.stdout.write("y".repeat(31) + "\\n".repeat(1) + "z".repeat(32 * 1024) + "\\n"), 1);`) },
       cwd: dir,
       timeoutMs: 1_500,
-      stdout: { file },
+      stdout: { file, capFile: true },
     });
     expect(result).toMatchObject({ kind: "finished", timedOut: true, outputFileCut: true });
     expect(statSync(file).size).toBeLessThanOrEqual(cap + 64 * 1024 + 100);
+  });
+
+  it("cuts one file once when stdout and stderr share it above the cap", async () => {
+    const file = join(dir, "both.log");
+    const cap = 64 * 1024;
+    const result = await createProcessRunner({ maxFileBytes: cap }).run({
+      command: {
+        argv: node(`
+          const out = "o".repeat(99) + "\\n", err = "e".repeat(99) + "\\n";
+          for (let w = 0; w < 200; w++) { process.stdout.write(out.repeat(500)); process.stderr.write(err.repeat(500)); }
+          setTimeout(() => process.stderr.write("LAST\\n"), 50);`),
+      },
+      cwd: dir,
+      stdout: { file, capFile: true },
+      stderr: { file, capFile: true },
+    });
+    expect(result).toMatchObject({ kind: "finished", outputFileCut: true });
+    expect(statSync(file).size).toBeLessThanOrEqual(cap + 64 * 1024 + 100);
+    const text = readFileSync(file, "utf8");
+    expect(text.match(/bytes of output cut by Tokama/g)).toHaveLength(1);
+    expect(text.endsWith("LAST\n")).toBe(true);
+  });
+
+  it("keeps the whole file when the sink does not ask for the cap", async () => {
+    const file = join(dir, "whole.log");
+    const result = await createProcessRunner({ maxFileBytes: 1024 }).run({
+      command: { argv: node(`process.stdout.write("x".repeat(100000) + "\\n")`) },
+      cwd: dir,
+      stdout: { file },
+    });
+    expect(result).not.toHaveProperty("outputFileCut");
+    expect(statSync(file).size).toBe(100001);
   });
 
   it("does not set outputFileCut for a file under the cap", async () => {
     const result = await createProcessRunner({ maxFileBytes: 1024 }).run({
       command: { argv: node(`process.stdout.write("small\\n")`) },
       cwd: dir,
-      stdout: { file: join(dir, "small.log") },
+      stdout: { file: join(dir, "small.log"), capFile: true },
     });
     expect(result).not.toHaveProperty("outputFileCut");
   });

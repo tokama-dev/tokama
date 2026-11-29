@@ -1,6 +1,8 @@
 import { closeSync, ftruncateSync, writeSync } from "node:fs";
 import type { Clock, TimerHandle } from "../clock/index.js";
 
+const NOTHING = Buffer.alloc(0);
+
 /** How long the file may lag behind the tail of a capped output. */
 const TAIL_FLUSH_MS = 1_000;
 
@@ -36,7 +38,7 @@ export class RawOutputFile {
   }
 
   write(chunk: Buffer): void {
-    if (this.tailLength === 0 && this.cutBytes === 0 && this.headWritten + chunk.length <= this.headBytes) {
+    if (this.tail.length === 0 && this.headWritten + chunk.length <= this.headBytes) {
       writeAt(this.fd, chunk, this.headWritten);
       this.headWritten += chunk.length;
       return;
@@ -52,7 +54,9 @@ export class RawOutputFile {
     this.tailLength += rest.length;
     // Drop whole old chunks while the rest still holds the last `tailBytes`.
     while (this.tail.length - this.first > 1 && this.tailLength - this.tail[this.first]!.length >= this.tailBytes) {
-      const old = this.tail[this.first++]!;
+      const old = this.tail[this.first]!;
+      // Release the memory now; the slot itself goes at the next compaction.
+      this.tail[this.first++] = NOTHING;
       this.tailLength -= old.length;
       this.cutBytes += old.length;
     }

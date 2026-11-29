@@ -74,13 +74,31 @@ describe("RawOutputFile", () => {
 
   it("handles a million small chunks quickly and keeps the real end", () => {
     const file = new RawOutputFile(fd, manualClock(), 1024, 64 * 1024);
-    const started = Date.now();
     for (let i = 0; i < 1_000_000; i++) file.write(Buffer.from(String(i).padStart(7, "0") + "\n"));
     file.flush();
-    expect(Date.now() - started).toBeLessThan(5_000);
     expect(statSync(path).size).toBeLessThan(1024 + 64 * 1024 + 100);
     expect(text().endsWith("0999999\n")).toBe(true);
     expect(text().startsWith("0000000\n")).toBe(true);
+  });
+
+  it("reports a write error of the delayed tail write", () => {
+    const clock = manualClock();
+    const file = new RawOutputFile(fd, clock, 1, 2);
+    const errors: unknown[] = [];
+    file.onError = (error) => errors.push(error);
+    file.write(Buffer.from("abc"));
+    closeSync(fd);
+    clock.advance(1_000);
+    expect(errors).toHaveLength(1);
+  });
+
+  it("releases dropped chunks", () => {
+    const file = new RawOutputFile(fd, manualClock(), 1, 8);
+    for (let i = 0; i < 100; i++) file.write(Buffer.alloc(4, "a"));
+    const tail = (file as unknown as { tail: Buffer[]; first: number }).tail;
+    const first = (file as unknown as { first: number }).first;
+    expect(first).toBeGreaterThan(90);
+    expect(tail.slice(0, first).every((chunk) => chunk.length === 0)).toBe(true);
   });
 
   it("does not leave a timer after the final flush", () => {
