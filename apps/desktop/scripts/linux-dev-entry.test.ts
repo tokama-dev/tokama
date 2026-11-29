@@ -14,7 +14,10 @@ import {
   installedBinary,
   isHelperMade,
   isSymlink,
+  isYes,
   needsBackup,
+  removeCommands,
+  conflictingProfiles,
   profileFile,
   profileName,
   restoreHint,
@@ -72,7 +75,9 @@ const BINARY = "/work/tokama/node_modules/.pnpm/electron@45.4.1/node_modules/ele
 const OLD_BINARY = "/work/tokama/node_modules/.pnpm/electron@45.3.0/node_modules/electron/dist/electron";
 const NAME = profileName(BINARY);
 const FILE = `/etc/apparmor.d/${NAME}`;
-const BACKUP = `/home/u/.local/state/tokama/apparmor/${NAME}.bak-2026-11-29T23-30-00-000Z`;
+const backupFor = (name: string): string => `/home/u/.local/state/tokama/apparmor/${name}.bak-2026-11-29T23-30-00-000Z`;
+const BACKUP = backupFor(NAME);
+const NONE = { stale: [], conflicts: [] };
 const text = (lines: string[]): string => lines.join("\n");
 
 describe("profileName", () => {
@@ -147,9 +152,51 @@ describe("staleProfiles", () => {
   });
 });
 
+describe("conflictingProfiles", () => {
+  const oldHandMade = { file: "/etc/apparmor.d/tokama-dev-electron", text: `# by hand\nabi <abi/4.0>,\nprofile tokama-dev-electron ${BINARY} flags=(unconfined) {\n  userns,\n}\n` };
+
+  it("finds another profile attached to exactly this binary, under any name and in any statement form", () => {
+    const bare = { file: "/etc/apparmor.d/other", text: `${BINARY} {\n}\n` };
+    const quoted = { file: "/etc/apparmor.d/quoted", text: `profile q "${BINARY}" flags=(unconfined) {\n}\n` };
+    const perBinary = { file: "/etc/apparmor.d/tokama-dev-electron-aaaaaaaa", text: apparmorProfile(BINARY) };
+    expect(conflictingProfiles([oldHandMade, bare, quoted, perBinary], BINARY)).toEqual([oldHandMade, bare, quoted, perBinary]);
+  });
+
+  it("leaves profiles for other paths, longer paths, globs and comments alone", () => {
+    const others = [
+      { file: "/etc/apparmor.d/a", text: apparmorProfile(OLD_BINARY) },
+      { file: "/etc/apparmor.d/b", text: `profile b ${BINARY}x {\n}\n` },
+      { file: "/etc/apparmor.d/c", text: `profile c /work/**/electron {\n}\n` },
+      { file: "/etc/apparmor.d/d", text: `# profile d ${BINARY} {\n` },
+      { file: "/etc/apparmor.d/e", text: `  ${BINARY} r,\n` },
+    ];
+    expect(conflictingProfiles(others, BINARY)).toEqual([]);
+  });
+
+  it("reports it with the reason, and the save, unload and remove commands", () => {
+    const report = text(apparmorReport(BINARY, apparmorProfile(BINARY), { stale: [], conflicts: [oldHandMade] }, false, backupFor));
+    expect(report).toContain("/etc/apparmor.d/tokama-dev-electron is another profile for this same binary");
+    expect(report).toContain("cancel each other");
+    expect(report).toContain(`cp '/etc/apparmor.d/tokama-dev-electron' '${backupFor("tokama-dev-electron")}'`);
+    expect(report).toContain("sudo apparmor_parser -R '/etc/apparmor.d/tokama-dev-electron'");
+    expect(report).toContain("sudo rm '/etc/apparmor.d/tokama-dev-electron'");
+    expect(report).toContain("up to date");
+  });
+
+  it("makes no copy of a profile the helper made", () => {
+    const made = { file: "/etc/apparmor.d/tokama-dev-electron-aaaaaaaa", text: apparmorProfile(BINARY) };
+    expect(removeCommands(made, "/b")).toEqual(["sudo apparmor_parser -R '/etc/apparmor.d/tokama-dev-electron-aaaaaaaa'", "sudo rm '/etc/apparmor.d/tokama-dev-electron-aaaaaaaa'"]);
+    expect(removeCommands(oldHandMade, "/b/x")).toHaveLength(3);
+  });
+
+  it("takes y and yes, in any case, and nothing else", () => {
+    expect([isYes("y\n"), isYes("YES"), isYes(" Yes "), isYes(""), isYes("n"), isYes("yep")]).toEqual([true, true, true, false, false, false]);
+  });
+});
+
 describe("apparmorReport", () => {
   it("prints the profile and the install commands when there is no profile for the binary", () => {
-    const report = text(apparmorReport(BINARY, undefined, [], false, BACKUP));
+    const report = text(apparmorReport(BINARY, undefined, NONE, false, backupFor));
     expect(report).toContain(`${FILE} is missing`);
     expect(report).toContain(apparmorProfile(BINARY).trimEnd());
     expect(report).toContain(`sudo apparmor_parser -r ${FILE}`);
@@ -158,14 +205,14 @@ describe("apparmorReport", () => {
   });
 
   it("names a profile whose binary is gone and how to remove it", () => {
-    const report = text(apparmorReport(BINARY, undefined, [{ file: "/etc/apparmor.d/tokama-dev-electron-aaaaaaaa", binary: OLD_BINARY }], false, BACKUP));
+    const report = text(apparmorReport(BINARY, undefined, { stale: [{ file: "/etc/apparmor.d/tokama-dev-electron-aaaaaaaa", binary: OLD_BINARY }], conflicts: [] }, false, backupFor));
     expect(report).toContain(`is for ${OLD_BINARY}, which is gone`);
     expect(report).toContain("sudo apparmor_parser -R /etc/apparmor.d/tokama-dev-electron-aaaaaaaa && sudo rm /etc/apparmor.d/tokama-dev-electron-aaaaaaaa");
   });
 
   it("says a hand-made profile goes to the backup first", () => {
     const hand = `profile ${NAME} ${BINARY} flags=(unconfined) {\n  userns,\n}\n`;
-    const report = text(apparmorReport(BINARY, hand, [], true, BACKUP));
+    const report = text(apparmorReport(BINARY, hand, NONE, true, backupFor));
     expect(report).toContain("its text differs");
     expect(report).toContain(`is copied to ${BACKUP} before it is replaced`);
     expect(report).toContain(`cp ${FILE} '${BACKUP}'`);
@@ -173,13 +220,13 @@ describe("apparmorReport", () => {
   });
 
   it("makes no backup of a profile the helper made", () => {
-    const report = text(apparmorReport(BINARY, apparmorProfile(OLD_BINARY), [], true, BACKUP));
+    const report = text(apparmorReport(BINARY, apparmorProfile(OLD_BINARY), NONE, true, backupFor));
     expect(report).not.toContain("copied");
     expect(report).not.toContain("mkdir -p");
   });
 
   it("has nothing to install when the file is the profile", () => {
-    const report = text(apparmorReport(BINARY, apparmorProfile(BINARY), [], false, BACKUP));
+    const report = text(apparmorReport(BINARY, apparmorProfile(BINARY), NONE, false, backupFor));
     expect(report).toContain("up to date");
     expect(report).not.toContain("sudo");
   });

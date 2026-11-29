@@ -14,14 +14,16 @@
 // checkout's own Electron binary use user namespaces, the commands that install it, and whether
 // that profile is installed. The sandbox stays on. The profile is named after the binary's path, so
 // checkouts do not replace each other's profile. With --apparmor the helper writes the launcher
-// entry and runs those commands with sudo; without the flag it never runs sudo.
+// entry and runs those commands with sudo; without the flag it never runs sudo. Another profile in
+// the profile folder for the same binary (an older hand-made one) makes AppArmor attach neither, so
+// the helper reports it and, with --apparmor and a yes at the prompt, saves, unloads and removes it.
 //   pnpm --filter @tokama/desktop linux:dev-entry --apparmor   install the profile too
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { LINUX_DEV_DESKTOP_NAME } from "../src/main/icon.ts";
 
 const appDir = join(import.meta.dirname, "..");
@@ -99,14 +101,44 @@ export interface StaleProfile {
   binary: string;
 }
 
-/** The profiles among `profiles` (file path and text) that name a binary that does not exist any more. */
-export function staleProfiles(profiles: { file: string; text: string }[], exists: (path: string) => boolean): StaleProfile[] {
+/** A top-level file of the profile folder and its text. */
+export interface ProfileFile {
+  file: string;
+  text: string;
+}
+
+/** The profiles of the helper among `profiles` that name a binary that does not exist any more. */
+export function staleProfiles(profiles: ProfileFile[], exists: (path: string) => boolean): StaleProfile[] {
   const stale: StaleProfile[] = [];
   for (const { file, text } of profiles) {
     const binary = installedBinary(text);
-    if (binary !== undefined && !exists(binary)) stale.push({ file, binary });
+    if (binary !== undefined && /(^|\/)tokama-dev-electron(-[0-9a-f]{8})?$/.test(file) && !exists(binary)) stale.push({ file, binary });
   }
   return stale;
+}
+
+/** The profile attachment paths in `text`: `profile name /path {` and `/path {` statements, comments left out. */
+function attachments(text: string): string[] {
+  const paths: string[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^\s*(?:profile\s+(?:"[^"]+"|\S+)\s+)?(?:"([^"]+)"|(\/\S*))\s*(?:flags\s*=\s*\([^)]*\)\s*)?\{/.exec(line);
+    const path = match?.[1] ?? match?.[2];
+    if (path !== undefined) paths.push(path);
+  }
+  return paths;
+}
+
+/**
+ * The files among `profiles` that attach a profile to exactly `binary`. Two profiles for one
+ * binary cancel each other: AppArmor attaches neither, so the program runs unconfined.
+ */
+export function conflictingProfiles(profiles: ProfileFile[], binary: string): ProfileFile[] {
+  return profiles.filter(({ text }) => attachments(text).includes(binary));
+}
+
+/** Whether a typed answer is a yes. */
+export function isYes(answer: string): boolean {
+  return /^y(es)?$/i.test(answer.trim());
 }
 
 /** Single-quotes `text` for a POSIX shell. */
@@ -131,24 +163,42 @@ export function restoreHint(file: string, backup: string | undefined): string {
   return `${file} stays and is loaded at boot. To undo: ${undo}`;
 }
 
+/** The commands that save (when it is the user's own) and then unload and remove another profile for the same binary. */
+export function removeCommands({ file, text }: ProfileFile, backup: string): string[] {
+  return [
+    ...(needsBackup(text) ? [`mkdir -p ${shellQuote(dirname(backup))} && cp ${shellQuote(file)} ${shellQuote(backup)}`] : []),
+    `sudo apparmor_parser -R ${shellQuote(file)}`,
+    `sudo rm ${shellQuote(file)}`,
+  ];
+}
+
 /**
  * The lines the helper prints about the profile of `binary`. `installedText` is its file, undefined
- * when the file is missing; `backup` is where an existing profile of the user's own would go.
+ * when the file is missing; `backupFor` gives where a profile of the user's own, by its name, would go.
  */
-export function apparmorReport(binary: string, installedText: string | undefined, stale: StaleProfile[], apply: boolean, backup: string): string[] {
+export function apparmorReport(binary: string, installedText: string | undefined, others: { stale: StaleProfile[]; conflicts: ProfileFile[] }, apply: boolean, backupFor: (name: string) => string): string[] {
   const profile = apparmorProfile(binary);
   const file = profileFile(binary);
   const lines = ["", `Electron binary of this checkout: ${binary}`];
-  for (const { file: staleFile, binary: staleBinary } of stale) {
+  for (const { file: staleFile, binary: staleBinary } of others.stale) {
     lines.push(`${staleFile} is for ${staleBinary}, which is gone (Electron was upgraded or a checkout was removed). Remove it: sudo apparmor_parser -R ${staleFile} && sudo rm ${staleFile}`);
+  }
+  for (const conflict of others.conflicts) {
+    lines.push(
+      "",
+      `${conflict.file} is another profile for this same binary. Two profiles for one binary cancel each other: AppArmor attaches neither, and the Chromium sandbox falls back to the SUID helper and fails.`,
+      apply ? "Removing it (you are asked first):" : "Remove it, with --apparmor or by hand:",
+      ...removeCommands(conflict, backupFor(basename(conflict.file))).map((command) => `  ${command}`),
+    );
   }
   if (installedText === profile) {
     lines.push(`${file} is up to date; nothing to install.`);
     return lines;
   }
   lines.push(installedText === undefined ? `There is no AppArmor profile for this binary: ${file} is missing.` : `${file} exists but its text differs from the profile below.`);
-  const saved = needsBackup(installedText) ? backup : undefined;
+  const saved = needsBackup(installedText) ? backupFor(profileName(binary)) : undefined;
   lines.push(
+    "",
     "On Ubuntu 24.04 and later, pnpm dev needs this AppArmor profile (the Chromium sandbox stays on):",
     "",
     profile.trimEnd(),
@@ -219,18 +269,45 @@ function main(): void {
     return;
   }
   const installedText = readProfile(profileFile(binary));
-  const backup = backupFile(new Date(), homedir(), profileName(binary));
-  const stale = staleProfiles(otherProfiles(profileFile(binary)), existsSync);
-  console.log(apparmorReport(binary, installedText, stale, apply, backup).join("\n"));
-  if (!apply || installedText === apparmorProfile(binary)) return;
-  const saved = needsBackup(installedText) ? backup : undefined;
-  if (saved !== undefined && installedText !== undefined) {
-    // The profile file is world-readable, so the copy in the user's own folder needs no sudo. "wx" never overwrites an older copy.
-    mkdirSync(dirname(saved), { recursive: true });
-    writeFileSync(saved, installedText, { flag: "wx" });
-    console.log(`Saved the old profile to ${saved}.`);
+  const now = new Date();
+  const backupFor = (name: string): string => backupFile(now, homedir(), name);
+  const others = profileFolder(profileFile(binary));
+  const conflicts = conflictingProfiles(others, binary);
+  console.log(apparmorReport(binary, installedText, { stale: staleProfiles(others, existsSync), conflicts }, apply, backupFor).join("\n"));
+  if (!apply) return;
+  if (conflicts.length > 0) {
+    // Nothing is changed before the answer: a no, or no terminal to ask on, stops the run.
+    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Another profile is attached to this binary and removing it needs a yes. Run the helper from a terminal, or run the commands above yourself.");
+    if (!askYesNo(`Unload and remove ${conflicts.map(({ file: conflict }) => conflict).join(", ")}?`)) throw new Error("Left the other profile in place. pnpm dev fails while two profiles are attached to one binary.");
+    for (const conflict of conflicts) removeProfile(conflict, backupFor(basename(conflict.file)));
   }
+  if (installedText === apparmorProfile(binary)) return;
+  const saved = needsBackup(installedText) ? backupFor(profileName(binary)) : undefined;
+  if (saved !== undefined && installedText !== undefined) saveCopy(installedText, saved);
   installProfile(binary, saved);
+}
+
+/** Copies profile text into the user's own folder; the profile folder is readable, so no sudo. "wx" never overwrites an older copy. */
+function saveCopy(text: string, backup: string): void {
+  mkdirSync(dirname(backup), { recursive: true });
+  writeFileSync(backup, text, { flag: "wx" });
+  console.log(`Saved the old profile to ${backup}.`);
+}
+
+function askYesNo(question: string): boolean {
+  process.stdout.write(`${question} [y/N] `);
+  const buffer = Buffer.alloc(256);
+  return isYes(buffer.toString("utf8", 0, readSync(0, buffer, 0, buffer.length, null)));
+}
+
+/** Saves the user's own profile, unloads it and deletes the file. */
+function removeProfile(profile: ProfileFile, backup: string): void {
+  if (needsBackup(profile.text)) saveCopy(profile.text, backup);
+  const unload = spawnSync("sudo", ["apparmor_parser", "-R", profile.file], { stdio: "inherit" });
+  if (unload.status !== 0) throw new Error(failure(`sudo apparmor_parser -R ${profile.file}`, unload));
+  const remove = spawnSync("sudo", ["rm", profile.file], { stdio: "inherit" });
+  if (remove.status !== 0) throw new Error(failure(`sudo rm ${profile.file}`, remove));
+  console.log(`Removed ${profile.file}.`);
 }
 
 function readIfThere(path: string): string | undefined {
@@ -251,13 +328,13 @@ function readProfile(path: string): string | undefined {
   }
 }
 
-/** The profile files of the helper in the profile folder, `except` one. */
-function otherProfiles(except: string): { file: string; text: string }[] {
-  const profiles: { file: string; text: string }[] = [];
+/** The regular files at the top of the profile folder (it is readable without sudo), `except` one. */
+function profileFolder(except: string): ProfileFile[] {
+  const profiles: ProfileFile[] = [];
   try {
-    for (const name of readdirSync(PROFILE_DIR)) {
-      const file = join(PROFILE_DIR, name);
-      const text = /^tokama-dev-electron(-[0-9a-f]{8})?$/.test(name) && file !== except ? readIfThere(file) : undefined;
+    for (const entry of readdirSync(PROFILE_DIR, { withFileTypes: true })) {
+      const file = join(PROFILE_DIR, entry.name);
+      const text = entry.isFile() && file !== except ? readIfThere(file) : undefined;
       if (text !== undefined) profiles.push({ file, text });
     }
   } catch {
