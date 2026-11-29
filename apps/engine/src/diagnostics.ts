@@ -71,6 +71,8 @@ export class EngineDiagnostics {
   private startPending = false;
   /** How many times the user deleted all entries; a start being read across one is dropped. */
   private deletedAll = 0;
+  /** Whether a new support id began after the last delete of all entries. */
+  private idSinceDelete = false;
   /** Why this run began, until the first new id of the run (the install's first Share) uses it. */
   private runReason: "first_run" | "start" | "after_update" | "after_crash" = "start";
   private clientWait: TimerHandle | undefined;
@@ -197,11 +199,10 @@ export class EngineDiagnostics {
       const facts = this.sessionFacts;
       if (facts === undefined) return;
       const deletions = this.deletedAll;
-      const session = this.store.sessionId;
       const [health, sandboxOk] = await Promise.all([facts.health(), facts.sandboxOk()]);
       // The user deleted everything while the facts were read: this start is from before that. A
-      // new id since then begins a session that needs its start, so that one is kept.
-      if (this.deletedAll !== deletions && this.store.sessionId === session) return;
+      // new support id after the last delete begins a session that needs its start, so that one is kept.
+      if (this.deletedAll !== deletions && !this.idSinceDelete) return;
       this.store.sessionStart({
         reason,
         previousAppVersion,
@@ -244,7 +245,10 @@ export class EngineDiagnostics {
         if ((command.ids === undefined) === (command.all === undefined)) {
           return { ok: false, error: { code: "invalid_request" satisfies CommandErrorCode, message: "give either ids or all, not both" } };
         }
-        if (command.all) this.deletedAll++;
+        if (command.all) {
+          this.deletedAll++;
+          this.idSinceDelete = false;
+        }
         return { ok: true, data: { deleted: this.store.delete(command.all ? { all: true } : { ids: command.ids ?? [] }) } };
       }
       case "diagnostics_settings": {
@@ -266,7 +270,10 @@ export class EngineDiagnostics {
         const session = this.store.sessionId;
         const settings = this.store.updateSettings(change);
         // Only a new id of a user who shares begins a session the receiver should see.
-        if (this.store.sessionId !== session && settings.supportId !== null) this.renewed();
+        if (this.store.sessionId !== session && settings.supportId !== null) {
+          this.idSinceDelete = true;
+          this.renewed();
+        }
         return { ok: true, data: settings satisfies DiagnosticsSettingsResult };
       }
       case "diagnostics_mark_sent":
