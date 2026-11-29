@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { manualClock } from "../clock/index.js";
-import { killLeftoverTree, parsePsOutput, posixProcessTable, type ProcessInfo, type ProcessTable } from "./leftover.js";
+import { killLeftoverTree, parsePsOutput, posixProcessTable, programName, type ProcessInfo, type ProcessTable } from "./leftover.js";
 import type { TreeSignal } from "./runner.js";
 
 const BOOT = Date.UTC(2026, 10, 23, 8, 0, 0);
@@ -128,8 +128,15 @@ describe("parsePsOutput", () => {
 
   it("reads the program's file name only: a macOS path is cut to its base, a comm with spaces stays whole", () => {
     const at = "Mon Nov 23 08:15:49 2026";
-    const output = [`  10   1  10 ${at} /usr/bin/java`, `  11   1  11 ${at} Google Chrome Helper`, `  12   1  12 ${at} /Applications/My App.app/Contents/MacOS/My App`, `  13   1  13 ${at} kworker/0:1`].join("\n");
-    expect(parsePsOutput(output).map((p) => p.name)).toEqual(["java", "Google Chrome Helper", "My App", "kworker/0:1"]);
+    const output = [`  10   1  10 ${at} /usr/bin/java`, `  11   1  11 ${at} Google Chrome Helper`, `  12   1  12 ${at} /Applications/My App.app/Contents/MacOS/My App`].join("\n");
+    expect(parsePsOutput(output).map((p) => p.name)).toEqual(["java", "Google Chrome Helper", "My App"]);
+  });
+
+  it("cuts a relative path to its base on macOS and keeps a Linux comm whole", () => {
+    expect(programName("./node_modules/.bin/esbuild", "darwin")).toBe("esbuild");
+    expect(programName("bin/sleep", "darwin")).toBe("sleep");
+    expect(programName("bin/sleep", "linux")).toBe("bin/sleep");
+    expect(programName("kworker/0:1", "linux")).toBe("kworker/0:1");
   });
 
   it("cleans the name: control characters go, 32 characters at most, and none when nothing printable is left", () => {

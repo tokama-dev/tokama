@@ -126,9 +126,10 @@ const PS_LINE = new RegExp(`^\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(${LSTART})(?:\\s
 const NON_PRINTABLE = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
 
 /** The program's file name from what `ps -o comm=` prints: macOS prints a path, Linux the bare name. Undefined when nothing printable is left. */
-export function programName(comm: string | undefined): string | undefined {
+export function programName(comm: string | undefined, platform: NodeJS.Platform = process.platform): string | undefined {
   if (comm === undefined) return undefined;
-  const base = comm.startsWith("/") ? comm.slice(comm.lastIndexOf("/") + 1) : comm;
+  // macOS prints the path as the process was started (`/usr/bin/java`, `./esbuild`); Linux prints the bare name, which may hold a "/" (`kworker/0:1`).
+  const base = platform === "darwin" || comm.startsWith("/") ? comm.slice(comm.lastIndexOf("/") + 1) : comm;
   const clean = cutText(base.replace(NON_PRINTABLE, "").trim(), MAX_NAME_CHARS);
   return clean === "" ? undefined : clean;
 }
