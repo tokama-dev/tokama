@@ -3,7 +3,7 @@
 // real reconnect path. Linux needs a display (CI uses xvfb-run). Nothing outside the temp dir is
 // touched: HOME points into it in every mode, so the engine's Tokama home (items, repos.yaml) is
 // `<home>/.tokama` of this test. The app, then the engine, are stopped at the end of every test.
-import { execFileSync } from "node:child_process";
+import { type ChildProcess, execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -77,6 +77,34 @@ function leftBehind(dir: string, limit = 20): string[] {
   };
   walk(dir);
   return found;
+}
+
+/** The line the app writes to stdout when its own quit is done (UI tests only). */
+const QUIT_LINE = "tokama-e2e: quit";
+/** After the app's quit is done, the Electron process may need this long to end on a slow machine before it is killed. */
+const EXIT_TIMEOUT_MS = 60_000;
+/** Resolves true when the app wrote the quit line; set by `launch`. */
+export const quitSeen = new WeakMap<ChildProcess, Promise<true>>();
+
+/**
+ * Closes the app. False when the app's own quit did not finish within CLOSE_TIMEOUT_MS: the process
+ * is killed then. After the quit line the process is only left to end: Electron needs seconds for
+ * that on a loaded machine, an empty app included, which says nothing about the app.
+ */
+export async function closeApp(app: Pick<ElectronApplication, "close" | "process">, name: string): Promise<boolean> {
+  const child = app.process();
+  const closing = app.close().catch(() => undefined).then((): true => true);
+  const quit = await within(Promise.race([closing, quitSeen.get(child) ?? closing]), CLOSE_TIMEOUT_MS);
+  if (quit === undefined) {
+    trace(name, "the app did not close; killing it");
+    child.kill("SIGKILL");
+    return false;
+  }
+  if ((await within(closing, EXIT_TIMEOUT_MS)) === undefined) {
+    trace(name, "the app quit but its process did not end; killing it");
+    child.kill("SIGKILL");
+  }
+  return true;
 }
 
 /** `promise`, or undefined after `ms`. */
@@ -170,8 +198,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
       page.setDefaultTimeout(ACTION_TIMEOUT_MS);
       await page.waitForLoadState("load");
       const restart = async (whileClosed?: () => void): Promise<Session> => {
-        const closed = await within((app?.close() ?? Promise.resolve()).catch(() => undefined).then(() => true), CLOSE_TIMEOUT_MS);
-        if (closed === undefined) app?.process().kill("SIGKILL");
+        if (app !== undefined) await closeApp(app, name);
         whileClosed?.();
         app = await launch(tmp, baseDir, output, mode, options.env);
         page = await app.firstWindow({ timeout: START_TIMEOUT_MS });
@@ -195,12 +222,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
     } finally {
       trace(name, "closing the app");
       // A close that hangs fails the test on every OS; the process is ended only so it cannot outlive the run.
-      const closed = await within((app?.close() ?? Promise.resolve()).catch(() => undefined).then(() => true), CLOSE_TIMEOUT_MS);
-      if (closed === undefined) {
-        trace(name, "the app did not close; killing it");
-        app?.process().kill("SIGKILL");
-        closeHung = true;
-      }
+      if (app !== undefined && !(await closeApp(app, name))) closeHung = true;
       trace(name, "stopping the engine");
       await stopEngine(engineDir, lockOf(engineDir, tmp));
       // The engine may still be writing into a repo folder as it stops: retry a busy folder.
@@ -251,8 +273,17 @@ async function launch(tmp: string, baseDir: string, output: string[], mode: Engi
     env,
     timeout: START_TIMEOUT_MS,
   });
-  app.process().stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
-  app.process().stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
+  const child = app.process();
+  quitSeen.set(
+    child,
+    new Promise<true>((seen) => {
+      child.stdout?.on("data", (chunk: Buffer) => {
+        if (chunk.toString().includes(QUIT_LINE)) seen(true);
+      });
+    }),
+  );
+  child.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
+  child.stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
   // Renderer errors go to the failure output, from the first one on.
   const watch = (page: Page) => {
     page.on("pageerror", (error) => output.push(`renderer error: ${error.message}\n`));
