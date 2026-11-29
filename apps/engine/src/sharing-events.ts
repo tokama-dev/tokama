@@ -3,6 +3,7 @@
 // the AI tool versions come in as arguments, and the store checks every field against its schema.
 // Nothing the user typed passes through: no text of the item, no names, no commands.
 import {
+  addTokens,
   type AgentCallFact,
   type AgentCallFields,
   BUILTIN_AGENT_IDS,
@@ -143,10 +144,7 @@ export function itemOutcomeFields(item: StoredItem, context: EventContext): Item
   const checks = attempts.flatMap(({ attempt }) => attempt.checks);
   // A question still open when the item ended waited until then.
   const waited = unionMs(item.decisions.map((decision) => [decision.askedAt, decision.resolved?.at ?? outcome.at]));
-  const tokens = (item.calls ?? []).reduce<TokenUsage>(
-    (sum, call) => ({ input: sum.input + call.tokens.input, output: sum.output + call.tokens.output, cacheRead: sum.cacheRead + call.tokens.cacheRead, cacheWrite: sum.cacheWrite + call.tokens.cacheWrite }),
-    NO_TOKENS,
-  );
+  const tokens = (item.calls ?? []).reduce<TokenUsage>((sum, call) => addTokens(sum, call.tokens), NO_TOKENS);
   return {
     item: context.itemCode(item.id),
     itemKind: kindOf(workflow),
