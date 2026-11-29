@@ -666,7 +666,7 @@ describe("opening New work", () => {
     expect(document.activeElement).toBe(input());
   });
 
-  it("opens with the workflow of a workflow row's '+'", async () => {
+  it("opens with the workflow of the row whose '+' was pressed", async () => {
     await mount();
     const button = plus("Start Plan and build");
     expect(button.hasAttribute("aria-disabled")).toBe(false);
