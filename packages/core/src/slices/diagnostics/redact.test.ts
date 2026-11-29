@@ -126,8 +126,13 @@ describe("redactText", () => {
     for (const unit of ["sk-", "eyJ-", "sk-a", "eyJ.", "eyJabcdefgh."]) {
       const started = performance.now();
       redactText(unit.repeat(Math.ceil(30_000 / unit.length)), none);
-      expect(performance.now() - started, unit).toBeLessThan(250);
+      expect(performance.now() - started, unit).toBeLessThan(100);
     }
+  });
+
+  it("hides shapes only the kernel list knows", () => {
+    expect(redactText("key AIzaSyA1b2c3d4e5f6g7h8i9j0kLmNoPqRsTuV and npm_abcdefghijklmnopqrstuvwxyz0123456789 end", none)).toBe("key <token> and <token> end");
+    expect(redactText("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----", none)).toBe("<token>");
   });
 
   it("hides each token shape it hid before, with the same marker", () => {
