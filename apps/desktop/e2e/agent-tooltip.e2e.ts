@@ -255,20 +255,17 @@ flow(
   seedNarrow,
 );
 
-flow("shows the tool's official icon beside the agent's name in the drawer, loaded from the built app", async ({ page, screenshot }) => {
+flow("marks an agent by its own icon and name in the drawer, and a tool by its neutral monogram in Settings", async ({ page, screenshot }) => {
   await openRow(page, TITLE);
-  const icon = drawer(page).getByRole("img", { name: "Claude Code" }).first();
-  await icon.waitFor();
-  // A blocked or missing file would leave a broken image with no width.
-  await expect.poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  // An agent is its icon in the round ring and its name: no mark of its AI tool, and no logo.
+  await drawer(page).locator(".al .ag-ring svg").first().waitFor();
+  expect(await drawer(page).locator(".al .backend-mono, img.backend-mark").count()).toBe(0);
   expect(await drawer(page).locator(".step-where").nth(1).innerText()).toContain("Orders builder");
   await screenshot("12-agent-row-icon");
 
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "AI CLIs" }).click();
   const codex = page.locator(".ai-clis-list .ai-cli-row", { hasText: "Codex" });
-  // The row prints the name, so its mark carries no name of its own.
-  const mark = codex.locator("img.backend-mark");
-  await mark.waitFor();
-  await expect.poll(() => mark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect.poll(() => codex.locator(".backend-mono").innerText()).toBe("CX");
+  expect(await page.locator(".ai-clis-list img").count()).toBe(0);
 });

@@ -138,7 +138,7 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   await fold.click();
   await expect.poll(() => doc.locator(".step-output-text").innerText()).toContain("Release the reservation in OrderService.cancel");
   expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Choices made for you", "Reach", "Risks you accept", "Full plan", "Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks"]);
-  expect(await doc.locator("a, script, img:not(.backend-mark)").count()).toBe(0);
+  expect(await doc.locator("a, script, img").count()).toBe(0);
 
   // The reader: the same summary, the plan open. "Full plan →" is on the card, so close the full view first.
   await page.keyboard.press("Escape");

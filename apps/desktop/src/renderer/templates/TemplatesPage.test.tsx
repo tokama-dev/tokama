@@ -137,7 +137,7 @@ describe("TemplatesPage", () => {
     const tip = $('[role="tooltip"]');
     expect(tip?.querySelector(".al-name")?.textContent).toBe("Local builder");
     expect(tip?.textContent).toContain("built-in");
-    expect(tip?.textContent).toContain("Claude Codeqwen3-coder:30b");
+    expect(tip?.textContent).toContain("qwen3-coder:30bClaude Code");
     expect(tip?.textContent).toContain("edits files");
     expect(tip?.textContent).toContain("runs: pnpm test");
     expect(tip?.textContent).toContain("Open in Settings →");

@@ -58,9 +58,8 @@ flow("approves a plan from the expanded view: the plan reads as a document and A
   await expect.poll(() => doc.locator(".step-output-text").innerText(), { message: "the plan in the full view" }).toContain("Reset the title to the shop name in CartBadge.reset");
   expect(await full.getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
   expect(await doc.locator(".ot-link").allInnerTexts()).toEqual(["Plan: show the cart count in the page title", "Changes", "Tests", "Risks"]);
-  // The agent chips carry the app's own tool icons, which are files of the app itself, never engine text.
-  expect(await doc.locator("a, script, img:not(.backend-mark)").count()).toBe(0);
-  for (const src of await doc.locator("img.backend-mark").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("src") ?? ""))) expect(src).toMatch(/^file:\/\/\/.*\/renderer\/assets\/[\w.-]+\.svg$/);
+  // Nothing in the document is a link, a script or an image: agents and tools are text.
+  expect(await doc.locator("a, script, img").count()).toBe(0);
   // About 75 characters a line.
   const width = await doc.locator(".ot-doc").evaluate((el) => el.getBoundingClientRect().width);
   expect(width).toBeLessThanOrEqual(820);
