@@ -10,13 +10,20 @@ export interface AgentRingProps {
   readonly className?: string | undefined;
 }
 
+/** An agent's own icon (from its file) in the round 18 px grey ring; never the mark of its AI tool. */
+export function AgentIcon({ icon }: { readonly icon: string | undefined }) {
+  return (
+    <span className="ag-ring" aria-hidden="true">
+      <TemplateIcon icon={icon} size={10} />
+    </span>
+  );
+}
+
 export function AgentRing({ agentId, agents, className }: AgentRingProps) {
   const agent = agents.find((candidate) => candidate.id === agentId);
   return (
     <span className={["ag-ring-name", className].filter(Boolean).join(" ")}>
-      <span className="ag-ring" aria-hidden="true">
-        <TemplateIcon icon={agent?.icon} size={10} />
-      </span>
+      <AgentIcon icon={agent?.icon} />
       <span className="ag-ring-text">{agent?.name ?? agentId}</span>
     </span>
   );

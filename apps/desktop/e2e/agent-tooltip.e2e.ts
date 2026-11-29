@@ -40,7 +40,7 @@ flow("shows the agent and the step in words on a row, and opens the agent toolti
   const tip = page.locator('[role="tooltip"]');
   await tip.waitFor({ state: "visible" });
   await expect.poll(() => flat(tip.locator(".al-owner").innerText())).toBe("repo orders-api");
-  await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("Claude Code qwen3-coder:30b");
+  await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("qwen3-coder:30b Claude Code");
   await expect.poll(() => tip.locator(".al-role").innerText()).toBe("“You change orders-api and keep its migrations reversible.”");
   // Extra commands and web access of a repo agent: amber, with the icon and the words.
   const amber = tip.locator(".al-can[data-extra]");
@@ -249,25 +249,24 @@ flow(
     await badge.hover();
     const tip = page.locator('[role="tooltip"]');
     await tip.waitFor({ state: "visible" });
-    await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("Claude Code qwen3-coder:30b");
+    await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("qwen3-coder:30b Claude Code");
   },
   "sample",
   seedNarrow,
 );
 
-flow("shows the tool's official icon beside the agent's name in the drawer, loaded from the built app", async ({ page, screenshot }) => {
+flow("marks an agent by its own icon and name in the drawer, and a tool by its official icon in Settings", async ({ page, screenshot }) => {
   await openRow(page, TITLE);
-  const icon = drawer(page).getByRole("img", { name: "Claude Code" }).first();
-  await icon.waitFor();
-  // A blocked or missing file would leave a broken image with no width.
-  await expect.poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  // An agent is its icon in the round ring and its name: no mark of its AI tool, and no logo.
+  await drawer(page).locator(".al .ag-ring svg").first().waitFor();
+  expect(await drawer(page).locator(".al .backend-mono, .al img.backend-mark").count()).toBe(0);
   expect(await drawer(page).locator(".step-where").nth(1).innerText()).toContain("Orders builder");
   await screenshot("12-agent-row-icon");
 
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: "AI CLIs" }).click();
   const codex = page.locator(".ai-clis-list .ai-cli-row", { hasText: "Codex" });
-  // The row prints the name, so its mark carries no name of its own.
+  // The row prints the tool's name, so its official icon carries no name of its own; a broken file would have no width.
   const mark = codex.locator("img.backend-mark");
   await mark.waitFor();
   await expect.poll(() => mark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);

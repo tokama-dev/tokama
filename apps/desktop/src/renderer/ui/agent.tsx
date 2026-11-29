@@ -1,6 +1,7 @@
 // Who runs a step, as the board shows it everywhere: its name, in grey, or in the agent's colour where
 // the screen says who works (the first three agents get a colour by the order they were added; later
-// ones and Tokama itself stay neutral). The colour only ever tints the name's text.
+// ones and Tokama itself stay neutral). The colour only ever tints the name's text. An agent is its own
+// icon and its name; the AI tool it runs on is a separate thing, marked by a neutral monogram.
 import type { AiCliId } from "@tokama/core";
 import type { CSSProperties, ReactNode } from "react";
 import { backendOf } from "../brand/backends/index.js";
@@ -31,8 +32,9 @@ export function AgentName({ name, hue, coloured = false }: AgentNameProps) {
 }
 
 /**
- * The tool that runs an agent: its official icon, or its neutral monogram when it has none.
- * `named` gives the mark the tool's name for assistive tech and as a hover title, because the icon then
+ * The icon of an AI tool: its official icon, or its neutral monogram when it has none (Ollama). It marks
+ * the tool only, never an agent.
+ * `named` gives the mark the tool's name for assistive tech and as a hover title, because the mark then
  * stands alone; leave it off when the name stands next to it. `hoverName` false keeps the accessible name
  * but drops the title, for a mark inside something that opens its own tooltip.
  * `size` is in px and stays below the app's own mark (22px in the rail).
@@ -57,34 +59,23 @@ export function BackendMark({ cliId, named = false, hoverName = named, size = 12
 }
 
 export interface AgentChipProps {
-  readonly agent: { readonly name: string; readonly hue: AgentHue; readonly cliId?: AiCliId | undefined };
+  readonly agent: { readonly name: string; readonly hue: AgentHue };
   /** The screen's class for the chip's place in its row. */
   readonly className?: string | undefined;
   /** Cut a long name with an ellipsis instead of wrapping. */
   readonly ellipsis?: boolean;
-  /** False when the screen prints the tool's name beside the chip, so the icon adds no name of its own. */
-  readonly markNamed?: boolean;
-  /** Print the tool's short name after the name, for tables that have room; the icon then needs no name of its own. */
-  readonly showTool?: boolean;
   /** Tint the name with the agent's colour. */
   readonly coloured?: boolean;
   /** What follows the name. */
   readonly children?: ReactNode;
 }
 
-/** The tool's icon when the agent's tool is known (its name on hover), and the name, then anything the screen adds. */
-export function AgentChip({ agent, className, ellipsis = false, markNamed = true, showTool = false, coloured = false, children }: AgentChipProps) {
-  const written = showTool ? agent.cliId : undefined;
+/** The agent's name, then anything the screen adds. */
+export function AgentChip({ agent, className, ellipsis = false, coloured = false, children }: AgentChipProps) {
   const name = <AgentName name={agent.name} hue={agent.hue} coloured={coloured} />;
   return (
     <span className={["agent-chip", className].filter(Boolean).join(" ")}>
-      {agent.cliId !== undefined && written === undefined && <BackendMark cliId={agent.cliId} named={markNamed} />}
       {ellipsis ? <span className="ellipsis">{name}</span> : name}
-      {written !== undefined && (
-        <>
-          <BackendMark cliId={written} /> {backendOf(written).shortName}
-        </>
-      )}
       {children}
     </span>
   );

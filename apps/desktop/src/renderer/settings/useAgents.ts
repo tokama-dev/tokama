@@ -9,7 +9,7 @@ export type AgentsState =
   | { readonly status: "loaded"; readonly data: AgentsListResult };
 
 /** `setup` is only a signal: a new one means repos or files changed, so the list is read again. */
-export function useAgents(bridge: TokamaBridge, connection: ConnectionState, setup: Setup | undefined): { readonly state: AgentsState; readonly reload: () => void } {
+export function useAgents(bridge: TokamaBridge, connection: ConnectionState, setup: Setup | undefined): { readonly state: AgentsState; readonly reload: () => void; readonly refresh: () => void } {
   const [state, setState] = useState<AgentsState>({ status: "loading" });
   const [reloads, setReloads] = useState(0);
   const connected = connection.status === "connected";
@@ -30,5 +30,7 @@ export function useAgents(bridge: TokamaBridge, connection: ConnectionState, set
       setState({ status: "loading" });
       setReloads(reloads + 1);
     },
+    // Read again and keep what is on screen until the answer arrives: after a change the page saved itself.
+    refresh: () => setReloads(reloads + 1),
   };
 }

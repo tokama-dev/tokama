@@ -20,7 +20,7 @@ export function limitsNotes(agent: AgentDetail): string[] {
   const { commands, web, edit } = agent.limits;
   return [
     edit ? "Can edit files inside the item's worktree only. Never the base checkout." : "Reads files. Cannot edit or write anywhere.",
-    commands.length > 0 ? `May run: ${commands.join(", ")}` : "Runs no shell commands of its own.",
+    agent.cliId === "codex-cli" ? "On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network." : commands.length > 0 ? `May run: ${commands.join(", ")}` : "Runs no shell commands of its own.",
     web ? "May search and fetch from the web." : "No web access.",
   ];
 }
@@ -30,16 +30,17 @@ export const ownerLabel = (owner: AgentOwner, replacesBuiltin = false): string =
   return replacesBuiltin ? `${label}, replaces the built-in` : label;
 };
 
-/** The second line of a list row: the summary, or the file of a broken agent; a note when the agent hides a built-in. */
+/** The second line of a list row: the tool and the model as text, or the file of a broken agent; a note when the agent hides a built-in. */
 export function rowLine(row: AgentRow): string {
-  const line = row.broken ? row.entry.source : summaryLine(row.agent);
+  const line = row.broken ? row.entry.source : `${cliName(row.agent.cliId)} · ${row.agent.model}`;
   return (row.broken ? row.entry.replacesBuiltin : row.agent.replacesBuiltin) ? `${line} · replaces built-in` : line;
 }
 
 /** A row in the list: a loaded agent or a file that does not load. The key keeps the same id in two places apart. */
 export type AgentRow = { readonly key: string; readonly broken: false; readonly agent: AgentDetail } | { readonly key: string; readonly broken: true; readonly entry: BrokenAgentDetail };
 
-const keyOf = (owner: AgentOwner, id: string): string => `${owner.kind}:${owner.kind === "repo" ? owner.repoId : ""}:${id}`;
+// A built-in and the personal file that replaces it are the same agent: one key, so a row stays selected when the first change to a built-in writes its personal copy.
+const keyOf = (owner: AgentOwner, id: string): string => (owner.kind === "repo" ? `repo:${owner.repoId}:${id}` : `home::${id}`);
 
 /** Loaded agents first, then the broken files, each group in the engine's order. */
 export const agentRows = (agents: readonly AgentDetail[], broken: readonly BrokenAgentDetail[]): AgentRow[] => [
@@ -56,7 +57,8 @@ export interface AgentTarget {
 
 export const isTarget = (row: AgentRow, target: AgentTarget): boolean => {
   const { id, owner } = row.broken ? row.entry : row.agent;
-  return id === target.id && (target.owner === undefined || owner.kind === target.owner) && (target.repoId === undefined || (owner.kind === "repo" && owner.repoId === target.repoId));
+  // A built-in and the personal copy that replaces it are one agent (see `keyOf`): a link made before the first change still finds it after.
+  return id === target.id && (target.owner === undefined || (owner.kind === "repo") === (target.owner === "repo")) && (target.repoId === undefined || (owner.kind === "repo" && owner.repoId === target.repoId));
 };
 
 export const rowName = (row: AgentRow): string => (row.broken ? row.entry.id : row.agent.name);

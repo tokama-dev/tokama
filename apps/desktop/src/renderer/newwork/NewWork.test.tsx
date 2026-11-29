@@ -355,10 +355,65 @@ describe("New work input", () => {
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Emergency investigator"))!);
     expect($(".np-uses")?.textContent).toBe("usesApp Insights · prod (query)");
     expect($(".np-uses .pill")?.tagName).toBe("SPAN");
-    expect($(".np-steps")?.textContent).toBe("Steps: Triage · Local builder → Query logs · Local builder → Propose a fix · Architect (cloud)");
+    // Step, agent and tool for every step; there is no "(cloud)" word and no "Runs on" field.
+    // Each tool shows its official icon before its name.
+    expect($$(".np-steps .np-tool img.backend-mark").length).toBe(3);
+    expect($(".np-steps")?.textContent).toBe("Steps: Triage · Local builder · Claude Code→ Query logs · Local builder · Claude Code→ Propose a fix · Architect · Claude Code");
+    expect($$("label").map((label) => label.textContent)).not.toContain("Runs on");
     await click(trigger("Template"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     expect($(".np-uses")).toBeNull();
+  });
+
+  describe("an AI tool that cannot run an agent of the template", () => {
+    const noTool = (state: string, problem?: string) =>
+      ({
+        ...setup,
+        templates: setup.templates.map((t) =>
+          t.id === "builtin/plan-and-build"
+            ? {
+                ...t,
+                steps: t.steps.map((s) => (s.agentId === undefined ? s : { ...s, agentAccess: { name: ({ architect: "Architect", "local-builder": "Local builder", reviewer: "Reviewer" } as Record<string, string>)[s.agentId] ?? s.agentId, owner: "builtin", cliId: "claude-code", edit: s.agentId === "local-builder", commands: [], web: false }, agentTool: { cliId: "claude-code", state, ...(problem !== undefined && { problem }) } })),
+              }
+            : t,
+        ),
+      }) as unknown as Setup;
+    const pick = async () => {
+      await focusInput();
+      await type(input(), "add retry to the payment client");
+      await click(trigger("Template"));
+      await click($$('[role="option"]').find((el) => el.textContent?.includes("Plan and build"))!);
+      await click(trigger("Repos"));
+      await click($$('[role="option"]')[0]);
+    };
+
+    it("says it once for all the agents on that tool, before Start, marks the tool in the steps line, and turns Start off", async () => {
+      await mount({ setup: noTool("not_installed", "Architect runs on Claude Code, which is not installed."), suggest: SUGGEST });
+      await pick();
+      expect($$(".np-tool-problem").map((el) => el.textContent?.replace(/\s+/g, " ").trim())).toEqual(["✕Architect, Local builder and Reviewer run on Claude Code, which is not installed. Change in Settings › Agents: Architect, Local builder, Reviewer How to install Claude Code ↗"]);
+      expect($(".np-tool-problem a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
+      expect($$(".np-tool[data-missing]").length).toBeGreaterThan(0);
+      expect($(".np-tool[data-missing]")?.textContent).toBe("✕ Claude Code");
+      expect(start().disabled).toBe(true);
+      expect(reason()).toBe("1 AI tool is missing");
+    });
+
+    it("uses the engine's own sentence for one agent, and gives a logged-out tool its login command", async () => {
+      const one = noTool("not_logged_in", "Architect runs on Claude Code, which is not logged in.");
+      const steps = one.templates.find((t) => t.id === "builtin/plan-and-build")!.steps.map((s) => (s.agentId === "local-builder" || s.agentId === "reviewer" ? { ...s, agentTool: { cliId: "claude-code" as const, state: "ready" as const } } : s));
+      await mount({ setup: { ...one, templates: one.templates.map((t) => (t.id === "builtin/plan-and-build" ? { ...t, steps } : t)) } as Setup, suggest: SUGGEST });
+      await pick();
+      expect($(".np-tool-problem")?.textContent).toContain("Architect runs on Claude Code, which is not logged in.");
+      expect($(".np-tool-problem code")?.textContent).toBe("claude auth login");
+      expect(start().disabled).toBe(true);
+    });
+
+    it("never switches the tool by itself: Start stays off and no command is sent", async () => {
+      const fake = await mount({ setup: noTool("not_installed"), suggest: SUGGEST });
+      await pick();
+      await click(start());
+      expect(fake.command).not.toHaveBeenCalled();
+    });
   });
 
   it("uses a dialog popup and a status line for 'No match', and keeps the active option in view", async () => {

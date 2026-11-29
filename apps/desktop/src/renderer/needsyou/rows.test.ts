@@ -19,7 +19,7 @@ describe("needsYouRows", () => {
     expect(row).toMatchObject({
       stepLine: "step 3 of 3 · Propose a fix",
       agent: { name: "Architect", runsOn: "cloud" },
-      cli: "Claude Code",
+      cliId: "claude-code",
       workflow: { name: "Emergency investigator", icon: "fire", color: "rose" },
       since: "41 m ago",
     });
@@ -40,7 +40,7 @@ describe("needsYouRows", () => {
     const lost = waiting("item_x", 5, { decision: { ...ITEMS.needsYou.decision, stepIndex: 9 } });
     expect(needsYouRows([lost], setup, NOW)[0]?.stepLine).toBe("step 3 of 3 · Propose a fix");
     const none = waiting("item_y", 5, { decision: undefined, steps: [] });
-    expect(needsYouRows([none], setup, NOW)[0]).toMatchObject({ decision: undefined, stepLine: undefined, agent: undefined, cli: undefined });
+    expect(needsYouRows([none], setup, NOW)[0]).toMatchObject({ decision: undefined, stepLine: undefined, agent: undefined, cliId: undefined });
   });
 
   it("keeps an item with no decision yet, as the rail badge counts it", () => {
@@ -53,6 +53,6 @@ describe("needsYouRows", () => {
     const [row] = needsYouRows([unknown], undefined, NOW);
     expect(row?.workflow.name).toBe("gone");
     expect(row?.agent?.name).toBe("retired");
-    expect(row?.cli).toBeUndefined();
+    expect(row?.cliId).toBeUndefined();
   });
 });

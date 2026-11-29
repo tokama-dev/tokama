@@ -188,9 +188,45 @@
   font-size: var(--text-md);
 }
 
+/* Each step stays whole and wraps to the next line; the tool is never cut. */
 .np-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
   margin: 0;
   color: var(--muted);
+  font-size: var(--text-md);
+}
+
+.np-step {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-4);
+  white-space: nowrap;
+}
+
+.np-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.np-tool[data-missing] {
+  color: var(--fail);
+}
+
+.np-tool-problem {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-md);
+}
+
+.np-tool-problem .symbol {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--fail);
 }
 
 .np-foot {

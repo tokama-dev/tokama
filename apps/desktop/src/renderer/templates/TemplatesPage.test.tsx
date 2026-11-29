@@ -104,6 +104,46 @@ describe("TemplatesPage", () => {
     expect($$(".tp-node[data-kind=start], .tp-node[data-kind=finish]").map((node) => node.textContent)).toEqual(["Start", "Finish"]);
   });
 
+  describe("an agent on Codex CLI", () => {
+    // Build edits on Codex CLI; Plan is read-only on Codex CLI; Review's tool is not installed.
+    const onCodex = (build: { edit: boolean; tool?: { cliId: string; state: string; problem?: string } }) => {
+      const steps = planAndBuild.steps.map((entry) => {
+        if (entry.id === "build") return { ...entry, agentAccess: { ...entry.agentAccess, cliId: "codex-cli", edit: build.edit, commands: [] }, agentTool: build.tool ?? { cliId: "codex-cli", state: "ready" } };
+        return entry;
+      });
+      return { ...planDetail, template: { ...planAndBuild, steps } };
+    };
+    const open = (build: Parameters<typeof onCodex>[0]) => render(bridgeWith({ detail: () => ({ ok: true, data: onCodex(build) }) }));
+
+    it("puts the amber ! after the tool in the box and in the Steps table, only for an agent that may edit", async () => {
+      await open({ edit: true });
+      expect($$(".tp-node .cx-bang")).toHaveLength(1);
+      expect($(".tp-node .cx-bang")?.closest(".tp-node")?.textContent).toContain("Build");
+      expect($$(".tp-steps-row .cx-bang")).toHaveLength(1);
+      expect($(".tp-steps-row .cx-bang")?.closest(".tp-steps-row")?.textContent).toContain("Build");
+      // The ! is its own target: never inside the agent's link.
+      expect($(".tp-ag .cx-bang")).toBeNull();
+      expect($(".tp-steps-agent .cx-bang")).toBeNull();
+    });
+
+    it("shows no ! for a read-only agent on Codex CLI", async () => {
+      await open({ edit: false });
+      expect($$(".cx-bang")).toHaveLength(0);
+    });
+
+    it("marks a missing tool in the box and says the sentence and the way out in the row; the workflow still shows", async () => {
+      const opened: unknown[] = [];
+      await render(bridgeWith({ detail: () => ({ ok: true, data: onCodex({ edit: true, tool: { cliId: "codex-cli", state: "not_installed", problem: "Local builder runs on Codex CLI, which is not installed." } }) }) }), (agent) => opened.push(agent));
+      expect($(".tp-tool[data-missing]")?.textContent).toBe("✕ Codex CLI · not installed");
+      const line = $(".tp-steps-problem");
+      expect(line?.textContent?.replace(/\s+/g, " ").trim()).toBe("✕Local builder runs on Codex CLI, which is not installed. Change in Settings › Agents How to install Codex CLI ↗");
+      expect(line?.querySelector("a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-codex-cli");
+      await click(line!.querySelector("button")!);
+      expect(opened).toEqual([{ id: "local-builder", owner: "builtin", repoId: undefined }]);
+      expect($$(".tp-steps-row")).toHaveLength(3);
+    });
+  });
+
   it("lights a step's box and its row together, and clears them on a second click, from either side", async () => {
     await render(bridgeWith());
     const lit = () => [$$(".tp-node[data-on]").map((el) => el.querySelector(".tp-node-step")?.textContent), $$(".tp-steps-row[data-on]").map((el) => el.querySelector(".tp-steps-pick")?.textContent)];
@@ -137,7 +177,7 @@ describe("TemplatesPage", () => {
     const tip = $('[role="tooltip"]');
     expect(tip?.querySelector(".al-name")?.textContent).toBe("Local builder");
     expect(tip?.textContent).toContain("built-in");
-    expect(tip?.textContent).toContain("Claude Codeqwen3-coder:30b");
+    expect(tip?.textContent).toContain("qwen3-coder:30bClaude Code");
     expect(tip?.textContent).toContain("edits files");
     expect(tip?.textContent).toContain("runs: pnpm test");
     expect(tip?.textContent).toContain("Open in Settings →");

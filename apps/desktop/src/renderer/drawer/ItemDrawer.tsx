@@ -48,7 +48,9 @@ import { useNow } from "../useNow.js";
 import { Button, CloseButton } from "../ui/Button.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { markOf, StatusMark } from "../ui/status.js";
-import { AgentChip } from "../ui/agent.js";
+import { AgentChip, BackendMark } from "../ui/agent.js";
+import { CodexNote, showsCodexNote } from "../ui/CodexNote.js";
+import { toolName } from "../tools.js";
 import { Section } from "../ui/Section.js";
 import { Tabs } from "../ui/Tabs.js";
 import { Placeholder } from "../ui/EmptyState.js";
@@ -660,6 +662,21 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
                   <AgentChip agent={agent} coloured />
                 ) : (
                   <AgentLabel info={tip} onOpen={onOpenAgent} coloured />
+                )}
+                {tip?.cliId !== undefined && (
+                  <>
+                    {" "}
+                    <span className="step-tool">
+                      · <BackendMark cliId={tip.cliId} />
+                      {toolName(tip.cliId)}
+                    </span>
+                  </>
+                )}
+                {tip?.cliId !== undefined && showsCodexNote(tip.cliId, tip.access?.edit === true) && (
+                  <>
+                    {" "}
+                    <CodexNote agent={tip.name} />
+                  </>
                 )}{" "}
                 <span>· {whereLine(step, agents, connections)}</span>
               </div>

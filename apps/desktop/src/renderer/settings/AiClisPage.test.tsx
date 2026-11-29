@@ -57,11 +57,13 @@ const answer = (claude: object = CLAUDE) => ({ clis: [claude, ...OTHERS] }) as u
 const withClis = (reply: (n: number) => Reply = () => ({ ok: true, data: answer() })) => {
   let calls = 0;
   const fake = fakeBridge(CONNECTED, { reply: (query) => (query.type === "ai_clis" ? reply(++calls) : query.type === "setup" ? { ok: true, data: structuredClone(setup) } : undefined) });
-  return { ...fake, calls: () => calls };
+  return { ...fake, calls: () => calls, forget: () => void (calls = 0) };
 };
-const open = async (fake: { bridge: TokamaBridge }) => {
+const open = async (fake: { bridge: TokamaBridge; forget?: () => void }) => {
   await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={NOW} />));
   await click($$(".rail button").find((button) => /^Settings/.test(button.getAttribute("aria-label") ?? "")));
+  // Settings opens on Agents, which reads the tools too: count from the AI CLIs page on.
+  fake.forget?.();
   await click($$(".settings-entry").find((el) => el.textContent === "AI CLIs"));
 };
 const detail = () => $(".ai-cli-detail")?.textContent ?? "";
@@ -125,6 +127,25 @@ describe("Settings > AI CLIs", () => {
     expect($(".ai-cli-status")?.textContent).toContain("✕ Not found");
     expect($(".ai-cli-login")?.textContent).toContain("is not installed");
     expect(detail()).toContain("Not found on the PATH Tokama passes to it.");
+  });
+
+  it("says what each tool can do in Tokama, with the ! for Codex CLI's commands, and where to install a missing tool", async () => {
+    const CODEX = { ...CLAUDE, supported: true, cliId: "codex-cli", name: "Codex CLI", version: "0.172.0", command: "codex", loginCommand: "codex login", usedBy: [] };
+    await open(withClis(() => ({ ok: true, data: { clis: [CLAUDE, CODEX] } as unknown as AiClisResult })));
+    const lines = () => $$(".ai-cli-can-list li").map((li) => li.textContent);
+    expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "✓Holds an agent to its list of commands.", "✓Runs helpers: Suggest with AI in Add repo."]);
+    expect($(".ai-cli-can .cx-bang")).toBeNull();
+    await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
+    expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "!An edit step runs any command and can read files outside the worktree, and its commands have no network.", "–Not yet: agents with a list of commands, helpers (Suggest with AI), plan limits in Insights."]);
+    expect($$(".ai-cli-can .cx-bang")).toHaveLength(1);
+    // A tool that is not installed links to its install page.
+    const missing: Record<string, unknown> = { ...CODEX, state: "not_installed", message: "Codex CLI is not installed." };
+    delete missing["path"];
+    act(() => root.unmount());
+    root = createRoot(container);
+    await open(withClis(() => ({ ok: true, data: { clis: [CLAUDE, missing] } as unknown as AiClisResult })));
+    await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
+    expect($(".ai-cli-install a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-codex-cli");
   });
 
   it("shows the message of a ready CLI next to Logged in, and no login line", async () => {

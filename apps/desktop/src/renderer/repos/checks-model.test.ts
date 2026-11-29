@@ -34,6 +34,9 @@ describe("availability", () => {
   it("reads the engine's words for no AI CLI and local-only mode (pinned to the engine's constants)", () => {
     expect(availability({ ...base, available: false, problem: HELPER_NO_CLI })).toEqual({ kind: "no_cli" });
     expect(availability({ ...base, available: false, problem: HELPER_LOCAL_ONLY })).toEqual({ kind: "local_only" });
+    // Only Codex CLI is ready: it cannot run helpers yet, so the engine's own text shows instead of "no AI CLI is ready".
+    const codexOnly = `${HELPER_NO_CLI} Helpers can't run on Codex CLI yet.`;
+    expect(availability({ ...base, available: false, problem: codexOnly })).toEqual({ kind: "unavailable", problem: codexOnly });
     expect(availability({ ...base, available: false, problem: "The agent helper is not set up." })).toEqual({ kind: "unavailable", problem: "The agent helper is not set up." });
     expect(availability({ ...base, available: true })).toEqual({ kind: "ready" });
     expect(availability(undefined)).toBeUndefined();

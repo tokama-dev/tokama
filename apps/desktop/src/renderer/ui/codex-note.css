@@ -1,0 +1,93 @@
+/* The "!" of an agent that may edit on Codex CLI (ui/CodexNote.tsx): amber, in a ring, never colour alone. */
+.cx-note {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.cx-bang,
+.cx-mark {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--warn);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--warn);
+  font: 600 10.5px/1 var(--font-ui);
+}
+
+.cx-bang:hover,
+.cx-bang[aria-expanded="true"] {
+  background: var(--raised);
+}
+
+/* A larger target than the ring, without a larger ring. */
+.cx-bang {
+  position: relative;
+}
+
+.cx-bang::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.cx-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  margin: 0;
+  color: var(--text-2);
+}
+
+.cx-tip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  width: 348px;
+  max-width: calc(100vw - 16px);
+  padding: var(--space-12) var(--space-14);
+  text-align: left;
+  white-space: normal;
+  font-weight: 400;
+  line-height: var(--leading-body);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.cx-tip b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cx-quiet {
+  color: var(--muted);
+}
+
+.cx-enforced {
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--hairline);
+}
+
+.cx-keep {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: var(--space-4) var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cx-keep > li {
+  display: contents;
+}
+
+.cx-keep > li > span:first-child {
+  color: var(--pass);
+}

@@ -4,13 +4,21 @@
 // Home and End jump to the ends, Enter picks, Escape closes and returns focus to the button without
 // closing a dialog around it, Tab moves on. Enter never submits a surrounding form. Values come
 // from the engine and render as React text only.
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { markOf } from "./status.js";
 
 export interface ComboboxOption {
   readonly value: string;
+  /** What the row shows when it is not the value itself ("Codex CLI" for `codex-cli`); a search matches both. */
+  readonly label?: string | undefined;
   /** A short word after the value, such as "default". */
   readonly tag?: string | undefined;
+  /** Why the row is the way it is, at the row's right end ("0.172.0 · ready", "not installed"). */
+  readonly detail?: string | undefined;
+  /** A small mark before the label (a tool's official icon); hidden from assistive tech, the label names the row. */
+  readonly mark?: ReactNode | undefined;
+  /** Listed with its reason but not pickable. */
+  readonly disabled?: boolean | undefined;
 }
 
 export interface ComboboxGroup {
@@ -26,6 +34,12 @@ export interface ComboboxProps {
   readonly describedBy?: string | undefined;
   /** What the button shows; empty shows the placeholder. */
   readonly value: string;
+  /** What the button shows instead of the value itself ("Codex CLI" for `codex-cli`). */
+  readonly valueLabel?: string | undefined;
+  /** A small mark before the value on the button. */
+  readonly valueMark?: ReactNode | undefined;
+  /** The field cannot be changed: the button is off. */
+  readonly disabled?: boolean | undefined;
   /** A short word after the value on the button, such as "default". */
   readonly valueTag?: string | undefined;
   readonly placeholder?: string | undefined;
@@ -51,10 +65,15 @@ interface Row {
   readonly value: string;
   readonly text: string;
   readonly tag?: string | undefined;
+  readonly detail?: string | undefined;
+  readonly mark?: ReactNode | undefined;
+  readonly disabled?: boolean | undefined;
   readonly free: boolean;
 }
 
-export function Combobox({ id, labelledBy, describedBy, value, valueTag, placeholder, groups, listLabel, searchLabel, searchPlaceholder, freeText, footer, mono, autoFocus, onChange }: ComboboxProps) {
+const rowOf = (option: ComboboxOption): Row => ({ value: option.value, text: option.label ?? option.value, tag: option.tag, detail: option.detail, mark: option.mark, disabled: option.disabled, free: false });
+
+export function Combobox({ id, labelledBy, describedBy, value, valueLabel, valueMark, disabled, valueTag, placeholder, groups, listLabel, searchLabel, searchPlaceholder, freeText, footer, mono, autoFocus, onChange }: ComboboxProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -66,13 +85,13 @@ export function Combobox({ id, labelledBy, describedBy, value, valueTag, placeho
 
   const needle = query.trim().toLowerCase();
   const shown = groups
-    .map((group) => ({ heading: group.heading, options: group.options.filter((option) => option.value.toLowerCase().includes(needle)) }))
+    .map((group) => ({ heading: group.heading, options: group.options.filter((option) => option.value.toLowerCase().includes(needle) || (option.label ?? "").toLowerCase().includes(needle)) }))
     .filter((group) => group.options.length > 0);
   const typed = query.trim();
   const unlisted = freeText !== undefined && typed !== "" && !groups.some((group) => group.options.some((option) => option.value === typed));
   // The matches in order, then the "use this text" row.
   const rows: Row[] = [
-    ...shown.flatMap((group) => group.options.map((option) => ({ value: option.value, text: option.value, tag: option.tag, free: false }))),
+    ...shown.flatMap((group) => group.options.map(rowOf)),
     ...(unlisted ? [{ value: typed, text: freeText.label(typed), tag: undefined, free: true }] : []),
   ];
   const index = Math.min(active, rows.length - 1);
@@ -105,6 +124,8 @@ export function Combobox({ id, labelledBy, describedBy, value, valueTag, placeho
   }, [open, index, query]);
 
   const pick = (row: Row) => {
+    // A row that is listed with its reason cannot be chosen; the list stays open.
+    if (row.disabled === true) return;
     onChange(row.value);
     close(true);
   };
@@ -151,6 +172,7 @@ export function Combobox({ id, labelledBy, describedBy, value, valueTag, placeho
         aria-labelledby={`${labelledBy} ${valueId}`}
         aria-describedby={describedBy}
         autoFocus={autoFocus}
+        disabled={disabled}
         onClick={() => (open ? close(true) : show())}
         onKeyDown={(event) => {
           if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !open) {
@@ -160,7 +182,8 @@ export function Combobox({ id, labelledBy, describedBy, value, valueTag, placeho
         }}
       >
         <span id={valueId} className="combobox-value">
-          <span className={mono === true ? "mono ellipsis" : "ellipsis"}>{value === "" ? placeholder : value}</span>
+          {valueMark !== undefined && value !== "" && <span aria-hidden="true">{valueMark}</span>}
+          <span className={mono === true ? "mono ellipsis" : "ellipsis"}>{value === "" ? placeholder : (valueLabel ?? value)}</span>
           {valueTag !== undefined && value !== "" && <span className="combobox-tag"> {valueTag}</span>}
         </span>
         <span aria-hidden="true">{open ? "▴" : "▾"}</span>
@@ -204,7 +227,7 @@ export function Combobox({ id, labelledBy, describedBy, value, valueTag, placeho
                 )}
                 {group.options.map((option) => {
                   const at = ++position;
-                  return <OptionRow key={option.value} id={rowId(at)} row={{ value: option.value, text: option.value, tag: option.tag, free: false }} selected={option.value === value} active={at === index} mono={mono === true} onPick={pick} />;
+                  return <OptionRow key={option.value} id={rowId(at)} row={rowOf(option)} selected={option.value === value} active={at === index} mono={mono === true} onPick={pick} />;
                 })}
               </div>
             ))}
@@ -245,17 +268,21 @@ function OptionRow({ id, row, selected, active, mono, onPick }: OptionRowProps) 
       id={id}
       role="option"
       aria-selected={selected}
+      aria-disabled={row.disabled || undefined}
       className="combobox-option"
       data-active={active || undefined}
+      data-disabled={row.disabled || undefined}
       // Keeps focus in the search field.
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => onPick(row)}
     >
       <span className="combobox-check" aria-hidden="true">
-        {selected ? markOf("passed").symbol : ""}
+        {selected ? markOf("passed").symbol : row.disabled === true ? "–" : ""}
       </span>
+      {row.mark !== undefined && <span aria-hidden="true">{row.mark}</span>}
       <span className={mono ? "mono ellipsis" : "ellipsis"}>{row.text}</span>
       {row.tag !== undefined && <span className="combobox-option-tag">· {row.tag}</span>}
+      {row.detail !== undefined && <span className="combobox-option-detail">{row.detail}</span>}
     </div>
   );
 }

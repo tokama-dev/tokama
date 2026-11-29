@@ -89,20 +89,10 @@ describe("BackendMark hover name", () => {
   });
 });
 
-describe("AgentChip with the tool written out", () => {
-  it("prints the short name after the name, with an icon that needs no name of its own", () => {
-    act(() => root.render(<AgentChip agent={{ name: "Reviewer", hue: 3, cliId: "codex-cli" }} showTool />));
-    expect(container.querySelector(".agent-chip")?.textContent).toBe("Reviewer Codex");
-    const img = container.querySelector("img.backend-mark")!;
-    expect(img.getAttribute("alt")).toBe("");
-    expect(img.hasAttribute("title")).toBe(false);
-  });
-});
-
 describe("AgentChip", () => {
-  it("shows the tool's icon next to the agent's name when the tool is known", () => {
-    act(() => root.render(<AgentChip agent={{ name: "Architect", hue: 1, cliId: "claude-code" }} />));
-    expect(container.querySelector("img.backend-mark")?.getAttribute("alt")).toBe("Claude Code");
+  it("draws no tool mark of its own: an agent is its name", () => {
+    act(() => root.render(<AgentChip agent={{ name: "Architect", hue: 1 }} />));
+    expect(container.querySelector("img, .backend-mono")).toBeNull();
     expect(container.querySelector(".agent-chip")?.textContent).toBe("Architect");
   });
 

@@ -146,6 +146,19 @@
 }
 
 /* The engine's own words about a problem, as they came: a block under the line, text only (a known help page address in it is a link). */
+.gs-tool-problem {
+  display: block;
+  margin: 0;
+  padding-top: var(--space-4);
+  color: var(--text);
+}
+
+.gs-tool-problem .symbol {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--fail);
+}
+
 .gs-engine-text {
   display: block;
   padding-top: var(--space-4);

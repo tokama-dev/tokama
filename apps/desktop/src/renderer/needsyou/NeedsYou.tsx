@@ -23,7 +23,8 @@ import { type NeedsYouRow, needsYouRows } from "./rows.js";
 import { Button } from "../ui/Button.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { markOf } from "../ui/status.js";
-import { AgentChip } from "../ui/agent.js";
+import { AgentChip, BackendMark } from "../ui/agent.js";
+import { cliName } from "../model.js";
 import { EmptyState, Placeholder } from "../ui/EmptyState.js";
 
 const TEXT = {
@@ -234,8 +235,13 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
       <p className="nr-where">
         {row.stepLine !== undefined && <span className="mono">{row.stepLine}</span>}
         {row.agent !== undefined && (
-          <AgentChip agent={row.agent} className="nr-agent" coloured markNamed={row.cli === undefined}>
-            {row.cli !== undefined && <span className="mono nr-cli">{row.cli}</span>}
+          <AgentChip agent={row.agent} className="nr-agent" coloured>
+            {row.cliId !== undefined && (
+              <span className="mono nr-cli">
+                <BackendMark cliId={row.cliId} />
+                {cliName(row.cliId)}
+              </span>
+            )}
           </AgentChip>
         )}
       </p>

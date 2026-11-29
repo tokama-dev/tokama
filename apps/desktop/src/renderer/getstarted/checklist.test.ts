@@ -90,7 +90,7 @@ describe("step 1: the AI CLI", () => {
   it("is not installed: says so, links to the install page and has no command", () => {
     const row = first({ health: health({ cli: claude({ installed: false, loggedIn: false, version: undefined }) }) });
     expect([row.mark.symbol, row.word]).toEqual(["✕", "Not installed"]);
-    expect(textOf(row)).toBe("Tokama works through an AI CLI, such as Claude Code. None was found on this computer. Install it, log in, then come back: this row updates by itself.");
+    expect(textOf(row)).toBe("Tokama works through an AI CLI, such as Claude Code. None was found on this computer. Install it, log in, then come back: this row updates by itself. Codex CLI works too: install Codex CLI.");
     expect(row.action).toEqual({ kind: "link", label: "Install Claude Code", href: "https://tokama.dev/docs/install-claude-code" });
     expect(row.command).toBeUndefined();
   });
@@ -291,6 +291,14 @@ describe("step 4: the first Quick fix", () => {
     const row = fourth({});
     expect(textOf(row)).toBe(`Opens New work with a sample task you can change: ${SAMPLE_TASK}. Tokama works on its own branch. At the end you merge, open a PR or discard.`);
     expect(row.action).toEqual({ kind: "start", label: "Start a Quick fix", locked: false, prefill: { templateId: QUICK_FIX_ID, repoId: "orders-api", text: "Fix typos and unclear sentences in README.md" } });
+  });
+
+  it("says so, and stays off, when the Quick fix agent runs on a tool that is not installed (Codex CLI only)", () => {
+    const missing = { ...TEMPLATES[0]!, steps: TEMPLATES[0]!.steps.map((entry) => ({ ...entry, agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code", edit: true, commands: [], web: false }, agentTool: { cliId: "claude-code", state: "not_installed" } })) } as unknown as TemplateSummary;
+    const row = fourth({ templates: [missing, TEMPLATES[1]!] });
+    expect([row.mark.symbol, row.word, row.done]).toEqual(["○", "To do", false]);
+    expect(row.toolProblems).toEqual([{ text: "Builder runs on Claude Code, which is not installed. Quick fix can’t start yet.", cliId: "claude-code", state: "not_installed", agents: [{ id: "builder", owner: "builtin", repoId: undefined }], names: ["Builder"] }]);
+    expect(row.action).toMatchObject({ kind: "start", label: "Start a Quick fix", locked: true });
   });
 
   it("offers Quick change when the repo has no checks, and a way to add one", () => {

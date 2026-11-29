@@ -7,7 +7,7 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { expect } from "vitest";
-import { fakeToolsEnv, setClaude } from "./fake-tools.js";
+import { fakeToolsEnv, setClaude, setCodex } from "./fake-tools.js";
 import { flow } from "./harness.js";
 
 const SAMPLE_TASK = "Fix typos and unclear sentences in README.md";
@@ -168,6 +168,85 @@ flow(
     mkdirSync(tokamaHome, { recursive: true });
     writeFileSync(join(tokamaHome, "repos.yaml"), `format: 1\nrepos:\n  - id: orders-api\n    path: ${folder}\n    base_branch: main\n`);
     setClaude(tmp, "ready");
+  },
+  { env: fakeToolsEnv },
+);
+
+flow(
+  "with only Codex CLI: step 1 ticks, New work opens, the missing Claude Code is said before Start, and moving Builder to Codex CLI unblocks it",
+  async ({ page, screenshot }) => {
+    await list(page).waitFor();
+    // Codex CLI alone is enough for step 1 and for opening New work.
+    await expect.poll(() => words(page), { message: "everything but the first run is done", timeout: CHECK_TIMEOUT_MS }).toEqual(["Ready", "Ready", "Added", "To do"]);
+    expect(await row(page, "ai-cli").innerText()).toContain("Codex CLI");
+    expect(await page.locator(".new-work").getAttribute("aria-disabled")).toBeNull();
+
+    // Nothing switches by itself: the built-in Builder still runs on Claude Code, and step 4 says so.
+    const quick = row(page, "quick-fix");
+    const sentence = "Builder runs on Claude Code, which is not installed. Quick fix can’t start yet.";
+    await expect.poll(() => quick.locator(".gs-tool-problem").innerText().then((text) => text.replace(/\s+/g, " ")), { message: "step 4 names the missing tool" }).toContain(sentence);
+    expect(await quick.getByRole("link", { name: /How to install Claude Code/ }).getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
+    expect(await quick.getByRole("button", { name: "Start a Quick fix" }).isDisabled()).toBe(true);
+    await screenshot("20-gs-7-tool-missing", quick);
+
+    // New work says it once more, before Start, and Start is off.
+    const start = page.locator(".np-start");
+    await page.locator("textarea.np-text").fill(SAMPLE_TASK);
+    await page.locator(".np-trigger", { hasText: "Template" }).click();
+    await page.getByRole("option", { name: /^Quick fix/ }).click();
+    await page.locator(".np-trigger", { hasText: "Repos" }).click();
+    await page.getByRole("option", { name: /orders-api/ }).click();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => page.locator(".np-tool-problem").innerText().then((text) => text.replace(/\s+/g, " ")), { message: "the missing tool before Start" }).toContain("Builder runs on Claude Code, which is not installed.");
+    expect(await page.locator(".np-steps").innerText()).toContain("Claude Code");
+    expect(await page.locator(".np-reason").innerText()).toBe("1 AI tool is missing");
+    expect(await start.isDisabled()).toBe(true);
+    await screenshot("20-gs-8-newwork-tool-missing");
+
+    // The link opens Builder in Settings > Agents; its tool list offers the tool that works.
+    await page.locator(".np-tool-problem").getByRole("button", { name: "Change in Settings › Agents" }).click();
+    const detail = page.locator(".agent-detail");
+    await detail.getByRole("heading", { name: "Builder", level: 2 }).waitFor();
+    await detail.locator(".agent-field").first().locator("button.combobox-trigger").click();
+    const options = page.getByRole("option");
+    expect(await options.filter({ hasText: "Claude Code" }).innerText()).toContain("not installed");
+    const codex = options.filter({ hasText: "Codex CLI" });
+    await expect.poll(() => codex.getAttribute("aria-disabled"), { message: "Codex CLI can be picked", timeout: CHECK_TIMEOUT_MS }).not.toBe("true");
+    await codex.click();
+    await detail.locator(".agent-saved").waitFor();
+    await page.getByRole("button", { name: "← Back" }).click();
+    await page.locator(".settings").waitFor({ state: "detached" });
+
+    // Back in New work: the form holds what it held before Settings (text, template, repo), no tool is missing,
+    // Start is on, and the step shows Codex CLI with the "!".
+    expect(await page.locator("textarea.np-text").inputValue()).toBe(SAMPLE_TASK);
+    expect(await page.locator(".np-trigger", { hasText: "Repos" }).innerText()).toContain("orders-api");
+    await page.locator(".np-start:not([disabled])").waitFor();
+    expect(await page.locator(".np-tool-problem").count()).toBe(0);
+    expect(await page.locator(".np-steps").innerText()).toContain("Codex CLI");
+    expect(await page.locator(".np-steps .cx-bang").count()).toBe(1);
+    await screenshot("20-gs-9-newwork-codex");
+
+    // The workflow page marks the same step: the "!" in its box and in its Steps row, the tool as icon and name.
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Templates" }).click();
+    await page.getByRole("list", { name: "Template files" }).getByRole("button", { name: /Quick fix.*valid.*built-in/ }).click();
+    const flowBox = page.locator(".tp-node[data-kind=step]", { hasText: "Builder" });
+    await flowBox.waitFor();
+    expect(await flowBox.locator(".cx-bang").count()).toBe(1);
+    expect(await flowBox.locator(".tp-tool img.backend-mark").count()).toBe(1);
+    expect(await flowBox.innerText()).toContain("Codex CLI");
+    expect(await page.locator(".tp-steps-row", { hasText: "Builder" }).locator(".cx-bang").count()).toBe(1);
+    await screenshot("20-gs-10-workflow-codex");
+  },
+  "real",
+  (home, tmp) => {
+    const folder = makeRepo(tmp, "orders-api", true);
+    const tokamaHome = join(home, ".tokama");
+    mkdirSync(tokamaHome, { recursive: true });
+    writeFileSync(join(tokamaHome, "repos.yaml"), `format: 1\nrepos:\n  - id: orders-api\n    path: ${folder}\n    base_branch: main\n    checks:\n      - pnpm test\n`);
+    setCodex(tmp, "ready");
   },
   { env: fakeToolsEnv },
 );

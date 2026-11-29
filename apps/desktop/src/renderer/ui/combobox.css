@@ -25,7 +25,12 @@
   outline-offset: 0;
 }
 
+.combobox-trigger:disabled {
+  color: var(--muted);
+}
+
 .combobox-value {
+  gap: var(--space-8);
   display: flex;
   align-items: baseline;
   min-width: 0;
@@ -114,6 +119,18 @@
   flex: none;
   color: var(--muted);
   font-size: var(--text-sm);
+}
+
+.combobox-option-detail {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.combobox-option[data-disabled] {
+  color: var(--muted);
+  cursor: default; /* pointer: not a button */
 }
 
 .combobox-foot {

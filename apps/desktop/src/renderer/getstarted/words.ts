@@ -9,6 +9,7 @@ export const CLAUDE_CODE_MIN = "2.1.315";
 /** Pages on the product site that rows link to; the main process opens only the addresses it lists. */
 export const LINKS = {
   installClaudeCode: "https://tokama.dev/docs/install-claude-code",
+  installCodexCli: "https://tokama.dev/docs/install-codex-cli",
   installGit: "https://tokama.dev/docs/install-git",
 } as const;
 
@@ -53,8 +54,9 @@ export const TEXT = {
   copy: "Copy",
   copyLabel: (command: string) => `Copy ${command}`,
 
-  cliNone: "Tokama works through an AI CLI, such as Claude Code. None was found on this computer. Install it, log in, then come back: this row updates by itself.",
+  cliNone: "Tokama works through an AI CLI, such as Claude Code. None was found on this computer. Install it, log in, then come back: this row updates by itself. Codex CLI works too:",
   cliInstall: "Install Claude Code",
+  cliInstallCodex: "install Codex CLI",
   cliChecking: "Looking for an AI CLI on this computer.",
   cliCouldNot: "Tokama could not look for an AI CLI, because its engine did not answer. Check again. If this stays, quit Tokama and open it again.",
   cliLoggedOut: "is installed but not logged in. Run this in a terminal and follow the login steps:",
@@ -86,6 +88,7 @@ export const TEXT = {
   quickReady: "Opens New work with a sample task you can change:",
   quickReadyAfter: "Tokama works on its own branch. At the end you merge, open a PR or discard.",
   quickStart: "Start a Quick fix",
+  quickToolMissing: "Quick fix can’t start yet.",
   quickNoChecksBefore: "Quick fix runs your checks after the change, and",
   quickNoChecksAfter: "has none yet. Try Quick change instead: you look at the change and approve it yourself. Or",
   quickNoChecksEnd: "first.",

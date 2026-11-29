@@ -1,10 +1,13 @@
 // What New work needs before it can start, and the small texts it derives from a template.
 // The template's `start.needs` says whether Start asks for a repo; for now an item runs in exactly
 // one, and always starts from a description. Pure functions of the setup and the form, so the rules are testable without the screen.
-import type { AgentSummary, ConnectionSummary, ItemKind, RepoSummary, TemplateStep, TemplateSummary } from "@tokama/core";
+import type { AgentSummary, AiCliId, AiCliState, ConnectionSummary, ItemKind, RepoSummary, TemplateStep, TemplateSummary } from "@tokama/core";
 import { backendOf } from "../brand/backends/index.js";
 import { stepAgent } from "../drawer/describe.js";
 import { CHANGES_CODE_NOTE, READ_ONLY_NOTE } from "../templates/describe.js";
+import type { AgentTarget } from "../settings/describe.js";
+import { canRun, runsOnSentence, toolName } from "../tools.js";
+import { showsCodexNote } from "../ui/CodexNote.js";
 import { type Mark, markOf } from "../ui/status.js";
 
 export const NEEDS = {
@@ -12,6 +15,9 @@ export const NEEDS = {
   text: "Describe the work or paste an alert",
   repo: "Choose one repo",
 } as const;
+
+/** Why Start is off when a tool is missing: the count, so the reason line is one short phrase. */
+export const toolsMissing = (count: number): string => (count === 1 ? "1 AI tool is missing" : `${count} AI tools are missing`);
 
 export interface Form {
   readonly template: TemplateSummary | undefined;
@@ -84,15 +90,82 @@ export function noteOf(template: Pick<TemplateSummary, "kind" | "steps">): strin
   return template.steps.some((step) => (step.agentAccess?.commands.length ?? 0) > 0) ? undefined : READ_ONLY_NOTE;
 }
 
-/** The template's steps on one line: "Plan · Architect (cloud) → Build · Local builder → Run checks · Tokama". */
-export function stepsLine(template: TemplateSummary, agents: readonly AgentSummary[]): string {
-  return template.steps
-    .map((step) => {
-      const agent = stepAgent(step, agents);
-      // The agent the engine resolved for this template wins over a same-id agent in the list.
-      return `${step.name} · ${step.agentAccess?.name ?? agent.name}${agent.runsOn === "cloud" ? " (cloud)" : ""}`;
-    })
+/** One step of the steps line: what it is called, who runs it and on which AI tool. */
+export interface StepSegment {
+  readonly step: string;
+  readonly agent: string;
+  /** The AI tool of the agent; absent for a step Tokama runs itself, or an agent the setup does not know. */
+  readonly cliId: AiCliId | undefined;
+  /** The tool cannot run work now: the line marks it ✕. */
+  readonly toolMissing: boolean;
+  /** The agent may edit and runs on Codex CLI: it carries the "!". */
+  readonly codexEdit: boolean;
+  /** The agent's name for the "!" tooltip. */
+  readonly agentName: string;
+}
+
+/** The template's steps, each as step, agent and tool: "Plan · Architect · Claude Code", "Run checks · Tokama". */
+export function stepSegments(template: TemplateSummary, agents: readonly AgentSummary[]): StepSegment[] {
+  return template.steps.map((step) => {
+    const agent = stepAgent(step, agents);
+    // The agent the engine resolved for this template wins over a same-id agent in the list.
+    const name = step.agentAccess?.name ?? agent.name;
+    const cliId = step.agentId === undefined ? undefined : (step.agentTool?.cliId ?? step.agentAccess?.cliId ?? agent.cliId);
+    return {
+      step: step.name,
+      agent: name,
+      cliId,
+      toolMissing: step.agentTool !== undefined && !canRun(step.agentTool.state),
+      codexEdit: showsCodexNote(cliId, step.agentAccess?.edit ?? false),
+      agentName: name,
+    };
+  });
+}
+
+/** The steps line as plain text, for the title of the line and for tests. */
+export const stepsLine = (template: TemplateSummary, agents: readonly AgentSummary[]): string =>
+  stepSegments(template, agents)
+    .map((segment) => [segment.step, segment.agent, segment.cliId === undefined ? undefined : toolName(segment.cliId)].filter((part) => part !== undefined).join(" · "))
     .join(" → ");
+
+/** An AI tool the template needs that cannot run work now, said once for all the agents on it. */
+export interface ToolProblem {
+  readonly text: string;
+  readonly cliId: AiCliId;
+  readonly state: AiCliState;
+  /** The agents that run on it, in step order, each as Settings finds it: a repo agent may share an id with a personal one. */
+  readonly agents: readonly AgentTarget[];
+  /** The agents' names, in the same order. */
+  readonly names: readonly string[];
+}
+
+/**
+ * The tools the template's agents run on that are not ready, one line per tool and reason. One agent gets the
+ * engine's own sentence; several on the same tool share a sentence that names them all. Nothing switches by itself.
+ */
+export function toolProblems(template: Pick<TemplateSummary, "steps">): ToolProblem[] {
+  const groups = new Map<string, { cliId: AiCliId; state: AiCliState; sentences: Set<string>; names: string[]; targets: AgentTarget[] }>();
+  for (const step of template.steps) {
+    const tool = step.agentTool;
+    if (tool === undefined || canRun(tool.state) || step.agentId === undefined) continue;
+    const key = `${tool.cliId}:${tool.state}`;
+    const group = groups.get(key) ?? { cliId: tool.cliId, state: tool.state, sentences: new Set<string>(), names: [], targets: [] };
+    const name = step.agentAccess?.name ?? step.agentId;
+    const target: AgentTarget = { id: step.agentId, owner: step.agentAccess?.owner, repoId: step.agentAccess?.repoId };
+    if (!group.targets.some((seen) => seen.id === target.id && seen.owner === target.owner && seen.repoId === target.repoId)) {
+      group.targets.push(target);
+      group.names.push(name);
+    }
+    if (tool.problem !== undefined) group.sentences.add(tool.problem);
+    groups.set(key, group);
+  }
+  return [...groups.values()].flatMap((group): ToolProblem[] => {
+    const plain = group.state === "not_installed" || group.state === "not_logged_in";
+    // Several agents on a tool that is not installed or not logged in: one sentence for all of them.
+    if (plain && group.names.length > 1) return [{ text: runsOnSentence(group.names, group.cliId, group.state), cliId: group.cliId, state: group.state, agents: group.targets, names: group.names }];
+    const sentences = group.sentences.size > 0 ? [...group.sentences] : [runsOnSentence(group.names, group.cliId, group.state)];
+    return sentences.map((text) => ({ text, cliId: group.cliId, state: group.state, agents: group.targets, names: group.names }));
+  });
 }
 
 /** The template's connections as "App Insights · prod (query)", each by the name the setup gives it. */

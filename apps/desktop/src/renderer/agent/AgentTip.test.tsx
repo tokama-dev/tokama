@@ -95,7 +95,7 @@ describe("agent badge on a list row", () => {
     await focus(wrapOf(CHECKOUT).querySelector(".ag-badge"));
     const tip = $('[role="tooltip"]')!;
     expect(tip.querySelector(".al-owner")?.textContent).toBe("repo orders-api");
-    expect(tip.querySelector(".al-run")?.textContent).toBe(" Claude Codeqwen3-coder:30b");
+    expect(tip.querySelector(".al-run")?.textContent).toBe("qwen3-coder:30bClaude Code");
     expect([...tip.querySelectorAll(".al-can")].map((el) => [el.textContent, el.hasAttribute("data-extra")])).toEqual([
       ["edits files", false],
       ["runs: pnpm test, docker compose up", true],
@@ -149,9 +149,9 @@ describe("agent label in the drawer", () => {
   it("shows each step's agent with its model and the same tooltip", async () => {
     await openDrawer();
     expect($$(".step-where").map((el) => el.textContent)).toEqual([
-      "Local builder · qwen3-coder:30b · local",
-      "Local builder · qwen3-coder:30b · local",
-      "Architect · opus · cloud",
+      "Local builder · qwen3-coder:30b · Claude Code · local",
+      "Local builder · qwen3-coder:30b · Claude Code · local",
+      "Architect · opus · Claude Code · cloud",
     ]);
     await focus($$(".step-where .al-button")[2]);
     expect($('[role="tooltip"] .al-owner')?.textContent).toBe("built-in");

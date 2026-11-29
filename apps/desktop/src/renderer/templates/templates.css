@@ -432,6 +432,26 @@
   min-width: 0;
 }
 
+/* The agent link and the "!" beside it: two targets, never one inside the other. */
+.tp-agrow {
+  display: flex;
+  align-items: flex-start;
+  align-self: stretch;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.tp-agrow > .tp-agw {
+  flex: 0 1 auto;
+  align-self: auto;
+}
+
+.tp-agrow > .cx-note {
+  position: relative;
+  z-index: 2;
+  margin-top: var(--space-2);
+}
+
 .tp-ag {
   display: flex;
   align-items: flex-start;
@@ -472,6 +492,11 @@
   white-space: nowrap;
 }
 
+.tp-tool .backend-mark,
+.tp-steps-sub .backend-mark {
+  margin-right: var(--space-4);
+}
+
 .tp-tool {
   padding-top: 1px;
   font-size: var(--text-xs);
@@ -484,7 +509,8 @@
   padding-top: var(--space-4);
 }
 
-.tp-bad {
+.tp-bad,
+.tp-tool[data-missing] {
   color: var(--fail);
 }
 
@@ -595,6 +621,26 @@
 .tp-steps-problem {
   grid-column: 1 / -1;
   font-size: var(--text-md);
+}
+
+.tp-steps-sub[data-missing] {
+  color: var(--fail);
+}
+
+/* The "!" is a button of its own: above the row's cover, like the agent link. */
+.tp-steps-note {
+  position: relative;
+  z-index: 1;
+}
+
+.tp-steps-tool-line {
+  margin: 0;
+}
+
+.tp-steps-tool-line .symbol {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--fail);
 }
 
 .tp-finish strong {
