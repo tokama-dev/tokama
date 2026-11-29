@@ -12,6 +12,7 @@ import { formatDuration } from "../format/duration.js";
 import { clock } from "../format/time.js";
 import { attemptsOf, capNote, checkedStepName, checkSteps, durationText, plannedChecks, type StepAttempt, spokenDuration, useAttemptReply } from "./attempt-view.js";
 import { OpenFile } from "./OpenFile.js";
+import { StoppedNote } from "./StoppedNote.js";
 import { Placeholder } from "../ui/EmptyState.js";
 import { LinkedText } from "../ui/LinkedText.js";
 import { Section, SectionList, useOpenSections } from "../ui/Section.js";
@@ -254,6 +255,7 @@ function CheckRow({ bridge, check, name, waitingFor, mark, whole }: CheckRowProp
       facts={facts === "" ? undefined : facts}
       spokenFacts={spoken === "" ? undefined : spoken}
       summary={summary}
+      note={check.stopped === undefined ? undefined : <StoppedNote count={check.stopped.count} names={check.stopped.names} />}
       disabled={check.state === "waiting"}
       open={open}
       onToggle={() => setChosen(!open)}

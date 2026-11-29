@@ -489,6 +489,13 @@
   overflow-wrap: anywhere;
 }
 
+/* What Tokama stopped that the step left running: the lowest grey, no symbol, no colour. */
+.step-stopped {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .step-attempts {
   margin: var(--space-4) 0 0;
   padding: 0;
@@ -1306,6 +1313,32 @@
   white-space: nowrap;
 }
 
+/* What Tokama stopped that the command left running, under its line: the lowest grey, no symbol, no colour. */
+.ck-stopped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-10);
+  padding: 0 var(--space-8) var(--space-8) var(--space-30);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ck-why {
+  position: relative;
+  display: inline-flex;
+}
+
+.ck-why-tip {
+  width: 348px;
+  max-width: calc(100vw - 16px);
+  padding: var(--space-8) var(--space-10);
+  text-align: left;
+  white-space: normal;
+  line-height: var(--leading-body);
+}
+
 .ck-out {
   display: flex;
   flex-direction: column;
@@ -1480,6 +1513,12 @@
 
 .lg-gap {
   height: 6px;
+}
+
+/* The end of an attempt's story: what Tokama stopped that the agent's call left running. */
+.lg-line[data-kind="stopped"] .lg-text {
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 .lg-body .lg-none {

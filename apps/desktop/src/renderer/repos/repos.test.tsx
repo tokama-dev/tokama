@@ -108,6 +108,9 @@ describe("+ Add repo", () => {
     expect(text).not.toContain("Found:");
     expect(text).toContain("✓ suggested");
     expect(text).toContain("Found in package.json scripts: test, lint.");
+    // Both help texts name what Tokama does with a process a command leaves running.
+    expect(text).toContain("A workflow's own setup command replaces it. Tokama stops what it leaves running, a build daemon too.");
+    expect(text).toContain("No &&, | or redirects. Tokama stops what a check leaves running, a build daemon too: start a service you want to keep outside Tokama. Check commands and their output can go to a cloud agent");
 
     await type(field("Id"), "billing");
     await type(field("Checks"), "pnpm test\n\n");
@@ -446,6 +449,7 @@ describe("Edit repo", () => {
     expect($("dialog.modal")?.textContent).toContain("New work branches start from it. Running items keep their branch.");
     expect(branchButton().textContent).toBe(`${orders.baseBranch}▾`);
     expect(field("Checks").value).toBe(orders.checks.join("\n"));
+    expect($("dialog.modal")?.textContent).toContain("Tokama stops what a check leaves running, a build daemon too: start a service you want to keep outside Tokama.");
     expect(document.activeElement).toBe(branchButton());
 
     // The reply failed (the fake bridge has no answer): typed text still works.

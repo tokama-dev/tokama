@@ -168,7 +168,7 @@ describe("foldItem", () => {
   });
 
   it("processes_stopped: a command is given exactly for a setup or a check, and only a running attempt takes it", () => {
-    const stopped = { type: "processes_stopped", stepId: BUILD, attempt: 1, count: 1, names: ["node"] } as const;
+    const stopped = { type: "processes_stopped" as const, stepId: BUILD, attempt: 1, count: 1, names: ["node"] };
     expect(foldError([...startBuild, { ...stopped, during: "check" }])).toMatch(/command is given exactly/);
     expect(foldError([...startBuild, { ...stopped, during: "setup" }])).toMatch(/command is given exactly/);
     expect(foldError([...startBuild, { ...stopped, during: "agent", command: "pnpm test" }])).toMatch(/command is given exactly/);
@@ -177,7 +177,7 @@ describe("foldItem", () => {
   });
 
   it("processes_stopped from the setup at Start waits on the step and goes to its attempt 1", () => {
-    const early = { type: "processes_stopped", stepId: BUILD, attempt: 1, during: "setup", command: "pnpm install", count: 1, names: ["esbuild"] } as const;
+    const early = { type: "processes_stopped" as const, stepId: BUILD, attempt: 1, during: "setup" as const, command: "pnpm install", count: 1, names: ["esbuild"] };
     const before = fold([created(), early]);
     expect(before.steps[0]?.stoppedAtStart).toEqual([{ during: "setup", command: "pnpm install", count: 1, names: ["esbuild"], at: T0 + 1000 }]);
     const item = fold([created(), early, { type: "step_started", stepId: BUILD }, { type: "attempt_started", stepId: BUILD, attempt: 1 }]);

@@ -11,7 +11,7 @@ import type { TokamaBridge } from "../../shared/bridge.js";
 import { agentInfo } from "../agent/agent-info.js";
 import { attemptsText } from "../insights/usage-model.js";
 import { useNow } from "../useNow.js";
-import { agentSteps, attemptFacts, capNote, logFacts, sizeFact, stepFacts, transcriptBytes, transcriptLines, useAttemptReply } from "./attempt-view.js";
+import { agentSteps, agentStoppedLine, attemptFacts, capNote, logFacts, sizeFact, stepFacts, transcriptBytes, transcriptLines, useAttemptReply } from "./attempt-view.js";
 import { attemptLine } from "./describe.js";
 import { OpenFile } from "./OpenFile.js";
 import { trackOf } from "./progress-view.js";
@@ -245,6 +245,7 @@ const AttemptBody = memo(function AttemptBody({ bridge, itemId, index, attempt, 
     if (running && atEnd.current && element !== null) element.scrollTop = element.scrollHeight;
   }, [reply, running]);
   const transcript = reply.kind === "loaded" ? reply.data.transcript : null;
+  const stopped = agentStoppedLine(attempt);
   if (reply.kind === "loading") return <Placeholder>{TEXT.loading}</Placeholder>;
   if (reply.kind !== "loaded") {
     return (
@@ -290,6 +291,12 @@ const AttemptBody = memo(function AttemptBody({ bridge, itemId, index, attempt, 
               </div>
             ),
           )
+        )}
+        {stopped !== undefined && (
+          <div className="lg-line" data-kind="stopped">
+            <span className="lg-glyph mono" aria-hidden="true" />
+            <span className="lg-text">{stopped}</span>
+          </div>
         )}
         {reply.data.final !== null && reply.data.final.text.trim() !== "" && (
           <div className="lg-final">

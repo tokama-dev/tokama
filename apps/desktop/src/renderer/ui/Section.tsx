@@ -31,6 +31,8 @@ export interface SectionProps {
   readonly disabled?: boolean;
   /** One line under a closed section's line (and under a line with nothing behind it). */
   readonly summary?: ReactNode;
+  /** A line under the line, open or closed, that is not part of the toggle, so it may hold a control of its own. It belongs to this section: a screen reader reads it with the section. */
+  readonly note?: ReactNode;
   /** The deep link focuses the line. */
   readonly buttonRef?: Ref<HTMLButtonElement>;
   readonly className?: string | undefined;
@@ -38,7 +40,7 @@ export interface SectionProps {
   readonly children: () => ReactNode;
 }
 
-export function Section({ title, agent, state, facts, spokenFacts, level = "step", heading, open, onToggle, disabled = false, summary, buttonRef, className, children }: SectionProps) {
+export function Section({ title, agent, state, facts, spokenFacts, level = "step", heading, open, onToggle, disabled = false, summary, note, buttonRef, className, children }: SectionProps) {
   const id = useId();
   const headId = `${id}-head`;
   const bodyId = `${id}-body`;
@@ -77,6 +79,7 @@ export function Section({ title, agent, state, facts, spokenFacts, level = "step
           </button>
         )}
       </Heading>
+      {note}
       {!open && summary !== undefined && <p className="sec-sum">{summary}</p>}
       {!disabled && open && (
         <div id={bodyId} role="region" aria-labelledby={headId} className="sec-body">
