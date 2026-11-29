@@ -24,6 +24,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readSync, 
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { isatty } from "node:tty";
 import { LINUX_DEV_DESKTOP_NAME } from "../src/main/icon.ts";
 
 const appDir = join(import.meta.dirname, "..");
@@ -117,6 +118,22 @@ export function staleProfiles(profiles: ProfileFile[], exists: (path: string) =>
   return stale;
 }
 
+/** The profile statements in `text` (`profile name ... {` and `/path {`), each as its text before the brace. */
+export function profileStatements(text: string): string[] {
+  const found: string[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^\s*((?:profile\s+[^#{]*?|"[^"]+"|\/\S*)\s*(?:flags\s*=\s*\([^)]*\)\s*)?)\{\s*(?:#.*)?$/.exec(line);
+    if (match?.[1] !== undefined) found.push(match[1].trim());
+  }
+  return found;
+}
+
+/** A warning when removing `conflict` removes more than the one profile for the binary, since the whole file goes. */
+export function conflictWarning(conflict: ProfileFile): string | undefined {
+  const statements = profileStatements(conflict.text);
+  return statements.length > 1 ? `${conflict.file} (it holds ${String(statements.length)} profiles and all of them go: ${statements.join(" | ")})` : undefined;
+}
+
 /** The profile attachment paths in `text`: `profile name /path {` and `/path {` statements, comments left out. */
 function attachments(text: string): string[] {
   const paths: string[] = [];
@@ -187,6 +204,7 @@ export function apparmorReport(binary: string, installedText: string | undefined
     lines.push(
       "",
       `${conflict.file} is another profile for this same binary. Two profiles for one binary cancel each other: AppArmor attaches neither, and the Chromium sandbox falls back to the SUID helper and fails.`,
+      ...(conflictWarning(conflict) === undefined ? [] : [`Careful, the commands below remove the whole file: ${conflictWarning(conflict) ?? ""}.`]),
       apply ? "Removing it (you are asked first):" : "Remove it, with --apparmor or by hand:",
       ...removeCommands(conflict, backupFor(basename(conflict.file))).map((command) => `  ${command}`),
     );
@@ -277,8 +295,9 @@ function main(): void {
   if (!apply) return;
   if (conflicts.length > 0) {
     // Nothing is changed before the answer: a no, or no terminal to ask on, stops the run.
-    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("Another profile is attached to this binary and removing it needs a yes. Run the helper from a terminal, or run the commands above yourself.");
-    if (!askYesNo(`Unload and remove ${conflicts.map(({ file: conflict }) => conflict).join(", ")}?`)) throw new Error("Left the other profile in place. pnpm dev fails while two profiles are attached to one binary.");
+    if (!isatty(0) || !isatty(1)) throw new Error("Another profile is attached to this binary and removing it needs a yes. Run the helper from a terminal, or run the commands above yourself.");
+    const names = conflicts.map((conflict) => conflictWarning(conflict) ?? conflict.file).join("; ");
+    if (!askYesNo(`Unload and remove ${names}?`, 0, (text) => process.stdout.write(text))) throw new Error("Left the other profile in place. pnpm dev fails while two profiles are attached to one binary.");
     for (const conflict of conflicts) removeProfile(conflict, backupFor(basename(conflict.file)));
   }
   if (installedText === apparmorProfile(binary)) return;
@@ -294,19 +313,28 @@ function saveCopy(text: string, backup: string): void {
   console.log(`Saved the old profile to ${backup}.`);
 }
 
-function askYesNo(question: string): boolean {
-  process.stdout.write(`${question} [y/N] `);
+/**
+ * Asks a yes/no question and reads one line from the blocking file descriptor `fd`. Anything but a
+ * yes, a read error and the end of input included, is a no. The caller must not have touched
+ * process.stdin: reading its isTTY makes fd 0 non-blocking, and the read then fails with EAGAIN.
+ */
+export function askYesNo(question: string, fd: number, write: (text: string) => void): boolean {
+  write(`${question} [y/N] `);
   const buffer = Buffer.alloc(256);
-  return isYes(buffer.toString("utf8", 0, readSync(0, buffer, 0, buffer.length, null)));
+  try {
+    return isYes(buffer.toString("utf8", 0, readSync(fd, buffer, 0, buffer.length, null)));
+  } catch {
+    return false;
+  }
 }
 
 /** Saves the user's own profile, unloads it and deletes the file. */
 function removeProfile(profile: ProfileFile, backup: string): void {
   if (needsBackup(profile.text)) saveCopy(profile.text, backup);
   const unload = spawnSync("sudo", ["apparmor_parser", "-R", profile.file], { stdio: "inherit" });
-  if (unload.status !== 0) throw new Error(failure(`sudo apparmor_parser -R ${profile.file}`, unload));
+  if (unload.status !== 0) throw new Error(failure(`sudo apparmor_parser -R ${shellQuote(profile.file)}`, unload));
   const remove = spawnSync("sudo", ["rm", profile.file], { stdio: "inherit" });
-  if (remove.status !== 0) throw new Error(failure(`sudo rm ${profile.file}`, remove));
+  if (remove.status !== 0) throw new Error(failure(`sudo rm ${shellQuote(profile.file)}`, remove));
   console.log(`Removed ${profile.file}.`);
 }
 
@@ -334,7 +362,8 @@ function profileFolder(except: string): ProfileFile[] {
   try {
     for (const entry of readdirSync(PROFILE_DIR, { withFileTypes: true })) {
       const file = join(PROFILE_DIR, entry.name);
-      const text = entry.isFile() && file !== except ? readIfThere(file) : undefined;
+      // A file with a link in disable/ is not loaded, so it cannot conflict with anything.
+      const text = entry.isFile() && file !== except && !isSymlink(join(PROFILE_DIR, "disable", entry.name)) ? readIfThere(file) : undefined;
       if (text !== undefined) profiles.push({ file, text });
     }
   } catch {

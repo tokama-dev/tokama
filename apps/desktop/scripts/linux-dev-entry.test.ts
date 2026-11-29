@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,9 @@ import {
   apparmorProfile,
   apparmorReport,
   applicationsDir,
+  askYesNo,
+  conflictWarning,
+  profileStatements,
   backupFile,
   devEntry,
   electronBinary,
@@ -189,8 +192,47 @@ describe("conflictingProfiles", () => {
     expect(removeCommands(oldHandMade, "/b/x")).toHaveLength(3);
   });
 
+  it("warns, in the report and the prompt text, that a file with more profiles loses all of them", () => {
+    const shared = { file: "/etc/apparmor.d/dev-tools", text: `profile a /usr/bin/x {\n}\n\nprofile b ${BINARY} flags=(unconfined) {\n  userns,\n}\n` };
+    expect(profileStatements(shared.text)).toEqual(["profile a /usr/bin/x", `profile b ${BINARY} flags=(unconfined)`]);
+    expect(conflictWarning(shared)).toBe(`/etc/apparmor.d/dev-tools (it holds 2 profiles and all of them go: profile a /usr/bin/x | profile b ${BINARY} flags=(unconfined))`);
+    expect(conflictWarning(oldHandMade)).toBeUndefined();
+    expect(text(apparmorReport(BINARY, apparmorProfile(BINARY), { stale: [], conflicts: [shared] }, true, backupFor))).toContain("remove the whole file: /etc/apparmor.d/dev-tools (it holds 2 profiles");
+  });
+
   it("takes y and yes, in any case, and nothing else", () => {
     expect([isYes("y\n"), isYes("YES"), isYes(" Yes "), isYes(""), isYes("n"), isYes("yep")]).toEqual([true, true, true, false, false, false]);
+  });
+});
+
+describe("askYesNo", () => {
+  // A file stands in for the terminal: the read is the same blocking readSync on a file descriptor.
+  const answer = (input: string, ask = true): { yes: boolean; written: string } => {
+    const dir = mkdtempSync(join(tmpdir(), "tk-ask-"));
+    const file = join(dir, "in");
+    writeFileSync(file, input);
+    const fd = openSync(file, "r");
+    let written = "";
+    try {
+      return { yes: askYesNo("Remove x?", ask ? fd : -1, (chunk) => (written += chunk)), written };
+    } finally {
+      closeSync(fd);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("writes the question and takes a yes typed on the descriptor", () => {
+    expect(answer("y\n")).toEqual({ yes: true, written: "Remove x? [y/N] " });
+  });
+
+  it("takes a no, an empty answer and the end of input as no", () => {
+    expect(answer("n\n").yes).toBe(false);
+    expect(answer("\n").yes).toBe(false);
+    expect(answer("").yes).toBe(false);
+  });
+
+  it("takes a failed read as no instead of throwing", () => {
+    expect(answer("y\n", false).yes).toBe(false);
   });
 });
 
