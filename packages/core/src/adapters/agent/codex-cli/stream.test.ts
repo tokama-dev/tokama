@@ -58,8 +58,8 @@ describe("createStreamParser: sub-agents", () => {
     const { events, state } = parse(fixture("subagent"));
     const calls = events.filter((event) => event.type === "tool_call");
     expect(calls).toEqual([
-      { type: "tool_call", id: "item_1", name: "collab:wait", kind: "other", input: {} },
-      { type: "tool_call", id: "item_2", name: "collab:wait", kind: "other", input: {} },
+      { type: "tool_call", id: "item_1", name: "collab:wait", kind: "other", input: { wait: 1 } },
+      { type: "tool_call", id: "item_2", name: "collab:wait", kind: "other", input: { wait: 2 } },
     ]);
     // A sub-agent's tokens are in the parent's totals.
     expect(state.usage.input + state.usage.cacheRead).toBe(115045);
@@ -81,27 +81,42 @@ describe("createStreamParser: sub-agent tasks", () => {
     expect(JSON.stringify(a)).not.toContain("parser");
   });
 
-  it("has no task for a call that carries none (a wait)", () => {
+  it("has no task for a call that carries none (a spawn without a prompt)", () => {
     expect(inputOf(spawn("4", null))).toEqual({});
   });
 
-  const wait = (id: string, threads: string[]) => JSON.stringify({ type: "item.started", item: { id, type: "collab_tool_call", tool: "wait", receiver_thread_ids: threads, prompt: null, status: "in_progress" } });
+  // The inputs of the tool calls that a sequence of lines gives, from one parser.
+  const inputsOf = (lines: readonly string[]) => {
+    const parser = createStreamParser({ cwd: "/w", web: false });
+    return lines.flatMap((line) => parser.line(line)).flatMap((event) => (event.type === "tool_call" ? [event.input] : []));
+  };
+  const collab = (type: "item.started" | "item.completed", id: string, tool: string, threads: string[]) =>
+    JSON.stringify({ type, item: { id, type: "collab_tool_call", tool, receiver_thread_ids: threads, prompt: null, status: type === "item.started" ? "in_progress" : "completed" } });
 
-  it("tells waits for different sub-agents apart, whatever the order, without keeping the thread ids", () => {
-    const a = inputOf(wait("w1", ["thread-a", "thread-b"]));
-    expect(a).toEqual({ threads: expect.stringMatching(/^[0-9a-f]{16}$/) });
-    expect(inputOf(wait("w2", ["thread-b", "thread-a"]))).toEqual(a);
-    expect(inputOf(wait("w3", ["thread-c"]))).not.toEqual(a);
+  it("gives each wait its own input, with or without sub-agents named", () => {
+    const eight = inputsOf(Array.from({ length: 8 }, (_, i) => collab("item.started", `w${i}`, "wait", [])));
+    expect(eight).toEqual(Array.from({ length: 8 }, (_, i) => ({ wait: i + 1 })));
+    const same = inputsOf([collab("item.started", "a", "wait", ["thread-a"]), collab("item.started", "b", "wait", ["thread-a"])]);
+    expect(same).toEqual([{ wait: 1 }, { wait: 2 }]);
+    expect(JSON.stringify(same)).not.toContain("thread-");
+  });
+
+  it("counts the started line and the completed line of one wait once", () => {
+    const inputs = inputsOf([collab("item.started", "a", "wait", []), collab("item.completed", "a", "wait", []), collab("item.started", "b", "wait", []), collab("item.completed", "b", "wait", [])]);
+    expect(inputs).toEqual([{ wait: 1 }, { wait: 2 }]);
+  });
+
+  it("tells a close apart by the sub-agent it closes, whatever the order, without keeping its id", () => {
+    const [a, again, other] = inputsOf([collab("item.started", "c1", "close_agent", ["thread-a", "thread-b"]), collab("item.started", "c2", "close_agent", ["thread-b", "thread-a"]), collab("item.started", "c3", "close_agent", ["thread-c"])]);
+    expect(a).toEqual({ agent: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(again).toEqual(a);
+    expect(other).not.toEqual(a);
     expect(JSON.stringify(a)).not.toContain("thread-");
   });
 
-  it("gives six waits for six different sub-agents six different repeat keys", () => {
-    const keys = Array.from({ length: 6 }, (_, i) => JSON.stringify(inputOf(wait(`w${i}`, [`thread-${i}`]))));
-    expect(new Set(keys).size).toBe(6);
-  });
-
-  it("keeps a wait with no sub-agents as one key", () => {
-    expect(inputOf(wait("w8", []))).toEqual({});
+  it("gives six closes of six sub-agents six different inputs", () => {
+    const inputs = inputsOf(Array.from({ length: 6 }, (_, i) => collab("item.started", `c${i}`, "close_agent", [`thread-${i}`])));
+    expect(new Set(inputs.map((input) => JSON.stringify(input))).size).toBe(6);
   });
 });
 

@@ -1,11 +1,13 @@
 // A fake `codex --no-daemon exec --json` for the adapter tests. It reads the prompt on stdin; the
-// prompt names the scenario.
+// prompt names the scenario, unless FAKE_CODEX_SCENARIO is set: a run loop writes its own prompt.
 //
 // Fixtures: `read-only`, `edit` and `subagent` are recorded from Codex CLI 0.172.0 and trimmed;
 // their folders are rewritten to neutral ones. `auth-failed` is recorded and trimmed.
 // `web-search`, `quota`, `rate-limited`, `warning-before-turn` (the warning Codex prints on Linux
 // for a `**` pattern, as its source words it) and `error-before-turn` are constructed from the
-// event shapes of the recorded ones, since they cannot be produced on demand here.
+// event shapes of the recorded ones, since they cannot be produced on demand here. So is
+// `subagent-waits`: the two recorded wait lines of `subagent`, eight times over (a wait line has no
+// variable part but its item id).
 //
 // `--version` prints FAKE_CODEX_VERSION (default "codex-cli 0.172.0"), or exits 3 with no output
 // when it is `exit-3`.
@@ -48,6 +50,18 @@ function run(prompt: string): void {
     return;
   }
   switch (prompt) {
+    case "subagent-waits": {
+      // One line every 20 ms, so a guard that stops the call acts before the stream ends.
+      const lines = readFileSync(join(FIXTURES, "subagent-waits.jsonl"), "utf8").split("\n").filter((line) => line !== "");
+      const next = () => {
+        const line = lines.shift();
+        if (line === undefined) return;
+        process.stdout.write(`${line}\n`);
+        setTimeout(next, 20);
+      };
+      next();
+      return;
+    }
     case "echo":
       start();
       message(0, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), tmpdir: process.env["TMPDIR"] ?? null }));
@@ -124,4 +138,4 @@ if (process.argv.includes("--version")) {
 let input = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => (input += chunk));
-process.stdin.on("end", () => run(input.trim()));
+process.stdin.on("end", () => run(process.env["FAKE_CODEX_SCENARIO"] ?? input.trim()));

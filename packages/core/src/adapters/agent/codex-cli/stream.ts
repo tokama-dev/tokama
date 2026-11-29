@@ -35,7 +35,7 @@ const Item = z.looseObject({
   query: text,
   /** What a sub-agent call asks of the sub-agent. */
   prompt: z.string().nullable().optional().catch(undefined),
-  /** The sub-agents a call is about: the ones a wait waits for. */
+  /** The sub-agents a call is about; only a close is told apart by them. */
   receiver_thread_ids: z.array(z.string()).optional().catch(undefined),
   changes: z.array(z.looseObject({ path: z.string(), kind: text })).optional().catch(undefined),
 });
@@ -103,6 +103,7 @@ export function createStreamParser(options: StreamOptions): StreamParser {
   let needTurn = true;
   const started = new Set<string>();
   const ended = new Set<string>();
+  let waits = 0;
 
   const inside = (rel: string) => rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   const relativePath = (path: string): string | undefined => {
@@ -138,10 +139,12 @@ export function createStreamParser(options: StreamOptions): StreamParser {
       // A sub-agent call. Codex cannot turn sub-agents off, so the loop guards count these calls.
       case "collab_tool_call": {
         // The task is part of what makes two calls the same: sub-agents with different tasks are not a loop.
-        // A wait carries no task, so the sub-agents it waits for tell waits apart the same way.
+        // A wait is time that passes, so no wait repeats another: itemEvents numbers them, and the turn
+        // cap and the timeout stop a wait loop. A resume arrives as a wait too, and a wait of the newer
+        // multi-agent version names no sub-agent. A close is told apart by the sub-agent it closes.
         const input: ToolInput = {};
         if (typeof item.prompt === "string" && item.prompt !== "") input.task = hash(item.prompt);
-        if (item.tool === "wait" && item.receiver_thread_ids?.length) input.threads = hash([...item.receiver_thread_ids].sort().join(","));
+        if (item.tool === "close_agent" && item.receiver_thread_ids?.length) input.agent = hash([...item.receiver_thread_ids].sort().join(","));
         return { name: `collab:${item.tool ?? ""}`, kind: "other", input };
       }
       default:
@@ -167,7 +170,8 @@ export function createStreamParser(options: StreamOptions): StreamParser {
     const events: AgentCallEvent[] = [];
     if (!started.has(item.id)) {
       started.add(item.id);
-      events.push(...turn(), { type: "tool_call", id: item.id, name: call.name, kind: call.kind, input: call.input });
+      const input = item.type === "collab_tool_call" && item.tool === "wait" ? { ...call.input, wait: ++waits } : call.input;
+      events.push(...turn(), { type: "tool_call", id: item.id, name: call.name, kind: call.kind, input });
     }
     if (done && !ended.has(item.id)) {
       ended.add(item.id);
