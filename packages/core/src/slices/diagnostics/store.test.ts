@@ -830,10 +830,11 @@ describe("DiagnosticsStore", () => {
     // Long stacks, so the cap is passed well before the last entry.
     const stack = `Error: big\n${Array.from({ length: 29 }, (_, i) => `    at frame${i}${"x".repeat(90)} (node:internal/x:${i}:1)`).join("\n")}`;
     store.report({ type: "error", source: "renderer", where: "uncaught", stack });
-    // The first 2700 by one write (the reopen prunes them); the last 600 are real reports, which prune as they pass the cap.
-    store = await fill(store, 2699);
+    // The first 1200 by one write, about 1.8 MB, under the cap; the last 400 are real reports, which pass it and prune.
+    store = await fill(store, 1199);
     const oldestAfterOpen = (lines()[0] as { at: number }).at;
-    for (let i = 0; i < 600; i++) {
+    expect(oldestAfterOpen).toBe(START);
+    for (let i = 0; i < 400; i++) {
       clock.advance(1);
       store.report({ type: "error", source: "renderer", where: "uncaught", stack });
     }
@@ -842,10 +843,10 @@ describe("DiagnosticsStore", () => {
     expect(size).toBeGreaterThan(MAX_DIAGNOSTICS_BYTES * 0.5);
     expect(bodyBytes()).toBeLessThanOrEqual(MAX_DIAGNOSTICS_BYTES);
     const kept = lines() as { at: number }[];
-    expect(kept.length).toBeLessThan(3000);
+    expect(kept.length).toBeLessThan(1600);
     expect(kept.at(-1)?.at).toBe(clock.now());
     expect(kept[0]?.at).toBeGreaterThan(START + 1);
-    // The reports pruned too, not only the reopen.
+    // The oldest entry of the seed is gone: the real reports pruned.
     expect(kept[0]?.at).toBeGreaterThan(oldestAfterOpen);
   });
 
