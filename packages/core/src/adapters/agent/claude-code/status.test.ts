@@ -95,6 +95,35 @@ describe("claudeCodeStatus", () => {
     expect(slowStatus).toMatchObject({ installed: true, loggedIn: false, version: "2.1.331", message: expect.stringMatching(/didn't answer in time/) });
   });
 
+  it("passes its signal to each command, and a status stopped while a command runs says the CLI did not answer", async () => {
+    const stop = new AbortController();
+    const signals: (AbortSignal | undefined)[] = [];
+    const runner: ProcessRunner = {
+      run: async (request) => {
+        signals.push(request.signal);
+        stop.abort();
+        return { kind: "not-started", reason: "spawn-error", message: "aborted", code: "ABORTED" };
+      },
+    };
+    expect(await claudeCodeStatus({ runner, signal: stop.signal })).toMatchObject({ installed: true, loggedIn: false, timedOut: true });
+    expect(signals).toEqual([stop.signal]);
+  });
+
+  it("gives the sandbox check its signal, and a stopped sandbox check says the CLI did not answer", async () => {
+    const runner = fakeRunner({ "claude --version": { exitCode: 0, out: "2.1.331 (Claude Code)" }, "claude auth status --json": { exitCode: 0, out: JSON.stringify({ loggedIn: true }) } });
+    const stop = new AbortController();
+    let given: AbortSignal | undefined;
+    const sandboxSupport: SandboxSupport = {
+      check: async (signal) => {
+        given = signal;
+        stop.abort();
+        return { ok: false, problem: "The check was stopped." };
+      },
+    };
+    expect(await checkStatus({ runner, sandboxSupport, signal: stop.signal })).toMatchObject({ timedOut: true, loggedIn: false });
+    expect(given).toBe(stop.signal);
+  });
+
   it("reports a CLI that is not on the PATH", async () => {
     const runner = fakeRunner({});
     expect(await claudeCodeStatus({ runner })).toMatchObject({ installed: false, loggedIn: false, message: expect.stringMatching(/not installed/) });

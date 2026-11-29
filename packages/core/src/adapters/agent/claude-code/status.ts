@@ -15,6 +15,8 @@ export interface ClaudeCodeStatusOptions {
   readonly timeoutMs?: number;
   /** Whether this machine can run Claude Code's sandbox. Default: checked for this OS through `runner`. */
   readonly sandboxSupport?: SandboxSupport;
+  /** Ends the status early: the running command and the sandbox check are stopped, and the result says the CLI did not answer. */
+  readonly signal?: AbortSignal;
 }
 
 /** What a person types to sign in. */
@@ -33,8 +35,11 @@ export async function claudeCodeStatus(options: ClaudeCodeStatusOptions = {}): P
       command: { argv: [...command, ...args] },
       cwd: tmpdir(),
       timeoutMs,
+      ...(options.signal !== undefined && { signal: options.signal }),
       stdout: { onLine: (line) => void (lines.length < 200 && lines.push(line)) },
     });
+    // A stopped check has no answer: it reads as "did not answer", never as a missing or logged-out CLI.
+    if (options.signal?.aborted) return { started: true, timedOut: true, exitCode: null, out: "" };
     if (result.kind === "not-started") return { started: false, timedOut: false, exitCode: null, out: "" };
     return { started: true, timedOut: result.timedOut, exitCode: result.timedOut ? null : result.exitCode, out: lines.join("\n") };
   };
@@ -58,8 +63,9 @@ export async function claudeCodeStatus(options: ClaudeCodeStatusOptions = {}): P
       return { ...ready, message: parsed === undefined ? UNREADABLE_VERSION : `Claude Code ${parsed} is older than ${SHELL_CALLS_FROM}. Steps that run commands will fail until you update it (for example with \`${UPDATE_COMMAND}\`).` };
     }
     // Only checked once the CLI itself is fine: one problem at a time on the screen.
-    const support = await sandboxSupport.check(new AbortController().signal);
+    const support = await sandboxSupport.check(options.signal ?? new AbortController().signal);
     if (support.ok) return ready;
+    if (options.signal?.aborted) return slow(true);
     return { ...ready, message: [support.problem, support.fix, support.fix === undefined ? undefined : "Then check again."].filter((part) => part !== undefined).join(" ") };
   }
   return { ...withVersion, installed: true, loggedIn: false, message: `Claude Code is not logged in. ${LOGIN_HINT}` };

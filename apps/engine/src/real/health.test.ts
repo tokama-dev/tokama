@@ -30,16 +30,25 @@ describe("cachedChecks", () => {
     void cached.get();
     await cached.stop();
     expect(finished).toBe(true);
-    // A later get() answers with the last result and starts no check.
-    const later = vi.fn<HealthChecks>(async () => healthy);
-    let now = 0;
-    const stopped = cachedChecks(later, () => now, 5_000);
-    await stopped.get();
-    await stopped.stop();
-    now += 10_000;
-    await stopped.get();
-    expect(later).toHaveBeenCalledTimes(1);
-    await expect(cachedChecks(checks, () => 0).stop()).resolves.toBeUndefined();
+  });
+
+  it("stop with no run in progress returns at once", async () => {
+    await expect(cachedChecks(async () => healthy, () => 0).stop()).resolves.toBeUndefined();
+  });
+
+  it("after stop, get() starts no check and answers unknown for each CLI, with or without an earlier get()", async () => {
+    const message = "The checks were stopped.";
+    const unknown = { git: { ok: false, message }, clis: [expect.objectContaining({ cliId: "claude-code", timedOut: true, message }), expect.objectContaining({ cliId: "codex-cli", timedOut: true, message })] };
+    for (const earlier of [true, false]) {
+      const checks = vi.fn<HealthChecks>(async () => healthy);
+      let now = 0;
+      const cached = cachedChecks(checks, () => now, 5_000);
+      if (earlier) await cached.get();
+      await cached.stop();
+      now += 10_000;
+      expect(await cached.get()).toEqual(unknown);
+      expect(checks).toHaveBeenCalledTimes(earlier ? 1 : 0);
+    }
   });
 
   it("turns checks that throw into a git problem and an unknown entry for each CLI, not a failed setup", async () => {

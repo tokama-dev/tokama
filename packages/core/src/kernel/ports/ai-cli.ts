@@ -97,7 +97,7 @@ export interface AiCliAdapter {
    * `plain`: the call must answer from its prompt alone, as a helper does (no instruction files, no skills, no shell).
    */
   limitsProblem?(limits: ToolLimits, call?: { readonly plain?: boolean }): string | undefined;
-  /** Installed and logged in, read-only. `signal` ends a check that is still running, which then cleans up after itself. */
+  /** Installed and logged in, read-only. `signal` ends a check that is still running, which then cleans up after itself. A stopped check reports the CLI as not answering (`timedOut: true`), never as missing or logged out. */
   status(options: { runner: ProcessRunner; timeoutMs: number; signal?: AbortSignal }): Promise<CliHealth>;
   launch(): AiCliLaunch;
   /**

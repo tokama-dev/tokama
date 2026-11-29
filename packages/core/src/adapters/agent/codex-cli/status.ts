@@ -45,6 +45,8 @@ export async function codexCliStatus(options: CodexCliStatusOptions = {}): Promi
       stdout: { onLine: (line) => void (lines.length < 20 && lines.push(line)) },
       stderr: { onLine: (line) => void (errors.length < 20 && errors.push(line)) },
     });
+    // A stopped check has no answer: it reads as "did not answer", never as a missing or logged-out CLI.
+    if (options.signal?.aborted) return { started: true, timedOut: true, exitCode: null, out: "", err: "" };
     if (result.kind === "not-started") return { started: false, timedOut: false, exitCode: null, out: "", err: "" };
     return { started: true, timedOut: result.timedOut, exitCode: result.timedOut ? null : result.exitCode, out: lines.join("\n"), err: errors.join("\n") };
   };

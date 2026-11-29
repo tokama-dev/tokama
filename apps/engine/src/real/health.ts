@@ -33,19 +33,18 @@ export function machineChecks(runner: ProcessRunner, ghCommand?: readonly [strin
 export function cachedChecks(checks: HealthChecks, now: () => number, maxAgeMs = 5_000, list: readonly AiCliAdapter[] = aiCliAdapters): { get(): Promise<Omit<Health, "config">>; stop(): Promise<void> } {
   let last: { at: number; result: Promise<Omit<Health, "config">> } | undefined;
   const stopping = new AbortController();
+  // Every AI CLI unknown, not missing: the window then offers Check again.
+  const unknown = (message: string): Omit<Health, "config"> => ({ git: { ok: false, message }, clis: list.map((adapter) => ({ cliId: adapter.id, installed: false, loggedIn: false, timedOut: true as const, message })) });
   return {
     async stop() {
       stopping.abort();
       await last?.result;
     },
     get() {
-      // After `stop` no check starts: it would run with an ended signal and report a CLI as missing.
-      if (last === undefined || (now() - last.at > maxAgeMs && !stopping.signal.aborted)) {
-        // Checks that throw leave every AI CLI unknown, not missing: the window then offers Check again.
-        const result = checks(stopping.signal).catch((error: unknown): Omit<Health, "config"> => {
-          const message = `The checks failed: ${String(error)}`.slice(0, 1000);
-          return { git: { ok: false, message }, clis: list.map((adapter) => ({ cliId: adapter.id, installed: false, loggedIn: false, timedOut: true as const, message })) };
-        });
+      // After `stop` no check starts and the result of the stopped one is not kept: it is unknown, never "missing".
+      if (stopping.signal.aborted) return Promise.resolve(unknown("The checks were stopped."));
+      if (last === undefined || now() - last.at > maxAgeMs) {
+        const result = checks(stopping.signal).catch((error: unknown) => unknown(`The checks failed: ${String(error)}`.slice(0, 1000)));
         last = { at: now(), result };
       }
       return last.result;
