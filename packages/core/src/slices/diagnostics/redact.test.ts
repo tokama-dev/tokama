@@ -122,6 +122,42 @@ describe("redactText", () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 
+  it("stays fast on long runs of sk- and eyJ- repeats", () => {
+    for (const unit of ["sk-", "eyJ-", "sk-a", "eyJ.", "eyJabcdefgh."]) {
+      const started = performance.now();
+      redactText(unit.repeat(Math.ceil(30_000 / unit.length)), none);
+      expect(performance.now() - started, unit).toBeLessThan(100);
+    }
+  });
+
+  it("hides shapes only the kernel list knows", () => {
+    expect(redactText("key AIzaSyA1b2c3d4e5f6g7h8i9j0kLmNoPqRsTuV and npm_abcdefghijklmnopqrstuvwxyz0123456789 end", none)).toBe("key <token> and <token> end");
+    expect(redactText("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----", none)).toBe("<token>");
+  });
+
+  it("hides each token shape it hid before, with the same marker", () => {
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    const cases: [string, string][] = [
+      ["sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", "sk-ant-api03-abcdefghijklm"],
+      [`ghp_${"a1B2c3D4e5F6g7H8i9J0".repeat(2)}`, "ghp_a1B2"],
+      ["github_pat_11ABCDEFG0abcdefghij_klmnopqrstuvwxyz", "github_pat_11"],
+      ["glpat-abcdefghij0123456789", "glpat-"],
+      ["xoxb-123456789012-abcdef", "xoxb-"],
+      ["AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7"],
+      [jwt, "eyJhbGci"],
+    ];
+    for (const [secret, fragment] of cases) {
+      const cleaned = redactText(`failed with ${secret} twice`, none);
+      expect(cleaned, cleaned).toBe("failed with <token> twice");
+      expect(cleaned).not.toContain(fragment);
+    }
+    expect(redactText("key sk-abcdefghijklmnopqrst end", none)).toBe("key <token> end");
+    expect(redactText("OPENAI=sk-abcdefghijklmnopqrst end", none)).toBe("OPENAI=<token> end");
+    expect(redactText("key x-sk-abcdefghij0123456789 end", none)).toBe("key x-<token> end");
+    expect(redactText("sent Bearer abcdefgh12345678", none)).toBe("sent Bearer <token>");
+    expect(redactText("Basic dXNlcjpwYXNzd29yZA== and token abcdefgh12", none)).toBe("Basic <token> and token <token>");
+  });
+
   it("removes paths after a placeholder, and never keeps a path that climbs out of a code root", () => {
     expect(redactText("<path>/acme/secret.ts and cmd >/Volumes/Acme/out.txt", none)).toBe("<path> and cmd ><path>");
     expect(redactText("at a (/opt/tokama/dist/../../../work/acme-corp/orders.js:1:1)", { ...none, codeRoots: ["/opt/tokama"] })).toBe("at a (<path>:1:1)");
