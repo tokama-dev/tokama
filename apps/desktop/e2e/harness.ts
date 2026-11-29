@@ -167,7 +167,13 @@ export async function closeApp(
   tmp: string,
   limits: { readonly closeMs: number; readonly exitMs: number } = { closeMs: CLOSE_TIMEOUT_MS, exitMs: EXIT_TIMEOUT_MS },
 ): Promise<string | undefined> {
-  const child = app.process();
+  let child: ChildProcess;
+  try {
+    child = app.process();
+  } catch {
+    // A test that quit the app itself (a quit with an update ready): Playwright has dropped the app already, and it timed that quit.
+    return undefined;
+  }
   const startedAt = Date.now();
   const closing = app.close().catch(() => undefined).then((): true => true);
   const quitLine = quitSeen.get(child);
