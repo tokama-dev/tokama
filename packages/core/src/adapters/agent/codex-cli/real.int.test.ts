@@ -132,11 +132,12 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     expect(result.out).not.toContain("200");
   });
 
-  it.each([false, true])("starts a call with the final argv without an error or warning before the turn, with edit=%s (no login, no model call)", async (edit) => {
-    const built = buildArgs({ model: "gpt-6.2-sol", prompt: "hi", cwd: work, limits: { edit, commands: [], web: false } }, { tokamaHome: join(home, ".tokama"), tempDir: join(root, "tmp") });
+  /** Starts a call with the final argv in `cwd` until its first `turn.started` (no login, so no model call), and returns the JSON lines up to then. */
+  async function startCall(edit: boolean, cwd: string): Promise<string[]> {
+    const built = buildArgs({ model: "gpt-6.2-sol", prompt: "hi", cwd, limits: { edit, commands: [], web: false } }, { tokamaHome: join(home, ".tokama"), tempDir: join(root, "tmp") });
     if (!built.ok) throw new Error(built.error);
     const child = spawn(codex ?? "", built.value, {
-      cwd: work,
+      cwd,
       env: { PATH: `/usr/bin:/bin${delimiter}${dirname(process.execPath)}`, HOME: home, CODEX_HOME: join(root, "chome"), TMPDIR: join(root, "tmp") },
       stdio: ["pipe", "pipe", "ignore"],
     });
@@ -156,8 +157,23 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
         if (lines.some((line) => line.includes('"turn.started"'))) child.kill("SIGKILL");
       });
     });
-    const before = lines.slice(0, lines.findIndex((line) => line.includes('"turn.started"')));
     expect(lines.some((line) => line.includes('"turn.started"')), lines.join("\n")).toBe(true);
+    return lines.slice(0, lines.findIndex((line) => line.includes('"turn.started"')));
+  }
+
+  it.each([false, true])("starts a call with the final argv without an error or warning before the turn, with edit=%s (no login, no model call)", async (edit) => {
+    const before = await startCall(edit, work);
+    expect(before.filter((line) => line.includes('"type":"error"')), "an error or warning before the turn").toEqual([]);
+  });
+
+  it("does not load the repo's own .codex/config.toml (no login, no model call)", async () => {
+    // A setting that `--strict-config` rejects if it is read. The folder is marked trusted in the Codex home,
+    // so only the call's own arguments keep the repo layer out.
+    const repoWork = join(repo, ".tokama", "wt", "codex-dir");
+    mkdirSync(join(repoWork, ".codex"), { recursive: true });
+    writeFileSync(join(root, "chome", "config.toml"), `[projects.${JSON.stringify(repoWork)}]\ntrust_level = "trusted"\n`);
+    writeFileSync(join(repoWork, ".codex", "config.toml"), 'tokama_unknown_setting = "from the repo"\n');
+    const before = await startCall(true, repoWork);
     expect(before.filter((line) => line.includes('"type":"error"')), "an error or warning before the turn").toEqual([]);
   });
 

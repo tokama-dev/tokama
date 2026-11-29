@@ -1,0 +1,33 @@
+name: install-codex
+description: >
+  Installs one version of the Codex CLI from npm into a folder of the runner, with no install
+  scripts, and outputs the absolute path of its `codex` command. It needs Node on the PATH and no
+  login: the contract tests it serves never call a model. No input and no output is a secret.
+inputs:
+  version:
+    description: An exact version (for example 0.172.0) or a dist-tag (latest)
+    required: true
+outputs:
+  path:
+    description: The absolute path of the installed codex command
+    value: ${{ steps.install.outputs.path }}
+  version:
+    description: The version that was installed
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        prefix="$RUNNER_TEMP/codex-cli"
+        npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund "@openai/codex@$VERSION"
+        bin="$prefix/node_modules/.bin/codex"
+        installed=$("$bin" --version)
+        echo "$installed"
+        echo "path=$bin" >> "$GITHUB_OUTPUT"
+        echo "version=${installed##* }" >> "$GITHUB_OUTPUT"
