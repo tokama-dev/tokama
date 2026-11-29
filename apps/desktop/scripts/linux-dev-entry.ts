@@ -295,9 +295,9 @@ function main(): void {
   if (!apply) return;
   if (conflicts.length > 0) {
     // Nothing is changed before the answer: a no, or no terminal to ask on, stops the run.
-    if (!isatty(0) || !isatty(1)) throw new Error("Another profile is attached to this binary and removing it needs a yes. Run the helper from a terminal, or run the commands above yourself.");
+    if (!canAsk(isatty)) throw new Error("Another profile is attached to this binary and removing it needs a yes. Run the helper from a terminal, or run the commands above yourself.");
     const names = conflicts.map((conflict) => conflictWarning(conflict) ?? conflict.file).join("; ");
-    if (!askYesNo(`Unload and remove ${names}?`, 0, (text) => process.stdout.write(text))) throw new Error("Left the other profile in place. pnpm dev fails while two profiles are attached to one binary.");
+    if (!askYesNo(`Unload and remove ${names}?`, 0, (text) => process.stderr.write(text))) throw new Error("Left the other profile in place. pnpm dev fails while two profiles are attached to one binary.");
     for (const conflict of conflicts) removeProfile(conflict, backupFor(basename(conflict.file)));
   }
   if (installedText === apparmorProfile(binary)) return;
@@ -328,11 +328,22 @@ export function askYesNo(question: string, fd: number, write: (text: string) => 
   }
 }
 
+/** Whether the prompt can be answered: only stdin has to be a terminal, since the question goes to stderr and a piped stdout is fine. */
+export function canAsk(tty: (fd: number) => boolean): boolean {
+  return tty(0);
+}
+
+/** Whether `apparmor_parser -R` failed only because the profile is not loaded ("Profile doesn't exist", exit 254): the file is a leftover, so there is nothing to unload. */
+export function notLoaded(result: { status: number | null }): boolean {
+  return result.status === 254;
+}
+
 /** Saves the user's own profile, unloads it and deletes the file. */
 function removeProfile(profile: ProfileFile, backup: string): void {
   if (needsBackup(profile.text)) saveCopy(profile.text, backup);
   const unload = spawnSync("sudo", ["apparmor_parser", "-R", profile.file], { stdio: "inherit" });
-  if (unload.status !== 0) throw new Error(failure(`sudo apparmor_parser -R ${shellQuote(profile.file)}`, unload));
+  if (notLoaded(unload)) console.log(`${profile.file} was not loaded; removing the file.`);
+  else if (unload.status !== 0) throw new Error(failure(`sudo apparmor_parser -R ${shellQuote(profile.file)}`, unload));
   const remove = spawnSync("sudo", ["rm", profile.file], { stdio: "inherit" });
   if (remove.status !== 0) throw new Error(failure(`sudo rm ${shellQuote(profile.file)}`, remove));
   console.log(`Removed ${profile.file}.`);

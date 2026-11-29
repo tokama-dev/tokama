@@ -7,6 +7,7 @@ import {
   apparmorReport,
   applicationsDir,
   askYesNo,
+  canAsk,
   conflictWarning,
   profileStatements,
   backupFile,
@@ -19,6 +20,7 @@ import {
   isSymlink,
   isYes,
   needsBackup,
+  notLoaded,
   removeCommands,
   conflictingProfiles,
   profileFile,
@@ -202,6 +204,20 @@ describe("conflictingProfiles", () => {
 
   it("takes y and yes, in any case, and nothing else", () => {
     expect([isYes("y\n"), isYes("YES"), isYes(" Yes "), isYes(""), isYes("n"), isYes("yep")]).toEqual([true, true, true, false, false, false]);
+  });
+});
+
+describe("notLoaded", () => {
+  it("treats exit 254 of apparmor_parser -R (profile doesn't exist) as nothing to unload, and no other status", () => {
+    expect(notLoaded({ status: 254 })).toBe(true);
+    expect([0, 1, 2, 253, null].some((status) => notLoaded({ status }))).toBe(false);
+  });
+});
+
+describe("canAsk", () => {
+  it("needs a terminal on stdin only, so a piped stdout does not stop the prompt", () => {
+    expect(canAsk((fd) => fd === 0)).toBe(true);
+    expect(canAsk((fd) => fd === 1)).toBe(false);
   });
 });
 
