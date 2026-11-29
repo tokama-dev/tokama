@@ -40,7 +40,10 @@ const OWN_FILE = /^(?!(?:.*\/)?\.\.(?:\/|$))(?:(?:apps|packages)\/[a-z0-9-]+\/)?
 const URL_PATTERN = /(?<![a-zA-Z0-9+.-])[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s'"<>()]+/g;
 // Letters and digits of any script: a name such as `jürgen.müller@kanzlei-müller.de` is caught too.
 const EMAIL = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
-// Beyond the kernel's token shapes: a word of any case before a short run, which the kernel keeps in prose.
+// Wider than the kernel's token shapes, because here a false hit costs nothing (the text is for a
+// report, not for an agent that must read it): any `sk-` run of 16 or more, digit or not, and a word
+// of any case before a short run, which the kernel keeps in prose.
+const SK_RUN = /\bsk-[A-Za-z0-9_-]{16,}/g;
 const BEARER = /\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 // A value whose key names a secret, the key's other parts included: `DB_PASSWORD=...`,
 // `"client_secret":"..."`, `--api-key=...`. A quoted value goes whole, spaces too, up to its quote.
@@ -79,6 +82,7 @@ export function redactText(input: string, context: RedactionContext): string {
   text = text.replace(EMAIL, "<email>");
   // The kernel's token shapes; its marker becomes this redactor's.
   text = scrubTokens(text).replaceAll(REDACTED, "<token>");
+  text = text.replace(SK_RUN, "<token>");
   text = text.replace(BEARER, "$1 <token>");
   text = text.replace(SECRET_ASSIGNMENT, (_match, key: string, value: string) => {
     const quote = value[0] === '"' || value[0] === "'" ? value[0] : "";

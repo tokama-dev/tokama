@@ -151,6 +151,9 @@ describe("redactText", () => {
       expect(cleaned, cleaned).toBe("failed with <token> twice");
       expect(cleaned).not.toContain(fragment);
     }
+    expect(redactText("key sk-abcdefghijklmnopqrst end", none)).toBe("key <token> end");
+    expect(redactText("OPENAI=sk-abcdefghijklmnopqrst end", none)).toBe("OPENAI=<token> end");
+    expect(redactText("key x-sk-abcdefghij0123456789 end", none)).toBe("key x-<token> end");
     expect(redactText("sent Bearer abcdefgh12345678", none)).toBe("sent Bearer <token>");
     expect(redactText("Basic dXNlcjpwYXNzd29yZA== and token abcdefgh12", none)).toBe("Basic <token> and token <token>");
   });
