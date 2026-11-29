@@ -130,8 +130,8 @@ describe("installCommands", () => {
   });
 
   it("copies an existing profile away first", () => {
-    const commands = installCommands(apparmorProfile(BINARY), "/etc/apparmor.d/tokama-dev-electron.bak-2026-11-29");
-    expect(commands[0]).toBe("sudo cp /etc/apparmor.d/tokama-dev-electron /etc/apparmor.d/tokama-dev-electron.bak-2026-11-29");
+    const commands = installCommands(apparmorProfile(BINARY), "/home/u/.local/state/tokama/apparmor/tokama-dev-electron.bak-2026-11-29");
+    expect(commands[0]).toBe("mkdir -p '/home/u/.local/state/tokama/apparmor' && cp /etc/apparmor.d/tokama-dev-electron '/home/u/.local/state/tokama/apparmor/tokama-dev-electron.bak-2026-11-29'");
     expect(commands).toHaveLength(3);
   });
 });
@@ -139,15 +139,17 @@ describe("installCommands", () => {
 describe("backups and failures", () => {
   const now = new Date("2026-11-29T23:30:00Z");
 
-  it("names the backup after the date", () => {
-    expect(backupFile(now)).toBe("/etc/apparmor.d/tokama-dev-electron.bak-2026-11-29");
+  const backup = "/home/u/.local/state/tokama/apparmor/tokama-dev-electron.bak-2026-11-29";
+
+  it("keeps the backup in the user's own state folder, never in /etc/apparmor.d, named after the date", () => {
+    expect(backupFile(now, "/home/u")).toBe(backup);
   });
 
   it("says where an existing different profile goes, and nothing when none exists", () => {
-    expect(apparmorReport(BINARY, "profile x /y {}\n", true, now).join("\n")).toContain("is copied to /etc/apparmor.d/tokama-dev-electron.bak-2026-11-29 before it is replaced");
-    const fresh = apparmorReport(BINARY, undefined, true, now).join("\n");
+    expect(apparmorReport(BINARY, "profile x /y {}\n", true, backup).join("\n")).toContain(`is copied to ${backup} before it is replaced`);
+    const fresh = apparmorReport(BINARY, undefined, true, backup).join("\n");
     expect(fresh).not.toContain("copied");
-    expect(fresh).not.toContain("sudo cp");
+    expect(fresh).not.toContain("cp /etc");
   });
 
   it("tells a stop by a signal from an exit code and a spawn error", () => {

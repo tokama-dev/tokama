@@ -47,8 +47,8 @@ export function apparmorProfile(binary: string): string {
 }
 
 /** Where --apparmor copies an existing, different profile to before it replaces it. */
-export function backupFile(date: Date): string {
-  return `${PROFILE_FILE}.bak-${date.toISOString().slice(0, 10)}`;
+export function backupFile(date: Date, home: string): string {
+  return join(home, ".local", "state", "tokama", "apparmor", `${PROFILE_NAME}.bak-${date.toISOString().slice(0, 10)}`);
 }
 
 /** The binary path that the installed profile text is attached to, or undefined when it has no such line. */
@@ -73,16 +73,16 @@ export function profileStatus(installedText: string | undefined, binary: string)
 export function installCommands(profile: string, backup?: string): string[] {
   const lines = profile.trimEnd().split("\n").map((line) => `'${line}'`).join(" ");
   return [
-    ...(backup === undefined ? [] : [`sudo cp ${PROFILE_FILE} ${backup}`]),
+    ...(backup === undefined ? [] : [`mkdir -p '${dirname(backup)}' && cp ${PROFILE_FILE} '${backup}'`]),
     `printf '%s\\n' ${lines} | sudo tee ${PROFILE_FILE} > /dev/null`,
     `sudo apparmor_parser -r ${PROFILE_FILE}`,
   ];
 }
 
 /** The lines the helper prints about the profile; `installedText` is the profile file, undefined when it is missing. */
-export function apparmorReport(binary: string, installedText: string | undefined, apply = false, now = new Date()): string[] {
+export function apparmorReport(binary: string, installedText: string | undefined, apply = false, backupPath = backupFile(new Date(), homedir())): string[] {
   const profile = apparmorProfile(binary);
-  const backup = installedText === undefined ? undefined : backupFile(now);
+  const backup = installedText === undefined ? undefined : backupPath;
   const status = profileStatus(installedText, binary);
   const lines = ["", `Electron binary of this checkout: ${binary}`];
   if (installedText === profile) {
@@ -163,9 +163,17 @@ function main(): void {
   const apply = args[0] === "--apparmor";
   const binary = electronBinary(appDir);
   const installedText = readInstalledProfile();
-  const now = new Date();
-  console.log(apparmorReport(binary, installedText, apply, now).join("\n"));
-  if (apply && installedText !== apparmorProfile(binary)) installProfile(apparmorProfile(binary), installedText === undefined ? undefined : backupFile(now));
+  const backup = backupFile(new Date(), homedir());
+  console.log(apparmorReport(binary, installedText, apply, backup).join("\n"));
+  if (apply && installedText !== apparmorProfile(binary)) {
+    // The profile file is world-readable, so the copy in the user's own folder needs no sudo.
+    if (installedText !== undefined) {
+      mkdirSync(dirname(backup), { recursive: true });
+      writeFileSync(backup, installedText);
+      console.log(`Saved the old profile to ${backup}.`);
+    }
+    installProfile(apparmorProfile(binary));
+  }
 }
 
 function readInstalledProfile(): string | undefined {
@@ -185,13 +193,9 @@ export function failure(command: string, result: Pick<SpawnSyncReturns<unknown>,
   return `${command} failed (exit ${String(result.status)}).`;
 }
 
-/** Backs up, writes and loads the profile with sudo; the one place the helper runs sudo. */
-function installProfile(profile: string, backup: string | undefined): void {
+/** Writes and loads the profile with sudo; the one place the helper runs sudo. */
+function installProfile(profile: string): void {
   if (!existsSync(dirname(PROFILE_FILE))) throw new Error(`There is no ${dirname(PROFILE_FILE)}; this system does not use AppArmor, so there is nothing to install.`);
-  if (backup !== undefined) {
-    const copy = spawnSync("sudo", ["cp", PROFILE_FILE, backup], { stdio: "inherit" });
-    if (copy.status !== 0) throw new Error(failure(`sudo cp ${PROFILE_FILE} ${backup}`, copy));
-  }
   const write = spawnSync("sudo", ["tee", PROFILE_FILE], { input: profile, stdio: ["pipe", "ignore", "inherit"] });
   if (write.status !== 0) throw new Error(failure(`sudo tee ${PROFILE_FILE}`, write));
   const load = spawnSync("sudo", ["apparmor_parser", "-r", PROFILE_FILE], { stdio: "inherit" });
