@@ -108,7 +108,7 @@ describe("createCodexCliRuntime: calls", () => {
   it("names the cut line as the cause when a call ends without a result because every line was over the line limit", SLOW, async () => {
     const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 20 }) });
     const events = await run(limited, request("read-only"));
-    expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("longer than Tokama reads") });
+    expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", problem: "output_unreadable", error: expect.stringContaining("longer than Tokama reads") });
   });
 
   it("runs an editing call, and starts the CLI in the working folder with its own temp folder, removed afterwards", SLOW, async () => {
@@ -248,6 +248,11 @@ describe("createCodexCliRuntime: refusals", () => {
     expect(endOf(await run(runtime(), elsewhere))).toMatchObject({ outcome: "failed", error: expect.stringContaining("writable folder must be the folder the call runs in") });
   });
 
+  it("names a Codex CLI that is not installed", SLOW, async () => {
+    const missing = createCodexCliRuntime({ command: [join(dir, "no-such-codex")], sandboxCheck: READY });
+    expect(endOf(await run(missing, request("read-only")))).toMatchObject({ outcome: "failed", errorKind: "crash", problem: "cli_missing" });
+  });
+
   it("refuses a Codex older than the minimum, and one that prints no version", SLOW, async () => {
     expect(endOf(await run(runtime({ FAKE_CODEX_VERSION: "codex-cli 0.171.0" }), request("read-only")))).toMatchObject({ outcome: "failed", error: expect.stringContaining("0.172.0 or newer") });
     expect(endOf(await run(runtime({ FAKE_CODEX_VERSION: "weird" }), request("read-only")))).toMatchObject({ outcome: "failed", error: expect.stringContaining("could not read the Codex CLI version") });
@@ -262,7 +267,7 @@ describe("createCodexCliRuntime: refusals", () => {
       return ok ? { ok: true } : { ok: false, problem: "Codex CLI's sandbox does not run a command on this machine.", fix: "Allow it: https://tokama.dev/docs/linux-sandbox" };
     };
     const rt = runtime(undefined, { sandboxCheck });
-    expect(endOf(await run(rt, request("read-only")))).toMatchObject({ outcome: "failed", error: "Codex CLI's sandbox does not run a command on this machine. Allow it: https://tokama.dev/docs/linux-sandbox Then retry the step." });
+    expect(endOf(await run(rt, request("read-only")))).toMatchObject({ outcome: "failed", problem: "sandbox_refused", error: "Codex CLI's sandbox does not run a command on this machine. Allow it: https://tokama.dev/docs/linux-sandbox Then retry the step." });
     ok = true;
     expect(endOf(await run(rt, request("read-only"))).outcome).toBe("completed");
     // A pass is kept for the same profile and version; the other profile is checked on its own.

@@ -110,7 +110,7 @@ describe("Claude Code runtime", SLOW, () => {
   it("names the cut line as the cause when a call ends without a result because every line was over the line limit", async () => {
     const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 20 }) });
     const finished = end(await collect(limited.launch(request("success"), new AbortController().signal)));
-    expect(finished).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("longer than Tokama reads") });
+    expect(finished).toMatchObject({ outcome: "failed", errorKind: "crash", problem: "output_unreadable", error: expect.stringContaining("longer than Tokama reads") });
   });
 
   it("runs in the given cwd with the prompt on stdin, the flags, and the allowlisted environment", async () => {
@@ -210,6 +210,7 @@ describe("Claude Code runtime", SLOW, () => {
     expect(end(await collect(missing.launch(request("success"), new AbortController().signal)))).toMatchObject({
       outcome: "failed",
       errorKind: "crash",
+      problem: "cli_missing",
       error: expect.stringContaining("Claude Code did not start"),
     });
   });
@@ -262,6 +263,7 @@ describe("Claude Code runtime", SLOW, () => {
       expect(end(events)).toMatchObject({
         outcome: "failed",
         errorKind: "crash",
+        problem: "cli_missing",
         error: expect.stringContaining("could not read the Claude Code version (`claude --version` did not start)"),
       });
     });
@@ -324,7 +326,7 @@ describe("Claude Code runtime", SLOW, () => {
       const { runner, seen } = recording();
       const unsupported: SandboxSupport = { check: async () => ({ ok: false, problem: "bwrap is missing.", fix: "Install it." }) };
       const events = await launch({ runner, sandboxSupport: unsupported }, request("echo", withCommands));
-      expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: "bwrap is missing. Install it. Then retry the step." });
+      expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", problem: "sandbox_refused", error: "bwrap is missing. Install it. Then retry the step." });
       expect(seen).toEqual([[process.execPath, FAKE, "--version"]]);
       const windows: SandboxSupport = { check: async () => ({ ok: false, problem: "No sandbox here." }) };
       expect(end(await launch({ sandboxSupport: windows }, request("echo", withCommands)))).toMatchObject({ error: "No sandbox here." });

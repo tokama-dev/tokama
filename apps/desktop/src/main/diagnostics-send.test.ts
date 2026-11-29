@@ -203,7 +203,7 @@ describe("diagnosticsService", () => {
   });
 
   it("cuts a store of large entries at 2 MB, before 2000 entries", async () => {
-    const stack = `Error: big\n${Array.from({ length: 29 }, (_, i) => `    at frame${i}${"x".repeat(90)} (node:internal/x:${i}:1)`).join("\n")}`;
+    const stack = `Error: big\n${Array.from({ length: 29 }, (_, i) => `    at frame${i}${"x".repeat(90)} (node:internal/util:${i}:1)`).join("\n")}`;
     await seed(2500,() => store.report({ type: "error", source: "renderer", where: "uncaught", stack }), 16 * 1024 * 1024);
     const { urls, bodies } = await receiver();
     const send = service(storeClient(store).client, { urls });

@@ -17,6 +17,12 @@ export const systemClock: Clock = {
   clearTimeout: (handle) => globalThis.clearTimeout(handle as unknown as ReturnType<typeof globalThis.setTimeout>),
 };
 
+/** Lets the process exit while this timer is waiting. Does nothing for a handle that is not a platform timer (a manual clock's). */
+export function unrefTimer(handle: TimerHandle): void {
+  const timer = handle as unknown as { unref?: () => void };
+  if (typeof timer.unref === "function") timer.unref();
+}
+
 export interface ManualClock extends Clock {
   /** Moves time forward and fires each timer that falls due, in due order, at its due time. */
   advance(ms: number): void;

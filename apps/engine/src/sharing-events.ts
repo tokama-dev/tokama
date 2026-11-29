@@ -67,7 +67,7 @@ export function agentCallFields(fact: AgentCallFact, context: EventContext): Age
   const reason = callReason(
     nobodyStopped
       ? { outcome: "failed", errorKind: "crash" }
-      : { outcome: end.outcome, guardStop: guard.stop, errorKind: end.errorKind, abortedBy: fact.abortedBy },
+      : { outcome: end.outcome, guardStop: guard.stop, errorKind: end.errorKind, problem: end.problem, abortedBy: fact.abortedBy },
   );
   const workflowEvent = workflowOf(workflow, context);
   return {
@@ -92,6 +92,18 @@ export function agentCallFields(fact: AgentCallFact, context: EventContext): Age
     toolCalls: call.toolCalls,
     tokens: end.usage,
   };
+}
+
+/** The time covered by the spans, an overlap counted once. */
+function unionMs(spans: readonly (readonly [number, number])[]): number {
+  let total = 0;
+  let end = -Infinity;
+  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
+    if (to <= from) continue;
+    total += Math.max(0, to - Math.max(from, end));
+    end = Math.max(end, to);
+  }
+  return total;
 }
 
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -130,7 +142,7 @@ export function itemOutcomeFields(item: StoredItem, context: EventContext): Item
   const position = workflow.steps.findIndex((step) => step.id === latest?.step.id);
   const checks = attempts.flatMap(({ attempt }) => attempt.checks);
   // A question still open when the item ended waited until then.
-  const waited = item.decisions.reduce((sum, decision) => sum + Math.max(0, (decision.resolved?.at ?? outcome.at) - decision.askedAt), 0);
+  const waited = unionMs(item.decisions.map((decision) => [decision.askedAt, decision.resolved?.at ?? outcome.at]));
   const tokens = (item.calls ?? []).reduce<TokenUsage>(
     (sum, call) => ({ input: sum.input + call.tokens.input, output: sum.output + call.tokens.output, cacheRead: sum.cacheRead + call.tokens.cacheRead, cacheWrite: sum.cacheWrite + call.tokens.cacheWrite }),
     NO_TOKENS,

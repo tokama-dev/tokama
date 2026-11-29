@@ -145,6 +145,8 @@ const FORGED_FRAMES = [
   `    at ${MARKER.toUpperCase()} (node:fs:1:1)`,
   `    at Object.${MARKER} (<anonymous>)`,
   `    at x (node:${MARKER}/secret.word)`,
+  `    at z (node:internal/${MARKER}/secret)`,
+  `    at w (node:fs/${MARKER})`,
   `    at y (<app>/dist/${MARKER}.js:1:1)`,
   `    at ${MARKER}.run [as ${MARKER}] (node:internal/${MARKER}:1:1)`,
 ].join("\n");

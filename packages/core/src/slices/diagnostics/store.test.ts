@@ -86,8 +86,8 @@ describe("DiagnosticsStore", () => {
     store.error("engine", "request", enoent);
     store.error("engine", "request", Object.assign(new Error("x"), { code: "orders-api failed" }));
     store.error("engine", "request", Object.assign(new Error("x"), { code: 42 }));
-    store.report({ type: "error", source: "renderer", where: "uncaught", stack: "Error [ERR_INVALID_ARG_TYPE]: secret\n    at a (node:x/a:1:1)" });
-    store.report({ type: "error", source: "renderer", where: "uncaught", stack: "Error [not a code]: y\n    at a (node:x/a:1:1)" });
+    store.report({ type: "error", source: "renderer", where: "uncaught", stack: "Error [ERR_INVALID_ARG_TYPE]: secret\n    at a (node:fs:1:1)" });
+    store.report({ type: "error", source: "renderer", where: "uncaught", stack: "Error [not a code]: y\n    at a (node:fs:1:1)" });
     const codes = store.list({ types: ["error"] }).entries.map((entry) => (entry.type === "error" ? entry.code : "x")).reverse();
     expect(codes).toEqual(["ENOENT", undefined, undefined, "ERR_INVALID_ARG_TYPE", undefined]);
     expectNoSentinel(allFiles());
@@ -666,12 +666,12 @@ describe("DiagnosticsStore", () => {
 
     it("keeps only the name and the frames of a version 1 error's stack, and writes the file anew", async () => {
       mkdirSync(dir, { recursive: true });
-      const error = { ...V1_ENTRY, type: "error", where: "request", name: "Error", fingerprint: "0123456789abcdef", stack: "Error: the message CANARYMESSAGE is here\n    at run (file.js:1:1)\n    at a (node:internal/a:1:1)" };
+      const error = { ...V1_ENTRY, type: "error", where: "request", name: "Error", fingerprint: "0123456789abcdef", stack: "Error: the message CANARYMESSAGE is here\n    at run (file.js:1:1)\n    at a (node:internal/fs:1:1)" };
       delete (error as Record<string, unknown>).code;
       delete (error as Record<string, unknown>).source;
       writeFileSync(join(dir, ENTRIES_FILE), `${JSON.stringify({ ...error, source: "engine" })}\n`);
       const store = await open();
-      expect(store.list().entries[0]).toMatchObject({ type: "error", stack: "Error\n    at a (node:internal/a:1:1)" });
+      expect(store.list().entries[0]).toMatchObject({ type: "error", stack: "Error\n    at a (node:internal/fs:1:1)" });
       expect(allFiles()).not.toContain("CANARYMESSAGE");
     });
 
@@ -828,7 +828,7 @@ describe("DiagnosticsStore", () => {
     expect(MAX_DIAGNOSTICS_BYTES).toBe(2 * 1024 * 1024);
     let store = await open();
     // Long stacks, so the cap is passed well before the last entry.
-    const stack = `Error: big\n${Array.from({ length: 29 }, (_, i) => `    at frame${i}${"x".repeat(90)} (node:internal/x:${i}:1)`).join("\n")}`;
+    const stack = `Error: big\n${Array.from({ length: 29 }, (_, i) => `    at frame${i}${"x".repeat(90)} (node:internal/util:${i}:1)`).join("\n")}`;
     store.report({ type: "error", source: "renderer", where: "uncaught", stack });
     // The first 1200 by one write, about 1.8 MB, under the cap; the last 400 are real reports, which pass it and prune.
     store = await fill(store, 1199);

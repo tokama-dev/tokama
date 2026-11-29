@@ -203,6 +203,26 @@ describe("the start of a session", () => {
     expect(starts(diagnostics).map((entry) => entry.reason).sort()).toEqual(["first_run", "start"]);
   });
 
+  it("is written once when Share and then Reset come while the start of the first new id is still being read", async () => {
+    const diagnostics = await open();
+    diagnostics.beginSession(facts());
+    report(diagnostics);
+    await settle();
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    // Only the starts of the new ids wait.
+    diagnostics.beginSession(facts({ health: async () => (await slow, HEALTHY) }));
+    settings(diagnostics, { sharing: "share" });
+    clock.advance(1000);
+    settings(diagnostics, { resetSupportId: true });
+    release();
+    await settle();
+    const underLast = starts(diagnostics).filter((entry) => entry.sessionId === diagnostics.store.sessionId);
+    expect(underLast).toHaveLength(1);
+    // The skipped start passed the run's reason on.
+    expect(underLast[0]?.reason).toBe("first_run");
+  });
+
   it("is not written when the user deletes all entries while it is still being read", async () => {
     const diagnostics = await open();
     let release!: () => void;
