@@ -13,7 +13,9 @@ const TAIL_FLUSH_MS = 1_000;
  */
 export class RawOutputFile {
   private headWritten = 0;
+  /** Chunks of the tail; those before `first` are already dropped. */
   private tail: Buffer[] = [];
+  private first = 0;
   private tailLength = 0;
   private cutBytes = 0;
   private timer: TimerHandle | undefined;
@@ -49,10 +51,15 @@ export class RawOutputFile {
     this.tail.push(rest);
     this.tailLength += rest.length;
     // Drop whole old chunks while the rest still holds the last `tailBytes`.
-    while (this.tail.length > 1 && this.tailLength - this.tail[0]!.length >= this.tailBytes) {
-      const old = this.tail.shift()!;
+    while (this.tail.length - this.first > 1 && this.tailLength - this.tail[this.first]!.length >= this.tailBytes) {
+      const old = this.tail[this.first++]!;
       this.tailLength -= old.length;
       this.cutBytes += old.length;
+    }
+    // Moving a start index is cheap; `shift()` would copy the whole array for every small chunk.
+    if (this.first > 1024 && this.first * 2 > this.tail.length) {
+      this.tail = this.tail.slice(this.first);
+      this.first = 0;
     }
     if (this.timer === undefined && !this.closed) {
       this.timer = this.clock.setTimeout(() => {
@@ -74,7 +81,7 @@ export class RawOutputFile {
     }
     if (this.tailLength === 0) return;
     const mark = Buffer.from(this.cutBytes > 0 ? `\n[... ${this.cutBytes} bytes of output cut by Tokama ...]\n` : "");
-    const body = Buffer.concat(this.tail);
+    const body = Buffer.concat(this.tail.slice(this.first));
     writeAt(this.fd, mark, this.headWritten);
     writeAt(this.fd, body, this.headWritten + mark.length);
     ftruncateSync(this.fd, this.headWritten + mark.length + body.length);

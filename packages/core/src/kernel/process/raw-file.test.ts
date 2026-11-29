@@ -72,14 +72,28 @@ describe("RawOutputFile", () => {
     expect(statSync(path).size).toBe(6);
   });
 
+  it("handles a million small chunks quickly and keeps the real end", () => {
+    const file = new RawOutputFile(fd, manualClock(), 1024, 64 * 1024);
+    const started = Date.now();
+    for (let i = 0; i < 1_000_000; i++) file.write(Buffer.from(String(i).padStart(7, "0") + "\n"));
+    file.flush();
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(statSync(path).size).toBeLessThan(1024 + 64 * 1024 + 100);
+    expect(text().endsWith("0999999\n")).toBe(true);
+    expect(text().startsWith("0000000\n")).toBe(true);
+  });
+
   it("does not leave a timer after the final flush", () => {
     const clock = manualClock();
     const file = new RawOutputFile(fd, clock, 1, 2);
+    const errors: unknown[] = [];
+    file.onError = (error) => errors.push(error);
     file.write(Buffer.from("abc"));
     file.flush();
     file.close();
     const before = text();
     clock.advance(5_000);
     expect(text()).toBe(before);
+    expect(errors).toEqual([]);
   });
 });
