@@ -112,6 +112,24 @@ describe("ToolMark", () => {
     expect(tip()).toBeNull();
   });
 
+  it("gives the tab stop an image role and the tool's name", () => {
+    act(() => root.render(<ToolMark cliId="claude-code" />));
+    const stop = container.querySelector(".tool-mark")!;
+    expect(stop.getAttribute("role")).toBe("img");
+    expect(stop.getAttribute("aria-label")).toBe("Claude Code");
+  });
+
+  it("host mode has no tab stop and opens the tooltip with its host's hover and focus", async () => {
+    act(() => root.render(<button type="button"><ToolMark cliId="codex-cli" tip="host" /></button>));
+    const button = container.querySelector("button")!;
+    expect(container.querySelector(".tool-mark")?.hasAttribute("tabindex")).toBe(false);
+    await act(async () => button.focus());
+    expect(tip()?.textContent).toBe("Codex CLI");
+    await act(async () => button.blur());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, TIP_CLOSE_MS + 50))));
+    expect(tip()).toBeNull();
+  });
+
   it("keeps the monogram and writes the name for a tool without an icon", () => {
     act(() => root.render(<ToolMark cliId="ollama" />));
     expect(container.querySelector("img")).toBeNull();

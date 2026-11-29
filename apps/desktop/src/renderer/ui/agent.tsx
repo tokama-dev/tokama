@@ -88,7 +88,7 @@ export function ToolMark({ cliId, size = 12, tip = "own" }: { readonly cliId: Ai
   const open = tip === "own" ? own.open : host.open;
   return (
     <>
-      <span ref={host.ref} className="tool-mark" tabIndex={tip === "own" ? 0 : undefined} style={{ anchorName: anchor } as CSSProperties} {...(tip === "own" ? own.triggers : {})}>
+      <span ref={host.ref} className="tool-mark" role="img" aria-label={name} tabIndex={tip === "own" ? 0 : undefined} style={{ anchorName: anchor } as CSSProperties} {...(tip === "own" ? own.triggers : {})}>
         <BackendMark cliId={cliId} size={size} named hoverName={false} />
       </span>
       {open && (

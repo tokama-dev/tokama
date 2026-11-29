@@ -217,7 +217,7 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
         <div className="agent-head-text">
           <h2 className="ellipsis">{agent.name}</h2>
           <div className="agent-head-line">
-            <ToolMark cliId={agent.cliId} /> · <span className="mono">{summaryLine(agent)}</span>
+            <ToolMark cliId={agent.cliId} tip="host" /> · <span className="mono">{summaryLine(agent)}</span>
           </div>
         </div>
       </header>
