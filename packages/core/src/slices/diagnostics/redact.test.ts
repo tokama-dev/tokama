@@ -346,9 +346,10 @@ describe("redactAssignments", () => {
   });
 
   it("hides what the old pattern hid, on generated mixes", () => {
-    const parts = ["token", "a", "secret_", "-", ".", "=", ":", " ", "\n", '"', "'", "x1", "auth", ",", ";", ")", "key", "Password", "api_key"];
+    const parts = ["token", "a", "secret_", "-", ".", "=", ":", " ", "\n", "\t", " ", '"', "'", "x1", "auth", ",", ";", ")", "}", "é", "key", "Password", "api_key"];
     let seed = 7;
-    const next = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648);
+    // The high bits of a power-of-two LCG; its low bits repeat with a short period.
+    const next = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648) >> 8;
     for (let run = 0; run < 3000; run++) {
       let text = "";
       for (let n = next() % 14; n >= 0; n--) text += parts[next() % parts.length];
@@ -359,9 +360,13 @@ describe("redactAssignments", () => {
   it("stays fast on a full-size run of a secret word", () => {
     for (const unit of ["authtoken", "auth", "secret_", "--token-", "apikey-", "a=", "token=a="]) {
       const text = unit.repeat(Math.ceil(32_000 / unit.length)).slice(0, 32_000);
-      const start = performance.now();
-      redactAssignments(text);
-      const took = performance.now() - start;
+      // The best of three runs, so a pause of the garbage collector does not fail a linear pass.
+      let took = Infinity;
+      for (let run = 0; run < 3; run++) {
+        const start = performance.now();
+        redactAssignments(text);
+        took = Math.min(took, performance.now() - start);
+      }
       expect(took, `${unit}: ${took.toFixed(1)} ms`).toBeLessThan(20);
     }
   });
