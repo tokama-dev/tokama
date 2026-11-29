@@ -207,7 +207,7 @@ function CliBlock({ cliId, plan, status, usage, now, first }: CliProps & { reado
       {windows.length > 0 ? (
         windows.map((w, index) => (
           <Meter key={`${index}-${w.window}`} compact name={`${name} ${windowLabel(w)}`} label={windowShort(w)} usedPercent={w.usedPercent}>
-            {w.resetsAt === undefined ? undefined : `· ${TEXT.resets} ${stamp(w.resetsAt, now)}`}
+            {w.resetsAt === undefined ? undefined : `${TEXT.resets} ${stamp(w.resetsAt, now)}`}
           </Meter>
         ))
       ) : status.mark === "failed" ? null : (

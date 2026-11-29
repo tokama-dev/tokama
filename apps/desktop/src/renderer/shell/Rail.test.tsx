@@ -175,6 +175,7 @@ describe("Rail: Insights tooltip", () => {
       // Two lines per window: name, level word, reset time and percentage, then the bar. No share text.
       expect([...claude!.querySelectorAll(".ins-window-head")].map((line) => line.textContent)).toEqual(["Session· resets 17:1036%", "Weekly! near limit· resets Thu 23 Oct 09:0082%", "Fable weekly· resets Thu 23 Oct 09:0047%"]);
       expect(claude!.querySelector("p.ins-reset")).toBeNull();
+      expect([...codex!.querySelectorAll(".ins-window-head")].map((line) => line.textContent)).toEqual(["Weekly· resets Sat 25 Oct 06:0030%"]);
     });
 
     it("keeps an AI CLI without plan windows, with one grey line where the meters would be (#499)", () => {
@@ -258,6 +259,8 @@ describe("Rail: Insights tooltip", () => {
       "50% share of the weekly limit · resets Thu 23 Oct 09:00",
     ]);
     expect(plan?.querySelector(".ins-window-head")?.textContent).toBe("Session window36%");
+    // A fresh reading shows when it was taken.
+    expect(plan?.querySelector(".it-section-head .it-aside")?.textContent).toMatch(/^as of \d\d:\d\d$/);
   });
 
   it("shows Claude Code's login and version, today's items with tokens, agents and time, today's totals and the footer", () => {
