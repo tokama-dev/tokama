@@ -1,6 +1,22 @@
 import { manualClock } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { watchPaths } from "./self-check.js";
+import { selfCheckPaths, watchPaths } from "./self-check.js";
+
+describe("selfCheckPaths", () => {
+  const where = { entry: "/app/engine/dist/main.js", dir: "/h/.tokama/run", home: "/h/.tokama", sample: false };
+
+  it("watches the packaged executable, the entry, the engine dir and the home", () => {
+    expect(selfCheckPaths({ ...where, execPath: "/Applications/Tokama.app/Contents/Resources/engine/tokama-engine" })).toEqual(["/Applications/Tokama.app/Contents/Resources/engine/tokama-engine", where.entry, where.dir, where.home]);
+  });
+
+  it("leaves out a plain node, which an upgrade replaces", () => {
+    for (const execPath of ["/opt/homebrew/Cellar/node/26.13.1_4/bin/node", "/opt/node/node.exe"]) expect(selfCheckPaths({ ...where, execPath })).toEqual([where.entry, where.dir, where.home]);
+  });
+
+  it("does not watch the home of a sample engine", () => {
+    expect(selfCheckPaths({ ...where, execPath: "/x/tokama-engine", sample: true })).toEqual(["/x/tokama-engine", where.entry, where.dir]);
+  });
+});
 
 /** A stat that finds the paths in `present`, and throws the error `fail` names for the others. */
 function fakeStat(present: Set<string>, fail: Record<string, string> = {}) {

@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
 import type { AgentCallRequest, AgentRuntime, DiagnosticEntry, ProcessTable } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { startEngine } from "./engine.js";
+import { type EngineOptions, startEngine } from "./engine.js";
 import type { HealthChecks } from "./real/health.js";
 import { tempEngineDir } from "./testing/helpers.js";
 
@@ -90,9 +90,9 @@ afterEach(async () => {
   cleanups = [];
 });
 
-async function engine(runtime: AgentRuntime) {
+async function engine(runtime: AgentRuntime, extra: Pick<EngineOptions, "selfCheck"> = {}) {
   const dir = tempEngineDir(cleanups);
-  const started = await startEngine({ dir, home, processTable: table, runtime: () => runtime, checks: healthy, recoveryGraceMs: 0, planSources: {}, userHome: join(root, "user"), engineVersion: "0.2.0" });
+  const started = await startEngine({ dir, home, processTable: table, runtime: () => runtime, checks: healthy, recoveryGraceMs: 0, planSources: {}, userHome: join(root, "user"), engineVersion: "0.2.0", ...extra });
   if (!started.ok) throw new Error(started.error.message);
   const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
   if (!connected.ok) throw new Error(connected.error.message);
@@ -105,7 +105,7 @@ async function engine(runtime: AgentRuntime) {
     await started.value.close();
   };
   cleanups.push(stop);
-  return { client, stop };
+  return { client, stop, handle: started.value };
 }
 
 /** What the app does on every start: a report, which tells the engine that a client is there and its version. */
@@ -251,5 +251,16 @@ describe("usage events through the real engine", () => {
     // A marker that a stopped engine would have removed: this engine did not stop cleanly.
     writeFileSync(join(home, "diagnostics", "engine.running"), "999999\n");
     expect(await run("0.2.0")).toMatchObject({ reason: "after_crash", previousAppVersion: "0.2.0" });
+  });
+
+  it("makes nothing again in a home that was removed while an agent runs, when the engine stops for it", SLOW, async () => {
+    const runtime = scripted(["hang"]);
+    const { client, handle } = await engine(runtime, { selfCheck: { paths: [home], intervalMs: 100 } });
+    await start(client);
+    await runtime.hanging;
+    rmSync(home, { recursive: true, force: true });
+    // The self-check stops the engine, which ends the running call; the run loop must not write the attempt's files again.
+    await handle.closed;
+    expect(existsSync(home)).toBe(false);
   });
 });

@@ -12,7 +12,7 @@
 // Exit codes: 0 stopped (also when stopped while starting), 1 failed to start, 2 usage error, 3 an engine is already running.
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { stopEngine } from "@tokama/client";
 import { defaultEngineDir, diagnosticsDirOf, engineLockPath, markStoppedByApp, posixEngineProcesses, unmarkStoppedByApp } from "@tokama/core";
@@ -20,6 +20,7 @@ import { logReader } from "./claude-logs.js";
 import { engineCodeRoots } from "./code-roots.js";
 import type { EngineDiagnostics } from "./diagnostics.js";
 import { startEngine } from "./engine.js";
+import { selfCheckPaths } from "./self-check.js";
 
 const log = (message: string) => process.stderr.write(`tokama-engine: ${message}\n`);
 
@@ -90,12 +91,9 @@ async function main(): Promise<number> {
   // TOKAMA_SAMPLE_MISSING_CLI=codex-cli (or claude-code) shows that AI CLI as not installed on the sample machine.
   const missingCli = sample && ["claude-code", "codex-cli"].includes(process.env["TOKAMA_SAMPLE_MISSING_CLI"] ?? "") ? process.env["TOKAMA_SAMPLE_MISSING_CLI"] : undefined;
   const codeRoots = engineCodeRoots(import.meta.dirname, (path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
-  // What the engine runs from and works in: its own executable, the file that holds this code, the engine dir and the home.
-  // A plain `node` (a development run) is a shared runtime that an upgrade replaces, so it is not watched.
-  const entry = process.argv[1];
-  const ownExecutable = /^node(?:\.exe)?$/.test(basename(process.execPath)) ? [] : [process.execPath];
+  // The interval has a floor, so a stray value cannot make the engine stat files in a tight loop.
   const intervalMs = Number.parseInt(process.env["TOKAMA_ENGINE_SELF_CHECK_MS"] ?? "", 10);
-  const selfCheck = { paths: [...ownExecutable, ...(entry === undefined ? [] : [entry]), dir, ...(sample ? [] : [home])], ...(intervalMs > 0 && { intervalMs }) };
+  const selfCheck = { paths: selfCheckPaths({ execPath: process.execPath, entry: process.argv[1], dir, home, sample }), ...(intervalMs > 0 && { intervalMs: Math.max(50, intervalMs) }) };
   const started = await startEngine({ dir, home, signal: root.signal, log, sample, selfCheck, sampleHistory: history, sampleHistoryOnly: historyOnly, ...(missingCli !== undefined && { sampleMissingCli: missingCli }), engineVersion: engineVersion(), codeRoots, onDiagnostics: (opened) => (diagnostics = opened), ...(logsRoot !== undefined && { claudeLogs: logsRoot }) });
   if (!started.ok) {
     log(started.error.message);

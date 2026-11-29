@@ -3,6 +3,7 @@
 // folder that was never made is not "gone". A path counts as gone after two checks in a row that
 // find nothing there: an app update swaps the bundle and must not stop the engine.
 import { statSync } from "node:fs";
+import { basename } from "node:path";
 import { type Clock, hasCode } from "@tokama/core";
 
 export interface SelfCheckOptions {
@@ -13,6 +14,15 @@ export interface SelfCheckOptions {
 }
 
 export const SELF_CHECK_INTERVAL_MS = 20_000;
+
+/**
+ * What an engine watches: its own executable, the file that holds its code, its engine dir and, unless it is a sample
+ * engine, its home. A plain `node` (a development run) is a shared runtime that an upgrade replaces, so it is not watched.
+ */
+export function selfCheckPaths(where: { readonly execPath: string; readonly entry: string | undefined; readonly dir: string; readonly home: string; readonly sample: boolean }): string[] {
+  const shared = /^node(?:\.exe)?$/.test(basename(where.execPath));
+  return [...(shared ? [] : [where.execPath]), ...(where.entry === undefined ? [] : [where.entry]), where.dir, ...(where.sample ? [] : [where.home])];
+}
 
 type Presence = "present" | "gone" | "unknown";
 
