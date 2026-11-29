@@ -123,7 +123,7 @@ const LSTART_PARTS = /^[A-Z][a-z]{2}\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d
 const PS_LINE = new RegExp(`^\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(${LSTART})(?:\\s+(.*?))?\\s*$`);
 
 // eslint-disable-next-line no-control-regex
-const NON_PRINTABLE = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
+const NON_PRINTABLE = /[\u{0}-\u{1f}\u{7f}-\u{9f}\u{200e}\u{200f}\u{202a}-\u{202e}\u{2066}-\u{2069}]/gu;
 
 /** The program's file name from what `ps -o comm=` prints: macOS prints a path, Linux the bare name. Undefined when nothing printable is left. */
 export function programName(comm: string | undefined, platform: NodeJS.Platform = process.platform): string | undefined {

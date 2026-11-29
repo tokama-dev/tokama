@@ -141,7 +141,7 @@ describe("parsePsOutput", () => {
 
   it("cleans the name: control characters go, 32 characters at most, and none when nothing printable is left", () => {
     const at = "Mon Nov 23 08:15:49 2026";
-    const output = [`  10   1  10 ${at} ba\u001b[31md`, `  11   1  11 ${at} ${"x".repeat(40)}`, `  12   1  12 ${at} \u0007\u0001`].join("\n");
+    const output = [`  10   1  10 ${at} ba\u001b[31md\u{202e}`, `  11   1  11 ${at} ${"x".repeat(40)}`, `  12   1  12 ${at} \u0007\u0001`].join("\n");
     const [first, second, third] = parsePsOutput(output);
     expect(first?.name).toBe("ba[31md");
     expect(second?.name).toHaveLength(32);

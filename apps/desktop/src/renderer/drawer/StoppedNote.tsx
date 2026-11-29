@@ -13,7 +13,7 @@ export const STOPPED_WHY = {
   body: "A setup or check command ends with everything it started. A build daemon it started is stopped too, also when your own terminal was using it. Start a service you want to keep outside Tokama.",
 } as const;
 
-export function StoppedNote({ count, names }: { readonly count: number; readonly names: readonly string[] }) {
+export function StoppedNote({ count, names, textId }: { readonly count: number; readonly names: readonly string[]; readonly textId?: string | undefined }) {
   const { open, pinned, triggers, togglePin, unpin, dismiss } = useTip(undefined);
   const id = useId();
   const anchor = `--stopped-${id.replace(/[^a-zA-Z0-9]/g, "")}`;
@@ -34,7 +34,7 @@ export function StoppedNote({ count, names }: { readonly count: number; readonly
   }, [pinned, unpin]);
   return (
     <div className="ck-stopped">
-      <span>{stoppedLine(count, names, "command")}</span>
+      <span id={textId}>{stoppedLine(count, names, "command")}</span>
       <span ref={wrapper} className="ck-why" {...triggers}>
         <Button ref={button} variant="link" inline aria-expanded={open} aria-describedby={open ? id : undefined} style={{ anchorName: anchor }} onClick={togglePin}>
           {STOPPED_WHY.label}

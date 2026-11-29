@@ -6,7 +6,7 @@
 // engine text, already cleaned of terminal control sequences by the engine, and shown as React
 // text only.
 import type { AttemptCheck, CheckState, ItemRecord, Setup } from "@tokama/core";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { formatDuration } from "../format/duration.js";
 import { clock } from "../format/time.js";
@@ -239,6 +239,7 @@ interface CheckRowProps {
 function CheckRow({ bridge, check, name, waitingFor, mark, whole }: CheckRowProps) {
   // Until the engineer folds or unfolds it, it is open exactly while it is failed.
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
+  const noteId = useId();
   const open = chosen ?? check.state === "failed";
   const ended = check.state === "passed" || check.state === "failed";
   const summary = check.state === "waiting" ? TEXT.waiting(waitingFor) : check.summary !== "" ? check.summary : check.state === "running" ? TEXT.running : undefined;
@@ -255,7 +256,8 @@ function CheckRow({ bridge, check, name, waitingFor, mark, whole }: CheckRowProp
       facts={facts === "" ? undefined : facts}
       spokenFacts={spoken === "" ? undefined : spoken}
       summary={summary}
-      note={check.stopped === undefined ? undefined : <StoppedNote count={check.stopped.count} names={check.stopped.names} />}
+      note={check.stopped === undefined ? undefined : <StoppedNote count={check.stopped.count} names={check.stopped.names} textId={noteId} />}
+      noteId={check.stopped === undefined ? undefined : noteId}
       disabled={check.state === "waiting"}
       open={open}
       onToggle={() => setChosen(!open)}

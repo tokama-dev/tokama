@@ -537,6 +537,18 @@ describe("what Tokama stopped that a step left running", () => {
     ]);
   });
 
+  it("Checks tab: the command's button is described by the stopped line, so it is read once with the row", async () => {
+    await open(fakeBridge([stoppedItem], { checks: STOPPED_CHECKS }).bridge, stoppedItem, "Checks");
+    const [install, test, lint] = $$(".ck-check").map((row) => row.querySelector("button.sec-head"));
+    for (const head of [install, test]) {
+      const id = head?.getAttribute("aria-describedby");
+      expect(id).toBeTruthy();
+      expect(document.getElementById(id!)?.textContent).toMatch(/^Stopped \d+ process(es)? this command left running/);
+    }
+    expect(install?.getAttribute("aria-describedby")).not.toBe(test?.getAttribute("aria-describedby"));
+    expect(lint?.hasAttribute("aria-describedby")).toBe(false);
+  });
+
   it("Checks tab: Why? opens the rule on keyboard focus, on a click until Escape, and its words are the final ones", async () => {
     await open(fakeBridge([stoppedItem], { checks: STOPPED_CHECKS }).bridge, stoppedItem, "Checks");
     const why = $$(".ck-stopped button")[1]!;
