@@ -203,6 +203,19 @@ describe("the start of a session", () => {
     expect(starts(diagnostics).map((entry) => entry.reason).sort()).toEqual(["first_run", "start"]);
   });
 
+  it("is not written when the user deletes all entries while it is still being read", async () => {
+    const diagnostics = await open();
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    diagnostics.beginSession(facts({ health: async () => (await slow, HEALTHY) }));
+    report(diagnostics);
+    await settle();
+    diagnostics.command({ type: "diagnostics_delete", all: true });
+    release();
+    await settle();
+    expect(starts(diagnostics)).toEqual([]);
+  });
+
   it("is not recorded for turning sharing off, which makes no id", async () => {
     const diagnostics = await open();
     diagnostics.beginSession(facts());

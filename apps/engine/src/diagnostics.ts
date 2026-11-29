@@ -69,6 +69,8 @@ export class EngineDiagnostics {
   private clientSeen = false;
   private sessionStarted = false;
   private startPending = false;
+  /** How many times the user deleted all entries; a start being read across one is dropped. */
+  private deletedAll = 0;
   /** Why this run began, until the first new id of the run (the install's first Share) uses it. */
   private runReason: "first_run" | "start" | "after_update" | "after_crash" = "start";
   private clientWait: TimerHandle | undefined;
@@ -194,7 +196,10 @@ export class EngineDiagnostics {
     try {
       const facts = this.sessionFacts;
       if (facts === undefined) return;
+      const deletions = this.deletedAll;
       const [health, sandboxOk] = await Promise.all([facts.health(), facts.sandboxOk()]);
+      // The user deleted everything while the facts were read: this start is from before that.
+      if (this.deletedAll !== deletions) return;
       this.store.sessionStart({
         reason,
         previousAppVersion,
@@ -237,6 +242,7 @@ export class EngineDiagnostics {
         if ((command.ids === undefined) === (command.all === undefined)) {
           return { ok: false, error: { code: "invalid_request" satisfies CommandErrorCode, message: "give either ids or all, not both" } };
         }
+        if (command.all) this.deletedAll++;
         return { ok: true, data: { deleted: this.store.delete(command.all ? { all: true } : { ids: command.ids ?? [] }) } };
       }
       case "diagnostics_settings": {

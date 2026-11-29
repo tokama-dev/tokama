@@ -154,7 +154,8 @@ describe("engine diagnostics", () => {
 
     expect(await client.command({ type: "diagnostics_settings", collect: false })).toMatchObject({ ok: true, data: { collect: false } });
     await client.command({ type: "report_diagnostic", report: { type: "error", source: "desktop", where: "uncaught", stack: "Error: x" } });
-    expect((await list(client)).entries).toEqual([]);
+    const left = (await list(client)).entries;
+    expect(left, `entries left after delete all and collect off: ${left.map((entry) => entry.type).join(", ")}`).toEqual([]);
     expect(await client.query({ type: "diagnostics_settings" })).toMatchObject({ ok: true, data: { collect: false, crashWaiting: false } });
     expect(events).toContain("setup_changed");
   });
