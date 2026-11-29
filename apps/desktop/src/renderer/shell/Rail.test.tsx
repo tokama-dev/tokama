@@ -226,7 +226,7 @@ describe("Rail: the AI tools", () => {
         blur("Claude Code");
         const codex = block("Codex CLI");
         expect(codex?.querySelector(".it-section-head")?.textContent).toBe("Today1 item");
-        expect(rows(codex)).toEqual([[ITEMS.verifying.title, "Reviewer", "40k · 7 m"]]);
+        expect(rows(codex)).toEqual([[ITEMS.verifying.title, "Reviewer", "30k · 7 m"]]);
         expect(codex?.querySelector(".it-total")?.textContent).toBe("32k tokens · 7 m agent time");
         expect(codex?.querySelector(".it-note")).toBeNull();
       });

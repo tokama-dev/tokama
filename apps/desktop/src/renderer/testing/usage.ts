@@ -161,7 +161,7 @@ export const planReport = {
     },
     {
       cliId: "codex-cli",
-      items: [{ itemId: ITEMS.verifying.id, title: ITEMS.verifying.title, agents: ["reviewer"], tokens: 40_000, durationMs: 7 * MINUTE }],
+      items: [{ itemId: ITEMS.verifying.id, title: ITEMS.verifying.title, agents: ["reviewer"], tokens: 30_000, durationMs: 7 * MINUTE }],
       itemCount: 1,
       tokens: tokens(21_000, 3_000, 8_000, 0),
       durationMs: 7 * MINUTE,

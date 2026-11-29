@@ -116,6 +116,8 @@ flow("shows one icon per AI tool: a tooltip on hover and focus, a click to Insig
   const tipBox = await tip.boundingBox();
   expect((tipBox?.y ?? 0) + (tipBox?.height ?? 0)).toBeLessThanOrEqual(480);
   expect(tipBox?.y ?? -1).toBeGreaterThanOrEqual(0);
+  // With the Today block the box still sits inside the 720 × 480 window on every side; its content may scroll.
+  expect((tipBox?.x ?? -1) >= 0 && (tipBox?.x ?? 0) + (tipBox?.width ?? 0) <= 720).toBe(true);
   // A click opens Insights; the Insights icon, not the tool group, is the current page.
   await tools.first().click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
