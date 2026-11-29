@@ -15,3 +15,17 @@ The entry only gives the window its icon: "New Window" and "Pin" on it do nothin
 pnpm --filter @tokama/desktop linux:dev-entry            # writes ~/.local/share/applications/tokama-dev.desktop
 pnpm --filter @tokama/desktop linux:dev-entry --remove   # removes it
 ```
+
+## `pnpm dev` on Ubuntu 24.04 and later
+
+Ubuntu 24.04 and later set `kernel.apparmor_restrict_unprivileged_userns=1`, which stops an unconfined program from creating a user namespace. Electron's Chromium sandbox needs one, so `pnpm dev` exits at start and the kernel log shows `apparmor="DENIED" operation="capable" profile="unprivileged_userns"`. The installed `.deb` is not affected: it ships its own AppArmor profile. Do not start the dev app with `--no-sandbox`.
+
+Do this once per checkout, with one `sudo` step. It installs an AppArmor profile that lets this checkout's own Electron binary use user namespaces and leaves the sandbox on:
+
+```sh
+pnpm --filter @tokama/desktop linux:dev-entry --apparmor
+```
+
+The helper prints the profile and the two commands first, then runs them with `sudo` (it asks for your password): it writes `/etc/apparmor.d/tokama-dev-electron` and loads it with `apparmor_parser -r`. An existing profile of that name is replaced. Without `--apparmor` the helper never runs `sudo`: it only prints the profile, the commands and whether the installed profile fits, so you can run the commands yourself.
+
+The profile names the Electron binary by its absolute path, so run the helper again after an Electron upgrade or after you move the checkout. The helper tells you when the installed profile is for another binary. `linux:dev-entry --remove` removes only the launcher entry; to remove the profile run `sudo apparmor_parser -R /etc/apparmor.d/tokama-dev-electron && sudo rm /etc/apparmor.d/tokama-dev-electron`.

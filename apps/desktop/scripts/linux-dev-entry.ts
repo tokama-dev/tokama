@@ -7,12 +7,97 @@
 //   pnpm --filter @tokama/desktop linux:dev-entry --remove   remove
 // The entry goes to $XDG_DATA_HOME/applications, ~/.local/share/applications by default. Start
 // `pnpm dev` after the entry is there; a running window does not pick it up.
-import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+//
+// Ubuntu 24.04 and later stop an unconfined program from using a user namespace
+// (kernel.apparmor_restrict_unprivileged_userns=1), and Electron's Chromium sandbox needs one, so
+// `pnpm dev` dies at start. The run also prints an AppArmor profile that lets this checkout's own
+// Electron binary use user namespaces, the commands that install it, and whether the profile that
+// is installed names this checkout's binary. The sandbox stays on. With --apparmor the helper runs
+// those commands with sudo; without the flag it never runs sudo.
+//   pnpm --filter @tokama/desktop linux:dev-entry --apparmor   install the profile too
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { LINUX_DEV_DESKTOP_NAME } from "../src/main/icon.ts";
 
 const appDir = join(import.meta.dirname, "..");
+
+export const PROFILE_NAME = "tokama-dev-electron";
+export const PROFILE_FILE = `/etc/apparmor.d/${PROFILE_NAME}`;
+
+/** The binary `pnpm dev` starts, as the kernel sees it: the real file, past the links of node_modules. */
+export function electronBinary(fromDir: string): string {
+  const packageFile = createRequire(join(fromDir, "package.json")).resolve("electron/package.json");
+  const binary = join(dirname(packageFile), "dist", "electron");
+  try {
+    return realpathSync(binary);
+  } catch {
+    throw new Error(`There is no Electron binary at ${binary}. Run pnpm install first.`);
+  }
+}
+
+/** The AppArmor profile that lets the Electron binary at `binary` (absolute) use user namespaces. */
+export function apparmorProfile(binary: string): string {
+  // These characters are special to AppArmor or to the shell commands printed below; no real checkout path has one.
+  if (!isAbsolute(binary) || /[\s"'\\*?[\]{}^,]/.test(binary) || [...binary].some((char) => char < " " || char === "\u007f")) throw new Error(`The Electron path cannot go into an AppArmor profile: ${JSON.stringify(binary)}`);
+  return `profile ${PROFILE_NAME} ${binary} flags=(unconfined) { userns, }\n`;
+}
+
+/** The binary path that the installed profile text is attached to, or undefined when it has no such line. */
+export function installedBinary(text: string): string | undefined {
+  const match = /^\s*profile\s+tokama-dev-electron\s+(?:"([^"]+)"|(\S+))/m.exec(text);
+  return match?.[1] ?? match?.[2];
+}
+
+export type ProfileStatus =
+  | { kind: "missing" }
+  | { kind: "current" }
+  | { kind: "stale"; installed: string | undefined };
+
+/** How the installed profile text (undefined when the file is missing) relates to the binary in use. */
+export function profileStatus(installedText: string | undefined, binary: string): ProfileStatus {
+  if (installedText === undefined) return { kind: "missing" };
+  const installed = installedBinary(installedText);
+  return installed === binary ? { kind: "current" } : { kind: "stale", installed };
+}
+
+/** The shell commands that install `profile`; they are what --apparmor runs, apart from the shell. */
+export function installCommands(profile: string): string[] {
+  return [`printf '%s\\n' '${profile.trimEnd()}' | sudo tee ${PROFILE_FILE} > /dev/null`, `sudo apparmor_parser -r ${PROFILE_FILE}`];
+}
+
+/** The lines the helper prints about the profile; `installedText` is the profile file, undefined when it is missing. */
+export function apparmorReport(binary: string, installedText: string | undefined, apply = false): string[] {
+  const profile = apparmorProfile(binary);
+  const status = profileStatus(installedText, binary);
+  const lines = ["", `Electron binary of this checkout: ${binary}`];
+  if (installedText === profile) {
+    lines.push(`${PROFILE_FILE} is up to date; nothing to install.`);
+    return lines;
+  }
+  if (status.kind === "stale") {
+    lines.push(
+      status.installed === undefined
+        ? `${PROFILE_FILE} has no "profile ${PROFILE_NAME} <path>" line, so it does not name this binary.`
+        : `${PROFILE_FILE} is for ${status.installed}, not this binary (Electron was upgraded or the checkout moved).`,
+    );
+  } else if (status.kind === "current") {
+    lines.push(`${PROFILE_FILE} names this binary but its text differs from the profile below.`);
+  } else {
+    lines.push(`${PROFILE_FILE} is not installed.`);
+  }
+  lines.push(
+    "On Ubuntu 24.04 and later, pnpm dev needs this AppArmor profile (the Chromium sandbox stays on):",
+    "",
+    profile.trimEnd(),
+    "",
+    apply ? "Running these commands (sudo asks for your password):" : "Install it with --apparmor, or by hand:",
+    ...installCommands(profile).map((command) => `  ${command}`),
+  );
+  return lines;
+}
 
 /** The text of the dev launcher entry; `iconPath` is absolute. */
 export function devEntry(iconPath: string): string {
@@ -50,11 +135,11 @@ export function isSymlink(file: string): boolean {
 function main(): void {
   if (process.platform !== "linux") throw new Error("This helper is for Linux only.");
   const args = process.argv.slice(2);
-  if (args.some((arg) => arg !== "--remove")) throw new Error("Usage: linux:dev-entry [--remove]");
+  if (args.length > 1 || args.some((arg) => arg !== "--remove" && arg !== "--apparmor")) throw new Error("Usage: linux:dev-entry [--remove | --apparmor]");
   const dir = applicationsDir(process.env, homedir());
   const file = join(dir, LINUX_DEV_DESKTOP_NAME);
   if (isSymlink(file)) throw new Error(`${file} is a symbolic link; remove it yourself first.`);
-  if (args.length > 0) {
+  if (args[0] === "--remove") {
     rmSync(file, { force: true });
     console.log(`Removed ${file}`);
     return;
@@ -62,6 +147,30 @@ function main(): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(file, devEntry(join(appDir, "build", "icons", "512x512.png")));
   console.log(`Wrote ${file}. Start pnpm dev again to see the icon.`);
+  const apply = args[0] === "--apparmor";
+  const binary = electronBinary(appDir);
+  const installedText = readInstalledProfile();
+  console.log(apparmorReport(binary, installedText, apply).join("\n"));
+  if (apply && installedText !== apparmorProfile(binary)) installProfile(apparmorProfile(binary));
+}
+
+function readInstalledProfile(): string | undefined {
+  try {
+    return readFileSync(PROFILE_FILE, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** Writes and loads the profile with sudo; the one place the helper runs sudo. */
+function installProfile(profile: string): void {
+  if (!existsSync(dirname(PROFILE_FILE))) throw new Error(`There is no ${dirname(PROFILE_FILE)}; this system does not use AppArmor, so there is nothing to install.`);
+  const write = spawnSync("sudo", ["tee", PROFILE_FILE], { input: profile, stdio: ["pipe", "ignore", "inherit"] });
+  if (write.status !== 0) throw new Error(`sudo tee ${PROFILE_FILE} failed (${write.error?.message ?? `exit ${String(write.status)}`}).`);
+  const load = spawnSync("sudo", ["apparmor_parser", "-r", PROFILE_FILE], { stdio: "inherit" });
+  if (load.status !== 0) throw new Error(`sudo apparmor_parser -r ${PROFILE_FILE} failed (${load.error?.message ?? `exit ${String(load.status)}`}).`);
+  console.log("Profile loaded. Start pnpm dev again.");
 }
 
 if (import.meta.main) main();
