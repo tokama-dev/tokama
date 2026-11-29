@@ -339,10 +339,11 @@ function pipeOutput(
   let dropping = false;
   const emit = (line: string) => {
     if (failed || sink?.onLine === undefined) return;
-    const cut = line.length > maxChars;
+    const text = line.endsWith("\r") ? line.slice(0, -1) : line;
+    const cut = text.length > maxChars;
     if (cut) anyCut = true;
     try {
-      sink.onLine(cut ? line.slice(0, maxChars) : line.endsWith("\r") ? line.slice(0, -1) : line, cut);
+      sink.onLine(cut ? text.slice(0, maxChars) : text, cut);
     } catch (error) {
       failed = true;
       fail(error);

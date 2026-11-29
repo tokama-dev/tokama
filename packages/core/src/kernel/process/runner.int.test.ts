@@ -641,6 +641,38 @@ describe("process runner: line limit", SLOW, () => {
     expect(result).not.toHaveProperty("stdoutCut");
   });
 
+  it("cuts a line that grows over several chunks and resumes after its line break in a later chunk", async () => {
+    const out = collect();
+    // Each write is its own chunk: the pause lets the pipe deliver them separately.
+    const script = `
+      const parts = ["abc", "defgh", "ijkl", "mn\\nne", "xt\\r\\n"];
+      let i = 0;
+      const next = () => { process.stdout.write(parts[i++]); if (i < parts.length) setTimeout(next, 60); };
+      next();`;
+    const result = finished(
+      await createProcessRunner({ maxLineChars: 6 }).run({
+        command: { argv: node(script) },
+        cwd: dir,
+        stdout: { onLine: out.onLine },
+      }),
+    );
+    expect(out.seen).toEqual([
+      { line: "abcdef", cut: true },
+      { line: "next", cut: false },
+    ]);
+    expect(result).toMatchObject({ stdoutCut: true });
+  });
+
+  it("does not count the carriage return of a line break against the limit", async () => {
+    const out = collect();
+    await createProcessRunner({ maxLineChars: 4 }).run({
+      command: { argv: node(`process.stdout.write("abcd\\r\\n");`) },
+      cwd: dir,
+      stdout: { onLine: out.onLine },
+    });
+    expect(out.seen).toEqual([{ line: "abcd", cut: false }]);
+  });
+
   it("does not cut lines under the default limit", async () => {
     const out = collect();
     const result = finished(
