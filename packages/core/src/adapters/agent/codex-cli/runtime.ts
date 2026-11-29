@@ -183,7 +183,9 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         reason ??= why;
         stopped = (pid === undefined ? Promise.resolve() : interruptTree(pid, { table, clock, graceMs: stopGraceMs }).then(() => undefined, () => undefined)).then(() => backstop.abort());
       };
-      const onLine = (line: string) => {
+      const onLine = (line: string, cut?: boolean) => {
+        // A cut line is only the start of a JSON event: unreadable, not data.
+        if (cut) return;
         parser.line(line).forEach(events.push);
         const state = parser.state();
         if (state.violation !== undefined) stopTree("violation");

@@ -29,8 +29,13 @@ export interface OutputSink {
    * may name the same file.
    */
   readonly file?: string;
-  /** Called once per line, without the line break. A throw stops the process and rejects the run. */
-  readonly onLine?: (line: string) => void;
+  /**
+   * Called once per line, without the line break. A throw stops the process and rejects the run.
+   * `cut` is true when the line was over the runner's line limit: `line` is then only its start, the
+   * rest up to the next line break was dropped, and the line is not data (a JSON line that was
+   * cut must be treated as unreadable).
+   */
+  readonly onLine?: (line: string, cut?: boolean) => void;
 }
 
 export interface RunRequest {
@@ -70,6 +75,10 @@ export interface RunFinished {
   readonly timedOut: boolean;
   /** The abort stop ended the child; same rule as timedOut. */
   readonly aborted: boolean;
+  /** Set (true) only when a stdout line went over the line limit and was cut (see `OutputSink.onLine`). */
+  readonly stdoutCut?: true;
+  /** Set (true) only when a stderr line went over the line limit and was cut. */
+  readonly stderrCut?: true;
   readonly startedAt: number;
   /** When the child exited (output may drain a little later). */
   readonly endedAt: number;
@@ -100,7 +109,19 @@ export interface RunnerOptions {
   readonly killGraceMs?: number;
   /** How long to wait for output after the child exited (an escaped descendant may hold the pipes). */
   readonly drainMs?: number;
+  /**
+   * The longest line, in characters, kept for `onLine`; a longer line is cut. This bounds the memory
+   * one unterminated line can take. Default: `MAX_LINE_CHARS`.
+   */
+  readonly maxLineChars?: number;
 }
+
+/**
+ * Default line limit: 8 Mi characters, about 16 MB in memory. A real line is far smaller: the
+ * largest an agent CLI writes is one JSON event that holds a big tool result, a few hundred
+ * kilobytes, and the longest answer Tokama reads in one line (a CLI's model list) is about 1 MB.
+ */
+export const MAX_LINE_CHARS = 8 * 1024 * 1024;
 
 // O_NOFOLLOW does not exist on Windows; the Windows tree implementation will need its own guard.
 const OUTPUT_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
@@ -116,6 +137,7 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
   const parentEnv = options.parentEnv ?? process.env;
   const killGraceMs = options.killGraceMs ?? 2_000;
   const drainMs = options.drainMs ?? 2_000;
+  const maxLineChars = options.maxLineChars ?? MAX_LINE_CHARS;
 
   return {
     run(request) {
@@ -179,8 +201,9 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
           child.stdin?.on("error", () => {});
           child.stdin?.end(request.stdin);
         }
-        flushers.push(pipeOutput(child.stdout, request.stdout, stdoutFd, fail));
-        flushers.push(pipeOutput(child.stderr, request.stderr, stderrFd, fail));
+        const stdoutPipe = pipeOutput(child.stdout, request.stdout, stdoutFd, maxLineChars, fail);
+        const stderrPipe = pipeOutput(child.stderr, request.stderr, stderrFd, maxLineChars, fail);
+        flushers.push(stdoutPipe.flush, stderrPipe.flush);
 
         let stopping: "timeout" | "abort" | "failure" | undefined;
         let failure: { error: unknown } | undefined;
@@ -256,6 +279,8 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
             signal: exit?.signal ?? null,
             timedOut: stopping === "timeout" && stopped,
             aborted: stopping === "abort" && stopped,
+            ...(stdoutPipe.cut() && { stdoutCut: true as const }),
+            ...(stderrPipe.cut() && { stderrCut: true as const }),
             startedAt,
             endedAt,
             durationMs: endedAt - startedAt,
@@ -294,23 +319,56 @@ function spawnError(error: NodeJS.ErrnoException): RunNotStarted {
   };
 }
 
-/** Writes each chunk to `fd`, then splits it into lines for `sink.onLine`. Returns a flush for the last partial line. */
+/**
+ * Writes each chunk to `fd`, then splits it into lines for `sink.onLine`. A line over `maxChars` is
+ * passed on cut at `maxChars`, and the rest of it is dropped as it arrives, so memory stays bounded
+ * by the limit. `flush` delivers the last partial line; `cut` tells whether any line was cut.
+ */
 function pipeOutput(
   stream: Readable | null,
   sink: OutputSink | undefined,
   fd: number | undefined,
+  maxChars: number,
   fail: (error: unknown) => void,
-): () => void {
+): { flush: () => void; cut: () => boolean } {
   const decoder = new StringDecoder("utf8");
   let partial = "";
   let failed = false;
+  let anyCut = false;
+  // The current line is over the limit and its start was already passed on: skip to the next line break.
+  let dropping = false;
   const emit = (line: string) => {
     if (failed || sink?.onLine === undefined) return;
+    const cut = line.length > maxChars;
+    if (cut) anyCut = true;
     try {
-      sink.onLine(line.endsWith("\r") ? line.slice(0, -1) : line);
+      sink.onLine(cut ? line.slice(0, maxChars) : line.endsWith("\r") ? line.slice(0, -1) : line, cut);
     } catch (error) {
       failed = true;
       fail(error);
+    }
+  };
+  const feed = (text: string) => {
+    while (text !== "") {
+      const end = text.indexOf("\n");
+      if (dropping) {
+        if (end === -1) return;
+        dropping = false;
+        text = text.slice(end + 1);
+        continue;
+      }
+      if (end === -1) {
+        partial += text;
+        if (partial.length > maxChars) {
+          emit(partial);
+          partial = "";
+          dropping = true;
+        }
+        return;
+      }
+      emit(partial + text.slice(0, end));
+      partial = "";
+      text = text.slice(end + 1);
     }
   };
   stream?.on("data", (chunk: Buffer) => {
@@ -323,13 +381,15 @@ function pipeOutput(
       return;
     }
     if (sink?.onLine === undefined) return;
-    const lines = (partial + decoder.write(chunk)).split("\n");
-    partial = lines.pop() ?? "";
-    lines.forEach(emit);
+    feed(decoder.write(chunk));
   });
-  return () => {
-    const rest = partial + decoder.end();
-    partial = "";
-    if (rest !== "") emit(rest);
+  return {
+    flush: () => {
+      const rest = decoder.end();
+      if (!dropping) feed(rest);
+      if (partial !== "") emit(partial);
+      partial = "";
+    },
+    cut: () => anyCut,
   };
 }

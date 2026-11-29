@@ -135,7 +135,9 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       const parser = createStreamParser(request.cwd);
       const stderr: string[] = [];
       let sandboxStopped = false;
-      const onLine = (line: string) => {
+      const onLine = (line: string, cut?: boolean) => {
+        // A cut line is only the start of a JSON event: unreadable, not data.
+        if (cut) return;
         parser.line(line).forEach(events.push);
         const state = parser.state();
         if (grace === undefined && state.result !== undefined) grace = clock.setTimeout(() => stop.abort(), resultGraceMs);
