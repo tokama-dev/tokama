@@ -142,6 +142,26 @@ describe("toItemRecord", () => {
     }
   });
 
+  it("sends what Tokama stopped on the attempt that left it, the setup at Start included; an attempt that left nothing sends none", () => {
+    const record = toItemRecord(
+      append(created(), [
+        { type: "processes_stopped", stepId: FIX, attempt: 1, during: "setup", command: "pnpm install", count: 1, names: ["esbuild"] },
+        { type: "step_started", stepId: FIX },
+        { type: "attempt_started", stepId: FIX, attempt: 1 },
+        { type: "processes_stopped", stepId: FIX, attempt: 1, during: "agent", count: 2, names: ["java", "node"] },
+        { type: "attempt_ended", stepId: FIX, attempt: 1, result: "failed" },
+        { type: "attempt_started", stepId: FIX, attempt: 2 },
+      ]),
+    )!;
+    const [one, two] = record.steps[0]!.attempts!;
+    expect(one?.stopped).toEqual([
+      { during: "setup", command: "pnpm install", count: 1, names: ["esbuild"], at: expect.any(Number) },
+      { during: "agent", count: 2, names: ["java", "node"], at: expect.any(Number) },
+    ]);
+    expect(two).not.toHaveProperty("stopped");
+    expect(parseItemRecord(record).ok).toBe(true);
+  });
+
   it("sends what the agent said on its ended attempt; an attempt recorded without it sends none", () => {
     const plan = { choices: [{ open: "Port", picked: "8080" }], moreChoices: 0, reach: [{ kind: "deps" as const, none: true as const }], risks: ["Slow."], moreRisks: 0 };
     const said = { source: "headline" as const, headline: "Fixed the greeting.", points: ["Not run on Windows."], morePoints: 0, bodyBytes: 240, readMinutes: 2, plan };

@@ -8,6 +8,7 @@
 import { execFile } from "node:child_process";
 import { uptime } from "node:os";
 import { sleep, systemClock, type Clock } from "../clock/index.js";
+import { cutText } from "../text/cut.js";
 import { posixTree } from "./posix.js";
 import type { TreeSignal } from "./runner.js";
 
@@ -17,7 +18,14 @@ export interface ProcessInfo {
   readonly pgid: number;
   /** Start time, epoch ms, to the second. */
   readonly startedAt: number;
+  /**
+   * The program's file name only (`java`, never its folders, arguments or environment), as plain
+   * text of at most `MAX_NAME_CHARS`. Absent when the table could not read it.
+   */
+  readonly name?: string;
 }
+
+export const MAX_NAME_CHARS = 32;
 
 /** The OS-specific part: read the process table, the boot time, signal a group. One per OS. */
 export interface ProcessTable {
@@ -111,8 +119,19 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** `Mon Nov 23 08:16:27 2026`: ps's lstart in the C locale. */
 export const LSTART = "[A-Z][a-z]{2}\\s+[A-Z][a-z]{2}\\s+\\d{1,2}\\s+\\d{2}:\\d{2}:\\d{2}\\s+\\d{4}";
 const LSTART_PARTS = /^[A-Z][a-z]{2}\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/;
-// `  350     1   350 Mon Nov 23 08:16:27 2026`: pid, ppid, pgid, then lstart.
-const PS_LINE = new RegExp(`^\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(${LSTART})\\s*$`);
+// `  350     1   350 Mon Nov 23 08:16:27 2026 java`: pid, ppid, pgid, lstart, then the program (the rest of the line, spaces allowed).
+const PS_LINE = new RegExp(`^\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(${LSTART})(?:\\s+(.*?))?\\s*$`);
+
+// eslint-disable-next-line no-control-regex
+const NON_PRINTABLE = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
+
+/** The program's file name from what `ps -o comm=` prints: macOS prints a path, Linux the bare name. Undefined when nothing printable is left. */
+export function programName(comm: string | undefined): string | undefined {
+  if (comm === undefined) return undefined;
+  const base = comm.startsWith("/") ? comm.slice(comm.lastIndexOf("/") + 1) : comm;
+  const clean = cutText(base.replace(NON_PRINTABLE, "").trim(), MAX_NAME_CHARS);
+  return clean === "" ? undefined : clean;
+}
 
 /** Epoch ms of a ps lstart printed with `TZ=UTC LC_ALL=C`; undefined when it is not one. */
 export function parseLstart(text: string): number | undefined {
@@ -124,16 +143,17 @@ export function parseLstart(text: string): number | undefined {
   return Date.UTC(Number(year), monthIndex, Number(day), Number(hours), Number(minutes), Number(seconds));
 }
 
-/** Parses `ps -A -o pid= -o ppid= -o pgid= -o lstart=` output, run with `TZ=UTC LC_ALL=C`. */
+/** Parses `ps -A -o pid= -o ppid= -o pgid= -o lstart= -o comm=` output, run with `TZ=UTC LC_ALL=C`. */
 export function parsePsOutput(output: string): ProcessInfo[] {
   const processes: ProcessInfo[] = [];
   for (const line of output.split("\n")) {
     const match = PS_LINE.exec(line);
     if (match === null) continue;
-    const [, pid, ppid, pgid, lstart] = match;
+    const [, pid, ppid, pgid, lstart, comm] = match;
     const startedAt = parseLstart(lstart ?? "");
     if (startedAt === undefined) continue;
-    processes.push({ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), startedAt });
+    const name = programName(comm);
+    processes.push({ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), startedAt, ...(name !== undefined && { name }) });
   }
   return processes;
 }
@@ -144,7 +164,7 @@ export const posixProcessTable: ProcessTable = {
     return new Promise((resolve, reject) => {
       execFile(
         "ps",
-        ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "lstart="],
+        ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "lstart=", "-o", "comm="],
         { env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC" }, timeout: 10_000, maxBuffer: 32 * 1024 * 1024 },
         (error, stdout) => (error ? reject(error) : resolve(parsePsOutput(stdout))),
       );

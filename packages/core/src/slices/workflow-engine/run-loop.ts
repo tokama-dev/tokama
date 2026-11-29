@@ -513,10 +513,29 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /**
    * What the sweep of a call's leftover processes says. Returns the run failure's sentence when a
    * process is still running or the sweep could not tell (fail closed), else undefined. Processes
-   * it stopped are written to the engine log, so a check that fails beside it can be explained.
+   * it stopped are written to the engine log and to the item's log (`processes_stopped`, where
+   * `at` says which call left them), so the screens can say it and a check that fails beside it
+   * can be explained.
    */
-  const sweepProblem = (itemId: ItemId, result: { readonly leftRunning?: readonly number[] | undefined; readonly sweepUnread?: string | undefined; readonly stoppedRunning?: number | undefined }): string | undefined => {
-    if (result.stoppedRunning !== undefined) deps.log?.(`item ${itemId}: Stopped ${result.stoppedRunning} ${result.stoppedRunning === 1 ? "process" : "processes"} this step left running`);
+  const sweepProblem = (
+    itemId: ItemId,
+    result: { readonly leftRunning?: readonly number[] | undefined; readonly sweepUnread?: string | undefined; readonly stoppedRunning?: number | undefined; readonly stoppedNames?: readonly string[] | undefined },
+    at: { readonly stepId: StepId; readonly attempt: number; readonly during: "agent" | "setup" | "check"; readonly command?: string },
+  ): string | undefined => {
+    if (result.stoppedRunning !== undefined) {
+      deps.log?.(`item ${itemId}: Stopped ${result.stoppedRunning} ${result.stoppedRunning === 1 ? "process" : "processes"} this step left running`);
+      append(itemId, [
+        {
+          type: "processes_stopped",
+          stepId: at.stepId,
+          attempt: at.attempt,
+          during: at.during,
+          ...(at.command !== undefined && { command: at.command }),
+          count: result.stoppedRunning,
+          names: [...(result.stoppedNames ?? [])],
+        },
+      ]);
+    }
     const pids = result.leftRunning;
     if (pids !== undefined) return `A process this step started is still running (pid ${pids.slice(0, 3).join(", ")}${pids.length > 3 ? ", ..." : ""}) and could change the files.`;
     if (result.sweepUnread !== undefined) return `Tokama could not check whether this step left a process running (${cutText(result.sweepUnread, 200)}).`;
@@ -938,7 +957,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         const after = await intact(current, worktree);
         if (after !== undefined) return after;
       }
-      const setupSweep = sweepProblem(item.id, setup);
+      // No attempt exists yet: what setup stopped is kept for the first step's attempt 1.
+      const setupSweep = sweepProblem(item.id, setup, { stepId: workflow.steps[0]!.id, attempt: 1, during: "setup", command: setupCommand });
       if (setupSweep !== undefined) return askRunFailure(item, setupSweep);
       if (setup.outcome !== "passed") {
         // Before any step ran: no attempt exists, so only Run setup again (which begins again) and Stop are offered.
@@ -1224,7 +1244,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // done_when decides.
     const { end } = call;
     // Before staging: a process the call left could still change the files.
-    const callSweep = sweepProblem(item.id, end);
+    const callSweep = sweepProblem(item.id, end, { stepId, attempt, during: "agent" });
     if (callSweep !== undefined) return runFailed(item, stepId, attempt, "crash", callSweep);
     if (call.guard.stop === "silent") return runFailed(item, stepId, attempt, "silent", `${agent.name} was silent for ${minutes(guard.silentMs)}.`);
     if (call.guard.stop === "tool_silent") return runFailed(item, stepId, attempt, "tool_silent", `${agent.name}'s command ran for ${minutes(guard.toolSilentMs)} with no output.`);
@@ -1385,7 +1405,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const setupRefs = await refsMoved(item, stepId, attempt);
       if (setupRefs !== undefined) return setupRefs;
       // Before staging: a process setup left could still change the files.
-      const setupSweep = sweepProblem(item.id, setup);
+      const setupSweep = sweepProblem(item.id, setup, { stepId, attempt, during: "setup", command: setupCommand });
       if (setupSweep !== undefined) return fail(setupSweep);
       if (setup.outcome !== "passed") return askAfterSetupFailed(ctx, stepId, setup);
     }
@@ -1401,7 +1421,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const result = await runOne(runner, command, worktree.path, signal, itemPath(item.id, outputFile)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
       if (signal.aborted) return WAIT;
       // The next check and the commit must not run beside a process this one left.
-      const checkSweep = sweepProblem(item.id, result);
+      const checkSweep = sweepProblem(item.id, result, { stepId, attempt, during: "check", command });
       if (checkSweep !== undefined) return fail(checkSweep);
       if (result.outcome === "refused" || result.outcome === "not-started") {
         // An earlier check may have moved a ref before this one could not start.

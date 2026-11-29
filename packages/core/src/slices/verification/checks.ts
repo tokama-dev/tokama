@@ -36,6 +36,8 @@ export interface CheckResult {
   readonly sweepUnread?: string;
   /** How many processes the sweep stopped that the command left running; absent when none. */
   readonly stoppedRunning?: number;
+  /** The program names of those processes (at most 5, distinct); absent when none was stopped. */
+  readonly stoppedNames?: readonly string[];
 }
 
 export interface RunCommandOptions {

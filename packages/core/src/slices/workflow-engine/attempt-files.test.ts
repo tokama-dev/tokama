@@ -37,6 +37,29 @@ describe("attemptChecks", () => {
     });
   });
 
+  it("joins what was stopped to the command that left it, by command and kind: runs added up, names distinct; the agent's call joins no command", async () => {
+    const ended = attempt({
+      endedAt: 9,
+      result: "failed",
+      setup: { command: "pnpm install", exitCode: 0, passed: true, at: 3 },
+      checks: [
+        { command: "pnpm test", exitCode: 0, passed: true, at: 5 },
+        { command: "pnpm lint", exitCode: 0, passed: true, at: 6 },
+      ],
+      stopped: [
+        { during: "agent", count: 4, names: ["java"], at: 2 },
+        { during: "setup", command: "pnpm install", count: 1, names: ["esbuild"], at: 3 },
+        { during: "setup", command: "pnpm install", count: 1, names: ["esbuild", "node"], at: 3 },
+        { during: "check", command: "pnpm test", count: 2, names: ["java", "node"], at: 5 },
+        // A check with the same command as the setup is not the setup.
+        { during: "check", command: "pnpm install", count: 9, names: ["x"], at: 5 },
+      ],
+    });
+    const reply = await attemptChecks(ended, files(), PLANNED);
+    expect(reply.setup?.stopped).toEqual({ count: 2, names: ["esbuild", "node"] });
+    expect(reply.checks.map((c) => c.stopped)).toEqual([{ count: 2, names: ["java", "node"] }, undefined]);
+  });
+
   it("while the attempt runs, the check whose log exists runs with its output so far, and the rest wait", async () => {
     expect((await attemptChecks(attempt(), files(), PLANNED)).checks.map((c) => [c.command, c.state])).toEqual([
       ["pnpm test", "waiting"],

@@ -125,6 +125,21 @@ describe("parsePsOutput", () => {
       { pid: 350, ppid: 1, pgid: 350, startedAt: Date.UTC(2026, 10, 3, 18, 6, 7) },
     ]);
   });
+
+  it("reads the program's file name only: a macOS path is cut to its base, a comm with spaces stays whole", () => {
+    const at = "Mon Nov 23 08:15:49 2026";
+    const output = [`  10   1  10 ${at} /usr/bin/java`, `  11   1  11 ${at} Google Chrome Helper`, `  12   1  12 ${at} /Applications/My App.app/Contents/MacOS/My App`, `  13   1  13 ${at} kworker/0:1`].join("\n");
+    expect(parsePsOutput(output).map((p) => p.name)).toEqual(["java", "Google Chrome Helper", "My App", "kworker/0:1"]);
+  });
+
+  it("cleans the name: control characters go, 32 characters at most, and none when nothing printable is left", () => {
+    const at = "Mon Nov 23 08:15:49 2026";
+    const output = [`  10   1  10 ${at} ba\u001b[31md`, `  11   1  11 ${at} ${"x".repeat(40)}`, `  12   1  12 ${at} \u0007\u0001`].join("\n");
+    const [first, second, third] = parsePsOutput(output);
+    expect(first?.name).toBe("ba[31md");
+    expect(second?.name).toHaveLength(32);
+    expect(third).toEqual({ pid: 12, ppid: 1, pgid: 12, startedAt: Date.UTC(2026, 10, 23, 8, 15, 49) });
+  });
 });
 
 describe.skipIf(process.platform === "win32")("posixProcessTable", () => {

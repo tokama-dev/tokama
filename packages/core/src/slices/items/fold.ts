@@ -142,7 +142,20 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (next.currentStepId !== target.id || target.state !== "running") return fail(`step ${target.id} is not running`);
       if (openAttempt(next) !== undefined) return fail("an attempt is still running");
       if (event.attempt !== target.attempts.length + 1) return fail(`expected attempt ${target.attempts.length + 1}, got ${event.attempt}`);
-      target.attempts.push({ attempt: event.attempt, startedAt: event.at, processes: [], checks: [] });
+      target.attempts.push({ attempt: event.attempt, startedAt: event.at, processes: [], checks: [], ...(target.stoppedAtStart !== undefined && { stopped: target.stoppedAtStart }) });
+      delete target.stoppedAtStart;
+      break;
+    }
+
+    case "processes_stopped": {
+      const target = must(step);
+      if ((event.during === "agent") === (event.command !== undefined)) return fail("command is given exactly for a setup or a check");
+      const record = { during: event.during, ...(event.command !== undefined && { command: event.command }), count: event.count, names: event.names, at: event.at };
+      const running = runningAttempt(target, event.attempt);
+      if (running !== undefined) (running.stopped ??= []).push(record);
+      // The setup at Start ran before the step's first attempt: kept on the step until that attempt starts.
+      else if (event.attempt === 1 && target.attempts.length === 0 && event.during === "setup") (target.stoppedAtStart ??= []).push(record);
+      else return fail(`attempt ${event.attempt} of ${event.stepId} is not running`);
       break;
     }
 

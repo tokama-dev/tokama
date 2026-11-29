@@ -28,7 +28,7 @@ import { type AgentCallFact, createRunLoop, parseVerdict, type RunLoop, type Run
 import { mayHandOverCheckOutput } from "./run-loop.js";
 import * as RULES from "./testing/rules-text.js";
 import { VERDICT_RULE } from "./verdict.js";
-import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenHangs, editsThenLeavesRunning, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
+import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenHangs, editsThenLeavesRunning, editsThenStoppedProcesses, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
 
 const SLOW = { timeout: 60_000 };
 const HOST = HostIdSchema.parse("host_0190a000-0000-7000-8000-000000000001");
@@ -2843,6 +2843,57 @@ describe("run loop: processes a step left running", () => {
     } finally {
       killChild();
     }
+  });
+
+  describe("the item's log says what was stopped", () => {
+    const stoppedOf = (id: ItemId) => log(id).filter((event) => event.type === "processes_stopped");
+
+    it("records the agent's call, the setup at Start, the setup before the checks and a check, each with its own command", SLOW, async () => {
+      // The setup and a check each leave a detached child; the repo carries the script so setup finds it in the worktree.
+      writeFileSync(join(repo.path, "detach.js"), DETACH());
+      await plain(repo.path, "add", "-A");
+      await plain(repo.path, "commit", "-q", "-m", "detaching setup");
+      const swept = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") }, killGraceMs: 200, watchMs: 50 });
+      const loop = engine(fakeRuntime([editsThenStoppedProcesses(FIXED, 2, ["java", "node"])]), { runner: swept });
+      try {
+        const id = await start(loop, workflow([DETACHING_CHECK], { setup: "node detach.js" }));
+        expect(item(id).state).toBe("done");
+        const events = stoppedOf(id);
+        expect(events.map((event) => [event.during, event.command])).toEqual([
+          ["setup", "node detach.js"],
+          ["agent", undefined],
+          ["setup", "node detach.js"],
+          ["check", "node detach.js"],
+        ]);
+        expect(events.every((event) => event.stepId === "build" && event.attempt === 1)).toBe(true);
+        expect(events[1]).toMatchObject({ count: 2, names: ["java", "node"] });
+        expect(events[0]).toMatchObject({ count: 1, names: ["node"] });
+        // The setup at Start came before any attempt: it still reaches attempt 1, and every entry comes before attempt_ended.
+        const types = log(id).map((event) => event.type);
+        expect(types.indexOf("processes_stopped")).toBeLessThan(types.indexOf("attempt_started"));
+        expect(types.lastIndexOf("processes_stopped")).toBeLessThan(types.indexOf("attempt_ended"));
+        expect(item(id).steps[0]?.attempts[0]?.stopped?.map((entry) => entry.during)).toEqual(["setup", "agent", "setup", "check"]);
+        expect(item(id).steps[0]).not.toHaveProperty("stoppedAtStart");
+      } finally {
+        killChild();
+      }
+    });
+
+    it("writes nothing when nothing was stopped", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
+      expect(item(id).state).toBe("done");
+      expect(stoppedOf(id)).toEqual([]);
+    });
+
+    it("a call that stopped processes and left one running still fails the step as before, and says what was stopped", SLOW, async () => {
+      const left: Behavior = async function* ({ request }) {
+        writeFileSync(join(request.cwd, "app.txt"), "fixed\n");
+        yield { type: "end", outcome: "completed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, leftRunning: [4321], stoppedRunning: 1, stoppedNames: ["node"] };
+      };
+      const id = await start(engine(fakeRuntime([left])), workflow([BUILD_CHECKED]));
+      expect(story(id)).toContain("attempt_ended build#1 run_failed crash");
+      expect(item(id).steps[0]?.attempts[0]?.stopped).toEqual([expect.objectContaining({ during: "agent", count: 1, names: ["node"] })]);
+    });
   });
 
   it("makes a call that ended with a process still running a run failure before staging", SLOW, async () => {

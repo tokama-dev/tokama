@@ -25,9 +25,13 @@ export interface OrphanTable extends ProcessTable {
   signalPid(pid: number, signal: TreeSignal): void;
 }
 
+export const MAX_STOPPED_NAMES = 5;
+
 export interface OrphanSweep {
   /** Processes that were running and are gone now. */
   readonly stopped: number;
+  /** The distinct program names of the stopped processes, in the order found, at most `MAX_STOPPED_NAMES`; one whose name could not be read is left out. */
+  readonly stoppedNames: readonly string[];
   /** Pids that were still running at the deadline. */
   readonly left: readonly number[];
   /** Why the process table could not be read (after one retry). Then `left` is what was known, and nothing can be said of the rest. */
@@ -84,10 +88,19 @@ export async function sweepMarked(marker: string, options: SweepOptions): Promis
   };
 
   const first = await read();
-  if (typeof first === "string") return { stopped: 0, left: [], unread: first };
+  if (typeof first === "string") return { stopped: 0, stoppedNames: [], left: [], unread: first };
   let live = first;
-  if (live.length === 0) return { stopped: 0, left: [] };
-  const everyone = new Set(live.map(identity));
+  if (live.length === 0) return { stopped: 0, stoppedNames: [], left: [] };
+  // Every process seen, with the name it had when it was alive; the first read that shows one is the one that counts.
+  const everyone = new Map<string, string | undefined>();
+  const remember = (list: readonly ProcessInfo[]) => list.forEach((p) => everyone.has(identity(p)) || everyone.set(identity(p), p.name));
+  remember(live);
+  const result = (): Pick<OrphanSweep, "stopped" | "stoppedNames" | "left"> => {
+    const alive = new Set(live.map(identity));
+    const gone = [...everyone].filter(([key]) => !alive.has(key));
+    const names = [...new Set(gone.flatMap(([, name]) => (name === undefined ? [] : [name])))].slice(0, MAX_STOPPED_NAMES);
+    return { stopped: gone.length, stoppedNames: names, left: live.map((p) => p.pid) };
+  };
   const termed = new Set<string>();
   const start = clock.now();
   for (;;) {
@@ -99,13 +112,13 @@ export async function sweepMarked(marker: string, options: SweepOptions): Promis
     }
     await sleep(clock, pollMs);
     const next = await read();
-    if (typeof next === "string") return { stopped: everyone.size - live.length, left: live.map((p) => p.pid), unread: next };
+    if (typeof next === "string") return { ...result(), unread: next };
     live = next;
-    live.forEach((p) => everyone.add(identity(p)));
+    remember(live);
     if (live.length === 0) break;
     if (clock.now() - start >= deadlineMs) break;
   }
-  return { stopped: everyone.size - live.length, left: live.map((p) => p.pid) };
+  return result();
 }
 
 /**

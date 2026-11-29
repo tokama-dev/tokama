@@ -37,6 +37,13 @@ export interface AttemptFiles {
   readonly itemPath: (rel: string) => string;
 }
 
+/** What Tokama stopped for one command of the attempt (a setup or a check), every run of it added up; names distinct, at most 5. */
+function stoppedFor(attempt: AttemptRecord, during: "setup" | "check", command: string): Pick<AttemptCheck, "stopped"> {
+  const entries = (attempt.stopped ?? []).filter((entry) => entry.during === during && entry.command === command);
+  if (entries.length === 0) return {};
+  return { stopped: { count: entries.reduce((sum, entry) => sum + entry.count, 0), names: [...new Set(entries.flatMap((entry) => entry.names))].slice(0, 5) } };
+}
+
 /**
  * Each check of an attempt: those it recorded, then the planned ones that have not ended. While
  * the attempt runs, the one whose log file exists runs (the runner opens the file as the process
@@ -55,9 +62,10 @@ export async function attemptChecks(attempt: AttemptRecord, files: AttemptFiles,
       durationMs: check.durationMs ?? null,
       summary: summaryOf(output),
       output,
+      ...stoppedFor(attempt, "check", check.command),
     });
   }
-  const setup = attempt.setup === undefined ? {} : { setup: await setupLine(attempt.setup, files) };
+  const setup = attempt.setup === undefined ? {} : { setup: { ...(await setupLine(attempt.setup, files)), ...stoppedFor(attempt, "setup", attempt.setup.command) } };
   // A setup that did not pass: the checks were never started, however the attempt stands (it may wait for the engineer).
   if (attempt.setup?.passed === false) {
     for (const command of (planned ?? []).slice(recorded.length, MAX_ATTEMPT_CHECKS)) checks.push({ command, state: "not_run", exitCode: null, durationMs: null, summary: "", output: null });

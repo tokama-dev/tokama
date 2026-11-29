@@ -115,6 +115,8 @@ describe("process runner: sweepOrphans", SLOW, () => {
     expect(Number.isInteger(grandchild)).toBe(true);
     expect(result.orphans).toMatchObject({ left: [] });
     expect(result.orphans!.stopped).toBeGreaterThanOrEqual(1);
+    // The program's own file name, read from the real process table on this OS.
+    expect(result.orphans!.stoppedNames).toContain("node");
     await expectStopped(file, grandchild);
   });
 
@@ -160,7 +162,7 @@ describe("process runner: sweepOrphans", SLOW, () => {
     // A table whose signals do nothing: the leftover cannot be stopped.
     const runner = createProcessRunner({ killGraceMs: 100, watchMs: 50, orphans: { ...posixOrphanTable, signalPid: () => {} } });
     const { result, grandchild } = await runLeaving(commandThatLeaves("node", file), file, { runner });
-    expect(result.orphans).toEqual({ stopped: 0, left: [grandchild] });
+    expect(result.orphans).toEqual({ stopped: 0, stoppedNames: [], left: [grandchild] });
     expect(isAlive(grandchild)).toBe(true);
   });
 
@@ -169,7 +171,7 @@ describe("process runner: sweepOrphans", SLOW, () => {
     // The tree is read once, at the start, so the child that started later is not known by parentage either.
     const runner = createProcessRunner({ killGraceMs: 200, watchMs: 60_000 });
     const { result, grandchild } = await runLeaving(commandThatLeaves("node", file, { env: "none" }), file, { runner });
-    expect(result.orphans).toEqual({ stopped: 0, left: [] });
+    expect(result.orphans).toEqual({ stopped: 0, stoppedNames: [], left: [] });
     expect(isAlive(grandchild)).toBe(true);
   });
 
@@ -182,7 +184,7 @@ describe("process runner: sweepOrphans", SLOW, () => {
     const plain = finished(await runner.run({ command: { argv: printMarker }, cwd: dir, stdout: { onLine } }));
     expect(lines[0]).toMatch(/^[0-9a-f]{32}$/);
     expect(lines[1]).toBe("none");
-    expect(swept.orphans).toEqual({ stopped: 0, left: [] });
+    expect(swept.orphans).toEqual({ stopped: 0, stoppedNames: [], left: [] });
     expect(plain).not.toHaveProperty("orphans");
   });
 
@@ -197,7 +199,7 @@ describe("process runner: sweepOrphans", SLOW, () => {
       }),
     );
     expect(lines).toEqual(["hello"]);
-    expect(result).toMatchObject({ exitCode: 3, timedOut: false, aborted: false, orphans: { stopped: 0, left: [] } });
+    expect(result).toMatchObject({ exitCode: 3, timedOut: false, aborted: false, orphans: { stopped: 0, stoppedNames: [], left: [] } });
   });
 
   it("still sweeps when a callback fails and the run rejects", async () => {

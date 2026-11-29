@@ -19,6 +19,8 @@ interface SampleCheck {
   /** Absent like a check recorded before durations were. */
   readonly durationMs?: number;
   readonly output: string;
+  /** What Tokama stopped that the command left running. */
+  readonly stopped?: { readonly count: number; readonly names: readonly string[] };
 }
 
 interface SampleLog {
@@ -81,7 +83,7 @@ export const sampleChecks: Readonly<Record<string, Readonly<Record<number, reado
         { command: "pnpm lint", passed: true, exitCode: 0, durationMs: 14_000, output: LINT_OK },
       ],
       [
-        { command: "pnpm test", passed: false, exitCode: 1, durationMs: 117_000, output: dbFailure(4) },
+        { command: "pnpm test", passed: false, exitCode: 1, durationMs: 117_000, output: dbFailure(4), stopped: { count: 1, names: ["java"] } },
         { command: "pnpm lint", passed: true, exitCode: 0, durationMs: 13_000, output: LINT_OK },
       ],
     ],
@@ -155,6 +157,7 @@ const checkLine = (check: SampleCheck) => {
     durationMs: check.durationMs ?? null,
     summary: output.text.split("\n").findLast((line: string) => line.trim() !== "")?.trim() ?? "",
     output,
+    ...(check.stopped !== undefined && { stopped: { count: check.stopped.count, names: [...check.stopped.names] } }),
   };
 };
 
