@@ -6,7 +6,7 @@ import { isAbsolute, normalize, relative, sep } from "node:path";
 import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
-import type { AgentCallErrorKind, AgentCallEvent, RateLimitWindow, TokenUsage } from "../../../kernel/schemas/index.js";
+import { addTokens, type AgentCallErrorKind, type AgentCallEvent, type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
 import { scrubPaths } from "../../../kernel/text/index.js";
 import { SANDBOX_REQUIRED } from "./sandbox.js";
 
@@ -342,15 +342,7 @@ const fromModelUsage = (usage: z.output<typeof ModelUsage>): TokenUsage => ({
 });
 
 function sum(usages: readonly TokenUsage[]): TokenUsage {
-  return usages.reduce(
-    (total, usage) => ({
-      input: total.input + usage.input,
-      output: total.output + usage.output,
-      cacheRead: total.cacheRead + usage.cacheRead,
-      cacheWrite: total.cacheWrite + usage.cacheWrite,
-    }),
-    NO_TOKENS,
-  );
+  return usages.reduce(addTokens, NO_TOKENS);
 }
 
 // The `error` values Claude Code puts on a made-up assistant message for a failed API call.

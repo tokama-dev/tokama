@@ -1,7 +1,7 @@
 // The usage report: each AI CLI's plan, today's calls, what used each limit in a week and each
 // model's record, from the recorded calls. Days are the engine's local days, the same machine the
 // desktop app runs on.
-import { AiCliIdSchema, type AgentCallUsage, type AiCliId, type CliPlan, type HelperId, type ItemId, type TokenUsage, type UsageReport, type UsageWindow } from "../../kernel/schemas/index.js";
+import { addTokens, AiCliIdSchema, type AgentCallUsage, type AiCliId, type CliPlan, type HelperId, type ItemId, type TokenUsage, type UsageReport, type UsageWindow } from "../../kernel/schemas/index.js";
 import { PRICES_AS_OF } from "./prices.js";
 import { buildModels, buildWeek, type WeekInput } from "./week.js";
 
@@ -36,12 +36,6 @@ const TODAY_ITEMS = 3;
 const MAX_AGENTS = 20;
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
-const add = (a: TokenUsage, b: TokenUsage): TokenUsage => ({
-  input: a.input + b.input,
-  output: a.output + b.output,
-  cacheRead: a.cacheRead + b.cacheRead,
-  cacheWrite: a.cacheWrite + b.cacheWrite,
-});
 const totalTokens = (t: TokenUsage): number => t.input + t.output + t.cacheRead + t.cacheWrite;
 
 /** `YYYY-MM-DD` of the local day `at` falls in. */
@@ -70,13 +64,13 @@ export function summarizeUsage({ rows, helperCalls = [], now, clis, week }: Summ
     item.tokens += totalTokens(call.tokens);
     item.durationMs += call.endedAt - call.startedAt;
     tool.items.set(itemId, item);
-    tool.tokens = add(tool.tokens, call.tokens);
+    tool.tokens = addTokens(tool.tokens, call.tokens);
     tool.durationMs += call.endedAt - call.startedAt;
   }
   for (const { call } of helperCalls) {
     if (!isToday(call)) continue;
     const tool = toolOf(call.cliId);
-    tool.tokens = add(tool.tokens, call.tokens);
+    tool.tokens = addTokens(tool.tokens, call.tokens);
     tool.durationMs += call.endedAt - call.startedAt;
     tool.helperCalls++;
   }

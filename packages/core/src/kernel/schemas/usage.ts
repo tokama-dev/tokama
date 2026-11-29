@@ -407,6 +407,14 @@ export const UsageReportSchema = z.strictObject({
 });
 
 export type TokenUsage = z.output<typeof TokenUsageSchema>;
+
+/** The field-wise sum of two token counts. */
+export const addTokens = (a: TokenUsage, b: TokenUsage): TokenUsage => ({
+  input: a.input + b.input,
+  output: a.output + b.output,
+  cacheRead: a.cacheRead + b.cacheRead,
+  cacheWrite: a.cacheWrite + b.cacheWrite,
+});
 export type AgentCallOutcome = z.output<typeof AgentCallOutcomeSchema>;
 export type AgentCallErrorKind = z.output<typeof AgentCallErrorKindSchema>;
 export type AgentCallProblem = z.output<typeof AgentCallProblemSchema>;
