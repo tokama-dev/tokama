@@ -8,6 +8,7 @@ import {
   type AgentCallFact,
   AgentCallFieldsSchema,
   type AgentCallReason,
+  builtinWorkflowVersion,
   HostIdSchema,
   type ItemEndReason,
   ItemOutcomeFieldsSchema,
@@ -88,6 +89,8 @@ describe("knownWorkflows", () => {
   it("lists the workflows that ship with Tokama with an 8-hex version and their steps in order", () => {
     expect(known.map((workflow) => workflow.id).sort()).toEqual(["ask", "plan-and-build", "quick-change", "quick-fix", "review-only"]);
     for (const workflow of known) expect(workflow.version).toMatch(/^[0-9a-f]{8}$/);
+    // The version an item records at start is the one the list names.
+    for (const workflow of known) expect(builtinWorkflowVersion(workflow.id)).toBe(workflow.version);
     expect(known.find((workflow) => workflow.id === "plan-and-build")?.steps.map((step) => step.agentId)).toEqual(["architect", "builder", "reviewer"]);
   });
 });
@@ -155,6 +158,11 @@ describe("agentCallFields: what a field holds", () => {
       toolCalls: 31,
       tokens: TOKENS,
     });
+  });
+
+  it("names the version the item started with, not the shipped one; an item with none gets the shipped version", () => {
+    expect(agentCallFields(fact({ workflowVersion: "0badc0de" }), context())?.workflow).toEqual({ kind: "builtin", id: "quick-fix", version: "0badc0de" });
+    expect(agentCallFields(fact(), context())?.workflow).toEqual({ kind: "builtin", id: "quick-fix", version: known.find((workflow) => workflow.id === "quick-fix")!.version });
   });
 
   it("counts the step from 1 in a workflow of several steps", () => {
@@ -325,6 +333,23 @@ describe("itemOutcomeFields", () => {
 
   it.each(["quota", "rate_limit", "auth", "crash", "timeout", "silent", "tool_silent", "engine_restart"] as const)("the run of the last attempt failed: %s", (kind) => {
     expect(itemOutcomeFields(failure(kind), context())).toMatchObject({ outcome: "stopped", reason: kind satisfies ItemEndReason });
+  });
+
+  it.each(["sandbox_refused", "cli_missing", "output_unreadable"] as const)("a crash the runtime named ends as %s, and the event passes its schema", (problem) => {
+    const step = fix(quickFix);
+    const item = history(quickFix, ...started(step), () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "run_failed", failure: "crash", problem }), ended("stopped"));
+    const fields = itemOutcomeFields(item, context());
+    expect(fields).toMatchObject({ outcome: "stopped", reason: problem });
+    expect(ItemOutcomeFieldsSchema.safeParse(fields).success).toBe(true);
+  });
+
+  it("names the version the item started with, and the shipped one for an item logged without it", () => {
+    const created = store.create({ workflow: quickFix, workflowVersion: "0badc0de", title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
+    if (!created.ok) throw new Error(created.error.message);
+    const over = store.append(created.value.id, [{ type: "item_ended", outcome: "failed" }]);
+    if (!over.ok) throw new Error(over.error.message);
+    expect(itemOutcomeFields(over.value, context())?.workflow).toEqual({ kind: "builtin", id: "quick-fix", version: "0badc0de" });
+    expect(itemOutcomeFields(history(quickFix, ended("failed")), context())?.workflow).toMatchObject({ kind: "builtin", version: known.find((workflow) => workflow.id === "quick-fix")!.version });
   });
 
   it("ends as checks_failed when the last attempt of a step that runs checks failed", () => {

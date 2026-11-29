@@ -68,6 +68,15 @@ describe("runFailureReason", () => {
       expect(ItemEndReasonSchema.safeParse(failure).success).toBe(true);
     }
   });
+
+  it("names what a crash was when the problem is known, and ignores a problem on any other failure", () => {
+    for (const problem of ["sandbox_refused", "cli_missing", "output_unreadable"] as const) {
+      expect(runFailureReason("crash", problem)).toBe(problem);
+      expect(ItemEndReasonSchema.safeParse(runFailureReason("crash", problem)).success).toBe(true);
+      expect(runFailureReason("quota", problem)).toBe("quota");
+    }
+    expect(runFailureReason("crash")).toBe("crash");
+  });
 });
 
 describe("ItemEndReasonSchema", () => {
@@ -143,6 +152,11 @@ describe("workflowEventRef", () => {
   it("names a built-in workflow by its id and version, and nothing else", () => {
     const ref = workflowEventRef({ ref: "builtin/quick-fix", builtin: true, id: "quick-fix", steps: KNOWN[0]!.steps }, KNOWN, codeOf);
     expect(ref).toEqual({ kind: "builtin", id: "quick-fix", version: "3f9a1c7e" });
+  });
+
+  it("names the version the item started with, not the shipped one, when the item recorded it", () => {
+    const ref = workflowEventRef({ ref: "builtin/quick-fix", builtin: true, id: "quick-fix", version: "0badc0de", steps: KNOWN[0]!.steps }, KNOWN, codeOf);
+    expect(ref).toEqual({ kind: "builtin", id: "quick-fix", version: "0badc0de" });
   });
 
   it("makes the user's own workflow a code and the built-in one it was copied from, and never its name", () => {

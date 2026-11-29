@@ -87,13 +87,14 @@ const RESULT_OF: Readonly<Record<AgentCallReason, AgentCallResult>> = {
 /** `finished`, `stopped` (a guard, the user or a restart) or `failed`. */
 export const callResult = (reason: AgentCallReason): AgentCallResult => RESULT_OF[reason];
 
-/** The reason an item ended for, when an attempt's run failed. */
-export function runFailureReason(failure: RunFailure): ItemEndReason {
+/** The reason an item ended for, when an attempt's run failed; `problem` says what a `crash` was, when the runtime knew. */
+export function runFailureReason(failure: RunFailure, problem?: CallProblem): ItemEndReason {
   switch (failure) {
+    case "crash":
+      return problem ?? failure;
     case "quota":
     case "rate_limit":
     case "auth":
-    case "crash":
     case "timeout":
     case "silent":
     case "tool_silent":
@@ -123,6 +124,8 @@ export interface WorkflowSubject {
   readonly builtin: boolean;
   readonly id: string;
   readonly steps: readonly StepSignature[];
+  /** The version of the built-in workflow's file when the item started, when the item's log recorded it; else the shipped version is used. */
+  readonly version?: string | undefined;
 }
 
 /** The built-in workflow whose steps (their ids and agents, in order) are exactly these; null when none is. */
@@ -138,7 +141,7 @@ export function basedOn(steps: readonly StepSignature[], known: readonly KnownWo
  */
 export function workflowEventRef(subject: WorkflowSubject, known: readonly KnownWorkflow[], codeOf: (ref: string) => string): WorkflowEventRefInput {
   const shipped = subject.builtin ? known.find((workflow) => workflow.id === subject.id) : undefined;
-  if (shipped !== undefined) return { kind: "builtin", id: shipped.id, version: shipped.version };
+  if (shipped !== undefined) return { kind: "builtin", id: shipped.id, version: subject.version ?? shipped.version };
   return { kind: "custom", code: codeOf(subject.ref), basedOn: basedOn(subject.steps, known) };
 }
 

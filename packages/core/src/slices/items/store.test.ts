@@ -45,6 +45,17 @@ describe("ItemStore", () => {
     expect(store.itemDir(item.id)).toBe(join(home, "items", item.id));
   });
 
+  it("records the version of a built-in workflow at creation and keeps it through a reload; an item without one has none", () => {
+    const { store } = openStore();
+    const withVersion = store.create({ ...input, workflowVersion: "3f9a1c7e" });
+    if (!withVersion.ok) throw new Error(withVersion.error.message);
+    expect(withVersion.value.workflowVersion).toBe("3f9a1c7e");
+    expect(createItem(store).workflowVersion).toBeUndefined();
+    const reloaded = openStore().store;
+    expect(reloaded.get(withVersion.value.id)?.workflowVersion).toBe("3f9a1c7e");
+    expect(store.create({ ...input, workflowVersion: "NOT-HEX" }).ok).toBe(false);
+  });
+
   it("reads a stored version 1 workflow record as version 2 and leaves the stored copy and its hash alone", () => {
     const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "kernel", "schemas", "testing", "fixtures", "workflow-snapshot-v1.json"), "utf8")) as { sha256: string; record: Record<string, unknown> };
     const parsed = parseWorkflowRecord(fixture.record);

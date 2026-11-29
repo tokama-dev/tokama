@@ -196,6 +196,18 @@ describe("foldItem", () => {
     expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed", failure: "crash" }])).toMatch(/failure is given/);
   });
 
+  it("attempt_ended: keeps what a crash was; an attempt without it has none, and it comes only with a crash", () => {
+    const item = fold([
+      ...startBuild,
+      { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "run_failed", failure: "crash", problem: "sandbox_refused" },
+      { type: "attempt_started", stepId: BUILD, attempt: 2 },
+      { type: "attempt_ended", stepId: BUILD, attempt: 2, result: "run_failed", failure: "crash" },
+    ]);
+    expect(item.steps[0]?.attempts.map((a) => a.problem)).toEqual(["sandbox_refused", undefined]);
+    expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "run_failed", failure: "quota", problem: "cli_missing" }])).toMatch(/problem is given only/);
+    expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed", problem: "cli_missing" }])).toMatch(/problem is given only/);
+  });
+
   it("attempt_ended: keeps whether the transcript was saved and its size; an attempt that ended without them has neither", () => {
     const item = fold([
       ...startBuild,

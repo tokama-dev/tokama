@@ -1,5 +1,6 @@
 // Workflows that ship with Tokama, as the YAML an engineer would write. They load through the same
 // validator as repo workflows, and can be copied into a repo's `.tokama/workflows/` as they are.
+import { sha256Hex } from "../../kernel/hash/index.js";
 
 const QUICK_FIX = `format: 1
 name: Quick fix
@@ -150,3 +151,9 @@ export const BUILTIN_WORKFLOWS: ReadonlyMap<string, string> = new Map([
   ["ask", ASK],
   ["review-only", REVIEW_ONLY],
 ]);
+
+/** The version of a built-in workflow: 8 hex of a hash of its file in this build; undefined for an id that does not ship. */
+export function builtinWorkflowVersion(id: string): string | undefined {
+  const text = BUILTIN_WORKFLOWS.get(id);
+  return text === undefined ? undefined : sha256Hex(text, 8);
+}
