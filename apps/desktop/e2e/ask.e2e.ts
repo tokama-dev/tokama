@@ -1,4 +1,4 @@
-// Ask on the real engine: the built-in Ask template is listed first among the read-only ones, an
+// Ask on the real engine: the built-in Ask workflow is listed first among the read-only ones, an
 // Ask item ends done with its answer, a reader link and no worktree, and "Start work from this…"
 // opens New work with the question and the answer. The Tokama home is seeded before the app starts
 // with two Ask items made by the real run loop and a scripted agent: one that only answers, and
@@ -52,7 +52,7 @@ function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
-/** An agent runtime that answers by the item's text; the second question also writes a file, which a read template must not keep. */
+/** An agent runtime that answers by the item's text; the second question also writes a file, which a read workflow must not keep. */
 const scripted = (): AgentRuntime => ({
   async *launch(request) {
     yield { type: "started", pid: 4242 };
@@ -79,8 +79,8 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
   const config = { id: "orders-api" as RepoId, path: repo, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: [] };
   const agent: Agent = { id: "architect" as never, name: "Architect", cliId: "claude-code", model: "opus", limits: { edit: true, commands: [], web: false }, role: "Architect.", owner: { kind: "builtin" } };
   const loads = await loadBuiltins(new Map([["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }]]));
-  const ask = loads.find((load) => load.ok && load.template.id === "ask");
-  if (!ask?.ok) throw new Error("the built-in Ask template does not load");
+  const ask = loads.find((load) => load.ok && load.workflow.id === "ask");
+  if (!ask?.ok) throw new Error("the built-in Ask workflow does not load");
   const loop = createRunLoop({
     store,
     git: createGit({ runner }),
@@ -92,7 +92,7 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
     runtime: () => scripted(),
   });
   for (const text of [ANSWERED, STRAY]) {
-    const started = await loop.startItem({ template: ask.template, repoId: config.id, text });
+    const started = await loop.startItem({ workflow: ask.workflow, repoId: config.id, text });
     if (!started.ok) throw new Error(started.error.message);
     await loop.settled(started.value);
     if (store.get(started.value)?.state !== "done") throw new Error(`the seeded item did not end done: ${JSON.stringify(store.get(started.value)?.outcome)}`);
@@ -104,7 +104,7 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
 let repoPath = "";
 
 flow(
-  "Ask: lists first among the read-only templates, ends done with its answer and no worktree, and starts work from the answer",
+  "Ask: lists first among the read-only workflows, ends done with its answer and no worktree, and starts work from the answer",
   async ({ page, screenshot }) => {
     await segment(page, "Done").click();
     await page.locator(".range").selectOption("30d");
@@ -151,19 +151,19 @@ flow(
     await drawer(page).locator(".result-card").getByRole("button", { name: "Start work from this…" }).click();
     const text = page.locator("textarea.np-text");
     await expect.poll(() => text.inputValue(), { message: "the New work text" }).toBe(`${ANSWERED}\n\nThe answer: About half a day: the list query already streams, so export is one new endpoint and one test file.\n- 4 files in orders-api would change, no database change\n- Main risk: memory on ranges over 31 days\n\nEvidence:\n- src/orders/list.ts:30: the list query already returns a cursor\n- src/orders/routes.ts: 4 routes, none writes a file yet <b>today</b>\n\nNext step: Add GET /orders/export and one test file.`);
-    expect(await page.locator(".np-trigger", { hasText: "Template" }).innerText()).toContain("Choose…");
+    expect(await page.locator(".np-trigger", { hasText: "Workflow" }).innerText()).toContain("Choose…");
     expect(await page.locator(".np-sample-label").count()).toBe(0);
-    await page.locator(".np-trigger", { hasText: "Template" }).click();
+    await page.locator(".np-trigger", { hasText: "Workflow" }).click();
     expect((await page.locator('.np-list [role="option"]').allTextContents()).map((entry) => entry.replace(/^✓/, ""))).toEqual(["Askread-only", "Review coderead-only", "Quick fixchanges code", "Quick changechanges code", "Plan and buildchanges code"]);
     await screenshot("ask-1-picker");
     await page.keyboard.press("Escape");
 
     // A question with nothing picked: Ask is the suggestion, and the line says why.
-    const trigger = page.locator(".np-trigger", { hasText: "Template" });
+    const trigger = page.locator(".np-trigger", { hasText: "Workflow" });
     const hint = page.locator(".np-suggest");
     const QUESTION = "how hard is it to add cars to street?";
     await text.fill(QUESTION);
-    await expect.poll(() => trigger.innerText(), { message: "the suggested template" }).toContain("Ask (suggested)");
+    await expect.poll(() => trigger.innerText(), { message: "the suggested workflow" }).toContain("Ask (suggested)");
     expect(await hint.allInnerTexts()).toEqual(["Reads like a question. Ask answers it and changes no file."]);
     await screenshot("suggest-ask-1-nothing-picked");
 
@@ -172,9 +172,9 @@ flow(
     await expect.poll(() => trigger.innerText(), { message: "the suggestion for a request" }).toContain("Choose…");
     expect(await hint.count()).toBe(0);
     await text.fill(QUESTION);
-    await expect.poll(() => trigger.innerText(), { message: "the suggested template again" }).toContain("Ask (suggested)");
+    await expect.poll(() => trigger.innerText(), { message: "the suggested workflow again" }).toContain("Ask (suggested)");
 
-    // A template that changes code picked: it stays, with the same line and a way to switch.
+    // A workflow that changes code picked: it stays, with the same line and a way to switch.
     await trigger.click();
     await page.locator('.np-list [role="option"]', { hasText: "Quick change" }).click();
     expect(await trigger.innerText()).toContain("Quick change");
@@ -211,7 +211,7 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
 
   await resize(900, 1100);
   await page.locator("textarea.np-text").fill(ACROSS);
-  await trigger("Template").click();
+  await trigger("Workflow").click();
   await page.locator('.np-list [role="option"]', { hasText: /^Ask/ }).click();
   await trigger("Repos").click();
   await option("orders-api").click();

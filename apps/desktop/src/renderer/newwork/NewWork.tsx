@@ -1,5 +1,5 @@
 // The New work input, floating at the bottom of the main area. A single line until it is focused;
-// then it expands upward with the Template and Repos dropdowns, what the template uses, its steps
+// then it expands upward with the Workflow and Repos dropdowns, what the workflow uses, its steps
 // on one line, the commands it runs on this machine, its warnings and Start (Cmd or Ctrl and Enter). Start sends `start_item` and
 // hands the new item's id up. Engine text (names, error messages) renders as React text only.
 import type { ItemRecord, Setup } from "@tokama/core";
@@ -24,9 +24,9 @@ const TEXT = {
   sampleHint: "Runs on its own branch. Nothing is merged until you say so.",
   placeholder: "Describe a task, ask a question or paste an alert…",
   collapse: "Collapse",
-  template: "Template",
-  chooseTemplate: "Choose…",
-  searchTemplates: "Search templates",
+  workflow: "Workflow",
+  chooseWorkflow: "Choose…",
+  searchWorkflows: "Search workflows",
   suggested: "suggested",
   repos: "Repos",
   searchRepos: "Search repos",
@@ -71,14 +71,14 @@ const MAX_TEXT = 4000;
 
 export interface NewWorkHandle {
   /**
-   * Expands the input, focuses it, and fills the template, the repo and the text when given. A
+   * Expands the input, focuses it, and fills the workflow, the repo and the text when given. A
    * given text comes selected, so typing replaces it. Nothing starts until the user presses Start.
    */
   open(prefill?: NewWorkPrefill): void;
 }
 
 export interface NewWorkPrefill {
-  readonly templateId?: string;
+  readonly workflowId?: string;
   readonly repoId?: string;
   readonly text?: string;
   /** The text is not a sample the user may keep or replace (an answer to carry on from): the box does not say so. */
@@ -94,7 +94,7 @@ export interface NewWorkProps {
   /** The repo whose list is open: chosen until the user picks repos themselves. */
   readonly repoId?: string | undefined;
   /** The engine accepted the work: what the new item is and where it belongs. */
-  readonly onStarted: (itemId: string, started: Pick<ItemRecord, "templateId" | "repoIds">) => void;
+  readonly onStarted: (itemId: string, started: Pick<ItemRecord, "workflowId" | "repoIds">) => void;
   /** "Fix in Settings › Repos": a repo to read has no folder now. */
   readonly onOpenRepos?: (() => void) | undefined;
   /** What the form held when it last went away (Settings replaces the page): it opens with it again. */
@@ -130,7 +130,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   // Undefined until the user picks repos: then the open repo list's repo, if any, is the choice.
   const [picks, setPicks] = useState<readonly string[] | undefined>(draft?.picks);
   const repoIds = picks ?? (repoId === undefined ? [] : [repoId]);
-  // The repos picked under "Also read": kept while another template is chosen, but sent only for one that reads.
+  // The repos picked under "Also read": kept while another workflow is chosen, but sent only for one that reads.
   const [reads, setReads] = useState<readonly string[]>(draft?.reads ?? []);
   // The engine refused a repo to read: its message and what it was refused for.
   const [refusal, setRefusal] = useState<{ readonly key: string; readonly message: string } | undefined>(undefined);
@@ -153,18 +153,18 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const reasonId = useId();
 
   const suggestion = useSuggestion(bridge, text);
-  const suggestedId = suggestion?.templateId;
+  const suggestedId = suggestion?.workflowId;
   // The user's own choice wins; until then the engine's suggestion applies. An out-of-date
   // suggestion is still shown, so the name does not flicker, but Start waits for the current one.
-  const shown = setup.templates.find((candidate) => candidate.id === (picked ?? suggestedId));
-  const template = picked !== undefined || suggestion?.fresh === true ? shown : undefined;
-  // In the setup's order; a repo that left the setup, or that the template cannot run on, drops out.
+  const shown = setup.workflows.find((candidate) => candidate.id === (picked ?? suggestedId));
+  const workflow = picked !== undefined || suggestion?.fresh === true ? shown : undefined;
+  // In the setup's order; a repo that left the setup, or that the workflow cannot run on, drops out.
   const repos = reposFor(shown, setup.repos);
   const chosenRepos = repos.filter((repo) => repoIds.includes(repo.id)).map((repo) => repo.id);
-  const blocked = noChecks(shown, setup.repos, chosenRepos, setup.templates);
-  // A tool that cannot run an agent of the template is said before Start, and Start waits: the engine would refuse it too.
+  const blocked = noChecks(shown, setup.repos, chosenRepos, setup.workflows);
+  // A tool that cannot run an agent of the workflow is said before Start, and Start waits: the engine would refuse it too.
   const problems = shown === undefined ? [] : toolProblems(shown);
-  const baseReason = missing({ template, text, repoIds: chosenRepos }) ?? blocked?.reason ?? (problems.length > 0 ? toolsMissing(problems.length) : undefined);
+  const baseReason = missing({ workflow, text, repoIds: chosenRepos }) ?? blocked?.reason ?? (problems.length > 0 ? toolsMissing(problems.length) : undefined);
   // Under "Also read": the repo the item lives in, the picks that are still in the setup, and what each is sent to.
   const mainId = chosenRepos.length === 1 ? chosenRepos[0] : undefined;
   const reader = readerOf(shown, setup.agents);
@@ -177,8 +177,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const engineRefusal = refusal?.key === refusalKey ? refusal.message : undefined;
   const sampleShown = sample !== undefined && text === sample;
   // A question the engine has just read: with nothing picked Ask is the suggestion (the line says why);
-  // a picked template that changes code stays, with a way to switch; a read-only pick needs no line.
-  const ask = setup.templates.find((candidate) => candidate.id === ASK_ID);
+  // a picked workflow that changes code stays, with a way to switch; a read-only pick needs no line.
+  const ask = setup.workflows.find((candidate) => candidate.id === ASK_ID);
   const readsAsQuestion = ask !== undefined && suggestion?.fresh === true && suggestion.reason === "question";
   const askLine = readsAsQuestion && (picked === undefined || shown?.kind === "task");
   const askSwitch = askLine && picked !== undefined;
@@ -187,7 +187,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
     open(prefill) {
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== input.current) origin.current = active;
-      if (prefill?.templateId !== undefined) setPicked(prefill.templateId);
+      if (prefill?.workflowId !== undefined) setPicked(prefill.workflowId);
       if (prefill?.repoId !== undefined) setPicks([prefill.repoId]);
       else if (prefill?.noRepo === true) {
         // The answer's repos are not this work's: Repo and Also read start empty, and Repo takes the focus.
@@ -225,7 +225,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   // `readIdsToSend` is given by "Remove and start", which starts with the repos that can be read; the setup's reasons are then
   // about the repos just removed.
   const start = async (readIdsToSend?: readonly string[]) => {
-    if (template === undefined || baseReason !== undefined || busy) return;
+    if (workflow === undefined || baseReason !== undefined || busy) return;
     if (readIdsToSend === undefined && reason !== undefined) return;
     // "Remove and start" skips the reason of the repos just removed, not one that still holds for the rest.
     if (readIdsToSend !== undefined && mayRead && readFacts(setup.repos, mainId, readIdsToSend, reader, shown?.name ?? "")?.reason !== undefined) return;
@@ -234,11 +234,11 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
     setError(undefined);
     setRefusal(undefined);
     // No options: the engine decides their defaults.
-    const command = { type: "start_item", templateId: template.id, repoIds: chosenRepos, ...(readRepoIds.length > 0 && { readRepoIds: [...readRepoIds] }), text: text.trim() } as const;
+    const command = { type: "start_item", workflowId: workflow.id, repoIds: chosenRepos, ...(readRepoIds.length > 0 && { readRepoIds: [...readRepoIds] }), text: text.trim() } as const;
     const reply = await bridge.command(command).catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
     setBusy(false);
     if (!reply.ok) {
-      if (READ_REFUSALS.has(reply.error.code)) setRefusal({ key: `${template.id}|${mainId}|${readRepoIds.join()}`, message: reply.error.message });
+      if (READ_REFUSALS.has(reply.error.code)) setRefusal({ key: `${workflow.id}|${mainId}|${readRepoIds.join()}`, message: reply.error.message });
       else setError(reply.error.code === BRIDGE_ERROR_CODES.notConnected ? TEXT.notConnected : TEXT.failed(reply.error.message));
       return;
     }
@@ -247,7 +247,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
     setPicks(undefined);
     setReads([]);
     collapse();
-    onStarted(reply.data.itemId, { templateId: template.id, repoIds: command.repoIds });
+    onStarted(reply.data.itemId, { workflowId: workflow.id, repoIds: command.repoIds });
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
@@ -323,14 +323,14 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
           <div className="np-body">
             <div className="np-row">
               <Picker
-                label={TEXT.template}
-                summary={shown ? `${shown.name}${picked === undefined ? ` (${TEXT.suggested})` : ""}` : TEXT.chooseTemplate}
-                searchLabel={TEXT.searchTemplates}
+                label={TEXT.workflow}
+                summary={shown ? `${shown.name}${picked === undefined ? ` (${TEXT.suggested})` : ""}` : TEXT.chooseWorkflow}
+                searchLabel={TEXT.searchWorkflows}
                 multi={false}
                 selected={new Set(shown ? [shown.id] : [])}
                 groups={KIND_GROUPS.map(({ kind, heading }) => ({
                   heading,
-                  options: setup.templates
+                  options: setup.workflows
                     .filter((candidate) => candidate.kind === kind)
                     .map((candidate) => ({ id: candidate.id, label: candidate.name, tag: [noteOf(candidate), candidate.id === suggestedId ? TEXT.suggested : undefined].filter(Boolean).join(" · ") })),
                 }))}
@@ -520,7 +520,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               </p>
             )}
             {blocked?.instead !== undefined && (
-              // Why the template can't run is the Start reason below; this offers the way out.
+              // Why the workflow can't run is the Start reason below; this offers the way out.
               <p className="np-suggest">
                 {TEXT.instead(blocked.instead.name)}{" "}
                 <Button variant="link" inline onClick={() => setPicked(blocked.instead!.id)}>

@@ -2,7 +2,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type DecisionId, ItemStore, loadHostId, manualClock, parseItemRecord, parseTemplateRecord, type StepId, type StoredItem, type TemplateRecord } from "@tokama/core";
+import { type DecisionId, ItemStore, loadHostId, manualClock, parseItemRecord, parseWorkflowRecord, type StepId, type StoredItem, type WorkflowRecord } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { toItemRecord } from "./records.js";
 
@@ -23,7 +23,7 @@ interface Shape {
   readonly budget?: number;
 }
 
-function template(shape: Shape = {}): TemplateRecord {
+function workflow(shape: Shape = {}): WorkflowRecord {
   const names = shape.names ?? ["Fix", "Review"];
   const step = (id: string, extra: Record<string, unknown>) => ({
     id,
@@ -39,11 +39,11 @@ function template(shape: Shape = {}): TemplateRecord {
     commands: [],
     ...extra,
   });
-  const parsed = parseTemplateRecord({
+  const parsed = parseWorkflowRecord({
     schemaVersion: 2,
     ref: "orders-api/careful-fix",
     id: "careful-fix",
-    source: { kind: "repo", repoId: "orders-api", file: ".tokama/templates/careful-fix.yaml" },
+    source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/careful-fix.yaml" },
     name: "Careful fix",
     uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
@@ -56,7 +56,7 @@ function template(shape: Shape = {}): TemplateRecord {
 }
 
 function created(shape: Shape = {}): StoredItem {
-  const made = store.create({ template: template(shape), title: "Fix the greeting", text: "Fix the greeting\nIt says helo.", repoIds: ["orders-api" as never] });
+  const made = store.create({ workflow: workflow(shape), title: "Fix the greeting", text: "Fix the greeting\nIt says helo.", repoIds: ["orders-api" as never] });
   if (!made.ok) throw new Error(made.error.message);
   return made.value;
 }
@@ -173,9 +173,9 @@ describe("toItemRecord", () => {
     expect(record.durationMs).toBe(252_000);
   });
 
-  it("maps a new item from its template snapshot: ref, kind, privacy and every step pending", () => {
+  it("maps a new item from its workflow snapshot: ref, kind, privacy and every step pending", () => {
     const record = toItemRecord(created())!;
-    expect(record).toMatchObject({ templateId: "orders-api/careful-fix", kind: "task", privacy: "local_and_cloud", state: "queued", title: "Fix the greeting", cardLine: "starting" });
+    expect(record).toMatchObject({ workflowId: "orders-api/careful-fix", kind: "task", privacy: "local_and_cloud", state: "queued", title: "Fix the greeting", cardLine: "starting" });
     expect(record.steps).toEqual([
       { name: "Fix", stage: "working", state: "pending", agentId: "builder", doneWhen: "checks pass", data: "repo-and-diff", runs: 0, maxAttempts: 3 },
       { name: "Review", stage: "review", state: "pending", agentId: "reviewer", doneWhen: "reviewer approves", data: "none", runs: 0, maxAttempts: 3 },
@@ -183,16 +183,16 @@ describe("toItemRecord", () => {
   });
 
   it("reads a stored version 1 snapshot: step names and agents come from it", () => {
-    const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "packages", "core", "src", "kernel", "schemas", "testing", "fixtures", "template-snapshot-v1.json"), "utf8")) as { record: unknown };
-    const parsed = parseTemplateRecord(fixture.record);
+    const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "..", "..", "packages", "core", "src", "kernel", "schemas", "testing", "fixtures", "workflow-snapshot-v1.json"), "utf8")) as { record: unknown };
+    const parsed = parseWorkflowRecord(fixture.record);
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
-    const made = store.create({ template: parsed.value, title: "Fix the greeting", text: "Fix the greeting", repoIds: ["orders-api" as never] });
+    const made = store.create({ workflow: parsed.value, title: "Fix the greeting", text: "Fix the greeting", repoIds: ["orders-api" as never] });
     if (!made.ok) throw new Error(made.error.message);
     expect(toItemRecord(made.value)!.steps.map((step) => [step.name, step.agentId])).toEqual([["Plan", "architect"], ["Build", "builder"], ["Review", "reviewer"]]);
   });
 
   it("does not throw on a snapshot a newer Tokama wrote: step names fall back to the ids", () => {
-    const made = store.create({ template: { ...template(), schemaVersion: 99 } as never, title: "Fix the greeting", text: "Fix the greeting", repoIds: ["orders-api" as never] });
+    const made = store.create({ workflow: { ...workflow(), schemaVersion: 99 } as never, title: "Fix the greeting", text: "Fix the greeting", repoIds: ["orders-api" as never] });
     if (!made.ok) throw new Error(made.error.message);
     const record = toItemRecord(made.value)!;
     expect(record.steps.map((step) => step.name)).toEqual(["fix", "review"]);
@@ -414,7 +414,7 @@ describe("toItemRecord", () => {
       expect(labels(record)).toEqual(["Approve and start Review", "Request changes…", "End: no action needed", "Stop"]);
     });
 
-    it("the last step with files asks to commit when the template commits, else to accept and finish", () => {
+    it("the last step with files asks to commit when the workflow commits, else to accept and finish", () => {
       const commit = approval({}, REVIEW, { tree: TREE, change: { files: 2 } });
       expect(commit.decision).toMatchObject({ question: "Commit this change?", hasDiff: true });
       expect(labels(commit)).toEqual(["Approve and commit", "Request changes…", "End: no action needed", "Stop"]);
@@ -474,7 +474,7 @@ describe("toItemRecord", () => {
       expect(approval({}, FIX, {}).decision!.question).toBe("Go on with this result?");
     });
 
-    it("the time budget asks to continue for the same time, and falls back when the template has none", () => {
+    it("the time budget asks to continue for the same time, and falls back when the workflow has none", () => {
       const open = (shape: Shape) => toItemRecord(append(created(shape), [{ type: "step_started", stepId: FIX }, { type: "decision_opened", decisionId: DECISION, kind: "budget", stepId: FIX, choices: [{ id: "continue", label: "Continue" }, { id: "stop", label: "Stop" }], detail: "The item used its time budget." }]))!;
       expect(open({ budget: 60 }).decision!.question).toBe("The item used its time budget. Continue for 60 more min?");
       expect(open({}).decision!.question).toBe("The item used its time budget. Continue?");
@@ -497,7 +497,7 @@ describe("toItemRecord", () => {
     const PAY = "b".repeat(40);
     const readsItem = (): StoredItem => {
       const made = store.create({
-        template: template(),
+        workflow: workflow(),
         title: "Why is the name cut?",
         text: "Why is the name cut?",
         repoIds: ["orders-api" as never],
@@ -535,7 +535,7 @@ describe("toItemRecord", () => {
 
   it("keeps step ids as names and says data may leave when the snapshot no longer reads", () => {
     const item = created();
-    const record = toItemRecord({ ...item, template: { ...item.template, record: { schemaVersion: 99 } } })!;
+    const record = toItemRecord({ ...item, workflow: { ...item.workflow, record: { schemaVersion: 99 } } })!;
     expect(record).toMatchObject({ privacy: "local_and_cloud", steps: [{ name: "fix", data: "repo-and-diff" }, { name: "review" }] });
   });
 });

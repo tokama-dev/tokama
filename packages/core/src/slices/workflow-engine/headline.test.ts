@@ -211,7 +211,7 @@ describe("saidOf", () => {
     expect(saidOf(parseHeadline(`${words(450)}\nHEADLINE: A design.`), none)).not.toHaveProperty("readMinutes");
   });
 
-  it("is a must-read when you approve text that changed nothing, or it is the document the template ends with", () => {
+  it("is a must-read when you approve text that changed nothing, or it is the document the workflow ends with", () => {
     expect(saidOf(parseHeadline(`${words(10)}\nHEADLINE: The plan.`), { approvesText: true, lastOfDocument: false })).toMatchObject({ readMinutes: 1 });
     expect(saidOf(parseHeadline(`${words(10)}\nHEADLINE: The findings.`), { approvesText: false, lastOfDocument: true })).toMatchObject({ readMinutes: 1 });
   });

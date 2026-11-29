@@ -14,7 +14,7 @@ import { agentInfo } from "../agent/agent-info.js";
 import { backendOf } from "../brand/backends/index.js";
 import { type Mark, markOf } from "../ui/status.js";
 import { bytesText } from "./attempt-view.js";
-import { stepAgent, templateName } from "./describe.js";
+import { stepAgent, workflowName } from "./describe.js";
 
 /**
  * A reply without points has "more to read" from this size on: about 60 words, at the 6 to 7
@@ -159,8 +159,8 @@ function checkedRow(item: ItemRecord, described: boolean): ResultRow | undefined
   }
   // An item that ended early with nothing to change has nothing to check.
   if (item.outcome?.kind === "no_action_needed") return undefined;
-  const templateRuns = item.steps.some((step) => step.doneWhen === "checks pass");
-  if (!templateRuns) return { key: "checked", label, mark: MARKS.warn, text: "This template runs no checks" };
+  const workflowRuns = item.steps.some((step) => step.doneWhen === "checks pass");
+  if (!workflowRuns) return { key: "checked", label, mark: MARKS.warn, text: "This workflow runs no checks" };
   return item.state === "done" ? { key: "checked", label, mark: MARKS.warn, text: "No checks ran" } : { key: "checked", label, mark: MARKS.none, text: "Checks did not run" };
 }
 
@@ -170,7 +170,7 @@ function reviewedRow(item: ItemRecord, setup: Setup | undefined, described: bool
   if (at === -1) {
     // A read-only item has nothing to review; for others a missing review is said, so it is seen and not guessed.
     if (!described || item.kind === "investigation") return undefined;
-    return { key: "reviewed", label, mark: MARKS.none, text: `${templateName(item, setup)} has no review step` };
+    return { key: "reviewed", label, mark: MARKS.none, text: `${workflowName(item, setup)} has no review step` };
   }
   const step = item.steps[at]!;
   const name = stepAgent(step, setup?.agents ?? []).name;
@@ -233,7 +233,7 @@ export function followUpText(item: ItemRecord): string | undefined {
   return followUp(item.text, said.headline, said.points, leadingFindings(said));
 }
 
-/** An investigation whose agent wrote evidence or a next step can start work from it, whatever its template. */
+/** An investigation whose agent wrote evidence or a next step can start work from it, whatever its workflow. */
 export const hasFindings = (item: ItemRecord): boolean => item.kind === "investigation" && leadingFindings(saidOf(item)?.said) !== undefined;
 
 /** What an item that ended on a no-change answer changed, and which steps ran: its answer is the result, and Build never started. */
@@ -286,7 +286,7 @@ function riskRow(item: ItemRecord): ResultRow | undefined {
 /** The card of an item that has ended: done, failed or stopped. */
 export function resultView(item: ItemRecord, setup: Setup | undefined): ResultView {
   if (answeredNoChange(item)) return { failure: undefined, words: wordsOf(item, setup), heading: "Done · no change needed", rows: [...noChangeRows(item), sentRow(item, setup)] };
-  // Without the template's own words for its steps (a record the snapshot does not describe), what a template lacks cannot be said.
+  // Without the workflow's own words for its steps (a record the snapshot does not describe), what a workflow lacks cannot be said.
   const described = item.steps.some((step) => step.doneWhen !== undefined);
   const failure = item.state === "done" ? undefined : failureLine(item);
   const words = wordsOf(item, setup);

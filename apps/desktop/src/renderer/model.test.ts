@@ -37,7 +37,7 @@ import { ITEMS, items, NOW, setup } from "./testing/sample.js";
 import { atLimit, fewRuns, noReading, payPerUse, planReport, quiet } from "./testing/usage.js";
 
 const titles = (list: readonly ItemRecord[]) => list.map((item) => item.title);
-const template = (id: string) => setup.templates.find((candidate) => candidate.id === id)!;
+const workflow = (id: string) => setup.workflows.find((candidate) => candidate.id === id)!;
 
 describe("test data", () => {
   it("matches the engine API schemas", () => {
@@ -89,10 +89,10 @@ const badgesOver = (list: readonly ItemRecord[]) => badgesOf(board(list).items, 
 
 describe("hiddenByRange", () => {
   const rows = [
-    { day: "2025-10-20", templateId: "builtin/quick-fix", repoIds: [], done: 2, failed: 1 },
-    { day: "2025-10-17", templateId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 },
-    { day: "2025-09-30", templateId: "builtin/quick-fix", repoIds: [], done: 5, failed: 2 },
-    { day: null, templateId: "builtin/quick-fix", repoIds: [], done: 10, failed: 3 },
+    { day: "2025-10-20", workflowId: "builtin/quick-fix", repoIds: [], done: 2, failed: 1 },
+    { day: "2025-10-17", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 },
+    { day: "2025-09-30", workflowId: "builtin/quick-fix", repoIds: [], done: 5, failed: 2 },
+    { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 10, failed: 3 },
   ] as unknown as Parameters<typeof hiddenByRange>[0];
 
   it("counts what each range leaves out: done on Done, failed on Failed, both elsewhere", () => {
@@ -130,10 +130,10 @@ describe("listsFinished", () => {
 describe("finishedIn", () => {
   it("adds up the done and failed counts of the days in the range; older days count for all time only", () => {
     const rows = [
-      { day: "2025-10-20", templateId: "builtin/quick-fix", repoIds: [], done: 2, failed: 1 },
-      { day: "2025-10-14", templateId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 },
-      { day: "2025-10-13", templateId: "builtin/quick-fix", repoIds: [], done: 5, failed: 0 },
-      { day: null, templateId: "builtin/quick-fix", repoIds: [], done: 10, failed: 3 },
+      { day: "2025-10-20", workflowId: "builtin/quick-fix", repoIds: [], done: 2, failed: 1 },
+      { day: "2025-10-14", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 },
+      { day: "2025-10-13", workflowId: "builtin/quick-fix", repoIds: [], done: 5, failed: 0 },
+      { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 10, failed: 3 },
     ] as unknown as Parameters<typeof finishedIn>[0];
     expect(finishedIn(rows, "today", NOW)).toEqual({ done: 2, failed: 1 });
     expect(finishedIn(rows, "7d", NOW)).toEqual({ done: 3, failed: 1 });
@@ -364,8 +364,8 @@ describe("cardStatus", () => {
 });
 
 describe("boardColumns", () => {
-  const columns = (templateId: string, list: readonly ItemRecord[]) =>
-    boardColumns(list, template(templateId)).map((column): [string, string[]] => [column.name, titles(column.items)]);
+  const columns = (workflowId: string, list: readonly ItemRecord[]) =>
+    boardColumns(list, workflow(workflowId)).map((column): [string, string[]] => [column.name, titles(column.items)]);
 
   it("has Queued, one column per step and Done", () => {
     expect(columns("builtin/plan-and-build", []).map(([name]) => name)).toEqual(["Queued", "Plan", "Build", "Run checks", "Review", "Done"]);
@@ -383,7 +383,7 @@ describe("boardColumns", () => {
     expect(columns("builtin/quick-fix", [ITEMS.verifying, ITEMS.done, ITEMS.failed, ITEMS.stopped]).map(([, list]) => list)).toEqual([[], [], ["Fix rounding in invoice totals"], ["Bump the Postgres driver", "Flaky checkout test", "Try a cache for prices"]]);
   });
 
-  it("keeps an item with more steps than its template in the last step column", () => {
+  it("keeps an item with more steps than its workflow in the last step column", () => {
     const long = { ...ITEMS.working, steps: [...ITEMS.working.steps, ...ITEMS.working.steps].map((step, index) => ({ ...step, state: index < 5 ? "passed" : "running" })) } as ItemRecord;
     expect(columns("builtin/emergency-investigator", [long]).map(([, list]) => list.length)).toEqual([0, 0, 0, 1, 0]);
   });

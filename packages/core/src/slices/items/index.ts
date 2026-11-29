@@ -6,7 +6,7 @@ export {
   EVENTS_FILE,
   ItemStore,
   loadHostId,
-  templateSnapshot,
+  workflowSnapshot,
   type CreateItem,
   type ItemListener,
   type ItemStoreOptions,

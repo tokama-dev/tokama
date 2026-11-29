@@ -1,7 +1,7 @@
 // Item and step records. Steps are stored inside their item, so the
 // item's schema version covers them.
 import { z } from "zod";
-import { AgentIdSchema, ConnectionIdSchema, DecisionIdSchema, EpochMsSchema, ItemIdSchema, RepoIdSchema, TemplateRefSchema } from "./ids.js";
+import { AgentIdSchema, ConnectionIdSchema, DecisionIdSchema, EpochMsSchema, ItemIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
 import { AgentCallErrorKindSchema } from "./usage.js";
 
 /** The board column a step counts as. */
@@ -127,7 +127,7 @@ export const ReviewSaidSchema = z.strictObject({
   moreMustFix: z.int().nonnegative(),
 });
 
-/** What the last step of a findings template said: the evidence behind its answer and the next step it recommends. */
+/** What the last step of a findings workflow said: the evidence behind its answer and the next step it recommends. */
 export const FindingsSaidSchema = z.strictObject({
   evidence: z.array(PlacedNoteSchema).max(MAX_EVIDENCE),
   /** EVIDENCE lines past the ones carried. */
@@ -155,7 +155,7 @@ export const SaidSchema = z.strictObject({
   plan: PlanSummarySchema.optional(),
   /** Present exactly when the step is a reviewer step: empty when the agent wrote no MUST line. Absent otherwise and in older records. */
   review: ReviewSaidSchema.optional(),
-  /** Present exactly when the step is the last of a template that finishes with findings: empty when the agent wrote none. Absent otherwise and in older records. */
+  /** Present exactly when the step is the last of a workflow that finishes with findings: empty when the agent wrote none. Absent otherwise and in older records. */
   findings: FindingsSaidSchema.optional(),
 });
 
@@ -225,7 +225,7 @@ export const StepRecordSchema = z.strictObject({
   /** Absent for steps Tokama runs itself, such as checks. */
   agentId: AgentIdSchema.optional(),
   data: DataRuleSchema,
-  /** What ends the step, as its template says; absent when the snapshot does not describe the step. */
+  /** What ends the step, as its workflow says; absent when the snapshot does not describe the step. */
   doneWhen: DoneWhenSchema.optional(),
   uses: ConnectionUsesSchema.optional(),
   /** One line about the step in its current state, on every step: what it waits for, how it ended. */
@@ -370,8 +370,8 @@ export const ItemRecordSchema = z.strictObject({
   schemaVersion: z.literal(ITEM_SCHEMA_VERSION),
   id: ItemIdSchema,
   kind: ItemKindSchema,
-  /** The template's ref: `<repo>/<id>` or `builtin/<id>`. */
-  templateId: TemplateRefSchema,
+  /** The workflow's ref: `<repo>/<id>` or `builtin/<id>`. */
+  workflowId: WorkflowRefSchema,
   title: z.string().min(1).max(200),
   /** What the engineer asked for: the description or the pasted alert. */
   text: z.string().max(4000),

@@ -8,7 +8,7 @@ import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { shortModel } from "../format/model.js";
 import { firstTry, perRunOf } from "../insights/model-record.js";
 import { useUsage } from "../insights/useUsage.js";
-import { TemplateIcon } from "../shell/TemplateIcon.js";
+import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { AgentIcon } from "../agent/AgentRing.js";
 import { cliName } from "../model.js";
 import { BackendMark } from "../ui/agent.js";
@@ -212,7 +212,7 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
     <article aria-label={agent.name}>
       <header className="agent-head">
         <span className="agent-head-icon">
-          <TemplateIcon icon={agent.icon} color={undefined} size={20} />
+          <WorkflowIcon icon={agent.icon} color={undefined} size={20} />
         </span>
         <div className="agent-head-text">
           <h2 className="ellipsis">{agent.name}</h2>

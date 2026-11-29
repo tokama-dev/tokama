@@ -4,10 +4,10 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../kernel/clock/index.js";
-import { HostIdSchema, ItemIdSchema, parseTemplateRecord, type ItemId, type RepoId, type StoredItem } from "../../kernel/schemas/index.js";
+import { HostIdSchema, ItemIdSchema, parseWorkflowRecord, type ItemId, type RepoId, type StoredItem } from "../../kernel/schemas/index.js";
 import { readLog, type LogFs } from "./log.js";
-import { EVENTS_FILE, ItemStore, loadHostId, templateSnapshot } from "./store.js";
-import { BUILD, HOST, OTHER_HOST, T0, TEMPLATE } from "./testing/events.js";
+import { EVENTS_FILE, ItemStore, loadHostId, workflowSnapshot } from "./store.js";
+import { BUILD, HOST, OTHER_HOST, T0, WORKFLOW } from "./testing/events.js";
 
 let home: string;
 beforeEach(() => {
@@ -17,7 +17,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const input = { template: TEMPLATE, title: "Fix the checkout timeout", text: "Times out", repoIds: ["orders-api" as RepoId] };
+const input = { workflow: WORKFLOW, title: "Fix the checkout timeout", text: "Times out", repoIds: ["orders-api" as RepoId] };
 
 function openStore(options: { fs?: LogFs; hostId?: typeof HOST } = {}) {
   return ItemStore.open({ home, hostId: options.hostId ?? HOST, clock: manualClock(T0), ...(options.fs && { fs: options.fs }) });
@@ -41,17 +41,17 @@ describe("ItemStore", () => {
     expect(statSync(join(home, "items")).mode & 0o777).toBe(0o700);
     expect(statSync(join(home, "items", item.id)).mode & 0o777).toBe(0o700);
     expect(statSync(logFile(item.id)).mode & 0o777).toBe(0o600);
-    expect(item.template).toEqual(templateSnapshot(TEMPLATE));
+    expect(item.workflow).toEqual(workflowSnapshot(WORKFLOW));
     expect(store.itemDir(item.id)).toBe(join(home, "items", item.id));
   });
 
-  it("reads a stored version 1 template record as version 2 and leaves the stored copy and its hash alone", () => {
-    const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "kernel", "schemas", "testing", "fixtures", "template-snapshot-v1.json"), "utf8")) as { sha256: string; record: Record<string, unknown> };
-    const parsed = parseTemplateRecord(fixture.record);
+  it("reads a stored version 1 workflow record as version 2 and leaves the stored copy and its hash alone", () => {
+    const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "kernel", "schemas", "testing", "fixtures", "workflow-snapshot-v1.json"), "utf8")) as { sha256: string; record: Record<string, unknown> };
+    const parsed = parseWorkflowRecord(fixture.record);
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
     expect(parsed.value).toEqual({ ...fixture.record, schemaVersion: 2 });
     // The log keeps the JSON as it was written: its hash is the one the item recorded.
-    expect(templateSnapshot(fixture.record as never).sha256).toBe(fixture.sha256);
+    expect(workflowSnapshot(fixture.record as never).sha256).toBe(fixture.sha256);
     expect(fixture.record["schemaVersion"]).toBe(1);
   });
 
@@ -301,11 +301,11 @@ it("ignores entries in the items folder that are not item folders", () => {
   expect(ItemIdSchema.safeParse(reopened.list()[0]?.id).success).toBe(true);
 });
 
-describe("templateSnapshot", () => {
+describe("workflowSnapshot", () => {
   // Known vector: the full SHA-256 hex of the canonical JSON (keys sorted, undefined left out).
   // Stored items carry it, so the format must not change.
   it("is the SHA-256 hex of the record's canonical JSON", () => {
-    const record = { steps: [{ id: "s1" }], name: "Fix", id: "t1", gone: undefined } as unknown as Parameters<typeof templateSnapshot>[0];
-    expect(templateSnapshot(record).sha256).toBe("b424242a8e77a9e2ba7f5c96043af1ec603ff596bf9bfde6534934189df73f1d");
+    const record = { steps: [{ id: "s1" }], name: "Fix", id: "t1", gone: undefined } as unknown as Parameters<typeof workflowSnapshot>[0];
+    expect(workflowSnapshot(record).sha256).toBe("b424242a8e77a9e2ba7f5c96043af1ec603ff596bf9bfde6534934189df73f1d");
   });
 });

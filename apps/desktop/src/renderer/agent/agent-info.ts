@@ -1,5 +1,5 @@
 // What the agent label and its tooltip show about the agent of one step of an item: its names, who
-// owns it and what it may do. The template step carries what the engine resolved for it (the same
+// owns it and what it may do. The workflow step carries what the engine resolved for it (the same
 // agent the step runs); the setup's agent list fills in what that lacks.
 import type { AiCliId, ItemRecord, Setup } from "@tokama/core";
 import { type StepAgent, stepAgent } from "../drawer/describe.js";
@@ -27,13 +27,13 @@ export interface AgentAccess {
 }
 
 /** The agent of the item's step at `index`; undefined for a step Tokama runs itself (checks). */
-export function agentInfo(item: Pick<ItemRecord, "templateId" | "steps">, index: number, setup: Setup | undefined): AgentInfo | undefined {
+export function agentInfo(item: Pick<ItemRecord, "workflowId" | "steps">, index: number, setup: Setup | undefined): AgentInfo | undefined {
   const step = item.steps[index];
   if (step?.agentId === undefined) return undefined;
   const agents = setup?.agents ?? [];
   const listed = agents.find((agent) => agent.id === step.agentId);
-  const templateStep = setup?.templates.find((template) => template.id === item.templateId)?.steps[index];
-  const resolved = templateStep?.agentId === step.agentId ? templateStep.agentAccess : undefined;
+  const workflowStep = setup?.workflows.find((workflow) => workflow.id === item.workflowId)?.steps[index];
+  const resolved = workflowStep?.agentId === step.agentId ? workflowStep.agentAccess : undefined;
   return {
     id: step.agentId,
     name: resolved?.name ?? stepAgent(step, agents).name,
@@ -52,7 +52,7 @@ export function agentInfo(item: Pick<ItemRecord, "templateId" | "steps">, index:
  * The agent that works the item now: its row's breathing badge and the rail's AI tool rings both
  * follow this. None while the item waits, ended, or runs a step Tokama checks itself.
  */
-export function workingAgent(item: Pick<ItemRecord, "templateId" | "state" | "steps">, setup: Setup | undefined): AgentInfo | undefined {
+export function workingAgent(item: Pick<ItemRecord, "workflowId" | "state" | "steps">, setup: Setup | undefined): AgentInfo | undefined {
   return item.state === "running" && rowMark(item).word === "running" ? agentInfo(item, currentStep(item) ?? 0, setup) : undefined;
 }
 

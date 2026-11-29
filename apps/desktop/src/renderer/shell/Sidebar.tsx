@@ -11,7 +11,7 @@ import type { Section } from "../useViewState.js";
 import { EngineHealth, StaleEngineNote } from "./ConnectionStatus.js";
 import { pickChip, type SidebarChipCandidate } from "./sidebar-chip.js";
 import { AllWorkIcon, RepoIcon } from "../ui/icons.js";
-import { TemplateIcon } from "./TemplateIcon.js";
+import { WorkflowIcon } from "./WorkflowIcon.js";
 import { Button } from "../ui/Button.js";
 import { StatusCounts } from "../ui/Badge.js";
 import { Tooltip } from "../ui/Tooltip.js";
@@ -53,7 +53,7 @@ export interface SidebarProps {
   readonly onToggleSection: (section: Section) => void;
   /** "+ New work": opens the input as it is. */
   readonly onNewWork: () => void;
-  /** The "+" on a workflow row (that template) or a repo row (that repo): opens the input filled in. */
+  /** The "+" on a workflow row (that workflow) or a repo row (that repo): opens the input filled in. */
   readonly onStartIn: (view: View) => void;
   /** "+ Add repo": opens the folder picker. */
   readonly onAddRepo: () => void;
@@ -71,7 +71,7 @@ export interface SidebarProps {
 
 export function Sidebar(props: SidebarProps) {
   const { id, connection, setup, items, counts, stale, now, view, onSelectView, collapsed, onToggleSection, onNewWork, onStartIn, onAddRepo, onEditRepo, onRemoveRepo, chips = [], foot } = props;
-  const workflows = (setup?.templates ?? []).map((template) => ({ view: { kind: "workflow", id: template.id } as const, name: template.name, icon: <TemplateIcon icon={template.icon} color={template.color} /> }));
+  const workflows = (setup?.workflows ?? []).map((workflow) => ({ view: { kind: "workflow", id: workflow.id } as const, name: workflow.name, icon: <WorkflowIcon icon={workflow.icon} color={workflow.color} /> }));
   const repos = (setup?.repos ?? []).map((repo) => ({ view: { kind: "repo", id: repo.id } as const, name: repo.id, removable: repo.sample !== true }));
   // A removed repo's row takes the focus with it: "+ Add repo" gets it instead of the page.
   const addRepo = useRef<HTMLButtonElement>(null);
@@ -83,7 +83,7 @@ export function Sidebar(props: SidebarProps) {
     if (shrank && (document.activeElement === null || document.activeElement === document.body)) addRepo.current?.focus();
   }, [repoCount]);
   const chip = pickChip(chips);
-  const badges = (inScope: (entry: Pick<ItemRecord, "templateId" | "repoIds">) => boolean) => badgesOf(items.filter(inScope), counts.filter(inScope), now);
+  const badges = (inScope: (entry: Pick<ItemRecord, "workflowId" | "repoIds">) => boolean) => badgesOf(items.filter(inScope), counts.filter(inScope), now);
   const row = (entry: { readonly view: View; readonly name: string }, icon: ReactNode, startLabel: string, mono = false, menu?: ReactNode) => (
     <Row
       key={viewKey(entry.view)}

@@ -286,7 +286,7 @@
   font-size: var(--text-md);
 }
 
-/* "Also read" is off for a template that works in one repo: dashed, so it reads as switched off and not as missing. */
+/* "Also read" is off for a workflow that works in one repo: dashed, so it reads as switched off and not as missing. */
 .np-trigger:disabled {
   border-style: dashed;
   background: transparent;

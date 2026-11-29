@@ -1,7 +1,7 @@
 // What the Needs you page lists: every item that waits for the engineer, oldest first, with what
 // its row says about the decision. Pure functions that take the clock as an argument.
 import type { AiCliId, Decision, ItemRecord, Setup, StepRecord } from "@tokama/core";
-import { stepAgent, type StepAgent, templateOf } from "../drawer/describe.js";
+import { stepAgent, type StepAgent, workflowOf } from "../drawer/describe.js";
 import { ago, formatDuration } from "../format/duration.js";
 import { timeOf } from "../model.js";
 
@@ -49,7 +49,7 @@ export function needsYouRows(items: readonly ItemRecord[], setup: Setup | undefi
       const decision = item.decision;
       const at = waitingStep(item, decision);
       const agent = at === undefined ? undefined : stepAgent(at.step, agents);
-      const template = templateOf(item, setup);
+      const workflow = workflowOf(item, setup);
       const time = timeOf(item, now);
       const asked = askedAt(at?.step);
       const cliId = at?.step.agentId === undefined ? undefined : agents.find((candidate) => candidate.id === at.step.agentId)?.cliId;
@@ -59,7 +59,7 @@ export function needsYouRows(items: readonly ItemRecord[], setup: Setup | undefi
         stepLine: at === undefined ? undefined : `step ${at.index + 1} of ${item.steps.length} · ${at.step.name}`,
         agent,
         cliId,
-        workflow: { name: template?.name ?? item.templateId, icon: template?.icon, color: template?.color },
+        workflow: { name: workflow?.name ?? item.workflowId, icon: workflow?.icon, color: workflow?.color },
         since: ago(now - item.createdAt),
         sinceTitle: time.title,
         waits: asked === undefined ? undefined : formatDuration(now - asked, "minutes"),      };

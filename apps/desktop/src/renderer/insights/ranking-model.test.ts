@@ -11,13 +11,13 @@ const step = (index: number) => planReport.week!.steps[index]!;
 describe("ranking-model: the tree", () => {
   it("groups a tool's steps into workflows, with the steps under each, most used first at both levels", () => {
     const claude = listFor(planReport, "claude-code");
-    expect(claude.workflows.map((node) => [node.templateId, node.text, node.facts])).toEqual([["builtin/plan-and-build", "~43%", "33 runs · 12 items"]]);
+    expect(claude.workflows.map((node) => [node.workflowId, node.text, node.facts])).toEqual([["builtin/plan-and-build", "~43%", "33 runs · 12 items"]]);
     expect(claude.workflows[0]?.steps.map((node) => [node.stepName, node.agentId, node.model, node.text, node.facts])).toEqual([
       ["Build", "local-builder", "sonnet", "~25%", "19 runs · 12 items"],
       ["Plan", "architect", "opus", "~19%", "14 runs · 12 items"],
     ]);
     // Plan and build on Codex CLI is a node of Codex CLI's tree: shares of two tools never add.
-    expect(listFor(planReport, "codex-cli").workflows.map((node) => [node.templateId, node.text])).toEqual([["builtin/plan-and-build", "~15%"]]);
+    expect(listFor(planReport, "codex-cli").workflows.map((node) => [node.workflowId, node.text])).toEqual([["builtin/plan-and-build", "~15%"]]);
   });
 
   it("lists a step's items, then what the rest took together as the part of the step the items leave", () => {
@@ -69,10 +69,10 @@ describe("ranking-model: the tree", () => {
   });
 
   it("counts the top 8 by workflow, whatever its steps", () => {
-    const steps = Array.from({ length: LIST_ROWS + 2 }, (_, n) => ({ ...step(1), templateId: `flow-${n}`, sharePercent: 10 - n * 0.4 }));
+    const steps = Array.from({ length: LIST_ROWS + 2 }, (_, n) => ({ ...step(1), workflowId: `flow-${n}`, sharePercent: 10 - n * 0.4 }));
     const many = { ...planReport, week: { ...planReport.week!, steps } } as UsageReport;
     expect(listFor(many, "claude-code").workflows).toHaveLength(LIST_ROWS + 2);
-    expect(listFor(many, "claude-code").workflows.map((node) => node.templateId).slice(0, 2)).toEqual(["flow-0", "flow-1"]);
+    expect(listFor(many, "claude-code").workflows.map((node) => node.workflowId).slice(0, 2)).toEqual(["flow-0", "flow-1"]);
   });
 });
 
@@ -81,7 +81,7 @@ describe("ranking-model: the Item view", () => {
     const claude = listFor(planReport, "claude-code", "item");
     expect(claude.workflows).toEqual([]);
     expect(claude.rows.filter((row) => row.kind === "item")).toHaveLength(12);
-    expect(claude.rows[0]).toMatchObject({ templateId: "builtin/plan-and-build", agentIds: ["architect", "local-builder"] });
-    expect(claude.rows.filter((row) => row.kind === "helpers").map((row) => [row.templateId, row.agentIds])).toEqual([[undefined, undefined]]);
+    expect(claude.rows[0]).toMatchObject({ workflowId: "builtin/plan-and-build", agentIds: ["architect", "local-builder"] });
+    expect(claude.rows.filter((row) => row.kind === "helpers").map((row) => [row.workflowId, row.agentIds])).toEqual([[undefined, undefined]]);
   });
 });

@@ -13,7 +13,7 @@ import {
   createRunLoop,
   ItemStore,
   loadHostId,
-  parseTemplateRecord,
+  parseWorkflowRecord,
   posixProcessTable,
   type RepoId,
   systemClock,
@@ -124,8 +124,8 @@ function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
-const template = (file: string) =>
-  parseTemplateRecord({
+const workflow = (file: string) =>
+  parseWorkflowRecord({
     schemaVersion: 2,
     ref: "builtin/quick-fix",
     id: "quick-fix",
@@ -188,9 +188,9 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
     runtime: () => scripted({ [MERGE_TITLE]: ["greeting.txt", "hello world\n"], [DISCARD_TITLE]: ["notes.txt", "two\n"] }),
   });
   for (const [title, file] of [[MERGE_TITLE, "greeting.txt"], [DISCARD_TITLE, "notes.txt"]] as const) {
-    const parsed = template(file);
-    if (!parsed.ok) throw new Error("the fixture template does not parse");
-    const started = await loop.startItem({ template: parsed.value, repoId: config.id, text: title });
+    const parsed = workflow(file);
+    if (!parsed.ok) throw new Error("the fixture workflow does not parse");
+    const started = await loop.startItem({ workflow: parsed.value, repoId: config.id, text: title });
     if (!started.ok) throw new Error(started.error.message);
     await loop.settled(started.value);
     if (store.get(started.value)?.state !== "done") throw new Error(`the seeded item did not end done: ${JSON.stringify(store.get(started.value)?.outcome)}`);

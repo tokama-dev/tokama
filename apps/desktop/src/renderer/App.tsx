@@ -268,7 +268,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   }, [bridge, connected]);
   const problems = useMemo(() => healthProblemsOf(setup?.health, toolsPath), [setup, toolsPath]);
   const editedRepo = setup?.repos.find((repo) => repo.id === editingRepo);
-  const views = useViewState((view) => view.kind === "all" || (view.kind === "workflow" ? setup?.templates : setup?.repos)?.some((entry) => entry.id === view.id) === true, {
+  const views = useViewState((view) => view.kind === "all" || (view.kind === "workflow" ? setup?.workflows : setup?.repos)?.some((entry) => entry.id === view.id) === true, {
     view: initial.lastView,
     filter: initial.lastFilter,
     collapsed: initial.collapsedSections,
@@ -374,7 +374,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           checkFailed,
           checking,
           repos: setup.repos,
-          templates: setup.templates,
+          workflows: setup.workflows,
           started: setupDone,
           firstItem: firstRun === undefined || firstRun.itemId !== firstId ? undefined : { text: firstRun.text, repoId: firstRun.repoId },
           mac: isMac(),
@@ -382,10 +382,10 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
         checking={checking}
         onCheckAgain={() => void checkAgain()}
         onAddRepo={() => void pickRepoFolder()}
-        onStart={(prefill) => openComposer({ ...(prefill.templateId !== undefined && { templateId: prefill.templateId }), repoId: prefill.repoId, text: prefill.text })}
+        onStart={(prefill) => openComposer({ ...(prefill.workflowId !== undefined && { workflowId: prefill.workflowId }), repoId: prefill.repoId, text: prefill.text })}
         onAct={(id) => {
-          if (id === "open-templates") {
-            setSettingsPage("templates");
+          if (id === "open-workflows") {
+            setSettingsPage("workflows");
             setSettingsAgent(undefined);
             setPage("settings");
           } else setEditingRepo(setup.repos[0]?.id);
@@ -399,7 +399,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   // A ready update: a chip at the sidebar's foot, or an icon in the rail while the sidebar is closed.
   // Running items block the restart, so the chip's panel lists them.
   const update = useUpdate(bridge);
-  const runningNow = useMemo(() => runningItems(items, setup?.templates), [items, setup]);
+  const runningNow = useMemo(() => runningItems(items, setup?.workflows), [items, setup]);
   // The rail's AI tool icons breathe while an agent works on them: from every item, not the filtered list.
   const workingTools = useMemo(() => runningTools(items, setup), [items, setup]);
   const updateView = update === undefined ? undefined : updateChip(update, runningNow.length, onLinux());
@@ -473,7 +473,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     const reply = await bridge.command({ type: "remove_repo", repoId });
     return reply.ok ? undefined : reply.error.message;
   };
-  const startIn = (target: View) => openComposer(target.kind === "workflow" ? { templateId: target.id } : target.kind === "repo" ? { repoId: target.id } : undefined);
+  const startIn = (target: View) => openComposer(target.kind === "workflow" ? { workflowId: target.id } : target.kind === "repo" ? { repoId: target.id } : undefined);
 
   // Pinned below the board and the Needs you page, so New work keeps working from either.
   const composerNode = setup !== undefined && setup.repos.length > 0 && connection.status !== "failed" && aiBlock === undefined && (
@@ -538,7 +538,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   const drawerOpen = itemShown && !full;
   const fit = fitPanels(windowWidth, { sidebarOpen: panelOpen, drawerOpen, sidebar: chosen.sidebar, drawer: chosen.drawer });
   const { view } = views;
-  const backTo = page === "needs-you" ? TEXT.needsYou : view.kind === "all" ? TEXT.allWork : view.kind === "workflow" ? (setup?.templates.find((entry) => entry.id === view.id)?.name ?? view.id) : view.id;
+  const backTo = page === "needs-you" ? TEXT.needsYou : view.kind === "all" ? TEXT.allWork : view.kind === "workflow" ? (setup?.workflows.find((entry) => entry.id === view.id)?.name ?? view.id) : view.id;
   const widths = { "--sidebar-w": `${fit.sidebar}px`, "--drawer-w": `${fit.drawer}px` } as CSSProperties;
   return (
     <div className="shell" style={widths} data-drawer-floating={fit.floating ? "true" : undefined}>
@@ -685,7 +685,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           onOpenAgent={openAgent}
           composer={composerNode}
           checklist={checklistNode === undefined ? undefined : { node: setupDone ? <div className="gs-above">{checklistNode}</div> : checklistNode, where: setupDone ? "above" : "instead" }}
-          doneLine={showLine ? <SetupDoneLine workflow={setup?.templates.find((template) => template.id === firstOpen?.templateId)?.name} onClose={() => saveStarted({ ...started, lineClosed: true })} /> : undefined}
+          doneLine={showLine ? <SetupDoneLine workflow={setup?.workflows.find((workflow) => workflow.id === firstOpen?.workflowId)?.name} onClose={() => saveStarted({ ...started, lineClosed: true })} /> : undefined}
         />
       )}
       {addingRepo !== undefined && (

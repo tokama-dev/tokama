@@ -37,7 +37,7 @@ export interface Row extends Measure {
   readonly cliId: AiCliId;
   readonly name: string;
   /** The workflow of an item row. */
-  readonly templateId?: string;
+  readonly workflowId?: string;
   /** The agents of an item row, each once. */
   readonly agentIds?: readonly string[];
   /** The model's full id, for a helpers row. */
@@ -63,7 +63,7 @@ export interface StepNode extends Measure {
 /** A workflow's use of one AI tool: its steps summed. */
 export interface WorkflowNode extends Measure {
   readonly key: string;
-  readonly templateId: string;
+  readonly workflowId: string;
   readonly cliId: AiCliId;
   readonly facts: string;
   readonly steps: readonly StepNode[];
@@ -129,7 +129,7 @@ function stepNode(step: StepRow, plan: CliPlan | undefined): StepNode {
   const restText = own.unit === "tokens" ? formatTokens(Math.round(rest)) : own.unit === "limit" ? limitShare(rest) : own.unit === "use" ? usePercent(rest) : formatCost(rest, step.costEstimated);
   return {
     ...own,
-    key: `step:${step.templateId}:${step.stepId}:${step.agentId}:${step.cliId}:${step.model}`,
+    key: `step:${step.workflowId}:${step.stepId}:${step.agentId}:${step.cliId}:${step.model}`,
     cliId: step.cliId,
     stepName: step.stepName,
     agentId: step.agentId,
@@ -143,7 +143,7 @@ function stepNode(step: StepRow, plan: CliPlan | undefined): StepNode {
 /** The tree of one tool's steps: a node per workflow, its steps under it, each level most used first. */
 function workflowNodes(steps: readonly StepRow[], items: Week["items"], plan: CliPlan | undefined): WorkflowNode[] {
   const groups = new Map<string, StepRow[]>();
-  for (const step of steps) groups.set(step.templateId, [...(groups.get(step.templateId) ?? []), step]);
+  for (const step of steps) groups.set(step.workflowId, [...(groups.get(step.workflowId) ?? []), step]);
   return [...groups.values()].map((group): WorkflowNode => {
     const first = group[0]!;
     const own = measure(
@@ -159,11 +159,11 @@ function workflowNodes(steps: readonly StepRow[], items: Week["items"], plan: Cl
     );
     return {
       ...own,
-      key: `workflow:${first.templateId}:${first.cliId}`,
-      templateId: first.templateId,
+      key: `workflow:${first.workflowId}:${first.cliId}`,
+      workflowId: first.workflowId,
       cliId: first.cliId,
       // Steps of one workflow can run on different items, so the items are counted once, from the item rows.
-      facts: `${plural(sum(group.map((step) => step.runs)), "run")} · ${itemsText(items.filter((item) => item.cliId === first.cliId && item.templateId === first.templateId).length, items.length >= REPORT_ITEM_CAP)}`,
+      facts: `${plural(sum(group.map((step) => step.runs)), "run")} · ${itemsText(items.filter((item) => item.cliId === first.cliId && item.workflowId === first.workflowId).length, items.length >= REPORT_ITEM_CAP)}`,
       steps: group.map((step) => stepNode(step, plan)).sort(byValue),
     };
   }).sort(byValue);
@@ -211,7 +211,7 @@ export function listsOf(week: Week, clis: readonly CliPlan[], group: Group, only
           kind: "item",
           cliId,
           name: item.title,
-          templateId: item.templateId,
+          workflowId: item.workflowId,
           itemId: item.itemId,
           agentIds: item.agents,
           facts: plural(item.runs, "run"),

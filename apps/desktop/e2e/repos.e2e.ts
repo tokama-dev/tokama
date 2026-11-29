@@ -215,7 +215,7 @@ flow(
     for (const reserved of ["builtin", "personal"]) {
       await id.fill(reserved);
       await add.getByRole("button", { name: "Add repo" }).click();
-      await add.getByText(`The id '${reserved}' is reserved: template names start with builtin/ and personal/. Pick another id.`).waitFor();
+      await add.getByText(`The id '${reserved}' is reserved: workflow names start with builtin/ and personal/. Pick another id.`).waitFor();
     }
     expect(existsSync(join(home, ".tokama", "repos.yaml"))).toBe(false);
     await id.fill("billing");

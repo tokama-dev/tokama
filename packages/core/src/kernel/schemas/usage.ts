@@ -200,10 +200,10 @@ export const CliPlanSchema = z.strictObject({
 
 const tokens = z.int().nonnegative();
 /**
- * The workflow key exactly as item records carry it, so clients match it with the setup's templates
+ * The workflow key exactly as item records carry it, so clients match it with the setup's workflows
  * the same way they match items.
  */
-const templateId = z.string().min(1).max(200);
+const workflowId = z.string().min(1).max(200);
 
 /** Which weekly window a report's `week` block covers: the one running now, or the one before it. */
 export const UsageWindowSchema = z.enum(["current", "previous"]);
@@ -244,7 +244,7 @@ const RetryCauseSchema = z.strictObject({
   command: text(500).optional(),
   /** The item's repo, when it has one. */
   repoId: RepoIdSchema.optional(),
-  templateId,
+  workflowId,
   /** The step that ran again. */
   stepId: StepIdSchema,
   agentId: AgentIdSchema,
@@ -349,7 +349,7 @@ export const UsageReportSchema = z.strictObject({
       steps: z
         .array(
           z.strictObject({
-            templateId,
+            workflowId,
             stepId: StepIdSchema,
             stepName: text(100),
             agentId: AgentIdSchema,
@@ -371,7 +371,7 @@ export const UsageReportSchema = z.strictObject({
         )
         .max(100),
       /** The items that used most, at most 50, one row per item and AI CLI. */
-      items: z.array(z.strictObject({ ...ItemRowShape, templateId, cliId: AiCliIdSchema, /** Each agent that ran on this AI CLI for the item, once, in the order it first ran. */ agents: z.array(AgentIdSchema).max(20) })).max(50),
+      items: z.array(z.strictObject({ ...ItemRowShape, workflowId, cliId: AiCliIdSchema, /** Each agent that ran on this AI CLI for the item, once, in the order it first ran. */ agents: z.array(AgentIdSchema).max(20) })).max(50),
       /** Tokama's own helper calls. */
       helpers: z.array(z.strictObject({ cliId: AiCliIdSchema, model: modelName, calls: count, tokens, tokamaPercent: limitPercent, sharePercent: limitPercent.optional(), costUsd: usd.optional() })).max(20),
       /** What repeated attempts took, per AI CLI. `tokens`, `sharePercent` and `costUsd` hold every retry, also those under no cause. */
@@ -384,7 +384,7 @@ export const UsageReportSchema = z.strictObject({
    * Per step, how each model did over the last 90 days. A model has a row from 5 runs, and a step
    * only when at least two models have one.
    */
-  stepModels: z.array(z.strictObject({ templateId, stepId: StepIdSchema, stepName: text(100), models: z.array(ModelRecordSchema).min(2).max(20) })).max(100).optional(),
+  stepModels: z.array(z.strictObject({ workflowId, stepId: StepIdSchema, stepName: text(100), models: z.array(ModelRecordSchema).min(2).max(20) })).max(100).optional(),
   /** The same per agent over the last 90 days: from 5 runs per model, one model is enough. */
   agentModels: z.array(z.strictObject({ agentId: AgentIdSchema, models: z.array(ModelRecordSchema).min(1).max(20) })).max(100).optional(),
 });

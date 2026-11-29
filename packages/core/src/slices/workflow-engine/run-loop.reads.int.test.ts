@@ -6,7 +6,7 @@ import { systemClock } from "../../kernel/clock/index.js";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
-import { HostIdSchema, TemplateRecordSchema, type AgentId, type ItemId, type ReadRef, type RepoId, type StoredItem, type TemplateRecord } from "../../kernel/schemas/index.js";
+import { HostIdSchema, WorkflowRecordSchema, type AgentId, type ItemId, type ReadRef, type RepoId, type StoredItem, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import type { Agent, Repo } from "../config/index.js";
 import { EVENTS_FILE, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { createReadCopy, readCopyPath } from "../worktrees/index.js";
@@ -63,8 +63,8 @@ const agent = (cliId: "ollama" | "claude-code"): Agent => ({
   owner: { kind: "builtin" },
 }) as Agent;
 
-const ask = (picked: "read" | "edit" = "read", data: "none" | "repo-and-diff" = "none"): TemplateRecord =>
-  TemplateRecordSchema.parse({
+const ask = (picked: "read" | "edit" = "read", data: "none" | "repo-and-diff" = "none"): WorkflowRecord =>
+  WorkflowRecordSchema.parse({
     schemaVersion: 2,
     ref: picked === "read" ? "builtin/ask" : "builtin/quick-fix",
     id: picked === "read" ? "ask" : "quick-fix",
@@ -98,8 +98,8 @@ async function readRef(id: string, commit?: string): Promise<ReadRef> {
   return { repoId: id as RepoId, baseBranch: "main", commit: commit ?? (await plain(repo.path, "rev-parse", "main")).trim() };
 }
 
-async function start(loop: RunLoop, reads: readonly ReadRef[], template = ask()): Promise<ItemId> {
-  const started = await loop.startItem({ template, repoId: "orders-api" as RepoId, text: "Why is the name cut at 40 characters?", ...(reads.length > 0 && { reads }) });
+async function start(loop: RunLoop, reads: readonly ReadRef[], workflow = ask()): Promise<ItemId> {
+  const started = await loop.startItem({ workflow, repoId: "orders-api" as RepoId, text: "Why is the name cut at 40 characters?", ...(reads.length > 0 && { reads }) });
   if (!started.ok) throw new Error(started.error.message);
   await loop.settled(started.value);
   return started.value;
@@ -283,13 +283,13 @@ describe("an Ask item that reads other repos", () => {
     expect(item(id).steps[0]!.attempts[0]).not.toHaveProperty("opened");
   });
 
-  it("refuses reads on a template that edits, and a repo that is not set up", SLOW, async () => {
+  it("refuses reads on a workflow that edits, and a repo that is not set up", SLOW, async () => {
     const loop = engine(fakeRuntime([says("x")]));
-    const edit = await loop.startItem({ template: ask("edit"), repoId: "orders-api" as RepoId, text: "x", reads: [await readRef("payments-api")] });
+    const edit = await loop.startItem({ workflow: ask("edit"), repoId: "orders-api" as RepoId, text: "x", reads: [await readRef("payments-api")] });
     expect(edit).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
-    const unknown = await loop.startItem({ template: ask(), repoId: "orders-api" as RepoId, text: "x", reads: [{ repoId: "billing" as RepoId, baseBranch: "main", commit: "a".repeat(40) }] });
+    const unknown = await loop.startItem({ workflow: ask(), repoId: "orders-api" as RepoId, text: "x", reads: [{ repoId: "billing" as RepoId, baseBranch: "main", commit: "a".repeat(40) }] });
     expect(unknown).toMatchObject({ ok: false, error: { code: "read_repo_unknown" } });
-    const own = await loop.startItem({ template: ask(), repoId: "orders-api" as RepoId, text: "x", reads: [await readRef("orders-api")] });
+    const own = await loop.startItem({ workflow: ask(), repoId: "orders-api" as RepoId, text: "x", reads: [await readRef("orders-api")] });
     expect(own).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     await loop.close();
   });

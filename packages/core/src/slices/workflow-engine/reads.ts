@@ -1,15 +1,15 @@
 // An item that reads several repos: who may, which repos, and what the agent opened in each.
 import { posix } from "node:path";
-import type { AgentCallEvent, CommandErrorCode, RepoId, TemplateRecord } from "../../kernel/schemas/index.js";
+import type { AgentCallEvent, CommandErrorCode, RepoId, WorkflowRecord } from "../../kernel/schemas/index.js";
 import { MAX_READ_REPOS } from "../../kernel/schemas/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { SANDBOX_PLACEHOLDER_PATHS } from "../../kernel/sandbox/index.js";
 
-/** The template that may read other repos in the alpha. Others that only read are one line away. */
-const READING_TEMPLATES: readonly string[] = ["builtin/ask"];
+/** The workflow that may read other repos in the alpha. Others that only read are one line away. */
+const READING_WORKFLOWS: readonly string[] = ["builtin/ask"];
 
-/** True when the template may be started with `readRepoIds`: it only reads, and it is one of the reading templates. */
-export const mayReadRepos = (template: Pick<TemplateRecord, "ref" | "uses">): boolean => template.uses.repos.picked === "read" && READING_TEMPLATES.includes(template.ref);
+/** True when the workflow may be started with `readRepoIds`: it only reads, and it is one of the reading workflows. */
+export const mayReadRepos = (workflow: Pick<WorkflowRecord, "ref" | "uses">): boolean => workflow.uses.repos.picked === "read" && READING_WORKFLOWS.includes(workflow.ref);
 
 export interface ReadsRefusal {
   readonly code: CommandErrorCode;
@@ -23,20 +23,20 @@ export interface ReadRepoFacts {
 }
 
 /**
- * What a start's `readRepoIds` must satisfy before any file or git is touched: the template may
+ * What a start's `readRepoIds` must satisfy before any file or git is touched: the workflow may
  * read, the list is short and has no repeats or the item's own repo, every repo is set up, and no
  * repo that stays on this machine goes to a cloud step. The caller then checks the folders.
  */
 export function checkReadRepoIds(input: {
-  readonly template: Pick<TemplateRecord, "ref" | "name" | "uses">;
+  readonly workflow: Pick<WorkflowRecord, "ref" | "name" | "uses">;
   readonly mainRepoId: RepoId;
   readonly readRepoIds: readonly RepoId[];
   readonly repo: (id: RepoId) => ReadRepoFacts | undefined;
-  /** A step of the template runs on a cloud agent. */
+  /** A step of the workflow runs on a cloud agent. */
   readonly cloud: boolean;
 }): Result<readonly RepoId[], ReadsRefusal> {
-  const { template, mainRepoId, readRepoIds } = input;
-  if (!mayReadRepos(template)) return err({ code: "reads_not_allowed", message: `${template.name} cannot read other repos. Only Ask can for now.` });
+  const { workflow, mainRepoId, readRepoIds } = input;
+  if (!mayReadRepos(workflow)) return err({ code: "reads_not_allowed", message: `${workflow.name} cannot read other repos. Only Ask can for now.` });
   if (readRepoIds.length > MAX_READ_REPOS) return err({ code: "too_many_reads", message: `An item reads at most ${MAX_READ_REPOS} more repos; ${readRepoIds.length} were given.` });
   if (new Set(readRepoIds).size !== readRepoIds.length) return err({ code: "invalid_request", message: "A repo is listed twice to read." });
   if (readRepoIds.includes(mainRepoId)) return err({ code: "invalid_request", message: `${mainRepoId} is the repo of the item already; it needs no entry to read.` });
@@ -46,7 +46,7 @@ export function checkReadRepoIds(input: {
     const known = input.repo(id);
     if (known === undefined) return err({ code: "read_repo_unknown", message: `No repo ${id}.` });
     if (input.cloud && known.localOnly === true) {
-      return err({ code: "read_repo_local_only", message: `${id} keeps its code on this machine, and ${template.name} runs on a cloud agent. Use a local agent, or do not read ${id}.` });
+      return err({ code: "read_repo_local_only", message: `${id} keeps its code on this machine, and ${workflow.name} runs on a cloud agent. Use a local agent, or do not read ${id}.` });
     }
   }
   return ok(readRepoIds);

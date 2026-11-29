@@ -235,7 +235,7 @@ describe("Add repo warnings", () => {
     const text = $("dialog.modal")?.textContent ?? "";
     expect(text).toContain("none found");
     expect($(".repo-note")?.textContent).toContain("No checks found in this folder.");
-    expect($(".repo-note")?.textContent).toContain("Tokama runs these after each change. Quick fix needs at least one. Templates where you approve the change, like Quick change, work without checks.");
+    expect($(".repo-note")?.textContent).toContain("Tokama runs these after each change. Quick fix needs at least one. Workflows where you approve the change, like Quick change, work without checks.");
     expect($(".repo-note")?.textContent).toContain('src/main.js is the "main" in package.json');
     await click(buttonByText("Use node --check src/main.js"));
     expect(field("Checks").value).toBe("node --check src/main.js");

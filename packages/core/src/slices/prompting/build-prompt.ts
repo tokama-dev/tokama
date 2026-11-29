@@ -1,20 +1,20 @@
 // Builds what one agent call receives and checks the step's data rule a second time, at the last
-// point before anything is sent. Template validation already refuses these cases; this check
-// holds even for a forged or damaged template record. Never throws: every problem is a refusal.
+// point before anything is sent. Workflow validation already refuses these cases; this check
+// holds even for a forged or damaged workflow record. Never throws: every problem is a refusal.
 import { homedir } from "node:os";
 import { isAbsolute } from "node:path";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   connectionDerivedSteps,
-  TEMPLATE_REFERENCE,
+  REFERENCE_PLACEHOLDER,
   type AgentId,
   type AiCliId,
   type DataRule,
   type RepoId,
   RepoIdSchema,
   type StepId,
-  type TemplateRecord,
-  type TemplateStepDef,
+  type WorkflowRecord,
+  type WorkflowStepDef,
 } from "../../kernel/schemas/index.js";
 import { scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import { CHECK_OUTPUT_MAX_BYTES, chooseMark, fence, randomMark, tail } from "./fence.js";
@@ -62,7 +62,7 @@ export interface WorkspaceRepo {
 }
 
 export interface PromptInput {
-  readonly template: TemplateRecord;
+  readonly workflow: WorkflowRecord;
   readonly stepId: StepId;
   readonly agent: PromptAgent;
   readonly results: StepResults;
@@ -190,22 +190,22 @@ export function buildPrompt(input: PromptInput): Result<BuiltPrompt, PromptRefus
 }
 
 function build(input: PromptInput): BuiltPrompt {
-  const { template, stepId, agent } = input;
-  const index = template.steps.findIndex((step) => step.id === stepId);
-  if (index < 0) refuse("unknown-step", `Template ${template.ref} has no step ${JSON.stringify(stepId)}.`);
-  const step = template.steps[index]!;
+  const { workflow, stepId, agent } = input;
+  const index = workflow.steps.findIndex((step) => step.id === stepId);
+  if (index < 0) refuse("unknown-step", `Workflow ${workflow.ref} has no step ${JSON.stringify(stepId)}.`);
+  const step = workflow.steps[index]!;
   const name = `Step ${JSON.stringify(step.id)}`;
   if (agent.id !== step.agentId) refuse("agent-mismatch", `${name} runs on agent ${JSON.stringify(step.agentId)}, not ${JSON.stringify(agent.id)}.`);
-  const earlier = new Set(template.steps.slice(0, index).map((s) => s.id));
+  const earlier = new Set(workflow.steps.slice(0, index).map((s) => s.id));
   const notEarlier = step.sees.find((seen) => !earlier.has(seen));
-  if (notEarlier !== undefined) refuse("sees-not-earlier", `${name} sees ${JSON.stringify(notEarlier)}, which is not an earlier step of the template.`);
+  if (notEarlier !== undefined) refuse("sees-not-earlier", `${name} sees ${JSON.stringify(notEarlier)}, which is not an earlier step of the workflow.`);
 
   const cloud = runsInCloud(agent.cliId);
   if (cloud && input.localOnly === true) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and this run is local only.`);
   const kept = input.workspace?.find((repo) => repo.localOnly === true);
   if (cloud && kept !== undefined) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and the code of ${kept.id} stays on this machine.`);
   const workspace = input.workspace === undefined ? undefined : workspaceText(input.workspace);
-  if (cloud) checkCloud(template, step, input.approvedSummary);
+  if (cloud) checkCloud(workflow, step, input.approvedSummary);
   const summaryOnly = cloud && step.data === "summary-after-approval";
 
   const scrub = scrubber(input.worktreeRoot, input.home ?? homedir());
@@ -233,7 +233,7 @@ function build(input: PromptInput): BuiltPrompt {
     }
     if (input.feedback !== undefined) {
       const { fromStepId, text: said } = input.feedback;
-      if (cloud && connectionDerivedSteps(template.steps).has(fromStepId)) {
+      if (cloud && connectionDerivedSteps(workflow.steps).has(fromStepId)) {
         refuse("cloud-connection-input", `${name} runs on a cloud agent, so it cannot get the feedback of ${JSON.stringify(fromStepId)}, which has results from connections.`);
       }
       const whole = text(said, "The feedback");
@@ -258,7 +258,7 @@ function build(input: PromptInput): BuiltPrompt {
   // repeat points to its block.
   const warnings: string[] = [];
   const visible = new Set<string>(step.sees);
-  const occurrences = [...step.instructions.text.matchAll(TEMPLATE_REFERENCE)].map((match) => match[1]!);
+  const occurrences = [...step.instructions.text.matchAll(REFERENCE_PLACEHOLDER)].map((match) => match[1]!);
   if (occurrences.length > PROMPT_LIMITS.references) {
     refuse("too-large", `${name} has ${occurrences.length} references in its instructions, over the limit of ${PROMPT_LIMITS.references}.`);
   }
@@ -309,7 +309,7 @@ function build(input: PromptInput): BuiltPrompt {
   // are (no `$&` patterns), and inserted text is never scanned for references again.
   const rendered = new Set<Block>();
   let next = 0;
-  const instructions = step.instructions.text.replace(TEMPLATE_REFERENCE, () => {
+  const instructions = step.instructions.text.replace(REFERENCE_PLACEHOLDER, () => {
     const block = resolved[next++];
     if (!block) return "";
     if (rendered.has(block)) return `(data block ${JSON.stringify(block.name)} above)`;
@@ -358,7 +358,7 @@ function workspaceText(repos: readonly WorkspaceRepo[]): string {
 }
 
 /** The data-rule checks for a cloud step; refuses when the step may not run. */
-function checkCloud(template: TemplateRecord, step: TemplateStepDef, approvedSummary: string | undefined): void {
+function checkCloud(workflow: WorkflowRecord, step: WorkflowStepDef, approvedSummary: string | undefined): void {
   const name = `Step ${JSON.stringify(step.id)}`;
   if (step.connections.length > 0) refuse("cloud-connections", `${name} runs on a cloud agent and has connections. Cloud steps never get connections.`);
   switch (step.data) {
@@ -370,7 +370,7 @@ function checkCloud(template: TemplateRecord, step: TemplateStepDef, approvedSum
       }
       return;
     case "repo-and-diff": {
-      const derived = connectionDerivedSteps(template.steps);
+      const derived = connectionDerivedSteps(workflow.steps);
       const first = step.sees.find((seen) => derived.has(seen));
       if (first !== undefined) {
         refuse("cloud-connection-input", `${name} sends the repo and diff to a cloud agent, so it cannot get ${JSON.stringify(first)}, which has results from connections.`);

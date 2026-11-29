@@ -299,7 +299,7 @@ describe("long work list", () => {
     await choose("30d");
     await type("birds");
     expect($(".pl-group")).toBeNull();
-    expect($(".pl-no-match")?.textContent).toBe("No work matches ‘birds’Searched titles, repos, templates and agents in Done · 30 days.Clear searchSearch all time");
+    expect($(".pl-no-match")?.textContent).toBe("No work matches ‘birds’Searched titles, repos, workflows and agents in Done · 30 days.Clear searchSearch all time");
     await click(button("Search all time"));
     expect(($(".range") as HTMLSelectElement).value).toBe("all");
     // The query stays; on all time there is no wider search to offer.

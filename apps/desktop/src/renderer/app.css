@@ -1165,7 +1165,7 @@
   color: var(--muted);
 }
 
-/* A template's icon: inherits the colour of its surroundings unless it carries a tag colour. */
+/* A workflow's icon: inherits the colour of its surroundings unless it carries a tag colour. */
 .tpl-icon {
   flex: none;
   vertical-align: -2px;

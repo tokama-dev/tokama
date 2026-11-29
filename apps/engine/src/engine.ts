@@ -44,7 +44,7 @@ import {
   type ResetAgentResult,
   setAgentTool,
   type SetAgentToolResult,
-  type TemplateRecord,
+  type WorkflowRecord,
   type AddRepoResult,
   type UpdateRepoResult,
   type AgentsListResult,
@@ -114,14 +114,14 @@ import {
   makeFirstCommit,
   updateRepo,
   type SuggestRepoResult,
-  type SuggestTemplateResult,
+  type SuggestWorkflowResult,
   systemClock,
   type MachineResult,
   type MachineSource,
   type UsageResult,
   type SetupResult,
-  type TemplateDetailResult,
-  type TemplatesResult,
+  type WorkflowDetailResult,
+  type WorkflowsResult,
   ItemStore,
   loadHostId,
   posixProcessTable,
@@ -151,14 +151,14 @@ import { agentTool } from "./real/clis.js";
 import { agentAccessOf, agentsFor, agentsRunCommands, agentToolOf, loadConfig, startProblem, stepProblems } from "./real/config.js";
 import { sampleAgentAccess } from "./sample/data.js";
 import { sampleModels } from "./sample/models.js";
-import { sampleTemplateLoads } from "./sample/templates.js";
+import { sampleWorkflowLoads } from "./sample/workflows.js";
 import { openSampleDiagnostics } from "./sample/diagnostics.js";
 import { sampleMachineReport } from "./sample/machine.js";
 import { sampleHelperCalls, sampleHistory, sampleLogTotals, sampleOtherPlans, samplePlanSources, sampleUsageItems, sampleUsageRows } from "./sample/usage.js";
 import { ClaudeLogs, logReader } from "./claude-logs.js";
 import { type PlanSources, planSources, UsageService, usageItemsOf, usageRowsOf } from "./usage.js";
 import { MemoryItemStore } from "./store.js";
-import { templateDetail, templateEntries, type TemplateFiles } from "./templates.js";
+import { workflowDetail, workflowEntries, type WorkflowFiles } from "./workflows.js";
 
 export interface EngineOptions {
   /** Directory for the socket, token and lock; created with mode 0700 if missing. */
@@ -395,7 +395,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     });
   }
   const store = options.store ?? new MemoryItemStore();
-  // The last setup served: the work-list search matches template and agent names from it.
+  // The last setup served: the work-list search matches workflow and agent names from it.
   let servedSetup: SetupResult | undefined;
   // What running items do now: pushed to every client, at most once a second per item, once the
   // event stream below exists (the sample items have their activity from the start).
@@ -634,7 +634,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           repos: [],
           connections: [],
           agents: [],
-          templates: [],
+          workflows: [],
           health: { git: { ok: true }, clis: [], config: realFailure === undefined ? [] : [{ file: "engine", message: realFailure }], ...crashFlag() },
         };
     if (options.home === undefined) return base;
@@ -647,32 +647,32 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     return { ...base, repos: [...base.repos, ...added.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: [...repo.checks], ...(repo.setup === undefined ? {} : { setup: repo.setup }), path: displayPath(repo.path) }))] };
   };
 
-  /** Every template file, read again on each query so the page shows the files as they are now. */
-  // The sample templates in sample mode, then each configured repo's templates and the built-ins.
-  // A loaded template also gets the reasons it cannot start now, as on the setup's summary.
+  /** Every workflow file, read again on each query so the page shows the files as they are now. */
+  // The sample workflows in sample mode, then each configured repo's workflows and the built-ins.
+  // A loaded workflow also gets the reasons it cannot start now, as on the setup's summary.
   // `withTools`: also read the AI CLI health, which the tool of each step needs; the list of files does not.
-  const templateFiles = async (withTools = false): Promise<TemplateFiles> => {
-    const samples = sample ? await sampleTemplateLoads() : [];
-    const isSample = (template: TemplateRecord) => samples.some((load) => load.ok && load.template === template);
-    const sampleAccess: NonNullable<TemplateFiles["agentAccess"]> = (template, agentId) => (isSample(template) ? sampleAgentAccess(agentId) : undefined);
-    const sampleTool: NonNullable<TemplateFiles["agentTool"]> = (template, agentId) => {
-      const access = isSample(template) ? sampleAgentAccess(agentId) : undefined;
+  const workflowFiles = async (withTools = false): Promise<WorkflowFiles> => {
+    const samples = sample ? await sampleWorkflowLoads() : [];
+    const isSample = (workflow: WorkflowRecord) => samples.some((load) => load.ok && load.workflow === workflow);
+    const sampleAccess: NonNullable<WorkflowFiles["agentAccess"]> = (workflow, agentId) => (isSample(workflow) ? sampleAgentAccess(agentId) : undefined);
+    const sampleTool: NonNullable<WorkflowFiles["agentTool"]> = (workflow, agentId) => {
+      const access = isSample(workflow) ? sampleAgentAccess(agentId) : undefined;
       return access?.cliId === undefined || sample === undefined ? undefined : agentTool({ name: access.name, cliId: access.cliId, limits: { commands: access.commands } }, sample.setup.health.clis);
     };
     if (options.home === undefined) return { loads: samples, repoPath: () => undefined, agentAccess: sampleAccess, agentTool: sampleTool };
     const config = await loadConfig(options.home);
     const clis = withTools ? ((await (await realEngine)?.cliHealth()) ?? []) : [];
-    const loads = config.templates.map((load) => {
+    const loads = config.workflows.map((load) => {
       if (!load.ok) return load;
-      const start = startProblem(load.template);
-      return { ...load, warnings: [...(start === undefined ? [] : [start]), ...stepProblems(load.template, agentsFor(config, load.template)), ...load.warnings] };
+      const start = startProblem(load.workflow);
+      return { ...load, warnings: [...(start === undefined ? [] : [start]), ...stepProblems(load.workflow, agentsFor(config, load.workflow)), ...load.warnings] };
     });
     return {
       loads: [...samples, ...loads],
       repoPath: (id) => config.repos.find((repo) => repo.id === id)?.path,
-      agentsRunCommands: (template) => agentsRunCommands(template, agentsFor(config, template)),
-      agentAccess: (template, agentId) => sampleAccess(template, agentId) ?? agentAccessOf(agentsFor(config, template), agentId),
-      agentTool: (template, agentId) => sampleTool(template, agentId) ?? agentToolOf(agentsFor(config, template), agentId, clis),
+      agentsRunCommands: (workflow) => agentsRunCommands(workflow, agentsFor(config, workflow)),
+      agentAccess: (workflow, agentId) => sampleAccess(workflow, agentId) ?? agentAccessOf(agentsFor(config, workflow), agentId),
+      agentTool: (workflow, agentId) => sampleTool(workflow, agentId) ?? agentToolOf(agentsFor(config, workflow), agentId, clis),
     };
   };
 
@@ -722,7 +722,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         diagnostics?.setClis(current.health.clis);
         servedSetup = { ...current, health: { ...current.health, ...crashFlag() } };
         return { ok: true, data: servedSetup };
-      } else if (message.query.type === "suggest_template") { return { ok: true, data: (await real.suggestTemplate(message.query.text)) satisfies SuggestTemplateResult };
+      } else if (message.query.type === "suggest_workflow") { return { ok: true, data: (await real.suggestWorkflow(message.query.text)) satisfies SuggestWorkflowResult };
       } else if (message.query.type === "decision_diff") {
         const diff = await real.decisionDiff(message.query.itemId, message.query.decisionId);
         return diff.ok ? { ok: true, data: diff.value satisfies DecisionDiffResult } : { ok: false, error: diff.error };
@@ -839,8 +839,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       }
       case "attempt_file":
         return { ok: false, error: { code: "not_found", message: sample === undefined ? "this engine serves no items" : "The sample items have no saved files to open." } };
-      case "suggest_template":
-        return { ok: true, data: { templateId: sample?.suggestTemplate(query.text) ?? null } satisfies SuggestTemplateResult };
+      case "suggest_workflow":
+        return { ok: true, data: { workflowId: sample?.suggestWorkflow(query.text) ?? null } satisfies SuggestWorkflowResult };
       case "suggest_repo": {
         if (options.home === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine has no Tokama home folder for repos.yaml" } };
         const suggested = await suggestRepo(repoOptions(options.home), query.path);
@@ -868,12 +868,12 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         const current = real === undefined ? await setup() : await real.setup();
         return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models })) satisfies AiClisResult };
       }
-      case "templates":
-        return { ok: true, data: { templates: templateEntries(await templateFiles()) } satisfies TemplatesResult };
-      case "template_detail": {
-        const detail = templateDetail(await templateFiles(true), { origin: query.origin, file: query.file });
-        if (detail === undefined) return { ok: false, error: { code: "not_found", message: `no template file ${query.file} in ${query.origin}` } };
-        return { ok: true, data: detail satisfies TemplateDetailResult };
+      case "workflows":
+        return { ok: true, data: { workflows: workflowEntries(await workflowFiles()) } satisfies WorkflowsResult };
+      case "workflow_detail": {
+        const detail = workflowDetail(await workflowFiles(true), { origin: query.origin, file: query.file });
+        if (detail === undefined) return { ok: false, error: { code: "not_found", message: `no workflow file ${query.file} in ${query.origin}` } };
+        return { ok: true, data: detail satisfies WorkflowDetailResult };
       }
       case "usage":
         return { ok: true, data: (await usage.report(query.window)) satisfies UsageResult };

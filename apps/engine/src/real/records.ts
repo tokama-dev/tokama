@@ -1,6 +1,6 @@
 // The item record the API serves, folded from a stored item: what the board card, the drawer
 // header and its Steps tab show. A pure function of the stored item: step names, stages and data
-// rules come from the template snapshot the item started with, never from today's templates.
+// rules come from the workflow snapshot the item started with, never from today's workflows.
 import {
   cutText,
   type AttemptRecord,
@@ -19,20 +19,20 @@ import {
   openAttempt,
   openDecisions,
   parseItemRecord,
-  parseTemplateRecord,
+  parseWorkflowRecord,
   type Stage,
   type StepRecord,
   type StoredDecision,
   type StoredItem,
-  type TemplateRecord,
-  type TemplateStepDef,
+  type WorkflowRecord,
+  type WorkflowStepDef,
 } from "@tokama/core";
 import { attemptMs, itemMs, stepTimes } from "./timing.js";
 
 const MAX_ATTEMPTS_SHOWN = 50;
 const MAX_CHECKS_SHOWN = 20;
 
-/** What each kind of decision asks when the template and the step are not known; the decision's own detail says why. */
+/** What each kind of decision asks when the workflow and the step are not known; the decision's own detail says why. */
 const QUESTIONS: Readonly<Record<DecisionKind, string>> = {
   plan_approval: "Go on with this result?",
   cloud_summary: "Send this summary to the cloud agent?",
@@ -49,22 +49,22 @@ const COMMAND_VERBS = new Set(["build", "implement", "fix", "write", "refactor",
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** The step a plan approval comes from, the step after it, and what approving it does. */
-function approvalOf(open: StoredDecision, template: TemplateRecord | undefined) {
-  const at = template?.steps.findIndex((step) => step.id === open.stepId) ?? -1;
-  const step = template?.steps[at];
-  const next = at < 0 ? undefined : template?.steps[at + 1];
+function approvalOf(open: StoredDecision, workflow: WorkflowRecord | undefined) {
+  const at = workflow?.steps.findIndex((step) => step.id === open.stepId) ?? -1;
+  const step = workflow?.steps[at];
+  const next = at < 0 ? undefined : workflow?.steps[at + 1];
   const last = step !== undefined && next === undefined;
-  return { step, next, commits: last && template!.finish.includes("commit"), files: open.change?.files };
+  return { step, next, commits: last && workflow!.finish.includes("commit"), files: open.change?.files };
 }
 
 /** What the decision asks, in the words of the step it is about: the engineer reads the question, not the kind. */
-export function questionOf(open: StoredDecision, template: TemplateRecord | undefined, runLimit?: number): string {
+export function questionOf(open: StoredDecision, workflow: WorkflowRecord | undefined, runLimit?: number): string {
   // A question with no step of its own (setup, Finish) names none.
-  const step = template?.steps.find((s) => s.id === open.stepId);
+  const step = workflow?.steps.find((s) => s.id === open.stepId);
   const name = step?.name;
   switch (open.kind) {
     case "plan_approval": {
-      const { next, commits, files } = approvalOf(open, template);
+      const { next, commits, files } = approvalOf(open, workflow);
       // No step, or a log from before both the tree and the count were kept: nothing tells what the approval covers.
       if (step === undefined || (files === undefined && open.tree === undefined)) return QUESTIONS.plan_approval;
       if (open.proposes === "no_change") return "No change needed. Finish with this answer?";
@@ -85,11 +85,11 @@ export function questionOf(open: StoredDecision, template: TemplateRecord | unde
     case "run_failure":
       // A setup that did not pass: before the first step it names that step; before a step's checks the checks did not start.
       if (open.setupFailed?.when === "checks") return "Setup failed, so the checks did not run. Run them again?";
-      if (open.setupFailed?.when === "start") return `Setup failed before ${template?.steps[0]?.name ?? "the first step"} started. Run setup again?`;
+      if (open.setupFailed?.when === "start") return `Setup failed before ${workflow?.steps[0]?.name ?? "the first step"} started. Run setup again?`;
       return name === undefined ? QUESTIONS.run_failure : `${name} could not run. Run ${name} again?`;
     case "budget":
       // After a Continue the item has used more than one budget, so the question names only the time that is added.
-      return template?.budget === undefined ? QUESTIONS.budget : `The item used its time budget. Continue for ${template.budget.timeMinutes} more min?`;
+      return workflow?.budget === undefined ? QUESTIONS.budget : `The item used its time budget. Continue for ${workflow.budget.timeMinutes} more min?`;
     default:
       return QUESTIONS[open.kind];
   }
@@ -101,24 +101,24 @@ const cut = (text: string | undefined, max: number): string | undefined => {
   return cutText(line, max);
 };
 
-/** A template edits a repo when Start picks one to edit; anything else only reads. */
-export const kindOf = (template: Pick<TemplateRecord, "uses">): ItemKind => (template.uses.repos.picked === "edit" ? "task" : "investigation");
+/** A workflow edits a repo when Start picks one to edit; anything else only reads. */
+export const kindOf = (workflow: Pick<WorkflowRecord, "uses">): ItemKind => (workflow.uses.repos.picked === "edit" ? "task" : "investigation");
 
 /** The board column a step counts as, before it runs. */
-export function stageOf(step: Pick<TemplateStepDef, "doneWhen">): Stage {
+export function stageOf(step: Pick<WorkflowStepDef, "doneWhen">): Stage {
   return step.doneWhen === "reviewer approves" || step.doneWhen === "you approve" ? "review" : "working";
 }
 
 /** "local only" when no step may send anything off the machine. */
-export const privacyOf = (steps: readonly Pick<TemplateStepDef, "data">[]): ItemRecord["privacy"] =>
+export const privacyOf = (steps: readonly Pick<WorkflowStepDef, "data">[]): ItemRecord["privacy"] =>
   steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud";
 
 /** The item as the API serves it; undefined for a deleted item. */
 export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   if (item.deleted) return undefined;
-  const parsed = parseTemplateRecord(item.template.record);
-  const template = parsed.ok ? parsed.value : undefined;
-  const defs = new Map(template?.steps.map((step) => [step.id as string, step]));
+  const parsed = parseWorkflowRecord(item.workflow.record);
+  const workflow = parsed.ok ? parsed.value : undefined;
+  const defs = new Map(workflow?.steps.map((step) => [step.id as string, step]));
   const running = openAttempt(item);
 
   const steps: StepRecord[] = item.steps.map((step) => {
@@ -146,7 +146,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     };
   });
 
-  const decision = toDecision(item, template);
+  const decision = toDecision(item, workflow);
   const outcome = item.outcome && {
     kind: item.outcome.kind,
     ...(cut(item.outcome.detail, 500) !== undefined && { detail: cut(item.outcome.detail, 500)! }),
@@ -162,20 +162,20 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   // The card of an item that ended on an answer says so in the outcome's words, not "discarded".
   const cardLine = cut((item.outcome?.kind === "no_action_needed" ? undefined : finishLine(finish)) ?? cardLineOf(item, steps, setupLine(decision) ?? decision?.question), 120);
   const durationMs = itemMs(item);
-  const { change, risk } = itemRisk(item, template);
+  const { change, risk } = itemRisk(item, workflow);
   const reads = readsOf(item);
 
   const record = {
     schemaVersion: 1,
     id: item.id,
-    kind: template ? kindOf(template) : "task",
-    templateId: item.templateRef,
+    kind: workflow ? kindOf(workflow) : "task",
+    workflowId: item.workflowRef,
     title: cut(item.title, 200) ?? "Untitled",
     text: item.text,
     repoIds: item.repoIds,
     ...(reads !== undefined && { reads }),
     // An unreadable snapshot tells nothing about what may leave the machine: say it may.
-    privacy: template ? privacyOf(template.steps) : "local_and_cloud",
+    privacy: workflow ? privacyOf(workflow.steps) : "local_and_cloud",
     state: item.state,
     createdAt: item.createdAt,
     ...(cardLine !== undefined && { cardLine }),
@@ -298,23 +298,23 @@ function changesNoteOf(item: StoredItem, stepId: string): string | undefined {
 }
 
 /** The oldest open question. A restart can leave two open; the next shows once this one is answered. */
-function toDecision(item: StoredItem, template: TemplateRecord | undefined): Decision | undefined {
+function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Decision | undefined {
   const open = openDecisions(item)[0];
   if (open === undefined) return undefined;
   const at = [open.stepId, item.currentStepId].map((id) => item.steps.findIndex((step) => step.id === id)).find((index) => index >= 0);
   const pending = item.steps.findIndex((step) => step.state !== "passed");
   // A failed setup's card has its own rows for what ran and how it ended: only the data-rule sentence is a reason.
   const why = open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "") ? undefined : cut(open.detail, 500);
-  const stopped = explainStop(item, open, template);
+  const stopped = explainStop(item, open, workflow);
   const stepIndex = at ?? (pending >= 0 ? pending : item.steps.length - 1);
   const stored = item.steps.find((step) => step.id === open.stepId);
-  const def = template?.steps.find((step) => step.id === open.stepId);
+  const def = workflow?.steps.find((step) => step.id === open.stepId);
   const runLimit = stored !== undefined && def !== undefined ? attemptLimit(item, stored, def.maxAttempts) : undefined;
   return {
     id: open.id,
     kind: open.kind,
     stepIndex,
-    question: questionOf(open, template, runLimit),
+    question: questionOf(open, workflow, runLimit),
     askedAt: open.askedAt,
     ...(why !== undefined && { why }),
     // A step that changed no files has nothing to diff; a log from before the count was kept shows the diff of its tree.
@@ -322,7 +322,7 @@ function toDecision(item: StoredItem, template: TemplateRecord | undefined): Dec
     ...(open.kind === "plan_approval" && open.proposes !== undefined && { proposes: open.proposes }),
     ...(open.setupFailed !== undefined && { setupFailed: open.setupFailed }),
     ...(stopped !== undefined && { stopped }),
-    choices: choicesOf(open, template).slice(0, 5),
+    choices: choicesOf(open, workflow).slice(0, 5),
   };
 }
 
@@ -335,14 +335,14 @@ const relabel = (choice: DecisionChoice, label: string): DecisionChoice => (labe
 /** The two answers of a "no change needed" question: end with the agent's answer, or run the step again with a note on what to build. */
 const NO_CHANGE_LABELS: Readonly<Record<string, string>> = { no_action_needed: "Finish, keep the answer", [REQUEST_CHANGES_ID]: "Build anyway…" };
 
-function choicesOf(open: StoredDecision, template: TemplateRecord | undefined): DecisionChoice[] {
+function choicesOf(open: StoredDecision, workflow: WorkflowRecord | undefined): DecisionChoice[] {
   if (open.kind === "plan_approval" && open.proposes === "no_change") return open.choices.map((choice) => relabel(choice, NO_CHANGE_LABELS[choice.id] ?? choice.label));
   // The choices of a failed setup are worded when they are made.
   if (open.setupFailed !== undefined) return open.choices;
-  const name = template?.steps.find((step) => step.id === open.stepId)?.name;
+  const name = workflow?.steps.find((step) => step.id === open.stepId)?.name;
   if (name === undefined) return open.choices;
   if (open.kind === "plan_approval") {
-    const { next, commits, files } = approvalOf(open, template);
+    const { next, commits, files } = approvalOf(open, workflow);
     return open.choices.map((choice) => {
       if (choice.id === "approve") return relabel(choice, next !== undefined ? `Approve and start ${next.name}` : commits && files !== 0 ? "Approve and commit" : "Approve and finish");
       if (choice.id === REQUEST_CHANGES_ID) return relabel(choice, files === 0 ? "Change the plan…" : "Request changes…");

@@ -99,7 +99,7 @@ export const TEXT = {
 
   safetyTitle: "Agents stay in their own worktree.",
   safety: "An agent changes files only in its own worktree of your repo, and it cannot read your secret files. Checks are your own commands: they run with your access to files and tools. Before you run a workflow, read its steps and commands in",
-  safetyLink: "Settings › Templates",
+  safetyLink: "Settings › Workflows",
 
   line: "Setup done",
   /** `what` is the workflow's name ("Quick fix"), or "work" when the item is not known yet. */

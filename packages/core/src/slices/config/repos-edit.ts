@@ -136,7 +136,7 @@ export async function addRepo(options: RepoEditOptions, input: AddRepoInput): Pr
   const id = input.id?.trim() || suggestId(folder.value.path, takenIds(options, repos));
   if (id === undefined) return invalid("Give the repo an id: lowercase letters, digits and hyphens.");
   if (!RepoIdSchema.safeParse(id).success) return invalid(`The id ${quote(id)} must be lowercase letters, digits and hyphens (at most 64).`);
-  if (RESERVED_REPO_IDS.includes(id)) return invalid(`The id ${quote(id)} is reserved: template names start with builtin/ and personal/. Pick another id.`);
+  if (RESERVED_REPO_IDS.includes(id)) return invalid(`The id ${quote(id)} is reserved: workflow names start with builtin/ and personal/. Pick another id.`);
   if (repos.some((repo) => repo.id === id)) return refused("already_exists", `A repo with the id ${quote(id)} is already added.`);
   if (options.reservedIds?.includes(id)) return refused("already_exists", `The id ${quote(id)} is taken by a sample repo. Pick another id.`);
   const added = await addedAs(repos, folder.value.path);

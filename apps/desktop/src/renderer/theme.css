@@ -33,7 +33,7 @@
   --agent-3: #d08fdb;
   --agent-neutral: #9da9b6;
 
-  /* Tag colours: for a template's icon only, never a fill. Apart from the status, agent and link colours. */
+  /* Tag colours: for a workflow's icon only, never a fill. Apart from the status, agent and link colours. */
   --tag-slate: #aeb6c0;
   --tag-sky: #6f9fd8;
   --tag-teal: #58b8bc;

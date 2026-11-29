@@ -131,7 +131,7 @@ export const GROUPS: readonly Group[] = [
       {
         id: "agent_web",
         name: "Web lookups by an agent",
-        when: "Only in steps whose template turns web on.",
+        when: "Only in steps whose workflow turns web on.",
         goes: [{ text: "Any website, through the AI tool." }],
         sent: "What the agent searches for or opens. This can include words from your task or your code.",
       },

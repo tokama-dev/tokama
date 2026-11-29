@@ -24,8 +24,8 @@ afterEach(() => {
 const READY: UpdateState = { status: "ready", version: "0.2.0" };
 const CRITICAL: UpdateState = { status: "ready", version: "0.2.2", critical: { reason: "This update fixes a security problem." } };
 const RUNNING: RunningItem[] = [
-  { id: "a", title: "Fix flaky cart total test", template: "Quick fix" },
-  { id: "b", title: "Slow stock lookup query", template: "DB slow query check" },
+  { id: "a", title: "Fix flaky cart total test", workflow: "Quick fix" },
+  { id: "b", title: "Slow stock lookup query", workflow: "DB slow query check" },
 ];
 
 function render(state: UpdateState, running: readonly RunningItem[] = [], props: Partial<UpdateChipProps> = {}) {

@@ -64,7 +64,7 @@ const TEXT = {
   suggestedBy: (target: string) => `Suggested by ${target}`,
   suggestedNone: (target: string) => `${target} suggested no checks`,
   itsNote: "Its note",
-  withoutChecks: "You can add the repo without checks. Templates where you approve the change, like Quick change, work without them.",
+  withoutChecks: "You can add the repo without checks. Workflows where you approve the change, like Quick change, work without them.",
   addAllNew: "Add all new",
   add: "Add",
   edit: "Edit",

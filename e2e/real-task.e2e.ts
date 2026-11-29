@@ -40,7 +40,7 @@ it("fixes a bug with Quick fix and commits it on the item branch", async ({ skip
   const problem = await claudeProblem(engine.client);
   if (problem !== undefined) skip(skipNote(problem));
 
-  const reply = await engine.client.command({ type: "start_item", templateId: "builtin/quick-fix", repoIds: [REPO_ID], text: TASK });
+  const reply = await engine.client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: [REPO_ID], text: TASK });
   if (!reply.ok) throw new Error(`start_item failed: ${reply.error.message}`);
   const { item, timedOut } = await waitForItem(engine.client, reply.data.itemId);
   expect(timedOut, `the item did not end within ${ITEM_DEADLINE_MS} ms and was stopped`).toBe(false);
@@ -62,7 +62,7 @@ it("asks a plan for its choices, reach and risks, and plans again after a change
   const problem = await claudeProblem(engine.client);
   if (problem !== undefined) skip(skipNote(problem));
 
-  const reply = await engine.client.command({ type: "start_item", templateId: "builtin/plan-and-build", repoIds: [REPO_ID], text: TASK });
+  const reply = await engine.client.command({ type: "start_item", workflowId: "builtin/plan-and-build", repoIds: [REPO_ID], text: TASK });
   if (!reply.ok) throw new Error(`start_item failed: ${reply.error.message}`);
   const itemId = reply.data.itemId;
   const waiting = async (attempts: number) => {
@@ -106,7 +106,7 @@ it("asks an answer for its evidence and next step", async ({ skip }) => {
   const problem = await claudeProblem(engine.client);
   if (problem !== undefined) skip(skipNote(problem));
 
-  const reply = await engine.client.command({ type: "start_item", templateId: "builtin/ask", repoIds: [REPO_ID], text: "Why would lineTotal in src/total.js return the wrong amount?" });
+  const reply = await engine.client.command({ type: "start_item", workflowId: "builtin/ask", repoIds: [REPO_ID], text: "Why would lineTotal in src/total.js return the wrong amount?" });
   if (!reply.ok) throw new Error(`start_item failed: ${reply.error.message}`);
   const itemId = reply.data.itemId;
   const { item, timedOut } = await waitForItem(engine.client, itemId);
@@ -127,7 +127,7 @@ it("asks a reviewer for must-fix lines above its verdict", async ({ skip }) => {
   const problem = await claudeProblem(engine.client);
   if (problem !== undefined) skip(skipNote(problem));
 
-  const reply = await engine.client.command({ type: "start_item", templateId: "builtin/plan-and-build", repoIds: [REPO_ID], text: TASK });
+  const reply = await engine.client.command({ type: "start_item", workflowId: "builtin/plan-and-build", repoIds: [REPO_ID], text: TASK });
   if (!reply.ok) throw new Error(`start_item failed: ${reply.error.message}`);
   const itemId = reply.data.itemId;
   const waiting = await waitForItem(engine.client, itemId);

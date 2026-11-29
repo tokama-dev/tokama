@@ -44,8 +44,8 @@ export const bridge: TokamaBridge = {
   onEvent: (listener) => subscribe<BridgeEvent>(CHANNELS.event, listener),
   pickFolder: () => ipcRenderer.invoke(CHANNELS.pickFolder) as Promise<string | null>,
   // Only the two names cross, whatever else the renderer passes.
-  openTemplateFile: ({ origin, file }) => ipcRenderer.invoke(CHANNELS.openTemplateFile, { origin, file }) as Promise<OpenResult>,
-  showTemplateFile: ({ origin, file }) => ipcRenderer.invoke(CHANNELS.showTemplateFile, { origin, file }) as Promise<OpenResult>,
+  openWorkflowFile: ({ origin, file }) => ipcRenderer.invoke(CHANNELS.openWorkflowFile, { origin, file }) as Promise<OpenResult>,
+  showWorkflowFile: ({ origin, file }) => ipcRenderer.invoke(CHANNELS.showWorkflowFile, { origin, file }) as Promise<OpenResult>,
   // Only the four names cross, whatever else the renderer passes.
   openAttemptFile: ({ itemId, stepIndex, attempt, file }) => ipcRenderer.invoke(CHANNELS.openAttemptFile, { itemId, stepIndex, attempt, file }) as Promise<OpenResult>,
   getToolsPath: () => ipcRenderer.invoke(CHANNELS.getToolsPath) as Promise<ToolsPathInfo>,

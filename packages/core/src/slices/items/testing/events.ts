@@ -2,17 +2,17 @@
 import {
   ITEM_EVENT_SCHEMA_VERSION,
   parseItemEvent,
-  TemplateRecordSchema,
+  WorkflowRecordSchema,
   type HostId,
   type ItemEvent,
   type ItemEventBody,
   type ItemId,
   type RepoId,
   type StepId,
-  type TemplateRecord,
-  type TemplateRef,
+  type WorkflowRecord,
+  type WorkflowRef,
 } from "../../../kernel/schemas/index.js";
-import { templateSnapshot } from "../store.js";
+import { workflowSnapshot } from "../store.js";
 
 export const HOST = "host_0190a000-0000-7000-8000-000000000001" as HostId;
 export const OTHER_HOST = "host_0190a000-0000-7000-8000-000000000002" as HostId;
@@ -21,7 +21,7 @@ export const DECISION = "decision_0190a000-0000-7000-8000-00000000000d";
 export const T0 = Date.UTC(2026, 10, 24, 10, 0, 0);
 export const BUILD = "build" as StepId;
 export const REVIEW = "review" as StepId;
-export const TEMPLATE_REF = "orders-api/quick-fix" as TemplateRef;
+export const WORKFLOW_REF = "orders-api/quick-fix" as WorkflowRef;
 const step = (id: string, agentId: string) => ({
   id,
   name: id,
@@ -35,12 +35,12 @@ const step = (id: string, agentId: string) => ({
   connections: [],
   commands: [],
 });
-/** A valid template with the steps `build` and `review`. */
-export const TEMPLATE: TemplateRecord = TemplateRecordSchema.parse({
+/** A valid workflow with the steps `build` and `review`. */
+export const WORKFLOW: WorkflowRecord = WorkflowRecordSchema.parse({
   schemaVersion: 2,
-  ref: TEMPLATE_REF,
+  ref: WORKFLOW_REF,
   id: "quick-fix",
-  source: { kind: "repo", repoId: "orders-api", file: ".tokama/templates/quick-fix.yaml" },
+  source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/quick-fix.yaml" },
   name: "Quick fix",
   uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
   start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
@@ -50,8 +50,8 @@ export const TEMPLATE: TemplateRecord = TemplateRecordSchema.parse({
 
 export const created = (): ItemEventBody => ({
   type: "item_created",
-  templateRef: TEMPLATE_REF,
-  template: templateSnapshot(TEMPLATE),
+  workflowRef: WORKFLOW_REF,
+  workflow: workflowSnapshot(WORKFLOW),
   title: "Fix the checkout timeout",
   text: "Checkout times out after 30 s",
   repoIds: ["orders-api" as RepoId],

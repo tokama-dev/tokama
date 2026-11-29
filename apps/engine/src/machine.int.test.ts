@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
-import { err, ItemStore, loadHostId, parseQueryResult, parseTemplateRecord, type RepoId, type StepId, systemClock } from "@tokama/core";
+import { err, ItemStore, loadHostId, parseQueryResult, parseWorkflowRecord, type RepoId, type StepId, systemClock } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "./engine.js";
 import { tempEngineDir } from "./testing/helpers.js";
@@ -24,8 +24,8 @@ async function client(dir: string, lockPath: string): Promise<EngineClient> {
   return connected.value;
 }
 
-const template = (() => {
-  const parsed = parseTemplateRecord({
+const workflow = (() => {
+  const parsed = parseWorkflowRecord({
     schemaVersion: 2,
     ref: "orders-api/quick-fix",
     id: "quick-fix",
@@ -59,7 +59,7 @@ describe("machine query", () => {
     const hostId = loadHostId(home);
     if (!hostId.ok) throw new Error(hostId.error);
     const before = ItemStore.open({ home, hostId: hostId.value, clock: systemClock }).store;
-    const created = before.create({ template, title: "Fix the checkout timeout", text: "", repoIds: ["orders-api" as RepoId] });
+    const created = before.create({ workflow, title: "Fix the checkout timeout", text: "", repoIds: ["orders-api" as RepoId] });
     if (!created.ok) throw new Error(created.error.message);
 
     // A real process that leads its own group, as an agent does.

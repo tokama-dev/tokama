@@ -1,5 +1,5 @@
 // The app's icons, all from Lucide (stroke 2, no fill, the current colour): the rail's (18 px), the settings nav's (16 px), the chips' (13 px) and the small ones of
-// sidebar rows and headers (12 px). Decorative: every button that shows one has its own label. This file and shell/TemplateIcon.tsx are the only places that import
+// sidebar rows and headers (12 px). Decorative: every button that shows one has its own label. This file and shell/WorkflowIcon.tsx are the only places that import
 // Lucide, so every icon of the app comes from one set at one stroke weight.
 import {
   Activity,
@@ -67,7 +67,7 @@ export const BellIcon = lucide(Bell, 16);
 export const PulseIcon = lucide(Activity, 16);
 /** The Repos page of Settings: the same branch as every other repo. */
 export const BookIcon = lucide(GitBranch, 16);
-export const TemplateListIcon = lucide(Workflow, 16);
+export const WorkflowListIcon = lucide(Workflow, 16);
 export const AgentIcon = lucide(Bot, 16);
 export const TerminalIcon = lucide(SquareTerminal, 16);
 /** The Privacy page of Settings. */

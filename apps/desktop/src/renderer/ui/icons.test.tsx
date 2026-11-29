@@ -31,7 +31,7 @@ const DEFAULT_SIZES: Record<string, number> = {
   BellIcon: 16,
   PulseIcon: 16,
   BookIcon: 16,
-  TemplateListIcon: 16,
+  WorkflowListIcon: 16,
   AgentIcon: 16,
   TerminalIcon: 16,
   PrivacyIcon: 16,
@@ -106,7 +106,7 @@ describe("hand-drawn icons", () => {
   }
 
   // The files below draw charts, meters and flow lines, which are data, not icons.
-  const DRAWS_DATA = ["insights/MachineChart.tsx", "insights/Meter.tsx", "templates/FlowDiagram.tsx", "ui/RingMeter.tsx", "ui/SplitBar.tsx"];
+  const DRAWS_DATA = ["insights/MachineChart.tsx", "insights/Meter.tsx", "workflows/FlowDiagram.tsx", "ui/RingMeter.tsx", "ui/SplitBar.tsx"];
 
   it("leaves no inline <svg> outside brand/ except the files that draw data", () => {
     const drawn = sources(renderer)

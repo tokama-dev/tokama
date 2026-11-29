@@ -93,7 +93,7 @@ describe("the rows", () => {
     expect(all).not.toMatch(/\bon (a|your) Mac\b|this Mac\b|this machine\b/);
   });
 
-  it("use the word workflow where they speak of the work a template describes", () => {
+  it("use the word workflow where they speak of a workflow's steps", () => {
     expect(rows.find((row) => row.id === "agent_calls")!.when).toContain("workflow");
   });
 });

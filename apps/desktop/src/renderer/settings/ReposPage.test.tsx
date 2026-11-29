@@ -93,7 +93,7 @@ describe("Settings entries", () => {
     await act(async () => root.render(<App bridge={fake.bridge as TokamaBridge} retryDelayMs={10} now={NOW} />));
     await click($$(".rail button").find((el) => /^Settings/.test(el.getAttribute("aria-label") ?? "")));
     const setupGroup = $$('nav[aria-label="Settings"] [role="group"]').find((el) => el.getAttribute("aria-label") === "Setup")!;
-    expect([...setupGroup.querySelectorAll(".settings-entry")].map((el) => el.textContent)).toEqual(["Repos", "Templates", "Agents"]);
+    expect([...setupGroup.querySelectorAll(".settings-entry")].map((el) => el.textContent)).toEqual(["Repos", "Workflows", "Agents"]);
     await click([...setupGroup.querySelectorAll(".settings-entry")][0]);
     expect($('nav[aria-label="Settings"] [aria-current="page"]')?.textContent).toBe("Repos");
     expect(rows().map((el) => el.querySelector(".rp-row-id")?.textContent)).toEqual(["orders-api", "checkout-web", "inventory-service"]);
@@ -140,7 +140,7 @@ describe("Repos page", () => {
     expect(detail()).toContain("Path~/code/orders-api");
     expect(detail()).toContain("Base branchWork branches start from it.main");
     // The setup command is above the checks, read-only, and shown whole.
-    expect(detail()).toContain("Setup commandRuns once in every new worktree, before the checks. A template's own setup command replaces it.pnpm install --frozen-lockfile");
+    expect(detail()).toContain("Setup commandRuns once in every new worktree, before the checks. A workflow's own setup command replaces it.pnpm install --frozen-lockfile");
     expect(detail().indexOf("Setup command")).toBeLessThan(detail().indexOf("Checks 2 checks"));
     expect(detail()).toContain("Checks 2 checksTokama runs these in order after each change. A change passes when every one exits with 0.");
     expect($$(".rp-checks li").map((el) => el.textContent)).toEqual(["1pnpm test", "2pnpm lint"]);
@@ -160,7 +160,7 @@ describe("Repos page", () => {
     expect(detail()).toContain("Checks no checks");
     expect($$(".rp-note").map((el) => el.textContent)).toEqual([
       "None. The checks run in the worktree as it comes from git.",
-      "Quick fix needs at least one check. Templates where you approve the change, like Quick change, work without checks.",
+      "Quick fix needs at least one check. Workflows where you approve the change, like Quick change, work without checks.",
     ]);
     expect($(".rp-checks")).toBeNull();
   });

@@ -1,4 +1,4 @@
-// A small outlined label: what a template uses, a command it may run, a plan name, an agent's
+// A small outlined label: what a workflow uses, a command it may run, a plan name, an agent's
 // owner. Text only, never a button. `accent` marks a known or chosen value in the link colour;
 // `round` is the fully rounded form for a label next to a heading.
 import type { ReactNode } from "react";

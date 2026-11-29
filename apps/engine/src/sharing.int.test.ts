@@ -112,7 +112,7 @@ async function engine(runtime: AgentRuntime) {
 const report = (client: EngineClient, appVersion: string) => client.command({ type: "report_diagnostic", report: { type: "usage", action: "expand_view" }, appVersion });
 
 async function start(client: EngineClient): Promise<string> {
-  const reply = await client.command({ type: "start_item", templateId: "builtin/quick-fix", repoIds: ["orders-api"], text: TASK });
+  const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: TASK });
   if (!reply.ok) throw new Error(`${reply.error.code}: ${reply.error.message}`);
   return reply.data.itemId;
 }

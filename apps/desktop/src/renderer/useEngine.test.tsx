@@ -49,9 +49,9 @@ describe("useEngine", () => {
     const before = finished() ?? 0;
     expect(boardQueries(fake)).toBe(1);
 
-    const template = items.find((item) => item.state === "queued")!;
+    const workflow = items.find((item) => item.state === "queued")!;
     for (let n = 1; n <= 2000; n++) {
-      const item = { ...template, id: id(n), title: `Item ${n}` } as ItemRecord;
+      const item = { ...workflow, id: id(n), title: `Item ${n}` } as ItemRecord;
       await fake.pushItem(item);
       await fake.pushItem({ ...item, state: n % 4 === 0 ? "failed" : "done" } as ItemRecord);
     }
@@ -64,8 +64,8 @@ describe("useEngine", () => {
   });
 
   it("with 5,000 items on the engine, holds only the open ones and counts the rest, from one board query", async () => {
-    const template = items.find((item) => item.state === "queued")!;
-    const seeded = Array.from({ length: 5000 }, (_, index) => ({ ...template, id: id(index + 1), title: `Item ${index + 1}`, state: index < 30 ? "running" : index % 4 === 0 ? "failed" : "done" }) as ItemRecord);
+    const workflow = items.find((item) => item.state === "queued")!;
+    const seeded = Array.from({ length: 5000 }, (_, index) => ({ ...workflow, id: id(index + 1), title: `Item ${index + 1}`, state: index < 30 ? "running" : index % 4 === 0 ? "failed" : "done" }) as ItemRecord);
     const fake = fakeBridge(CONNECTED, { boardItems: seeded });
     await act(async () => root.render(<Probe bridge={fake.bridge} />));
     expect(view?.data?.items.size).toBe(30);

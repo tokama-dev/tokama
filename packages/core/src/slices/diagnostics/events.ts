@@ -2,7 +2,7 @@
 // They turn what the engine knows into the few fixed words, codes and numbers an event may hold:
 // anything a user could have typed (a workflow name, an agent name, a step id of their own, a
 // model name) is cut here to a code or to `custom`, so the engine cannot send it by mistake.
-import type { AgentCallErrorKind, AgentCallOutcome, AgentCallReason, AgentCallResult, AiCliId, ItemEndReason, RunFailure, StepRefInput, WorkflowRefInput } from "../../kernel/schemas/index.js";
+import type { AgentCallErrorKind, AgentCallOutcome, AgentCallReason, AgentCallResult, AiCliId, ItemEndReason, RunFailure, StepRefInput, WorkflowEventRefInput } from "../../kernel/schemas/index.js";
 
 /**
  * Why a loop guard stopped a call. The same words as the execution slice's stop reasons: a slice
@@ -136,7 +136,7 @@ export function basedOn(steps: readonly StepSignature[], known: readonly KnownWo
  * other is only a code from `codeOf` (made with a secret of this install) and the built-in one it
  * was copied from, if any.
  */
-export function workflowRef(subject: WorkflowSubject, known: readonly KnownWorkflow[], codeOf: (ref: string) => string): WorkflowRefInput {
+export function workflowEventRef(subject: WorkflowSubject, known: readonly KnownWorkflow[], codeOf: (ref: string) => string): WorkflowEventRefInput {
   const shipped = subject.builtin ? known.find((workflow) => workflow.id === subject.id) : undefined;
   if (shipped !== undefined) return { kind: "builtin", id: shipped.id, version: shipped.version };
   return { kind: "custom", code: codeOf(subject.ref), basedOn: basedOn(subject.steps, known) };
@@ -147,8 +147,8 @@ export function workflowRef(subject: WorkflowSubject, known: readonly KnownWorkf
  * a built-in agent (`planner`, `builder`): the user's own ids become null and `custom`.
  * `position` counts from 0.
  */
-export function stepRef(workflow: WorkflowRefInput, step: StepSignature, position: number, of: number, builtinAgentIds: ReadonlySet<string>): StepRefInput {
-  // The workflow ref of `workflowRef` says whether the workflow is a shipped one.
+export function stepRef(workflow: WorkflowEventRefInput, step: StepSignature, position: number, of: number, builtinAgentIds: ReadonlySet<string>): StepRefInput {
+  // The workflow ref of `workflowEventRef` says whether the workflow is a shipped one.
   return { id: workflow.kind === "builtin" ? step.id : null, index: position + 1, of, role: builtinAgentIds.has(step.agentId) ? step.agentId : "custom" };
 }
 

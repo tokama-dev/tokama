@@ -10,7 +10,7 @@ import { cliName } from "../model.js";
  * row shows the breathing badge (`workingAgent`); a step Tokama checks itself, a waiting item and an
  * ended one count for nothing. Helper runs (check suggestions, summaries) are not items and do not count.
  */
-export function runningTools(items: readonly Pick<ItemRecord, "templateId" | "state" | "steps">[], setup: Setup | undefined): ReadonlyMap<AiCliId, readonly string[]> {
+export function runningTools(items: readonly Pick<ItemRecord, "workflowId" | "state" | "steps">[], setup: Setup | undefined): ReadonlyMap<AiCliId, readonly string[]> {
   const running = new Map<AiCliId, string[]>();
   for (const item of items) {
     const info = workingAgent(item, setup);

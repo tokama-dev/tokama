@@ -34,7 +34,7 @@ const repos = [
   { id: "ledger-core", baseBranch: "main", checks: [], localOnly: true },
   { id: "old-reports", baseBranch: "main", checks: [], path: "~/src/old-reports", folder: "missing" },
 ];
-const setupWith = (over: Record<string, unknown> = {}) => ({ ...sample, repos, templates: [ask, ...sample.templates], ...over }) as unknown as Setup;
+const setupWith = (over: Record<string, unknown> = {}) => ({ ...sample, repos, workflows: [ask, ...sample.workflows], ...over }) as unknown as Setup;
 const QUESTION = "Why does the customer name get cut at 40 characters?";
 
 interface Mounted {
@@ -45,12 +45,12 @@ interface Mounted {
   readonly open: (prefill: NewWorkPrefill) => Promise<void>;
 }
 const mount = async (initial: Setup, commandReply?: (command: { type: string }) => Reply): Promise<Mounted> => {
-  const fake = fakeBridge(CONNECTED, { commandReply: commandReply ?? (() => ({ ok: true, data: { itemId: "item_1a2b3c4d-0099-4a1b-8c1d-000000000099" } })), reply: (q) => (q.type === "suggest_template" ? { ok: true, data: { templateId: null } } : undefined) });
+  const fake = fakeBridge(CONNECTED, { commandReply: commandReply ?? (() => ({ ok: true, data: { itemId: "item_1a2b3c4d-0099-4a1b-8c1d-000000000099" } })), reply: (q) => (q.type === "suggest_workflow" ? { ok: true, data: { workflowId: null } } : undefined) });
   const handle = createRef<NewWorkHandle>();
   const onOpenRepos = vi.fn();
   const render = (setup: Setup) => act(async () => root.render(<NewWork ref={handle} bridge={fake.bridge} setup={setup} repoId="orders-api" onOpenRepos={onOpenRepos} onStarted={vi.fn()} />));
   await render(initial);
-  await act(async () => handle.current?.open({ templateId: "builtin/ask", text: QUESTION, sample: false }));
+  await act(async () => handle.current?.open({ workflowId: "builtin/ask", text: QUESTION, sample: false }));
   const open = (prefill: NewWorkPrefill) => act(async () => handle.current?.open(prefill));
   return { bridge: fake.bridge, command: fake.bridge.command as unknown as ReturnType<typeof vi.fn>, render, onOpenRepos, open };
 };
@@ -68,8 +68,8 @@ const choose = async (...names: string[]) => {
   for (const name of names) await click(option(name));
   await act(async () => void document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
 };
-const pickTemplate = async (name: string) => {
-  await click(trigger("Template"));
+const pickWorkflow = async (name: string) => {
+  await click(trigger("Workflow"));
   await click($$('[role="option"]').find((el) => el.textContent?.replace(/^✓/, "").startsWith(name)));
 };
 
@@ -80,7 +80,7 @@ describe("Also read", () => {
     expect(trigger("Also read").disabled).toBe(false);
     expect($(".np-reads")).toBeNull();
     await click(start());
-    expect(command).toHaveBeenCalledWith({ type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: QUESTION });
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: QUESTION });
   });
 
   it("lists the other repos with up to 2 picks, and says each one that cannot be picked and why", async () => {
@@ -123,28 +123,28 @@ describe("Also read", () => {
     const { command } = await mount(setupWith());
     await choose("payments-api", "inventory-service");
     await click(start());
-    expect(command).toHaveBeenCalledWith({ type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], readRepoIds: ["payments-api", "inventory-service"], text: QUESTION });
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], readRepoIds: ["payments-api", "inventory-service"], text: QUESTION });
   });
 
   it("is off for a workflow that changes code, says why, keeps the picks and does not send them; Ask brings them back", async () => {
     const { command } = await mount(setupWith());
     await choose("payments-api", "inventory-service");
-    await pickTemplate("Plan and build");
+    await pickWorkflow("Plan and build");
     expect(trigger("Also read").disabled).toBe(true);
     expect(trigger("Also read").textContent).toBe("Also readoff▾");
     expect($(".np-reads-off")?.textContent).toBe("Also read is for Ask only. Plan and build changes code, and works in one repo. payments-api and inventory-service will not be read. Switching back to Ask brings them back.");
     expect($(".np-reads")).toBeNull();
-    await pickTemplate("Ask");
+    await pickWorkflow("Ask");
     expect(trigger("Also read").textContent).toBe("Also read2 repos▾");
     expect(lines()).toHaveLength(3);
-    await pickTemplate("Plan and build");
+    await pickWorkflow("Plan and build");
     await click(start());
-    expect(command).toHaveBeenCalledWith({ type: "start_item", templateId: "builtin/plan-and-build", repoIds: ["orders-api"], text: QUESTION });
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/plan-and-build", repoIds: ["orders-api"], text: QUESTION });
   });
 
   it("says a read-only workflow other than Ask works in one repo, without 'changes code'", async () => {
     await mount(setupWith());
-    await pickTemplate("Review code");
+    await pickWorkflow("Review code");
     expect($(".np-reads-off")?.textContent).toBe("Also read is for Ask only. Review code works in one repo.");
   });
 
@@ -171,7 +171,7 @@ describe("Also read", () => {
     const remove = $(".np-remove-start") as HTMLButtonElement;
     expect(remove.textContent).toBe("Remove and start with 2 repos");
     await click(remove);
-    expect(command).toHaveBeenCalledWith({ type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], readRepoIds: ["payments-api"], text: QUESTION });
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], readRepoIds: ["payments-api"], text: QUESTION });
   });
 
   it("refuses a repo that stays on this computer, and 'Remove and start with 1 repo' sends no read repo", async () => {
@@ -181,7 +181,7 @@ describe("Also read", () => {
     expect($$(".np-read")[1]?.textContent).toContain("✕refused Local-only: its code may not go to Claude Code");
     expect($(".np-way")?.textContent).toBe("Architect runs on Claude Code, in the cloud. Remove payments-api, or give Ask an agent that runs on this computer.");
     await click($(".np-remove-start"));
-    expect(command).toHaveBeenCalledWith({ type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: QUESTION });
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: QUESTION });
   });
 
   it("offers no 'Remove and start' while the agent is not on Claude Code, also when a picked folder is gone", async () => {
@@ -196,7 +196,7 @@ describe("Also read", () => {
 
   it("keeps what was typed and picked when the form goes away, as it does for 'Fix in Settings › Repos'", async () => {
     let held: NewWorkDraft | undefined;
-    const fake = fakeBridge(CONNECTED, { reply: (q) => (q.type === "suggest_template" ? { ok: true, data: { templateId: null } } : undefined) });
+    const fake = fakeBridge(CONNECTED, { reply: (q) => (q.type === "suggest_workflow" ? { ok: true, data: { workflowId: null } } : undefined) });
     // A form that held nothing hands over nothing.
     await act(async () => root.render(<NewWork bridge={fake.bridge} setup={setupWith()} repoId="orders-api" onStarted={vi.fn()} onDraft={(draft) => void (held = draft)} />));
     await act(async () => root.render(<div />));
@@ -226,7 +226,7 @@ describe("Also read", () => {
     expect($(".np-reads[role=alert]")?.textContent).toBe("✕failed inventory-service cannot be read now: its base branch has no commit.Remove and start with 2 repos");
     expect($(".np-error")).toBeNull();
     await click($(".np-reads[role=alert] .np-remove-start"));
-    expect(command).toHaveBeenLastCalledWith({ type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], readRepoIds: ["payments-api"], text: QUESTION });
+    expect(command).toHaveBeenLastCalledWith({ type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], readRepoIds: ["payments-api"], text: QUESTION });
   });
 
   it("drops the engine's refusal once the picks change", async () => {

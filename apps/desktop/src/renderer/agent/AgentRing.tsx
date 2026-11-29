@@ -2,7 +2,7 @@
 // kept for the agent that works right now (AgentBadge), so a list of past work never reads as live.
 // An agent the setup no longer lists draws the neutral icon and its id as the name.
 import type { AgentSummary } from "@tokama/core";
-import { TemplateIcon } from "../shell/TemplateIcon.js";
+import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 
 export interface AgentRingProps {
   readonly agentId: string;
@@ -14,7 +14,7 @@ export interface AgentRingProps {
 export function AgentIcon({ icon }: { readonly icon: string | undefined }) {
   return (
     <span className="ag-ring" aria-hidden="true">
-      <TemplateIcon icon={icon} size={10} />
+      <WorkflowIcon icon={icon} size={10} />
     </span>
   );
 }

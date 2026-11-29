@@ -1,4 +1,4 @@
-import { aiCliAdapters, type CliHealth, type Health, HELPER_NO_CLI, MIN_GIT_VERSION, type RepoSummary, type TemplateSummary } from "@tokama/core";
+import { aiCliAdapters, type CliHealth, type Health, HELPER_NO_CLI, MIN_GIT_VERSION, type RepoSummary, type WorkflowSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { isWebsiteUrl } from "../../main/policy.js";
 import { aiCliBlock, aiCliState, atLeast, type Checklist, checklist, type ChecklistInput, numberIn, QUICK_FIX_ID, type Row } from "./checklist.js";
@@ -18,7 +18,7 @@ const health = (parts: { git?: Health["git"]; cli?: CliHealth | undefined } = {}
 const repoId = (id: string) => id as RepoSummary["id"];
 const repo = (overrides: Partial<RepoSummary> = {}): RepoSummary => ({ id: repoId("orders-api"), baseBranch: "main", checks: ["npm test", "npm run lint"], path: "~/code/orders-api", ...overrides });
 const step = { name: "Fix", stage: "working" as const, data: "local" as const };
-const template = (id: string, name: string, checksFromRepo: boolean): TemplateSummary =>
+const workflow = (id: string, name: string, checksFromRepo: boolean): WorkflowSummary =>
   ({
     id,
     name,
@@ -27,15 +27,15 @@ const template = (id: string, name: string, checksFromRepo: boolean): TemplateSu
     start: { needs: ["text", "repo"], askBeforeCloud: false },
     warnings: [],
     steps: checksFromRepo ? [step, { ...step, name: "Run checks", stage: "verifying", checks: { from: "repo" } }] : [step],
-  }) as unknown as TemplateSummary;
-const TEMPLATES = [template("builtin/quick-fix", "Quick fix", true), template("builtin/quick-change", "Quick change", false)];
+  }) as unknown as WorkflowSummary;
+const WORKFLOWS = [workflow("builtin/quick-fix", "Quick fix", true), workflow("builtin/quick-change", "Quick change", false)];
 
 const ready = (overrides: Partial<ChecklistInput> = {}): ChecklistInput => ({
   health: health(),
   checkFailed: false,
   checking: false,
   repos: [repo()],
-  templates: TEMPLATES,
+  workflows: WORKFLOWS,
   started: false,
   firstItem: undefined,
   mac: true,
@@ -290,12 +290,12 @@ describe("step 4: the first Quick fix", () => {
   it("unlocks when steps 1 to 3 are done, and fills New work with Quick fix, the first repo and the sample task", () => {
     const row = fourth({});
     expect(textOf(row)).toBe(`Opens New work with a sample task you can change: ${SAMPLE_TASK}. Tokama works on its own branch. At the end you merge, open a PR or discard.`);
-    expect(row.action).toEqual({ kind: "start", label: "Start a Quick fix", locked: false, prefill: { templateId: QUICK_FIX_ID, repoId: "orders-api", text: "Fix typos and unclear sentences in README.md" } });
+    expect(row.action).toEqual({ kind: "start", label: "Start a Quick fix", locked: false, prefill: { workflowId: QUICK_FIX_ID, repoId: "orders-api", text: "Fix typos and unclear sentences in README.md" } });
   });
 
   it("says so, and stays off, when the Quick fix agent runs on a tool that is not installed (Codex CLI only)", () => {
-    const missing = { ...TEMPLATES[0]!, steps: TEMPLATES[0]!.steps.map((entry) => ({ ...entry, agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code", edit: true, commands: [], web: false }, agentTool: { cliId: "claude-code", state: "not_installed" } })) } as unknown as TemplateSummary;
-    const row = fourth({ templates: [missing, TEMPLATES[1]!] });
+    const missing = { ...WORKFLOWS[0]!, steps: WORKFLOWS[0]!.steps.map((entry) => ({ ...entry, agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code", edit: true, commands: [], web: false }, agentTool: { cliId: "claude-code", state: "not_installed" } })) } as unknown as WorkflowSummary;
+    const row = fourth({ workflows: [missing, WORKFLOWS[1]!] });
     expect([row.mark.symbol, row.word, row.done]).toEqual(["○", "To do", false]);
     expect(row.toolProblems).toEqual([{ text: "Builder runs on Claude Code, which is not installed. Quick fix can’t start yet.", cliId: "claude-code", state: "not_installed", agents: [{ id: "builder", owner: "builtin", repoId: undefined }], names: ["Builder"] }]);
     expect(row.action).toMatchObject({ kind: "start", label: "Start a Quick fix", locked: true });
@@ -305,11 +305,11 @@ describe("step 4: the first Quick fix", () => {
     const row = fourth({ repos: [repo({ checks: [] })] });
     expect(textOf(row)).toBe("Quick fix runs your checks after the change, and orders-api has none yet. Try Quick change instead: you look at the change and approve it yourself. Or add a check first.");
     expect(row.detail).toContainEqual({ act: { text: "add a check", id: "edit-repo" } });
-    expect(row.action).toEqual({ kind: "start", label: "Start a Quick change", locked: false, prefill: { templateId: "builtin/quick-change", repoId: "orders-api", text: SAMPLE_TASK } });
+    expect(row.action).toEqual({ kind: "start", label: "Start a Quick change", locked: false, prefill: { workflowId: "builtin/quick-change", repoId: "orders-api", text: SAMPLE_TASK } });
   });
 
   it("has no button for a repo without checks when Quick change is not there", () => {
-    expect(fourth({ repos: [repo({ checks: [] })], templates: [TEMPLATES[0]!] }).action).toBeUndefined();
+    expect(fourth({ repos: [repo({ checks: [] })], workflows: [WORKFLOWS[0]!] }).action).toBeUndefined();
   });
 
   it("is done once any item or count exists, with any workflow, and says what the first run was", () => {

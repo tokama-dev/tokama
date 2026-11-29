@@ -12,7 +12,7 @@ const TEXT = {
   group: "Status filter",
   range: "Time range",
   search: "Search work",
-  searchField: "Search work by title, repo, template or agent",
+  searchField: "Search work by title, repo, workflow or agent",
   placeholder: "Search all work",
   clear: "Clear search (Esc)",
   hidden: (count: number) => `${count} hidden`,

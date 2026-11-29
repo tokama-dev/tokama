@@ -24,8 +24,8 @@ const TEXT = {
 export interface RunningItem {
   readonly id: string;
   readonly title: string;
-  /** The template's name. */
-  readonly template: string;
+  /** The workflow's name. */
+  readonly workflow: string;
 }
 
 export interface UpdateChipProps {
@@ -193,7 +193,7 @@ function UpdatePanel({ anchor, view, running, busy, onRestartNow, onClose, onOpe
             <li key={item.id}>
               <StatusMark status="running" className="up-panel-mark" />
               <span className="ellipsis">
-                {item.title} <span className="up-panel-template">· {item.template}</span>
+                {item.title} <span className="up-panel-workflow">· {item.workflow}</span>
               </span>
             </li>
           ))}

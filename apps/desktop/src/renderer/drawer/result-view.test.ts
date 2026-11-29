@@ -17,7 +17,7 @@ const item = (steps: object[], over: Record<string, unknown> = {}): ItemRecord =
     schemaVersion: 1,
     id: "item_1a2b3c4d-0030-4a1b-8c1d-000000000030",
     kind: "task",
-    templateId: "builtin/plan-and-build",
+    workflowId: "builtin/plan-and-build",
     title: "Add order export endpoint",
     text: "",
     repoIds: ["orders-api"],
@@ -50,8 +50,8 @@ describe("the facts of a done item", () => {
     expect(rowsOf(item([plan, build, failing], { state: "failed", outcome: undefined }))[0]).toEqual(["checked", "✕", "1 of 2 checks passed", "pnpm test exit 1"]);
   });
 
-  it("warns when the template runs no checks, and when it has a checks step that recorded none", () => {
-    expect(rowsOf(item([plan, build, review]))[0]).toEqual(["checked", "!", "This template runs no checks", ""]);
+  it("warns when the workflow runs no checks, and when it has a checks step that recorded none", () => {
+    expect(rowsOf(item([plan, build, review]))[0]).toEqual(["checked", "!", "This workflow runs no checks", ""]);
     expect(rowsOf(item([plan, build, { ...checks, attempts: [attempt()] }, review]))[0]).toEqual(["checked", "!", "No checks ran", ""]);
   });
 
@@ -59,10 +59,10 @@ describe("the facts of a done item", () => {
     expect(rowsOf(item([plan, build], { outcome: { kind: "no_action_needed" } })).map(([key]) => key)).toEqual(["reviewed", "sent"]);
   });
 
-  it("says a missing review with the template's name, so it is seen and not guessed", () => {
+  it("says a missing review with the workflow's name, so it is seen and not guessed", () => {
     expect(rowsOf(item([plan, build, checks]))[1]).toEqual(["reviewed", "–", "Plan and build has no review step", ""]);
-    // A template the setup does not list is named by its id.
-    expect(resultView(item([plan, build, checks], { templateId: "acme/quick-fix" }), setup).rows[1]?.text).toBe("acme/quick-fix has no review step");
+    // A workflow the setup does not list is named by its id.
+    expect(resultView(item([plan, build, checks], { workflowId: "acme/quick-fix" }), setup).rows[1]?.text).toBe("acme/quick-fix has no review step");
   });
 
   it("says a reviewer that asked for changes, not the review of an earlier run that failed", () => {
@@ -185,8 +185,8 @@ describe("the change and the risk of a done task", () => {
   });
 });
 
-describe("a record the template's own words do not describe", () => {
-  it("says what was measured and what was sent, and claims nothing about what a template lacks", () => {
+describe("a record the workflow's own words do not describe", () => {
+  it("says what was measured and what was sent, and claims nothing about what a workflow lacks", () => {
     const bare = [{ ...plan, doneWhen: undefined }, { ...build, doneWhen: undefined }];
     expect(rowsOf(item(bare)).map(([key]) => key)).toEqual(["sent"]);
   });
@@ -316,7 +316,7 @@ describe("an Ask item that read several repos", () => {
     { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: "9be07d3000000000000000000000000000000000", opened: 9 },
     { repoId: "inventory-service", folder: "inventory-service", role: "also", branch: "develop", commit: "21a5c0e000000000000000000000000000000000", opened: 0 },
   ];
-  const ask = (over: Record<string, unknown> = {}) => item([answer], { kind: "investigation", templateId: "builtin/ask", outcome: { kind: "done", detail: "Nothing changed: the output is the result." }, reads, ...over });
+  const ask = (over: Record<string, unknown> = {}) => item([answer], { kind: "investigation", workflowId: "builtin/ask", outcome: { kind: "done", detail: "Nothing changed: the output is the result." }, reads, ...over });
   const rows = (record: ItemRecord) => Object.fromEntries(resultView(record, setup).rows.map((row) => [row.key, row]));
 
   it("lists each repo with its branch, commit and part under Read", () => {

@@ -1,5 +1,5 @@
 // The headline an agent writes at the end of its reply, and what the run loop makes of it. The
-// rule is added to the instructions of every agent step of a template; helpers and Tokama's own
+// rule is added to the instructions of every agent step of a workflow; helpers and Tokama's own
 // steps never get it. Reading the block back is in summary.ts.
 import { MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, type Said } from "../../kernel/schemas/index.js";
 import type { ParsedHeadline } from "./summary.js";
@@ -33,7 +33,7 @@ When you ask for changes, also write in the block, after HEADLINE and above the 
 MUST: <where: a file:line or a file> | <what is wrong>   <up to ${MAX_MUST_FIX} such lines; only what blocks approval, not suggestions>
 Each part at most ${MAX_PLAN_PART_CHARS} characters. Write no MUST line with VERDICT: approve.`;
 
-/** Added after `HEADLINE_RULE` on the last step of a template that finishes with findings: the answer, its evidence and the next step. */
+/** Added after `HEADLINE_RULE` on the last step of a workflow that finishes with findings: the answer, its evidence and the next step. */
 export const FINDINGS_RULE = `
 Your reply is the answer or the findings the engineer reads: HEADLINE is the answer, or the cause you found. Also write these lines in the block, after HEADLINE:
 EVIDENCE: <where: a file:line, a log, a commit or a command> | <what it shows there>   <up to ${MAX_EVIDENCE} such lines, the strongest first>
@@ -104,7 +104,7 @@ const MAX_READ_MINUTES = 60;
 export interface ReadContext {
   /** The step is `you approve` and what it asks you to approve changed nothing: the text is the thing you approve. */
   readonly approvesText: boolean;
-  /** The template finishes with findings or a document and this is its last agent step. */
+  /** The workflow finishes with findings or a document and this is its last agent step. */
   readonly lastOfDocument: boolean;
   /** The step was told it may say "no change needed", and what it asks you to approve changed nothing. */
   readonly noChangeOffered?: boolean;
@@ -112,7 +112,7 @@ export interface ReadContext {
   readonly planAsked?: boolean;
   /** The step is a reviewer step and was told to write MUST lines (`MUST_RULE`). */
   readonly reviewAsked?: boolean;
-  /** The step is the last of a findings template and was told to write EVIDENCE and NEXT lines (`FINDINGS_RULE`). */
+  /** The step is the last of a findings workflow and was told to write EVIDENCE and NEXT lines (`FINDINGS_RULE`). */
   readonly findingsAsked?: boolean;
 }
 
@@ -141,7 +141,7 @@ export const readMinutesOf = (words: number): number => Math.min(MAX_READ_MINUTE
 
 /**
  * The record of what the agent said. A reply is a must-read when the engineer approves a text
- * that changed nothing, when it is the findings or document the template ends with, or when the
+ * that changed nothing, when it is the findings or document the workflow ends with, or when the
  * agent flagged it and it has at least 150 words.
  */
 export function saidOf(parsed: ParsedHeadline | undefined, context: ReadContext): Said | undefined {

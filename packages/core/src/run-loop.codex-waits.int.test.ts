@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as composition from "./composition.js";
-import { createRunLoop, ItemStore, loadHostId, parseTemplateRecord, posixProcessTable, systemClock, type AgentCallFact, type RepoId, type RunLoopDeps } from "./index.js";
+import { createRunLoop, ItemStore, loadHostId, parseWorkflowRecord, posixProcessTable, systemClock, type AgentCallFact, type RepoId, type RunLoopDeps } from "./index.js";
 import { createGit } from "./kernel/git/index.js";
 import type { AgentRuntime, AiCliAdapter } from "./kernel/ports/index.js";
 import { createProcessRunner } from "./kernel/process/index.js";
@@ -42,7 +42,7 @@ async function runWaits(guard: typeof GUARD): Promise<AgentCallFact> {
       role: "You review this repository.",
       owner: { kind: "builtin" },
     };
-    const template = parseTemplateRecord({
+    const workflow = parseWorkflowRecord({
       schemaVersion: 2,
       ref: "builtin/look",
       id: "look",
@@ -53,7 +53,7 @@ async function runWaits(guard: typeof GUARD): Promise<AgentCallFact> {
       finish: ["findings"],
       steps: [{ id: "look", name: "Look", agentId: "reviewer", instructions: { text: "Look at the repository." }, doneWhen: "agent finishes", ifFailed: { action: "stop" }, maxAttempts: 1, data: "repo-and-diff", sees: [], connections: [], commands: [] }],
     });
-    if (!template.ok) throw new Error(JSON.stringify(template.error));
+    if (!workflow.ok) throw new Error(JSON.stringify(workflow.error));
 
     const tokamaHome = join(root, "tokama");
     const hostId = loadHostId(tokamaHome);
@@ -81,7 +81,7 @@ async function runWaits(guard: typeof GUARD): Promise<AgentCallFact> {
       guard,
       onAgentCall: (fact) => facts.push(fact),
     });
-    const started = await loop.startItem({ template: template.value, repoId: repo.id, text: "Look at greeting.txt." });
+    const started = await loop.startItem({ workflow: workflow.value, repoId: repo.id, text: "Look at greeting.txt." });
     if (!started.ok) throw new Error(started.error.message);
     await loop.settled(started.value);
     expect(facts).toHaveLength(1);

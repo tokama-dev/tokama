@@ -63,12 +63,12 @@ export function ModelTable({ report, only, setup }: ModelTableProps) {
             </span>
           </div>
           {groups.map((group) => {
-            const agentId = report.week?.steps.find((step) => step.templateId === group.templateId && step.stepId === group.stepId)?.agentId;
+            const agentId = report.week?.steps.find((step) => step.workflowId === group.workflowId && step.stepId === group.stepId)?.agentId;
             return (
-              <div key={`${group.templateId}:${group.stepId}`} role="rowgroup" className="ins-model-group">
+              <div key={`${group.workflowId}:${group.stepId}`} role="rowgroup" className="ins-model-group">
                 <div role="row" className="ins-model-title">
                   <span role="rowheader">
-                    <WorkflowName templateId={group.templateId} setup={setup} /> · {group.stepName}
+                    <WorkflowName workflowId={group.workflowId} setup={setup} /> · {group.stepName}
                   </span>
                   {agentId !== undefined && <AgentRing agentId={agentId} agents={setup?.agents ?? []} />}
                 </div>

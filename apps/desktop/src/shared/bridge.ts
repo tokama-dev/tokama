@@ -61,8 +61,8 @@ export const CHANNELS = {
   command: "tokama:engine:command",
   event: "tokama:engine:event",
   pickFolder: "tokama:dialog:pick-folder",
-  openTemplateFile: "tokama:template:open",
-  showTemplateFile: "tokama:template:show",
+  openWorkflowFile: "tokama:workflow:open",
+  showWorkflowFile: "tokama:workflow:show",
   openAttemptFile: "tokama:attempt:open",
   getToolsPath: "tokama:engine:tools-path",
   getAboutInfo: "tokama:about:info",
@@ -156,8 +156,8 @@ export interface ToolsPathInfo {
   readonly slow?: true;
 }
 
-/** Where the engine found a template file: a repo id and the repo-relative path. */
-export interface TemplateFileName {
+/** Where the engine found a workflow file: a repo id and the repo-relative path. */
+export interface WorkflowFileName {
   readonly origin: string;
   readonly file: string;
 }
@@ -265,12 +265,12 @@ export interface TokamaBridge {
   /** The native folder picker; null when cancelled. The engine checks the folder before using it. */
   pickFolder(): Promise<string | null>;
   /**
-   * Opens a template file in the system's editor for its type. The main process asks the engine
-   * where the file is and opens only template files in a `.tokama` folder or the Tokama home.
+   * Opens a workflow file in the system's editor for its type. The main process asks the engine
+   * where the file is and opens only workflow files in a `.tokama` folder or the Tokama home.
    */
-  openTemplateFile(name: TemplateFileName): Promise<OpenResult>;
-  /** Shows a template file selected in the system's file manager, after the same checks as opening it. */
-  showTemplateFile(name: TemplateFileName): Promise<OpenResult>;
+  openWorkflowFile(name: WorkflowFileName): Promise<OpenResult>;
+  /** Shows a workflow file selected in the system's file manager, after the same checks as opening it. */
+  showWorkflowFile(name: WorkflowFileName): Promise<OpenResult>;
   /**
    * Opens a saved check log or agent transcript in the system's app for its type. The main process
    * asks the engine where the file is and opens only `.log` and `.txt` files in that item's folder.

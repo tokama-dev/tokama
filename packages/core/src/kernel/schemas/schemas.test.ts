@@ -25,7 +25,7 @@ import {
   parseQuery,
   parseQueryResult,
   parseServerMessage,
-  parseTemplateId,
+  parseWorkflowId,
   parseWith,
   RepoSummarySchema,
   AgentCallUsageSchema,
@@ -42,7 +42,7 @@ const item = () => ({
   schemaVersion: 1,
   id: ITEM_ID,
   kind: "investigation",
-  templateId: "builtin/emergency-investigator",
+  workflowId: "builtin/emergency-investigator",
   title: "Checkout latency spike",
   text: "Alert: checkout p95 above 1.5 s",
   repoIds: ["orders-api"],
@@ -317,7 +317,7 @@ describe("usage report", () => {
           limits: [{ cliId: "claude-code", window: "weekly_all", startsAt: 1_759_495_200_000, endsAt: 1_760_100_000_000, usedPercent: 105, tokamaPercent: 70, outsidePercent: 35 }],
           steps: [
             {
-              templateId: "plan-and-build",
+              workflowId: "plan-and-build",
               stepId: "build",
               stepName: "Build",
               agentId: "builder",
@@ -333,18 +333,18 @@ describe("usage report", () => {
               items: [itemRow],
             },
           ],
-          items: [{ ...itemRow, templateId: "plan-and-build", cliId: "claude-code", agents: ["builder"] }],
+          items: [{ ...itemRow, workflowId: "plan-and-build", cliId: "claude-code", agents: ["builder"] }],
           helpers: [{ cliId: "claude-code", model: "claude-haiku-5-5", calls: 2, tokens: 300, tokamaPercent: 0.2, sharePercent: 0.1, costUsd: 0.01 }],
           retries: [
             {
               cliId: "claude-code",
               tokens: 900,
               sharePercent: 12,
-              causes: [{ kind: "check", command: "pnpm test", repoId: "orders-api", templateId: "plan-and-build", stepId: "build", agentId: "builder", retries: 1, itemCount: 1, tokens: 900, sharePercent: 12, costUsd: 0.1 }],
+              causes: [{ kind: "check", command: "pnpm test", repoId: "orders-api", workflowId: "plan-and-build", stepId: "build", agentId: "builder", retries: 1, itemCount: 1, tokens: 900, sharePercent: 12, costUsd: 0.1 }],
             },
           ],
         },
-        stepModels: [{ templateId: "plan-and-build", stepId: "build", stepName: "Build", models: [model, { ...model, model: "claude-opus-5-5" }] }],
+        stepModels: [{ workflowId: "plan-and-build", stepId: "build", stepName: "Build", models: [model, { ...model, model: "claude-opus-5-5" }] }],
         agentModels: [{ agentId: "builder", models: [model] }],
       };
     };
@@ -358,7 +358,7 @@ describe("usage report", () => {
     });
 
     it.each([
-      ["a step model table with one model", { stepModels: [{ templateId: "plan-and-build", stepId: "build", stepName: "Build", models: [model] }] }, "stepModels.0.models"],
+      ["a step model table with one model", { stepModels: [{ workflowId: "plan-and-build", stepId: "build", stepName: "Build", models: [model] }] }, "stepModels.0.models"],
       ["an unknown billing", { clis: [{ cliId: "claude-code", windows: [], billing: "free" }] }, "clis.0.billing"],
       ["a week that is not current or previous", { week: { ...full().week, window: "next" } }, "week.window"],
       ["more than five items in a step", { week: { ...full().week, steps: [{ ...full().week.steps[0]!, items: Array(6).fill(itemRow) }] } }, "week.steps.0.items"],
@@ -432,7 +432,7 @@ describe("engine API messages", () => {
       requestId: "r1",
       command: {
         type: "start_item",
-        templateId: "builtin/plan-and-build",
+        workflowId: "builtin/plan-and-build",
         repoIds: ["orders-api"],
         text: "Add retries",
         options: { askBeforeCloud: false, notify: true },
@@ -442,7 +442,7 @@ describe("engine API messages", () => {
       apiVersion: API_VERSION,
       kind: "command",
       requestId: "r1b",
-      command: { type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "Why is the name cut?", readRepoIds: ["payments-api", "inventory-service"] },
+      command: { type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "Why is the name cut?", readRepoIds: ["payments-api", "inventory-service"] },
     },
     {
       apiVersion: API_VERSION,
@@ -454,7 +454,7 @@ describe("engine API messages", () => {
     { apiVersion: API_VERSION, kind: "query", requestId: "r4", query: { type: "board" } },
     { apiVersion: API_VERSION, kind: "query", requestId: "r5", query: { type: "item", itemId: ITEM_ID } },
     { apiVersion: API_VERSION, kind: "query", requestId: "r6", query: { type: "setup" } },
-    { apiVersion: API_VERSION, kind: "query", requestId: "r7", query: { type: "suggest_template", text: "5xx on /cart" } },
+    { apiVersion: API_VERSION, kind: "query", requestId: "r7", query: { type: "suggest_workflow", text: "5xx on /cart" } },
     { apiVersion: API_VERSION, kind: "reply", requestId: "r4", result: { ok: true, data: { items: [] } } },
     { apiVersion: API_VERSION, kind: "reply", requestId: "r5", result: { ok: false, error: { code: "not_found", message: "no item" } } },
     { apiVersion: API_VERSION, kind: "event", seq: 0, event: { type: "item_updated", item: item() } },
@@ -490,10 +490,10 @@ describe("engine API messages", () => {
     ["a decision without an id", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "resolve_decision", itemId: ITEM_ID, choice: "approve" } }],
     ["an item diff without an item", { apiVersion: API_VERSION, kind: "query", requestId: "r1", query: { type: "item_diff" } }],
     ["an item diff with an extra key", { apiVersion: API_VERSION, kind: "query", requestId: "r1", query: { type: "item_diff", itemId: ITEM_ID, base: "main" } }],
-    ["a blank start text", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", templateId: "builtin/quick-fix", repoIds: [], text: " \n " } }],
-    ["an empty list of repos to read", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: [] } }],
-    ["a repo to read that is not an id", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: ["../x"] } }],
-    ["an unknown start option", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", templateId: "builtin/quick-fix", repoIds: [], text: "x", options: { yolo: true } } }],
+    ["a blank start text", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/quick-fix", repoIds: [], text: " \n " } }],
+    ["an empty list of repos to read", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: [] } }],
+    ["a repo to read that is not an id", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: ["../x"] } }],
+    ["an unknown start option", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/quick-fix", repoIds: [], text: "x", options: { yolo: true } } }],
     ["an empty choice", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "resolve_decision", itemId: ITEM_ID, decisionId: DECISION_ID, choice: "" } }],
     ["the removed approve_step command", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "approve_step", itemId: ITEM_ID, stepIndex: 0 } }],
     ["a negative seq", { apiVersion: API_VERSION, kind: "event", seq: -1, event: { type: "item_updated", item: item() } }],
@@ -531,7 +531,7 @@ describe("direction-specific parsers", () => {
 
 describe("id parsers", () => {
   it.each([
-    ["template", parseTemplateId, "plan-and-build", "-plan"],
+    ["workflow", parseWorkflowId, "plan-and-build", "-plan"],
     ["agent", parseAgentId, "local-investigator", "a".repeat(65)],
     ["item", parseItemId, ITEM_ID, CALL_ID],
     ["call", parseCallId, CALL_ID, "call_"],
@@ -615,11 +615,11 @@ describe("handshake messages", () => {
   });
 });
 
-describe("suggest_template reply", () => {
+describe("suggest_workflow reply", () => {
   it("takes an optional reason, and only the value question", () => {
-    expect(parseQueryResult("suggest_template", { templateId: "builtin/ask" }).ok).toBe(true);
-    expect(parseQueryResult("suggest_template", { templateId: "builtin/ask", reason: "question" }).ok).toBe(true);
-    expect(parseQueryResult("suggest_template", { templateId: "builtin/ask", reason: "other" }).ok).toBe(false);
+    expect(parseQueryResult("suggest_workflow", { workflowId: "builtin/ask" }).ok).toBe(true);
+    expect(parseQueryResult("suggest_workflow", { workflowId: "builtin/ask", reason: "question" }).ok).toBe(true);
+    expect(parseQueryResult("suggest_workflow", { workflowId: "builtin/ask", reason: "other" }).ok).toBe(false);
   });
 });
 
@@ -684,8 +684,8 @@ describe("base branch choices", () => {
 describe("query results", () => {
   it("parses board and item data", () => {
     const counts = [
-      { day: "2026-11-24", templateId: "builtin/quick-fix", repoIds: ["orders-api"], done: 2, failed: 1 },
-      { day: null, templateId: "builtin/quick-fix", repoIds: [], done: 7, failed: 0 },
+      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 2, failed: 1 },
+      { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 7, failed: 0 },
     ];
     expect(parseQueryResult("board", { items: [item()], counts })).toEqual({ ok: true, value: { items: [item()], counts } });
     expect(parseQueryResult("item", { item: item() })).toEqual({ ok: true, value: { item: item() } });
@@ -695,8 +695,8 @@ describe("query results", () => {
     expect(parseQueryResult("board", { item: item() }).ok).toBe(false);
     // A board reply carries its counts; a count names a real day and is never negative.
     expect(parseQueryResult("board", { items: [] }).ok).toBe(false);
-    expect(parseQueryResult("board", { items: [], counts: [{ day: "yesterday", templateId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 }] }).ok).toBe(false);
-    expect(parseQueryResult("board", { items: [], counts: [{ day: null, templateId: "builtin/quick-fix", repoIds: [], done: -1, failed: 0 }] }).ok).toBe(false);
+    expect(parseQueryResult("board", { items: [], counts: [{ day: "yesterday", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 }] }).ok).toBe(false);
+    expect(parseQueryResult("board", { items: [], counts: [{ day: null, workflowId: "builtin/quick-fix", repoIds: [], done: -1, failed: 0 }] }).ok).toBe(false);
     expect(parseQueryResult("item", { item: { ...item(), state: "lost" } }).ok).toBe(false);
   });
 });
@@ -745,7 +745,7 @@ describe("setup query result", () => {
     repos: [{ id: "orders-api", baseBranch: "main", checks: [] }],
     connections: [{ id: "postgres-prod", name: "Postgres · prod", type: "Postgres" }],
     agents: [{ id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud" }],
-    templates: [
+    workflows: [
       {
         id: "orders-api/review-only",
         name: "Review only",
@@ -771,8 +771,8 @@ describe("setup query result", () => {
     expect(parseQueryResult("setup", setup)).toEqual({ ok: true, value: setup });
   });
 
-  it("passes a template's icon and tag colour through", () => {
-    const tagged = { ...setup, templates: [{ ...setup.templates[0], icon: "screwdriver-wrench", color: "moss" }] };
+  it("passes a workflow's icon and tag colour through", () => {
+    const tagged = { ...setup, workflows: [{ ...setup.workflows[0], icon: "screwdriver-wrench", color: "moss" }] };
     expect(parseQueryResult("setup", tagged)).toEqual({ ok: true, value: tagged });
   });
 
@@ -786,11 +786,11 @@ describe("setup query result", () => {
   });
 
   it.each([
-    ["a template colour outside the 8 tag colours", { templates: [{ ...setup.templates[0], color: "red" }] }, "templates.0.color"],
-    ["a template icon that is not an icon name", { templates: [{ ...setup.templates[0], icon: "Fire Icon" }] }, "templates.0.icon"],
-    ["a template without steps", { templates: [{ ...setup.templates[0], steps: [] }] }, "templates.0.steps"],
-    ["a template id without its repo", { templates: [{ ...setup.templates[0], id: "review-only" }] }, "templates.0.id"],
-    ["a template without its start", { templates: [{ ...setup.templates[0], start: undefined }] }, "templates.0.start"],
+    ["a workflow colour outside the 8 tag colours", { workflows: [{ ...setup.workflows[0], color: "red" }] }, "workflows.0.color"],
+    ["a workflow icon that is not an icon name", { workflows: [{ ...setup.workflows[0], icon: "Fire Icon" }] }, "workflows.0.icon"],
+    ["a workflow without steps", { workflows: [{ ...setup.workflows[0], steps: [] }] }, "workflows.0.steps"],
+    ["a workflow id without its repo", { workflows: [{ ...setup.workflows[0], id: "review-only" }] }, "workflows.0.id"],
+    ["a workflow without its start", { workflows: [{ ...setup.workflows[0], start: undefined }] }, "workflows.0.start"],
     ["a CLI health entry for an unknown CLI", { health: { ...setup.health, clis: [{ cliId: "gemini", installed: true, loggedIn: true }] } }, "health.clis.0.cliId"],
     ["an unknown AI CLI", { agents: [{ ...setup.agents[0], cliId: "gemini" }] }, "agents.0.cliId"],
     ["an agent that runs nowhere", { agents: [{ ...setup.agents[0], runsOn: "edge" }] }, "agents.0.runsOn"],

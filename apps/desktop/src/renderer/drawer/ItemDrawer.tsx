@@ -1,4 +1,4 @@
-// The item drawer on the right of the board: kind, template, title and state; the "needs you"
+// The item drawer on the right of the board: kind, workflow, title and state; the "needs you"
 // note with the decision's buttons; the tabs; the actions. It keeps its own copy of the item
 // (useItem), so it works next to any list that opens it. The same component draws the item in the
 // whole main area (the full view): a page header with ← back and ⤡, the decision as a bar pinned
@@ -17,11 +17,11 @@ import { itemElement } from "../list/useFocusFollow.js";
 import { CollapseIcon, RepoIcon } from "../ui/icons.js";
 import { ExpandButton } from "../ui/ExpandButton.js";
 import { LinkedText } from "../ui/LinkedText.js";
-import { TemplateIcon } from "../shell/TemplateIcon.js";
+import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { RepoDialog } from "../repos/RepoDialog.js";
 import { changesRepo } from "./attempt-view.js";
 import { ChecksTab } from "./ChecksTab.js";
-import { attemptLine, hasEnded, KIND, outcomeLine, PRIVACY, stepAgent, stepPosition, templateOf, whereLine } from "./describe.js";
+import { attemptLine, hasEnded, KIND, outcomeLine, PRIVACY, stepAgent, stepPosition, workflowOf, whereLine } from "./describe.js";
 import { rowLine, rowMark, timeOf } from "../model.js";
 import { cardOffersStop, inTextField } from "./DecisionChoices.js";
 import { After, NeedsYou } from "./DecisionCard.js";
@@ -79,7 +79,7 @@ const TEXT = {
   expand: "Open full view",
   collapse: "Close full view, back to the list with the drawer open (Esc)",
   collapseTip: "Close full view (Esc)",
-  template: (name: string) => `template ${name}`,
+  workflow: (name: string) => `workflow ${name}`,
 } as const;
 
 export type Tab = "Steps" | "Output" | "Diff" | "Checks" | "Log";
@@ -124,7 +124,7 @@ export const REFRESH_ON = new Set(["stale_decision", "invalid_state", "not_found
 export interface ItemDrawerProps {
   readonly bridge: TokamaBridge;
   readonly itemId: string;
-  /** Names the item's template, agents and connections; undefined until the first load. */
+  /** Names the item's workflow, agents and connections; undefined until the first load. */
   readonly setup: Setup | undefined;
   readonly onClose: () => void;
   /** Changes each time the engineer asks for the item's diff (Review the diff): the drawer shows its Diff tab. */
@@ -348,7 +348,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   };
   const stoppedDecision = item?.state === "needs_you" && item.decision?.stopped !== undefined ? { ...item.decision, stopped: item.decision.stopped } : undefined;
   // A failed setup's "Edit the setup command…" opens Edit repo on the item's repo, unless it is a sample repo or the
-  // command that failed is not the repo's (a template's own setup replaces it, and Edit repo cannot change that).
+  // command that failed is not the repo's (a workflow's own setup replaces it, and Edit repo cannot change that).
   const [editingSetup, setEditingSetup] = useState(false);
   const failedSetup = item?.decision?.setupFailed;
   const editableRepo = failedSetup === undefined ? undefined : setup?.repos.find((repo) => repo.id === item?.repoIds[0] && repo.sample !== true && repo.setup === failedSetup.command);
@@ -356,7 +356,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const cardHasStop = item?.state === "needs_you" && item.decision !== undefined && cardOffersStop(item.decision);
   const changedFiles = diff?.kind === "loaded" && diff.diff.files.length + diff.diff.moreFiles > 0;
 
-  const template = item && templateOf(item, setup);
+  const workflow = item && workflowOf(item, setup);
   const tabs = item ? tabsOf(item, diff, change) : [];
   const shown = tabs.includes(tab) ? tab : "Steps";
   // An ask belongs to one visit: coming back to Log or Output later does not jump again.
@@ -386,8 +386,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
             <div className="ex-meta">
               <StateLine item={item} usage={usage} />
               <span className="ex-meta-part">
-                <TemplateIcon icon={template?.icon} color={template?.color} />
-                {TEXT.template(template?.name ?? item.templateId)}
+                <WorkflowIcon icon={workflow?.icon} color={workflow?.color} />
+                {TEXT.workflow(workflow?.name ?? item.workflowId)}
               </span>
               {item.repoIds.length > 0 && (
                 <span className="ex-meta-part">
@@ -412,8 +412,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
       {item ? (
         <div className="drawer-heading">
           <p className="drawer-kind">
-            {KIND[item.kind].symbol} {KIND[item.kind].word} · <TemplateIcon icon={template?.icon} color={template?.color} />
-            {template?.name ?? item.templateId} · {PRIVACY[item.privacy]}
+            {KIND[item.kind].symbol} {KIND[item.kind].word} · <WorkflowIcon icon={workflow?.icon} color={workflow?.color} />
+            {workflow?.name ?? item.workflowId} · {PRIVACY[item.privacy]}
           </p>
           <h2 id={titleId}>{item.title}</h2>
           <StateLine item={item} usage={usage} />

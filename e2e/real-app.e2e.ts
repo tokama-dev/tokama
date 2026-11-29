@@ -109,14 +109,14 @@ it("adds the repo, runs Quick fix from New work and shows the commit in the draw
     const lock = readFileSync(join(workspace.tokamaHome, "engine.lock"), "utf8").trim().split(" ");
     expect(Number.parseInt(lock[0] ?? "", 10), "the app uses the running engine").toBe(engine.pid);
 
-    // Start Quick fix from New work: pick it in the Template menu, then the repo in the Repos menu.
+    // Start Quick fix from New work: pick it in the Workflow menu, then the repo in the Repos menu.
     await page.locator("main h1").click();
     await page.keyboard.press("ControlOrMeta+n");
     await page.locator("textarea.np-text:focus").waitFor();
     await page.locator("textarea.np-text").fill(TASK);
-    await page.locator(".np-trigger", { hasText: "Template" }).click();
+    await page.locator(".np-trigger", { hasText: "Workflow" }).click();
     await page.getByRole("option", { name: /Quick fix/ }).click();
-    await expect.poll(() => page.locator(".np-trigger", { hasText: "Template" }).innerText(), { message: "the chosen template" }).toContain("Quick fix");
+    await expect.poll(() => page.locator(".np-trigger", { hasText: "Workflow" }).innerText(), { message: "the chosen workflow" }).toContain("Quick fix");
     const repos = page.locator(".np-trigger", { hasText: "Repos" });
     if ((await repos.innerText()).includes("Choose")) {
       await repos.click();

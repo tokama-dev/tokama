@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
-import { ItemStore, loadHostId, parseQueryResult, parseTemplateRecord, type RepoId, type StepId, type StoredItem } from "@tokama/core";
+import { ItemStore, loadHostId, parseQueryResult, parseWorkflowRecord, type RepoId, type StepId, type StoredItem } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "./engine.js";
 import { pinnedClock, tempEngineDir, waitFor } from "./testing/helpers.js";
@@ -36,8 +36,8 @@ function collect(engineClient: EngineClient): ClientEvent[] {
 
 const usageChanged = (events: readonly ClientEvent[]) => events.filter((event) => event.kind === "event" && event.event.type === "usage_changed").length;
 
-const template = (() => {
-  const parsed = parseTemplateRecord({
+const workflow = (() => {
+  const parsed = parseWorkflowRecord({
     schemaVersion: 2,
     ref: "orders-api/quick-fix",
     id: "quick-fix",
@@ -172,7 +172,7 @@ describe("usage query", () => {
     const hostId = loadHostId(home);
     if (!hostId.ok) throw new Error(hostId.error);
     const before = ItemStore.open({ home, hostId: hostId.value, clock }).store;
-    const created = before.create({ template, title: "Fix the checkout timeout", text: "", repoIds: ["orders-api" as RepoId] });
+    const created = before.create({ workflow, title: "Fix the checkout timeout", text: "", repoIds: ["orders-api" as RepoId] });
     if (!created.ok) throw new Error(created.error.message);
     const now = clock.now();
     spend(before, created.value, 1, now - 10 * MINUTE);
@@ -202,10 +202,10 @@ describe("usage query", () => {
     cleanups.push(() => rmSync(home, { recursive: true, force: true }));
     const hostId = loadHostId(home);
     if (!hostId.ok) throw new Error(hostId.error);
-    const checked = parseTemplateRecord({ ...template, steps: [{ ...template.steps[0]!, doneWhen: "checks pass", checks: { commands: ["pnpm test"] }, ifFailed: { action: "retry" }, maxAttempts: 3 }] });
+    const checked = parseWorkflowRecord({ ...workflow, steps: [{ ...workflow.steps[0]!, doneWhen: "checks pass", checks: { commands: ["pnpm test"] }, ifFailed: { action: "retry" }, maxAttempts: 3 }] });
     if (!checked.ok) throw new Error(JSON.stringify(checked.error.issues));
     const store = ItemStore.open({ home, hostId: hostId.value, clock }).store;
-    const created = store.create({ template: checked.value, title: "Fix the checkout timeout", text: "", repoIds: ["orders-api" as RepoId] });
+    const created = store.create({ workflow: checked.value, title: "Fix the checkout timeout", text: "", repoIds: ["orders-api" as RepoId] });
     if (!created.ok) throw new Error(created.error.message);
     const now = clock.now();
     const DAY = 24 * 60 * MINUTE;
@@ -255,7 +255,7 @@ describe("usage query", () => {
     expect(week?.limits).toEqual([expect.objectContaining({ cliId: "claude-code", window: "weekly_all", usedPercent: 12 })]);
     // No log of Claude Code's own is read here, so nothing is split.
     expect(week?.limits[0]).not.toHaveProperty("tokamaPercent");
-    expect(week?.steps).toEqual([expect.objectContaining({ templateId: "orders-api/quick-fix", stepId: "build", stepName: "Build", agentId: "builder", runs: 1, itemCount: 1 })]);
+    expect(week?.steps).toEqual([expect.objectContaining({ workflowId: "orders-api/quick-fix", stepId: "build", stepName: "Build", agentId: "builder", runs: 1, itemCount: 1 })]);
     expect(week?.retries).toEqual([{ cliId: "claude-code", tokens: 1_000_000, causes: [expect.objectContaining({ kind: "check", command: "pnpm test", repoId: "orders-api", stepId: "build", retries: 1, itemCount: 1, tokens: 1_000_000 })] }]);
 
     // The window before: from the first call's own reading, closed because the second showed a later reset.
@@ -283,8 +283,8 @@ describe("usage query", () => {
     const before = ItemStore.open({ home, hostId: hostId.value, clock }).store;
     const now = clock.now();
     // Finished before the start, so the start-up recovery leaves it alone; it holds a call.
-    const finished = before.create({ template, title: "Fix the retry loop", text: "", repoIds: ["orders-api" as RepoId] });
-    const running = before.create({ template, title: "Fix the checkout timeout", text: "", repoIds: ["orders-api" as RepoId] });
+    const finished = before.create({ workflow, title: "Fix the retry loop", text: "", repoIds: ["orders-api" as RepoId] });
+    const running = before.create({ workflow, title: "Fix the checkout timeout", text: "", repoIds: ["orders-api" as RepoId] });
     if (!finished.ok || !running.ok) throw new Error("cannot create the items");
     spend(before, finished.value, 1, now - 10 * MINUTE);
     const ended = before.append(finished.value.id, [{ type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed" }, { type: "step_ended", stepId: BUILD, result: "passed" }, { type: "item_ended", outcome: "done" }]);

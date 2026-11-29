@@ -60,7 +60,7 @@ describe("the other rows", () => {
     const rows = GROUPS.flatMap((group) => group.rows.map((row) => row.id)).filter((id): id is Exclude<RowId, "diagnostics"> => id !== "diagnostics");
     const states = Object.fromEntries(rows.map((id) => [id, stateOf(id, { update: undefined, now: NOW })]));
     expect(states["plan_limits"]).toMatchObject({ word: "On", link: { to: "insights" } });
-    expect(states["agent_web"]).toMatchObject({ word: "Off unless a template turns it on", link: { to: "templates" } });
+    expect(states["agent_web"]).toMatchObject({ word: "Off unless a workflow turns it on", link: { to: "workflows" } });
     expect(states["login_ai"]).toMatchObject({ link: { to: "ai-clis" } });
     expect(states["repo_commands"]).toMatchObject({ mark: { symbol: "!" }, word: "Not limited yet", link: { to: "repos" } });
     expect(states["agent_commands"]).toMatchObject({ word: "Limited", note: "Package registries only" });

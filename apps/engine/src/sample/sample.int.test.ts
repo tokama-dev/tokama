@@ -80,7 +80,7 @@ async function item(client: EngineClient, itemId: string): Promise<ItemRecord> {
 }
 
 describe("fake engine mode", () => {
-  it("serves one set of repos, connections, agents and templates with steps", async () => {
+  it("serves one set of repos, connections, agents and workflows with steps", async () => {
     const { client } = await sampleEngine();
     const reply = await client.query({ type: "setup" });
     if (!reply.ok) throw new Error(reply.error.message);
@@ -94,17 +94,17 @@ describe("fake engine mode", () => {
       "Azure · prod",
       "Grafana · prod",
     ]);
-    expect(setup.templates.length).toBe(7);
+    expect(setup.workflows.length).toBe(7);
 
-    // Every template step names a known agent, or none for checks run by Tokama.
+    // Every workflow step names a known agent, or none for checks run by Tokama.
     const agentIds = new Set(setup.agents.map((agent) => agent.id));
     const connectionIds = new Set(setup.connections.map((connection) => connection.id));
-    for (const template of setup.templates) {
-      for (const step of template.steps) if (step.agentId) expect(agentIds).toContain(step.agentId);
-      for (const connection of template.connections) expect(connectionIds).toContain(connection.connectionId);
-      for (const step of template.steps) for (const use of step.uses ?? []) expect(template.connections.map((c) => c.connectionId)).toContain(use.connectionId);
+    for (const workflow of setup.workflows) {
+      for (const step of workflow.steps) if (step.agentId) expect(agentIds).toContain(step.agentId);
+      for (const connection of workflow.connections) expect(connectionIds).toContain(connection.connectionId);
+      for (const step of workflow.steps) for (const use of step.uses ?? []) expect(workflow.connections.map((c) => c.connectionId)).toContain(use.connectionId);
     }
-    expect(setup.templates.map((template) => `${template.id}/${template.icon}/${template.color}`)).toEqual([
+    expect(setup.workflows.map((workflow) => `${workflow.id}/${workflow.icon}/${workflow.color}`)).toEqual([
       "builtin/emergency-investigator/fire/rose",
       "builtin/db-slow-query/database/clay",
       "builtin/plan-and-build/hammer/sky",
@@ -113,7 +113,7 @@ describe("fake engine mode", () => {
       "builtin/review-only/eye/slate",
       "builtin/ask/circle-question/sand",
     ]);
-    const emergency = setup.templates.find((template) => template.id === "builtin/emergency-investigator");
+    const emergency = setup.workflows.find((workflow) => workflow.id === "builtin/emergency-investigator");
     expect(emergency?.steps.map((step) => `${step.name}/${step.stage}/${step.agentId ?? "-"}/${step.data}`)).toEqual([
       "Triage/working/local-investigator/none",
       "Query logs, metrics and slow traces/working/local-investigator/none",
@@ -163,11 +163,11 @@ describe("fake engine mode", () => {
     expect(verifying.steps[1]?.agentId).toBeUndefined();
   });
 
-  it("start_item creates a queued item from the template and emits it", async () => {
+  it("start_item creates a queued item from the workflow and emits it", async () => {
     const { client, next } = await sampleEngine();
     const reply = await client.command({
       type: "start_item",
-      templateId: "builtin/quick-fix",
+      workflowId: "builtin/quick-fix",
       repoIds: ["checkout-web"],
       text: "\n  Cart badge shows a stale count  \nafter removing an item on mobile.",
     });
@@ -179,7 +179,7 @@ describe("fake engine mode", () => {
     expect(update.item).toMatchObject({
       id: itemId,
       kind: "task",
-      templateId: "builtin/quick-fix",
+      workflowId: "builtin/quick-fix",
       title: "Cart badge shows a stale count",
       repoIds: ["checkout-web"],
       privacy: "local_only",
@@ -195,31 +195,31 @@ describe("fake engine mode", () => {
     expect((await board(client)).some((entry) => entry.id === itemId)).toBe(true);
   });
 
-  it("start_item refuses unknown templates and repos, and a task without repos, with no event", async () => {
+  it("start_item refuses unknown workflows and repos, and a task without repos, with no event", async () => {
     const { client, next } = await sampleEngine();
     const start: Extract<CommandInput, { type: "start_item" }> = {
       type: "start_item",
-      templateId: "builtin/plan-and-build",
+      workflowId: "builtin/plan-and-build",
       repoIds: ["orders-api"],
       text: "Add retries",
     };
 
-    expect(await client.command({ ...start, templateId: "builtin/no-such-template" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await client.command({ ...start, workflowId: "builtin/no-such-workflow" })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await client.command({ ...start, repoIds: ["no-such-repo"] })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await client.command({ ...start, repoIds: [] })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(await client.command({ ...start, text: "   " })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
 
     // An investigation needs no repo. Its event is the first one: the refusals emitted none.
     expect(
-      await client.command({ type: "start_item", templateId: "builtin/emergency-investigator", repoIds: [], text: "5xx on /cart" }),
+      await client.command({ type: "start_item", workflowId: "builtin/emergency-investigator", repoIds: [], text: "5xx on /cart" }),
     ).toMatchObject({ ok: true });
     expect(await next()).toMatchObject({ seq: 0, item: { kind: "investigation", privacy: "local_and_cloud", repoIds: [] } });
   });
 
   it("start_item with readRepoIds starts an Ask that reads more repos, or refuses with the code that says why", async () => {
     const { client, next } = await sampleEngine();
-    const ask: Extract<CommandInput, { type: "start_item" }> = { type: "start_item", templateId: "builtin/ask", repoIds: ["orders-api"], text: "Why is the name cut?", readRepoIds: ["payments-api" as never] };
-    expect(await client.command({ ...ask, templateId: "builtin/plan-and-build" })).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
+    const ask: Extract<CommandInput, { type: "start_item" }> = { type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "Why is the name cut?", readRepoIds: ["payments-api" as never] };
+    expect(await client.command({ ...ask, workflowId: "builtin/plan-and-build" })).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
     expect(await client.command({ ...ask, readRepoIds: ["payments-api", "inventory-service", "checkout-web"] as never })).toMatchObject({ ok: false, error: { code: "too_many_reads" } });
     expect(await client.command({ ...ask, readRepoIds: ["no-such-repo" as never] })).toMatchObject({ ok: false, error: { code: "read_repo_unknown" } });
     expect(await client.command({ ...ask, readRepoIds: ["archive-api" as never] })).toMatchObject({ ok: false, error: { code: "read_repo_unusable" } });
@@ -459,7 +459,7 @@ describe("fake engine mode", () => {
     expect(restarted.item.steps.map((step) => step.state)).toEqual(["running", "pending", "pending", "pending"]);
 
     // A started item runs through its steps to done.
-    const started = await client.command({ type: "start_item", templateId: "builtin/quick-fix", repoIds: ["inventory-service"], text: "Fix it" });
+    const started = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["inventory-service"], text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     const { itemId } = started.data;
     expect(await next()).toMatchObject({ item: { id: itemId, state: "queued" } });
@@ -513,7 +513,7 @@ describe("fake engine mode", () => {
     const start = (askBeforeCloud: boolean) =>
       client.command({
         type: "start_item",
-        templateId: "builtin/plan-and-build",
+        workflowId: "builtin/plan-and-build",
         repoIds: ["orders-api"],
         text: "Add rate limits to /orders",
         options: { askBeforeCloud, notify: true },
@@ -540,12 +540,12 @@ describe("fake engine mode", () => {
     expect((await item(client, asking.data.itemId)).steps[0]?.state).toBe("running");
   });
 
-  it("suggests a template from the New work text", async () => {
+  it("suggests a workflow from the New work text", async () => {
     const { client } = await sampleEngine();
     const suggest = async (text: string) => {
-      const reply = await client.query({ type: "suggest_template", text });
+      const reply = await client.query({ type: "suggest_workflow", text });
       if (!reply.ok) throw new Error(reply.error.message);
-      return reply.data.templateId;
+      return reply.data.workflowId;
     };
     expect(await suggest("Slow query on order_items at peak")).toBe("builtin/db-slow-query");
     expect(await suggest("Alert: 5xx on checkout")).toBe("builtin/emergency-investigator");
@@ -555,7 +555,7 @@ describe("fake engine mode", () => {
 });
 
 describe("sample history", () => {
-  it("lists a long history in pages, and searches template and agent names of the sample setup", async () => {
+  it("lists a long history in pages, and searches workflow and agent names of the sample setup", async () => {
     const dir = tempEngineDir(cleanups);
     const started = await startEngine({ dir, sample: true, sampleHistory: 200, clock: manualClock(NOW) });
     if (!started.ok) throw new Error(started.error.message);
@@ -576,9 +576,9 @@ describe("sample history", () => {
     const next = await client.query({ type: "item_list", group: "done", limit: 50, before: first.data.nextCursor! });
     expect(next.ok && next.data.items[0]!.createdAt).toBeLessThanOrEqual(first.data.items.at(-1)!.createdAt);
 
-    // "Quick change" is a template name; "orders builder" an agent name (Plan and build's Build step).
-    const byTemplate = await client.query({ type: "item_list", group: "done", q: "quick change", limit: 1000 });
-    expect(byTemplate.ok && byTemplate.data.items.length > 0 && byTemplate.data.items.every((item) => item.templateId === "builtin/quick-change")).toBe(true);
+    // "Quick change" is a workflow name; "orders builder" an agent name (Plan and build's Build step).
+    const byWorkflow = await client.query({ type: "item_list", group: "done", q: "quick change", limit: 1000 });
+    expect(byWorkflow.ok && byWorkflow.data.items.length > 0 && byWorkflow.data.items.every((item) => item.workflowId === "builtin/quick-change")).toBe(true);
     const byAgent = await client.query({ type: "item_list", group: "failed", q: "Orders BUILDER", limit: 1000 });
     expect(byAgent.ok && byAgent.data.items.length > 0 && byAgent.data.items.every((item) => item.steps.some((step) => step.agentId === "orders-builder"))).toBe(true);
     const one = await client.query({ type: "item_list", group: "done", q: "(#12)", limit: 50 });

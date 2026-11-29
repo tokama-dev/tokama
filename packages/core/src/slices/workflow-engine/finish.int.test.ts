@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
-import { TemplateRecordSchema, type FinishAction, type HostId, type ItemEventBody, type ItemId, type RepoId, type StoredItem } from "../../kernel/schemas/index.js";
+import { WorkflowRecordSchema, type FinishAction, type HostId, type ItemEventBody, type ItemId, type RepoId, type StoredItem } from "../../kernel/schemas/index.js";
 import type { Repo } from "../config/index.js";
 import { protectedSet, sharedGitSettings } from "../integrity/index.js";
 import { ItemStore } from "../items/index.js";
@@ -29,11 +29,11 @@ let ghDir: string;
 let git: Git;
 let store: ItemStore;
 
-const TEMPLATE = TemplateRecordSchema.parse({
+const WORKFLOW = WorkflowRecordSchema.parse({
   schemaVersion: 2,
   ref: "orders-api/quick-fix",
   id: "quick-fix",
-  source: { kind: "repo", repoId: "orders-api", file: ".tokama/templates/quick-fix.yaml" },
+  source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/quick-fix.yaml" },
   name: "Quick fix",
   uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
   start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
@@ -114,8 +114,8 @@ beforeEach(async () => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** A done item whose agent wrote `files` in its worktree, committed by Tokama as the run loop does. */
-async function doneItem(files: Record<string, string> = { "greeting.txt": "hello world\n" }, template = TEMPLATE): Promise<StoredItem> {
-  const created = store.create({ template, title: "Fix the greeting typo", text: "Fix the greeting", repoIds: [repo.id] });
+async function doneItem(files: Record<string, string> = { "greeting.txt": "hello world\n" }, workflow = WORKFLOW): Promise<StoredItem> {
+  const created = store.create({ workflow, title: "Fix the greeting typo", text: "Fix the greeting", repoIds: [repo.id] });
   if (!created.ok) throw new Error(created.error.message);
   const id = created.value.id;
   const worktree = await createWorktree(git, repo, id);
@@ -382,7 +382,7 @@ describe("Merge", () => {
     const merged = await run(item, "merge");
     expect(finisher().start(merged.id, "merge")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
     expect(finisher().start(merged.id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
-    const running = store.create({ template: TEMPLATE, title: "Still running", text: "x", repoIds: [repo.id] });
+    const running = store.create({ workflow: WORKFLOW, title: "Still running", text: "x", repoIds: [repo.id] });
     if (!running.ok) throw new Error(running.error.message);
     expect(finisher().start(running.value.id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
   });
@@ -517,19 +517,19 @@ describe("Open PR", () => {
     expect(pushes).toEqual(["origin"]);
   });
 
-  it("refuses Open PR for a local-only item: its template sends nothing out", SLOW, async () => {
-    const localTemplate = { ...TEMPLATE, steps: TEMPLATE.steps.map((step) => ({ ...step, data: "none" as const })) };
-    const local = await doneItem(undefined, localTemplate);
+  it("refuses Open PR for a local-only item: its workflow sends nothing out", SLOW, async () => {
+    const localWorkflow = { ...WORKFLOW, steps: WORKFLOW.steps.map((step) => ({ ...step, data: "none" as const })) };
+    const local = await doneItem(undefined, localWorkflow);
     expect(finisher().start(local.id, "pull_request")).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringMatching(/^This item is local only/) } });
     expect(store.get(local.id)?.finish).toBeUndefined();
     expect(finisher().start(local.id, "merge").ok).toBe(true);
   });
 
   it("refuses Open PR for an item a newer Tokama started, and says to update", SLOW, async () => {
-    const newer = await doneItem(undefined, { ...TEMPLATE, schemaVersion: 99 } as never);
+    const newer = await doneItem(undefined, { ...WORKFLOW, schemaVersion: 99 } as never);
     expect(finisher().start(newer.id, "pull_request")).toMatchObject({
       ok: false,
-      error: { code: "invalid_request", message: "This item was started by a newer Tokama (template record version 99). Update Tokama to open it." },
+      error: { code: "invalid_request", message: "This item was started by a newer Tokama (workflow record version 99). Update Tokama to open it." },
     });
     expect(store.get(newer.id)?.finish).toBeUndefined();
   });

@@ -2,7 +2,7 @@
 // for windows and times, alerts per AI CLI, the forecast sentence, number formats and the AI tools'
 // colours. Pure functions that take the clock as an argument, so they are tested without React or a
 // real time.
-import type { AiCliId, CliPlan, Setup, TemplateSummary, UsageReport } from "@tokama/core";
+import type { AiCliId, CliPlan, Setup, WorkflowSummary, UsageReport } from "@tokama/core";
 import { formatDuration } from "../format/duration.js";
 import { clock, sameDay, stamp, weekday } from "../format/time.js";
 import { AI_CLIS, cliName, type CliIssue } from "../model.js";
@@ -186,9 +186,9 @@ export function approxWhen(at: number, now: number): string {
   return sameDay(at, now) ? `~${clock(at)}` : `${weekday(at)} ~${clock(at)}`;
 }
 
-/** The template of a usage key: matched like items are, by the id the record carries. */
-export const templateFor = (templateId: string, setup: Setup | undefined): TemplateSummary | undefined => setup?.templates.find((t) => t.id === templateId);
-export const workflowName = (templateId: string, setup: Setup | undefined): string => templateFor(templateId, setup)?.name ?? templateId.split("/").pop() ?? templateId;
+/** The workflow of a usage key: matched like items are, by the id the record carries. */
+export const workflowFor = (workflowId: string, setup: Setup | undefined): WorkflowSummary | undefined => setup?.workflows.find((t) => t.id === workflowId);
+export const workflowName = (workflowId: string, setup: Setup | undefined): string => workflowFor(workflowId, setup)?.name ?? workflowId.split("/").pop() ?? workflowId;
 
 /** "Max plan"; undefined when the CLI did not say. */
 export const planName = (plan: CliPlan): string | undefined => (plan.plan === undefined ? undefined : `${plan.plan.charAt(0).toUpperCase()}${plan.plan.slice(1)} plan`);

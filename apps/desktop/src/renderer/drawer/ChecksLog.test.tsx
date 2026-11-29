@@ -12,7 +12,7 @@ import { ItemDrawer } from "./ItemDrawer.js";
 
 type Reply = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } };
 
-const TEMPLATE = {
+const WORKFLOW = {
   id: "builtin/quick-fix",
   name: "Quick fix",
   kind: "task",
@@ -21,13 +21,13 @@ const TEMPLATE = {
   start: { needs: ["text", "repo"], askBeforeCloud: false },
   warnings: [],
 };
-const setup = { ...baseSetup, templates: [...baseSetup.templates, TEMPLATE] } as unknown as Setup;
+const setup = { ...baseSetup, workflows: [...baseSetup.workflows, WORKFLOW] } as unknown as Setup;
 
 /** A Quick fix whose Build failed its checks once and runs again. */
 const built = {
   ...task,
   id: "item_1a2b3c4d-0020-4a1b-8c1d-000000000020",
-  templateId: "builtin/quick-fix",
+  workflowId: "builtin/quick-fix",
   title: "Paginate the orders list",
   steps: [
     {
@@ -50,7 +50,7 @@ const built = {
 const threeSteps = {
   ...task,
   id: "item_1a2b3c4d-0021-4a1b-8c1d-000000000021",
-  templateId: "builtin/quick-fix",
+  workflowId: "builtin/quick-fix",
   title: "Export orders as CSV",
   state: "failed",
   steps: [
@@ -254,7 +254,7 @@ describe("Checks tab", () => {
     const { bridge } = fakeBridge([fresh]);
     await open(bridge, fresh, "Checks");
     expect(text('[role="tabpanel"]')).toBe("No attempts yet. Tokama runs the checks after each Build attempt.");
-    const noChecks = { ...setup, templates: [...baseSetup.templates, { ...TEMPLATE, steps: [{ ...TEMPLATE.steps[0], checks: undefined }] }] } as unknown as Setup;
+    const noChecks = { ...setup, workflows: [...baseSetup.workflows, { ...WORKFLOW, steps: [{ ...WORKFLOW.steps[0], checks: undefined }] }] } as unknown as Setup;
     await open(bridge, fresh, "Checks", { setupData: noChecks });
     expect(text('[role="tabpanel"]')).toBe("This item's steps run no checks.");
   });

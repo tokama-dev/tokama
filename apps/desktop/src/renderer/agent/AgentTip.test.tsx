@@ -30,7 +30,7 @@ const ACCESS: Record<string, unknown> = {
 /** The sample setup where each step's agent carries what the engine resolved for it. */
 const withAccess = {
   ...setup,
-  templates: setup.templates.map((template) => ({ ...template, steps: template.steps.map((step) => (step.agentId !== undefined && ACCESS[step.agentId] !== undefined ? { ...step, agentAccess: ACCESS[step.agentId] } : step)) })),
+  workflows: setup.workflows.map((workflow) => ({ ...workflow, steps: workflow.steps.map((step) => (step.agentId !== undefined && ACCESS[step.agentId] !== undefined ? { ...step, agentAccess: ACCESS[step.agentId] } : step)) })),
 } as unknown as Setup;
 
 const LIST = {

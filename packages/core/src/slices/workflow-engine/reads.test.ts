@@ -10,8 +10,8 @@ const repos = new Map<string, ReadRepoFacts>([
   ["inventory-service", { id: "inventory-service" as RepoId }],
   ["ledger", { id: "ledger" as RepoId, localOnly: true }],
 ]);
-const check = (over: { template?: never; readRepoIds?: string[]; cloud?: boolean } = {}) =>
-  checkReadRepoIds({ template: over.template ?? ask, mainRepoId: "orders-api" as RepoId, readRepoIds: (over.readRepoIds ?? ["payments-api"]) as RepoId[], repo: (id) => repos.get(id), cloud: over.cloud ?? true });
+const check = (over: { workflow?: never; readRepoIds?: string[]; cloud?: boolean } = {}) =>
+  checkReadRepoIds({ workflow: over.workflow ?? ask, mainRepoId: "orders-api" as RepoId, readRepoIds: (over.readRepoIds ?? ["payments-api"]) as RepoId[], repo: (id) => repos.get(id), cloud: over.cloud ?? true });
 const code = (result: ReturnType<typeof check>) => (result.ok ? "ok" : result.error.code);
 
 describe("checkReadRepoIds", () => {
@@ -20,8 +20,8 @@ describe("checkReadRepoIds", () => {
     expect(code(check({ readRepoIds: ["payments-api", "inventory-service"] }))).toBe("ok");
   });
 
-  it("refuses a template that is not Ask, with its own code", () => {
-    expect(code(check({ template: fix }))).toBe("reads_not_allowed");
+  it("refuses a workflow that is not Ask, with its own code", () => {
+    expect(code(check({ workflow: fix }))).toBe("reads_not_allowed");
     expect(mayReadRepos(ask)).toBe(true);
     expect(mayReadRepos({ ...(ask as object), ref: "builtin/review-only" } as never)).toBe(false);
   });

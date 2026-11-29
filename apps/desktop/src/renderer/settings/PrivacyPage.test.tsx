@@ -122,8 +122,8 @@ describe("PrivacyPage", () => {
   it("links a state to the page that owns it", async () => {
     const page = render();
     await page.show();
-    for (const label of ["About › Updates", "Settings › Diagnostics", "Insights › Usage", "Settings › Templates", "Settings › AI CLIs", "Settings › Repos"]) await click(button(label));
-    expect(page.opened).toEqual(["about", "diagnostics", "insights", "templates", "ai-clis", "repos"]);
+    for (const label of ["About › Updates", "Settings › Diagnostics", "Insights › Usage", "Settings › Workflows", "Settings › AI CLIs", "Settings › Repos"]) await click(button(label));
+    expect(page.opened).toEqual(["about", "diagnostics", "insights", "workflows", "ai-clis", "repos"]);
   });
 
   it("lists two registries and opens the rest on a click", async () => {

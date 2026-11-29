@@ -243,7 +243,7 @@ flow("starts work through the New work input", async ({ page }) => {
   await page.keyboard.press("ControlOrMeta+n");
   await page.locator("textarea.np-text:focus").waitFor();
   await page.locator("textarea.np-text").fill(text);
-  await page.locator(".np-trigger", { hasText: "Template" }).click();
+  await page.locator(".np-trigger", { hasText: "Workflow" }).click();
   await page.getByRole("option", { name: /DB slow query check/ }).click();
   await page.keyboard.press("ControlOrMeta+Enter");
   // The new item is selected, its drawer opens, and it is on the list.
@@ -286,7 +286,7 @@ flow("Quick change: New work offers it for a repo with no checks; the drawer sho
   // the shortcut has its own flow, and a fresh window may not have keyboard focus yet.
   await page.locator("textarea.np-text").click();
   await page.locator("textarea.np-text").fill("Add the warehouse id to the sync log");
-  await page.locator(".np-trigger", { hasText: "Template" }).click();
+  await page.locator(".np-trigger", { hasText: "Workflow" }).click();
   await page.getByRole("option", { name: /^Quick fix/ }).click();
   await page.locator(".np-trigger", { hasText: "Repos" }).click();
   await page.getByRole("option", { name: /inventory-service/ }).click();

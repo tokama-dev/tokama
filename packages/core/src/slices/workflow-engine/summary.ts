@@ -36,7 +36,7 @@ const TICKED_REF = /`([^`\s]*[./][^`\s]*:\d+(?:[-–]\d+)?)`/;
 const BARE_REF = /(?<![\w./-])([\w./-]*[\w-]\.[A-Za-z0-9]+:\d+(?:[-–]\d+)?)(?!\w)/;
 
 /**
- * The summary of an output. `verdictFormat` says the step's template asks for a verdict (a
+ * The summary of an output. `verdictFormat` says the step's workflow asks for a verdict (a
  * `reviewer approves` step). `tail` is the end of an output that `text` holds only the start of:
  * the verdict is read from it, the rest from `text`. Never throws: whatever goes wrong reads as
  * the first lines.

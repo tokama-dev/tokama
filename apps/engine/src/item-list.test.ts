@@ -6,12 +6,12 @@ import { boardCounts, COUNTS_BUDGET, groupOf, listPage, type ListQuery, nameHits
 const at = (day: number, hour = 12, minute = 0) => new Date(2026, 10, day, hour, minute).getTime();
 const id = (n: number) => `item_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function item(n: number, fields: { state?: ItemState; createdAt?: number; title?: string; repoIds?: string[]; templateId?: string; agentId?: string } = {}): ItemRecord {
+function item(n: number, fields: { state?: ItemState; createdAt?: number; title?: string; repoIds?: string[]; workflowId?: string; agentId?: string } = {}): ItemRecord {
   const parsed = parseItemRecord({
     schemaVersion: 1,
     id: id(n),
     kind: "task",
-    templateId: fields.templateId ?? "builtin/quick-fix",
+    workflowId: fields.workflowId ?? "builtin/quick-fix",
     title: fields.title ?? `Item ${n}`,
     text: "",
     repoIds: fields.repoIds ?? ["orders-api"],
@@ -32,11 +32,11 @@ describe("work list", () => {
     expect((["needs_you", "queued", "running", "done", "stopped", "failed"] as const).map(groupOf)).toEqual(["needs", "running", "running", "done", "done", "failed"]);
   });
 
-  it("filters by group, start day, repo and template, newest start first", () => {
+  it("filters by group, start day, repo and workflow, newest start first", () => {
     const items = [
       item(1, { createdAt: at(20) }),
       item(2, { createdAt: at(22), repoIds: ["checkout-web"] }),
-      item(3, { createdAt: at(24), templateId: "builtin/plan-build" }),
+      item(3, { createdAt: at(24), workflowId: "builtin/plan-build" }),
       item(4, { createdAt: at(24, 9), state: "failed" }),
       item(5, { createdAt: at(24, 8), state: "stopped" }),
       item(6, { createdAt: at(1), state: "running" }),
@@ -47,7 +47,7 @@ describe("work list", () => {
     expect(titles(page(items, { group: "done", repo: "checkout-web" }).ids)).toEqual([2]);
     // A repo id is matched whole: "orders" is not "orders-api".
     expect(page(items, { group: "done", repo: "orders" }).total).toBe(0);
-    expect(titles(page(items, { group: "done", template: "builtin/plan-build" }).ids)).toEqual([3]);
+    expect(titles(page(items, { group: "done", workflow: "builtin/plan-build" }).ids)).toEqual([3]);
     expect(titles(page(items, { group: "failed" }).ids)).toEqual([4]);
     // Live groups ignore the start day.
     expect(titles(page(items, { group: "running", since: "2026-11-24" }).ids)).toEqual([6]);
@@ -117,7 +117,7 @@ describe("work list", () => {
       item(1, { title: "Cache product lookups" }),
       item(2, { title: "Fix the CACHE keys", repoIds: ["checkout-web"] }),
       item(3, { title: "Rename the enum", agentId: "reviewer" }),
-      item(4, { title: "Pin Node", templateId: "builtin/plan-build" }),
+      item(4, { title: "Pin Node", workflowId: "builtin/plan-build" }),
       item(5, { title: "Übersicht der Fehler" }),
     ];
 
@@ -125,9 +125,9 @@ describe("work list", () => {
     expect(titles(page(items, { group: "done", q: "checkout" }).ids)).toEqual([2]);
     expect(titles(page(items, { group: "done", q: "REVIEW" }).ids)).toEqual([3]);
     expect(titles(page(items, { group: "done", q: "übersicht" }).ids)).toEqual([5]);
-    // Template and agent names come from the setup.
+    // Workflow and agent names come from the setup.
     const setup = {
-      templates: [{ id: "builtin/plan-build", name: "Plan and build" }],
+      workflows: [{ id: "builtin/plan-build", name: "Plan and build" }],
       agents: [{ id: "reviewer", name: "Code critic" }],
     } as unknown as Parameters<typeof nameHits>[0];
     expect(titles(page(items, { group: "done", q: "plan and" }, nameHits(setup, "plan and")).ids)).toEqual([4]);
@@ -136,12 +136,12 @@ describe("work list", () => {
     expect(page(items, { group: "done", q: "cache", repo: "checkout-web" }).total).toBe(1);
   });
 
-  it("counts done and failed items by start day, template and repos, older days together", () => {
+  it("counts done and failed items by start day, workflow and repos, older days together", () => {
     const items = [
       item(1, { createdAt: at(24) }),
       item(2, { createdAt: at(24, 9), state: "stopped" }),
       item(3, { createdAt: at(24), state: "failed", repoIds: ["orders-api", "checkout-web"] }),
-      item(4, { createdAt: at(23), templateId: "builtin/plan-build" }),
+      item(4, { createdAt: at(23), workflowId: "builtin/plan-build" }),
       item(5, { createdAt: at(10) }),
       item(6, { createdAt: at(2), state: "failed" }),
       item(7, { createdAt: at(24), state: "running" }),
@@ -149,11 +149,11 @@ describe("work list", () => {
     ];
 
     expect(boardCounts(items, "2026-11-10")).toEqual([
-      { day: "2026-11-24", templateId: "builtin/quick-fix", repoIds: ["orders-api"], done: 2, failed: 0 },
-      { day: "2026-11-24", templateId: "builtin/quick-fix", repoIds: ["orders-api", "checkout-web"], done: 0, failed: 1 },
-      { day: "2026-11-23", templateId: "builtin/plan-build", repoIds: ["orders-api"], done: 1, failed: 0 },
-      { day: "2026-11-10", templateId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0 },
-      { day: null, templateId: "builtin/quick-fix", repoIds: ["orders-api"], done: 0, failed: 1 },
+      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 2, failed: 0 },
+      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api", "checkout-web"], done: 0, failed: 1 },
+      { day: "2026-11-23", workflowId: "builtin/plan-build", repoIds: ["orders-api"], done: 1, failed: 0 },
+      { day: "2026-11-10", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0 },
+      { day: null, workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 0, failed: 1 },
     ]);
     // An item that finishes moves into the counts.
     items[6] = item(7, { createdAt: at(24), state: "done" });
@@ -165,7 +165,7 @@ describe("work list", () => {
     let n = 1;
     for (const day of [20, 21, 22, 23, 24]) {
       items.push(item(n++, { createdAt: at(day) }));
-      items.push(item(n++, { createdAt: at(day), templateId: "builtin/plan-build", state: "failed" }));
+      items.push(item(n++, { createdAt: at(day), workflowId: "builtin/plan-build", state: "failed" }));
     }
     const all = boardCounts(items, "2026-11-01");
     expect(all).toHaveLength(10);
@@ -179,7 +179,7 @@ describe("work list", () => {
     expect(capped.filter((row) => row.day === "2026-11-24")).toHaveLength(2);
     const folded = capped.filter((row) => row.day === null);
     expect(folded).toHaveLength(2);
-    expect(folded.find((row) => row.templateId === "builtin/quick-fix")).toMatchObject({ done: 4, failed: 0 });
+    expect(folded.find((row) => row.workflowId === "builtin/quick-fix")).toMatchObject({ done: 4, failed: 0 });
 
     // Even when the null-day rows alone pass the cap, the reply stays within it.
     expect(boardCounts(items, "2026-11-01", { rows: 1, bytes: Infinity })).toHaveLength(1);
@@ -192,9 +192,9 @@ describe("work list", () => {
     let n = 1;
     // 80 workflows with the longest ids, over 20 local days, with an item too that is older than the counted days.
     for (let flow = 0; flow < 80; flow++) {
-      const templateId = `${"r".repeat(50)}${pad(flow)}/${"t".repeat(60)}`;
-      for (let day = 5; day < 25; day++) items.push(item(n++, { createdAt: at(day), templateId, repoIds: repos, state: day % 2 === 0 ? "failed" : "done" }));
-      items.push(item(n++, { createdAt: new Date(2026, 9, 1).getTime(), templateId, repoIds: repos }));
+      const workflowId = `${"r".repeat(50)}${pad(flow)}/${"t".repeat(60)}`;
+      for (let day = 5; day < 25; day++) items.push(item(n++, { createdAt: at(day), workflowId, repoIds: repos, state: day % 2 === 0 ? "failed" : "done" }));
+      items.push(item(n++, { createdAt: new Date(2026, 9, 1).getTime(), workflowId, repoIds: repos }));
     }
     const total = n - 1;
 

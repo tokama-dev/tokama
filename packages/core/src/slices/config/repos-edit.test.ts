@@ -180,11 +180,11 @@ repos:
     expect(readFileSync(reposFile(), "utf8")).toBe(before);
   });
 
-  it.each(["builtin", "personal"])("refuses %s as an id, since template names start with it", async (id) => {
+  it.each(["builtin", "personal"])("refuses %s as an id, since workflow names start with it", async (id) => {
     const path = repo("orders-api");
     expect(await addRepo(options(), { path, id })).toEqual({
       ok: false,
-      error: { code: "invalid_request", message: `The id '${id}' is reserved: template names start with builtin/ and personal/. Pick another id.` },
+      error: { code: "invalid_request", message: `The id '${id}' is reserved: workflow names start with builtin/ and personal/. Pick another id.` },
     });
     expect(existsSync(reposFile())).toBe(false);
   });

@@ -18,7 +18,7 @@ export interface RunAttempt {
 export interface RunStep {
   readonly id: StepId;
   readonly name: string;
-  /** Unknown when the item's template record could not be read. */
+  /** Unknown when the item's workflow record could not be read. */
   readonly agentId?: AgentId;
   readonly doneWhen?: DoneWhen;
   readonly attempts: readonly RunAttempt[];
@@ -29,7 +29,7 @@ export interface RunItem {
   readonly itemId: ItemId;
   readonly title: string;
   /** The workflow key exactly as the item record carries it. */
-  readonly templateId: string;
+  readonly workflowId: string;
   readonly repoIds: readonly RepoId[];
   readonly steps: readonly RunStep[];
   readonly calls: readonly AgentCallUsage[];

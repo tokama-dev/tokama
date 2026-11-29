@@ -2,7 +2,7 @@
 
 Agent workbench for engineers. Your steps. Its checks. Your OK.
 
-Tokama runs AI coding agents (Claude Code and Codex CLI) one step at a time, following templates you write. Each step names the agent that runs it and says when the step is done: the checks pass, a reviewer approves, or you approve. Tokama is a desktop app with its own local engine.
+Tokama runs AI coding agents (Claude Code and Codex CLI) one step at a time, following workflows you write. Each step names the agent that runs it and says when the step is done: the checks pass, a reviewer approves, or you approve. Tokama is a desktop app with its own local engine.
 
 ## Status
 
@@ -10,7 +10,7 @@ Early and pre-release. The first alpha download is planned for 6 December 2026 (
 
 ## Safety
 
-Read this before you run a template.
+Read this before you run a workflow.
 
 - Tokama does its work in git worktrees, so your main checkout stays untouched while a task runs.
 - It checks the shell commands an agent wants to run against rules, and it asks you before changes that leave your machine, such as a push or a pull request.
@@ -20,7 +20,7 @@ Read this before you run a template.
 
 Check and setup commands and their output can go to a cloud agent whose step sends the repo and diff. When a setup fails before a step's checks, Tokama stops and asks you; it hands the setup output to the step's agent only when you choose "Send the output", and only where the step's data rule lets check output go there.
 
-Review templates and check commands before you run them, especially ones you did not write.
+Review workflows and check commands before you run them, especially ones you did not write.
 
 ## Requirements
 
@@ -48,10 +48,10 @@ pnpm dev
 
 In the sidebar choose **+ Add repo**, then pick the top folder of a git repo. Tokama suggests an id, the base branch and the check commands it finds (for example `pnpm test`); change them if you want, then confirm. The repo can also have one setup command, such as `pnpm install --frozen-lockfile`, which runs in every new worktree before the checks (a new worktree holds only what is in git, so installed packages are missing). Tokama suggests one when the folder has a known lockfile or project file, and runs nothing until you press Try checks or start work. The repo is saved in `~/.tokama/repos.yaml`, and removing it from the sidebar never touches the folder itself.
 
-## Agents and templates
+## Agents and workflows
 
 - Agents are files named `<id>.md` in `~/.tokama/agents/` (yours) or `.tokama/agents/` in a repo (shared with the team): YAML front matter, then the role text. **Settings > Agents** lists them, with the problems of any file that does not load.
-- Templates are YAML files in `.tokama/templates/` in a repo. Five ship with Tokama: Quick fix, Quick change, Plan and build, Ask and Review code. A template whose repo is `repos: read` gets no edit tools for its agents, and nothing is committed.
+- Workflows are YAML files in `.tokama/workflows/` in a repo. Five ship with Tokama: Quick fix, Quick change, Plan and build, Ask and Review code. A workflow whose repo is `repos: read` gets no edit tools for its agents, and nothing is committed.
 
 ## Tests
 

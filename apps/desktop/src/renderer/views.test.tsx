@@ -54,7 +54,7 @@ describe("pipeline list", () => {
     expect($$(".pl-group-count").map((el) => el.textContent)).toEqual(["1", "4"]);
   });
 
-  it("shows status, title, and on line two the workflow, repos, step and agent in words, then the time; no template icon", async () => {
+  it("shows status, title, and on line two the workflow, repos, step and agent in words, then the time; no workflow icon", async () => {
     await mount();
     const needs = row("Orders API returns 500 after deploy");
     expect(needs.querySelector(".pl-mark")?.textContent).toBe("⏸needs you: ");
@@ -602,8 +602,8 @@ describe("live updates", () => {
   });
 });
 
-describe("template icons", () => {
-  const TEMPLATES = [
+describe("workflow icons", () => {
+  const WORKFLOWS = [
     ["Emergency investigator", "builtin/emergency-investigator", "fire", "rose"],
     ["DB slow query check", "builtin/db-slow-query", "database", "clay"],
     ["Plan and build", "builtin/plan-and-build", "hammer", "sky"],
@@ -612,8 +612,8 @@ describe("template icons", () => {
   ] as const;
   const iconOf = (el: Element | null | undefined) => [el?.querySelector(".tpl-icon")?.getAttribute("data-icon"), el?.querySelector(".tpl-icon")?.getAttribute("data-tag")];
 
-  it.each(TEMPLATES)("%s shows its icon in its colour in the sidebar, the board header and the drawer, and none on a list row or a card", async (name, templateId, icon, color) => {
-    const own = { ...ITEMS.queued, id: "item_1a2b3c4d-0098-4a1b-8c1d-000000000098", title: `Item of ${name}`, templateId } as ItemRecord;
+  it.each(WORKFLOWS)("%s shows its icon in its colour in the sidebar, the board header and the drawer, and none on a list row or a card", async (name, workflowId, icon, color) => {
+    const own = { ...ITEMS.queued, id: "item_1a2b3c4d-0098-4a1b-8c1d-000000000098", title: `Item of ${name}`, workflowId } as ItemRecord;
     await mount(fakeBridge(CONNECTED, { boardItems: [own] }));
 
     expect(iconOf(sidebarRow(name))).toEqual([icon, color]);
@@ -629,8 +629,8 @@ describe("template icons", () => {
     expect($(".card .tpl-icon")).toBeNull();
   });
 
-  it("draws the neutral icon, with no tint, for a template the setup does not list, in the drawer", async () => {
-    const orphan = { ...ITEMS.queued, id: "item_1a2b3c4d-0097-4a1b-8c1d-000000000097", title: "Orphan", templateId: "builtin/retired-template" } as ItemRecord;
+  it("draws the neutral icon, with no tint, for a workflow the setup does not list, in the drawer", async () => {
+    const orphan = { ...ITEMS.queued, id: "item_1a2b3c4d-0097-4a1b-8c1d-000000000097", title: "Orphan", workflowId: "builtin/retired-workflow" } as ItemRecord;
     await mount(fakeBridge(CONNECTED, { boardItems: [orphan] }));
     await click(row("Orphan"));
     expect(iconOf($(".drawer-kind"))).toEqual(["diagram-project", null]);

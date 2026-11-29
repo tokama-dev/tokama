@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AgentToolSchema, AiCliListSchema, API_VERSION, CommandSchema, parseClientMessage, parseCommandResult, parseQueryResult, TemplateStepSchema, TemplateStepViewSchema } from "./index.js";
+import { AgentToolSchema, AiCliListSchema, API_VERSION, CommandSchema, parseClientMessage, parseCommandResult, parseQueryResult, WorkflowStepSchema, WorkflowStepViewSchema } from "./index.js";
 
 describe("set_agent_tool and reset_agent", () => {
   const message = (command: unknown) => parseClientMessage({ apiVersion: API_VERSION, requestId: "r1", kind: "command", command });
@@ -35,10 +35,10 @@ describe("agentTool", () => {
     expect(AgentToolSchema.safeParse({ cliId: "codex-cli", state: "ready", problem: "" }).success).toBe(false);
   });
 
-  it("is on the step of the setup and on the step of the template detail", () => {
+  it("is on the step of the setup and on the step of the workflow detail", () => {
     const tool = { cliId: "claude-code", state: "not_installed", problem: "Builder runs on Claude Code, which is not installed." };
-    expect(TemplateStepSchema.parse({ name: "Fix", stage: "working", agentId: "builder", data: "none", agentTool: tool }).agentTool).toEqual(tool);
-    expect(TemplateStepViewSchema.shape.agentTool.safeParse(tool).success).toBe(true);
+    expect(WorkflowStepSchema.parse({ name: "Fix", stage: "working", agentId: "builder", data: "none", agentTool: tool }).agentTool).toEqual(tool);
+    expect(WorkflowStepViewSchema.shape.agentTool.safeParse(tool).success).toBe(true);
   });
 });
 

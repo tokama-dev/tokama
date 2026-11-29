@@ -29,7 +29,7 @@ flow("takes screenshots of the list, workflow board, drawer, New work and an emp
   await page.keyboard.press("ControlOrMeta+n");
   await page.locator("textarea.np-text:focus").waitFor();
   await page.locator("textarea.np-text").fill("Slow checkout query on orders-api");
-  await page.locator(".np-trigger", { hasText: "Template" }).click();
+  await page.locator(".np-trigger", { hasText: "Workflow" }).click();
   await page.getByRole("option", { name: /DB slow query check/ }).click();
   await page.locator(".np-start:not([disabled])").waitFor();
   await screenshot("4-new-work");

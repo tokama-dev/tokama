@@ -35,12 +35,12 @@ export function attempt(n: number, result: AttemptResult | undefined, endedAt: n
 export const step = (id: string, doneWhen: DoneWhen | undefined, attempts: RunAttempt[], agentId = "builder"): RunStep => ({ id: id as StepId, name: id[0]!.toUpperCase() + id.slice(1), agentId: agentId as AgentId, ...(doneWhen !== undefined && { doneWhen }), attempts });
 
 let items = 0;
-export function item(steps: RunStep[], itemCalls: AgentCallUsage[], fields: Partial<Pick<RunItem, "title" | "templateId" | "repoIds">> = {}): RunItem {
+export function item(steps: RunStep[], itemCalls: AgentCallUsage[], fields: Partial<Pick<RunItem, "title" | "workflowId" | "repoIds">> = {}): RunItem {
   items++;
   return {
     itemId: `item_0190a000-0000-7000-8000-${String(items).padStart(12, "0")}` as ItemId,
     title: fields.title ?? `Item ${items}`,
-    templateId: fields.templateId ?? "builtin/plan-and-build",
+    workflowId: fields.workflowId ?? "builtin/plan-and-build",
     repoIds: fields.repoIds ?? (["orders-api"] as RepoId[]),
     steps,
     calls: itemCalls,

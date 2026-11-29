@@ -10,7 +10,7 @@
     }
   },
   "scripts": {
-    "schema": "node scripts/write-template-schema.ts"
+    "schema": "node scripts/write-workflow-schema.ts"
   },
   "dependencies": {
     "yaml": "2.9.1",

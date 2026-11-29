@@ -38,7 +38,7 @@ export interface ListQuery {
   /** Done and failed items that ended at or after this time (epoch ms), whenever they started; live groups ignore it. */
   readonly endedAfter?: number | undefined;
   readonly repo?: string | undefined;
-  readonly template?: string | undefined;
+  readonly workflow?: string | undefined;
   /** The search text, as the engineer typed it. */
   readonly q?: string | undefined;
   /** The `nextCursor` of the page before. */
@@ -46,21 +46,21 @@ export interface ListQuery {
   readonly limit: number;
 }
 
-/** What else a search matches by name: template refs and agent ids whose names hold the text. */
+/** What else a search matches by name: workflow refs and agent ids whose names hold the text. */
 export interface NameHits {
-  readonly templates: readonly string[];
+  readonly workflows: readonly string[];
   readonly agents: readonly string[];
 }
 
-export const NO_NAME_HITS: NameHits = { templates: [], agents: [] };
+export const NO_NAME_HITS: NameHits = { workflows: [], agents: [] };
 
-/** The templates and agents of the setup whose names hold the search text, ignoring case. */
-export function nameHits(setup: Pick<Setup, "templates" | "agents">, q: string | undefined): NameHits {
+/** The workflows and agents of the setup whose names hold the search text, ignoring case. */
+export function nameHits(setup: Pick<Setup, "workflows" | "agents">, q: string | undefined): NameHits {
   const text = searchText(q);
   if (text === "") return NO_NAME_HITS;
   const holds = (name: string) => name.toLowerCase().includes(text);
   return {
-    templates: setup.templates.filter((template) => holds(template.name)).map((template) => template.id),
+    workflows: setup.workflows.filter((workflow) => holds(workflow.name)).map((workflow) => workflow.id),
     agents: setup.agents.filter((agent) => holds(agent.name)).map((agent) => agent.id),
   };
 }
@@ -84,7 +84,7 @@ const CURSOR = /^(\d{1,16}):(item_[0-9a-f-]{36})$/;
 function matchesSearch(item: ItemRecord, text: string, names: NameHits): boolean {
   const agents = [...new Set(item.steps.flatMap((step) => (step.agentId === undefined ? [] : [step.agentId])))];
   if ([item.title, ...item.repoIds, ...agents].join("\n").toLowerCase().includes(text)) return true;
-  return names.templates.includes(item.templateId) || agents.some((agent) => names.agents.includes(agent));
+  return names.workflows.includes(item.workflowId) || agents.some((agent) => names.agents.includes(agent));
 }
 
 /** One page of the query over the items. A cursor that is not one `listPage` made reads as no cursor. */
@@ -97,7 +97,7 @@ export function listPage(items: readonly ItemRecord[], query: ListQuery, names: 
       !(finished && query.since !== undefined && localDate(item.createdAt) < query.since) &&
       !(finished && query.endedAfter !== undefined && (item.outcome?.at ?? -1) < query.endedAfter) &&
       (query.repo === undefined || (item.repoIds as readonly string[]).includes(query.repo)) &&
-      (query.template === undefined || item.templateId === query.template) &&
+      (query.workflow === undefined || item.workflowId === query.workflow) &&
       (text === "" || matchesSearch(item, text, names)),
   );
   matching.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
@@ -129,7 +129,7 @@ export function listPage(items: readonly ItemRecord[], query: ListQuery, names: 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * The done and failed items counted by start day, template and repos. Items that started before
+ * The done and failed items counted by start day, workflow and repos. Items that started before
  * `firstDay` are counted together, under a null day. The rows stay within the budget: when they
  * are too many or too long, the oldest days join the null-day rows, as many days as needed.
  */
@@ -140,10 +140,10 @@ export function boardCounts(items: readonly ItemRecord[], firstDay: string, budg
     if (group !== "done" && group !== "failed") continue;
     const started = localDate(item.createdAt);
     const day = started >= firstDay ? started : null;
-    const key = `${day ?? ""}\t${item.templateId}\t${item.repoIds.join("\n")}`;
+    const key = `${day ?? ""}\t${item.workflowId}\t${item.repoIds.join("\n")}`;
     let row = rows.get(key);
     if (row === undefined) {
-      row = { day, templateId: item.templateId, repoIds: [...item.repoIds], done: 0, failed: 0 };
+      row = { day, workflowId: item.workflowId, repoIds: [...item.repoIds], done: 0, failed: 0 };
       rows.set(key, row);
     }
     row[group]++;
@@ -152,7 +152,7 @@ export function boardCounts(items: readonly ItemRecord[], firstDay: string, budg
   const all = [...rows.values()].sort(
     (a, b) =>
       (a.day === b.day ? 0 : a.day === null ? 1 : b.day === null ? -1 : compare(b.day, a.day)) ||
-      compare(a.templateId, b.templateId) ||
+      compare(a.workflowId, b.workflowId) ||
       compare(a.repoIds.join("\n"), b.repoIds.join("\n")),
   );
   return fits(all, budget) ? all : capCounts(all, budget);
@@ -171,7 +171,7 @@ const fits = (rows: readonly BoardCount[], budget: CountsBudget): boolean => row
 
 /**
  * Keeps the newest whole days that fit in the budget and adds the rest to the null-day rows, one
- * row for each template and repo set. Rows come newest day first, null day last. If the null-day
+ * row for each workflow and repo set. Rows come newest day first, null day last. If the null-day
  * rows alone are too many, the first rows that fit stay.
  */
 function capCounts(rows: BoardCount[], budget: CountsBudget): BoardCount[] {
@@ -182,7 +182,7 @@ function capCounts(rows: BoardCount[], budget: CountsBudget): BoardCount[] {
     const folded = new Map<string, BoardCount>();
     for (const row of rows) {
       if (row.day !== null && kept.has(row.day)) continue;
-      const key = `${row.templateId}\n${row.repoIds.join("\n")}`;
+      const key = `${row.workflowId}\n${row.repoIds.join("\n")}`;
       const total = folded.get(key);
       if (total === undefined) folded.set(key, { ...row, day: null });
       else {

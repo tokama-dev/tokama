@@ -14,7 +14,7 @@ import { readTextFile, replaceTextSync } from "../../kernel/fs-safe/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import { newerTemplateRecordMessage, parseTemplateRecord, type CommandErrorCode, type FinishAction, type FinishRefusal, type GitChange, type ItemEventBody, type ItemId, type RepoId, type StoredItem } from "../../kernel/schemas/index.js";
+import { newerWorkflowRecordMessage, parseWorkflowRecord, type CommandErrorCode, type FinishAction, type FinishRefusal, type GitChange, type ItemEventBody, type ItemId, type RepoId, type StoredItem } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths } from "../../kernel/text/index.js";
 import type { Repo } from "../config/index.js";
 import { sharedGitHashes, sharedGitSettings, type GitSetting, type TamperChange } from "../integrity/index.js";
@@ -174,12 +174,12 @@ export function createFinisher(deps: FinishDeps): Finisher {
     if (repo === undefined) return fail("not_found", `Repo ${item.repoIds[0] ?? "(none)"} is not set up on this machine. Add it, then try again.`);
     if (action === "pull_request") {
       if (deps.localOnly === true) return fail("invalid_request", "Local-only mode is on: nothing leaves this machine, so Tokama does not push.");
-      // The item's own template, as it started: a template whose steps send nothing out makes a
+      // The item's own workflow, as it started: a workflow whose steps send nothing out makes a
       // local-only item, and its work stays here too. An unreadable snapshot counts as local only.
-      const template = parseTemplateRecord(item.template.record);
-      if (!template.ok && template.error.newerVersion !== undefined) return fail("invalid_request", newerTemplateRecordMessage(template.error.newerVersion));
-      if (!template.ok || template.value.steps.every((step) => step.data === "none")) {
-        return fail("invalid_request", "This item is local only: its template lets nothing leave this machine, so Tokama does not push its work.");
+      const workflow = parseWorkflowRecord(item.workflow.record);
+      if (!workflow.ok && workflow.error.newerVersion !== undefined) return fail("invalid_request", newerWorkflowRecordMessage(workflow.error.newerVersion));
+      if (!workflow.ok || workflow.value.steps.every((step) => step.data === "none")) {
+        return fail("invalid_request", "This item is local only: its workflow lets nothing leave this machine, so Tokama does not push its work.");
       }
       const pushUrl = item.worktrees[0].pushUrl;
       if (pushUrl === undefined || hostedRepo(pushUrl) === undefined) {

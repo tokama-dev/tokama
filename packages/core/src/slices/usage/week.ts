@@ -201,15 +201,15 @@ export function buildWeek(input: WeekInput, which: UsageWindow): Week {
     const itemCalls = tagged.filter((t): t is Tagged & { item: RunItem } => t.item !== undefined);
     const rows = group(
       itemCalls,
-      ({ call, item }) => [item.templateId, call.stepId, call.agentId, call.cliId, call.model].join("\n"),
-      ({ call, item }) => ({ templateId: item.templateId, stepId: call.stepId, agentId: call.agentId, model: call.model, stepName: item.steps.find((s) => s.id === call.stepId)?.name ?? call.stepId }),
+      ({ call, item }) => [item.workflowId, call.stepId, call.agentId, call.cliId, call.model].join("\n"),
+      ({ call, item }) => ({ workflowId: item.workflowId, stepId: call.stepId, agentId: call.agentId, model: call.model, stepName: item.steps.find((s) => s.id === call.stepId)?.name ?? call.stepId }),
     );
     for (const { head, list } of rows.values()) {
-      const runsOfRow = spanRuns.filter((run) => run.item.templateId === head.templateId && run.step.id === head.stepId && run.agentId === head.agentId && run.model === head.model);
+      const runsOfRow = spanRuns.filter((run) => run.item.workflowId === head.workflowId && run.step.id === head.stepId && run.agentId === head.agentId && run.model === head.model);
       const perItem = group(list, (t) => t.item.itemId, (t) => t.item);
       const measured = measure(list.map((t) => t.call));
       steps.push({
-        templateId: cut(head.templateId, 200),
+        workflowId: cut(head.workflowId, 200),
         stepId: head.stepId,
         stepName: cut(head.stepName, 100),
         agentId: head.agentId,
@@ -235,7 +235,7 @@ export function buildWeek(input: WeekInput, which: UsageWindow): Week {
       items.push({
         itemId: item.itemId,
         title: cut(item.title, 200),
-        templateId: cut(item.templateId, 200),
+        workflowId: cut(item.workflowId, 200),
         cliId: plan.cliId,
         agents: [...new Set(list.map((t) => t.call.agentId))].slice(0, 20),
         runs: spanRuns.filter((run) => run.item === item).length,
@@ -255,7 +255,7 @@ export function buildWeek(input: WeekInput, which: UsageWindow): Week {
       const spent = measure(spanRetries.flatMap((r) => [...r.calls]));
       const causes = group(
         spanRetries.filter((r): r is Retry & { cause: NonNullable<Retry["cause"]> } => r.cause !== undefined),
-        (r) => [r.cause.kind, r.cause.kind === "check" ? r.cause.command : "", r.cause.kind === "check" && r.item.repoIds.length === 1 ? r.item.repoIds[0] : "", r.item.templateId, r.step.id, r.agentId].join("\n"),
+        (r) => [r.cause.kind, r.cause.kind === "check" ? r.cause.command : "", r.cause.kind === "check" && r.item.repoIds.length === 1 ? r.item.repoIds[0] : "", r.item.workflowId, r.step.id, r.agentId].join("\n"),
         (r) => r,
       );
       retryRows.push({
@@ -272,7 +272,7 @@ export function buildWeek(input: WeekInput, which: UsageWindow): Week {
               kind: r.cause.kind,
               ...(r.cause.kind === "check" && { command: cut(r.cause.command, 500) }),
               ...(repoId !== undefined && { repoId }),
-              templateId: cut(r.item.templateId, 200),
+              workflowId: cut(r.item.workflowId, 200),
               stepId: r.step.id,
               agentId: r.agentId,
               retries: list.length,
@@ -357,8 +357,8 @@ export function buildModels(input: WeekInput): Pick<UsageReport, "stepModels" | 
       .sort((a, b) => b.runs - a.runs)
       .slice(0, MAX_MODELS);
 
-  const stepModels = [...group(runs, (run) => `${run.item.templateId}\n${run.step.id}`, (run) => ({ templateId: run.item.templateId, stepId: run.step.id as StepId, stepName: run.step.name })).values()]
-    .map(({ head, list }) => ({ ...head, templateId: cut(head.templateId, 200), stepName: cut(head.stepName, 100), models: models(list) }))
+  const stepModels = [...group(runs, (run) => `${run.item.workflowId}\n${run.step.id}`, (run) => ({ workflowId: run.item.workflowId, stepId: run.step.id as StepId, stepName: run.step.name })).values()]
+    .map(({ head, list }) => ({ ...head, workflowId: cut(head.workflowId, 200), stepName: cut(head.stepName, 100), models: models(list) }))
     .filter((step) => step.models.length >= 2)
     .sort((a, b) => b.models.reduce((s, m) => s + m.runs, 0) - a.models.reduce((s, m) => s + m.runs, 0))
     .slice(0, MAX_GROUPS);

@@ -1,5 +1,5 @@
 // What is set up on this machine, read fresh from Tokama's home folder and the repos: repos,
-// agents (personal, each repo's shared ones, built-in) and templates. Reading never fails: a file
+// agents (personal, each repo's shared ones, built-in) and workflows. Reading never fails: a file
 // that does not load becomes a config problem and the rest still loads.
 import { existsSync } from "node:fs";
 import {
@@ -20,15 +20,15 @@ import {
   type LoadedAgents,
   loadBuiltins,
   loadRepos,
-  loadTemplates,
+  loadWorkflows,
   type Repo,
   type RepoId,
   RESERVED_REPO_IDS,
   runsInCloud,
   type Setup,
-  type TemplateLoad,
-  type TemplateRecord,
-  type TemplateSummary,
+  type WorkflowLoad,
+  type WorkflowRecord,
+  type WorkflowSummary,
 } from "@tokama/core";
 import { agentTool } from "./clis.js";
 import { kindOf, stageOf } from "./records.js";
@@ -37,12 +37,12 @@ export type ConfigProblem = Health["config"][number];
 
 export interface Config {
   readonly repos: readonly Repo[];
-  /** Personal and built-in agents: the ones built-in templates are checked against. */
+  /** Personal and built-in agents: the ones built-in workflows are checked against. */
   readonly homeAgents: LoadedAgents;
   /** Per repo: personal, the repo's shared and built-in agents. */
   readonly repoAgents: ReadonlyMap<RepoId, LoadedAgents>;
-  /** Every template file, loaded or not: each repo's, then the built-ins. */
-  readonly templates: readonly TemplateLoad[];
+  /** Every workflow file, loaded or not: each repo's, then the built-ins. */
+  readonly workflows: readonly WorkflowLoad[];
   readonly problems: readonly ConfigProblem[];
 }
 
@@ -63,34 +63,34 @@ export async function loadConfig(tokamaHome: string): Promise<Config> {
   const homeAgents = await loadAgents({ tokamaHome });
   for (const problem of homeAgents.problems) report(problem.file, formatProblem(problem));
   const repoAgents = new Map<RepoId, LoadedAgents>();
-  const templates: TemplateLoad[] = [];
+  const workflows: WorkflowLoad[] = [];
   for (const repo of repos) {
     const agents = await loadAgents({ tokamaHome, repo });
     for (const problem of agents.problems) report(problem.file, formatProblem(problem));
     repoAgents.set(repo.id, agents);
     if (RESERVED_REPO_IDS.includes(repo.id)) {
-      // Its template refs would clash with Tokama's own; the repo and its agents keep working.
-      report("repos.yaml", `The repo id "${repo.id}" is reserved: template names start with builtin/ and personal/, so this repo's templates are not loaded. Rename the repo in repos.yaml.`);
+      // Its workflow refs would clash with Tokama's own; the repo and its agents keep working.
+      report("repos.yaml", `The repo id "${repo.id}" is reserved: workflow names start with builtin/ and personal/, so this repo's workflows are not loaded. Rename the repo in repos.yaml.`);
       continue;
     }
-    // One repo at a time, so its templates are checked against its own agents.
-    for (const load of await loadTemplates({ repos: [repo], agents: locations(agents) })) {
-      if (load.ok ? load.template.source.kind === "repo" : load.origin !== "builtin") templates.push(load);
+    // One repo at a time, so its workflows are checked against its own agents.
+    for (const load of await loadWorkflows({ repos: [repo], agents: locations(agents) })) {
+      if (load.ok ? load.workflow.source.kind === "repo" : load.origin !== "builtin") workflows.push(load);
     }
   }
-  templates.push(...(await loadBuiltins(locations(homeAgents))));
-  for (const load of templates) {
+  workflows.push(...(await loadBuiltins(locations(homeAgents))));
+  for (const load of workflows) {
     if (load.ok) continue;
     const file = load.origin === "builtin" ? load.file : `${load.origin}/${load.file}`;
     report(file, load.problems.map((p) => `line ${p.line}: ${p.message}`).join(" "));
   }
-  return { repos, homeAgents, repoAgents, templates, problems };
+  return { repos, homeAgents, repoAgents, workflows, problems };
 }
 
 /**
- * Where each agent runs, for template checks. One rule for both the checks and the prompt:
- * runsInCloud. A broken id is listed as local, so its template still loads and the step that uses
- * it fails with the file's problem; once the file is fixed, the template is checked again.
+ * Where each agent runs, for workflow checks. One rule for both the checks and the prompt:
+ * runsInCloud. A broken id is listed as local, so its workflow still loads and the step that uses
+ * it fails with the file's problem; once the file is fixed, the workflow is checked again.
  */
 function locations(agents: LoadedAgents): Map<string, AgentLocation> {
   const map = new Map<string, AgentLocation>(agents.broken.map((broken) => [broken.id, { cloud: false }]));
@@ -99,12 +99,12 @@ function locations(agents: LoadedAgents): Map<string, AgentLocation> {
 }
 
 /**
- * The agents a template's steps resolve against. A repo's template gets that repo's shared agents
+ * The agents a workflow's steps resolve against. A repo's workflow gets that repo's shared agents
  * too; a built-in one gets personal and built-in agents only, so a file in the repo it runs on can
  * never stand in for the agent the engineer was shown.
  */
-export const agentsFor = (config: Config, template: Pick<TemplateRecord, "source">): LoadedAgents =>
-  template.source.kind === "repo" ? (config.repoAgents.get(template.source.repoId) ?? config.homeAgents) : config.homeAgents;
+export const agentsFor = (config: Config, workflow: Pick<WorkflowRecord, "source">): LoadedAgents =>
+  workflow.source.kind === "repo" ? (config.repoAgents.get(workflow.source.repoId) ?? config.homeAgents) : config.homeAgents;
 
 /** The agent a step names, or why it cannot run. */
 export function resolveAgent(agents: LoadedAgents, id: AgentId, list: readonly AiCliAdapter[] = aiCliAdapters): Agent | { readonly problem: string } | undefined {
@@ -122,10 +122,10 @@ export function resolveAgent(agents: LoadedAgents, id: AgentId, list: readonly A
   return agent;
 }
 
-/** Why a step of the template cannot run on the repo, or undefined when every step can. */
-export function stepProblems(template: TemplateRecord, agents: LoadedAgents): string[] {
+/** Why a step of the workflow cannot run on the repo, or undefined when every step can. */
+export function stepProblems(workflow: WorkflowRecord, agents: LoadedAgents): string[] {
   const problems: string[] = [];
-  for (const step of template.steps) {
+  for (const step of workflow.steps) {
     const agent = resolveAgent(agents, step.agentId);
     if (agent === undefined) problems.push(`Step ${step.name} uses agent ${step.agentId}, which is not set up.`);
     else if ("problem" in agent) problems.push(`Step ${step.name} cannot run: ${agent.problem}`);
@@ -134,21 +134,21 @@ export function stepProblems(template: TemplateRecord, agents: LoadedAgents): st
 }
 
 /** The engine's sentence for each step whose agent's tool is not ready (not installed, not logged in, too old, sandbox broken), once each. */
-export function toolProblems(template: TemplateRecord, agents: LoadedAgents, clis: readonly CliHealth[]): string[] {
-  const problems = template.steps.flatMap((step) => toolOf(agents, step.agentId, clis).agentTool?.problem ?? []);
+export function toolProblems(workflow: WorkflowRecord, agents: LoadedAgents, clis: readonly CliHealth[]): string[] {
+  const problems = workflow.steps.flatMap((step) => toolOf(agents, step.agentId, clis).agentTool?.problem ?? []);
   return [...new Set(problems)];
 }
 
-/** Why the template cannot start at all in this version, or undefined. */
-export function startProblem(template: TemplateRecord): string | undefined {
-  if (template.start.askBeforeCloud) {
-    return `${template.name} asks before each cloud step, and Tokama cannot ask yet. Turn ask_before_cloud off in the template to run it.`;
+/** Why the workflow cannot start at all in this version, or undefined. */
+export function startProblem(workflow: WorkflowRecord): string | undefined {
+  if (workflow.start.askBeforeCloud) {
+    return `${workflow.name} asks before each cloud step, and Tokama cannot ask yet. Turn ask_before_cloud off in the workflow to run it.`;
   }
-  if (template.uses.repos.picked === undefined) return `${template.name} picks no repo, and Tokama runs items in one repo for now.`;
+  if (workflow.uses.repos.picked === undefined) return `${workflow.name} picks no repo, and Tokama runs items in one repo for now.`;
   return undefined;
 }
 
-function accessOf(agent: ReturnType<typeof resolveAgent>): { agentAccess?: TemplateSummary["steps"][number]["agentAccess"] } {
+function accessOf(agent: ReturnType<typeof resolveAgent>): { agentAccess?: WorkflowSummary["steps"][number]["agentAccess"] } {
   if (agent === undefined || "problem" in agent) return {};
   const { limits } = agent;
   const role = roleLine(agent.role);
@@ -185,8 +185,8 @@ export function agentToolOf(agents: LoadedAgents, id: AgentId, clis: readonly Cl
 }
 
 /** Whether the agent of some step may run commands: the fact the "read-only" tag on both screens depends on. */
-export const agentsRunCommands = (template: TemplateRecord, agents: LoadedAgents): boolean =>
-  template.steps.some((step) => (accessOf(resolveAgent(agents, step.agentId)).agentAccess?.commands.length ?? 0) > 0);
+export const agentsRunCommands = (workflow: WorkflowRecord, agents: LoadedAgents): boolean =>
+  workflow.steps.some((step) => (accessOf(resolveAgent(agents, step.agentId)).agentAccess?.commands.length ?? 0) > 0);
 
 /** The first non-blank line of a role text, cut to the length the setup allows. */
 export function roleLine(role: string): string | undefined {
@@ -195,17 +195,17 @@ export function roleLine(role: string): string | undefined {
   return cutText(line, 200);
 }
 
-/** `warnings` are the template load's own (a line note, the last-checks note); the problems found against this machine's agents are added here. */
-export function templateSummary(template: TemplateRecord, agents: LoadedAgents, warnings: readonly string[], clis: readonly CliHealth[]): TemplateSummary {
-  const start = startProblem(template);
+/** `warnings` are the workflow load's own (a line note, the last-checks note); the problems found against this machine's agents are added here. */
+export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, warnings: readonly string[], clis: readonly CliHealth[]): WorkflowSummary {
+  const start = startProblem(workflow);
   return {
-    id: template.ref,
-    name: template.name,
-    kind: kindOf(template),
-    ...(template.icon !== undefined && { icon: template.icon }),
-    ...(template.color !== undefined && { color: template.color }),
-    connections: template.uses.connections.map(({ connectionId, access }) => ({ connectionId, access })),
-    steps: template.steps.map((step) => ({
+    id: workflow.ref,
+    name: workflow.name,
+    kind: kindOf(workflow),
+    ...(workflow.icon !== undefined && { icon: workflow.icon }),
+    ...(workflow.color !== undefined && { color: workflow.color }),
+    connections: workflow.uses.connections.map(({ connectionId, access }) => ({ connectionId, access })),
+    steps: workflow.steps.map((step) => ({
       name: step.name,
       stage: stageOf(step),
       agentId: step.agentId,
@@ -215,9 +215,9 @@ export function templateSummary(template: TemplateRecord, agents: LoadedAgents, 
       ...(step.connections.length > 0 && { uses: step.connections.map(({ connectionId, access }) => ({ connectionId, access })) }),
       ...(step.checks !== undefined && { checks: "from" in step.checks ? { from: "repo" as const } : { commands: [...step.checks.commands] } }),
     })),
-    start: { needs: [...template.start.needs], askBeforeCloud: template.start.askBeforeCloud },
-    ...(template.setup !== undefined && { setup: template.setup }),
-    warnings: [...(start === undefined ? [] : [start]), ...stepProblems(template, agents), ...warnings].map((w) => w.slice(0, 1000)).slice(0, 50),
+    start: { needs: [...workflow.start.needs], askBeforeCloud: workflow.start.askBeforeCloud },
+    ...(workflow.setup !== undefined && { setup: workflow.setup }),
+    warnings: [...(start === undefined ? [] : [start]), ...stepProblems(workflow, agents), ...warnings].map((w) => w.slice(0, 1000)).slice(0, 50),
   };
 }
 
@@ -232,22 +232,22 @@ export function toSetup(config: Config, health: Health): Setup {
   config.homeAgents.agents.forEach(add);
   for (const loaded of config.repoAgents.values()) loaded.agents.forEach(add);
 
-  const templates = config.templates.flatMap((load) => {
+  const workflows = config.workflows.flatMap((load) => {
     if (!load.ok) return [];
-    const { template, warnings } = load;
-    return [templateSummary(template, agentsFor(config, template), warnings, health.clis)];
+    const { workflow, warnings } = load;
+    return [workflowSummary(workflow, agentsFor(config, workflow), warnings, health.clis)];
   });
   return {
     repos: config.repos.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: repo.checks.filter((check) => check.length <= 500).slice(0, 20), ...(repo.setup === undefined ? {} : { setup: repo.setup }), path: displayPath(repo.path), ...(existsSync(repo.path) ? {} : { folder: "missing" as const }) })),
     connections: [],
     agents,
-    templates,
+    workflows,
     health: { ...health, config: [...health.config, ...config.problems].slice(0, 100) },
   };
 }
 
-/** The loaded template with this ref. */
-export function findTemplate(config: Config, ref: string): TemplateLoad | undefined {
-  return config.templates.find((load) => (load.ok ? load.template.ref === ref : load.ref === ref));
+/** The loaded workflow with this ref. */
+export function findWorkflow(config: Config, ref: string): WorkflowLoad | undefined {
+  return config.workflows.find((load) => (load.ok ? load.workflow.ref === ref : load.ref === ref));
 }
 

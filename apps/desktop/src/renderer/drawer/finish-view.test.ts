@@ -69,7 +69,7 @@ describe("finishView: the offer", () => {
     const noOrigin = pr(withFinish({ pushTarget: undefined }), setup);
     expect([flat(noOrigin.text), noOrigin.off!.recheck]).toEqual(["The repo had no GitHub remote named origin when the item started.", false]);
     const local = pr({ ...finishable, privacy: "local_only" }, setup);
-    expect([flat(local.text), flat(local.off!.status), local.button.disabled]).toEqual(["This item is local only: its template lets nothing leave this machine.", "✕ local only", true]);
+    expect([flat(local.text), flat(local.off!.status), local.button.disabled]).toEqual(["This item is local only: its workflow lets nothing leave this machine.", "✕ local only", true]);
     // A conflict's Open PR instead is off too when Open PR is.
     expect(offer(finishView(withFinish({ pushTarget: undefined, failed: { action: "merge", reason: "conflict", detail: "x" } }), setup)).rows[0]!.button.disabled).toBe(true);
   });

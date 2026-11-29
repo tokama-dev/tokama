@@ -107,7 +107,7 @@ describe("Settings > Agents", () => {
     const nav = $('nav[aria-label="Settings"]')!;
     expect($$('nav[aria-label="Settings"] [role="group"]').map((group) => [group.getAttribute("aria-label"), [...group.querySelectorAll("button")].map((el) => el.textContent)])).toEqual([
       ["Personal", ["Notifications", "Diagnostics", "Privacy"]],
-      ["Setup", ["Repos", "Templates", "Agents"]],
+      ["Setup", ["Repos", "Workflows", "Agents"]],
       ["Engine", ["AI CLIs"]],
     ]);
     expect(nav.querySelector('[aria-disabled="true"]')).toBeNull();
@@ -115,7 +115,7 @@ describe("Settings > Agents", () => {
 
   it("keeps the Privacy entry, with the Shield, on every Settings page, and opens the page", async () => {
     await open(withAgents());
-    const pages = ["Notifications", "Diagnostics", "Repos", "Templates", "Agents", "AI CLIs", "Privacy"];
+    const pages = ["Notifications", "Diagnostics", "Repos", "Workflows", "Agents", "AI CLIs", "Privacy"];
     for (const name of pages) {
       await click($$("nav button").find((el) => el.textContent === name));
       const privacy = $$("nav[aria-label='Settings'] .settings-entry").find((el) => el.textContent === "Privacy")!;
@@ -139,7 +139,7 @@ describe("Settings > Agents", () => {
   it("shows a decorative icon before the label of every nav entry, and the label is the name", async () => {
     await open(withAgents());
     const entries = $$("nav[aria-label='Settings'] .settings-entry");
-    expect(entries.map((el) => el.textContent)).toEqual(["Notifications", "Diagnostics", "Privacy", "Repos", "Templates", "Agents", "AI CLIs"]);
+    expect(entries.map((el) => el.textContent)).toEqual(["Notifications", "Diagnostics", "Privacy", "Repos", "Workflows", "Agents", "AI CLIs"]);
     for (const entry of entries) {
       const icon = entry.firstElementChild!;
       expect(icon.tagName.toLowerCase()).toBe("svg");

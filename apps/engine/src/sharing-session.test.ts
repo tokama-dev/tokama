@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HostIdSchema, type Health, ItemStore, loadBuiltins, type MachineFacts, manualClock, type ManualClock, type TemplateRecord } from "@tokama/core";
+import { HostIdSchema, type Health, ItemStore, loadBuiltins, type MachineFacts, manualClock, type ManualClock, type WorkflowRecord } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EngineDiagnostics, type SessionFacts } from "./diagnostics.js";
 
@@ -217,11 +217,11 @@ describe("the start of a session", () => {
 });
 
 describe("the outcome of an item", () => {
-  let template: TemplateRecord;
+  let workflow: WorkflowRecord;
   beforeEach(async () => {
-    const load = (await loadBuiltins(new Map([["builder", { cloud: true }]]))).find((candidate) => candidate.ok && candidate.template.id === "quick-fix");
+    const load = (await loadBuiltins(new Map([["builder", { cloud: true }]]))).find((candidate) => candidate.ok && candidate.workflow.id === "quick-fix");
     if (load === undefined || !load.ok) throw new Error("no quick-fix");
-    template = load.template;
+    workflow = load.workflow;
   });
 
   const outcomes = (diagnostics: EngineDiagnostics) => diagnostics.store.list({ types: ["item_outcome"] }).entries;
@@ -230,7 +230,7 @@ describe("the outcome of an item", () => {
     const diagnostics = await open();
     const items = ItemStore.open({ home: dir, hostId: HOST, clock }).store;
     const make = () => {
-      const created = items.create({ template, title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
+      const created = items.create({ workflow, title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
       if (!created.ok) throw new Error(created.error.message);
       return created.value.id;
     };
@@ -252,7 +252,7 @@ describe("the outcome of an item", () => {
   it("stops watching when closed", async () => {
     const diagnostics = await open();
     const items = ItemStore.open({ home: dir, hostId: HOST, clock }).store;
-    const created = items.create({ template, title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
+    const created = items.create({ workflow, title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
     if (!created.ok) throw new Error(created.error.message);
     diagnostics.watchItems(items);
     diagnostics.close();
