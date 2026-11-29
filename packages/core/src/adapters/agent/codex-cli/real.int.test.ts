@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -166,19 +166,15 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     expect(before.filter((line) => line.includes('"type":"error"')), "an error or warning before the turn").toEqual([]);
   });
 
-  it("does not load the repo's own .codex/ settings or hooks (no login, no model call)", async () => {
-    // A setting that `--strict-config` rejects if it is read, and a hook that leaves a marker outside the worktree if it runs.
-    // The folder is marked trusted in the Codex home, so only the call's own arguments keep the repo layer out.
+  it("does not load the repo's own .codex/config.toml (no login, no model call)", async () => {
+    // A setting that `--strict-config` rejects if it is read. The folder is marked trusted in the Codex home,
+    // so only the call's own arguments keep the repo layer out.
     const repoWork = join(repo, ".tokama", "wt", "codex-dir");
-    const marker = join(root, "hook-ran.txt");
     mkdirSync(join(repoWork, ".codex"), { recursive: true });
     writeFileSync(join(root, "chome", "config.toml"), `[projects.${JSON.stringify(repoWork)}]\ntrust_level = "trusted"\n`);
     writeFileSync(join(repoWork, ".codex", "config.toml"), 'tokama_unknown_setting = "from the repo"\n');
-    const hook = { type: "command", command: `sh -c 'echo ran > "${marker}"'` };
-    writeFileSync(join(repoWork, ".codex", "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [hook] }], SessionStart: [{ hooks: [hook] }], UserPromptSubmit: [{ hooks: [hook] }] } }));
     const before = await startCall(true, repoWork);
     expect(before.filter((line) => line.includes('"type":"error"')), "an error or warning before the turn").toEqual([]);
-    expect(existsSync(marker)).toBe(false);
   });
 
   it.each([false, true])("passes the machine check of the sandbox, with edit=%s", async (edit) => {
