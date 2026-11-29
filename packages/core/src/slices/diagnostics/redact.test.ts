@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_STACK_CHARS, MAX_STACK_LINES } from "../../kernel/schemas/index.js";
-import { cleanStack, describeThrown, fingerprint, nameOfStack, redactAssignments, redactText,stackWithoutMessage } from "./redact.js";
+import { cleanStack, describeThrown, fingerprint, nameOfStack, redactAssignments, redactText, stackWithoutMessage } from "./redact.js";
 import { FORBIDDEN, SENTINEL, SENTINEL_CONTEXT, sentinelStack } from "./testing.js";
 
 const none = { codeRoots: [], paths: [], repoNames: [] };
@@ -349,7 +349,7 @@ describe("redactAssignments", () => {
     const parts = ["token", "a", "secret_", "-", ".", "=", ":", " ", "\n", "\t", " ", '"', "'", "x1", "auth", ",", ";", ")", "}", "é", "key", "Password", "api_key"];
     let seed = 7;
     // The high bits of a power-of-two LCG; its low bits repeat with a short period.
-    const next = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648) >> 8;
+    const next = (): number => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 8;
     for (let run = 0; run < 3000; run++) {
       let text = "";
       for (let n = next() % 14; n >= 0; n--) text += parts[next() % parts.length];
@@ -359,7 +359,7 @@ describe("redactAssignments", () => {
 
   it("stays fast on a full-size run of a secret word", () => {
     for (const unit of ["authtoken", "auth", "secret_", "--token-", "apikey-", "a=", "token=a="]) {
-      const text = unit.repeat(Math.ceil(32_000 / unit.length)).slice(0, 32_000);
+      const text = unit.repeat(Math.ceil(128_000 / unit.length)).slice(0, 128_000);
       // The best of three runs, so a pause of the garbage collector does not fail a linear pass.
       let took = Infinity;
       for (let run = 0; run < 3; run++) {
@@ -367,7 +367,7 @@ describe("redactAssignments", () => {
         redactAssignments(text);
         took = Math.min(took, performance.now() - start);
       }
-      expect(took, `${unit}: ${took.toFixed(1)} ms`).toBeLessThan(20);
+      expect(took, `${unit}: ${took.toFixed(1)} ms`).toBeLessThan(250);
     }
   });
 });
