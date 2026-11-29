@@ -5,10 +5,15 @@
 import type { ItemRecord, Setup } from "@tokama/core";
 import { type FormEvent, type KeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
-import { agentLines, ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, stepsLine, usesOf, wayOut } from "./needs.js";
+import { agentLines, ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, stepSegments, stepsLine, toolProblems, toolsMissing, usesOf, wayOut } from "./needs.js";
 import { Picker } from "./Picker.js";
 import { useSuggestion } from "./useSuggestion.js";
+import type { AgentTarget } from "../settings/describe.js";
+import { INSTALL_LINKS, LOGIN_COMMANDS, toolName } from "../tools.js";
 import { Button } from "../ui/Button.js";
+import { CodexNote } from "../ui/CodexNote.js";
+import { CommandCopy } from "../ui/CommandCopy.js";
+import { ExternalLink } from "../ui/ExternalLink.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { Pill } from "../ui/Pill.js";
 
@@ -48,6 +53,9 @@ const TEXT = {
   notRead: (names: string, ask: string) => `${names} will not be read. Switching back to ${ask} brings them back.`,
   uses: "uses",
   steps: "Steps",
+  changeAgents: "Change in Settings › Agents",
+  howToInstall: (tool: string) => `How to install ${tool}`,
+  loginIn: "Run this in a terminal and follow the login steps:",
   runs: "Runs on your machine",
   warning: "Warning",
   start: "Start",
@@ -96,6 +104,8 @@ export interface NewWorkProps {
   readonly draft?: NewWorkDraft | undefined;
   /** Hears the form's draft when it goes away: undefined when it held nothing. */
   readonly onDraft?: ((draft: NewWorkDraft | undefined) => void) | undefined;
+  /** Opens an agent in Settings › Agents: where a missing tool is changed. */
+  readonly onOpenAgent?: ((agent: AgentTarget) => void) | undefined;
 }
 
 /** The form's own state, kept while the page is somewhere else. */
@@ -110,7 +120,7 @@ export interface NewWorkDraft {
 /** The refusals of the engine that name a repo to read; the screen says what it can do about them. */
 const READ_REFUSALS: ReadonlySet<string> = new Set(["read_repo_unknown", "read_repo_unusable", "read_repo_local_only"]);
 
-export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, draft, onDraft }: NewWorkProps) {
+export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, draft, onDraft, onOpenAgent }: NewWorkProps) {
   const [expanded, setExpanded] = useState(draft !== undefined);
   const [text, setText] = useState(draft?.text ?? "");
   // Counts the opens that came with a text: each one selects it.
@@ -155,7 +165,9 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const repos = reposFor(shown, setup.repos);
   const chosenRepos = repos.filter((repo) => repoIds.includes(repo.id)).map((repo) => repo.id);
   const blocked = noChecks(shown, setup.repos, chosenRepos, setup.templates);
-  const baseReason = missing({ template, text, repoIds: chosenRepos }) ?? blocked?.reason;
+  // A tool that cannot run an agent of the template is said before Start, and Start waits: the engine would refuse it too.
+  const problems = shown === undefined ? [] : toolProblems(shown);
+  const baseReason = missing({ template, text, repoIds: chosenRepos }) ?? blocked?.reason ?? (problems.length > 0 ? toolsMissing(problems.length) : undefined);
   // Under "Also read": the repo the item lives in, the picks that are still in the setup, and what each is sent to.
   const mainId = chosenRepos.length === 1 ? chosenRepos[0] : undefined;
   const reader = readerOf(shown, setup.agents);
@@ -377,11 +389,58 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               )}
             </div>
             {shown && (
-              <p className="np-steps mono ellipsis" title={stepsLine(shown, setup.agents)}>
+              <p className="np-steps" title={stepsLine(shown, setup.agents)}>
                 <span className="visually-hidden">{TEXT.steps}: </span>
-                {stepsLine(shown, setup.agents)}
+                {stepSegments(shown, setup.agents).map((segment, index) => (
+                  <span key={index} className="np-step">
+                    {index > 0 && (
+                      <span className="np-arrow" aria-hidden="true">
+                        →{" "}
+                      </span>
+                    )}
+                    <span className="mono">{segment.step}</span> · <span>{segment.agent}</span>
+                    {segment.cliId !== undefined && (
+                      <>
+                        {" · "}
+                        <span className="np-tool" data-missing={segment.toolMissing || undefined}>
+                          {segment.toolMissing && <span aria-hidden="true">{markOf("failed").symbol} </span>}
+                          {toolName(segment.cliId)}
+                        </span>
+                      </>
+                    )}
+                    {segment.codexEdit && (
+                      <>
+                        {" "}
+                        <CodexNote agent={segment.agentName} />
+                      </>
+                    )}
+                  </span>
+                ))}
               </p>
             )}
+            {problems.map((problem) => (
+              <p key={problem.text} className="np-tool-problem">
+                <StatusMark status="failed" className="symbol" />
+                {problem.text}{" "}
+                {onOpenAgent !== undefined && (
+                  <Button variant="link" inline onClick={() => onOpenAgent({ id: problem.agentIds[0] ?? "", owner: undefined, repoId: undefined })}>
+                    {TEXT.changeAgents}
+                  </Button>
+                )}
+                {INSTALL_LINKS[problem.cliId] !== undefined && problem.text.includes("not installed") && (
+                  <>
+                    {" "}
+                    <ExternalLink href={INSTALL_LINKS[problem.cliId]!}>{TEXT.howToInstall(toolName(problem.cliId))}</ExternalLink>
+                  </>
+                )}
+                {LOGIN_COMMANDS[problem.cliId] !== undefined && problem.text.includes("not logged in") && (
+                  <>
+                    {" "}
+                    <span className="np-login">{TEXT.loginIn}</span> <CommandCopy command={LOGIN_COMMANDS[problem.cliId]!} />
+                  </>
+                )}
+              </p>
+            ))}
             {commands.length > 0 && (
               <p className="np-commands">
                 <span className="np-muted">{TEXT.runs}</span>

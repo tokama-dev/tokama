@@ -474,6 +474,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
         setSettingsAgent(undefined);
         setPage("settings");
       }}
+      onOpenAgent={openAgent}
       onStarted={(itemId, begun) => {
         // The first item ends the checklist; the "Setup done" line follows it until it ends.
         // (The item's own event may have marked setup done already, without a line.)
