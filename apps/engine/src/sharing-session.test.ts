@@ -219,6 +219,8 @@ describe("the start of a session", () => {
     await settle();
     const underLast = starts(diagnostics).filter((entry) => entry.sessionId === diagnostics.store.sessionId);
     expect(underLast).toHaveLength(1);
+    // The skipped start passed the run's reason on.
+    expect(underLast[0]?.reason).toBe("first_run");
   });
 
   it("is not written when the user deletes all entries while it is still being read", async () => {

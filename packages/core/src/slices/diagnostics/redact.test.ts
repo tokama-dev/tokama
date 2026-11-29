@@ -252,8 +252,17 @@ describe("cleanStack", () => {
       "    at d (node:internal/modules/cjs/loader:1554:14)",
       "    at e (node:fs/promises:10:2)",
       "    at f (node:events:508:28)",
+      "    at g (node:internal/validators:1:1)",
+      "    at h (node:internal/stream_base_commons:1:1)",
+      "    at i (node:internal/buffer:1:1)",
+      "    at j (node:util/types:1:1)",
+      "    at k (node:assert/strict:1:1)",
+      "    at l (node:test:1:1)",
     ].join("\n");
-    expect(cleanStack(stack, none)).toBe("Error\n    at d (node:internal/modules/cjs/loader:1554:14)\n    at e (node:fs/promises:10:2)\n    at f (node:events:508:28)");
+    expect(cleanStack(stack, none).split("\n").map((line) => line.trim())).toEqual([
+      "Error",
+      ...["d (node:internal/modules/cjs/loader:1554:14)", "e (node:fs/promises:10:2)", "f (node:events:508:28)", "g (node:internal/validators:1:1)", "h (node:internal/stream_base_commons:1:1)", "i (node:internal/buffer:1:1)", "j (node:util/types:1:1)", "k (node:assert/strict:1:1)", "l (node:test:1:1)"].map((frame) => `at ${frame}`),
+    ]);
   });
 
   it("drops a line of a message that only looks like a frame", () => {

@@ -76,6 +76,8 @@ export class EngineDiagnostics {
   private idSinceDelete = false;
   /** Why this run began, until the first new id of the run (the install's first Share) uses it. */
   private runReason: "first_run" | "start" | "after_update" | "after_crash" = "start";
+  /** The reason of a renewal start still being read; the next renewal takes it if this one is skipped. */
+  private carriedReason: "first_run" | "start" | "after_update" | "after_crash" | undefined;
   private clientWait: TimerHandle | undefined;
   private appVersion: string | undefined;
   private unwatch: (() => void) | undefined;
@@ -194,7 +196,9 @@ export class EngineDiagnostics {
       this.runReason = "start";
       return;
     }
-    const reason = this.runReason;
+    // A start skipped for a newer id passes its reason on to that id's start.
+    const reason = this.carriedReason ?? this.runReason;
+    this.carriedReason = reason;
     this.runReason = "start";
     void this.writeSessionStart(reason, "desktop", this.store.previousAppVersion, true);
   }
@@ -207,7 +211,10 @@ export class EngineDiagnostics {
       const deletions = this.deletedAll;
       const session = this.store.sessionId;
       const [health, sandboxOk] = await Promise.all([facts.health(), facts.sandboxOk()]);
-      if (renewal &&this.store.sessionId !== session) return;
+      if (renewal) {
+        if (this.store.sessionId !== session) return;
+        this.carriedReason = undefined;
+      }
       // The user deleted everything while the facts were read: this start is from before that. A
       // new support id after the last delete begins a session that needs its start, so that one is kept.
       if (this.deletedAll !== deletions && !this.idSinceDelete) return;

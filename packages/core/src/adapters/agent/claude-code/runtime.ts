@@ -271,8 +271,9 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, signa
   const lost = result.stdoutCut ? `Claude Code ended without a result (${exit}): ${LINE_CUT_EXPLANATION}` : undefined;
   const said = state.assistantError?.text || lost || stderr.trim() || `Claude Code ended without a result (${exit})`;
   // A line too long to read cut the output, so the result may have been in it.
-  const unreadable = lost !== undefined && !state.assistantError?.text ? "output_unreadable" : undefined;
-  return failed(state, parser.scrub(said), classifyFailure(state, stderr), durationMs, unreadable);
+  const kind = classifyFailure(state, stderr);
+  const unreadable = lost !== undefined && !state.assistantError?.text && kind === "crash" ? "output_unreadable" : undefined;
+  return failed(state, parser.scrub(said), kind, durationMs, unreadable);
 }
 
 function failed(state: StreamState, error: string, errorKind: AgentCallErrorKind, durationMs?: number, problem?: AgentCallProblem): EndEvent {

@@ -118,13 +118,14 @@ const NAME = "[A-Za-z0-9_$<>]{1,60}(?:\\.[A-Za-z0-9_$<>]{1,60}){0,3}";
 const FRAME = new RegExp(`^ {4}at (?:(?:async |new )?(?<name>${NAME})(?: \\[as [A-Za-z0-9_$]{1,60}\\])? \\((?<named>[^()\\n]{1,300})\\)|(?<bare>[^\\s()]{1,300}))$`);
 // Where a frame may point: Tokama's own built file (after the redactor), Node's own code, or a native function.
 // Node's own code: a public module (`node:fs`), or `node:internal/<folder>/...` under a folder Node has.
-// The words inside are fixed by these lists, so text cannot ride in a `node:` place; the file at
-// the end of an internal place is the one free part, short and in the shape of a file name.
+// The first words are fixed by these lists (the names Node has, from its source), so text cannot
+// ride in a `node:` place by its first word; what follows a known internal folder is the one free
+// part, short and in the shape of a file name. A name a newer Node adds drops its frame until listed.
 const NODE_MODULES =
   "assert|async_hooks|buffer|child_process|cluster|console|constants|crypto|dgram|diagnostics_channel|dns|domain|events|fs|http|http2|https|inspector|module|net|os|path|perf_hooks|process|punycode|querystring|readline|repl|stream|string_decoder|sys|timers|tls|trace_events|tty|url|util|v8|vm|wasi|worker_threads|zlib|sqlite|sea|test|ffi";
 const NODE_INTERNAL_DIRS =
-  "abort_controller|assert|async_hooks|bootstrap|child_process|cluster|crypto|deps|dns|errors|event_target|fs|http|http2|main|modules|net|per_context|perf|process|readline|streams|test_runner|timers|tls|url|util|vm|webstreams|worker";
-const NODE_PLACE = `node:(?:(?:${NODE_MODULES})(?:/(?:promises|web|consumers|posix|win32))?|internal/(?:${NODE_INTERNAL_DIRS})(?:/[a-z0-9_.-]{1,40}){0,3})`;
+  "abort_controller|assert|async_context_frame|async_hooks|async_local_storage|bench_runner|blob|blocklist|bootstrap|buffer|child_process|cli_table|cluster|console|constants|crypto|data_url|debugger|deps|dgram|dns|dtls|encoding|error_serdes|errors|event_target|events|ffi|ffi-shared-buffer|file|fixed_queue|freelist|freeze_intrinsics|fs|heap_utils|histogram|http|http2|inspector|inspector_async_hook|inspector_network_tracking|js_stream_socket|legacy|linkedlist|locks|main|mime|modules|navigator|net|options|per_context|perf|priority_queue|process|promise_hooks|querystring|quic|readline|repl|socket_list|socketaddress|source_map|stream_base_commons|streams|test|test_runner|timers|tls|trace_events|trace_events_async_hooks|tty|url|util|v8|v8_prof_polyfill|validators|vfs|vm|wasm_web_api|watch_mode|watchdog|webidl|webstorage|webstreams|webworker|worker|zip";
+const NODE_PLACE = `node:(?:(?:${NODE_MODULES})(?:/(?:promises|strict|web|consumers|posix|win32|types|reporters))?|internal/(?:${NODE_INTERNAL_DIRS})(?:/[a-z0-9_.-]{1,40}){0,4})`;
 const APP_PLACE = "<app>/(?:(?:apps|packages)/[a-z0-9-]+/)?(?:(?:dist|out)/[A-Za-z0-9._/-]+|node_modules/[A-Za-z0-9@._/-]+)\\.[cm]?js";
 const OWN_PLACE = new RegExp(`^(?:${APP_PLACE}|${NODE_PLACE})(?::\\d+(?::\\d+)?)?$`);
 // A native frame names a built-in of the language; any other name before `(native)` or `(<anonymous>)` could be text.
