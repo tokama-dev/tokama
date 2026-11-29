@@ -214,6 +214,19 @@ describe("Claude Code stream parser", () => {
     expect(parse([result([{ type: "text", text: `Exit code 1\n${refused}` }], { parent_tool_use_id: "toolu_parent" })]).state.sandboxFailure).toBe(refused);
   });
 
+  it("records the fatal apply-seccomp line that follows the helper's non-fatal warning lines", () => {
+    const fatal = "apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN)";
+    const warning = "apply-seccomp: could not set user.max_user_namespaces (Permission denied); the seccomp filter alone keeps the command from making namespaces";
+    const result = (content: string) => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", is_error: true, content }] } });
+    // A stream recorded with SRT_DEBUG: Claude Code's `Exit code` line, the warning, then the fatal line.
+    expect(parse(fixture("sandbox-warning-then-fatal")).state.sandboxFailure).toBe(fatal);
+    expect(parse([result(`${warning}\n${fatal}`)]).state.sandboxFailure).toBe(fatal);
+    expect(parse([result(`Exit code 1\r\n${warning}\r\n${warning}\r\n${fatal}\nmore`)]).state.sandboxFailure).toBe(fatal);
+    // Warnings alone, or a warning before the command's own output, are not a sandbox failure.
+    expect(parse([result(`Exit code 1\n${warning}\nmake: apply-seccomp: not found`)]).state.sandboxFailure).toBeUndefined();
+    expect(parse([result(`Exit code 1\n${warning}\nSandbox is required for the build`)]).state.sandboxFailure).toBeUndefined();
+  });
+
   it("does not take a command that printed the helper's name for a sandbox failure", () => {
     const result = (content: string, isError: boolean) => line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", is_error: isError, content }] } });
     expect(parse([result("Exit code 1\nmake: apply-seccomp: not found", true)]).state.sandboxFailure).toBeUndefined();
