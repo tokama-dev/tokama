@@ -1097,6 +1097,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     diagnosticsChanged = () => {};
     entriesChanged = () => {};
     usageAbort.abort();
+    // Recovery would start the next leftover tree's grace period, or begin an item, while the drain below runs.
+    (await realEngine)?.stopStarting();
     await withDeadline(clock, Promise.allSettled([...inFlight, usage.settled(), machine?.close(), claudeLogs?.settled()]), shutdownTimeoutMs);
     const allClosed = new Promise<void>((resolve) => {
       onAllClosed = resolve;

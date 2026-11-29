@@ -2657,6 +2657,34 @@ describe("run loop: agent calls that ended", () => {
     expect(facts[0]).toMatchObject({ fact: { abortedBy: "engine_restart", call: { end: { outcome: "aborted" } } } });
   });
 
+  it("stopStarting: a running item goes on to its end, a new start and other commands are refused, queries still answer", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const held: Behavior = async function* (call) {
+      running();
+      await gate;
+      yield* edits(FIXED)(call);
+    };
+    const loop = engine(fakeRuntime([held]));
+    const started = await loop.startItem({ workflow: workflow([QUIET_CHECKED]), repoId: repo.id, text: "Fix it" });
+    if (!started.ok) throw new Error(started.error.message);
+    await underWay;
+
+    loop.stopStarting();
+    expect(await loop.startItem({ workflow: workflow([QUIET_CHECKED]), repoId: repo.id, text: "Another" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(await loop.stopItem(started.value)).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(store.list()).toHaveLength(1);
+    const output = await loop.stepOutput(started.value, 0, 1);
+    expect(output.ok || output.error.code !== "invalid_state").toBe(true);
+
+    release();
+    await loop.settled(started.value);
+    expect(item(started.value).state).toBe("done");
+    await loop.close();
+  });
+
   it("tells nothing for a step that failed before its agent started", SLOW, async () => {
     const { loop, facts } = watched(fakeRuntime([edits(FIXED)]), { agent: () => ({ problem: "agents/builder.md line 3: tools must be read-only or edit" }) });
     await start(loop, workflow([BUILD_CHECKED]));

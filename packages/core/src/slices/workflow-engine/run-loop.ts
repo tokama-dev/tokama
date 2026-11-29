@@ -223,6 +223,12 @@ export interface RunLoop {
   /** Settles when the item's loop waits for the engineer or has ended, and its finish action has ended. */
   settled(itemId: ItemId): Promise<void>;
   /**
+   * For engine shutdown, before it drains other work: aborts restart recovery and refuses the
+   * commands (a start included). Runs that are going keep going, and the read-only queries keep
+   * answering, until close(). Safe to call twice.
+   */
+  stopStarting(): void;
+  /**
    * For engine shutdown: stops every running agent and check and waits for the loops, recording
    * nothing more than a stopped call's usage, so the next start's recovery asks Retry step / Stop.
    * Commands are refused after.
@@ -1726,6 +1732,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   // close() aborts recovery: what it has not recorded yet, the next start's recovery records.
   const recoveryAbort = new AbortController();
   let closing = false;
+  // Set by stopStarting() and close(): no item starts and no command is taken; the queries still answer until close().
+  let noCommands = false;
   const ready = (async () => {
     const recovered = await recoverItems(store, {
       table: deps.processes,
@@ -1733,9 +1741,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       signal: recoveryAbort.signal,
       ...(deps.recoveryGraceMs !== undefined && { graceMs: deps.recoveryGraceMs }),
     });
-    if (!closing) finisher.recover();
+    if (!noCommands) finisher.recover();
     for (const item of store.list()) {
-      if (closing) break;
+      if (noCommands) break;
       // An item that ended while the engine was down (or before its copies went) still has them.
       if (!item.deleted && item.outcome !== undefined && item.reads !== undefined && item.readCopies !== undefined && item.hostId === store.hostId) void releaseReads(item.id);
       if (item.deleted || item.outcome !== undefined || item.hostId !== store.hostId || openDecisions(item).length > 0) continue;
@@ -1791,7 +1799,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
     async startItem(input) {
       await ready;
-      if (closing) return closed();
+      if (noCommands) return closed();
       if (input.text.trim() === "") return failure("invalid_request", "The item needs a description.");
       if (deps.repo(input.repoId) === undefined) return failure("not_found", `No repo ${input.repoId}.`);
       const reads = input.reads ?? [];
@@ -1809,7 +1817,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
     async resolveDecision(itemId, decisionId, chosen, note) {
       await ready;
-      if (closing) return closed();
+      if (noCommands) return closed();
       const item = liveItem(itemId);
       if (!item.ok) return item;
       const asked = item.value.decisions.find((d) => d.id === decisionId);
@@ -1983,19 +1991,19 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
     async finishItem(itemId, action) {
       await ready;
-      if (closing) return closed();
+      if (noCommands) return closed();
       return finisher.start(itemId, action);
     },
 
     async acceptGitChanges(itemId) {
       await ready;
-      if (closing) return closed();
+      if (noCommands) return closed();
       return finisher.acceptGitChanges(itemId);
     },
 
     async stopItem(itemId) {
       await ready;
-      if (closing) return closed();
+      if (noCommands) return closed();
       const item = liveItem(itemId);
       if (!item.ok) return item;
       const entry = liveOf(itemId);
@@ -2006,8 +2014,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       return ok(null);
     },
 
+    stopStarting() {
+      noCommands = true;
+      recoveryAbort.abort();
+    },
+
     async close() {
       closing = true;
+      noCommands = true;
       recoveryAbort.abort();
       await ready.catch(() => undefined);
       // Agents and checks stop first; a finish action that is running ends on its own.
