@@ -124,8 +124,8 @@ type ItemCommand = Extract<Command, { type: "start_item" | "resolve_decision" | 
 
 const fail = (code: CommandError["code"], message: string): Result<never, CommandError> => err({ code, message });
 
-/** How long closing waits for a health check that was told to stop. */
-const HEALTH_STOP_MS = 3_000;
+/** How long closing waits for a health check that was told to stop: the ones that take the signal clean up at once, the rest are left behind so that closing stays quick. */
+const HEALTH_STOP_MS = 100;
 
 export class RealEngine {
   /** Settles once restart recovery is done. */
