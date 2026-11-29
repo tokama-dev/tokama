@@ -569,7 +569,7 @@ function StateLine({ item, usage }: { readonly item: ItemRecord; readonly usage:
   const position = working ? rowLine(item, [])?.step : stepPosition(item);
   const outcome = isDiscarded(item) ? undefined : (finishState(item) ?? outcomeLine(item));
   return (
-    <p className="drawer-state">
+    <div className="drawer-state">
       {working && mark.word === "running" ? (
         <StatusMark status={mark} markless />
       ) : (
@@ -589,7 +589,7 @@ function StateLine({ item, usage }: { readonly item: ItemRecord; readonly usage:
       {working && <span className="drawer-position drawer-time mono"> · {timeOf(item, now).text}</span>}
       {outcome && <span className="drawer-position mono"> · {outcome}</span>}
       <UsageFact usage={usage} />
-    </p>
+    </div>
   );
 }
 

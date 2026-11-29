@@ -47,6 +47,7 @@
 
 .drawer-kind,
 .drawer-state {
+  margin: 0;
   font-size: var(--text-md);
   color: var(--muted);
 }

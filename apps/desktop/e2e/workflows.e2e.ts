@@ -25,7 +25,7 @@ flow("shows workflows with their flow, steps and problems in Settings", async ({
   expect(await flowGroup.locator(".tp-node[data-kind=step]").allTextContents()).toEqual(["PlanArchitect", "BuildLocal builder", "ReviewReviewer"]);
   // The tool is its icon alone, named for assistive tech; no flow box and no Steps row writes the tool's name.
   expect(await flowGroup.locator(".tp-node[data-kind=step] .tp-tool img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(["Claude Code", "Claude Code", "Codex CLI"]);
-  expect(await detail.locator(".tp-steps-sub").allInnerTexts()).toEqual(["·", "·", "·"]);
+  expect((await detail.locator(".tp-steps-sub").allInnerTexts()).map((text) => text.trim())).toEqual(["·", "·", "·"]);
   await screenshot("6-workflows");
 
   // The agent's tooltip on keyboard focus, and a step lit from its box.

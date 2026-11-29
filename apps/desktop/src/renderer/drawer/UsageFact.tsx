@@ -23,8 +23,8 @@ export function UsageFact({ usage }: { readonly usage: ItemUsage | undefined }) 
   if (usage === undefined) return null;
   return (
     <>
-      {usageFacts(usage).map((fact) => (
-        <span key={fact.text} className="drawer-position mono usage-fact">
+      {usageFacts(usage).map((fact, index) => (
+        <span key={`${fact.cliId ?? ""}:${index}`}className="drawer-position mono usage-fact">
           {" · "}
           {fact.cliId !== undefined && <ToolMark cliId={fact.cliId} />} {fact.text}
         </span>

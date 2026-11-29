@@ -2398,6 +2398,14 @@ describe("ItemDrawer usage", () => {
     expect(fact()).not.toContain("1.6%");
   });
 
+  it("keeps one fact per tool when two shares are equal, with no React key warning", async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await renderDrawer(withUsage({ tokens: 212_000, shares: [{ cliId: "claude-code", sharePercent: 0.4 }, { cliId: "codex-cli", sharePercent: 0.4 }] }).bridge, stoppedReview.id);
+    expect([...document.querySelectorAll(".usage-fact img")].map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Codex CLI"]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it("says tokens when no share can be told, and the real cost with an API key", async () => {
     await renderDrawer(withUsage({ tokens: 212_000 }).bridge, stoppedReview.id);
     expect(fact()).toContain("212k tokens");
