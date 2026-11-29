@@ -105,6 +105,12 @@ describe("createCodexCliRuntime: calls", () => {
     expect(endOf(events)).toMatchObject({ outcome: "completed", usage: { input: 31935 - 15744, output: 238, cacheRead: 15744, cacheWrite: 0 } });
   });
 
+  it("names the cut line as the cause when a call ends without a result because every line was over the line limit", SLOW, async () => {
+    const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 20 }) });
+    const events = await run(limited, request("read-only"));
+    expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("longer than Tokama reads") });
+  });
+
   it("runs an editing call, and starts the CLI in the working folder with its own temp folder, removed afterwards", SLOW, async () => {
     const before = new Set(readdirSync(tmpdir()).filter((name) => name.startsWith("tokama-codex-")));
     const events = await run(runtime({ CODEX_HOME: "/codex-home" }), editing("echo", { role: "Be careful." }));

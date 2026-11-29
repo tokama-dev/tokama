@@ -107,6 +107,12 @@ describe("Claude Code runtime", SLOW, () => {
     });
   });
 
+  it("names the cut line as the cause when a call ends without a result because every line was over the line limit", async () => {
+    const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 20 }) });
+    const finished = end(await collect(limited.launch(request("success"), new AbortController().signal)));
+    expect(finished).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("longer than Tokama reads") });
+  });
+
   it("runs in the given cwd with the prompt on stdin, the flags, and the allowlisted environment", async () => {
     const events = await collect(
       runtime({ EXTRA_VAR: "1" }).launch(request("echo", { role: "You review code.", limits: { edit: true, commands: ["npm test:*"], web: false } }), new AbortController().signal),

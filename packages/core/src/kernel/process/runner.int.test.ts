@@ -579,6 +579,182 @@ describe("process runner: exit while descendants run", SLOW, () => {
   });
 });
 
+describe("process runner: line limit", SLOW, () => {
+  const collect = () => {
+    const seen: Array<{ line: string; cut: boolean }> = [];
+    return { seen, onLine: (line: string, cut?: boolean) => void seen.push({ line, cut: cut === true }) };
+  };
+
+  it("cuts a line over the limit, drops the rest of it and goes on with the next line", async () => {
+    const out = collect();
+    const result = finished(
+      await createProcessRunner({ maxLineChars: 10 }).run({
+        command: { argv: node(`process.stdout.write("short\\n" + "x".repeat(25) + "\\nexact-ten!\\nlast\\n");`) },
+        cwd: dir,
+        stdout: { onLine: out.onLine },
+      }),
+    );
+    expect(out.seen).toEqual([
+      { line: "short", cut: false },
+      { line: "xxxxxxxxxx", cut: true },
+      { line: "exact-ten!", cut: false },
+      { line: "last", cut: false },
+    ]);
+    expect(result).toMatchObject({ exitCode: 0, stdoutCut: true });
+    expect(result).not.toHaveProperty("stderrCut");
+  });
+
+  it("keeps memory bounded for one endless line and reads the line after it", async () => {
+    const out = collect();
+    const file = join(dir, "out.txt");
+    // 6 MB without a line break, in 64 KB chunks, then a normal line.
+    const script = `const chunk = "a".repeat(65536); for (let i = 0; i < 96; i++) process.stdout.write(chunk); process.stdout.write("\\nafter\\n");`;
+    const result = finished(
+      await createProcessRunner({ maxLineChars: 1_000 }).run({
+        command: { argv: node(script) },
+        cwd: dir,
+        stdout: { file, onLine: out.onLine },
+      }),
+    );
+    expect(out.seen).toEqual([
+      { line: "a".repeat(1_000), cut: true },
+      { line: "after", cut: false },
+    ]);
+    expect(result).toMatchObject({ exitCode: 0, stdoutCut: true });
+    // The file keeps every raw byte; only the lines handed to the callback are cut.
+    expect(statSync(file).size).toBe(96 * 65536 + "\nafter\n".length);
+  });
+
+  it("cuts an unterminated last line and reports it on stderr separately", async () => {
+    const out = collect();
+    const err = collect();
+    const result = finished(
+      await createProcessRunner({ maxLineChars: 5 }).run({
+        command: { argv: node(`process.stderr.write("abcdefghij");`) },
+        cwd: dir,
+        stdout: { onLine: out.onLine },
+        stderr: { onLine: err.onLine },
+      }),
+    );
+    expect(err.seen).toEqual([{ line: "abcde", cut: true }]);
+    expect(result).toMatchObject({ stderrCut: true });
+    expect(result).not.toHaveProperty("stdoutCut");
+  });
+
+  it("cuts a line that grows over several chunks and resumes after its line break in a later chunk", async () => {
+    const out = collect();
+    // Each write is its own chunk: the pause lets the pipe deliver them separately.
+    const script = `
+      const parts = ["abc", "defgh", "ijkl", "mn\\nne", "xt\\r\\n"];
+      let i = 0;
+      const next = () => { process.stdout.write(parts[i++]); if (i < parts.length) setTimeout(next, 60); };
+      next();`;
+    const result = finished(
+      await createProcessRunner({ maxLineChars: 6 }).run({
+        command: { argv: node(script) },
+        cwd: dir,
+        stdout: { onLine: out.onLine },
+      }),
+    );
+    expect(out.seen).toEqual([
+      { line: "abcdef", cut: true },
+      { line: "next", cut: false },
+    ]);
+    expect(result).toMatchObject({ stdoutCut: true });
+  });
+
+  it("releases the cut line while the child still runs and has written no line break", async () => {
+    const controller = new AbortController();
+    const out = collect();
+    // 3000 characters with no line break, then the child stays alive: the runner must not wait for a break.
+    const result = finished(
+      await createProcessRunner({ maxLineChars: 1_000 }).run({
+        command: { argv: node(`process.stdout.write("a".repeat(3000)); ${LIFETIME}`) },
+        cwd: dir,
+        signal: controller.signal,
+        stdout: {
+          onLine: (line, cut) => {
+            out.onLine(line, cut);
+            controller.abort();
+          },
+        },
+      }),
+    );
+    expect(out.seen).toEqual([{ line: "a".repeat(1_000), cut: true }]);
+    expect(result).toMatchObject({ aborted: true, stdoutCut: true });
+  });
+
+  it("decides a carriage return at the limit only when the next chunk shows what it is", async () => {
+    const run = async (parts: string[]) => {
+      const out = collect();
+      const script = `
+        const parts = ${JSON.stringify(parts)};
+        let i = 0;
+        const next = () => { process.stdout.write(parts[i++]); if (i < parts.length) setTimeout(next, 60); };
+        next();`;
+      const result = finished(await createProcessRunner({ maxLineChars: 4 }).run({ command: { argv: node(script) }, cwd: dir, stdout: { onLine: out.onLine } }));
+      return { seen: out.seen, result };
+    };
+    const whole = await run(["abcd\r", "\nnext\n"]);
+    expect(whole.seen).toEqual([{ line: "abcd", cut: false }, { line: "next", cut: false }]);
+    expect(whole.result).not.toHaveProperty("stdoutCut");
+    const longer = await run(["abcd\r", "efgh\nnext\n"]);
+    expect(longer.seen).toEqual([{ line: "abcd", cut: true }, { line: "next", cut: false }]);
+    expect(longer.result).toMatchObject({ stdoutCut: true });
+  });
+
+  it("reports a cut made while flushing the last partial line", async () => {
+    const out = collect();
+    // The last byte starts a multibyte character that never ends: the decoder gives a replacement character on flush.
+    const result = finished(
+      await createProcessRunner({ maxLineChars: 4 }).run({
+        command: { argv: node(`process.stdout.write(Buffer.from([0x61, 0x62, 0x63, 0x64, 0xc3]));`) },
+        cwd: dir,
+        stdout: { onLine: out.onLine },
+      }),
+    );
+    expect(out.seen).toEqual([{ line: "abcd", cut: true }]);
+    expect(result).toMatchObject({ stdoutCut: true });
+  });
+
+  it("does not cut inside a surrogate pair", async () => {
+    const out = collect();
+    await createProcessRunner({ maxLineChars: 3 }).run({
+      command: { argv: node(`process.stdout.write("ab\\u{1F600}cd\\n");`) },
+      cwd: dir,
+      stdout: { onLine: out.onLine },
+    });
+    expect(out.seen).toEqual([{ line: "ab", cut: true }]);
+  });
+
+  it("refuses a line limit that is not a positive number", () => {
+    for (const bad of [Number.NaN, 0, -1]) expect(() => createProcessRunner({ maxLineChars: bad })).toThrow(RangeError);
+  });
+
+  it("does not count the carriage return of a line break against the limit", async () => {
+    const out = collect();
+    await createProcessRunner({ maxLineChars: 4 }).run({
+      command: { argv: node(`process.stdout.write("abcd\\r\\n");`) },
+      cwd: dir,
+      stdout: { onLine: out.onLine },
+    });
+    expect(out.seen).toEqual([{ line: "abcd", cut: false }]);
+  });
+
+  it("does not cut lines under the default limit", async () => {
+    const out = collect();
+    const result = finished(
+      await createProcessRunner().run({
+        command: { argv: node(`process.stdout.write("a".repeat(100000) + "\\n");`) },
+        cwd: dir,
+        stdout: { onLine: out.onLine },
+      }),
+    );
+    expect(out.seen).toEqual([{ line: "a".repeat(100000), cut: false }]);
+    expect(result).not.toHaveProperty("stdoutCut");
+  });
+});
+
 describe("posixTree", SLOW, () => {
   it("refuses pids that would signal our own group or every process", () => {
     for (const pid of [0, 1, -5, Number.NaN]) {
