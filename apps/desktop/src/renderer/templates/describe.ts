@@ -2,11 +2,12 @@
 // facts (who runs it, when it is done, what it sends, what happens when it fails), Finish, and what
 // the template can use. Pure functions, tested without React. Everything here comes from the
 // template's fields; nothing is guessed from names or instruction text.
-import type { AiCliId, ConnectionSummary, AgentSummary, Finish, StartNeed, TemplateEntry, TemplateStepView, TemplateView } from "@tokama/core";
+import type { AiCliId, AiCliState, ConnectionSummary, AgentSummary, Finish, StartNeed, TemplateEntry, TemplateStepView, TemplateView } from "@tokama/core";
 import type { AgentAccess as StepAccess } from "../agent/agent-info.js";
 import { formatDuration } from "../format/duration.js";
 import { cliName } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
+import { canRun, runsOnSentence } from "../tools.js";
 import { type AgentHue, agentHue } from "../ui/agent.js";
 import { type Mark, markOf } from "../ui/status.js";
 import { ROUND_TRIPS } from "./limits.js";
@@ -84,6 +85,8 @@ export interface StepAgentFacts {
   readonly access: StepAccess | undefined;
   /** False for an agent the setup does not list and the engine could not resolve. */
   readonly known: boolean;
+  /** Set when the agent's tool cannot run work now: its state and the sentence that says why. */
+  readonly toolMissing: { readonly cliId: AiCliId; readonly state: AiCliState; readonly text: string } | undefined;
   /** To find the agent in Settings › Agents. */
   readonly target: AgentTarget;
 }
@@ -110,9 +113,12 @@ export function stepFacts(template: Pick<TemplateView, "steps">, agents: readonl
     const listed = agents.find((agent) => agent.id === step.agentId);
     const access = step.agentAccess;
     const cliId = access?.cliId ?? listed?.cliId;
+    const name = access?.name ?? listed?.name ?? step.agentId;
+    const tool = step.agentTool;
+    const missing = tool === undefined || canRun(tool.state) ? undefined : { cliId: tool.cliId, state: tool.state, text: tool.problem ?? runsOnSentence([name], tool.cliId, tool.state) };
     const agent: StepAgentFacts = {
       id: step.agentId,
-      name: access?.name ?? listed?.name ?? step.agentId,
+      name,
       hue: agentHue(step.agentId, agents),
       cliId,
       tool: cliId === undefined ? undefined : cliName(cliId),
@@ -121,6 +127,7 @@ export function stepFacts(template: Pick<TemplateView, "steps">, agents: readonl
       runsOn: listed?.runsOn,
       access: access && { owner: access.owner, repoId: access.repoId, role: access.role, edit: access.edit, commands: access.commands, web: access.web },
       known: listed !== undefined || access !== undefined,
+      toolMissing: missing,
       target: { id: step.agentId, owner: access?.owner, repoId: access?.repoId },
     };
     return {

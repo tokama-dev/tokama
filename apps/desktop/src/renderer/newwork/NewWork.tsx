@@ -9,11 +9,10 @@ import { agentLines, ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedI
 import { Picker } from "./Picker.js";
 import { useSuggestion } from "./useSuggestion.js";
 import type { AgentTarget } from "../settings/describe.js";
-import { INSTALL_LINKS, LOGIN_COMMANDS, toolName } from "../tools.js";
+import { toolName } from "../tools.js";
 import { Button } from "../ui/Button.js";
 import { CodexNote } from "../ui/CodexNote.js";
-import { CommandCopy } from "../ui/CommandCopy.js";
-import { ExternalLink } from "../ui/ExternalLink.js";
+import { ToolProblemLine } from "../ui/ToolProblem.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { Pill } from "../ui/Pill.js";
 
@@ -53,9 +52,6 @@ const TEXT = {
   notRead: (names: string, ask: string) => `${names} will not be read. Switching back to ${ask} brings them back.`,
   uses: "uses",
   steps: "Steps",
-  changeAgents: "Change in Settings › Agents",
-  howToInstall: (tool: string) => `How to install ${tool}`,
-  loginIn: "Run this in a terminal and follow the login steps:",
   runs: "Runs on your machine",
   warning: "Warning",
   start: "Start",
@@ -419,27 +415,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               </p>
             )}
             {problems.map((problem) => (
-              <p key={problem.text} className="np-tool-problem">
-                <StatusMark status="failed" className="symbol" />
-                {problem.text}{" "}
-                {onOpenAgent !== undefined && (
-                  <Button variant="link" inline onClick={() => onOpenAgent({ id: problem.agentIds[0] ?? "", owner: undefined, repoId: undefined })}>
-                    {TEXT.changeAgents}
-                  </Button>
-                )}
-                {INSTALL_LINKS[problem.cliId] !== undefined && problem.state === "not_installed" && (
-                  <>
-                    {" "}
-                    <ExternalLink href={INSTALL_LINKS[problem.cliId]!}>{TEXT.howToInstall(toolName(problem.cliId))}</ExternalLink>
-                  </>
-                )}
-                {LOGIN_COMMANDS[problem.cliId] !== undefined && problem.state === "not_logged_in" && (
-                  <>
-                    {" "}
-                    <span className="np-login">{TEXT.loginIn}</span> <CommandCopy command={LOGIN_COMMANDS[problem.cliId]!} />
-                  </>
-                )}
-              </p>
+              <ToolProblemLine key={problem.text} className="np-tool-problem" text={problem.text} cliId={problem.cliId} state={problem.state} agent={problem.agents[0]} onOpenAgent={onOpenAgent} />
             ))}
             {commands.length > 0 && (
               <p className="np-commands">

@@ -26,11 +26,27 @@ export const canRun = (state: AiCliState): boolean => state === "ready" || state
 
 /** A tool's state as a few words for a list row: "2.1.332 · ready", "not installed", "logged out". */
 export function stateDetail(cli: Extract<AiCli, { supported: true }>): string {
+  const word = stateWord(cli.state);
   switch (cli.state) {
     case "ready":
-      return cli.version === undefined ? "ready" : `${cli.version} · ready`;
     case "needs_fix":
-      return cli.version === undefined ? "needs a fix" : `${cli.version} · needs a fix`;
+      return cli.version === undefined ? word : `${cli.version} · ${word}`;
+    case "not_installed":
+    case "not_logged_in":
+    case "no_answer":
+      return word;
+    case "not_checked":
+      return cli.version ?? word;
+  }
+}
+
+/** A tool's state in a few words: "not installed", "logged out". */
+export function stateWord(state: AiCliState): string {
+  switch (state) {
+    case "ready":
+      return "ready";
+    case "needs_fix":
+      return "needs a fix";
     case "not_installed":
       return "not installed";
     case "not_logged_in":
@@ -38,7 +54,7 @@ export function stateDetail(cli: Extract<AiCli, { supported: true }>): string {
     case "no_answer":
       return "did not answer";
     case "not_checked":
-      return cli.version ?? "not checked";
+      return "not checked";
   }
 }
 
@@ -58,6 +74,14 @@ export function stateSentence(cliId: AiCliId, state: AiCliState): string | undef
     case "not_checked":
       return undefined;
   }
+}
+
+const nameList = (names: readonly string[]): string => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** "Builder runs on Claude Code, which is not installed." for one agent; "Architect and Builder run on …" for several. */
+export function runsOnSentence(agentNames: readonly string[], cliId: AiCliId, state: AiCliState): string {
+  const clause = state === "not_installed" ? "which is not installed" : state === "not_logged_in" ? "which is not logged in" : undefined;
+  return `${nameList(agentNames)} ${agentNames.length > 1 ? "run" : "runs"} on ${toolName(cliId)}${clause === undefined ? "" : `, ${clause}`}.`;
 }
 
 /** The refusal of the engine for an agent that cannot run on Codex CLI: why the list item is off. */

@@ -1,6 +1,7 @@
 // The Get started checklist: four rows, each with a mark, a word, the fix for what is wrong and
 // one action. Only the first step that is not done has the filled button. The rows come from
 // checklist.ts; this file only draws them. What the engine wrote is shown as text, never as markup.
+import type { AgentTarget } from "../settings/describe.js";
 import { BackendMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
 import { CommandCopy } from "../ui/CommandCopy.js";
@@ -8,6 +9,7 @@ import { ExternalLink } from "../ui/ExternalLink.js";
 import { ShieldNoteIcon } from "../ui/icons.js";
 import { LinkedText } from "../ui/LinkedText.js";
 import { StatusMark } from "../ui/status.js";
+import { ToolProblemLine } from "../ui/ToolProblem.js";
 import type { Action, Checklist, Part, Row } from "./checklist.js";
 import { TEXT } from "./words.js";
 
@@ -23,11 +25,13 @@ export interface GetStartedProps {
   /** Start a Quick fix: opens New work with this filled in. */
   readonly onStart: (prefill: Prefill) => void;
   readonly onAct: (id: PartAction) => void;
+  /** Opens an agent in Settings › Agents: where a missing tool is changed. */
+  readonly onOpenAgent?: ((agent: AgentTarget) => void) | undefined;
   /** Opened from Help: a Close link hides the list again. */
   readonly onClose?: (() => void) | undefined;
 }
 
-export function GetStarted({ list, checking, onCheckAgain, onAddRepo, onStart, onAct, onClose }: GetStartedProps) {
+export function GetStarted({ list, checking, onCheckAgain, onAddRepo, onStart, onAct, onOpenAgent, onClose }: GetStartedProps) {
   return (
     <section className="gs" aria-label={TEXT.heading}>
       <div className="gs-head">
@@ -47,7 +51,7 @@ export function GetStarted({ list, checking, onCheckAgain, onAddRepo, onStart, o
       <p className="gs-intro">{list.subtitle}</p>
       <ol className="gs-rows" aria-label={TEXT.list}>
         {list.rows.map((row) => (
-          <RowView key={row.id} row={row} filled={row.id === list.next} onCheckAgain={onCheckAgain} onAddRepo={onAddRepo} onStart={onStart} onAct={onAct} />
+          <RowView key={row.id} row={row} filled={row.id === list.next} onCheckAgain={onCheckAgain} onAddRepo={onAddRepo} onStart={onStart} onAct={onAct} onOpenAgent={onOpenAgent} />
         ))}
       </ol>
       <p className="gs-note">
@@ -74,9 +78,10 @@ interface RowViewProps {
   readonly onAddRepo: () => void;
   readonly onStart: (prefill: Prefill) => void;
   readonly onAct: (id: PartAction) => void;
+  readonly onOpenAgent: GetStartedProps["onOpenAgent"];
 }
 
-function RowView({ row, filled, onCheckAgain, onAddRepo, onStart, onAct }: RowViewProps) {
+function RowView({ row, filled, onCheckAgain, onAddRepo, onStart, onAct, onOpenAgent }: RowViewProps) {
   return (
     <li className="gs-row" data-row={row.id}>
       <span className="gs-mark">
@@ -99,6 +104,9 @@ function RowView({ row, filled, onCheckAgain, onAddRepo, onStart, onAct }: RowVi
               <CommandCopy command={row.command} />
             </span>
           )}
+          {row.toolProblems?.map((problem) => (
+            <ToolProblemLine key={problem.text} className="gs-tool-problem" text={problem.text} cliId={problem.cliId} state={problem.state} agent={problem.agents[0]} onOpenAgent={onOpenAgent} />
+          ))}
         </span>
       </div>
       {row.action !== undefined && <ActionView action={row.action} filled={filled} onCheckAgain={onCheckAgain} onAddRepo={onAddRepo} onStart={onStart} />}

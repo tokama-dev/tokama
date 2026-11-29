@@ -129,6 +129,25 @@ describe("Settings > AI CLIs", () => {
     expect(detail()).toContain("Not found on the PATH Tokama passes to it.");
   });
 
+  it("says what each tool can do in Tokama, with the ! for Codex CLI's commands, and where to install a missing tool", async () => {
+    const CODEX = { ...CLAUDE, supported: true, cliId: "codex-cli", name: "Codex CLI", version: "0.172.0", command: "codex", loginCommand: "codex login", usedBy: [] };
+    await open(withClis(() => ({ ok: true, data: { clis: [CLAUDE, CODEX] } as unknown as AiClisResult })));
+    const lines = () => $$(".ai-cli-can-list li").map((li) => li.textContent);
+    expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "✓Holds an agent to its list of commands.", "✓Runs helpers: Suggest with AI in Add repo."]);
+    expect($(".ai-cli-can .cx-bang")).toBeNull();
+    await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
+    expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "!An edit step runs any command inside the worktree, with no network.", "–Not yet: agents with a list of commands, helpers (Suggest with AI), plan limits in Insights."]);
+    expect($$(".ai-cli-can .cx-bang")).toHaveLength(1);
+    // A tool that is not installed links to its install page.
+    const missing: Record<string, unknown> = { ...CODEX, state: "not_installed", message: "Codex CLI is not installed." };
+    delete missing["path"];
+    act(() => root.unmount());
+    root = createRoot(container);
+    await open(withClis(() => ({ ok: true, data: { clis: [CLAUDE, missing] } as unknown as AiClisResult })));
+    await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
+    expect($(".ai-cli-install a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-codex-cli");
+  });
+
   it("shows the message of a ready CLI next to Logged in, and no login line", async () => {
     const message = "Claude Code 2.1.294 is older than 2.1.295. Steps that run commands will fail until you update it (for example with `claude update`).";
     await open(withClis(() => ({ ok: true, data: answer({ ...CLAUDE, state: "ready", message }) })));

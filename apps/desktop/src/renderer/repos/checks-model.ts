@@ -64,6 +64,8 @@ export function sendsOf(summary: Pick<HelperSummary, "sends">): string {
 /** The engine's words for "local-only mode is on"; the dialog gives that case its own line. */
 export const LOCAL_ONLY_PREFIX = "Local-only mode";
 
+const HELPERS_NOT_YET = /Helpers can.t run on .+ yet\./;
+
 export type Availability =
   | { readonly kind: "ready" }
   | { readonly kind: "local_only" }
@@ -76,7 +78,8 @@ export function availability(summary: HelperSummary | undefined): Availability |
   if (summary.available) return { kind: "ready" };
   const problem = summary.problem ?? "";
   if (problem.startsWith(LOCAL_ONLY_PREFIX)) return { kind: "local_only" };
-  if (summary.agent === undefined && problem.startsWith("No AI CLI")) return { kind: "no_cli" };
+  // The engine adds "Helpers can't run on Codex CLI yet." for each tool that is ready but cannot run helpers: then a tool IS ready, and "no AI CLI is ready" would be wrong. The engine's own text is shown instead.
+  if (summary.agent === undefined && problem.startsWith("No AI CLI") && !HELPERS_NOT_YET.test(problem)) return { kind: "no_cli" };
   return { kind: "unavailable", problem };
 }
 

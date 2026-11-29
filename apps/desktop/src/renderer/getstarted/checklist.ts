@@ -3,7 +3,7 @@
 // in, rows come out; nothing here reads the clock or the screen. Text comes from words.ts, and
 // whatever the engine wrote is carried as plain text, never as markup.
 import type { AiCliId, CliHealth, Health, RepoSummary, TemplateSummary } from "@tokama/core";
-import { noChecks, QUICK_CHANGE_ID } from "../newwork/needs.js";
+import { noChecks, QUICK_CHANGE_ID, type ToolProblem, toolProblems } from "../newwork/needs.js";
 import { type Mark, markOf } from "../ui/status.js";
 import { CLAUDE_CODE_MIN, COMMANDS, LINKS, SAMPLE_TASK, TEXT, TITLES, WORDS } from "./words.js";
 
@@ -43,6 +43,8 @@ export interface Row {
   readonly engineText?: string;
   /** A command to run in a terminal, shown with Copy. */
   readonly command?: string;
+  /** The AI tools the work of this row needs that cannot run now, one sentence each with its way out. */
+  readonly toolProblems?: readonly ToolProblem[];
   readonly action?: Action;
 }
 
@@ -138,7 +140,7 @@ export function aiCliBlock(health: Health | undefined): string | undefined {
   }
 }
 
-const row = (id: RowId, title: string, mark: Mark, word: string, rest: Partial<Pick<Row, "detail" | "engineText" | "command" | "action">> = {}): Row => ({
+const row = (id: RowId, title: string, mark: Mark, word: string, rest: Partial<Pick<Row, "detail" | "engineText" | "command" | "action" | "toolProblems">> = {}): Row => ({
   id,
   title,
   mark,
@@ -224,6 +226,11 @@ function quickFixRow(input: ChecklistInput, ready: boolean): Row {
     return row("quick-fix", title, TODO, WORDS.todo, { detail: [TEXT.quickLocked], action: { kind: "start", label: TEXT.quickStart, locked: true } });
   }
   const quickFix = input.templates.find((template) => template.id === QUICK_FIX_ID);
+  // Nothing switches by itself: with only Codex CLI ready, the built-in agents still run on Claude Code, and this says so.
+  const missing = quickFix === undefined ? [] : toolProblems(quickFix);
+  if (missing.length > 0) {
+    return row("quick-fix", title, TODO, WORDS.todo, { toolProblems: missing.map((problem) => ({ ...problem, text: `${problem.text} ${TEXT.quickToolMissing}` })), action: { kind: "start", label: TEXT.quickStart, locked: true } });
+  }
   const blocked = noChecks(quickFix, input.repos, [repo.id], input.templates);
   if (blocked !== undefined) {
     const change = blocked.instead;

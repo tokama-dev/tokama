@@ -374,6 +374,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
             setPage("settings");
           } else setEditingRepo(setup.repos[0]?.id);
         }}
+        onOpenAgent={openAgent}
         onClose={setupDone ? () => setHelpOpen(false) : undefined}
       />
     ) : undefined;

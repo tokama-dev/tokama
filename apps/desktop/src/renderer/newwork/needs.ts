@@ -5,7 +5,8 @@ import type { AgentSummary, AiCliId, AiCliState, ConnectionSummary, ItemKind, Re
 import { backendOf } from "../brand/backends/index.js";
 import { stepAgent } from "../drawer/describe.js";
 import { CHANGES_CODE_NOTE, READ_ONLY_NOTE } from "../templates/describe.js";
-import { canRun, toolName } from "../tools.js";
+import type { AgentTarget } from "../settings/describe.js";
+import { canRun, runsOnSentence, toolName } from "../tools.js";
 import { showsCodexNote } from "../ui/CodexNote.js";
 import { type Mark, markOf } from "../ui/status.js";
 
@@ -132,38 +133,36 @@ export interface ToolProblem {
   readonly text: string;
   readonly cliId: AiCliId;
   readonly state: AiCliState;
-  /** The ids of the agents that run on it, in step order. */
-  readonly agentIds: readonly string[];
+  /** The agents that run on it, in step order, each as Settings finds it: a repo agent may share an id with a personal one. */
+  readonly agents: readonly AgentTarget[];
 }
-
-const list = (names: readonly string[]): string => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /**
  * The tools the template's agents run on that are not ready, one line per tool and reason. One agent gets the
  * engine's own sentence; several on the same tool share a sentence that names them all. Nothing switches by itself.
  */
 export function toolProblems(template: Pick<TemplateSummary, "steps">): ToolProblem[] {
-  const groups = new Map<string, { cliId: AiCliId; state: AiCliState; sentences: Set<string>; names: string[]; ids: string[] }>();
+  const groups = new Map<string, { cliId: AiCliId; state: AiCliState; sentences: Set<string>; names: string[]; targets: AgentTarget[] }>();
   for (const step of template.steps) {
     const tool = step.agentTool;
     if (tool === undefined || canRun(tool.state) || step.agentId === undefined) continue;
     const key = `${tool.cliId}:${tool.state}`;
-    const group = groups.get(key) ?? { cliId: tool.cliId, state: tool.state, sentences: new Set<string>(), names: [], ids: [] };
+    const group = groups.get(key) ?? { cliId: tool.cliId, state: tool.state, sentences: new Set<string>(), names: [], targets: [] };
     const name = step.agentAccess?.name ?? step.agentId;
-    if (!group.ids.includes(step.agentId)) {
-      group.ids.push(step.agentId);
+    const target: AgentTarget = { id: step.agentId, owner: step.agentAccess?.owner, repoId: step.agentAccess?.repoId };
+    if (!group.targets.some((seen) => seen.id === target.id && seen.owner === target.owner && seen.repoId === target.repoId)) {
+      group.targets.push(target);
       group.names.push(name);
     }
     if (tool.problem !== undefined) group.sentences.add(tool.problem);
     groups.set(key, group);
   }
   return [...groups.values()].flatMap((group): ToolProblem[] => {
-    const tool = toolName(group.cliId);
-    const plain = group.state === "not_installed" ? "which is not installed" : group.state === "not_logged_in" ? "which is not logged in" : undefined;
+    const plain = group.state === "not_installed" || group.state === "not_logged_in";
     // Several agents on a tool that is not installed or not logged in: one sentence for all of them.
-    if (plain !== undefined && group.names.length > 1) return [{ text: `${list(group.names)} run on ${tool}, ${plain}.`, cliId: group.cliId, state: group.state, agentIds: group.ids }];
-    const sentences = group.sentences.size > 0 ? [...group.sentences] : [`${list(group.names)} ${group.names.length > 1 ? "run" : "runs"} on ${tool}${plain === undefined ? "" : `, ${plain}`}.`];
-    return sentences.map((text) => ({ text, cliId: group.cliId, state: group.state, agentIds: group.ids }));
+    if (plain && group.names.length > 1) return [{ text: runsOnSentence(group.names, group.cliId, group.state), cliId: group.cliId, state: group.state, agents: group.targets }];
+    const sentences = group.sentences.size > 0 ? [...group.sentences] : [runsOnSentence(group.names, group.cliId, group.state)];
+    return sentences.map((text) => ({ text, cliId: group.cliId, state: group.state, agents: group.targets }));
   });
 }
 

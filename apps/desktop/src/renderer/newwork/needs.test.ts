@@ -1,6 +1,6 @@
-import type { AgentSummary, RepoSummary } from "@tokama/core";
+import type { AgentSummary, RepoSummary, TemplateSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { MAX_READS, namedIn, readChoices, readerOf, readFacts, readsAllowed, wayOut } from "./needs.js";
+import { MAX_READS, namedIn, readChoices, readerOf, readFacts, readsAllowed, toolProblems, wayOut } from "./needs.js";
 
 const agents = [
   { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud" },
@@ -143,5 +143,33 @@ describe("namedIn", () => {
     expect(namedIn("inventory-service cannot be read now: its folder is missing.", ["payments-api", "inventory-service"])).toEqual(["inventory-service"]);
     expect(namedIn("payments-api-v2 cannot be read", ["payments-api"])).toEqual([]);
     expect(namedIn("No repo payments-api.", ["payments-api"])).toEqual(["payments-api"]);
+  });
+});
+
+const step = (agentId: string, access: { owner: string; repoId?: string; name: string }, state = "not_installed") => ({
+  agentId,
+  agentAccess: { cliId: "claude-code", edit: false, commands: [], web: false, ...access },
+  agentTool: { cliId: "claude-code", state },
+});
+const templateOf = (...steps: object[]) => ({ steps }) as unknown as Pick<TemplateSummary, "steps">;
+
+describe("toolProblems", () => {
+  it("names each agent as Settings finds it, so a repo agent that shares an id with a built-in one is not mixed up", () => {
+    const problems = toolProblems(templateOf(step("builder", { owner: "repo", repoId: "orders-api", name: "Builder" }), step("builder", { owner: "builtin", name: "Builder" })));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]?.agents).toEqual([
+      { id: "builder", owner: "repo", repoId: "orders-api" },
+      { id: "builder", owner: "builtin", repoId: undefined },
+    ]);
+  });
+
+  it("lists an agent once when two steps run it", () => {
+    const problems = toolProblems(templateOf(step("builder", { owner: "builtin", name: "Builder" }), step("builder", { owner: "builtin", name: "Builder" })));
+    expect(problems[0]?.agents).toEqual([{ id: "builder", owner: "builtin", repoId: undefined }]);
+    expect(problems[0]?.text).toBe("Builder runs on Claude Code, which is not installed.");
+  });
+
+  it("says nothing for a tool that can run", () => {
+    expect(toolProblems(templateOf(step("builder", { owner: "builtin", name: "Builder" }, "ready")))).toEqual([]);
   });
 });

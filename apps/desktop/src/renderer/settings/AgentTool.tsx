@@ -58,11 +58,13 @@ export interface AgentToolProps {
   readonly onRecheck: () => void;
   /** The file changed: read the agents again. */
   readonly onChanged: () => void;
+  /** A save starts (true) or ends (false); the page keeps its other buttons off for the time between. */
+  readonly onBusy?: ((busy: boolean) => void) | undefined;
   /** Shown under the model field: what the agent's runs on each model came to. */
   readonly children?: ReactNode;
 }
 
-export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged, children }: AgentToolProps) {
+export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged, onBusy, children }: AgentToolProps) {
   // What was just saved shows at once; it gives way to the file's values when the agents are read again.
   const [after, setAfter] = useState<{ readonly cliId: AiCliId; readonly model: string } | undefined>(undefined);
   useEffect(() => setAfter(undefined), [fromFile.cliId, fromFile.model]);
@@ -80,9 +82,11 @@ export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged,
   const save = async (cliId: AiCliId, model: string, say: (replacedBuiltIn: boolean) => string): Promise<void> => {
     const replacedBuiltIn = agent.owner.kind === "builtin" && !agent.replacesBuiltin;
     setBusy(true);
+    onBusy?.(true);
     setFailed(undefined);
     const reply = await bridge.command({ type: "set_agent_tool", agentId: agent.id, cliId, model }).catch((error: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(error) } }));
     setBusy(false);
+    onBusy?.(false);
     if (reply.ok) {
       setAfter({ cliId, model });
       setSaved(say(replacedBuiltIn));

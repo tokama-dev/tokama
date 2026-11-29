@@ -371,7 +371,7 @@ describe("New work input", () => {
           t.id === "builtin/plan-and-build"
             ? {
                 ...t,
-                steps: t.steps.map((s) => (s.agentId === undefined ? s : { ...s, agentAccess: { name: { architect: "Architect", "local-builder": "Local builder", reviewer: "Reviewer" }[s.agentId] ?? s.agentId, owner: "builtin", cliId: "claude-code", edit: s.agentId === "local-builder", commands: [], web: false }, agentTool: { cliId: "claude-code", state, ...(problem !== undefined && { problem }) } })),
+                steps: t.steps.map((s) => (s.agentId === undefined ? s : { ...s, agentAccess: { name: ({ architect: "Architect", "local-builder": "Local builder", reviewer: "Reviewer" } as Record<string, string>)[s.agentId] ?? s.agentId, owner: "builtin", cliId: "claude-code", edit: s.agentId === "local-builder", commands: [], web: false }, agentTool: { cliId: "claude-code", state, ...(problem !== undefined && { problem }) } })),
               }
             : t,
         ),

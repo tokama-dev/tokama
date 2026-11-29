@@ -222,6 +222,19 @@ describe("Settings > Agents: AI tool and model", () => {
     expect(fake.command).toHaveBeenCalledWith({ type: "reset_agent", agentId: "architect" });
   });
 
+  it("keeps Reset to built-in off while a save runs, so the two cannot overlap", async () => {
+    const fake = await open({ agents: list(agent("architect", "Architect", { owner: { kind: "personal" }, replacesBuiltin: true, source: "agents/architect.md" })), command: () => ({ ok: true, data: {} }) });
+    let finish: (reply: Reply) => void = () => undefined;
+    fake.command.mockImplementationOnce(() => new Promise<Reply>((resolve) => (finish = resolve)));
+    const reset = () => $$(".agent-stored button").find((button) => button.textContent === "Reset to built-in") as HTMLButtonElement;
+    expect(reset().disabled).toBe(false);
+    await click(toolField());
+    await pickOption("Codex CLI");
+    expect(reset().disabled).toBe(true);
+    await act(async () => finish({ ok: true, data: { source: "agents/architect.md" } }));
+    expect(reset().disabled).toBe(false);
+  });
+
   it("offers no Reset on a built-in that was never changed", async () => {
     await open({ agents: list(agent("architect", "Architect")) });
     expect($(".agent-reset")).toBeNull();

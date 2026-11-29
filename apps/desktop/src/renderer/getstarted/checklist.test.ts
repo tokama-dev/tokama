@@ -293,6 +293,14 @@ describe("step 4: the first Quick fix", () => {
     expect(row.action).toEqual({ kind: "start", label: "Start a Quick fix", locked: false, prefill: { templateId: QUICK_FIX_ID, repoId: "orders-api", text: "Fix typos and unclear sentences in README.md" } });
   });
 
+  it("says so, and stays off, when the Quick fix agent runs on a tool that is not installed (Codex CLI only)", () => {
+    const missing = { ...TEMPLATES[0]!, steps: TEMPLATES[0]!.steps.map((entry) => ({ ...entry, agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code", edit: true, commands: [], web: false }, agentTool: { cliId: "claude-code", state: "not_installed" } })) } as unknown as TemplateSummary;
+    const row = fourth({ templates: [missing, TEMPLATES[1]!] });
+    expect([row.mark.symbol, row.word, row.done]).toEqual(["○", "To do", false]);
+    expect(row.toolProblems).toEqual([{ text: "Builder runs on Claude Code, which is not installed. Quick fix can’t start yet.", cliId: "claude-code", state: "not_installed", agents: [{ id: "builder", owner: "builtin", repoId: undefined }] }]);
+    expect(row.action).toMatchObject({ kind: "start", label: "Start a Quick fix", locked: true });
+  });
+
   it("offers Quick change when the repo has no checks, and a way to add one", () => {
     const row = fourth({ repos: [repo({ checks: [] })] });
     expect(textOf(row)).toBe("Quick fix runs your checks after the change, and orders-api has none yet. Try Quick change instead: you look at the change and approve it yourself. Or add a check first.");

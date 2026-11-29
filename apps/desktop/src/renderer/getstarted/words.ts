@@ -88,6 +88,7 @@ export const TEXT = {
   quickReady: "Opens New work with a sample task you can change:",
   quickReadyAfter: "Tokama works on its own branch. At the end you merge, open a PR or discard.",
   quickStart: "Start a Quick fix",
+  quickToolMissing: "Quick fix can’t start yet.",
   quickNoChecksBefore: "Quick fix runs your checks after the change, and",
   quickNoChecksAfter: "has none yet. Try Quick change instead: you look at the change and approve it yourself. Or",
   quickNoChecksEnd: "first.",

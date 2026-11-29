@@ -200,6 +200,7 @@ interface DetailProps {
 }
 
 function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailProps) {
+  const [saving, setSaving] = useState(false);
   return (
     <article aria-label={agent.name}>
       <header className="agent-head">
@@ -215,9 +216,9 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
       </header>
       <p className="agent-stored">
         {TEXT.stored} <span className="mono">{agent.source}</span> · {ownerLabel(agent.owner, agent.replacesBuiltin)}
-        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={onChanged} />}
+        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={onChanged} disabled={saving} />}
       </p>
-      <AgentTool bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged}>
+      <AgentTool bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged} onBusy={setSaving}>
         <ModelRecords agentId={agent.id} report={report} />
       </AgentTool>
       <Field label={TEXT.whereItRuns}>
@@ -240,7 +241,7 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
 }
 
 /** "Reset to built-in": removes the personal copy of a built-in agent, after one question. Only that file goes. */
-function Reset({ bridge, agent, onChanged }: { readonly bridge: TokamaBridge; readonly agent: AgentDetail; readonly onChanged: () => void }) {
+function Reset({ bridge, agent, onChanged, disabled }: { readonly bridge: TokamaBridge; readonly agent: AgentDetail; readonly onChanged: () => void; readonly disabled: boolean }) {
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const reset = async () => {
@@ -257,7 +258,7 @@ function Reset({ bridge, agent, onChanged }: { readonly bridge: TokamaBridge; re
       {asking ? (
         <>
           <span role="alert">{TEXT.resetAsk(agent.name)}</span>{" "}
-          <Button variant="link" inline onClick={() => void reset()}>
+          <Button variant="link" inline disabled={disabled} onClick={() => void reset()}>
             {TEXT.resetYes}
           </Button>{" "}
           <Button variant="link" inline onClick={() => setAsking(false)}>
@@ -265,7 +266,7 @@ function Reset({ bridge, agent, onChanged }: { readonly bridge: TokamaBridge; re
           </Button>
         </>
       ) : (
-        <Button variant="link" inline onClick={() => setAsking(true)}>
+        <Button variant="link" inline disabled={disabled} onClick={() => setAsking(true)}>
           {TEXT.reset}
         </Button>
       )}

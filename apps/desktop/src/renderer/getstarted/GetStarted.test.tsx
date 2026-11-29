@@ -69,6 +69,18 @@ describe("GetStarted", () => {
     expect($$(".gs .btn-primary")).toHaveLength(0);
   });
 
+  it("says in step 4 that the Quick fix agent's tool is missing, with the way out, and opens that agent from Change in Settings", () => {
+    const quickFix = { id: "builtin/quick-fix", name: "Quick fix", steps: [{ name: "Fix", agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code" }, agentTool: { cliId: "claude-code", state: "not_installed" } }] };
+    const onOpenAgent = vi.fn();
+    show({ templates: [quickFix] as never }, { onOpenAgent });
+    const line = row("quick-fix").querySelector(".gs-tool-problem");
+    expect(line?.textContent?.replace(/\s+/g, " ").trim()).toBe("✕Builder runs on Claude Code, which is not installed. Quick fix can’t start yet. Change in Settings › Agents How to install Claude Code ↗");
+    expect(line?.querySelector("a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
+    expect((row("quick-fix").querySelector(".gs-action") as HTMLButtonElement).disabled).toBe(true);
+    act(() => (line?.querySelector("button") as HTMLElement).click());
+    expect(onOpenAgent).toHaveBeenCalledWith({ id: "builder", owner: "builtin", repoId: undefined });
+  });
+
   it("keeps Start a Quick fix off until steps 1 to 3 are done", () => {
     show({ health: NOT_INSTALLED });
     const start = row("quick-fix").querySelector("button")!;

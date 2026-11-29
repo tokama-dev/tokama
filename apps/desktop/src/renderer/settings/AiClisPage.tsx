@@ -2,13 +2,17 @@
 // what Tokama runs for it (arguments, how instructions are passed, environment variable names).
 // A list with a filter on the left, the selected CLI on the right. Engine text is rendered as React
 // text only, never as HTML.
-import type { AiCli, Setup } from "@tokama/core";
+import type { AiCli, AiCliId, Setup } from "@tokama/core";
 import { type ReactNode, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { argLine, stateWords } from "./aiClisText.js";
 import { useAiClis } from "./useAiClis.js";
+import { INSTALL_LINKS } from "../tools.js";
 import { BackendMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
+import { CodexNote } from "../ui/CodexNote.js";
+import { ExternalLink } from "../ui/ExternalLink.js";
+import { StatusMark } from "../ui/status.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { Placeholder } from "../ui/EmptyState.js";
 import { LinkedText } from "../ui/LinkedText.js";
@@ -46,6 +50,8 @@ const TEXT = {
   usedBy: "Used by",
   usedByNone: "No agent runs on this CLI.",
   unsupported: "Tokama cannot run this CLI yet.",
+  inTokama: "In Tokama",
+  howToInstall: (tool: string) => `How to install ${tool}`,
 } as const;
 
 export interface AiClisPageProps {
@@ -142,6 +148,11 @@ function Detail({ cli, checking, onCheck }: { readonly cli: AiCli; readonly chec
               {TEXT.login}: run <code className="mono">{cli.loginCommand}</code> in a terminal, then check again.
             </p>
           )}
+          {cli.supported && cli.state === "not_installed" && INSTALL_LINKS[cli.cliId] !== undefined && (
+            <p className="ai-cli-install">
+              <ExternalLink href={INSTALL_LINKS[cli.cliId]!}>{TEXT.howToInstall(cli.name)}</ExternalLink>
+            </p>
+          )}
           {cli.supported && cli.state !== "not_logged_in" && cli.message !== undefined && <p className="ai-cli-login"><LinkedText text={cli.message} /></p>}
         </div>
       </header>
@@ -150,9 +161,45 @@ function Detail({ cli, checking, onCheck }: { readonly cli: AiCli; readonly chec
   );
 }
 
+/** What each tool can do here, one line each: ✓ works, ! works with a difference the engineer should know, – not yet. */
+type Can = { readonly mark: "passed" | "warning" | "unknown"; readonly text: string };
+const IN_TOKAMA: Readonly<Partial<Record<AiCliId, readonly Can[]>>> = {
+  "claude-code": [
+    { mark: "passed", text: "Runs workflow steps: read-only and edit." },
+    { mark: "passed", text: "Holds an agent to its list of commands." },
+    { mark: "passed", text: "Runs helpers: Suggest with AI in Add repo." },
+  ],
+  "codex-cli": [
+    { mark: "passed", text: "Runs workflow steps: read-only and edit." },
+    { mark: "warning", text: "An edit step runs any command inside the worktree, with no network." },
+    { mark: "unknown", text: "Not yet: agents with a list of commands, helpers (Suggest with AI), plan limits in Insights." },
+  ],
+};
+
+function InTokama({ cliId }: { readonly cliId: AiCliId }) {
+  const lines = IN_TOKAMA[cliId];
+  if (lines === undefined) return null;
+  return (
+    <div className="ai-cli-row-field ai-cli-can">
+      <div className="ai-cli-row-label">
+        <h3>{TEXT.inTokama}</h3>
+      </div>
+      <ul className="ai-cli-can-list" aria-label={TEXT.inTokama}>
+        {lines.map((line) => (
+          <li key={line.text}>
+            <span className="ai-cli-can-mark">{line.mark === "warning" ? <CodexNote agent="an agent" /> : <StatusMark status={line.mark} />}</span>
+            <span>{line.text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Settings({ cli }: { readonly cli: Extract<AiCli, { supported: true }> }) {
   return (
     <>
+      <InTokama cliId={cli.cliId} />
       <Row label={TEXT.label}>
         <p className="ai-cli-value">{cli.name}</p>
       </Row>
