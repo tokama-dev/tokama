@@ -111,6 +111,8 @@ type ToolInput = Record<string, string | number | boolean>;
 const hash = (value: string) => sha256Hex(value, 16);
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const SANDBOX_LINE_CHARS = 300;
+/** What may precede the helper's fatal `apply-seccomp:` line: Claude Code's `Exit code N` line, then non-fatal warning lines. */
+const HELPER_PREAMBLE = /^(?:Exit code \d+\r?\n)?(?:apply-seccomp: could not set [^\r\n]*\r?\n)*(?=apply-seccomp: (?!could not set ))/;
 
 /** A tool result's text: a plain string, or the text blocks of a list. */
 function resultText(content: unknown): string {
@@ -250,7 +252,8 @@ export function createStreamParser(cwd: string, home: string = homedir()): Strea
           // Only a refused command: a command's own output may say anything, a file's first line included.
           if (block.type !== "tool_result" || block.is_error !== true || sandboxFailure !== undefined) continue;
           // A failed command's result begins with Claude Code's own `Exit code N` line; the helper's error follows it.
-          const first = resultText(block.content).trimStart().replace(/^Exit code \d+\r?\n(?=apply-seccomp: (?!could not set ))/, "").split("\n", 1)[0] ?? "";
+          // With SRT_DEBUG the helper's non-fatal `could not set` warnings come first: skip them to reach the fatal line.
+          const first = resultText(block.content).trimStart().replace(HELPER_PREAMBLE, "").split("\n", 1)[0] ?? "";
           if (SANDBOX_REQUIRED.test(first)) sandboxFailure = first.slice(0, SANDBOX_LINE_CHARS);
         }
         // A subagent's tool results are not the parent's, as its tool calls are not.
