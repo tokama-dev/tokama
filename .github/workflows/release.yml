@@ -6,6 +6,8 @@ name: release
 #   gh workflow run release.yml --ref v0.1.0 [-f feed_url=https://example.test/updates/]
 # A dry run may also name a local feed, http://127.0.0.1:<port>/, to try an update on one machine.
 # The one feed URL of a dry run is baked into both the macOS app and the Linux packages.
+# After the owner publishes the draft, the Homebrew cask in tokama-dev/homebrew-tap (Casks/tokama.rb)
+# gets the new version and the sha256 of the .dmg; the draft job's summary has both, ready to copy.
 on:
   push:
     tags: ["v*.*.*"]
@@ -445,4 +447,16 @@ jobs:
           # 4 macOS files, the .deb, the .rpm, latest-linux.yml, its signature and the merged sums.
           [ "$(find dist -mindepth 1 | wc -l)" -eq 9 ]
           # --verify-tag: the workflow never creates or moves a tag. The draft is the owner's to publish.
+          # The cask's two release-time lines, from the sums file the checks above just passed. The workflow holds no
+          # write access to the tap; the owner updates Casks/tokama.rb after publishing the draft.
+          dmg_sha256=$(awk -v f="Tokama-$VERSION-arm64.dmg" '$2 == f { print $1 }' dist/SHA256SUMS.txt)
+          [ "${#dmg_sha256}" -eq 64 ]
+          {
+            echo "### Homebrew cask (after you publish the draft)"
+            echo "In tokama-dev/homebrew-tap, Casks/tokama.rb:"
+            echo '```'
+            echo "version \"$VERSION\""
+            echo "sha256 \"$dmg_sha256\""
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           gh release create "v$VERSION" --repo "$REPO" --draft --verify-tag --title "Tokama $VERSION" --notes-file notes/notes.md dist/*
