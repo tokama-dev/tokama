@@ -498,9 +498,17 @@
   overflow: visible;
 }
 
-.tp-node[data-compact] .tp-agt {
+/* A narrow box, and a missing tool whose label is words: the tool goes under the name, and both are cut to the box. */
+.tp-node[data-compact] .tp-agt,
+.tp-agt:has(> .tp-tool[data-missing]) {
   flex-direction: column;
+  align-items: stretch;
   gap: 0;
+}
+
+.tp-node[data-compact] .tp-agt > *,
+.tp-agt:has(> .tp-tool[data-missing]) > * {
+  max-width: 100%;
 }
 
 .tp-tool .backend-mark,

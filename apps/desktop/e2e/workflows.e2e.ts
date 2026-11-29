@@ -69,6 +69,15 @@ flow("shows workflows with their flow, steps and problems in Settings", async ({
     }
   }
   await resize(1000, 800);
+  // Narrow boxes: the tool goes under the name, and nothing of the agent reaches past its box's right edge.
+  const stepBoxes = flowGroup.locator(".tp-node[data-kind=step]");
+  expect(await stepBoxes.evaluateAll((boxes) => boxes.every((box) => box.hasAttribute("data-compact")))).toBe(true);
+  expect(
+    await stepBoxes.evaluateAll((boxes) =>
+      boxes.every((box) => [...box.querySelectorAll(".tp-agt > *")].every((part) => part.getBoundingClientRect().right <= box.getBoundingClientRect().right)),
+    ),
+  ).toBe(true);
+  await screenshot("6d-workflows-narrow");
   await flowGroup.getByRole("button", { name: "Review", exact: true }).click();
 
   // The broken sample workflow, picked by keyboard.
