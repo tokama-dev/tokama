@@ -18,6 +18,8 @@ export interface CodexCliStatusOptions {
   readonly sandboxCheck?: (signal: AbortSignal) => Promise<SandboxCheck>;
   /** The time the whole sandbox check gets. Default: 12 s. */
   readonly sandboxBudgetMs?: number;
+  /** Ends the status early: the running command is stopped, and the sandbox check removes its folder. */
+  readonly signal?: AbortSignal;
 }
 
 const passedChecks = new Set<string>();
@@ -39,6 +41,7 @@ export async function codexCliStatus(options: CodexCliStatusOptions = {}): Promi
       command: { argv: [...command, ...NO_DAEMON, ...args, ...NO_DAEMON_FEATURE] },
       cwd: tmpdir(),
       timeoutMs,
+      ...(options.signal !== undefined && { signal: options.signal }),
       stdout: { onLine: (line) => void (lines.length < 20 && lines.push(line)) },
       stderr: { onLine: (line) => void (errors.length < 20 && errors.push(line)) },
     });
@@ -70,7 +73,8 @@ export async function codexCliStatus(options: CodexCliStatusOptions = {}): Promi
   // A pass is kept for the same CLI and version (the check runs commands); a failure is always checked again.
   const key = `${command.join(" ")}|${parsed ?? ""}`;
   if (options.sandboxCheck === undefined && passedChecks.has(key)) return ready;
-  const budget = AbortSignal.timeout(options.sandboxBudgetMs ?? SANDBOX_BUDGET_MS);
+  const timeout = AbortSignal.timeout(options.sandboxBudgetMs ?? SANDBOX_BUDGET_MS);
+  const budget = options.signal === undefined ? timeout : AbortSignal.any([timeout, options.signal]);
   const support = await sandboxCheck(budget);
   if (support.ok) {
     if (options.sandboxCheck === undefined) passedChecks.add(key);

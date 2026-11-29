@@ -424,6 +424,8 @@ export class RealEngine {
 
   /** Stops running agents and checks without recording an end; the next start asks Retry step / Stop. */
   async close(): Promise<void> {
+    // A health check still running holds commands and temp folders; it ends and cleans up before the engine does.
+    await this.health.stop();
     await this.helpers.close();
     await this.trials.close();
     await this.loop.close();

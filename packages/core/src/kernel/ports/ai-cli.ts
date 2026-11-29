@@ -97,8 +97,8 @@ export interface AiCliAdapter {
    * `plain`: the call must answer from its prompt alone, as a helper does (no instruction files, no skills, no shell).
    */
   limitsProblem?(limits: ToolLimits, call?: { readonly plain?: boolean }): string | undefined;
-  /** Installed and logged in, read-only. */
-  status(options: { runner: ProcessRunner; timeoutMs: number }): Promise<CliHealth>;
+  /** Installed and logged in, read-only. `signal` ends a check that is still running, which then cleans up after itself. */
+  status(options: { runner: ProcessRunner; timeoutMs: number; signal?: AbortSignal }): Promise<CliHealth>;
   launch(): AiCliLaunch;
   /**
    * The models an agent can name on this CLI. Never throws: a list that cannot be read is a `problem` in plain words.

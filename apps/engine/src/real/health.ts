@@ -3,7 +3,8 @@
 // often without starting processes each time.
 import { type AiCliAdapter, aiCliAdapters, createGit, ghStatus, type Health, type ProcessRunner } from "@tokama/core";
 
-export type HealthChecks = () => Promise<Omit<Health, "config">>;
+/** `signal` ends a run that is still going. */
+export type HealthChecks = (signal?: AbortSignal) => Promise<Omit<Health, "config">>;
 
 /**
  * The checks against this machine: git, the GitHub CLI and every AI CLI in `list`.
@@ -11,10 +12,10 @@ export type HealthChecks = () => Promise<Omit<Health, "config">>;
  */
 export function machineChecks(runner: ProcessRunner, ghCommand?: readonly [string, ...string[]], list: readonly AiCliAdapter[] = aiCliAdapters): HealthChecks {
   const git = createGit({ runner, timeoutMs: 10_000 });
-  return async () => {
+  return async (signal) => {
     const [version, clis, gh] = await Promise.all([
       git.checkGitVersion(),
-      Promise.all(list.map((adapter) => adapter.status({ runner, timeoutMs: 8_000 }))),
+      Promise.all(list.map((adapter) => adapter.status({ runner, timeoutMs: 8_000, ...(signal !== undefined && { signal }) }))),
       ghStatus({ runner, timeoutMs: 8_000, ...(ghCommand !== undefined && { command: ghCommand }) }),
     ]);
     return {
@@ -28,14 +29,19 @@ export function machineChecks(runner: ProcessRunner, ghCommand?: readonly [strin
   };
 }
 
-/** Runs the checks at most once per `maxAgeMs`; callers share a run in progress. */
-export function cachedChecks(checks: HealthChecks, now: () => number, maxAgeMs = 5_000, list: readonly AiCliAdapter[] = aiCliAdapters): { get(): Promise<Omit<Health, "config">> } {
+/** Runs the checks at most once per `maxAgeMs`; callers share a run in progress. `stop` ends the run in progress and waits until it has cleaned up. */
+export function cachedChecks(checks: HealthChecks, now: () => number, maxAgeMs = 5_000, list: readonly AiCliAdapter[] = aiCliAdapters): { get(): Promise<Omit<Health, "config">>; stop(): Promise<void> } {
   let last: { at: number; result: Promise<Omit<Health, "config">> } | undefined;
+  const stopping = new AbortController();
   return {
+    async stop() {
+      stopping.abort();
+      await last?.result;
+    },
     get() {
       if (last === undefined || now() - last.at > maxAgeMs) {
         // Checks that throw leave every AI CLI unknown, not missing: the window then offers Check again.
-        const result = checks().catch((error: unknown): Omit<Health, "config"> => {
+        const result = checks(stopping.signal).catch((error: unknown): Omit<Health, "config"> => {
           const message = `The checks failed: ${String(error)}`.slice(0, 1000);
           return { git: { ok: false, message }, clis: list.map((adapter) => ({ cliId: adapter.id, installed: false, loggedIn: false, timedOut: true as const, message })) };
         });
