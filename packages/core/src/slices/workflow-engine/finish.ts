@@ -291,8 +291,9 @@ export function createFinisher(deps: FinishDeps): Finisher {
         for (const read of item.reads ?? []) {
           const other = deps.repo(read.repoId);
           if (other === undefined) continue;
-          const removedCopy = await removeReadCopy(git, { repoPath: other.path, path: readCopyPath(folder, read.repoId) });
-          if (!removedCopy.ok) return failed(`Cannot remove the read-only copy of ${read.repoId}: ${removedCopy.error.message}`);
+          // A repo that cannot be reached must not keep the engineer from discarding the item: the
+          // copy then stays, and so does the folder.
+          await removeReadCopy(git, { repoPath: other.path, path: readCopyPath(folder, read.repoId) });
         }
         const write = () => discardWorktree(git, repo.path, worktree);
         const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);

@@ -650,7 +650,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (ctx.item.reads === undefined) return undefined;
     const copies = copiesOf(ctx.item, worktree);
     if (!copies.ok) return options.problem(copies.error);
-    const stop = (repoId: string, what: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${what} the read-only copy of ${repoId}. The copy is kept in the item's folder.` });
+    const stop = (repoId: string, what: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${what} the read-only copy of ${repoId}. The copy is kept in the item's folder until the engine starts again.` });
     for (const copy of copies.value) {
       const recorded = ctx.item.readCopies?.some((c) => c.repoId === copy.repoId) === true;
       // Made now (nothing of it was recorded: no agent has seen the path), or made again after it was deleted.
