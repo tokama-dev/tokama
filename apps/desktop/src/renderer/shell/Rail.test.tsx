@@ -58,10 +58,10 @@ describe("Rail: the AI tools", () => {
       "Codex CLI · 30% of the weekly window used",
       "Ollama · runs on this machine, no plan limit",
     ]);
-    // They stand where Insights did: after Needs you, before Settings.
-    const after = (a: Element, b: Element) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    expect(after(button("Needs you"), tools()[0]!)).toBe(true);
-    expect(after(tools().at(-1)!, button("Settings"))).toBe(true);
+    // They stand at the bottom of the rail, directly above the user button.
+    const children = [...container.querySelector(".rail")!.children];
+    expect(children.at(-1)?.classList.contains("rail-user")).toBe(true);
+    expect(children.at(-2)?.classList.contains("rail-tools")).toBe(true);
     expect(button("Insights")).toBeUndefined();
   });
 
@@ -70,6 +70,8 @@ describe("Rail: the AI tools", () => {
     expect(tools()).toEqual([]);
     expect(container.querySelector(".rail-tools")).toBeNull();
     expect([button("Insights").getAttribute("aria-label"), mark("Insights"), button("Insights").hasAttribute("aria-current")]).toEqual(["Insights", null, false]);
+    // It stands in the tools' place, directly above the user button.
+    expect(button("Insights").nextElementSibling?.classList.contains("rail-user")).toBe(true);
     const onInsights = vi.fn();
     render({ usage: undefined, setup, onInsights, insightsOpen: true });
     expect(button("Insights").getAttribute("aria-current")).toBe("page");
@@ -315,7 +317,9 @@ describe("Rail: update icon", () => {
     expect(icon()?.getAttribute("aria-label")).toBe("Update: Tokama 0.2.0 is ready. Click to update, then confirm the restart.");
     const children = [...container.querySelector(".rail")!.children];
     expect(children.at(-1)?.classList.contains("rail-user")).toBe(true);
-    expect(children.at(-2)?.classList.contains("up-rail")).toBe(true);
+    // The tools stay directly above the user button; the update icon sits above them.
+    expect(children.at(-2)?.classList.contains("rail-tools")).toBe(true);
+    expect(children.at(-3)?.classList.contains("up-rail")).toBe(true);
     act(() => icon()!.click());
     expect(onActivate).toHaveBeenCalledTimes(1);
   });

@@ -1,5 +1,5 @@
-// The icon rail: panel toggle, Board, Needs you, one icon per AI tool, Settings, Attention, then the
-// user. A mark on an icon means the user has to do something, never that something exists: a number
+// The icon rail: panel toggle, Board, Needs you, Settings, Attention, then at the bottom one icon per
+// AI tool and the user. A mark on an icon means the user has to do something, never that something exists: a number
 // on Needs you (1 to 9, then 9+), one "!" on any other icon. The reason is in the icon's name and its
 // tooltip. The AI tools are the usage entry: each has a ring that fills to its fullest plan window (a
 // meter with its own red "!" and "✕", not a call to act), hovering or focusing it shows that tool's
@@ -203,6 +203,13 @@ export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, prob
         <InboxIcon />
         <Badge count={needsYou ?? 0} tone="warn" />
       </RailButton>
+      <RailButton label={settingsLabel} onClick={onSettings}>
+        <SettingsIcon />
+        {crashWaiting && <Badge count={1} tone="warn" symbol="!" />}
+      </RailButton>
+      {attention > 0 && <AttentionButton issues={issues} problems={problems} onOpen={onAttention} returnFocus={boardButton} />}
+      <div className="rail-spacer" />
+      {update !== undefined && <UpdateRailIcon view={update.view} onActivate={update.onActivate} onOpenNotes={update.onOpenNotes} />}
       {tools.length === 0 ? (
         <RailButton label={TEXT.insights} aria-current={insightsOpen ? "page" : undefined} onClick={onInsights}>
           <InsightsIcon />
@@ -224,13 +231,6 @@ export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, prob
           ))}
         </div>
       )}
-      <RailButton label={settingsLabel} onClick={onSettings}>
-        <SettingsIcon />
-        {crashWaiting && <Badge count={1} tone="warn" symbol="!" />}
-      </RailButton>
-      {attention > 0 && <AttentionButton issues={issues} problems={problems} onOpen={onAttention} returnFocus={boardButton} />}
-      <div className="rail-spacer" />
-      {update !== undefined && <UpdateRailIcon view={update.view} onActivate={update.onActivate} onOpenNotes={update.onOpenNotes} />}
       <Button variant="plain" className="rail-user" aria-label={TEXT.about} title={TEXT.about} aria-current={aboutOpen ? "page" : undefined} onClick={onAbout}>
         <UserIcon />
       </Button>

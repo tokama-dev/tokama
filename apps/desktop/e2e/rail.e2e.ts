@@ -21,15 +21,15 @@ flow("marks only what needs you: a count on Needs you, a ! for a waiting crash r
     "Sidebar",
     "Board",
     expect.stringMatching(/^Needs you · \d+$/),
+    "Settings · Tokama stopped unexpectedly. Send the report?",
     expect.stringMatching(/^Claude Code · \d+% of the .* window used/),
     expect.stringMatching(/^Codex CLI · \d+% of the .* window used/),
     expect.stringMatching(/^Ollama · /),
-    "Settings · Tokama stopped unexpectedly. Send the report?",
     "About Tokama",
   ]);
   const all = await marks(page);
   // Needs you counts; Claude Code at 82% of a limit has the meter's red "!" on its ring; the gear says the crash report, not the six entries.
-  expect(all.map(([, badge]) => badge)).toEqual([null, null, expect.stringMatching(/^[1-9]$|^9\+$/), "!", null, null, "!", null]);
+  expect(all.map(([, badge]) => badge)).toEqual([null, null, expect.stringMatching(/^[1-9]$|^9\+$/), "!", "!", null, null, null]);
   // Every mark is a number or one "!", and 11 px or more; on a tool's ring it is 14 px high, elsewhere 16.
   const sizes = await rail(page).locator(".badge").evaluateAll((badges) => badges.map((badge) => [Number.parseFloat(getComputedStyle(badge).fontSize), badge.getBoundingClientRect().height, badge.closest(".rail-tool") !== null] as const));
   for (const [font, height, onTool] of sizes) {

@@ -50,17 +50,17 @@ describe("App shell", () => {
     expect($('img[alt="Tokama"]')).not.toBeNull();
   });
 
-  it("has every rail destination, one icon per AI tool in place of Insights, and the user (who opens About)", async () => {
+  it("has every rail destination, one icon per AI tool above the user (who opens About)", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
     const labels = $$(".rail button").map((button) => button.getAttribute("aria-label"));
     expect(labels).toEqual([
       "Sidebar",
       "Board",
       "Needs you · 1",
+      "Settings",
       "Claude Code · 82% of the weekly window used, near limit · running: Local builder",
       "Codex CLI · 30% of the weekly window used",
       "Ollama · runs on this machine, no plan limit",
-      "Settings",
       "About Tokama",
     ]);
     expect($('.rail-tools[role="group"]')?.getAttribute("aria-label")).toBe("AI tools");
