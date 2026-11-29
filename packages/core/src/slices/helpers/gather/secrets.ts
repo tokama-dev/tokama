@@ -1,6 +1,7 @@
 // Names a gatherer never lists and never reads, whatever they hold: files that usually carry a
 // token, a password or a private key. A guardrail by name; a secret written inside a build file is
-// still sent, which is why the line that says what is sent names "build files".
+// only removed when it has a known shape (the prompt scrubs those), so the line that says what is
+// sent names "build files".
 const NAMES = new Set([".npmrc", ".yarnrc.yml", ".pypirc", ".netrc", ".git-credentials", "nuget.config", "gradle.properties", "local.properties", "settings.xml"]);
 const PREFIXES = [".env", "id_", "credentials", "secrets"];
 const SUFFIXES = [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".tfvars"];

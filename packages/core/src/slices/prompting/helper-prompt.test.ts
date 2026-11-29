@@ -112,6 +112,13 @@ describe("buildHelperPrompt", () => {
     expect(record.included[1]!.bytes).toBeLessThan(Buffer.byteLength(output.text, "utf8"));
   });
 
+  it("counts the size after the scrub: an input that grows past its cap is refused", () => {
+    const text = "PASSWORD=a\n".repeat(10);
+    const under = { name: "repo-build-files", text, maxBytes: Buffer.byteLength(text, "utf8") };
+    // The text fits its cap as given, but `<redacted>` is longer than `a`.
+    expect(refused({ inputs: [under] })).toMatchObject({ code: "too-large" });
+  });
+
   it("adds the note for a second try after the inputs", () => {
     const { user } = built({ retryNote: "Your last answer held no JSON object." });
     expect(user.endsWith("Your last answer held no JSON object.\n")).toBe(true);
