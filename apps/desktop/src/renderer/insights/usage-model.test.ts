@@ -7,7 +7,6 @@ import { stamp } from "../format/time.js";
 import {
   ageText,
   attemptsText,
-  cliAlert,
   formatCost,
   formatTokens,
   headlineFacts,
@@ -50,11 +49,6 @@ describe("plan window words", () => {
     expect([shareText({ sharePercent: 49.6 }), shareText({})]).toEqual(["50% share of the weekly limit", undefined]);
   });
 
-  it("levels the rail badge by the shown number, as the meter does", () => {
-    const plan = (usedPercent: number) => ({ cliId: "claude-code" as const, windows: [{ window: "session", usedPercent }] });
-    expect([79.4, 79.6, 99.4, 99.6].map((p) => cliAlert(plan(p), undefined, 0))).toEqual([undefined, "near_limit", "near_limit", "limit"]);
-  });
-
   it("levels a window: ok under 60%, high to 79%, near its limit from 80%, at it from 100%, each above ok with a word", () => {
     const levels = [0, 59.9, 60, 79.9, 80, 99, 100, 130].map(levelOf);
     expect(levels).toEqual(["ok", "ok", "high", "high", "near", "near", "limit", "limit"]);
@@ -70,15 +64,6 @@ describe("plan window words", () => {
     ]);
   });
 
-  it("puts a login problem before the windows", () => {
-    const near = { cliId: "codex-cli" as const, windows: [{ window: "seven_day", usedPercent: 84 }] };
-    expect(cliAlert(near, undefined, NOW)).toBe("near_limit");
-    expect(cliAlert(near, { cliId: "codex-cli", kind: "logged_out" }, NOW)).toBe("logged_out");
-    expect(cliAlert({ ...near, windows: [{ window: "five_hour", usedPercent: 100 }] }, undefined, NOW)).toBe("limit");
-    expect(cliAlert({ cliId: "claude-code", windows: [] }, undefined, NOW)).toBeUndefined();
-    // A window at its limit whose reset time has passed no longer alerts, even if the report is old.
-    expect(cliAlert({ ...near, windows: [{ window: "five_hour", usedPercent: 100, resetsAt: NOW - 1 }] }, undefined, NOW)).toBeUndefined();
-  });
 });
 
 describe("the ring of an AI tool in the rail", () => {

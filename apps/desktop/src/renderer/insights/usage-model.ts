@@ -58,7 +58,8 @@ export const LEVEL_MARK: Readonly<Record<Level, string | undefined>> = { ok: und
 /** The level for a screen reader, after the percentage. */
 export const LEVEL_SPOKEN: Readonly<Record<Level, string>> = { ok: "ok", high: "high", near: "near limit", limit: "at limit" };
 
-export type CliAlert = "logged_out" | "not_installed" | "limit" | "near_limit";
+/** A login problem of an AI CLI. */
+export type CliAlert = CliIssue["kind"];
 
 /**
  * The windows that still say something about now: one whose reset time has passed is dropped,
@@ -66,21 +67,10 @@ export type CliAlert = "logged_out" | "not_installed" | "limit" | "near_limit";
  */
 export const liveWindows = (plan: CliPlan | undefined, now: number): CliPlan["windows"] => (plan?.windows ?? []).filter((w) => w.resetsAt === undefined || w.resetsAt > now);
 
-/** What the rail badge and the tooltip say about a CLI: a login problem first, then its windows. */
-export function cliAlert(plan: CliPlan | undefined, issue: CliIssue | undefined, now: number): CliAlert | undefined {
-  if (issue !== undefined) return issue.kind;
-  // By the shown (rounded) number, so the badge agrees with the meter.
-  const levels = liveWindows(plan, now).map((w) => levelOf(Math.round(w.usedPercent)));
-  return levels.includes("limit") ? "limit" : levels.includes("near") ? "near_limit" : undefined;
-}
-
 export const ALERT_TEXT: Readonly<Record<CliAlert, string>> = {
   logged_out: `${FAIL} logged out`,
   not_installed: `${FAIL} not found`,
-  limit: `${FAIL} at limit`,
-  near_limit: `${WARN} near limit`,
 };
-export const alertTone = (alert: CliAlert): Tone => (alert === "near_limit" ? "warn" : "fail");
 
 /**
  * A window as a phrase: "weekly", a scoped "Fable weekly", "5-hour", "session"; the older "Weekly · Opus"
