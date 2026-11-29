@@ -275,13 +275,13 @@ importers:
 
   apps/engine:
     dependencies:
+      '@tokama/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@tokama/core':
         specifier: workspace:*
         version: link:../../packages/core
     devDependencies:
-      '@tokama/client':
-        specifier: workspace:*
-        version: link:../../packages/client
       vite:
         specifier: 8.3.8
         version: 8.3.8(@types/node@26.6.6)(jiti@2.7.0)(yaml@2.9.1)

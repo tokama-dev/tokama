@@ -2,9 +2,9 @@
 // entry (dist/main.js): Node cannot run the TypeScript sources directly, because they import
 // `./x.js`. `pnpm build` runs before `pnpm test` in CI.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
 import { markStoppedByApp, readEngineLock, STOPPED_BY_APP_FILE, tokenPathOf } from "@tokama/core";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -241,6 +241,57 @@ describe("engine process", () => {
       } catch {
         // Already gone.
       }
+    });
+  });
+
+  it("stops itself, with exit 0 and no files left, when the file it runs from is deleted, and not before", { timeout: 30_000 }, async () => {
+    const dir = tempEngineDir(cleanups);
+    killEngineAfter(dir);
+    // A stand-in entry that loads the real one, so the test can delete the file the engine reports as its entry.
+    const entry = join(dirname(dir), "entry.mjs");
+    writeFileSync(entry, `await import(${JSON.stringify(pathToFileURL(MAIN).href)});\n`);
+    mkdirSync(join(dirname(dir), "tmp"), { recursive: true });
+    const env = { ...process.env, TMPDIR: join(dirname(dir), "tmp"), TOKAMA_ENGINE_SELF_CHECK_MS: "100" };
+    const child = spawn(process.execPath, [entry, "--dir", dir, "--home", homeOf(dir)], { stdio: "ignore", env });
+    cleanups.push(() => child.kill("SIGKILL"));
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    await waitFor(() => existsSync(lockOf(dir)), 15_000, "engine started");
+
+    // Several checks go by with everything in place.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(existsSync(lockOf(dir))).toBe(true);
+
+    rmSync(entry);
+    expect(await exited).toBe(0);
+    expect(existsSync(lockOf(dir))).toBe(false);
+  });
+
+  describe("--stop", () => {
+    const stop = (dir: string) => {
+      const started = command(dir, "--stop");
+      return spawnSync(process.execPath, started.args, { encoding: "utf8", timeout: 30_000, env: started.env });
+    };
+
+    it("stops a running engine with the app's token-checked request, and exits 0", { timeout: 40_000 }, async () => {
+      const dir = tempEngineDir(cleanups);
+      killEngineAfter(dir);
+      await connectStarting(dir);
+      const lock = readEngineLock(lockOf(dir));
+      if (lock === undefined) throw new Error("no lock");
+
+      expect(stop(dir).status).toBe(0);
+      await waitFor(() => !existsSync(lockOf(dir)) && !existsSync(lock.socketPath), 15_000, "engine stopped");
+    });
+
+    it("exits 0 when no engine runs", () => {
+      const dir = tempEngineDir(cleanups);
+      expect(stop(dir).status).toBe(0);
+    });
+
+    it("exits 2 with --sample", () => {
+      const dir = tempEngineDir(cleanups);
+      const started = command(dir, "--stop", "--sample");
+      expect(spawnSync(process.execPath, started.args, { encoding: "utf8", timeout: 15_000, env: started.env }).status).toBe(2);
     });
   });
 

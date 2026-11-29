@@ -7,10 +7,10 @@
     "bundle": "node scripts/bundle.ts"
   },
   "dependencies": {
+    "@tokama/client": "workspace:*",
     "@tokama/core": "workspace:*"
   },
   "devDependencies": {
-    "@tokama/client": "workspace:*",
     "vite": "8.3.8"
   }
 }

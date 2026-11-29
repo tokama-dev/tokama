@@ -26,8 +26,8 @@ export function bundleConfig(name: EntryName, outDir: string): InlineConfig {
     root: engineDir,
     publicDir: false,
     logLevel: "warn",
-    // Built from core's source, so a stale or missing dist is never read.
-    resolve: { alias: { "@tokama/core": join(repoRoot, "packages", "core", "src", "index.ts") } },
+    // Built from core's and the client's source, so a stale or missing dist is never read.
+    resolve: { alias: { "@tokama/core": join(repoRoot, "packages", "core", "src", "index.ts"), "@tokama/client": join(repoRoot, "packages", "client", "src", "index.ts") } },
     ssr: { noExternal: true, target: "node" },
     build: {
       ssr: ENTRIES[name],
