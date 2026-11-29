@@ -479,7 +479,6 @@
 /* The agent's name with the tool's icon right after it, on one line; the name is cut with an ellipsis only when it does not fit (the box has a fixed height). A narrow box stacks the tool under the name. */
 .tp-agt {
   display: flex;
-  flex: 1 1 auto;
   align-items: baseline;
   gap: var(--space-4);
   min-width: 0;
@@ -494,7 +493,7 @@
   white-space: nowrap;
 }
 
-.tp-agt > .tp-tool {
+.tp-agt > .tp-tool:not([data-missing]) {
   flex: none;
   overflow: visible;
 }
