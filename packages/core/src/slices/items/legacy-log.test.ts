@@ -9,7 +9,7 @@ import { BUILD, created, events, HOST, ITEM, T0 } from "./testing/events.js";
 
 // An `item_created` line as a development build wrote it, before "template" became "workflow".
 const legacyLine = () => {
-  const { workflowRef, workflow, ...rest } = created();
+  const { workflowRef, workflow, ...rest } = created() as ReturnType<typeof created> & { workflowRef: string; workflow: unknown };
   return { ...rest, templateRef: workflowRef, template: workflow, schemaVersion: ITEM_EVENT_SCHEMA_VERSION, itemId: ITEM, seq: 0, hostId: HOST, at: T0 };
 };
 
