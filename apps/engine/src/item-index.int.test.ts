@@ -480,7 +480,8 @@ describe("engine start with a home folder", () => {
     await waitFor(() => existsSync(join(home, "engine.lock")) && inKill, 10_000, "lock and recovery in a kill");
     stop.abort();
     // Shutdown waits for the recovery that is in the middle of a kill. The read is released at
-    // once, while shutdown is still draining: recovery must already be stopped by then.
+    // once, while shutdown is still draining: recovery must already be stopped by then. This holds
+    // while stopStarting() is the first await in shutdown().
     expect(existsSync(join(home, "engine.lock"))).toBe(true);
     release();
     expect(await starting).toMatchObject({ ok: false, error: { code: "stopped" } });
