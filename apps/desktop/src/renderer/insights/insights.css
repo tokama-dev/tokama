@@ -435,6 +435,15 @@
   color: var(--text);
 }
 
+/* An item's title is a button: it cuts with an ellipsis itself, an inline child gets none from its parent. */
+.ins-rank-name > .btn {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A row's first cell: the expand button (chevron and name) or the name alone, with the chevron's place kept. */
 .ins-rank-first {
   display: flex;

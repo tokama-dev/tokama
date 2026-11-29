@@ -1,7 +1,8 @@
 // What uses the weekly limits: one list per AI tool, each with its own heading line (the Tokama /
 // outside Tokama / left bar when Tokama knows its part of the limit, else one sentence saying why
-// not), column head, bar scale and order. A tool's list is a tree of workflow, step and item (what
-// is open stays open while the app runs) or a flat list of items with their workflow; its bars are
+// not), column head, bar scale and order. A tool's list is a tree of workflow, step and item (the
+// app keeps what is open, so it stays open after leaving the page; the Group by choice and "Show
+// all" reset) or a flat list of items with their workflow; its bars are
 // in the tool's colour, and it shows the top 8 rows, then "Show all". A share is always a part of
 // that tool's own limit, and rows of two tools never share a list. Engine text (titles, names) is
 // React text only.
@@ -17,6 +18,7 @@ import { Bar } from "./Bar.js";
 import { LIST_TEXT } from "./list-text.js";
 import { type Group, LIST_ROWS, listsOf, type Row, type ToolList } from "./ranking-model.js";
 import { limitShare, toolColour } from "./usage-model.js";
+import type { OpenRows } from "./use-open-rows.js";
 import { UsageTree } from "./UsageTree.js";
 import { WorkflowName } from "./WorkflowName.js";
 
@@ -56,6 +58,7 @@ export interface RankingProps {
   readonly focusTool?: UsageFocus | undefined;
   /** The click has landed (or has nowhere to), so a later visit to the page does not land again. */
   readonly onLanded?: (() => void) | undefined;
+  readonly openRows: OpenRows;
 }
 
 /** The AI tool whose list a click asked for, and when (so a second click on the same tool counts). */
@@ -67,9 +70,8 @@ export interface UsageFocus {
 /** How long the heading a click landed on keeps its raised ground. */
 export const LANDED_MS = 2000;
 
-export function WeeklyUse({ report, only, tools, setup, now, window, onWindow, onSelectItem, onNewWork, focusTool, onLanded }: RankingProps) {
+export function WeeklyUse({ report, only, tools, setup, now, window, onWindow, onSelectItem, onNewWork, focusTool, onLanded, openRows }: RankingProps) {
   const [group, setGroup] = useState<Group>("workflow");
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [all, setAll] = useState<ReadonlySet<AiCliId>>(new Set());
   const week = report.week;
   // The headings a tool icon's click can land on: each list's, and the section's when the tool has no list this week.
@@ -131,8 +133,8 @@ export function WeeklyUse({ report, only, tools, setup, now, window, onWindow, o
               group={group}
               tools={tools}
               setup={setup}
-              open={open}
-              onToggle={(key) => toggle(open, key, setOpen)}
+              open={openRows.open}
+              onToggle={openRows.toggle}
               showAll={all.has(list.cliId)}
               onShowAll={() => toggle(all, list.cliId, setAll)}
               onSelectItem={onSelectItem}

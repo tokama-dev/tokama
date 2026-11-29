@@ -232,4 +232,16 @@ describe("UsageTree: the keyboard", () => {
     await click(container.querySelector(".ins-rank-more .btn"));
     expect(names().slice(7, 11)).toEqual(["flow-7", "flow-8", "flow-9", "Tokama helpers"]);
   });
+
+  it("leaves a key with Cmd, Ctrl or Alt to the app and the browser: no move, no toggle, not prevented", async () => {
+    render();
+    await focusRow("Plan and build");
+    for (const [key, modifier] of [["ArrowDown", "metaKey"], ["End", "ctrlKey"], ["ArrowRight", "altKey"], ["Enter", "metaKey"], [" ", "ctrlKey"]] as const) {
+      const event = new KeyboardEvent("keydown", { key, [modifier]: true, bubbles: true, cancelable: true });
+      await act(async () => document.activeElement?.dispatchEvent(event));
+      expect(event.defaultPrevented, `${modifier}+${key}`).toBe(false);
+      expect(focused()).toBe("Plan and build");
+      expect(names()).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
+    }
+  });
 });

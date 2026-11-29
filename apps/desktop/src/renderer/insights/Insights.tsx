@@ -8,6 +8,7 @@ import { ConnectionFailure } from "../shell/ConnectionStatus.js";
 import { MachineTab } from "./MachineTab.js";
 import type { UsageFocus } from "./Ranking.js";
 import { UsageTab } from "./UsageTab.js";
+import type { OpenRows } from "./use-open-rows.js";
 import type { UsageView } from "./useUsage.js";
 import { Tabs } from "../ui/Tabs.js";
 import { Placeholder } from "../ui/EmptyState.js";
@@ -41,11 +42,13 @@ export interface InsightsProps {
   /** A click on an AI tool's icon in the rail: the Usage tab opens with that tool's list at the top. */
   readonly focusTool?: UsageFocus | undefined;
   readonly onLanded?: (() => void) | undefined;
+  /** The open rows of the usage trees: kept by the app, so leaving the page and coming back keeps them. */
+  readonly openRows: OpenRows;
 }
 
 const TABS = ["usage", "machine"] as const;
 
-export function Insights({ bridge, connection, onRetryConnection, usage, window, onWindow, tool, onTool, setup, items, issues, now, onSelectItem, onNewWork, focusTool, onLanded }: InsightsProps) {
+export function Insights({ bridge, connection, onRetryConnection, usage, window, onWindow, tool, onTool, setup, items, issues, now, onSelectItem, onNewWork, focusTool, onLanded, openRows }: InsightsProps) {
   const [tab, setTab] = useState<"usage" | "machine">("usage");
   const focusAt = focusTool?.at;
   useEffect(() => {
@@ -68,7 +71,7 @@ export function Insights({ bridge, connection, onRetryConnection, usage, window,
           ) : report === undefined ? (
             <Placeholder>{usage.error === undefined ? TEXT.loading : `${TEXT.failed}: ${usage.error}`}</Placeholder>
           ) : (
-            <UsageTab report={report} window={window} onWindow={onWindow} tool={tool} onTool={onTool} onRefresh={usage.refresh} setup={setup} issues={issues} now={now} onSelectItem={onSelectItem} onNewWork={onNewWork} focusTool={focusTool} onLanded={onLanded} />
+            <UsageTab report={report} window={window} onWindow={onWindow} tool={tool} onTool={onTool} onRefresh={usage.refresh} setup={setup} issues={issues} now={now} onSelectItem={onSelectItem} onNewWork={onNewWork} focusTool={focusTool} onLanded={onLanded} openRows={openRows} />
           )}
         </section>
       )}

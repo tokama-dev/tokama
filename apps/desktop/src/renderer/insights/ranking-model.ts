@@ -92,6 +92,10 @@ export interface ToolList {
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 const runsFacts = (runs: number, itemCount: number): string => `${plural(runs, "run")} · ${plural(itemCount, "item")}`;
 
+/** The most item rows a week report carries: at this many, a count taken from them can be a lower bound. */
+const REPORT_ITEM_CAP = 50;
+const itemsText = (count: number, atLeast: boolean): string => (atLeast ? `${count}+ items` : plural(count, "item"));
+
 interface Source {
   readonly cliId: AiCliId;
   readonly tokens: number;
@@ -137,7 +141,7 @@ function stepNode(step: StepRow, plan: CliPlan | undefined): StepNode {
 }
 
 /** The tree of one tool's steps: a node per workflow, its steps under it, each level most used first. */
-function workflowNodes(steps: readonly StepRow[], plan: CliPlan | undefined): WorkflowNode[] {
+function workflowNodes(steps: readonly StepRow[], items: Week["items"], plan: CliPlan | undefined): WorkflowNode[] {
   const groups = new Map<string, StepRow[]>();
   for (const step of steps) groups.set(step.templateId, [...(groups.get(step.templateId) ?? []), step]);
   return [...groups.values()].map((group): WorkflowNode => {
@@ -158,7 +162,8 @@ function workflowNodes(steps: readonly StepRow[], plan: CliPlan | undefined): Wo
       key: `workflow:${first.templateId}:${first.cliId}`,
       templateId: first.templateId,
       cliId: first.cliId,
-      facts: runsFacts(sum(group.map((step) => step.runs)), Math.max(...group.map((step) => step.itemCount))),
+      // Steps of one workflow can run on different items, so the items are counted once, from the item rows.
+      facts: `${plural(sum(group.map((step) => step.runs)), "run")} · ${itemsText(items.filter((item) => item.cliId === first.cliId && item.templateId === first.templateId).length, items.length >= REPORT_ITEM_CAP)}`,
       steps: group.map((step) => stepNode(step, plan)).sort(byValue),
     };
   }).sort(byValue);
@@ -197,7 +202,7 @@ export function listsOf(week: Week, clis: readonly CliPlan[], group: Group, only
     const plan = plans.get(cliId);
     const steps = week.steps.filter((step) => step.cliId === cliId);
     const rows: Row[] = [];
-    const workflows = group === "workflow" ? workflowNodes(steps, plan) : [];
+    const workflows = group === "workflow" ? workflowNodes(steps, week.items, plan) : [];
     if (group === "item") {
       for (const item of week.items.filter((entry) => entry.cliId === cliId)) {
         rows.push({

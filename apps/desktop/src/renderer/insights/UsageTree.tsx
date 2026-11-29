@@ -86,7 +86,7 @@ export function UsageTree({ list, name, colour, setup, open, onToggle, showAll, 
   const firstOther = rows.findIndex((row) => row.kind === "helpers" || row.kind === "outside");
   const moreAt = list.workflows.length > LIST_ROWS ? (firstOther < 0 ? rows.length : firstOther) : -1;
   const showAllRow = (
-    <div role="row" className="ins-rank-more">
+    <div role="row" aria-level={1} className="ins-rank-more">
       <span role="gridcell">
         <Button variant="link" aria-expanded={showAll} onClick={onShowAll}>
           {showAll ? LIST_TEXT.showLess : LIST_TEXT.showAll(list.workflows.length)}
@@ -97,6 +97,8 @@ export function UsageTree({ list, name, colour, setup, open, onToggle, showAll, 
   const focusRow = (key: string | undefined) => [...(grid.current?.querySelectorAll<HTMLElement>("[data-tree-key]") ?? [])].find((el) => el.dataset.treeKey === key)?.focus();
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // Cmd, Ctrl and Alt keys belong to the app and the browser, not to the tree.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const el = rowEl(event.target);
     const index = rows.findIndex((row) => row.key === el?.dataset.treeKey);
     const row = rows[index];
@@ -249,7 +251,7 @@ function cellsOf(row: TreeRow, setup: Setup | undefined, onSelectItem: (itemId: 
         name: (
           <span className="ins-rank-name">
             {/* Not a tab stop of its own: the tree is one, and Enter on its row opens the item. */}
-            <Button variant="quiet" tabIndex={-1} onClick={() => onSelectItem(row.item.itemId)}>
+            <Button variant="quiet" tabIndex={-1} title={row.item.title} onClick={() => onSelectItem(row.item.itemId)}>
               {row.item.title}
             </Button>
           </span>

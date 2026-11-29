@@ -8,6 +8,7 @@ import { machineReport } from "../testing/machine.js";
 import { items, ITEMS, NOW, setup } from "../testing/sample.js";
 import { atLimit, fewRuns, noReading, payPerUse, planReport, quiet } from "../testing/usage.js";
 import { Insights, type InsightsProps } from "./Insights.js";
+import { useOpenRows } from "./use-open-rows.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -28,8 +29,17 @@ const $$ = (selector: string) => [...container.querySelectorAll(selector)];
 const text = (selector: string) => $(selector)?.textContent;
 const click = (el: Element | null) => act(async () => el?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 
-function render(overrides: Partial<InsightsProps> = {}, report: UsageReport | undefined = planReport) {
-  const props: InsightsProps = {
+// The app keeps the open rows above the page; this host does the same, and can take the page away and bring it back.
+type PageProps = Omit<InsightsProps, "openRows">;
+function Host({ props, shown }: { props: PageProps; shown: boolean }) {
+  const openRows = useOpenRows();
+  return shown ? <Insights {...props} openRows={openRows} /> : null;
+}
+let lastProps: PageProps;
+const showPage = (shown: boolean) => act(() => root.render(<Host props={lastProps} shown={shown} />));
+
+function render(overrides: Partial<PageProps> = {}, report: UsageReport | undefined = planReport) {
+  const props: PageProps = {
     bridge: fakeBridge(CONNECTED).bridge,
     connection: CONNECTED,
     onRetryConnection: () => undefined,
@@ -46,7 +56,8 @@ function render(overrides: Partial<InsightsProps> = {}, report: UsageReport | un
     onNewWork: () => undefined,
     ...overrides,
   };
-  act(() => root.render(<Insights {...props} />));
+  lastProps = props;
+  showPage(true);
 }
 
 // Every row of every tool's list, in page order; the steps and items under an open workflow are sub rows and not counted.
@@ -127,7 +138,7 @@ describe("Insights: what uses the weekly limits", () => {
     const claude = listOf("Claude Code");
     expect(namesIn(claude)).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
     expect(valuesIn(claude)).toEqual(["~43%", "~1%", "~20%"]);
-    expect(rowsIn(claude)[0]?.textContent).toContain("33 runs · 12 items");
+    expect(rowsIn(claude)[0]?.textContent).toContain("33 runs · 1 item");
     expect(namesIn(listOf("Codex CLI"))).toEqual(["Plan and build", "Outside Tokama"]);
     expect(valuesIn(listOf("Codex CLI"))).toEqual(["~15%", "~8%"]);
     expect(namesIn(listOf("Ollama"))).toEqual(["Emergency investigator"]);
@@ -210,6 +221,18 @@ describe("Insights: what uses the weekly limits", () => {
     expect(onSelectItem).toHaveBeenCalledWith(ITEMS.verifying.id);
   });
 
+  it("keeps what is open after the page is left and opened again",async () => {
+    render();
+    const claude = () => listOf("Claude Code");
+    await click(rowsIn(claude())[0] ?? null);
+    expect(rowsIn(claude())[0]?.getAttribute("aria-expanded")).toBe("true");
+    showPage(false);
+    expect($(".ins-list")).toBeNull();
+    showPage(true);
+    expect(rowsIn(claude())[0]?.getAttribute("aria-expanded")).toBe("true");
+    expect(rowsIn(listOf("Codex CLI"))[0]?.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("starts on the tree with two choices, keeps what is open across the week and the view, and lists items flat with their workflow", async () => {
     render();
     const radios = () => $$('[aria-label="Group by"] [role="radio"]').map((radio) => [radio.textContent?.replace("✓", ""), radio.getAttribute("aria-checked")]);
@@ -280,6 +303,7 @@ describe("Insights: what uses the weekly limits", () => {
     const onNewWork = vi.fn<() => void>();
     render({ onNewWork }, quiet);
     expect(text(".ins-empty")).toContain("No Tokama runs this week.");
+    expect(text(".ins-empty")).toContain("Workflows list here once items run.");
     await click($(".ins-empty .btn"));
     expect(onNewWork).toHaveBeenCalled();
   });

@@ -11,7 +11,7 @@ const step = (index: number) => planReport.week!.steps[index]!;
 describe("ranking-model: the tree", () => {
   it("groups a tool's steps into workflows, with the steps under each, most used first at both levels", () => {
     const claude = listFor(planReport, "claude-code");
-    expect(claude.workflows.map((node) => [node.templateId, node.text, node.facts])).toEqual([["builtin/plan-and-build", "~43%", "33 runs · 12 items"]]);
+    expect(claude.workflows.map((node) => [node.templateId, node.text, node.facts])).toEqual([["builtin/plan-and-build", "~43%", "33 runs · 1 item"]]);
     expect(claude.workflows[0]?.steps.map((node) => [node.stepName, node.agentId, node.model, node.text, node.facts])).toEqual([
       ["Build", "local-builder", "sonnet", "~25%", "19 runs · 12 items"],
       ["Plan", "architect", "opus", "~19%", "14 runs · 12 items"],
@@ -33,6 +33,18 @@ describe("ranking-model: the tree", () => {
     const node = listFor(twice, "claude-code").workflows[0]!;
     expect(node.steps.map((entry) => [entry.stepName, entry.model])).toEqual([["Build", "opus"], ["Build", "sonnet"], ["Plan", "opus"]]);
     expect(node.text).toBe("~68%");
+  });
+
+  it("counts a workflow's items once from the item rows, not as the most of its steps, and marks a count the report may have cut", () => {
+    const base = planReport.week!;
+    const rows = (count: number) => Array.from({ length: count }, (_, n) => ({ ...base.items[0]!, itemId: `item-${n}` }));
+    // Build on two models and Plan: their item counts are 2, 1 and 3, but the workflow ran on five items.
+    const split = { ...planReport, week: { ...base, steps: [{ ...step(1), itemCount: 2 }, { ...step(1), model: "opus", itemCount: 1 }, { ...step(2), itemCount: 3 }], items: [...rows(5), base.items[1]!] } } as UsageReport;
+    expect(listFor(split, "claude-code").workflows[0]?.facts).toBe("52 runs · 5 items");
+    // At the report's cap of 50 item rows the count may be a lower bound.
+    const capped = { ...planReport, week: { ...base, items: [...rows(49), base.items[1]!] } } as UsageReport;
+    expect(listFor(capped, "claude-code").workflows[0]?.facts).toBe("33 runs · 49+ items");
+    expect(listFor({ ...capped, week: { ...capped.week!, items: capped.week!.items.slice(1) } } as UsageReport, "claude-code").workflows[0]?.facts).toBe("33 runs · 48 items");
   });
 
   it("sums a workflow's tokens, shares and cost, and keeps its cost an estimate when one step's is", () => {
