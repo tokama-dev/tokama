@@ -10,7 +10,7 @@
 export type ProtectedCategory =
   /** Git config, hooks, refs and attributes, and the worktree's `.git` file. */
   | "git"
-  /** Tokama's own files in a repo: templates, agents. */
+  /** Tokama's own files in a repo: workflows, agents. */
   | "tokama"
   | "test"
   | "snapshot"

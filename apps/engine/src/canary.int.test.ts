@@ -94,7 +94,7 @@ beforeEach(() => {
   put(join(repoPath, "greeting.txt"), "helo world\n");
   put(join(repoPath, `${MARKER}-check.sh`),`echo "${MARKER} check output line"; grep -qx 'hello world' greeting.txt\n`);
   put(join(repoPath, `${MARKER}-setup.sh`),`echo ${MARKER}-setup-first\necho ${MARKER}-setup-last\n`);
-  put(join(repoPath, ".tokama", "templates", "flow.yaml"), WORKFLOW);
+  put(join(repoPath, ".tokama", "workflows", "flow.yaml"), WORKFLOW);
   put(join(repoPath, ".tokama", "agents", `${MARKER}agent.md`), AGENT);
   put(join(repoPath, ".tokama", "agents", `${MARKER}local.md`), LOCAL_AGENT);
   git("init", "-q", "-b", `${MARKER}-base`);
@@ -209,7 +209,7 @@ describe("the canary: no private word leaves", () => {
     // The setup reads every repo's agent files, the local model's included.
     expect((await client.query({ type: "setup" })).ok).toBe(true);
 
-    const started_ = await client.command({ type: "start_item", templateId: `${MARKER}-repo/flow`, repoIds: [`${MARKER}-repo`], text: `Fix the ${MARKER} greeting in ${repoPath}/src/${MARKER}/greeting.txt on branch ${MARKER}-branch` });
+    const started_ = await client.command({ type: "start_item", workflowId: `${MARKER}-repo/flow`, repoIds: [`${MARKER}-repo`], text: `Fix the ${MARKER} greeting in ${repoPath}/src/${MARKER}/greeting.txt on branch ${MARKER}-branch` });
     if (!started_.ok) throw new Error(`${started_.error.code}: ${started_.error.message}`);
     const itemId = started_.data.itemId;
     // A decision the item stops on (a failed setup or check, a git error) shows in the message when it never ends.

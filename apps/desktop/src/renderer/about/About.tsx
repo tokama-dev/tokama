@@ -109,7 +109,7 @@ export function About({ bridge, connection, onClose, whatsNew, openVersion, runn
                 </>
               )}
             </p>
-            <p className="about-lead">Agent workbench for engineers. Tokama runs AI coding agents on your repos, one step at a time, following templates you write. You approve what matters.</p>
+            <p className="about-lead">Agent workbench for engineers. Tokama runs AI coding agents on your repos, one step at a time, following workflows you write. You approve what matters.</p>
             <p className="about-links">
               <a href={WEBSITE_URL} target="_blank" rel="noreferrer noopener" className="about-link">
                 tokama.dev<span aria-hidden="true">↗</span>{/* status-guard: not a status, an outside link */}

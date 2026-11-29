@@ -70,8 +70,8 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
   const config = { id: "orders-api" as RepoId, path: repo, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: ["pnpm test"] };
   const agent: Agent = { id: "architect" as never, name: "Architect", cliId: "claude-code", model: "opus", limits: { edit: true, commands: [], web: false }, role: "Architect.", owner: { kind: "builtin" } };
   const loads = await loadBuiltins(new Map([["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }]]));
-  const planAndBuild = loads.find((load) => load.ok && load.template.id === "plan-and-build");
-  if (!planAndBuild?.ok) throw new Error("the built-in Plan and build template does not load");
+  const planAndBuild = loads.find((load) => load.ok && load.workflow.id === "plan-and-build");
+  if (!planAndBuild?.ok) throw new Error("the built-in Plan and build workflow does not load");
   const loop = createRunLoop({
     store,
     git: createGit({ runner }),
@@ -83,7 +83,7 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
     runtime: () => answering(),
   });
   for (const text of [FINISHED, BUILT]) {
-    const started = await loop.startItem({ template: planAndBuild.template, repoId: config.id, text });
+    const started = await loop.startItem({ workflow: planAndBuild.workflow, repoId: config.id, text });
     if (!started.ok) throw new Error(started.error.message);
     await loop.settled(started.value);
     const item = store.get(started.value);

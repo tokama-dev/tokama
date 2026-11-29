@@ -45,7 +45,7 @@ export interface TrackCount {
 }
 
 /**
- * The template's steps in order, each with its state in words: "Plan ✓ Architect · Build running Builder · Review next
+ * The workflow's steps in order, each with its state in words: "Plan ✓ Architect · Build running Builder · Review next
  * Reviewer". `count` is the short form ("✓ 2 done · Build running · 2 to go") for a track longer than the budget.
  */
 export function trackOf(item: Pick<ItemRecord, "state" | "steps">, agents: readonly AgentSummary[]): { readonly steps: readonly TrackStep[]; readonly label: string; readonly count: TrackCount | undefined } {

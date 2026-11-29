@@ -89,7 +89,7 @@ const withTime = (text: string, at: number | undefined): string => (at === undef
 
 /** Why Open PR is off: a local-only item, nowhere to push, or gh missing or logged out. */
 function prOff(item: Pick<ItemRecord, "finish" | "privacy">, setup: Setup | undefined): { readonly why: string; readonly status: Rich; readonly recheck: boolean } | undefined {
-  if (item.privacy === "local_only") return { why: "This item is local only: its template lets nothing leave this machine.", status: [`${FAIL} local only`], recheck: false };
+  if (item.privacy === "local_only") return { why: "This item is local only: its workflow lets nothing leave this machine.", status: [`${FAIL} local only`], recheck: false };
   if (item.finish?.pushTarget === undefined) {
     return { why: "The repo had no GitHub remote named origin when the item started.", status: [`${FAIL} no origin · add one with `, { code: "git remote add origin …" }, " for the next item"], recheck: false };
   }

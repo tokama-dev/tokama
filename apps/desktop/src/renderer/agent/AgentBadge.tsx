@@ -6,7 +6,7 @@
 import { useBreath } from "../ui/breath.js";
 import { formatDuration } from "../format/duration.js";
 import { Button } from "../ui/Button.js";
-import { TemplateIcon } from "../shell/TemplateIcon.js";
+import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { useNow } from "../useNow.js";
 import type { AgentTarget } from "../settings/describe.js";
 import type { AgentInfo } from "./agent-info.js";
@@ -46,7 +46,7 @@ export function AgentBadge({ info, stepName, since, className, onOpen }: AgentBa
         aria-describedby={open ? tipId : undefined}
         style={{ ...anchorStyle, ...breath }}
       >
-        <TemplateIcon icon={info.icon} size={10} />
+        <WorkflowIcon icon={info.icon} size={10} />
       </Button>
       {open && <AgentTip id={tipId} anchor={anchor} info={info} onOpen={onOpen} />}
     </span>

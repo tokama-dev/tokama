@@ -251,7 +251,7 @@ describe("eslint preset: desktop", () => {
     "refuses Font Awesome and Lucide's dynamic icons everywhere: %s",
     async (specifier) => {
       for (const zone of everyZone) expect(await errorRules(`${desktop}/${zone}/virtual.ts`, `import "${specifier}";`)).toEqual([IMPORTS]);
-      for (const file of ["renderer/ui/icons.tsx", "renderer/shell/TemplateIcon.tsx", "renderer/virtual.test.tsx"]) {
+      for (const file of ["renderer/ui/icons.tsx", "renderer/shell/WorkflowIcon.tsx", "renderer/virtual.test.tsx"]) {
         expect(await errorRules(`${desktop}/${file}`, `import "${specifier}";`), file).toEqual([IMPORTS]);
       }
     },
@@ -259,7 +259,7 @@ describe("eslint preset: desktop", () => {
 
   it.each(["lucide-react", "lucide-react/icons/zap"])("lets only the two icon files and tests import %s", async (specifier) => {
     const code = `import "${specifier}";`;
-    for (const file of ["renderer/ui/icons.tsx", "renderer/shell/TemplateIcon.tsx", "renderer/shell/TemplateIcon.test.tsx"]) {
+    for (const file of ["renderer/ui/icons.tsx", "renderer/shell/WorkflowIcon.tsx", "renderer/shell/WorkflowIcon.test.tsx"]) {
       expect(await errorRules(`${desktop}/${file}`, code), file).toEqual([]);
     }
     for (const file of ["renderer/virtual.tsx", "renderer/ui/Button.tsx", "main/virtual.ts", "shared/virtual.ts", "preload/virtual.ts"]) {

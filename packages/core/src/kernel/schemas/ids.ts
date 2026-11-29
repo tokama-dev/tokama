@@ -1,5 +1,5 @@
 // Id formats.
-// - Names are ids the engineer writes in config and templates (`local-investigator`, `app-insights`):
+// - Names are ids the engineer writes in config and workflows (`local-investigator`, `app-insights`):
 //   lowercase letters, digits and hyphens, starting with a letter or digit, at most 64 characters.
 // - Generated ids are `<prefix>_<lowercase UUID>` (`item_0b9f...`), made by the engine.
 import { z } from "zod";
@@ -10,22 +10,22 @@ const generated = (prefix: string) =>
 
 /** The AI CLIs and model hosts Tokama drives. Clients map the id to a label. */
 export const AiCliIdSchema = z.enum(["claude-code", "codex-cli", "ollama"]);
-export const TemplateIdSchema = name.brand<"TemplateId">();
+export const WorkflowIdSchema = name.brand<"WorkflowId">();
 export const AgentIdSchema = name.brand<"AgentId">();
 export const RepoIdSchema = name.brand<"RepoId">();
-/** Template refs are <repo>/<id>; these first words are Tokama's own (built-in and personal templates), so no repo may take them. */
+/** Workflow refs are <repo>/<id>; these first words are Tokama's own (built-in and personal workflows), so no repo may take them. */
 export const RESERVED_REPO_IDS: readonly string[] = ["builtin", "personal"];
 export const ConnectionIdSchema = name.brand<"ConnectionId">();
-/** A step's id inside its template (`build`); `back: <id>` and references use it. */
+/** A step's id inside its workflow (`build`); `back: <id>` and references use it. */
 export const StepIdSchema = name.brand<"StepId">();
 /**
- * A template as the engine refers to it: `<repo id>/<template id>` for a repo's template,
- * `builtin/<template id>` for one that ships with Tokama. Two repos can each have a `quick-fix`.
+ * A workflow as the engine refers to it: `<repo id>/<workflow id>` for a repo's workflow,
+ * `builtin/<workflow id>` for one that ships with Tokama. Two repos can each have a `quick-fix`.
  */
-export const TemplateRefSchema = z
+export const WorkflowRefSchema = z
   .string()
-  .regex(/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/, "must be <repo>/<template id> or builtin/<template id>")
-  .brand<"TemplateRef">();
+  .regex(/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/, "must be <repo>/<workflow id> or builtin/<workflow id>")
+  .brand<"WorkflowRef">();
 export const ItemIdSchema = generated("item").brand<"ItemId">();
 export const CallIdSchema = generated("call").brand<"CallId">();
 /** A question the engine put to the engineer (plan approval, cloud-step approval, retry or stop, quota). */
@@ -63,12 +63,12 @@ export const CheckTrialIdSchema = generated("trial").brand<"CheckTrialId">();
 export type HelperId = z.output<typeof HelperIdSchema>;
 export type HelperRunId = z.output<typeof HelperRunIdSchema>;
 export type CheckTrialId = z.output<typeof CheckTrialIdSchema>;
-export type TemplateId = z.output<typeof TemplateIdSchema>;
+export type WorkflowId = z.output<typeof WorkflowIdSchema>;
 export type AgentId = z.output<typeof AgentIdSchema>;
 export type RepoId = z.output<typeof RepoIdSchema>;
 export type ConnectionId = z.output<typeof ConnectionIdSchema>;
 export type StepId = z.output<typeof StepIdSchema>;
-export type TemplateRef = z.output<typeof TemplateRefSchema>;
+export type WorkflowRef = z.output<typeof WorkflowRefSchema>;
 export type ItemId = z.output<typeof ItemIdSchema>;
 export type CallId = z.output<typeof CallIdSchema>;
 export type DecisionId = z.output<typeof DecisionIdSchema>;

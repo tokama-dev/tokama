@@ -61,7 +61,7 @@ export function outcomeLine(item: Pick<ItemRecord, "outcome">): string | undefin
 /** Item states after which nothing runs any more. */
 export const hasEnded = (item: Pick<ItemRecord, "state">): boolean => item.state === "done" || item.state === "failed" || item.state === "stopped";
 
-/** The item's position in its template, e.g. "step 2 of 4 · Query logs", or undefined once it has ended or has no steps. */
+/** The item's position in its workflow, e.g. "step 2 of 4 · Query logs", or undefined once it has ended or has no steps. */
 export function stepPosition(item: Pick<ItemRecord, "state" | "steps">): string | undefined {
   if (hasEnded(item)) return undefined;
   const index = item.steps.findIndex((step) => step.state !== "passed");
@@ -106,8 +106,8 @@ export function whereLine(step: Pick<StepRecord, "agentId" | "data" | "uses">, a
   return uses.length > 0 ? `local · ${uses.join(", ")}` : "local";
 }
 
-/** The setup's summary of the item's template; undefined when the setup does not list it. */
-export const templateOf = (item: Pick<ItemRecord, "templateId">, setup: Setup | undefined) => setup?.templates.find((template) => template.id === item.templateId);
+/** The setup's summary of the item's workflow; undefined when the setup does not list it. */
+export const workflowOf = (item: Pick<ItemRecord, "workflowId">, setup: Setup | undefined) => setup?.workflows.find((workflow) => workflow.id === item.workflowId);
 
-/** The template's name, or its id when the setup does not list it. */
-export const templateName = (item: Pick<ItemRecord, "templateId">, setup: Setup | undefined): string => templateOf(item, setup)?.name ?? item.templateId;
+/** The workflow's name, or its id when the setup does not list it. */
+export const workflowName = (item: Pick<ItemRecord, "workflowId">, setup: Setup | undefined): string => workflowOf(item, setup)?.name ?? item.workflowId;

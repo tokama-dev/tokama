@@ -17,7 +17,7 @@ export const setup = {
     { id: "reviewer", name: "Reviewer", cliId: "codex-cli", model: "gpt-5-codex", runsOn: "cloud" },
     { id: "local-builder", name: "Local builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local" },
   ],
-  templates: [
+  workflows: [
     { id: "builtin/emergency-investigator", name: "Emergency investigator", icon: "fire", color: "rose", kind: "investigation", connections: [], steps: [{ name: "Triage", stage: "working", data: "none" }], start: { needs: ["text"], askBeforeCloud: false }, warnings: [] },
     { id: "builtin/plan-and-build", name: "Plan and build", icon: "hammer", color: "sky", kind: "task", connections: [], steps: [{ name: "Plan", stage: "working", data: "none" }], start: { needs: ["text", "repo"], askBeforeCloud: false }, warnings: [] },
   ],
@@ -28,7 +28,7 @@ export const needsYou = {
   schemaVersion: 1,
   id: "item_1a2b3c4d-0003-4a1b-8c1d-000000000003",
   kind: "investigation",
-  templateId: "builtin/emergency-investigator",
+  workflowId: "builtin/emergency-investigator",
   title: "Orders API returns 500 after deploy",
   text: "Alert: orders-api 5xx rate at 4% since the 14:02 deploy.",
   repoIds: ["orders-api"],
@@ -78,7 +78,7 @@ export const task = {
   schemaVersion: 1,
   id: "item_1a2b3c4d-0008-4a1b-8c1d-000000000008",
   kind: "task",
-  templateId: "builtin/plan-and-build",
+  workflowId: "builtin/plan-and-build",
   title: "Paginate the orders list",
   text: "Add cursor pagination.",
   repoIds: ["orders-api"],
@@ -97,7 +97,7 @@ export const task = {
 export const committed = {
   ...task,
   id: "item_1a2b3c4d-0010-4a1b-8c1d-000000000010",
-  templateId: "builtin/plan-and-build",
+  workflowId: "builtin/plan-and-build",
   state: "done",
   steps: [
     {

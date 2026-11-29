@@ -39,7 +39,7 @@ export interface ResultCardProps {
   readonly onReadMore: (stepIndex: number) => void;
   /** "Read the write-up": the reader on that step's document. */
   readonly onRead: (stepIndex: number) => void;
-  /** An Ask answer's "Start work from this…": New work opens with the question and the answer, and no template. Without it the card has no such link. */
+  /** An Ask answer's "Start work from this…": New work opens with the question and the answer, and no workflow. Without it the card has no such link. */
   readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly noRepo?: true; readonly text: string }) => void) | undefined;
 }
 
@@ -49,8 +49,8 @@ export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, o
   // Without a commit only Discard is offered, and that is never the item's main action.
   const offered = finishView(item, setup);
   const finishOffered = offered?.kind === "offer" && offered.ahead !== undefined;
-  const answer = item.templateId === ASK_ID || heading !== undefined;
-  // An investigation that wrote evidence or a next step can start work from it, whatever its template.
+  const answer = item.workflowId === ASK_ID || heading !== undefined;
+  // An investigation that wrote evidence or a next step can start work from it, whatever its workflow.
   const text = answer || hasFindings(item) ? followUpText(item) : undefined;
   // An answer that read several repos does not say where work belongs: Repo stays empty for the user to choose.
   const repoId = item.reads === undefined ? item.repoIds[0] : undefined;

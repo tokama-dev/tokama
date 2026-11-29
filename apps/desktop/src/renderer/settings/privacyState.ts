@@ -10,7 +10,7 @@ import { type Mark, markOf } from "../ui/status.js";
 import { DIAGNOSTICS_HOST, type RowId, span, UPDATE_EVERY_MS, UPDATE_FEED_HOST } from "./privacyFacts.js";
 
 /** The pages a state links to. */
-export type Target = "about" | "insights" | "diagnostics" | "templates" | "ai-clis" | "repos" | "get-started";
+export type Target = "about" | "insights" | "diagnostics" | "workflows" | "ai-clis" | "repos" | "get-started";
 
 export interface Link {
   readonly label: string;
@@ -34,7 +34,7 @@ const LINKS = {
   about: { label: "About › Updates", to: "about" },
   insights: { label: "Insights › Usage", to: "insights" },
   diagnostics: { label: "Settings › Diagnostics", to: "diagnostics" },
-  templates: { label: "Settings › Templates", to: "templates" },
+  workflows: { label: "Settings › Workflows", to: "workflows" },
   aiClis: { label: "Settings › AI CLIs", to: "ai-clis" },
   repos: { label: "Settings › Repos", to: "repos" },
 } as const satisfies Record<string, Link>;
@@ -84,7 +84,7 @@ export function stateOf(row: Exclude<RowId, "diagnostics">, inputs: { readonly u
     case "plan_limits":
       return { mark: ON, word: "On", link: LINKS.insights };
     case "agent_web":
-      return { word: "Off unless a template turns it on", link: LINKS.templates };
+      return { word: "Off unless a workflow turns it on", link: LINKS.workflows };
     case "login_ai":
       return { mark: ON, word: "On", link: LINKS.aiClis };
     case "login_git":

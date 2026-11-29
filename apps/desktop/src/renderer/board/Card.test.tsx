@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { ItemRecord, TemplateSummary } from "@tokama/core";
+import type { ItemRecord, WorkflowSummary } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -20,14 +20,14 @@ afterEach(() => {
 });
 
 const COMMIT = "a".repeat(40);
-const template = { id: "builtin/quick-fix", name: "Quick fix" } as unknown as TemplateSummary;
+const workflow = { id: "builtin/quick-fix", name: "Quick fix" } as unknown as WorkflowSummary;
 const check = { command: "pnpm test", passed: true, exitCode: 0 };
 const done = (fields: Record<string, unknown> = {}): ItemRecord =>
   ({
     schemaVersion: 1,
     id: "item_1",
     kind: "task",
-    templateId: template.id,
+    workflowId: workflow.id,
     title: "Fix the null check",
     text: "",
     repoIds: ["orders-api"],
@@ -48,7 +48,7 @@ const line = (item: ItemRecord): string | undefined => {
 describe("Card marks", () => {
   const draw = (item: ItemRecord, agents: unknown[] = []) => act(() => root.render(<Card item={item} agents={agents as never} selected={false} onSelect={() => undefined} now={60_000} />));
 
-  it("shows no template icon and no agent dot, only the agent's name in grey", () => {
+  it("shows no workflow icon and no agent dot, only the agent's name in grey", () => {
     const working = done({ state: "running", steps: [{ name: "Build", state: "running", stage: "working", data: "none", agentId: "builder" }] });
     draw(working, [{ id: "builder", name: "Builder", cliId: "claude-code", model: "sonnet", runsOn: "cloud" }]);
     expect(container.querySelector(".tpl-icon")).toBeNull();

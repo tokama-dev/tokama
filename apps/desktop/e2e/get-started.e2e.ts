@@ -100,7 +100,7 @@ flow(
     const box = page.locator("textarea.np-text");
     await expect.poll(() => box.inputValue(), { message: "the sample task" }).toBe(SAMPLE_TASK);
     expect(await box.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd, document.activeElement === el])).toEqual([0, SAMPLE_TASK.length, true]);
-    expect(await page.locator(".np-trigger", { hasText: "Template" }).innerText()).toContain("Quick fix");
+    expect(await page.locator(".np-trigger", { hasText: "Workflow" }).innerText()).toContain("Quick fix");
     expect(await page.locator(".np-trigger", { hasText: "Repos" }).innerText()).toContain("orders-api");
     await page.locator(".np-start:not([disabled])").waitFor();
     await screenshot("20-gs-3-newwork");
@@ -139,9 +139,9 @@ flow(
     expect(await list(page).locator(".btn-primary").allInnerTexts()).toEqual(["Start a Quick change"]);
     await screenshot("20-gs-6-no-checks", quick);
 
-    // A Quick change opens New work with its own template.
+    // A Quick change opens New work with its own workflow.
     await quick.getByRole("button", { name: "Start a Quick change" }).click();
-    await expect.poll(() => page.locator(".np-trigger", { hasText: "Template" }).innerText()).toContain("Quick change");
+    await expect.poll(() => page.locator(".np-trigger", { hasText: "Workflow" }).innerText()).toContain("Quick change");
     await page.keyboard.press("Escape");
 
     // An older Claude Code: the row says so, with the update command to copy, and New work is off.
@@ -192,7 +192,7 @@ flow(
     // New work says it once more, before Start, and Start is off.
     const start = page.locator(".np-start");
     await page.locator("textarea.np-text").fill(SAMPLE_TASK);
-    await page.locator(".np-trigger", { hasText: "Template" }).click();
+    await page.locator(".np-trigger", { hasText: "Workflow" }).click();
     await page.getByRole("option", { name: /^Quick fix/ }).click();
     await page.locator(".np-trigger", { hasText: "Repos" }).click();
     await page.getByRole("option", { name: /orders-api/ }).click();
@@ -217,7 +217,7 @@ flow(
     await page.getByRole("button", { name: "← Back" }).click();
     await page.locator(".settings").waitFor({ state: "detached" });
 
-    // Back in New work: the form holds what it held before Settings (text, template, repo), no tool is missing,
+    // Back in New work: the form holds what it held before Settings (text, workflow, repo), no tool is missing,
     // Start is on, and the step shows Codex CLI with the "!".
     expect(await page.locator("textarea.np-text").inputValue()).toBe(SAMPLE_TASK);
     expect(await page.locator(".np-trigger", { hasText: "Repos" }).innerText()).toContain("orders-api");
@@ -230,8 +230,8 @@ flow(
     // The workflow page marks the same step: the "!" in its box and in its Steps row, the tool as icon and name.
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
-    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Templates" }).click();
-    await page.getByRole("list", { name: "Template files" }).getByRole("button", { name: /Quick fix.*valid.*built-in/ }).click();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Workflows" }).click();
+    await page.getByRole("list", { name: "Workflow files" }).getByRole("button", { name: /Quick fix.*valid.*built-in/ }).click();
     const flowBox = page.locator(".tp-node[data-kind=step]", { hasText: "Builder" });
     await flowBox.waitFor();
     expect(await flowBox.locator(".cx-bang").count()).toBe(1);

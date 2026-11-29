@@ -8,12 +8,12 @@ import {
   ItemStore,
   loadHostId,
   manualClock,
-  parseTemplateRecord,
+  parseWorkflowRecord,
   type ProcessTable,
   type RepoId,
   type StepId,
   type StoredItem,
-  type TemplateRef,
+  type WorkflowRef,
 } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startEngine } from "./engine.js";
@@ -23,7 +23,7 @@ import { V4_SCHEMA } from "./testing/v4-schema.js";
 
 const T0 = Date.UTC(2026, 10, 24, 10, 0, 0);
 const BUILD = "build" as StepId;
-const REF = "builtin/quick-fix" as TemplateRef;
+const REF = "builtin/quick-fix" as WorkflowRef;
 
 let home: string;
 let cleanups: (() => unknown)[] = [];
@@ -42,7 +42,7 @@ function openStore(): ItemStore {
   return ItemStore.open({ home, hostId: hostId.value, clock: manualClock(T0) }).store;
 }
 
-const parsedTemplate = parseTemplateRecord({
+const parsedWorkflow = parseWorkflowRecord({
   schemaVersion: 2,
   ref: REF,
   id: "quick-fix",
@@ -67,11 +67,11 @@ const parsedTemplate = parseTemplateRecord({
   ],
   finish: ["commit"],
 });
-if (!parsedTemplate.ok) throw new Error(JSON.stringify(parsedTemplate.error.issues));
-const template = parsedTemplate.value;
+if (!parsedWorkflow.ok) throw new Error(JSON.stringify(parsedWorkflow.error.issues));
+const workflow = parsedWorkflow.value;
 
 function create(store: ItemStore, title: string): StoredItem {
-  const created = store.create({ template, title, text: "", repoIds: ["orders-api" as RepoId] });
+  const created = store.create({ workflow, title, text: "", repoIds: ["orders-api" as RepoId] });
   if (!created.ok) throw new Error(created.error.message);
   return created.value;
 }

@@ -66,7 +66,7 @@ flow("lists the groups in order, sends nothing when it opens, and fits at 1440, 
   await screenshot("privacy-p8-off");
   // The Settings nav lists the page on every Settings page, with the Shield.
   const nav = page.getByRole("navigation", { name: "Settings" });
-  for (const name of ["Notifications", "Diagnostics", "Repos", "Templates", "Agents", "AI CLIs"]) {
+  for (const name of ["Notifications", "Diagnostics", "Repos", "Workflows", "Agents", "AI CLIs"]) {
     await nav.getByRole("button", { name }).click();
     expect(await nav.getByRole("button", { name: "Privacy" }).locator("svg.lucide-shield").count(), `Privacy entry on ${name}`).toBe(1);
   }

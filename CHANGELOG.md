@@ -18,7 +18,7 @@ One section per version, written for people who use Tokama.
 - Adding or editing a repo now checks that the base branch is a local branch of the repo. A name such as `origin/main` or `refs/heads/main` is refused with the local name to use instead. Before, every item of that repo stopped at start.
 - In Settings, Diagnostics, the 7 days and 30 days filters now start at midnight of their first day also when the clocks changed inside the range. Before, they started an hour early or late.
 - The Diff tab of an item that is stopped or failed no longer reads every new file in its worktree. A new file over 100 MB, and new files past the first 10,000 (or 1 GB together), are left out and named in the file list, for example `big file, not shown: dist/app.bin 2.1 GB`. Before, a very large new file could keep the tab busy for minutes each time it opened.
-- A template that lists `commands` under `uses`, for the template or for a step, is now refused with a message. Before, the field was accepted and ignored, so the commands never reached an agent. The commands an agent may run are set in its agent file.
+- A workflow that lists `commands` under `uses`, for the workflow or for a step, is now refused with a message. Before, the field was accepted and ignored, so the commands never reached an agent. The commands an agent may run are set in its agent file.
 
 ## 0.0.1 (2026-11-26)
 

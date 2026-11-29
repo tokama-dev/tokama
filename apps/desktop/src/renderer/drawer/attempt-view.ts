@@ -11,7 +11,7 @@ import { clock } from "../format/time.js";
 /** How often a running attempt's checks or transcript are read again while its tab is open. */
 export const POLL_MS = 2000;
 
-/** The item changes a repo: its template edits the picked repo, as the "changes <repo>" label says. */
+/** The item changes a repo: its workflow edits the picked repo, as the "changes <repo>" label says. */
 export const changesRepo = (item: Pick<ItemRecord, "kind" | "repoIds">): boolean => item.kind === "task" && item.repoIds.length > 0;
 
 export interface StepAttempt {
@@ -21,12 +21,12 @@ export interface StepAttempt {
 }
 
 /**
- * The steps that run checks, by index: those the template gives checks, and any step that
- * recorded one (the setup may not know the template any more).
+ * The steps that run checks, by index: those the workflow gives checks, and any step that
+ * recorded one (the setup may not know the workflow any more).
  */
-export function checkSteps(item: Pick<ItemRecord, "templateId" | "steps">, setup: Setup | undefined): number[] {
-  const template = setup?.templates.find((candidate) => candidate.id === item.templateId);
-  return item.steps.flatMap((step, index) => (template?.steps[index]?.checks !== undefined || (step.attempts ?? []).some((a) => a.checks.length > 0) ? [index] : []));
+export function checkSteps(item: Pick<ItemRecord, "workflowId" | "steps">, setup: Setup | undefined): number[] {
+  const workflow = setup?.workflows.find((candidate) => candidate.id === item.workflowId);
+  return item.steps.flatMap((step, index) => (workflow?.steps[index]?.checks !== undefined || (step.attempts ?? []).some((a) => a.checks.length > 0) ? [index] : []));
 }
 
 /** The attempts of the given steps, in step order and oldest first. */
@@ -37,9 +37,9 @@ export function attemptsOf(item: Pick<ItemRecord, "steps">, indexes: readonly nu
   });
 }
 
-/** The check commands a step runs after its agent, as the template and the item's repo give them now; none when the setup does not say. */
-export function plannedChecks(item: Pick<ItemRecord, "templateId" | "repoIds">, setup: Setup | undefined, index: number): readonly string[] {
-  const checks = setup?.templates.find((template) => template.id === item.templateId)?.steps[index]?.checks;
+/** The check commands a step runs after its agent, as the workflow and the item's repo give them now; none when the setup does not say. */
+export function plannedChecks(item: Pick<ItemRecord, "workflowId" | "repoIds">, setup: Setup | undefined, index: number): readonly string[] {
+  const checks = setup?.workflows.find((workflow) => workflow.id === item.workflowId)?.steps[index]?.checks;
   if (checks === undefined) return [];
   return "commands" in checks ? checks.commands : (setup?.repos.find((repo) => repo.id === item.repoIds[0])?.checks ?? []);
 }

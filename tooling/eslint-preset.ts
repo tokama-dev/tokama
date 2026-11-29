@@ -185,8 +185,8 @@ const toWorkflowEngineEntry = {
 const DESKTOP = "apps/desktop/src";
 const desktopFiles = (dir: string) => `${DESKTOP}/${dir}**/*.{ts,tsx,mts,cts}`;
 // Every icon of the app is a Lucide icon, imported by name in these two files only, so the bundle holds the icons listed there and nothing else.
-const LUCIDE_FILES = [`${DESKTOP}/renderer/ui/icons.tsx`, `${DESKTOP}/renderer/shell/TemplateIcon.tsx`];
-const lucideOnlyHere = { regex: "^lucide-react(?:/(?!dynamic(?:/|$)).*)?$", message: "Import Lucide icons only in renderer/ui/icons.tsx (app icons) and renderer/shell/TemplateIcon.tsx (template and agent icons); screens use those." };
+const LUCIDE_FILES = [`${DESKTOP}/renderer/ui/icons.tsx`, `${DESKTOP}/renderer/shell/WorkflowIcon.tsx`];
+const lucideOnlyHere = { regex: "^lucide-react(?:/(?!dynamic(?:/|$)).*)?$", message: "Import Lucide icons only in renderer/ui/icons.tsx (app icons) and renderer/shell/WorkflowIcon.tsx (workflow and agent icons); screens use those." };
 const desktopPatterns = [
   { regex: "^@tokama/core/.+", message: "desktop uses @tokama/core's public entry only, never core internals." },
   { regex: "^@tokama/engine(?:/.*)?$", message: "desktop talks to the engine through @tokama/client, never the engine app." },

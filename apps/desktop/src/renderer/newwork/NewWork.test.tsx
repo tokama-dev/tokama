@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 const NEW_ID = "item_1a2b3c4d-0099-4a1b-8c1d-000000000099";
-const newItem = { ...ITEMS.queued, id: NEW_ID, title: "Fix the retry loop", templateId: "builtin/quick-fix", createdAt: NOW } as unknown as ItemRecord;
+const newItem = { ...ITEMS.queued, id: NEW_ID, title: "Fix the retry loop", workflowId: "builtin/quick-fix", createdAt: NOW } as unknown as ItemRecord;
 const SUGGEST = "builtin/plan-and-build";
 
 interface Options {
@@ -32,14 +32,14 @@ interface Options {
   readonly reason?: "question";
   readonly commandReply?: Reply;
   readonly setup?: Setup;
-  /** Answers `suggest_template` by hand, per text, instead of at once. */
+  /** Answers `suggest_workflow` by hand, per text, instead of at once. */
   readonly suggestReply?: (text: string) => Promise<Reply>;
 }
 const mount = async (options: Options = {}) => {
   const fake = fakeBridge(CONNECTED, {
     reply: (q) => {
-      if (q.type === "suggest_template" && options.suggestReply) return options.suggestReply((q as unknown as { text: string }).text);
-      if (q.type === "suggest_template") return { ok: true, data: { templateId: options.suggest === undefined ? SUGGEST : options.suggest, ...(options.reason !== undefined && { reason: options.reason }) } };
+      if (q.type === "suggest_workflow" && options.suggestReply) return options.suggestReply((q as unknown as { text: string }).text);
+      if (q.type === "suggest_workflow") return { ok: true, data: { workflowId: options.suggest === undefined ? SUGGEST : options.suggest, ...(options.reason !== undefined && { reason: options.reason }) } };
       if (q.type === "setup" && options.setup) return { ok: true, data: options.setup };
       if (q.type === "item" && (q as { itemId?: string }).itemId === NEW_ID) return { ok: true, data: { item: newItem } };
       return undefined;
@@ -73,13 +73,13 @@ const plus = (label: string) => $(`.sb-plus[aria-label="${label}"]`) as HTMLButt
 const reason = () => $(".np-reason")?.textContent;
 
 describe("New work input", () => {
-  it("is one line until focused, then expands with the template, repos and steps, and no run option", async () => {
+  it("is one line until focused, then expands with the workflow, repos and steps, and no run option", async () => {
     await mount();
     expect($(".np-body")).toBeNull();
     expect(input().placeholder).toBe("Describe a task, ask a question or paste an alert…");
     await focusInput();
     expect($(".np-body")).not.toBeNull();
-    expect($$(".np-trigger").map((el) => el.textContent)).toEqual(["TemplateChoose…▾", "ReposChoose…▾"]);
+    expect($$(".np-trigger").map((el) => el.textContent)).toEqual(["WorkflowChoose…▾", "ReposChoose…▾"]);
     expect($('.np-body input[type="checkbox"]')).toBeNull();
     expect(start().textContent).toMatch(/^Start/);
   });
@@ -89,23 +89,23 @@ describe("New work input", () => {
     await focusInput();
     await type(input(), "add retry to the payment client");
     await wait(300);
-    const suggests = fake.query.mock.calls.filter(([q]) => q.type === "suggest_template");
+    const suggests = fake.query.mock.calls.filter(([q]) => q.type === "suggest_workflow");
     expect(suggests).toHaveLength(1);
-    expect(suggests[0]![0]).toEqual({ type: "suggest_template", text: "add retry to the payment client" });
-    expect(trigger("Template").textContent).toBe("TemplatePlan and build (suggested)▾");
-    await click(trigger("Template"));
+    expect(suggests[0]![0]).toEqual({ type: "suggest_workflow", text: "add retry to the payment client" });
+    expect(trigger("Workflow").textContent).toBe("WorkflowPlan and build (suggested)▾");
+    await click(trigger("Workflow"));
     expect($$('[role="option"]').filter((el) => el.querySelector(".np-tag")?.textContent?.includes("suggested")).map((el) => el.textContent)).toEqual(["✓Plan and buildchanges code · suggested"]);
-    // Picking another template wins over the suggestion; the mark stays on the suggested one.
+    // Picking another workflow wins over the suggestion; the mark stays on the suggested one.
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
-    expect(trigger("Template").textContent).toBe("TemplateQuick fix▾");
-    await click(trigger("Template"));
+    expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix▾");
+    await click(trigger("Workflow"));
     expect($$(".np-tag").filter((el) => el.textContent?.includes("suggested")).map((el) => el.parentElement?.textContent)).toEqual(["Plan and buildchanges code · suggested"]);
   });
 
   it("counts a suggestion only for the text it was made for, whatever order the replies arrive in", async () => {
     const waiting = new Map<string, (reply: Reply) => void>();
     await mount({ suggestReply: (text) => new Promise((resolve) => waiting.set(text, resolve)) });
-    const answer = (text: string, templateId: string | null) => act(async () => waiting.get(text)!({ ok: true, data: { templateId } }));
+    const answer = (text: string, workflowId: string | null) => act(async () => waiting.get(text)!({ ok: true, data: { workflowId } }));
     await focusInput();
     await type(input(), "a");
     await wait(300);
@@ -115,7 +115,7 @@ describe("New work input", () => {
     // The newer answer first, then the older one, which must not replace it.
     await answer("ab", "builtin/plan-and-build");
     await answer("a", "builtin/quick-fix");
-    expect(trigger("Template").textContent).toBe("TemplatePlan and build (suggested)▾");
+    expect(trigger("Workflow").textContent).toBe("WorkflowPlan and build (suggested)▾");
     await click(trigger("Repos"));
     await click($$('[role="option"]')[0]);
     await click(trigger("Repos"));
@@ -123,34 +123,34 @@ describe("New work input", () => {
 
     // More typing: the old name stays, but Start waits for the answer to the current text.
     await type(input(), "abc");
-    expect(trigger("Template").textContent).toBe("TemplatePlan and build (suggested)▾");
+    expect(trigger("Workflow").textContent).toBe("WorkflowPlan and build (suggested)▾");
     expect(start().disabled).toBe(true);
-    expect(reason()).toBe("Choose a template");
+    expect(reason()).toBe("Choose a workflow");
     await wait(300);
     await answer("abc", "builtin/quick-fix");
-    expect(trigger("Template").textContent).toBe("TemplateQuick fix (suggested)▾");
+    expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix (suggested)▾");
     expect(start().disabled).toBe(false);
 
     // An error clears the suggestion.
     await type(input(), "abcd");
     await wait(300);
     await act(async () => waiting.get("abcd")!({ ok: false, error: { code: "not_implemented", message: "x" } }));
-    expect(trigger("Template").textContent).toBe("TemplateChoose…▾");
-    expect(reason()).toBe("Choose a template");
+    expect(trigger("Workflow").textContent).toBe("WorkflowChoose…▾");
+    expect(reason()).toBe("Choose a workflow");
     // So does blank text.
     await type(input(), "abcde");
     await wait(300);
     await answer("abcde", "builtin/quick-fix");
-    expect(trigger("Template").textContent).toBe("TemplateQuick fix (suggested)▾");
+    expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix (suggested)▾");
     await type(input(), "  ");
-    expect(trigger("Template").textContent).toBe("TemplateChoose…▾");
+    expect(trigger("Workflow").textContent).toBe("WorkflowChoose…▾");
   });
 
   it("does not let a stale suggestion override the user's own choice", async () => {
     const waiting = new Map<string, (reply: Reply) => void>();
     await mount({ suggestReply: (text) => new Promise((resolve) => waiting.set(text, resolve)) });
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Emergency investigator"))!);
     await type(input(), "5xx on checkout");
     expect(start().disabled).toBe(false);
@@ -163,25 +163,25 @@ describe("New work input", () => {
     await wait(300);
     await type(input(), "something odd");
     await wait(300);
-    expect(fake.query.mock.calls.filter(([q]) => q.type === "suggest_template")).toHaveLength(1);
-    expect(trigger("Template").textContent).toBe("TemplateChoose…▾");
+    expect(fake.query.mock.calls.filter(([q]) => q.type === "suggest_workflow")).toHaveLength(1);
+    expect(trigger("Workflow").textContent).toBe("WorkflowChoose…▾");
   });
 
-  it("lists Ask first among the read-only templates, and says what each template does to code; a suggested one says both", async () => {
+  it("lists Ask first among the read-only workflows, and says what each workflow does to code; a suggested one says both", async () => {
     const ask = { id: "builtin/ask", name: "Ask", icon: "circle-question", color: "sand", kind: "investigation", start: { needs: ["text", "repo"], askBeforeCloud: false }, warnings: [], connections: [], steps: [] };
-    const withAsk = { ...setup, templates: [ask, ...setup.templates] } as unknown as Setup;
+    const withAsk = { ...setup, workflows: [ask, ...setup.workflows] } as unknown as Setup;
     await mount({ setup: withAsk, suggest: "builtin/ask" });
     await focusInput();
     await type(input(), "how hard is it to add cars to street?");
     await wait(300);
-    expect(trigger("Template").textContent).toBe("TemplateAsk (suggested)▾");
-    await click(trigger("Template"));
+    expect(trigger("Workflow").textContent).toBe("WorkflowAsk (suggested)▾");
+    await click(trigger("Workflow"));
     expect(options()).toEqual(["Askread-only · suggested", "Emergency investigatorread-only", "DB slow query checkread-only", "Review coderead-only", "Plan and buildchanges code", "Quick fixchanges code"]);
   });
 
   describe("a question", () => {
     const ask = { id: "builtin/ask", name: "Ask", icon: "circle-question", color: "sand", kind: "investigation", start: { needs: ["text", "repo"], askBeforeCloud: false }, warnings: [], connections: [], steps: [] };
-    const withAsk = { ...setup, templates: [ask, ...setup.templates] } as unknown as Setup;
+    const withAsk = { ...setup, workflows: [ask, ...setup.workflows] } as unknown as Setup;
     const QUESTION = "why does the export skip refunds?";
     const line = () => $$(".np-suggest").map((el) => el.textContent);
     const pick = (name: string) => click($$('[role="option"]').find((el) => el.textContent?.startsWith(name) || el.textContent?.startsWith(`✓${name}`))!);
@@ -195,34 +195,34 @@ describe("New work input", () => {
       const fake = await ask_();
       await type(input(), QUESTION);
       await wait(300);
-      expect(trigger("Template").textContent).toBe("TemplateAsk (suggested)▾");
+      expect(trigger("Workflow").textContent).toBe("WorkflowAsk (suggested)▾");
       expect(line()).toEqual(["Reads like a question. Ask answers it and changes no file."]);
       expect($(".np-suggest button")).toBeNull();
       expect(fake.command).not.toHaveBeenCalled();
     });
 
-    it("with a template that changes code picked, keeps it, says why, and offers Use Ask", async () => {
+    it("with a workflow that changes code picked, keeps it, says why, and offers Use Ask", async () => {
       const fake = await ask_();
-      await click(trigger("Template"));
+      await click(trigger("Workflow"));
       await pick("Quick fix");
       await type(input(), QUESTION);
       await wait(300);
-      expect(trigger("Template").textContent).toBe("TemplateQuick fix▾");
+      expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix▾");
       expect(line()).toEqual(["Reads like a question. Ask answers it and changes no file. Use Ask"]);
       expect(fake.command).not.toHaveBeenCalled();
       await click($(".np-suggest button"));
-      expect(trigger("Template").textContent).toBe("TemplateAsk▾");
+      expect(trigger("Workflow").textContent).toBe("WorkflowAsk▾");
       expect(line()).toEqual([]);
     });
 
-    it("says nothing when a read-only template is picked, or while the answer is for older text", async () => {
+    it("says nothing when a read-only workflow is picked, or while the answer is for older text", async () => {
       await ask_();
-      await click(trigger("Template"));
+      await click(trigger("Workflow"));
       await pick("Review code");
       await type(input(), QUESTION);
       await wait(300);
       expect(line()).toEqual([]);
-      await click(trigger("Template"));
+      await click(trigger("Workflow"));
       await pick("Quick fix");
       expect(line()).toHaveLength(1);
       await type(input(), `${QUESTION} And why?`);
@@ -234,25 +234,25 @@ describe("New work input", () => {
       await focusInput();
       await type(input(), "add retry to the payment client");
       await wait(300);
-      expect(trigger("Template").textContent).toBe("TemplatePlan and build (suggested)▾");
+      expect(trigger("Workflow").textContent).toBe("WorkflowPlan and build (suggested)▾");
       expect(line()).toEqual([]);
     });
   });
 
-  it("shows no read-only tag on a template whose step agent may run commands", async () => {
+  it("shows no read-only tag on a workflow whose step agent may run commands", async () => {
     const access = { name: "Local runner", owner: "personal", edit: false, commands: ["node"], web: false };
     const runner = { id: "builtin/runner", name: "Runner", icon: "terminal", color: "slate", kind: "investigation", start: { needs: ["text", "repo"], askBeforeCloud: false }, warnings: [], connections: [], steps: [{ name: "Run", stage: "working", agentId: "local-runner", data: "none", agentAccess: access }] };
-    await mount({ setup: { ...setup, templates: [runner, ...setup.templates] } as unknown as Setup });
+    await mount({ setup: { ...setup, workflows: [runner, ...setup.workflows] } as unknown as Setup });
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     expect(options()[0]).toBe("Runner");
     expect(options()).toContain("Review coderead-only");
   });
 
-  it("groups the templates as Investigate and Build", async () => {
+  it("groups the workflows as Investigate and Build", async () => {
     await mount();
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     expect($$('.np-list [role="group"]').map((group) => [group.getAttribute("aria-label"), [...group.querySelectorAll('[role="option"]')].map((el) => el.textContent)])).toEqual([
       ["Investigate", ["Emergency investigatorread-only", "DB slow query checkread-only", "Review coderead-only"]],
       ["Build", ["Plan and buildchanges code", "Quick fixchanges code"]],
@@ -265,8 +265,8 @@ describe("New work input", () => {
     const fake = await mount({ suggest: null });
     await focusInput();
     expect(start().disabled).toBe(true);
-    expect(reason()).toBe("Choose a template");
-    await click(trigger("Template"));
+    expect(reason()).toBe("Choose a workflow");
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     expect(reason()).toBe("Describe the work or paste an alert");
     await type(input(), "Fix the retry loop");
@@ -283,14 +283,14 @@ describe("New work input", () => {
   });
 
   it("on a repo with no checks, says why Quick fix can't run and offers Quick change", async () => {
-    const checked = (id: string) => (setup.templates.find((t) => t.id === id) ?? setup.templates[0]!);
+    const checked = (id: string) => (setup.workflows.find((t) => t.id === id) ?? setup.workflows[0]!);
     const quickFix = { ...checked("builtin/quick-fix"), steps: [{ name: "Fix", stage: "working", agentId: "local-builder", data: "none", checks: { from: "repo" } }] };
     const quickChange = { ...quickFix, id: "builtin/quick-change", name: "Quick change", steps: [{ name: "Change", stage: "review", agentId: "local-builder", data: "none" }] };
-    const withBoth = { ...setup, templates: [...setup.templates.filter((t) => t.id !== "builtin/quick-fix"), quickFix, quickChange] } as unknown as Setup;
+    const withBoth = { ...setup, workflows: [...setup.workflows.filter((t) => t.id !== "builtin/quick-fix"), quickFix, quickChange] } as unknown as Setup;
     const fake = await mount({ suggest: null, setup: withBoth });
     await focusInput();
     await type(input(), "Log the warehouse id");
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.startsWith("Quick fix"))!);
     await click(trigger("Repos"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("inventory-service"))!);
@@ -299,17 +299,17 @@ describe("New work input", () => {
     expect($(".np-suggest")?.textContent).toBe("Quick change lets you review the diff yourself instead. Use Quick change");
 
     await click($(".np-suggest button"));
-    expect(trigger("Template").textContent).toContain("Quick change");
+    expect(trigger("Workflow").textContent).toContain("Quick change");
     expect($(".np-suggest")).toBeNull();
     expect(reason()).toBe("");
     await click(start());
-    expect(fake.command).toHaveBeenCalledWith({ type: "start_item", templateId: "builtin/quick-change", repoIds: ["inventory-service"], text: "Log the warehouse id" });
+    expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["inventory-service"], text: "Log the warehouse id" });
   });
 
   it("needs no repo for an investigation, and says so", async () => {
     await mount({ suggest: null });
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Emergency investigator"))!);
     await type(input(), "5xx on checkout");
     expect(trigger("Repos").textContent).toBe("Reposnone (optional)▾");
@@ -344,14 +344,14 @@ describe("New work input", () => {
     expect(trigger("Repos").textContent).toBe("Reposinventory-service▾");
   });
 
-  it("shows the template's connections as read-only 'uses' badges and its steps on one line", async () => {
+  it("shows the workflow's connections as read-only 'uses' badges and its steps on one line", async () => {
     const withUses = {
       ...setup,
-      templates: setup.templates.map((t) => (t.id === "builtin/emergency-investigator" ? { ...t, connections: [{ connectionId: "app-insights-prod", access: "query" }] } : t)),
+      workflows: setup.workflows.map((t) => (t.id === "builtin/emergency-investigator" ? { ...t, connections: [{ connectionId: "app-insights-prod", access: "query" }] } : t)),
     } as unknown as Setup;
     await mount({ setup: withUses });
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Emergency investigator"))!);
     expect($(".np-uses")?.textContent).toBe("usesApp Insights · prod (query)");
     expect($(".np-uses .pill")?.tagName).toBe("SPAN");
@@ -360,16 +360,16 @@ describe("New work input", () => {
     expect($$(".np-steps .np-tool img.backend-mark").length).toBe(3);
     expect($(".np-steps")?.textContent).toBe("Steps: Triage · Local builder · Claude Code→ Query logs · Local builder · Claude Code→ Propose a fix · Architect · Claude Code");
     expect($$("label").map((label) => label.textContent)).not.toContain("Runs on");
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     expect($(".np-uses")).toBeNull();
   });
 
-  describe("an AI tool that cannot run an agent of the template", () => {
+  describe("an AI tool that cannot run an agent of the workflow", () => {
     const noTool = (state: string, problem?: string) =>
       ({
         ...setup,
-        templates: setup.templates.map((t) =>
+        workflows: setup.workflows.map((t) =>
           t.id === "builtin/plan-and-build"
             ? {
                 ...t,
@@ -381,7 +381,7 @@ describe("New work input", () => {
     const pick = async () => {
       await focusInput();
       await type(input(), "add retry to the payment client");
-      await click(trigger("Template"));
+      await click(trigger("Workflow"));
       await click($$('[role="option"]').find((el) => el.textContent?.includes("Plan and build"))!);
       await click(trigger("Repos"));
       await click($$('[role="option"]')[0]);
@@ -400,8 +400,8 @@ describe("New work input", () => {
 
     it("uses the engine's own sentence for one agent, and gives a logged-out tool its login command", async () => {
       const one = noTool("not_logged_in", "Architect runs on Claude Code, which is not logged in.");
-      const steps = one.templates.find((t) => t.id === "builtin/plan-and-build")!.steps.map((s) => (s.agentId === "local-builder" || s.agentId === "reviewer" ? { ...s, agentTool: { cliId: "claude-code" as const, state: "ready" as const } } : s));
-      await mount({ setup: { ...one, templates: one.templates.map((t) => (t.id === "builtin/plan-and-build" ? { ...t, steps } : t)) } as Setup, suggest: SUGGEST });
+      const steps = one.workflows.find((t) => t.id === "builtin/plan-and-build")!.steps.map((s) => (s.agentId === "local-builder" || s.agentId === "reviewer" ? { ...s, agentTool: { cliId: "claude-code" as const, state: "ready" as const } } : s));
+      await mount({ setup: { ...one, workflows: one.workflows.map((t) => (t.id === "builtin/plan-and-build" ? { ...t, steps } : t)) } as Setup, suggest: SUGGEST });
       await pick();
       expect($(".np-tool-problem")?.textContent).toContain("Architect runs on Claude Code, which is not logged in.");
       expect($(".np-tool-problem code")?.textContent).toBe("claude auth login");
@@ -423,8 +423,8 @@ describe("New work input", () => {
     onTestFinished(() => void delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView);
     await mount({ suggest: null });
     await focusInput();
-    expect(trigger("Template").getAttribute("aria-haspopup")).toBe("dialog");
-    await click(trigger("Template"));
+    expect(trigger("Workflow").getAttribute("aria-haspopup")).toBe("dialog");
+    await click(trigger("Workflow"));
     expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
     scroll.mockClear();
     await press(search(), "ArrowDown");
@@ -438,7 +438,7 @@ describe("New work input", () => {
   it("moves through a dropdown with the arrow keys and picks with Enter", async () => {
     await mount({ suggest: null });
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     expect(document.activeElement).toBe(search());
     await press(search(), "ArrowDown");
     await press(search(), "ArrowDown");
@@ -448,8 +448,8 @@ describe("New work input", () => {
     await press(search(), "ArrowUp");
     await press(search(), "Enter");
     expect($('[role="listbox"]')).toBeNull();
-    expect(trigger("Template").textContent).toBe("TemplateReview code▾");
-    expect(document.activeElement).toBe(trigger("Template"));
+    expect(trigger("Workflow").textContent).toBe("WorkflowReview code▾");
+    expect(document.activeElement).toBe(trigger("Workflow"));
   });
 
   it("keeps a multi-select open on Enter and toggles", async () => {
@@ -466,14 +466,14 @@ describe("New work input", () => {
   it("sends start_item with the form, then selects the new item and opens its drawer", async () => {
     const fake = await mount({ suggest: null });
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     await type(input(), "  Fix the retry loop  ");
     await click(trigger("Repos"));
     await click($$('[role="option"]')[0]);
     await click(start());
     expect(fake.command).toHaveBeenCalledTimes(1);
-    expect(fake.command).toHaveBeenCalledWith({ type: "start_item", templateId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix the retry loop" });
+    expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix the retry loop" });
     // The drawer opens at once; the row appears with the engine's event and is the selected one.
     await wait(0);
     expect($(".drawer h2")?.textContent).toBe("Fix the retry loop");
@@ -488,24 +488,24 @@ describe("New work input", () => {
     const fake = await mount();
     await focusInput();
     await type(input(), "Review the diff");
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Review code"))!);
     expect(document.body.textContent).not.toContain("Ask before cloud steps");
     await click(trigger("Repos"));
     await click($$('[role="option"]')[1]);
     await press(input(), "Enter", { ctrlKey: true });
-    expect(fake.command.mock.calls[0]![0]).toEqual({ type: "start_item", templateId: "builtin/review-only", repoIds: ["checkout-web"], text: "Review the diff" });
+    expect(fake.command.mock.calls[0]![0]).toEqual({ type: "start_item", workflowId: "builtin/review-only", repoIds: ["checkout-web"], text: "Review the diff" });
   });
 
-  it("shows the commands the template runs on this machine before Start: setup, then the chosen repo's checks", async () => {
-    const quickFix = setup.templates.find((t) => t.id === "builtin/quick-fix")!;
+  it("shows the commands the workflow runs on this machine before Start: setup, then the chosen repo's checks", async () => {
+    const quickFix = setup.workflows.find((t) => t.id === "builtin/quick-fix")!;
     const withSetup = {
       ...setup,
-      templates: setup.templates.map((t) => (t === quickFix ? { ...t, setup: "pnpm install", steps: t.steps.map((s, i) => (i === 1 ? { ...s, checks: { from: "repo" } } : s)) } : t)),
+      workflows: setup.workflows.map((t) => (t === quickFix ? { ...t, setup: "pnpm install", steps: t.steps.map((s, i) => (i === 1 ? { ...s, checks: { from: "repo" } } : s)) } : t)),
     } as Setup;
     await mount({ suggest: null, setup: withSetup });
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     const commands = () => $$(".np-commands code").map((el) => el.textContent);
     expect(commands()).toEqual(["pnpm install", "the repo's checks"]);
@@ -517,7 +517,7 @@ describe("New work input", () => {
   it("shows a step whose agent comes from the repo, with what it may do, before Start", async () => {
     const shared = {
       ...setup,
-      templates: setup.templates.map((t) =>
+      workflows: setup.workflows.map((t) =>
         t.id === "builtin/quick-fix"
           ? { ...t, id: "orders-api/quick-fix", steps: t.steps.map((step, i) => (i === 0 ? { ...step, agentAccess: { name: "Repo builder", owner: "repo", edit: true, commands: ["curl"], web: true } } : step)) }
           : t,
@@ -525,21 +525,21 @@ describe("New work input", () => {
     } as Setup;
     await mount({ suggest: null, setup: shared });
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     expect($$(".np-agent").map((el) => el.textContent)).toEqual(["Fix · Repo builder (from repo orders-api) · edits files · runs curl · uses the web"]);
     expect($(".np-steps")?.textContent).toContain("Fix · Repo builder");
-    // A repo's template lists only its own repo.
+    // A repo's workflow lists only its own repo.
     await click(trigger("Repos"));
     expect(options()).toEqual(["orders-api"]);
   });
 
-  it("shows the template's warnings, and asks for one repo when the template needs one", async () => {
-    const warned = { ...setup, templates: setup.templates.map((t) => (t.id === "builtin/quick-fix" ? { ...t, warnings: ["Step Fix cannot run: builder runs on ollama."] } : t)) } as Setup;
+  it("shows the workflow's warnings, and asks for one repo when the workflow needs one", async () => {
+    const warned = { ...setup, workflows: setup.workflows.map((t) => (t.id === "builtin/quick-fix" ? { ...t, warnings: ["Step Fix cannot run: builder runs on ollama."] } : t)) } as Setup;
     await mount({ suggest: null, setup: warned });
     await focusInput();
     await type(input(), "Fix it");
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     expect($(".np-warning")?.textContent).toContain("Step Fix cannot run: builder runs on ollama.");
     expect($(".np-reason")?.textContent).toBe("Choose one repo");
@@ -553,17 +553,17 @@ describe("New work input", () => {
     const fake = await mount();
     await focusInput();
     await type(input(), "5xx on checkout");
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Emergency investigator"))!);
     await press(search() ?? input(), "Enter", { metaKey: true });
-    expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "start_item", templateId: "builtin/emergency-investigator", repoIds: [], text: "5xx on checkout" }));
+    expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "start_item", workflowId: "builtin/emergency-investigator", repoIds: [], text: "5xx on checkout" }));
   });
 
   it("shows an error from start_item inline and keeps the draft", async () => {
     const fake = await mount({ commandReply: { ok: false, error: { code: "invalid_request", message: "a task needs at least one repo <b>now</b>" } } });
     await focusInput();
     await type(input(), "Fix the retry loop");
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     await click(trigger("Repos"));
     await click($$('[role="option"]')[0]);
@@ -581,7 +581,7 @@ describe("New work input", () => {
     await mount({ commandReply: { ok: false, error: { code: "not_connected", message: "x" } } });
     await focusInput();
     await type(input(), "5xx on checkout");
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Emergency investigator"))!);
     await click(start());
     expect($(".np-error")?.textContent).toBe("✕Not connected to the engine. Try again when it is back.");
@@ -592,7 +592,7 @@ describe("New work input", () => {
     await click($$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === "Review code")!);
     expect($("main h1")?.textContent).toBe("Review code");
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     await type(input(), "Fix the retry loop");
     await click(trigger("Repos"));
@@ -611,7 +611,7 @@ describe("New work input", () => {
     await click($(".filter-bar .segment[data-kind=\"done\"]"));
     expect(pressed()).toEqual(["done"]);
     await focusInput();
-    await click(trigger("Template"));
+    await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Emergency investigator"))!);
     await type(input(), "5xx on checkout");
     await click(start());
@@ -666,12 +666,12 @@ describe("opening New work", () => {
     expect(document.activeElement).toBe(input());
   });
 
-  it("opens with the template of a workflow row's '+'", async () => {
+  it("opens with the workflow of a workflow row's '+'", async () => {
     await mount();
     const button = plus("Start Plan and build");
     expect(button.hasAttribute("aria-disabled")).toBe(false);
     await click(button);
-    expect(trigger("Template").textContent).toBe("TemplatePlan and build▾");
+    expect(trigger("Workflow").textContent).toBe("WorkflowPlan and build▾");
     expect(document.activeElement).toBe(input());
   });
 
@@ -679,10 +679,10 @@ describe("opening New work", () => {
     await mount();
     await click(plus("Quick task in checkout-web"));
     expect(trigger("Repos").textContent).toBe("Reposcheckout-web▾");
-    expect(trigger("Template").textContent).toBe("TemplateChoose…▾");
+    expect(trigger("Workflow").textContent).toBe("WorkflowChoose…▾");
     // The "+" on another row changes only its own field.
     await click(plus("Start Quick fix"));
-    expect(trigger("Template").textContent).toBe("TemplateQuick fix▾");
+    expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix▾");
     expect(trigger("Repos").textContent).toBe("Reposcheckout-web▾");
   });
 });

@@ -271,7 +271,7 @@ function ItemLine({ row, scale, colour, setup, onSelectItem }: ItemLineProps) {
         </span>
       </span>
       <span role="cell" className="ins-rank-cell">
-        {row.templateId !== undefined && <WorkflowName templateId={row.templateId} setup={setup} />}
+        {row.workflowId !== undefined && <WorkflowName workflowId={row.workflowId} setup={setup} />}
       </span>
       <span role="cell" className="ins-rank-cell ins-rank-agents">
         {(row.agentIds ?? []).map((agentId) => (

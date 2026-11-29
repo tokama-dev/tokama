@@ -150,7 +150,7 @@ describe("weekly history", () => {
   const item = (): RunItem => ({
     itemId: ITEM,
     title: "Add order export",
-    templateId: "plan-and-build",
+    workflowId: "plan-and-build",
     repoIds: [],
     steps: [{ id: "build" as never, name: "Build", doneWhen: "checks pass", attempts: [{ attempt: 1, result: "passed", startedAt: NOW - 3 * DAY - MINUTE, endedAt: NOW - 3 * DAY, checks: [{ command: "pnpm test", passed: true }] }] }],
     calls: [{ ...runRow(0, NOW - 3 * DAY).call, tokens: MILLION }],
@@ -253,7 +253,7 @@ describe("weekly history", () => {
 });
 
 describe("usageItemsOf", () => {
-  const template = (steps: object[]) => ({
+  const workflow = (steps: object[]) => ({
     sha256: "a".repeat(63) + String(steps.length),
     record: { schemaVersion: 2, ref: "orders-api/quick-fix", id: "quick-fix", source: { kind: "builtin" }, name: "Quick fix", uses: { repos: { named: [] }, connections: [], commands: [] }, start: { needs: ["text"], askBeforeCloud: false, notify: false }, steps, finish: ["commit"] },
   });
@@ -262,8 +262,8 @@ describe("usageItemsOf", () => {
     ({
       id: ITEM,
       title: "Add order export",
-      templateRef: "orders-api/quick-fix",
-      template: template([step]),
+      workflowRef: "orders-api/quick-fix",
+      workflow: workflow([step]),
       repoIds: ["orders-api"],
       deleted: false,
       calls: [runRow(10, NOW - MINUTE).call],
@@ -271,14 +271,14 @@ describe("usageItemsOf", () => {
       ...over,
     }) as never;
 
-  it("reads each step's name, agent and rule from the item's template record, with its attempts and checks", () => {
+  it("reads each step's name, agent and rule from the item's workflow record, with its attempts and checks", () => {
     const [one] = usageItemsOf([stored({})], 0);
-    expect(one).toMatchObject({ itemId: ITEM, title: "Add order export", templateId: "orders-api/quick-fix", repoIds: ["orders-api"] });
+    expect(one).toMatchObject({ itemId: ITEM, title: "Add order export", workflowId: "orders-api/quick-fix", repoIds: ["orders-api"] });
     expect(one?.steps).toEqual([{ id: "build", name: "Build", agentId: "builder", doneWhen: "checks pass", attempts: [{ attempt: 1, result: "passed", startedAt: NOW - 2 * MINUTE, endedAt: NOW - MINUTE, checks: [{ command: "pnpm test", passed: true }] }] }]);
   });
 
-  it("tells a step by its id when the template record cannot be read, and still has its attempts", () => {
-    const [one] = usageItemsOf([stored({ template: { sha256: "b".repeat(64), record: { schemaVersion: 99 } } })], 0);
+  it("tells a step by its id when the workflow record cannot be read, and still has its attempts", () => {
+    const [one] = usageItemsOf([stored({ workflow: { sha256: "b".repeat(64), record: { schemaVersion: 99 } } })], 0);
     expect(one?.steps).toEqual([{ id: "build", name: "build", attempts: expect.any(Array) }]);
   });
 
@@ -295,7 +295,7 @@ describe("usageRowsOf", () => {
   const item = (n: number, fields: Partial<Fields>): Fields => ({
     id: `item_0190a000-0000-7000-8000-${String(n).padStart(12, "0")}` as ItemId,
     title: `Item ${n}`,
-    templateRef: "orders-api/quick-fix" as never,
+    workflowRef: "orders-api/quick-fix" as never,
     deleted: false,
     ...fields,
   });

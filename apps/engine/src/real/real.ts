@@ -3,7 +3,7 @@
 // The stored items are projected into the engine's MemoryItemStore as API item records, so board
 // and item replies and item_updated events take the one path the engine already has. Config is
 // read again for every setup query and before every start, so edits to repos.yaml, agents and
-// templates apply without a restart. Commands wait until restart recovery is done (the run loop
+// workflows apply without a restart. Commands wait until restart recovery is done (the run loop
 // holds them).
 import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
@@ -51,7 +51,7 @@ import {
   type Repo,
   type ReadRef,
   type RepoId,
-  type TemplateRecord,
+  type WorkflowRecord,
   type LoadedAgents,
   checkReadRepoIds,
   runsInCloud,
@@ -61,14 +61,14 @@ import {
   type Setup,
   type StepOutputResult,
   type StoredItem,
-  parseTemplateRecord,
+  parseWorkflowRecord,
   suggestRepo,
   summarizeOutput,
   supportsNoLazyFetch,
   withDeadline,
 } from "@tokama/core";
 import type { MemoryItemStore } from "../store.js";
-import { agentsFor, type Config, findTemplate, loadConfig, resolveAgent, startProblem, stepProblems, toolProblems, toSetup } from "./config.js";
+import { agentsFor, type Config, findWorkflow, loadConfig, resolveAgent, startProblem, stepProblems, toolProblems, toSetup } from "./config.js";
 import { cachedChecks, type HealthChecks } from "./health.js";
 import { cliName, cliReadiness } from "./clis.js";
 import { HelperRuns } from "./helpers.js";
@@ -167,7 +167,7 @@ export class RealEngine {
       clock: options.clock,
       processes: options.processes,
       repo: (id) => this.config.repos.find((repo) => repo.id === id),
-      agent: (_repo, id, template) => resolveAgent(agentsFor(this.config, template), id),
+      agent: (_repo, id, workflow) => resolveAgent(agentsFor(this.config, workflow), id),
       runtime,
       ...(options.recoveryGraceMs !== undefined && { recoveryGraceMs: options.recoveryGraceMs }),
       log,
@@ -285,9 +285,9 @@ export class RealEngine {
     return (await this.health.get()).clis;
   }
 
-  /** The template New work suggests for the text. */
-  async suggestTemplate(text: string): Promise<Suggestion> {
-    const startable = this.config.templates.flatMap((load) => (load.ok && startProblem(load.template) === undefined ? [load.template.ref] : []));
+  /** The workflow New work suggests for the text. */
+  async suggestWorkflow(text: string): Promise<Suggestion> {
+    const startable = this.config.workflows.flatMap((load) => (load.ok && startProblem(load.workflow) === undefined ? [load.workflow.ref] : []));
     return suggestFrom(startable, text);
   }
 
@@ -321,9 +321,9 @@ export class RealEngine {
     const output = await this.loop.stepOutput(itemId, stepIndex, attempt);
     if (!output.ok) return output;
     const item = this.options.items.get(itemId);
-    const template = item === undefined ? undefined : parseTemplateRecord(item.template.record);
+    const workflow = item === undefined ? undefined : parseWorkflowRecord(item.workflow.record);
     const stepId = item?.steps[stepIndex]?.id;
-    const def = template?.ok === true ? template.value.steps.find((step) => step.id === stepId) : undefined;
+    const def = workflow?.ok === true ? workflow.value.steps.find((step) => step.id === stepId) : undefined;
     // Built field by field: the loop's tail is for the summary only, and the reply's schema is strict.
     const { text, truncated, tail } = output.value;
     return ok({ attempt: output.value.attempt, text, truncated, summary: summarizeOutput(text, def?.doneWhen === "reviewer approves", tail) });
@@ -347,21 +347,21 @@ export class RealEngine {
   private async startItem(command: Extract<Command, { type: "start_item" }>): Promise<Result<{ itemId: StoredItem["id"] }, CommandError>> {
     const [config, health] = await Promise.all([this.reload(), this.health.get()]);
     if (!health.git.ok) return fail("invalid_request", health.git.message ?? "git cannot be used.");
-    const load = findTemplate(config, command.templateId);
-    if (load === undefined) return fail("not_found", `No template ${command.templateId}.`);
-    if (!load.ok) return fail("invalid_request", `Template ${command.templateId} does not load: ${load.problems.map((p) => `line ${p.line}: ${p.message}`).join(" ")}`);
-    const { template } = load;
-    // The default is decided here, from the template: off unless the template turns it on.
-    if (command.options?.askBeforeCloud ?? template.start.askBeforeCloud) {
+    const load = findWorkflow(config, command.workflowId);
+    if (load === undefined) return fail("not_found", `No workflow ${command.workflowId}.`);
+    if (!load.ok) return fail("invalid_request", `Workflow ${command.workflowId} does not load: ${load.problems.map((p) => `line ${p.line}: ${p.message}`).join(" ")}`);
+    const { workflow } = load;
+    // The default is decided here, from the workflow: off unless the workflow turns it on.
+    if (command.options?.askBeforeCloud ?? workflow.start.askBeforeCloud) {
       return fail("invalid_request", "Ask before cloud steps is not available yet: Tokama cannot pause before a cloud step. Start without it.");
     }
-    const problem = startProblem(template);
+    const problem = startProblem(workflow);
     if (problem !== undefined) return fail("invalid_request", problem);
     const [repoId, ...others] = command.repoIds;
-    if (repoId === undefined) return fail("invalid_request", `${template.name} needs a repo.`);
+    if (repoId === undefined) return fail("invalid_request", `${workflow.name} needs a repo.`);
     if (others.length > 0) return fail("invalid_request", "Tokama runs an item in one repo for now: choose one.");
-    if (template.source.kind === "repo" && template.source.repoId !== repoId) {
-      return fail("invalid_request", `${template.ref} belongs to repo ${template.source.repoId} and runs only there.`);
+    if (workflow.source.kind === "repo" && workflow.source.repoId !== repoId) {
+      return fail("invalid_request", `${workflow.ref} belongs to repo ${workflow.source.repoId} and runs only there.`);
     }
     const repo = config.repos.find((candidate) => candidate.id === repoId);
     if (repo === undefined) return fail("not_found", `No repo ${repoId}.`);
@@ -372,15 +372,15 @@ export class RealEngine {
       if (!partial.ok) return fail("invalid_request", `Tokama could not check whether ${repo.id} is a partial clone: ${partial.error.message}`);
       if (partial.value) return fail("invalid_request", "This repo is a partial clone. Update git to 2.44 or newer to use it.");
     }
-    const agents = agentsFor(config, template);
-    const steps = stepProblems(template, agents);
+    const agents = agentsFor(config, workflow);
+    const steps = stepProblems(workflow, agents);
     if (steps.length > 0) return fail("invalid_request", steps.join(" "));
     // The tool of each step must be ready: the last health check answers, no new probe runs at Start.
-    const tools = toolProblems(template, agents, health.clis);
+    const tools = toolProblems(workflow, agents, health.clis);
     if (tools.length > 0) return fail("invalid_request", tools.join(" "));
-    const reads = await this.readsFor(command, template, repoId, agents, config, health.git.version ?? "");
+    const reads = await this.readsFor(command, workflow, repoId, agents, config, health.git.version ?? "");
     if (!reads.ok) return reads;
-    const started = await this.loop.startItem({ template, repoId, text: command.text, ...(reads.value.length > 0 && { reads: reads.value }) });
+    const started = await this.loop.startItem({ workflow, repoId, text: command.text, ...(reads.value.length > 0 && { reads: reads.value }) });
     return started.ok ? ok({ itemId: started.value }) : started;
   }
 
@@ -390,7 +390,7 @@ export class RealEngine {
    */
   private async readsFor(
     command: Extract<Command, { type: "start_item" }>,
-    template: TemplateRecord,
+    workflow: WorkflowRecord,
     mainRepoId: RepoId,
     agents: LoadedAgents,
     config: Config,
@@ -398,17 +398,17 @@ export class RealEngine {
   ): Promise<Result<ReadRef[], CommandError>> {
     const ids = command.readRepoIds ?? [];
     if (ids.length === 0) return ok([]);
-    const stepAgents = template.steps.flatMap((step) => {
+    const stepAgents = workflow.steps.flatMap((step) => {
       const agent = resolveAgent(agents, step.agentId);
       return agent !== undefined && !("problem" in agent) ? [agent] : [];
     });
     // Only Claude Code's file tools stay inside the item's folder; another CLI could read the repos' uncommitted work.
     if (stepAgents.some((agent) => agent.cliId !== "claude-code")) {
-      return fail("reads_not_allowed", `${template.name} reads other repos only on Claude Code for now: one of its agents runs on another CLI.`);
+      return fail("reads_not_allowed", `${workflow.name} reads other repos only on Claude Code for now: one of its agents runs on another CLI.`);
     }
     const cloud = stepAgents.some((agent) => runsInCloud(agent.cliId));
     // No repo is local-only in repos.yaml yet; the check is the one a later setting plugs into.
-    const checked = checkReadRepoIds({ template, mainRepoId, readRepoIds: ids, repo: (id) => (config.repos.some((repo) => repo.id === id) ? { id } : undefined), cloud });
+    const checked = checkReadRepoIds({ workflow, mainRepoId, readRepoIds: ids, repo: (id) => (config.repos.some((repo) => repo.id === id) ? { id } : undefined), cloud });
     if (!checked.ok) return fail(checked.error.code, checked.error.message);
     const reads: ReadRef[] = [];
     for (const id of checked.value) {

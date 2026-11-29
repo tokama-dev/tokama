@@ -5,7 +5,7 @@
 // parser returns (ids branded).
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
-import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, TemplateRefSchema } from "./ids.js";
+import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, WorkflowRefSchema } from "./ids.js";
 import { CheckTrialSchema, HelperRunRequestSchema, HelperRunSchema, HelperSummarySchema, MAX_TRIAL_CHECKS } from "./helpers.js";
 import {
   DiagnosticReportSchema,
@@ -26,7 +26,7 @@ import { ItemChangeSchema, ItemDiffSchema } from "./diff.js";
 import { MAX_NOTE_CHARS } from "./item-log.js";
 import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
-import { MAX_TEMPLATE_ENTRIES, TemplateDetailSchema, TemplateEntrySchema, TemplateFileKeySchema } from "./template-files.js";
+import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
 export const API_VERSION = 19;
 
@@ -45,12 +45,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // `text` is the description or the pasted alert; the engine derives the title from it.
   z.strictObject({
     type: z.literal("start_item"),
-    /** The template's ref: `<repo>/<id>` or `builtin/<id>`. */
-    templateId: TemplateRefSchema,
+    /** The workflow's ref: `<repo>/<id>` or `builtin/<id>`. */
+    workflowId: WorkflowRefSchema,
     repoIds: z.array(RepoIdSchema).max(20),
     /**
      * Other repos the item reads, read-only, at the last commit of each one's base branch: only
-     * for a template that reads (the built-in Ask). Distinct, and not the item's own repo.
+     * for a workflow that reads (the built-in Ask). Distinct, and not the item's own repo.
      * Refusal codes: `reads_not_allowed`, `too_many_reads`, `read_repo_unknown`,
      * `read_repo_unusable`, `read_repo_local_only`.
      */
@@ -60,7 +60,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
       .strictObject({
         /**
          * Wait for approval before each step that sends data to a cloud agent. The engine decides
-         * the default: the template's own setting, which is off unless the template turns it on.
+         * the default: the workflow's own setting, which is off unless the workflow turns it on.
          */
         askBeforeCloud: z.boolean().optional(),
         /** Send a desktop notification when the item needs you or ends. */
@@ -201,23 +201,23 @@ export const MAX_BOARD_COUNTS = 10_000;
  */
 export const BoardCountSchema = z.strictObject({
   day: LocalDaySchema.nullable(),
-  templateId: TemplateRefSchema,
+  workflowId: WorkflowRefSchema,
   repoIds: z.array(RepoIdSchema),
   done: z.int().nonnegative(),
   failed: z.int().nonnegative(),
 });
 
 export const QuerySchema = z.discriminatedUnion("type", [
-  /** What is set up on this machine: repos, connections, agents and templates. */
+  /** What is set up on this machine: repos, connections, agents and workflows. */
   z.strictObject({ type: z.literal("setup") }),
   /** The open items (needs you, running, queued) in board order, and the finished ones as counts; item_list pages the finished rows. */
   z.strictObject({ type: z.literal("board") }),
   /**
    * One page of one group of the work list, newest start first, scoped like the sidebar view
-   * (`repo` or `template`). `since` (a local day) limits done and failed items to those started
+   * (`repo` or `workflow`). `since` (a local day) limits done and failed items to those started
    * on or after it; live groups ignore it. `endedAfter` (epoch ms) limits done and failed items to
    * those that ended at or after it, whenever they started; an item with no end time is left out,
-   * and live groups ignore it. `q` matches the title, a repo id, the template's name,
+   * and live groups ignore it. `q` matches the title, a repo id, the workflow's name,
    * and the id or name of any step's agent, ignoring case. `before` is the `nextCursor` of the
    * page before.
    */
@@ -227,7 +227,7 @@ export const QuerySchema = z.discriminatedUnion("type", [
     since: LocalDaySchema.optional(),
     endedAfter: EpochMsSchema.optional(),
     repo: RepoIdSchema.optional(),
-    template: TemplateRefSchema.optional(),
+    workflow: WorkflowRefSchema.optional(),
     q: z.string().max(MAX_LIST_SEARCH).optional(),
     before: ListCursorSchema.optional(),
     limit: z.int().min(1).max(MAX_LIST_PAGE),
@@ -250,8 +250,8 @@ export const QuerySchema = z.discriminatedUnion("type", [
    * desktop's main process asks; it never passes the path on to its window.
    */
   z.strictObject({ type: z.literal("attempt_file"), ...attemptKey, file: AttemptFileSchema }),
-  /** The template the engine suggests for New work text, by ref; `templateId` is null when none fits. */
-  z.strictObject({ type: z.literal("suggest_template"), text: z.string().max(4000) }),
+  /** The workflow the engine suggests for New work text, by ref; `workflowId` is null when none fits. */
+  z.strictObject({ type: z.literal("suggest_workflow"), text: z.string().max(4000) }),
   /** What the engine proposes for a folder before add_repo: id, base branch and checks. */
   z.strictObject({ type: z.literal("suggest_repo"), path: folderPath }),
   /** The branches to offer as the base branch of an added repo, as suggest_repo lists them for a folder. */
@@ -260,10 +260,10 @@ export const QuerySchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("agents_list") }),
   /** Each AI CLI: whether it is found and logged in, and what Tokama runs, read-only. */
   z.strictObject({ type: z.literal("ai_clis") }),
-  /** Every template file the engine finds, loaded or not, read again from disk. */
-  z.strictObject({ type: z.literal("templates") }),
-  /** One template file in full: the template, its problems with line numbers, and its text. */
-  TemplateFileKeySchema.extend({ type: z.literal("template_detail") }),
+  /** Every workflow file the engine finds, loaded or not, read again from disk. */
+  z.strictObject({ type: z.literal("workflows") }),
+  /** One workflow file in full: the workflow, its problems with line numbers, and its text. */
+  WorkflowFileKeySchema.extend({ type: z.literal("workflow_detail") }),
   /**
    * Plan windows per AI CLI, and tokens and estimated cost by day, workflow, item, model and repo
    * over the last `range` days. `scope` defaults to `tokama`. `window` picks the weekly window the
@@ -307,7 +307,7 @@ export const EventSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("item_activity"), activity: ItemActivitySchema }),
   /** An agent call was recorded or a plan window was read again: run the usage query again. */
   z.strictObject({ type: z.literal("usage_changed") }),
-  /** Repos, connections, agents or templates changed: run the setup query again. */
+  /** Repos, connections, agents or workflows changed: run the setup query again. */
   z.strictObject({ type: z.literal("setup_changed") }),
   /** Diagnostics entries were recorded or deleted: run the diagnostics queries again. */
   z.strictObject({ type: z.literal("diagnostics_changed") }),
@@ -406,14 +406,14 @@ export const QueryResultSchemas = {
   attempt_checks: AttemptChecksSchema,
   attempt_log: AttemptLogSchema,
   attempt_file: z.strictObject({ path: z.string().min(1).max(4096) }),
-  // `reason` says why the template is suggested, when the text is the reason: "question" for Ask.
-  suggest_template: z.strictObject({ templateId: TemplateRefSchema.nullable(), reason: z.literal("question").optional() }),
+  // `reason` says why the workflow is suggested, when the text is the reason: "question" for Ask.
+  suggest_workflow: z.strictObject({ workflowId: WorkflowRefSchema.nullable(), reason: z.literal("question").optional() }),
   suggest_repo: RepoSuggestionSchema,
   repo_branches: z.strictObject(BranchListShape),
   agents_list: AgentsListSchema,
   ai_clis: AiCliListSchema,
-  templates: z.strictObject({ templates: z.array(TemplateEntrySchema).max(MAX_TEMPLATE_ENTRIES) }),
-  template_detail: TemplateDetailSchema,
+  workflows: z.strictObject({ workflows: z.array(WorkflowEntrySchema).max(MAX_WORKFLOW_ENTRIES) }),
+  workflow_detail: WorkflowDetailSchema,
   usage: UsageReportSchema,
   machine: MachineReportSchema,
   diagnostics_list: DiagnosticsListSchema,
@@ -466,7 +466,7 @@ export const COMMAND_ERROR_CODES = [
   "cloud_not_accepted",
   /** Too many helper runs, or a check trial, already run; or another change to an agent file is still being written. */
   "busy",
-  /** `start_item` carried `readRepoIds` for a template that cannot read other repos. */
+  /** `start_item` carried `readRepoIds` for a workflow that cannot read other repos. */
   "reads_not_allowed",
   /** `start_item` carried more `readRepoIds` than an item may read. */
   "too_many_reads",
@@ -474,7 +474,7 @@ export const COMMAND_ERROR_CODES = [
   "read_repo_unknown",
   /** A repo in `readRepoIds` cannot be read now: its folder is gone, or its base branch has no commit. */
   "read_repo_unusable",
-  /** A repo in `readRepoIds` keeps its code on this machine and a step of the template runs on a cloud agent. */
+  /** A repo in `readRepoIds` keeps its code on this machine and a step of the workflow runs on a cloud agent. */
   "read_repo_local_only",
 ] as const;
 
@@ -677,13 +677,13 @@ export type AttemptChecksResult = QueryResult<"attempt_checks">;
 export type AttemptLogResult = QueryResult<"attempt_log">;
 export type AttemptFileResult = QueryResult<"attempt_file">;
 export type SetupResult = QueryResult<"setup">;
-export type SuggestTemplateResult = QueryResult<"suggest_template">;
+export type SuggestWorkflowResult = QueryResult<"suggest_workflow">;
 export type SuggestRepoResult = QueryResult<"suggest_repo">;
 export type RepoBranchesResult = QueryResult<"repo_branches">;
 export type AgentsListResult = QueryResult<"agents_list">;
 export type AiClisResult = QueryResult<"ai_clis">;
-export type TemplatesResult = QueryResult<"templates">;
-export type TemplateDetailResult = QueryResult<"template_detail">;
+export type WorkflowsResult = QueryResult<"workflows">;
+export type WorkflowDetailResult = QueryResult<"workflow_detail">;
 export type UsageResult = QueryResult<"usage">;
 export type MachineResult = QueryResult<"machine">;
 export type DiagnosticsListResult = QueryResult<"diagnostics_list">;

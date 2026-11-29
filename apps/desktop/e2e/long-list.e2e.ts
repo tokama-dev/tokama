@@ -39,7 +39,7 @@ flow(
 
     // The search goes to the engine and finds one item by its number, also in older pages.
     await scroller.evaluate((el) => el.scrollTo(0, 0));
-    const search = page.getByRole("textbox", { name: "Search work by title, repo, template or agent" });
+    const search = page.getByRole("textbox", { name: "Search work by title, repo, workflow or agent" });
     await search.fill("(#12)");
     await page.locator(".search-count").getByText("1").waitFor();
     expect(await page.locator(".search-count").textContent()).toBe("1 result");

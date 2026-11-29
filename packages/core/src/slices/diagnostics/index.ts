@@ -14,7 +14,7 @@ export {
   runFailureReason,
   type StepSignature,
   stepRef,
-  workflowRef,
+  workflowEventRef,
   type WorkflowSubject,
 } from "./events.js";
 export { cleanStack, describeThrown, fingerprint, nameOfStack, PLACEHOLDERS, redactText, type RedactionContext, stackWithoutMessage } from "./redact.js";

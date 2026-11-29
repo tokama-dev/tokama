@@ -48,7 +48,7 @@ interface FlowStep {
 }
 
 interface Flow {
-  readonly templateId: string;
+  readonly workflowId: string;
   /** Earlier items of the workflow, so the history has more than the sample board's own items. */
   readonly titles: readonly string[];
   readonly items: number;
@@ -66,7 +66,7 @@ const SENT_BACK = new Set([3, 9, 17, 25, 33, 41]);
 
 const FLOWS: readonly Flow[] = [
   {
-    templateId: "builtin/plan-and-build",
+    workflowId: "builtin/plan-and-build",
     titles: [
       "Add order export endpoint",
       "Upgrade the Postgres driver in orders-api",
@@ -84,19 +84,19 @@ const FLOWS: readonly Flow[] = [
     ],
   },
   {
-    templateId: "builtin/quick-change",
+    workflowId: "builtin/quick-change",
     titles: ["Rename the retry setting", "Update the README badge", "Bump the lint rule", "Tidy the order status labels"],
     items: 40,
     steps: [{ id: "change", name: "Change", agentId: "local-builder", doneWhen: "you approve", cliId: "claude-code", pool: [[SONNET, 31], [HAIKU, 9]] }],
   },
   {
-    templateId: "builtin/quick-fix",
+    workflowId: "builtin/quick-fix",
     titles: ["Flaky inventory sync test", "Typo in the refund email", "Wrong currency on the cart total"],
     items: 20,
     steps: [{ id: "fix", name: "Fix", agentId: "local-builder", doneWhen: "agent finishes", cliId: "ollama", pool: only(LOCAL, 20) }],
   },
   {
-    templateId: "builtin/emergency-investigator",
+    workflowId: "builtin/emergency-investigator",
     titles: ["Orders API returns 500 after deploy", "Checkout latency spike", "Payment webhook timeouts", "Inventory sync stalls at night"],
     items: 14,
     steps: [
@@ -107,7 +107,7 @@ const FLOWS: readonly Flow[] = [
     ],
   },
   {
-    templateId: "builtin/db-slow-query",
+    workflowId: "builtin/db-slow-query",
     titles: ["Slow query on order_items", "Slow search on customers", "Lock waits on stock_levels"],
     items: 10,
     steps: [
@@ -117,7 +117,7 @@ const FLOWS: readonly Flow[] = [
     ],
   },
   {
-    templateId: "builtin/review-only",
+    workflowId: "builtin/review-only",
     titles: ["Review the refund change", "Review the currency fix"],
     items: 6,
     steps: [{ id: "review", name: "Review", agentId: "reviewer", doneWhen: "reviewer approves", cliId: "codex-cli", pool: only("gpt-5-codex", 6) }],
@@ -187,7 +187,7 @@ export function sampleUsageItems(setup: Setup, board: readonly ItemRecord[], now
       const next = random(f * 100_003 + k * 7919 + 11);
       const spread = (((k + 1) * GOLDEN + f * 0.37) % 1) ** 2;
       const daysAgo = k === 0 ? 0 : Math.min(DAYS - 1, Math.floor(DAYS * spread));
-      const repo = repoId(flow.templateId.endsWith("plan-and-build") && k % 3 === 2 ? "checkout-web" : "orders-api");
+      const repo = repoId(flow.workflowId.endsWith("plan-and-build") && k % 3 === 2 ? "checkout-web" : "orders-api");
       const modelFor = (step: FlowStep) => {
         const n = runsMade.get(step.id) ?? 0;
         runsMade.set(step.id, n + 1);
@@ -289,7 +289,7 @@ export function sampleUsageItems(setup: Setup, board: readonly ItemRecord[], now
       items.push({
         itemId,
         title,
-        templateId: flow.templateId,
+        workflowId: flow.workflowId,
         repoIds: [repo],
         calls,
         steps: flow.steps.map((step) => ({ id: step.id as StepId, name: step.name, agentId: step.agentId as AgentId, doneWhen: step.doneWhen, attempts: attempts.get(step.id) ?? [] })),

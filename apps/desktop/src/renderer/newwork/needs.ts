@@ -1,17 +1,17 @@
-// What New work needs before it can start, and the small texts it derives from a template.
-// The template's `start.needs` says whether Start asks for a repo; for now an item runs in exactly
+// What New work needs before it can start, and the small texts it derives from a workflow.
+// The workflow's `start.needs` says whether Start asks for a repo; for now an item runs in exactly
 // one, and always starts from a description. Pure functions of the setup and the form, so the rules are testable without the screen.
-import type { AgentSummary, AiCliId, AiCliState, ConnectionSummary, ItemKind, RepoSummary, TemplateStep, TemplateSummary } from "@tokama/core";
+import type { AgentSummary, AiCliId, AiCliState, ConnectionSummary, ItemKind, RepoSummary, WorkflowStep, WorkflowSummary } from "@tokama/core";
 import { backendOf } from "../brand/backends/index.js";
 import { stepAgent } from "../drawer/describe.js";
-import { CHANGES_CODE_NOTE, READ_ONLY_NOTE } from "../templates/describe.js";
+import { CHANGES_CODE_NOTE, READ_ONLY_NOTE } from "../workflows/describe.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { canRun, runsOnSentence, toolName } from "../tools.js";
 import { showsCodexNote } from "../ui/CodexNote.js";
 import { type Mark, markOf } from "../ui/status.js";
 
 export const NEEDS = {
-  template: "Choose a template",
+  workflow: "Choose a workflow",
   text: "Describe the work or paste an alert",
   repo: "Choose one repo",
 } as const;
@@ -20,27 +20,27 @@ export const NEEDS = {
 export const toolsMissing = (count: number): string => (count === 1 ? "1 AI tool is missing" : `${count} AI tools are missing`);
 
 export interface Form {
-  readonly template: TemplateSummary | undefined;
+  readonly workflow: WorkflowSummary | undefined;
   readonly text: string;
   readonly repoIds: readonly string[];
 }
 
 /** Why Start is not possible yet, in the order the form is filled; undefined when it is. */
 export function missing(form: Form): string | undefined {
-  if (form.template === undefined) return NEEDS.template;
+  if (form.workflow === undefined) return NEEDS.workflow;
   // Every item starts from a description, and runs in one repo for now: the engine refuses others.
   if (form.text.trim() === "") return NEEDS.text;
-  if (needsRepo(form.template) && form.repoIds.length !== 1) return NEEDS.repo;
+  if (needsRepo(form.workflow) && form.repoIds.length !== 1) return NEEDS.repo;
   return undefined;
 }
 
-/** Whether the template needs a repo. */
-export const needsRepo = (template: Pick<TemplateSummary, "start"> | undefined): boolean =>
-  template !== undefined && (template.start.needs.includes("repo") || template.start.needs.includes("repos"));
+/** Whether the workflow needs a repo. */
+export const needsRepo = (workflow: Pick<WorkflowSummary, "start"> | undefined): boolean =>
+  workflow !== undefined && (workflow.start.needs.includes("repo") || workflow.start.needs.includes("repos"));
 
-/** The repos a template can run on: a repo's own template runs only in that repo; a built-in in any. */
-export function reposFor(template: Pick<TemplateSummary, "id"> | undefined, repos: readonly RepoSummary[]): readonly RepoSummary[] {
-  const owner = template?.id.split("/")[0];
+/** The repos a workflow can run on: a repo's own workflow runs only in that repo; a built-in in any. */
+export function reposFor(workflow: Pick<WorkflowSummary, "id"> | undefined, repos: readonly RepoSummary[]): readonly RepoSummary[] {
+  const owner = workflow?.id.split("/")[0];
   return owner === undefined || owner === "builtin" ? repos : repos.filter((repo) => repo.id === owner);
 }
 
@@ -49,8 +49,8 @@ export function reposFor(template: Pick<TemplateSummary, "id"> | undefined, repo
  * built-in kind: one shared by a repo, or one that may run commands or use the web. What is shown
  * is what the engine would run.
  */
-export function agentLines(template: TemplateSummary, repoOwner = template.id.split("/")[0]): string[] {
-  return template.steps.flatMap((step) => {
+export function agentLines(workflow: WorkflowSummary, repoOwner = workflow.id.split("/")[0]): string[] {
+  return workflow.steps.flatMap((step) => {
     const access = step.agentAccess;
     if (access === undefined || (access.owner !== "repo" && access.commands.length === 0 && !access.web)) return [];
     const owner = access.owner === "repo" ? `from repo ${repoOwner}` : access.owner === "personal" ? "yours" : "built in";
@@ -60,14 +60,14 @@ export function agentLines(template: TemplateSummary, repoOwner = template.id.sp
 }
 
 /**
- * The commands the template runs on this machine with the engineer's rights: its setup command,
- * then each step's checks (the template's own, or the chosen repo's). A step that runs the repo's
+ * The commands the workflow runs on this machine with the engineer's rights: its setup command,
+ * then each step's checks (the workflow's own, or the chosen repo's). A step that runs the repo's
  * checks before a repo is chosen shows that it will.
  */
-export function commandsOf(template: TemplateSummary, repos: readonly RepoSummary[], repoIds: readonly string[]): string[] {
-  const commands: string[] = template.setup === undefined ? [] : [template.setup];
+export function commandsOf(workflow: WorkflowSummary, repos: readonly RepoSummary[], repoIds: readonly string[]): string[] {
+  const commands: string[] = workflow.setup === undefined ? [] : [workflow.setup];
   const chosen = repos.filter((repo) => repoIds.includes(repo.id));
-  for (const step of template.steps) {
+  for (const step of workflow.steps) {
     if (step.checks === undefined) continue;
     if ("commands" in step.checks) commands.push(...step.checks.commands);
     else if (chosen.length === 0) commands.push("the repo's checks");
@@ -82,12 +82,12 @@ export const KIND_GROUPS: readonly { readonly kind: ItemKind; readonly heading: 
 ];
 
 /**
- * What a template does to code: a task changes the repo; an investigation is "read-only", unless a
+ * What a workflow does to code: a task changes the repo; an investigation is "read-only", unless a
  * step's agent may run commands, which can write files: then no promise is made.
  */
-export function noteOf(template: Pick<TemplateSummary, "kind" | "steps">): string | undefined {
-  if (template.kind === "task") return CHANGES_CODE_NOTE;
-  return template.steps.some((step) => (step.agentAccess?.commands.length ?? 0) > 0) ? undefined : READ_ONLY_NOTE;
+export function noteOf(workflow: Pick<WorkflowSummary, "kind" | "steps">): string | undefined {
+  if (workflow.kind === "task") return CHANGES_CODE_NOTE;
+  return workflow.steps.some((step) => (step.agentAccess?.commands.length ?? 0) > 0) ? undefined : READ_ONLY_NOTE;
 }
 
 /** One step of the steps line: what it is called, who runs it and on which AI tool. */
@@ -104,11 +104,11 @@ export interface StepSegment {
   readonly agentName: string;
 }
 
-/** The template's steps, each as step, agent and tool: "Plan · Architect · Claude Code", "Run checks · Tokama". */
-export function stepSegments(template: TemplateSummary, agents: readonly AgentSummary[]): StepSegment[] {
-  return template.steps.map((step) => {
+/** The workflow's steps, each as step, agent and tool: "Plan · Architect · Claude Code", "Run checks · Tokama". */
+export function stepSegments(workflow: WorkflowSummary, agents: readonly AgentSummary[]): StepSegment[] {
+  return workflow.steps.map((step) => {
     const agent = stepAgent(step, agents);
-    // The agent the engine resolved for this template wins over a same-id agent in the list.
+    // The agent the engine resolved for this workflow wins over a same-id agent in the list.
     const name = step.agentAccess?.name ?? agent.name;
     const cliId = step.agentId === undefined ? undefined : (step.agentTool?.cliId ?? step.agentAccess?.cliId ?? agent.cliId);
     return {
@@ -123,12 +123,12 @@ export function stepSegments(template: TemplateSummary, agents: readonly AgentSu
 }
 
 /** The steps line as plain text, for the title of the line and for tests. */
-export const stepsLine = (template: TemplateSummary, agents: readonly AgentSummary[]): string =>
-  stepSegments(template, agents)
+export const stepsLine = (workflow: WorkflowSummary, agents: readonly AgentSummary[]): string =>
+  stepSegments(workflow, agents)
     .map((segment) => [segment.step, segment.agent, segment.cliId === undefined ? undefined : toolName(segment.cliId)].filter((part) => part !== undefined).join(" · "))
     .join(" → ");
 
-/** An AI tool the template needs that cannot run work now, said once for all the agents on it. */
+/** An AI tool the workflow needs that cannot run work now, said once for all the agents on it. */
 export interface ToolProblem {
   readonly text: string;
   readonly cliId: AiCliId;
@@ -140,12 +140,12 @@ export interface ToolProblem {
 }
 
 /**
- * The tools the template's agents run on that are not ready, one line per tool and reason. One agent gets the
+ * The tools the workflow's agents run on that are not ready, one line per tool and reason. One agent gets the
  * engine's own sentence; several on the same tool share a sentence that names them all. Nothing switches by itself.
  */
-export function toolProblems(template: Pick<TemplateSummary, "steps">): ToolProblem[] {
+export function toolProblems(workflow: Pick<WorkflowSummary, "steps">): ToolProblem[] {
   const groups = new Map<string, { cliId: AiCliId; state: AiCliState; sentences: Set<string>; names: string[]; targets: AgentTarget[] }>();
-  for (const step of template.steps) {
+  for (const step of workflow.steps) {
     const tool = step.agentTool;
     if (tool === undefined || canRun(tool.state) || step.agentId === undefined) continue;
     const key = `${tool.cliId}:${tool.state}`;
@@ -168,20 +168,20 @@ export function toolProblems(template: Pick<TemplateSummary, "steps">): ToolProb
   });
 }
 
-/** The template's connections as "App Insights · prod (query)", each by the name the setup gives it. */
-export function usesOf(template: TemplateSummary, connections: readonly ConnectionSummary[]): string[] {
-  return template.connections.map((use) => `${connections.find((connection) => connection.id === use.connectionId)?.name ?? use.connectionId} (${use.access})`);
+/** The workflow's connections as "App Insights · prod (query)", each by the name the setup gives it. */
+export function usesOf(workflow: WorkflowSummary, connections: readonly ConnectionSummary[]): string[] {
+  return workflow.connections.map((use) => `${connections.find((connection) => connection.id === use.connectionId)?.name ?? use.connectionId} (${use.access})`);
 }
 
-/** The built-in template for repos without checks: the engineer approves the diff instead. */
+/** The built-in workflow for repos without checks: the engineer approves the diff instead. */
 export const QUICK_CHANGE_ID = "builtin/quick-change";
 export const ASK_ID = "builtin/ask";
 
 /** The most repos an item reads besides its own. */
 export const MAX_READS = 2;
 
-/** Whether the template may read other repos, read-only: in the alpha only Ask. */
-export const readsAllowed = (template: Pick<TemplateSummary, "id"> | undefined): boolean => template?.id === ASK_ID;
+/** Whether the workflow may read other repos, read-only: in the alpha only Ask. */
+export const readsAllowed = (workflow: Pick<WorkflowSummary, "id"> | undefined): boolean => workflow?.id === ASK_ID;
 
 /** Who reads the code of the chosen repos, and where that agent runs. */
 export interface Reader {
@@ -193,9 +193,9 @@ export interface Reader {
   readonly claudeCode: boolean;
 }
 
-/** The agent of the template's first step that has one; none for a template of Tokama's own steps. */
-export function readerOf(template: { readonly steps: readonly Pick<TemplateStep, "agentId" | "data">[] } | undefined, agents: readonly AgentSummary[]): Reader | undefined {
-  const steps = template?.steps.filter((step) => step.agentId !== undefined) ?? [];
+/** The agent of the workflow's first step that has one; none for a workflow of Tokama's own steps. */
+export function readerOf(workflow: { readonly steps: readonly Pick<WorkflowStep, "agentId" | "data">[] } | undefined, agents: readonly AgentSummary[]): Reader | undefined {
+  const steps = workflow?.steps.filter((step) => step.agentId !== undefined) ?? [];
   const first = steps[0];
   if (first === undefined) return undefined;
   const agent = stepAgent(first, agents);
@@ -272,7 +272,7 @@ export interface ReadFacts {
 }
 
 /** What is read and sent, per repo, for the main repo and the repos picked to read; undefined while nothing is picked. */
-export function readFacts(repos: readonly RepoSummary[], mainId: string | undefined, picks: readonly string[], reader: Reader | undefined, templateName: string): ReadFacts | undefined {
+export function readFacts(repos: readonly RepoSummary[], mainId: string | undefined, picks: readonly string[], reader: Reader | undefined, workflowName: string): ReadFacts | undefined {
   if (mainId === undefined || picks.length === 0) return undefined;
   const sent = reader === undefined ? "code the agent reads" : reader.cloud ? `code the agent reads → ${reader.backend}` : "code the agent reads stays on this computer";
   const lines: ReadLine[] = [mainId, ...picks].map((id, index) => {
@@ -284,24 +284,24 @@ export function readFacts(repos: readonly RepoSummary[], mainId: string | undefi
     return { id, part, sent, ...(problem !== undefined && { problem }) };
   });
   const removable = lines.filter((line) => line.part === "also read" && line.problem !== undefined).map((line) => line.id);
-  const refusal = reader !== undefined && !reader.claudeCode ? `${templateName} reads other repos only on Claude Code for now: ${reader.name} runs on ${reader.backend}.` : undefined;
+  const refusal = reader !== undefined && !reader.claudeCode ? `${workflowName} reads other repos only on Claude Code for now: ${reader.name} runs on ${reader.backend}.` : undefined;
   const stuck = lines.find((line) => line.problem !== undefined);
   const reason = refusal ?? (removable.length > 0 ? `Fix or remove ${list.format(removable)} to start.` : stuck === undefined ? undefined : `${stuck.id}: ${stuck.problem?.text}`);
-  return { lines, changes: `nothing · ${templateName} is read-only in all ${lines.length} repos`, refusal, removable, reason };
+  return { lines, changes: `nothing · ${workflowName} is read-only in all ${lines.length} repos`, refusal, removable, reason };
 }
 
 /**
  * The way out of a refused read, in words: remove the repos that cannot be read (or fix a missing
  * folder), and when the cause is a cloud agent say so. The count is how many repos the item then reads.
  */
-export function wayOut(facts: ReadFacts, reader: Reader | undefined, templateName: string): { readonly text: string; readonly settings: boolean; readonly remaining: number } | undefined {
+export function wayOut(facts: ReadFacts, reader: Reader | undefined, workflowName: string): { readonly text: string; readonly settings: boolean; readonly remaining: number } | undefined {
   // Removing repos does not help when the agent cannot read other repos at all, or the item's own repo cannot be read.
   if (facts.removable.length === 0 || facts.refusal !== undefined || facts.lines[0]?.problem !== undefined) return undefined;
   const names = new Intl.ListFormat("en", { type: "disjunction" }).format(facts.removable);
   const kinds = new Set(facts.lines.filter((line) => facts.removable.includes(line.id)).map((line) => line.problem?.kind));
   const settings = kinds.has("missing");
   const cloud = kinds.has("local_only") && reader !== undefined ? `${reader.name} runs on ${reader.backend}, in the cloud. ` : "";
-  const text = kinds.has("local_only") && !settings ? `${cloud}Remove ${names}, or give ${templateName} an agent that runs on this computer.` : `${cloud}Remove ${names}${settings ? ", or set its new folder in" : "."}`;
+  const text = kinds.has("local_only") && !settings ? `${cloud}Remove ${names}, or give ${workflowName} an agent that runs on this computer.` : `${cloud}Remove ${names}${settings ? ", or set its new folder in" : "."}`;
   return { text, settings, remaining: facts.lines.length - facts.removable.length };
 }
 
@@ -311,23 +311,23 @@ export function namedIn(message: string, ids: readonly string[]): readonly strin
 }
 
 export interface NoChecks {
-  /** Why the template cannot run on the chosen repo. */
+  /** Why the workflow cannot run on the chosen repo. */
   readonly reason: string;
-  /** The template to use instead, when the setup has it. */
-  readonly instead?: TemplateSummary;
+  /** The workflow to use instead, when the setup has it. */
+  readonly instead?: WorkflowSummary;
 }
 
 /**
- * A template with a step that runs the repo's checks cannot run on a chosen repo that lists none:
- * the reason, and Quick change to use instead. Undefined when the template can run.
+ * A workflow with a step that runs the repo's checks cannot run on a chosen repo that lists none:
+ * the reason, and Quick change to use instead. Undefined when the workflow can run.
  */
-export function noChecks(template: TemplateSummary | undefined, repos: readonly RepoSummary[], repoIds: readonly string[], templates: readonly TemplateSummary[]): NoChecks | undefined {
-  if (template === undefined || !template.steps.some((step) => step.checks !== undefined && "from" in step.checks)) return undefined;
+export function noChecks(workflow: WorkflowSummary | undefined, repos: readonly RepoSummary[], repoIds: readonly string[], workflows: readonly WorkflowSummary[]): NoChecks | undefined {
+  if (workflow === undefined || !workflow.steps.some((step) => step.checks !== undefined && "from" in step.checks)) return undefined;
   const bare = repos.find((repo) => repoIds.includes(repo.id) && repo.checks.length === 0);
   if (bare === undefined) return undefined;
-  const instead = templates.find((candidate) => candidate.id === QUICK_CHANGE_ID && candidate.id !== template.id);
+  const instead = workflows.find((candidate) => candidate.id === QUICK_CHANGE_ID && candidate.id !== workflow.id);
   return {
-    reason: `${template.name} runs the repo's checks, and ${bare.id} lists none, so it can't run there.`,
+    reason: `${workflow.name} runs the repo's checks, and ${bare.id} lists none, so it can't run there.`,
     ...(instead !== undefined && { instead }),
   };
 }

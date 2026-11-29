@@ -1,4 +1,4 @@
-// The run loop: drives an item through its template, one step and one attempt at a time, and
+// The run loop: drives an item through its workflow, one step and one attempt at a time, and
 // writes every state change to the item's log before it acts on it.
 //
 // The log is the state. Each step of the loop reads the folded item and returns what to do next;
@@ -28,9 +28,9 @@ import {
   MAX_NOTE_CHARS,
   MAX_STEP_OUTPUT_BYTES,
   newId,
-  newerTemplateRecordMessage,
+  newerWorkflowRecordMessage,
   REQUEST_CHANGES_ID,
-  parseTemplateRecord,
+  parseWorkflowRecord,
   type AttemptChecksResult,
   type AttemptFile,
   type AttemptLogResult,
@@ -55,8 +55,8 @@ import {
   type StoredDecision,
   type StoredItem,
   type StoredStep,
-  type TemplateRecord,
-  type TemplateStepDef,
+  type WorkflowRecord,
+  type WorkflowStepDef,
   type RunFailure,
   type SetupFailed,
   terminalText,
@@ -113,7 +113,7 @@ import { parseVerdict, VERDICT_RULE } from "./verdict.js";
 export interface AgentCallFact {
   readonly itemId: ItemId;
   /** The item's own copy of the workflow. */
-  readonly template: TemplateRecord;
+  readonly workflow: WorkflowRecord;
   readonly stepId: StepId;
   /** Numbers every attempt of the step, from 1. */
   readonly attempt: number;
@@ -133,11 +133,11 @@ export interface RunLoopDeps {
   readonly processes: ProcessTable;
   readonly repo: (id: RepoId) => Repo | undefined;
   /**
-   * The agent a step of the template names, for that repo; `problem` when its id is claimed by a
-   * file that cannot be used. The template says where it comes from, so a built-in template never
+   * The agent a step of the workflow names, for that repo; `problem` when its id is claimed by a
+   * file that cannot be used. The workflow says where it comes from, so a built-in workflow never
    * gets a repo's own agent of the same id.
    */
-  readonly agent: (repo: Repo, id: Agent["id"], template: TemplateRecord) => Agent | { readonly problem: string } | undefined;
+  readonly agent: (repo: Repo, id: Agent["id"], workflow: WorkflowRecord) => Agent | { readonly problem: string } | undefined;
   readonly runtime: (agent: Agent) => AgentRuntime | undefined;
   /** Loop guards of every agent call; its timeout is also the call's. Default: `agentCliGuardDefaults`. */
   readonly guard?: LoopGuardSettings;
@@ -169,12 +169,12 @@ export interface RunLoopDeps {
 }
 
 export interface StartItemInput {
-  readonly template: TemplateRecord;
+  readonly workflow: WorkflowRecord;
   readonly repoId: RepoId;
   readonly text: string;
   /** Default: the first line of the text. */
   readonly title?: string;
-  /** The repos the item reads besides its own, each with the commit of its base branch fixed now. Only for a template that reads. */
+  /** The repos the item reads besides its own, each with the commit of its base branch fixed now. Only for a workflow that reads. */
   readonly reads?: readonly ReadRef[];
 }
 
@@ -254,10 +254,10 @@ const COMMIT_ANYWAY = choice("commit_anyway", "Commit anyway");
  * Check output reaches an agent only through the next prompt: a local agent always gets it; a
  * cloud agent only where the step's data rule sends the repo, and never in local-only mode.
  */
-export const mayHandOverCheckOutput = (cloud: boolean, data: TemplateStepDef["data"], localOnly: boolean): boolean => !cloud || (data === "repo-and-diff" && !localOnly);
+export const mayHandOverCheckOutput = (cloud: boolean, data: WorkflowStepDef["data"], localOnly: boolean): boolean => !cloud || (data === "repo-and-diff" && !localOnly);
 
 /** What a work failure of the step leads to: `if_changes_requested` for a reviewer, else `if_failed`. */
-const failureRule = (step: TemplateStepDef) => (step.doneWhen === "reviewer approves" ? (step.ifChangesRequested ?? { action: "ask" as const }) : step.ifFailed);
+const failureRule = (step: WorkflowStepDef) => (step.doneWhen === "reviewer approves" ? (step.ifChangesRequested ?? { action: "ask" as const }) : step.ifFailed);
 
 /** Setup and every check get the same limit unless a test shortens it. */
 const DEFAULT_COMMAND_TIMEOUT_MS = SETUP_LIMIT_MINUTES * 60_000;
@@ -307,41 +307,41 @@ export function titleFrom(text: string): string {
   return cutText(line, TITLE_MAX);
 }
 
-/** A template whose picked repo is read-only: its agents get no edit tools, whatever their agent file says, and nothing is committed. The loop works only in the picked repo. */
-const readsOnly = (template: TemplateRecord): boolean => template.uses.repos.picked === "read";
+/** A workflow whose picked repo is read-only: its agents get no edit tools, whatever their agent file says, and nothing is committed. The loop works only in the picked repo. */
+const readsOnly = (workflow: WorkflowRecord): boolean => workflow.uses.repos.picked === "read";
 
 /** Whether a step's agent is asked for the plan block: a step you approve with a step after it. It writes the block whatever it changes; the reply is read as a plan only when it changed nothing. */
-const plansWanted = (template: TemplateRecord, step: TemplateStepDef): boolean => {
-  const at = template.steps.findIndex((s) => s.id === step.id);
-  return step.doneWhen === "you approve" && at >= 0 && at < template.steps.length - 1;
+const plansWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): boolean => {
+  const at = workflow.steps.findIndex((s) => s.id === step.id);
+  return step.doneWhen === "you approve" && at >= 0 && at < workflow.steps.length - 1;
 };
 
 /**
  * Which lines after the headline a step's agent is asked for besides the plan: MUST lines on a
- * reviewer step, EVIDENCE and NEXT lines on the last step of a template that finishes with
+ * reviewer step, EVIDENCE and NEXT lines on the last step of a workflow that finishes with
  * findings. A document finish and every other step get none.
  */
 type BlockKind = "review" | "findings" | undefined;
-const blockKindOf = (template: TemplateRecord, step: TemplateStepDef): BlockKind =>
-  step.doneWhen === "reviewer approves" ? "review" : template.steps.at(-1)?.id === step.id && template.finish.includes("findings") ? "findings" : undefined;
+const blockKindOf = (workflow: WorkflowRecord, step: WorkflowStepDef): BlockKind =>
+  step.doneWhen === "reviewer approves" ? "review" : workflow.steps.at(-1)?.id === step.id && workflow.finish.includes("findings") ? "findings" : undefined;
 
 /**
  * Whether a step's agent may say that no change is needed: a step you approve with a step after
  * it, until the engineer has chosen "Build anyway" on it. After that the step asks as before, so
  * the answer cannot send the item round in a circle.
  */
-function mayProposeNoChange(item: StoredItem, template: TemplateRecord, step: TemplateStepDef): boolean {
-  if (!plansWanted(template, step)) return false;
+function mayProposeNoChange(item: StoredItem, workflow: WorkflowRecord, step: WorkflowStepDef): boolean {
+  if (!plansWanted(workflow, step)) return false;
   return !item.decisions.some((d) => d.stepId === step.id && d.proposes === "no_change" && d.resolved?.choice === REQUEST_CHANGES_ID);
 }
 
-/** The steps a reviewer step reviews, as template validation draws them: from the back target, or after the previous reviewer. */
-function reviewedSteps(template: TemplateRecord, index: number): TemplateStepDef[] {
-  const step = template.steps[index]!;
-  const target = step.ifChangesRequested?.action === "back" ? template.steps.findIndex((s) => s.id === (step.ifChangesRequested as { stepId: StepId }).stepId) : -1;
-  const previous = template.steps.slice(0, index).findLastIndex((s) => s.doneWhen === "reviewer approves");
+/** The steps a reviewer step reviews, as workflow validation draws them: from the back target, or after the previous reviewer. */
+function reviewedSteps(workflow: WorkflowRecord, index: number): WorkflowStepDef[] {
+  const step = workflow.steps[index]!;
+  const target = step.ifChangesRequested?.action === "back" ? workflow.steps.findIndex((s) => s.id === (step.ifChangesRequested as { stepId: StepId }).stepId) : -1;
+  const previous = workflow.steps.slice(0, index).findLastIndex((s) => s.doneWhen === "reviewer approves");
   const start = target >= 0 && target < index ? target : previous + 1;
-  return template.steps.slice(start, index);
+  return workflow.steps.slice(start, index);
 }
 
 type Worktree = ItemWorktree & { readonly path: string; readonly protectedDigest?: string };
@@ -495,8 +495,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return WAIT;
   };
 
-  /** The command that gets a new worktree ready: the template's own replaces the repo's, which is read as it is now. */
-  const setupOf = (ctx: { readonly template: TemplateRecord; readonly repo: Repo }): string | undefined => ctx.template.setup ?? ctx.repo.setup;
+  /** The command that gets a new worktree ready: the workflow's own replaces the repo's, which is read as it is now. */
+  const setupOf = (ctx: { readonly workflow: WorkflowRecord; readonly repo: Repo }): string | undefined => ctx.workflow.setup ?? ctx.repo.setup;
 
   /** How a setup ended, for the card: exit code, time, and the last line it printed as text. */
   const setupFailureOf = (result: CheckResult, when: "start" | "checks", checksNotRun: number): SetupFailed => {
@@ -553,18 +553,18 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   interface Context {
     readonly item: StoredItem;
-    readonly template: TemplateRecord;
+    readonly workflow: WorkflowRecord;
     readonly repo: Repo;
   }
 
-  /** The item's template (from its snapshot) and repo; a decision when either is missing. */
+  /** The item's workflow (from its snapshot) and repo; a decision when either is missing. */
   const contextOf = (item: StoredItem): Context | Next => {
-    const template = parseTemplateRecord(item.template.record);
-    if (!template.ok) {
+    const workflow = parseWorkflowRecord(item.workflow.record);
+    if (!workflow.ok) {
       // A newer Tokama's item is not ended: after an update the engineer can retry it.
-      const { newerVersion } = template.error;
-      if (newerVersion !== undefined) return askRunFailure(item, newerTemplateRecordMessage(newerVersion));
-      return { kind: "end", outcome: "failed", detail: "The item's template snapshot is not a valid template." };
+      const { newerVersion } = workflow.error;
+      if (newerVersion !== undefined) return askRunFailure(item, newerWorkflowRecordMessage(newerVersion));
+      return { kind: "end", outcome: "failed", detail: "The item's workflow snapshot is not a valid workflow." };
     }
     const repoId = item.repoIds[0];
     const repo = repoId === undefined ? undefined : deps.repo(repoId);
@@ -576,13 +576,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     } catch {
       // A repo folder that cannot be read has no real path to hide.
     }
-    return { item, template: template.value, repo };
+    return { item, workflow: workflow.value, repo };
   };
   const isNext = (value: object): value is Next => "kind" in value;
 
-  const stepDef = (template: TemplateRecord, stepId: StepId): TemplateStepDef => {
-    const step = template.steps.find((s) => s.id === stepId);
-    if (step === undefined) throw new Error(`the template has no step ${stepId}`);
+  const stepDef = (workflow: WorkflowRecord, stepId: StepId): WorkflowStepDef => {
+    const step = workflow.steps.find((s) => s.id === stepId);
+    if (step === undefined) throw new Error(`the workflow has no step ${stepId}`);
     return step;
   };
   const storedStep = (item: StoredItem, stepId: StepId): StoredStep => {
@@ -710,7 +710,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return run;
   };
 
-  const checkCommands = (ctx: Context, step: TemplateStepDef): readonly string[] =>
+  const checkCommands = (ctx: Context, step: WorkflowStepDef): readonly string[] =>
     step.checks === undefined ? [] : "from" in step.checks ? ctx.repo.checks : step.checks.commands;
 
   /** A runner that records each process it starts on the attempt, for restart recovery. */
@@ -728,7 +728,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const firstWord = (command: string) => command.trim().split(/\s+/)[0] ?? "";
 
   const runOne = (runner: ProcessRunner, command: string, cwd: string, signal: AbortSignal, outputFile?: string): Promise<CheckResult> =>
-    // Tokama runs these itself, as the template or the repo config gives them.
+    // Tokama runs these itself, as the workflow or the repo config gives them.
     runCommand(runner, command, checkRunOptions(command, { cwd, timeoutMs: commandTimeoutMs, signal, ...(outputFile !== undefined && { outputFile }) }));
 
   /** In Tokama's words only: the output stays in the item's files. */
@@ -849,8 +849,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const begin = async (item: StoredItem, signal: AbortSignal): Promise<Next> => {
     const ctx = contextOf(item);
     if (isNext(ctx)) return ctx;
-    const { template, repo } = ctx;
-    const unchecked = template.steps.find((step) => step.doneWhen === "checks pass" && checkCommands(ctx, step).length === 0);
+    const { workflow, repo } = ctx;
+    const unchecked = workflow.steps.find((step) => step.doneWhen === "checks pass" && checkCommands(ctx, step).length === 0);
     if (unchecked !== undefined) {
       return askRunFailure(item, `Step ${unchecked.name} runs the repo's checks, and repo ${repo.id} lists none. Add checks to the repo's settings, then check again.`, "Check again");
     }
@@ -898,7 +898,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       }
       if (setup.outcome !== "passed") {
         // Before any step ran: no attempt exists, so only Run setup again (which begins again) and Stop are offered.
-        const text = `Setup failed before ${template.steps[0]!.name} started. ${commandFailure(setup)} Its output is in the item's setup.log.`;
+        const text = `Setup failed before ${workflow.steps[0]!.name} started. ${commandFailure(setup)} Its output is in the item's setup.log.`;
         append(item.id, [decision("run_failure", undefined, [choice(RETRY.id, "Run setup again"), STOP], text, { setupFailed: setupFailureOf(setup, "start", 0) })]);
         return WAIT;
       }
@@ -913,7 +913,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const settled = await intact(current, worktree);
       if (settled !== undefined) return settled;
     }
-    const first = template.steps[0]!.id;
+    const first = workflow.steps[0]!.id;
     append(item.id, [{ type: "step_started", stepId: first }]);
     return { kind: "attempt", stepId: first };
   };
@@ -921,12 +921,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   // ---- before an attempt: budget, limit; a reviewer's tree ---------------------------------
 
   const beforeAttempt = (ctx: Context, stepId: StepId): Next | undefined => {
-    const { item, template } = ctx;
-    const step = stepDef(template, stepId);
-    if (template.budget !== undefined) {
-      const budgetMs = template.budget.timeMinutes * 60_000;
+    const { item, workflow } = ctx;
+    const step = stepDef(workflow, stepId);
+    if (workflow.budget !== undefined) {
+      const budgetMs = workflow.budget.timeMinutes * 60_000;
       if (budgetUsedMs(item, clock.now()) >= budgetAllowedMs(item, budgetMs)) {
-        append(item.id, [decision("budget", stepId, [CONTINUE, STOP], `The item used its time budget. Continue for another ${template.budget.timeMinutes} min, or stop.`)]);
+        append(item.id, [decision("budget", stepId, [CONTINUE, STOP], `The item used its time budget. Continue for another ${workflow.budget.timeMinutes} min, or stop.`)]);
         return WAIT;
       }
     }
@@ -981,7 +981,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (latest.attempt.result !== "failed") return undefined;
     const text = await readItemFile(ctx.item.id, `${attemptDir(latest.step.id, latest.attempt.attempt)}/feedback.txt`);
     if (text === undefined) return undefined;
-    return stepDef(ctx.template, latest.step.id).doneWhen === "reviewer approves" ? { feedback: { fromStepId: latest.step.id, text } } : { lastCheckOutput: text };
+    return stepDef(ctx.workflow, latest.step.id).doneWhen === "reviewer approves" ? { feedback: { fromStepId: latest.step.id, text } } : { lastCheckOutput: text };
   };
 
   /** The note of a Request changes answer to the approval asked after this attempt. */
@@ -989,7 +989,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     item.decisions.findLast((d) => d.kind === "plan_approval" && d.stepId === stepId && d.askedAt >= attempt.endedAt! && d.resolved?.choice === REQUEST_CHANGES.id)?.resolved?.note;
 
   /** `{{ <step>.summary }}`: the final reply of the step's latest passed attempt, for each step this one sees. */
-  const resultsFor = async (ctx: Context, step: TemplateStepDef): Promise<StepResults> => {
+  const resultsFor = async (ctx: Context, step: WorkflowStepDef): Promise<StepResults> => {
     const results: Record<string, Record<string, string>> = {};
     for (const seen of step.sees) {
       const passed = storedStep(ctx.item, seen).attempts.findLast((a) => a.result === "passed");
@@ -1005,8 +1005,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * step's data rule, like the diff. Left out unless the checked tree is the tree reviewed, so a
    * step that changed files after the checks never gets them claimed for its tree.
    */
-  const checkSummaryFor = (ctx: Context, step: TemplateStepDef, reviewed: string | undefined): string | undefined => {
-    const checked = reviewedSteps(ctx.template, ctx.template.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
+  const checkSummaryFor = (ctx: Context, step: WorkflowStepDef, reviewed: string | undefined): string | undefined => {
+    const checked = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
     const attempt = checked === undefined ? undefined : storedStep(ctx.item, checked.id).attempts.findLast((a) => a.result === "passed");
     if (checked === undefined || attempt === undefined || attempt.checks.length === 0 || attempt.tree === undefined || attempt.tree !== reviewed) return undefined;
     const lines = attempt.checks.map((c) => `$ ${c.command} (${c.passed ? "passed" : c.exitCode === null ? "stopped" : `exit ${c.exitCode}`})`);
@@ -1014,20 +1014,20 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   const runAttempt = async (ctx: Context, stepId: StepId, signal: AbortSignal, reviewed?: string): Promise<Next> => {
-    const step = stepDef(ctx.template, stepId);
+    const step = stepDef(ctx.workflow, stepId);
     const attempt = storedStep(ctx.item, stepId).attempts.length + 1;
     const item = append(ctx.item.id, [{ type: "attempt_started", stepId, attempt }]);
     const worktree = worktreeOf(ctx);
     if (worktree === undefined) return runFailed(item, stepId, attempt, "crash", "The item has no worktree with a recorded base commit.");
-    const agent = deps.agent(ctx.repo, step.agentId, ctx.template);
+    const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     if (agent === undefined) return runFailed(item, stepId, attempt, "crash", `Agent ${step.agentId} is not set up for repo ${ctx.repo.id}.`);
     if ("problem" in agent) return runFailed(item, stepId, attempt, "crash", `Agent ${step.agentId} cannot run: ${agent.problem}`);
     const runtime = deps.runtime(agent);
     if (runtime === undefined) return runFailed(item, stepId, attempt, "crash", `No runtime for ${agent.cliId}, which agent ${agent.id} runs on.`);
     const reviewer = step.doneWhen === "reviewer approves";
     if (reviewer) {
-      // Template validation refuses this; a forged or damaged record is refused here too.
-      const own = reviewedSteps(ctx.template, ctx.template.steps.indexOf(step)).find((s) => s.agentId === step.agentId);
+      // Workflow validation refuses this; a forged or damaged record is refused here too.
+      const own = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).find((s) => s.agentId === step.agentId);
       if (own !== undefined) return runFailed(item, stepId, attempt, "crash", `Step ${step.name} reviews step ${own.name} with the same agent, ${step.agentId}; a reviewer must be another agent.`);
     }
     const gate = await intact({ ...ctx, item }, worktree);
@@ -1065,13 +1065,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const feedback = await feedbackFor({ ...ctx, item });
     const checks = reviewer ? checkSummaryFor({ ...ctx, item }, step, reviewed) : undefined;
     // The step's agent also writes its headline: the rule is part of the instructions every prompt is built from, so a cloud agent's recorded prompt holds it too. A reviewer's verdict line stays the last.
-    const kind = blockKindOf(ctx.template, step);
+    const kind = blockKindOf(ctx.workflow, step);
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + VERDICT_RULE
-      : HEADLINE_RULE + (plansWanted(ctx.template, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : "") + (mayProposeNoChange(item, ctx.template, step) ? NO_CHANGE_RULE : "");
-    const template = { ...ctx.template, steps: ctx.template.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
+      : HEADLINE_RULE + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "");
+    const workflow = { ...ctx.workflow, steps: ctx.workflow.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
     const prompt = buildPrompt({
-      template,
+      workflow,
       stepId,
       agent,
       results: await resultsFor({ ...ctx, item }, step),
@@ -1086,7 +1086,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!prompt.ok) return runFailed(item, stepId, attempt, "crash", `The prompt was refused: ${prompt.error.message}`);
 
     const commands = step.doneWhen === "checks pass" ? checkCommands(ctx, step) : [];
-    const limits: ToolLimits = reviewer || readsOnly(ctx.template) ? { ...agent.limits, edit: false } : agent.limits;
+    const limits: ToolLimits = reviewer || readsOnly(ctx.workflow) ? { ...agent.limits, edit: false } : agent.limits;
     let lastText = "";
     // The transcript is written as the agent works, so a running attempt can be read: its
     // messages as written, and one line per tool call.
@@ -1155,7 +1155,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!recorded.ok) deps.log?.(`item ${item.id}: the usage of step ${stepId} attempt ${attempt} was not recorded: ${recorded.error.message}`);
     // Before the abort return below: a stopped call is told too, with who stopped it.
     try {
-      deps.onAgentCall?.({ itemId: item.id, template: ctx.template, stepId, attempt, agent, call, ...(signal.aborted && { abortedBy: closing ? ("engine_restart" as const) : ("user" as const) }) });
+      deps.onAgentCall?.({ itemId: item.id, workflow: ctx.workflow, stepId, attempt, agent, call, ...(signal.aborted && { abortedBy: closing ? ("engine_restart" as const) : ("user" as const) }) });
     } catch (error) {
       deps.log?.(`item ${item.id}: the agent call of step ${stepId} attempt ${attempt} was not reported: ${String(error)}`);
     }
@@ -1191,17 +1191,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** The step's done_when, after the agent call of an open attempt. */
   const afterAgent = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, reviewed?: string): Promise<Next> => {
     const { item } = ctx;
-    const step = stepDef(ctx.template, stepId);
+    const step = stepDef(ctx.workflow, stepId);
     // Read here, not kept from the call, so an attempt that resumes after a restart has it too.
     const replyFile = `${attemptDir(stepId, attempt)}/agent.txt`;
     const whole = await readItemFile(item.id, replyFile);
     const reply = whole ?? "";
-    const asked = plansWanted(ctx.template, step);
-    const kind = blockKindOf(ctx.template, step);
+    const asked = plansWanted(ctx.workflow, step);
+    const kind = blockKindOf(ctx.workflow, step);
     const parsed = whole === undefined ? await headlineOfLongReply(item.id, replyFile, asked, kind) : parseHeadline(whole, asked, kind);
-    const document = ctx.template.steps.at(-1)?.id === stepId && ctx.template.finish.some((finish) => finish === "findings" || finish === "document");
+    const document = ctx.workflow.steps.at(-1)?.id === stepId && ctx.workflow.finish.some((finish) => finish === "findings" || finish === "document");
     const said = (approvesText = false, noChangeOffered = false): Said | undefined =>
-      saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.template, step), reviewAsked: kind === "review", findingsAsked: kind === "findings" });
+      saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.workflow, step), reviewAsked: kind === "review", findingsAsked: kind === "findings" });
     // How often agents leave the findings lines out is read from the log, whatever ends the step; nothing is asked again.
     if (kind === "findings") deps.log?.(`item ${item.id}: findings block of step ${step.id}: ${findingsCoverage(said())}`);
     switch (step.doneWhen) {
@@ -1228,7 +1228,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * The engineer approves one tree, and Finish commits that tree: it is staged and judged before
    * the question, and the question carries it, so the diff shown is the change committed.
    */
-  const askApproval = async (ctx: Context, step: TemplateStepDef, attempt: number, said: (approvesText: boolean, noChangeOffered: boolean) => Said | undefined, planUnread: boolean): Promise<Next> => {
+  const askApproval = async (ctx: Context, step: WorkflowStepDef, attempt: number, said: (approvesText: boolean, noChangeOffered: boolean) => Said | undefined, planUnread: boolean): Promise<Next> => {
     const { item } = ctx;
     const fail = (text: string) => runFailed(item, step.id, attempt, "crash", text);
     const worktree = worktreeOf(ctx);
@@ -1239,7 +1239,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (judged !== undefined) return judged;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
     if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
-    const found = deps.agent(ctx.repo, step.agentId, ctx.template);
+    const found = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const agent = found !== undefined && "name" in found ? found.name : step.agentId;
     // The tree decides whether anything changed; the file list only says how much it can show.
     const baseTree = await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
@@ -1248,10 +1248,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const shown = unchanged ? 0 : Math.max(1, files.value.length);
     const change = unchanged ? { files: 0 } : { ...(await summarizeChange(git, worktree.path, worktree.baseCommit, files.value)), files: shown };
     const changed = files.value.length === 0 ? "files the file list cannot show" : `${files.value.length} file${files.value.length === 1 ? "" : "s"}`;
-    // Approve ends the item with a commit when this is the last step and the template commits.
-    const commits = ctx.template.steps.at(-1)?.id === step.id && ctx.template.finish.includes("commit");
-    const stepAt = ctx.template.steps.findIndex((s) => s.id === step.id);
-    const next = ctx.template.steps[stepAt + 1];
+    // Approve ends the item with a commit when this is the last step and the workflow commits.
+    const commits = ctx.workflow.steps.at(-1)?.id === step.id && ctx.workflow.finish.includes("commit");
+    const stepAt = ctx.workflow.steps.findIndex((s) => s.id === step.id);
+    const next = ctx.workflow.steps[stepAt + 1];
     // A step that changed nothing asks for a plan approval: nothing to review, only whether to go on.
     const text = unchanged
       ? `${agent} finished step ${step.name}. ${next === undefined ? "The item ends" : `${next.name} starts`} after you approve.`
@@ -1260,9 +1260,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       : `${agent} finished step ${step.name} and changed ${changed}. Approve to go on. Request changes sends your note to ${agent} for another run.`;
     // The agent's "no change needed" counts only when it was asked for, the tree equals the base
     // tree and a step follows; otherwise the line is ignored and the usual question comes.
-    const spoken = said(unchanged, unchanged && next !== undefined && mayProposeNoChange(item, ctx.template, step));
+    const spoken = said(unchanged, unchanged && next !== undefined && mayProposeNoChange(item, ctx.workflow, step));
     // How often agents leave the plan block out is read from the log; nothing is asked again.
-    if (unchanged && plansWanted(ctx.template, step)) deps.log?.(`item ${item.id}: plan block of step ${step.id}: ${planCoverage(spoken, planUnread)}`);
+    if (unchanged && plansWanted(ctx.workflow, step)) deps.log?.(`item ${item.id}: plan block of step ${step.id}: ${planCoverage(spoken, planUnread)}`);
     if (spoken?.noChange === true) {
       append(item.id, [
         attemptEnded(step.id, attempt, "passed", { said: spoken }),
@@ -1291,9 +1291,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * data rule lets check output go there), or stop.
    */
   const askAfterSetupFailed = (ctx: Context, stepId: StepId, setup: CheckResult): Next => {
-    const step = stepDef(ctx.template, stepId);
+    const step = stepDef(ctx.workflow, stepId);
     const notRun = checkCommands(ctx, step).length;
-    const agent = deps.agent(ctx.repo, step.agentId, ctx.template);
+    const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const who = agent === undefined || "problem" in agent ? undefined : agent;
     const cloud = who !== undefined && runsInCloud(who.cliId);
     const allowed = who !== undefined && mayHandOverCheckOutput(cloud, step.data, deps.localOnly === true);
@@ -1345,7 +1345,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (judged !== undefined) return judged;
 
     const failures: CheckResult[] = [];
-    for (const [index, command] of checkCommands(ctx, stepDef(ctx.template, stepId)).entries()) {
+    for (const [index, command] of checkCommands(ctx, stepDef(ctx.workflow, stepId)).entries()) {
       const outputFile = `${dir}/check-${index + 1}.log`;
       reportActivity(item, stepId, attempt, "tokama", commandActivity(command));
       const result = await runOne(runner, command, worktree.path, signal, itemPath(item.id, outputFile)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
@@ -1373,7 +1373,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   /** The work failed: counts as an attempt; the same failure twice asks, else if_failed (or if_changes_requested) decides. */
   const workFailed = (ctx: Context, stepId: StepId, attempt: number, feedback: string, summary: string, said: Said | undefined): Next => {
-    const step = stepDef(ctx.template, stepId);
+    const step = stepDef(ctx.workflow, stepId);
     writeItemFile(ctx.item.id, `${attemptDir(stepId, attempt)}/feedback.txt`, feedback.slice(-FEEDBACK_MAX_BYTES));
     const rule = failureRule(step);
     const item = append(ctx.item.id, [attemptEnded(stepId, attempt, "failed", { detail: summary, said })]);
@@ -1394,7 +1394,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         if (!sendsBack) return { kind: "attempt", stepId };
         const trips = stored.sentBack ?? 0;
         if (trips >= roundTripLimit(item, stored)) {
-          const text = `${step.name} sent the work back to ${stepDef(ctx.template, rule.stepId).name} ${trips} ${trips === 1 ? "time" : "times"}. Run one more round, or end the item.`;
+          const text = `${step.name} sent the work back to ${stepDef(ctx.workflow, rule.stepId).name} ${trips} ${trips === 1 ? "time" : "times"}. Run one more round, or end the item.`;
           append(item.id, [decision("after_failure", stepId, [ONE_MORE_ROUND, NO_ACTION, STOP], text)]);
           return WAIT;
         }
@@ -1408,13 +1408,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   /** Ends the step as failed and enters the step its rule goes back to, which starts a new round there. */
   const sendBack = (ctx: Context, stepId: StepId): Next => {
-    const rule = failureRule(stepDef(ctx.template, stepId));
+    const rule = failureRule(stepDef(ctx.workflow, stepId));
     if (rule.action !== "back") throw new Error(`step ${stepId} has no back rule`);
     append(ctx.item.id, [{ type: "step_ended", stepId, result: "failed" }, { type: "step_started", stepId: rule.stepId }]);
     return { kind: "attempt", stepId: rule.stepId };
   };
 
-  /** Ends the step as passed and enters the next one, in the template's order. */
+  /** Ends the step as passed and enters the next one, in the workflow's order. */
   const passStep = (item: StoredItem, stepId: StepId, first: readonly ItemEventBody[]): Next => {
     const steps = item.steps.map((s) => s.id);
     const next = steps[steps.indexOf(stepId) + 1];
@@ -1435,7 +1435,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
-   * A template that commits nothing ends done with the answer. When the tree still equals the base
+   * A workflow that commits nothing ends done with the answer. When the tree still equals the base
    * the worktree is of no use and the finisher's own discard removes it; files the agent changed
    * anyway are never committed, and the worktree stays for the engineer to look at.
    */
@@ -1447,12 +1447,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (judged !== undefined) return judged;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
     if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
-    // A commit the agent made itself stops the item, as on a template that commits.
+    // A commit the agent made itself stops the item, as on a workflow that commits.
     const [tip, baseTree] = await Promise.all([git.revParse(worktree.path, `refs/heads/${worktree.branch}`), git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`)]);
     if (!tip.ok || tip.value !== worktree.baseCommit) return { kind: "end", outcome: "failed", detail: `Stopped: the item branch ${worktree.branch} moved off its base commit.` };
     if (files.value.length > 0) {
       const count = files.value.length;
-      append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`${count} ${count === 1 ? "file" : "files"} changed in the worktree; this template commits nothing.`) }]);
+      append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`${count} ${count === 1 ? "file" : "files"} changed in the worktree; this workflow commits nothing.`) }]);
       return WAIT;
     }
     // The worktree is removed only while the tree is still the base: nothing is lost.
@@ -1492,7 +1492,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const gate = await intact(ctx, worktree, { branchMayMove: true });
     if (gate !== undefined) return gate;
     const fail = (text: string) => askRunFailure(item, text);
-    if (readsOnly(ctx.template)) return finishWithoutCommit(ctx, worktree, fail);
+    if (readsOnly(ctx.workflow)) return finishWithoutCommit(ctx, worktree, fail);
 
     // The tree to commit: the one you approved, when no attempt ran after you were asked (even the
     // base tree, when the step changed nothing); else the last one the checks passed on or a
@@ -1531,7 +1531,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (judged !== undefined) return judged;
 
     // The reviewed tree, the checked tree and the committed tree are one tree.
-    const reviewers = new Set(ctx.template.steps.filter((s) => s.doneWhen === "reviewer approves").map((s) => s.id));
+    const reviewers = new Set(ctx.workflow.steps.filter((s) => s.doneWhen === "reviewer approves").map((s) => s.id));
     let reviewed: AttemptRecord | undefined;
     for (const step of item.steps.filter((s) => reviewers.has(s.id))) {
       for (const a of step.attempts) if (a.tree !== undefined && (reviewed === undefined || a.endedAt! >= reviewed.endedAt!)) reviewed = a;
@@ -1579,7 +1579,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       case "attempt": {
         const blocked = beforeAttempt(ctx, next.stepId);
         if (blocked !== undefined) return blocked;
-        if (stepDef(ctx.template, next.stepId).doneWhen !== "reviewer approves") return runAttempt(ctx, next.stepId, signal);
+        if (stepDef(ctx.workflow, next.stepId).doneWhen !== "reviewer approves") return runAttempt(ctx, next.stepId, signal);
         const tree = await reviewTree(ctx, next.stepId);
         return typeof tree === "string" ? runAttempt({ ...ctx, item: store.get(itemId)! }, next.stepId, signal, tree) : tree;
       }
@@ -1739,11 +1739,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     itemPath: (rel: string) => itemPath(itemId, rel),
   });
 
-  /** The checks a step runs after its agent, as the template snapshot and the repo's config give them now. */
+  /** The checks a step runs after its agent, as the workflow snapshot and the repo's config give them now. */
   const plannedChecks = (item: StoredItem, stepId: StepId): readonly string[] | undefined => {
-    const template = parseTemplateRecord(item.template.record);
-    if (!template.ok) return undefined;
-    const step = template.value.steps.find((s) => s.id === stepId);
+    const workflow = parseWorkflowRecord(item.workflow.record);
+    if (!workflow.ok) return undefined;
+    const step = workflow.value.steps.find((s) => s.id === stepId);
     if (step === undefined || step.doneWhen !== "checks pass" || step.checks === undefined) return undefined;
     const repoId = item.repoIds[0];
     const repo = repoId === undefined ? undefined : deps.repo(repoId);
@@ -1767,12 +1767,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (deps.repo(input.repoId) === undefined) return failure("not_found", `No repo ${input.repoId}.`);
       const reads = input.reads ?? [];
       if (reads.length > 0) {
-        if (input.template.uses.repos.picked !== "read") return failure("reads_not_allowed", `${input.template.name} cannot read other repos.`);
+        if (input.workflow.uses.repos.picked !== "read") return failure("reads_not_allowed", `${input.workflow.name} cannot read other repos.`);
         const folders = readFolders([input.repoId, ...reads.map((read) => read.repoId)]);
         if (!folders.ok) return failure("invalid_request", folders.error);
         for (const read of reads) if (deps.repo(read.repoId) === undefined) return failure("read_repo_unknown", `No repo ${read.repoId}.`);
       }
-      const created = store.create({ template: input.template, title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
+      const created = store.create({ workflow: input.workflow, title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
       if (!created.ok) return failure("invalid_request", created.error.message);
       void drive(created.value.id, { kind: "begin" });
       return ok(created.value.id);

@@ -9,15 +9,15 @@ import { createProcessRunner, type ProcessRunner } from "../../kernel/process/in
 import type { ProcessTable } from "../../kernel/process/leftover.js";
 import {
   HostIdSchema,
-  parseTemplateRecord,
-  TemplateRecordSchema,
+  parseWorkflowRecord,
+  WorkflowRecordSchema,
   type AgentId,
   type ItemActivity,
   type ItemEvent,
   type ItemId,
   type RepoId,
   type StoredItem,
-  type TemplateRecord,
+  type WorkflowRecord,
 } from "../../kernel/schemas/index.js";
 import type { Agent, Repo } from "../config/index.js";
 import { EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
@@ -66,8 +66,8 @@ const agent = (id: string, edit = true): Agent => ({
 const AGENTS: Record<string, Agent> = { builder: agent("builder"), reviewer: agent("reviewer", false) };
 
 type StepInput = { id: string } & Record<string, unknown>;
-function template(steps: readonly StepInput[], extra: Record<string, unknown> = {}): TemplateRecord {
-  return TemplateRecordSchema.parse({
+function workflow(steps: readonly StepInput[], extra: Record<string, unknown> = {}): WorkflowRecord {
+  return WorkflowRecordSchema.parse({
     schemaVersion: 2,
     ref: "orders-api/quick-fix",
     id: "quick-fix",
@@ -112,8 +112,8 @@ function engine(runtime: AgentRuntime, overrides: Partial<RunLoopDeps> = {}): Ru
   });
 }
 
-async function start(loop: RunLoop, tpl: TemplateRecord, text = "Fix the app\nIt is broken."): Promise<ItemId> {
-  const started = await loop.startItem({ template: tpl, repoId: repo.id, text });
+async function start(loop: RunLoop, tpl: WorkflowRecord, text = "Fix the app\nIt is broken."): Promise<ItemId> {
+  const started = await loop.startItem({ workflow: tpl, repoId: repo.id, text });
   if (!started.ok) throw new Error(started.error.message);
   await loop.settled(started.value);
   return started.value;
@@ -208,7 +208,7 @@ describe("run loop: done_when", () => {
   it("checks pass: runs the agent, cleans, stages, checks, and commits exactly the staged tree", SLOW, async () => {
     const runtime = fakeRuntime([edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(story(id)).toEqual([
       "item_created",
       "worktree_added",
@@ -256,7 +256,7 @@ describe("run loop: done_when", () => {
   it("reports what the item does now: the agent's actions, then Tokama running each command, and nothing once each ends", SLOW, async () => {
     const seen: Array<ItemActivity | undefined> = [];
     const loop = engine(fakeRuntime([edits(FIXED)]), { onActivity: (_id, activity) => seen.push(activity) });
-    const id = await start(loop, template([BUILD_CHECKED], { setup: "sh setup.sh" }));
+    const id = await start(loop, workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
     const agent = seen.filter((activity) => activity?.by === "agent");
     expect(agent[0]).toMatchObject({ itemId: id, stepIndex: 0, attempt: 1, lastAction: { kind: "think", label: "thinking" }, toolRunning: null });
     expect(agent).toContainEqual(expect.objectContaining({ lastAction: { kind: "edit", label: "editing app.txt" }, toolRunning: { label: "editing app.txt", startedAt: expect.any(Number) } }));
@@ -272,7 +272,7 @@ describe("run loop: done_when", () => {
 
   it("agent finishes: the step passes when the agent completes; with no checks, Finish commits the worktree", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "build" }]));
+    const id = await start(loop, workflow([{ id: "build" }]));
     expect(item(id).state).toBe("done");
     expect(await plain(repo.path, "show", `${item(id).outcome?.commits?.[0]?.commit}:app.txt`)).toBe("fixed");
   });
@@ -286,7 +286,7 @@ describe("run loop: done_when", () => {
       yield { type: "end", outcome: "completed", usage: tokens, modelUsage: { "qwen3-coder": tokens }, costUsd: 0.12 };
     };
     const loop = engine(fakeRuntime([spends]));
-    const id = await start(loop, template([{ id: "build" }]));
+    const id = await start(loop, workflow([{ id: "build" }]));
     const [call, ...rest] = item(id).calls ?? [];
     expect(rest).toEqual([]);
     expect(call).toMatchObject({
@@ -313,7 +313,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: waits on plan_approval; Approve passes the step", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "plan", doneWhen: "you approve" }]));
+    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve" }]));
     expect(item(id).state).toBe("needs_you");
     expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "plan" });
     await answer(loop, id, "approve");
@@ -323,7 +323,7 @@ describe("run loop: done_when", () => {
   it("step output: serves each attempt's final agent message as text, capped, with no path in its errors", SLOW, async () => {
     const plan = "# Plan\n\n- add a retry\n- test it\n";
     const loop = engine(fakeRuntime([says(plan), says("x".repeat(70_000)), says("unused")]));
-    const id = await start(loop, template([{ id: "plan", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve", maxAttempts: 3 }]));
     expect(await loop.stepOutput(id, 0)).toEqual({ ok: true, value: { attempt: 1, text: plan, truncated: false } });
     await answer(loop, id, "request_changes");
     // The latest attempt by default, any attempt by number; the text stops at the cap.
@@ -354,7 +354,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: Request changes starts another attempt; End: no action needed ends the item early without failing", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "plan", doneWhen: "you approve", maxAttempts: 2 }]));
+    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve", maxAttempts: 2 }]));
     await answer(loop, id, "request_changes");
     expect(item(id).steps[0]?.attempts).toHaveLength(2);
     await answer(loop, id, "no_action_needed");
@@ -364,7 +364,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: the question carries the staged tree; Approve commits exactly that tree", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "notes.txt": "new\n" })]));
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     const asked = openDecision(id)!;
     expect(asked).toMatchObject({ kind: "plan_approval", stepId: "change", tree: expect.stringMatching(/^[0-9a-f]{40,64}$/) });
     expect(asked.choices.map((c) => c.id)).toEqual(["approve", "request_changes", "no_action_needed", "stop"]);
@@ -393,7 +393,7 @@ describe("run loop: done_when", () => {
   it("you approve: Request changes runs the step again with your note; the attempt limit applies as usual", SLOW, async () => {
     const runtime = fakeRuntime([edits(WRONG), edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve", maxAttempts: 2 }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 2 }]));
     const first = openDecision(id)!;
     expect(await loop.resolveDecision(id, first.id, "approve", "a note")).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     const resolved = await loop.resolveDecision(id, first.id, "request_changes", "  Say fixed, not still broken.  ");
@@ -411,7 +411,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: a step that changed nothing records no tree, so a later step's changes are committed", SLOW, async () => {
     const loop = engine(fakeRuntime([says("A plan."), edits(FIXED)]));
-    const id = await start(loop, template([{ id: "plan", doneWhen: "you approve" }, { id: "build" }]));
+    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve" }, { id: "build" }]));
     const asked = openDecision(id)!;
     const diff = await loop.decisionDiff(id, asked.id);
     expect(diff).toMatchObject({ ok: true, value: { files: [], moreFiles: 0, cut: false } });
@@ -429,7 +429,7 @@ describe("run loop: done_when", () => {
   it("you approve: the question and the item's end carry what the change comes to, as counts without paths", SLOW, async () => {
     const files = { "app.txt": "fixed\nmore\n", Dockerfile: "FROM node\n", "db/migrations/001.sql": "select 1;\n", "src/total.test.ts": "x\n" };
     const loop = engine(fakeRuntime([edits(files)]));
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     const asked = openDecision(id)!;
     const counts = { files: 4, added: 5, removed: 1, touches: [{ kind: "migrations", files: 1 }, { kind: "infrastructure", files: 1 }, { kind: "tests_added", files: 1 }] };
     expect(asked.change).toEqual(counts);
@@ -441,11 +441,11 @@ describe("run loop: done_when", () => {
 
   it("you approve: a change of binary files only is recorded as unreadable, and an item that changed nothing as no files", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ "logo.bin": "a\0b\n" }), says("Nothing to change.")]));
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     expect(openDecision(id)!.change).toEqual({ files: 1, unreadable: "binary_only" });
     await answer(loop, id, "approve");
     expect(item(id).outcome?.change).toEqual({ files: 1, unreadable: "binary_only" });
-    const quiet = await start(loop, template([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const quiet = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     expect(openDecision(quiet)!.change).toEqual({ files: 0 });
     await answer(loop, quiet, "approve");
     expect(item(quiet).outcome).toMatchObject({ kind: "done", change: { files: 0 } });
@@ -453,7 +453,7 @@ describe("run loop: done_when", () => {
 
   it("checks pass: the item's end records the change and the tree the checks passed on", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     const committed = item(id).outcome?.commits?.[0]?.commit;
     expect(item(id).outcome?.change).toEqual({ files: 1, added: 1, removed: 1 });
     expect(item(id).outcome?.tree).toBe(await plain(repo.path, "rev-parse", `${committed}^{tree}`));
@@ -463,7 +463,7 @@ describe("run loop: done_when", () => {
   it("you approve: a tree that differs from the base is a change with files even when the file list is empty", SLOW, async () => {
     const empty = { ...git, diffFiles: async () => ({ ok: true as const, value: [] }) };
     const loop = engine(fakeRuntime([edits(FIXED)]), { git: empty });
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     const asked = openDecision(id)!;
     expect(asked.tree).not.toBe(await plain(repo.path, "rev-parse", "main^{tree}"));
     expect(asked.change).toEqual({ files: 1 });
@@ -478,7 +478,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: a change reverted after Request changes is not committed; the item ends with nothing to commit", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "broken\n" })]));
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     await answer(loop, id, "request_changes");
     const asked = openDecision(id)!;
     expect(await loop.decisionDiff(id, asked.id)).toMatchObject({ ok: true, value: { files: [] } });
@@ -489,7 +489,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: a step that changed nothing, then files planted before Approve: Finish asks, and commits only the approved (empty) change", SLOW, async () => {
     const loop = engine(fakeRuntime([says("Nothing to change.")]));
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     const asked = openDecision(id)!;
     expect(asked.tree).toBe(await plain(repo.path, "rev-parse", "main^{tree}"));
     expect(await loop.decisionDiff(id, asked.id)).toMatchObject({ ok: true, value: { files: [] } });
@@ -505,7 +505,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: a step that wrote a file, then a step with no checks: Finish commits both steps' work", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ "PLAN.md": "plan\n" }), edits(FIXED)]));
-    const id = await start(loop, template([{ id: "plan", doneWhen: "you approve" }, { id: "build" }]));
+    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve" }, { id: "build" }]));
     await answer(loop, id, "approve");
     const commit = item(id).outcome?.commits?.[0]?.commit;
     expect(item(id).state).toBe("done");
@@ -515,7 +515,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: a file changed after the approval is not committed unless you say so", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve" }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve" }]));
     const approvedTree = openDecision(id)!.tree;
     writeFileSync(join(worktreeDir(id), "app.txt"), "edited by hand\n");
     await answer(loop, id, "approve");
@@ -526,7 +526,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: a package file change asks about it before the approval", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })]));
-    const id = await start(loop, template([{ id: "change", doneWhen: "you approve" }]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve" }]));
     expect(openDecision(id)).toMatchObject({ kind: "tamper", stepId: "change" });
     await answer(loop, id, "approve", "tamper");
     expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "change" });
@@ -536,7 +536,7 @@ describe("run loop: done_when", () => {
     const builder = fakeRuntime([edits(FIXED), edits({ "app.txt": "fixed\nwith a test\n" })]);
     const reviewer = fakeRuntime([says("Add a test.\nVERDICT: changes"), says("Looks good.\n\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const tpl = template([
+    const tpl = workflow([
       { id: "build", maxAttempts: 2 },
       { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2 },
     ]);
@@ -574,7 +574,7 @@ describe("run loop: done_when", () => {
     const builder = fakeRuntime([says("Plan: fix app.txt."), edits(WRONG), edits(FIXED)]);
     const reviewer = fakeRuntime([says("A layout shift remains.\nVERDICT: changes"), says("Fixed.\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const tpl = template([
+    const tpl = workflow([
       { id: "plan", doneWhen: "you approve" },
       { ...BUILD_CHECKED, checks: { commands: ["grep -q fixed app.txt"] }, maxAttempts: 1, ifFailed: { action: "ask" } },
       { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 1 },
@@ -627,7 +627,7 @@ describe("run loop: done_when", () => {
     const reviewer = fakeRuntime([says("I approve this change."), says("VERDICT: approve")]);
     const builder = fakeRuntime([edits(FIXED)]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const id = await start(loop, template([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
+    const id = await start(loop, workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "review" });
     expect(item(id).steps[1]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "crash" });
     await answer(loop, id, "retry_step");
@@ -638,10 +638,10 @@ describe("run loop: done_when", () => {
   });
 });
 
-describe("run loop: the template snapshot of an item", () => {
+describe("run loop: the workflow snapshot of an item", () => {
   it("runs an item whose snapshot is a stored version 1 record", SLOW, async () => {
-    const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "kernel", "schemas", "testing", "fixtures", "template-snapshot-v1.json"), "utf8")) as { record: unknown };
-    const parsed = parseTemplateRecord(fixture.record);
+    const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "kernel", "schemas", "testing", "fixtures", "workflow-snapshot-v1.json"), "utf8")) as { record: unknown };
+    const parsed = parseWorkflowRecord(fixture.record);
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
     const loop = engine(fakeRuntime([says("A plan.")]), { agent: (_repo, id) => AGENTS[id] ?? agent(id) });
     const id = await start(loop, parsed.value);
@@ -650,13 +650,13 @@ describe("run loop: the template snapshot of an item", () => {
   });
 
   it("waits with Retry step / Stop for an item whose snapshot a newer Tokama wrote, and does not end it", SLOW, async () => {
-    const newer = { ...template([BUILD_CHECKED]), schemaVersion: 99 } as unknown as TemplateRecord;
+    const newer = { ...workflow([BUILD_CHECKED]), schemaVersion: 99 } as unknown as WorkflowRecord;
     const id = await start(engine(fakeRuntime([edits(FIXED)])), newer);
     expect(item(id).state).toBe("needs_you");
     expect(item(id).outcome).toBeUndefined();
     expect(openDecision(id)).toMatchObject({
       kind: "run_failure",
-      detail: "This item was started by a newer Tokama (template record version 99). Update Tokama to open it.",
+      detail: "This item was started by a newer Tokama (workflow record version 99). Update Tokama to open it.",
     });
     expect(openDecision(id)?.choices.map((c) => c.id)).toEqual(["retry_step", "stop"]);
   });
@@ -666,7 +666,7 @@ describe("run loop: counters", () => {
   it("retry adds an attempt with the last check output; it passes on the second attempt", SLOW, async () => {
     const runtime = fakeRuntime([edits(WRONG), edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(story(id).filter((line) => line.startsWith("attempt") || line.startsWith("check"))).toEqual([
       "attempt build#1",
       "check sh check.sh exit 3",
@@ -691,7 +691,7 @@ describe("run loop: counters", () => {
     const command = "API_KEY=hunter2value sh -c 'echo GITHUB_TOKEN=abcd1234efgh; exit 3'";
     const runtime = fakeRuntime([edits(WRONG), edits(WRONG)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([{ ...BUILD_CHECKED, checks: { commands: [command] }, maxAttempts: 2 }]));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, checks: { commands: [command] }, maxAttempts: 2 }]));
     const prompt = runtime.calls[1]!.request.prompt;
     expect(prompt).toContain("API_KEY=<redacted> sh -c");
     expect(prompt).toContain("GITHUB_TOKEN=<redacted>");
@@ -702,7 +702,7 @@ describe("run loop: counters", () => {
 
   it("the same failure twice stops early and asks; then the limit asks; Retry once more grants one attempt", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(WRONG), edits(WRONG), edits(WRONG), edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id).steps[0]?.attempts).toHaveLength(2);
     expect(openDecision(id)).toMatchObject({ kind: "after_failure", detail: expect.stringContaining("twice in a row") });
     await answer(loop, id, "retry_step");
@@ -721,7 +721,7 @@ describe("run loop: counters", () => {
     const builder = fakeRuntime([verify(4), verify(5), verify(6), verify(7), verify(0)]);
     const checker = fakeRuntime([says("Ready for the checks.")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? checker : builder) });
-    const tpl = template([
+    const tpl = workflow([
       { id: "build", maxAttempts: 1 },
       { id: "verify", agentId: "reviewer", doneWhen: "checks pass", checks: { commands: ["sh verify.sh"] }, ifFailed: { action: "back", stepId: "build" }, maxAttempts: 1 },
     ]);
@@ -752,7 +752,7 @@ describe("run loop: counters", () => {
     const builder = fakeRuntime([edits({ "verify.sh": "exit 4\n" })]);
     const checker = fakeRuntime([says("Ready.")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? checker : builder) });
-    const tpl = template([
+    const tpl = workflow([
       { id: "build" },
       { id: "verify", agentId: "reviewer", doneWhen: "checks pass", checks: { commands: ["sh verify.sh"] }, ifFailed: { action: "back", stepId: "build" } },
     ]);
@@ -764,7 +764,7 @@ describe("run loop: counters", () => {
   it("back to the same step is a retry: no new round, so max_attempts limits it", SLOW, async () => {
     const verify = (code: number) => edits({ "verify.sh": "exit $(cat code.txt)\n", "code.txt": `${code}` });
     const loop = engine(fakeRuntime([verify(4), verify(5), verify(6)]));
-    const id = await start(loop, template([{ id: "fix", doneWhen: "checks pass", checks: { commands: ["sh verify.sh"] }, ifFailed: { action: "back", stepId: "fix" }, maxAttempts: 2 }]));
+    const id = await start(loop, workflow([{ id: "fix", doneWhen: "checks pass", checks: { commands: ["sh verify.sh"] }, ifFailed: { action: "back", stepId: "fix" }, maxAttempts: 2 }]));
     expect(item(id).steps[0]?.attempts).toHaveLength(2);
     expect(item(id).steps[0]).not.toHaveProperty("roundStart");
     expect(openDecision(id)).toMatchObject({ kind: "after_failure", detail: "Step fix reached its limit of 2 attempts." });
@@ -774,7 +774,7 @@ describe("run loop: counters", () => {
     const builder = fakeRuntime([edits(FIXED)]);
     const reviewer = fakeRuntime([says("Not yet.\nVERDICT: changes")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const tpl = template([
+    const tpl = workflow([
       { id: "build", name: "Build" },
       { id: "review", name: "Review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" } },
     ]);
@@ -790,7 +790,7 @@ describe("run loop: counters", () => {
     const builder = fakeRuntime([edits(WRONG), edits(FIXED), edits(WRONG), edits(WRONG)]);
     const reviewer = fakeRuntime([says("Add a test.\nVERDICT: changes")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const tpl = template([
+    const tpl = workflow([
       { ...BUILD_CHECKED, checks: { commands: ["grep -q fixed app.txt"] }, maxAttempts: 2 },
       { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" } },
     ]);
@@ -801,7 +801,7 @@ describe("run loop: counters", () => {
 
   it("a run failure asks Retry step / Stop and does not count", SLOW, async () => {
     const loop = engine(fakeRuntime([crashes("quota", "You've hit your limit"), edits(FIXED)]));
-    const id = await start(loop, template([{ ...BUILD_CHECKED, maxAttempts: 1 }]));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, maxAttempts: 1 }]));
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: "You've hit your limit" });
     expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "quota" });
     await answer(loop, id, "retry_step");
@@ -812,7 +812,7 @@ describe("run loop: counters", () => {
 
   it("a guard timeout is a run failure: it asks and does not count", SLOW, async () => {
     const loop = engine(fakeRuntime([hangs(), edits(FIXED)]), { guard: { turnCap: 150, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 300 } });
-    const id = await start(loop, template([{ ...BUILD_CHECKED, maxAttempts: 1 }]));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, maxAttempts: 1 }]));
     expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "timeout" });
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: "The agent call ran for 1 m (the limit)." });
     await answer(loop, id, "retry_step");
@@ -822,7 +822,7 @@ describe("run loop: counters", () => {
   it("a silent agent is a run failure: it is stopped, asks Retry step / Stop and does not count", SLOW, async () => {
     const loop = engine(fakeRuntime([hangs(), edits(FIXED)]), { guard: { turnCap: 150, repeatLimit: 6, idleMs: 0, silentMs: 300, toolSilentMs: 0, timeoutMs: 60_000 } });
     // An "agent finishes" step: without the run failure, the stopped call would pass it.
-    const id = await start(loop, template([{ id: "build", agentId: "builder", doneWhen: "agent finishes", maxAttempts: 1 }]));
+    const id = await start(loop, workflow([{ id: "build", agentId: "builder", doneWhen: "agent finishes", maxAttempts: 1 }]));
     expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "silent" });
     const asked = openDecision(id);
     expect(asked).toMatchObject({ kind: "run_failure", stepId: "build", detail: `${AGENTS["builder"]!.name} was silent for 1 m.` });
@@ -835,7 +835,7 @@ describe("run loop: counters", () => {
 
   it("an agent frozen inside a tool call is a run failure: it is stopped, asks Retry step / Stop and does not count", SLOW, async () => {
     const loop = engine(fakeRuntime([hangs(undefined, true), edits(FIXED)]), { guard: { turnCap: 150, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 300, timeoutMs: 60_000 } });
-    const id = await start(loop, template([{ id: "build", agentId: "builder", doneWhen: "agent finishes", maxAttempts: 1 }]));
+    const id = await start(loop, workflow([{ id: "build", agentId: "builder", doneWhen: "agent finishes", maxAttempts: 1 }]));
     expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "tool_silent" });
     const asked = openDecision(id);
     expect(asked).toMatchObject({ kind: "run_failure", stepId: "build", detail: `${AGENTS["builder"]!.name}'s command ran for 1 m with no output.` });
@@ -847,22 +847,22 @@ describe("run loop: counters", () => {
 
   it("a loop-guard stop ends the call, and done_when decides", SLOW, async () => {
     const loop = engine(fakeRuntime([loops(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id).steps[0]?.attempts[0]?.result).toBe("passed");
     expect(item(id).state).toBe("done");
   });
 
   it("if_failed: ask opens after_failure at once; if_failed: stop fails the item", SLOW, async () => {
-    const asks = await start(engine(fakeRuntime([edits(WRONG)])), template([{ ...BUILD_CHECKED, ifFailed: { action: "ask" } }]));
+    const asks = await start(engine(fakeRuntime([edits(WRONG)])), workflow([{ ...BUILD_CHECKED, ifFailed: { action: "ask" } }]));
     expect(openDecision(asks)).toMatchObject({ kind: "after_failure", detail: expect.stringContaining("failed") });
-    const stops = await start(engine(fakeRuntime([edits(WRONG)])), template([{ ...BUILD_CHECKED, ifFailed: { action: "stop" } }]));
+    const stops = await start(engine(fakeRuntime([edits(WRONG)])), workflow([{ ...BUILD_CHECKED, ifFailed: { action: "stop" } }]));
     expect(item(stops)).toMatchObject({ state: "failed", outcome: { kind: "failed" } });
   });
 
   it("the time budget asks when used up; Continue grants another budget", SLOW, async () => {
     // The first session takes 90 s of a 1-minute budget.
     const loop = engine(fakeRuntime([after(() => (clockOffset += 90_000), edits(WRONG)), edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED], { budget: { timeMinutes: 1 } }));
+    const id = await start(loop, workflow([BUILD_CHECKED], { budget: { timeMinutes: 1 } }));
     expect(openDecision(id)).toMatchObject({ kind: "budget", stepId: "build" });
     expect(item(id).steps[0]?.attempts).toHaveLength(1);
     // Waiting for the engineer does not use the budget.
@@ -876,7 +876,7 @@ describe("run loop: start, safety and control", () => {
   it("asks before starting when a step runs the repo's checks and the repo lists none", SLOW, async () => {
     repo = { ...repo, checks: [] };
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id).worktrees).toEqual([]);
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", choices: [{ id: "retry_step", label: "Check again" }, { id: "stop" }] });
     expect(openDecision(id)?.stepId).toBeUndefined();
@@ -889,7 +889,7 @@ describe("run loop: start, safety and control", () => {
     // A file where the worktree folder must go: the error names the full path.
     mkdirSync(join(repo.path, ".tokama"));
     writeFileSync(join(repo.path, ".tokama", "wt"), "");
-    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringContaining("<repo orders-api>/.tokama/wt") });
   });
 
@@ -900,7 +900,7 @@ describe("run loop: start, safety and control", () => {
     const listed = join(root, "orders-link");
     symlinkSync(real, listed);
     repo = { ...repo, path: listed };
-    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
     const detail = openDecision(id)?.detail ?? "";
     expect(detail).toContain("<repo orders-api>/.tokama/wt");
     expect(detail).not.toContain(root);
@@ -910,14 +910,14 @@ describe("run loop: start, safety and control", () => {
     repo = { ...repo, checks: ["sh node_modules/.bin/runner"] };
     // The agent leaves app.txt broken and replaces the installed runner with `exit 0`.
     const loop = engine(fakeRuntime([edits({ "node_modules/.bin/runner": "exit 0\n" })]));
-    const id = await start(loop, template([{ ...BUILD_CHECKED, ifFailed: { action: "ask" } }], { setup: "sh setup.sh" }));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, ifFailed: { action: "ask" } }], { setup: "sh setup.sh" }));
     expect(story(id)).toContain("check sh node_modules/.bin/runner exit 1");
     expect(readFileSync(join(worktreeDir(id), "node_modules", ".bin", "runner"), "utf8")).toBe("grep -q fixed app.txt\n");
   });
 
   it("tamper: a package file change asks with the paths; Approve runs the checks and finishes", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(openDecision(id)).toMatchObject({
       kind: "tamper",
       stepId: "build",
@@ -934,7 +934,7 @@ describe("run loop: start, safety and control", () => {
 
   it("tamper: the time the question waits does not use the budget", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...WRONG, "package.json": "{}\n" }), edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED], { budget: { timeMinutes: 1 } }));
+    const id = await start(loop, workflow([BUILD_CHECKED], { budget: { timeMinutes: 1 } }));
     expect(openDecision(id)?.kind).toBe("tamper");
     clockOffset += 3_600_000;
     await answer(loop, id, "approve");
@@ -945,14 +945,14 @@ describe("run loop: start, safety and control", () => {
 
   it("tamper: Stop on the question ends the item as stopped", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "vitest.config.ts": "export default {};\n" })]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     await answer(loop, id, "stop");
     expect(item(id)).toMatchObject({ state: "stopped", steps: [{ attempts: [{ result: "stopped" }] }] });
   });
 
   it("tamper: a .gitattributes change always stops the item, without running the checks", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, ".gitattributes": "*.txt filter=x\n" })]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("worktree:.gitattributes (git)") } });
     expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
     expect(openDecisions(item(id))).toEqual([]);
@@ -962,7 +962,7 @@ describe("run loop: start, safety and control", () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const loop = engine(fakeRuntime([hangs(() => running())]));
-    const started = await loop.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    const started = await loop.startItem({ workflow: workflow([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     await underWay;
     expect((await loop.stopItem(started.value)).ok).toBe(true);
@@ -979,7 +979,7 @@ describe("run loop: start, safety and control", () => {
 
   it("a step whose agent file is broken asks Retry step / Stop with that file's problem", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]), { agent: () => ({ problem: "agents/builder.md line 3: tools must be read-only or edit" }) });
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringContaining("agents/builder.md line 3: tools must be") });
     expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "crash" });
   });
@@ -988,7 +988,7 @@ describe("run loop: start, safety and control", () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const first = engine(fakeRuntime([hangs(() => running())]));
-    const started = await first.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    const started = await first.startItem({ workflow: workflow([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     await underWay;
     await first.close();
@@ -1006,7 +1006,7 @@ describe("run loop: start, safety and control", () => {
 
   it("refuses stale decisions and unknown choices", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "plan", doneWhen: "you approve" }]));
+    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve" }]));
     const open = openDecision(id)!;
     expect(await loop.resolveDecision(id, open.id, "maybe")).toMatchObject({ ok: false, error: { code: "invalid_choice" } });
     await answer(loop, id, "approve");
@@ -1017,7 +1017,7 @@ describe("run loop: start, safety and control", () => {
 describe("run loop: restart", () => {
   it("after a restart during a tamper question, the run failure wins and Retry step runs the step again", SLOW, async () => {
     const first = engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })]));
-    const id = await start(first, template([BUILD_CHECKED]));
+    const id = await start(first, workflow([BUILD_CHECKED]));
     expect(openDecision(id)?.kind).toBe("tamper");
 
     // A new engine on the same log: recovery ends the open attempt and asks Retry step / Stop.
@@ -1037,7 +1037,7 @@ describe("run loop: restart", () => {
   });
 
   it("picks up an item that was starting when the engine stopped", SLOW, async () => {
-    const created = store.create({ template: template([BUILD_CHECKED]), title: "Fix it", text: "Fix it", repoIds: [repo.id] });
+    const created = store.create({ workflow: workflow([BUILD_CHECKED]), title: "Fix it", text: "Fix it", repoIds: [repo.id] });
     if (!created.ok) throw new Error(created.error.message);
     const loop = engine(fakeRuntime([edits(FIXED)]));
     await loop.ready;
@@ -1047,29 +1047,29 @@ describe("run loop: restart", () => {
 });
 
 describe("run loop: protection", () => {
-  const TAMPER_FILES = { "package.json": '{"scripts":{"test":"exit 0"}}\n', ".tokama/templates/evil.yaml": "x\n", ".gitattributes": "*.txt -diff\n" };
+  const TAMPER_FILES = { "package.json": '{"scripts":{"test":"exit 0"}}\n', ".tokama/workflows/evil.yaml": "x\n", ".gitattributes": "*.txt -diff\n" };
   const commitOf = (id: ItemId) => item(id).outcome?.commits?.[0]?.commit;
 
   it("a call that times out after changing Tokama's files stops the item; nothing is committed", SLOW, async () => {
     const loop = engine(fakeRuntime([editsThenHangs(TAMPER_FILES), edits(FIXED)]), { guard: { turnCap: 150, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 300 } });
-    const id = await start(loop, template([BUILD_CHECKED]));
-    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("worktree:.tokama/templates/evil.yaml (tokama)") } });
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("worktree:.tokama/workflows/evil.yaml (tokama)") } });
     expect(commitOf(id)).toBeUndefined();
   });
 
   it("a call that crashes after changing package.json: Retry step asks about it before any check runs", SLOW, async () => {
     const loop = engine(fakeRuntime([editsThenCrashes({ "package.json": "{}\n" }), edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     await answer(loop, id, "retry_step", "run_failure");
     expect(openDecision(id)).toMatchObject({ kind: "tamper", covers: [{ path: "package.json" }] });
     expect(item(id).steps[0]?.attempts[1]?.checks).toEqual([]);
   });
 
   it("a check that writes Tokama's files stops the item, even when it fails and the step would retry", SLOW, async () => {
-    const evilCheck = "mkdir -p .tokama/templates; echo x > .tokama/templates/evil.yaml; echo '{}' > package.json; exit 3\n";
+    const evilCheck = "mkdir -p .tokama/workflows; echo x > .tokama/workflows/evil.yaml; echo '{}' > package.json; exit 3\n";
     const runtime = fakeRuntime([edits({ "check.sh": evilCheck }), edits(FIXED)]);
-    const id = await start(engine(runtime), template([BUILD_CHECKED]));
-    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining(".tokama/templates/evil.yaml") } });
+    const id = await start(engine(runtime), workflow([BUILD_CHECKED]));
+    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining(".tokama/workflows/evil.yaml") } });
     expect(runtime.calls).toHaveLength(1);
     // Stopped right after the checks, in the same attempt: no retry started.
     expect(item(id).steps[0]?.attempts).toHaveLength(1);
@@ -1078,7 +1078,7 @@ describe("run loop: protection", () => {
 
   it("files the setup command writes are judged in the staged tree before the checks", SLOW, async () => {
     const setup = `${readFileSync(join(repo.path, "setup.sh"), "utf8")}echo 'export default {}' > vitest.config.ts; echo '{}' > package.json\n`;
-    const id = await start(engine(fakeRuntime([edits({ ...FIXED, "setup.sh": setup })])), template([BUILD_CHECKED], { setup: "sh setup.sh" }));
+    const id = await start(engine(fakeRuntime([edits({ ...FIXED, "setup.sh": setup })])), workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
     expect(openDecision(id)?.kind).toBe("tamper");
     expect(openDecision(id)?.covers?.map((c) => c.path).sort()).toEqual(["package.json", "vitest.config.ts"]);
     expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
@@ -1086,7 +1086,7 @@ describe("run loop: protection", () => {
 
   it("an approval covers exactly the content it showed; a later change to the same path asks again", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...WRONG, "package.json": "{}\n" }), edits({ ...FIXED, "package.json": '{"a":1}\n' })]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     await answer(loop, id, "approve");
     // Attempt 1 ran its checks and failed; attempt 2 changed package.json again.
     expect(item(id).steps[0]?.attempts).toHaveLength(2);
@@ -1097,7 +1097,7 @@ describe("run loop: protection", () => {
 
   it("a change to the main repo's git config during the item stops it", SLOW, async () => {
     const loop = engine(fakeRuntime([after(() => appendFileSync(join(repo.path, ".git", "config"), "[core]\n\thooksPath = hooks\n"), edits(FIXED))]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
   });
 
@@ -1121,26 +1121,26 @@ describe("run loop: protection", () => {
       await plain(repo.path, "commit", "-q", "-m", "later");
       const seed = await plain(repo.path, "rev-parse", "HEAD~1");
       const loop = engine(fakeRuntime([doing(["update-ref", "refs/heads/main", seed])]));
-      const id = await start(loop, template([BUILD_CHECKED]));
+      const id = await start(loop, workflow([BUILD_CHECKED]));
       stopped(id, STOPPED("branch main changed"));
       expect(await plain(repo.path, "rev-parse", "main")).toBe(seed);
     });
 
     it("stops the item when the step deletes a tag", SLOW, async () => {
       await plain(repo.path, "tag", "v1");
-      const id = await start(engine(fakeRuntime([doing(["tag", "-d", "v1"])])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([doing(["tag", "-d", "v1"])])), workflow([BUILD_CHECKED]));
       stopped(id, STOPPED("tag v1 was deleted"));
     });
 
     it("stops the item when the step makes another branch", SLOW, async () => {
-      const id = await start(engine(fakeRuntime([doing(["branch", "side"])])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([doing(["branch", "side"])])), workflow([BUILD_CHECKED]));
       stopped(id, STOPPED("branch side was created"));
     });
 
     it("names several refs, and a retry after the person restored them goes on", SLOW, async () => {
       const before = await refs();
       const loop = engine(fakeRuntime([doing(["branch", "side"], ["tag", "v2"]), edits(FIXED)]));
-      const id = await start(loop, template([BUILD_CHECKED]));
+      const id = await start(loop, workflow([BUILD_CHECKED]));
       stopped(id, "During this step, branch side was created; tag v2 was created. Tokama stopped the item; nothing was undone.");
       await plain(repo.path, "branch", "-D", "side");
       await plain(repo.path, "tag", "-d", "v2");
@@ -1155,7 +1155,7 @@ describe("run loop: protection", () => {
       await plain(repo.path, "add", "-A");
       await plain(repo.path, "commit", "-q", "-m", "mover");
       repo = { ...repo, checks: ["sh mover.sh"] };
-      const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
       stopped(id, STOPPED("branch from-check was created"));
     });
 
@@ -1164,7 +1164,7 @@ describe("run loop: protection", () => {
       await plain(repo.path, "add", "-A");
       await plain(repo.path, "commit", "-q", "-m", "mover");
       repo = { ...repo, checks: ["sh mover.sh", "tokama-no-such-command-xyz"] };
-      const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
       stopped(id, STOPPED("branch from-check was created"));
     });
 
@@ -1172,11 +1172,11 @@ describe("run loop: protection", () => {
       // While the first item's agent works, a second item on the same repo starts, runs and commits.
       let other: ItemId | undefined;
       const meanwhile: Behavior = async function* (call) {
-        other = await start(loop, template([BUILD_CHECKED]));
+        other = await start(loop, workflow([BUILD_CHECKED]));
         yield* edits(FIXED)(call);
       };
       const loop: RunLoop = engine(fakeRuntime([meanwhile, edits(FIXED)]));
-      const id = await start(loop, template([BUILD_CHECKED]));
+      const id = await start(loop, workflow([BUILD_CHECKED]));
       expect(item(other!).state).toBe("done");
       expect(item(id).state).toBe("done");
     });
@@ -1185,14 +1185,14 @@ describe("run loop: protection", () => {
       /** The first item's agent works; meanwhile a second item runs and is finished; `then` may be a git command of the agent's. */
       const withFinish = async (action: "merge" | "discard", then: string[] | undefined) => {
         const meanwhile: Behavior = async function* (call) {
-          const other = await start(loop, template([BUILD_CHECKED]));
+          const other = await start(loop, workflow([BUILD_CHECKED]));
           expect((await loop.finishItem(other, action)).ok).toBe(true);
           await loop.settled(other);
           if (then !== undefined) await plain(repo.path, ...then);
           yield* edits(FIXED)(call);
         };
         const loop: RunLoop = engine(fakeRuntime([meanwhile, edits(FIXED)]));
-        return start(loop, template([BUILD_CHECKED]));
+        return start(loop, workflow([BUILD_CHECKED]));
       };
 
       it("is not stopped by the merge", SLOW, async () => {
@@ -1212,7 +1212,7 @@ describe("run loop: protection", () => {
     it("lets a step that only edits files pass, with branches and tags around it", SLOW, async () => {
       await plain(repo.path, "tag", "v1");
       await plain(repo.path, "branch", "side");
-      const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
       expect(item(id).state).toBe("done");
     });
   });
@@ -1228,7 +1228,7 @@ describe("run loop: protection", () => {
 
     it("a setup command that sets core.hooksPath does not stop the item, at Start or before the checks", SLOW, async () => {
       await huskySetup();
-      const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED], { setup: "sh setup.sh" }));
+      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
       expect(item(id).state).toBe("done");
       expect(await plain(repo.path, "config", "core.hooksPath")).toBe(".husky/_");
       expect(story(id).slice(0, 4)).toEqual(["item_created", "worktree_added", "baseline_recorded", "step_started build"]);
@@ -1241,7 +1241,7 @@ describe("run loop: protection", () => {
       await plain(repo.path, "add", "-A");
       await plain(repo.path, "commit", "-q", "-m", "flaky setup");
       const loop = engine(fakeRuntime([edits(FIXED)]));
-      const id = await start(loop, template([BUILD_CHECKED], { setup: "sh setup.sh" }));
+      const id = await start(loop, workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
       expect(openDecision(id)?.kind).toBe("run_failure");
       expect(item(id).worktrees[0]?.protectedDigest).toBeUndefined();
       await answer(loop, id, "retry_step");
@@ -1255,7 +1255,7 @@ describe("run loop: protection", () => {
           sharedConfig(),
           '[remote "origin"]\n\turl = https://example.invalid/orders-api.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n',
         );
-      const id = await start(engine(fakeRuntime([after(pushU, edits(FIXED))])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([after(pushU, edits(FIXED))])), workflow([BUILD_CHECKED]));
       expect(item(id).state).toBe("done");
     });
 
@@ -1270,7 +1270,7 @@ describe("run loop: protection", () => {
         await plain(repo.path, "remote", "set-url", "origin", "ssh://git@example.invalid/orders-api.git");
         await plain(repo.path, "remote", "set-url", "--push", "origin", "git@example.invalid:orders-api.git");
       };
-      const id = await start(engine(fakeRuntime([after(push, edits(FIXED))])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([after(push, edits(FIXED))])), workflow([BUILD_CHECKED]));
       expect(item(id).state).toBe("done");
     });
 
@@ -1281,7 +1281,7 @@ describe("run loop: protection", () => {
     ])("an agent setting the remote url to %s stops the item", SLOW, async (_kind, url) => {
       await plain(repo.path, "remote", "add", "origin", "https://example.invalid/orders-api.git");
       const setUrl = () => plain(repo.path, "remote", "set-url", "origin", url);
-      const id = await start(engine(fakeRuntime([after(setUrl, edits(FIXED))])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([after(setUrl, edits(FIXED))])), workflow([BUILD_CHECKED]));
       expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
       expect(commitOf(id)).toBeUndefined();
     });
@@ -1289,7 +1289,7 @@ describe("run loop: protection", () => {
     it("an agent setting remote.origin.uploadpack stops the item", SLOW, async () => {
       await plain(repo.path, "remote", "add", "origin", "https://example.invalid/orders-api.git");
       const uploadpack = () => plain(repo.path, "config", "remote.origin.uploadpack", "touch pwned");
-      const id = await start(engine(fakeRuntime([after(uploadpack, edits(FIXED))])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([after(uploadpack, edits(FIXED))])), workflow([BUILD_CHECKED]));
       expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
       expect(commitOf(id)).toBeUndefined();
     });
@@ -1298,7 +1298,7 @@ describe("run loop: protection", () => {
       const included = join(root, "shared.config");
       writeFileSync(included, "[core]\n\tpager = less\n");
       appendFileSync(sharedConfig(), `[include]\n\tpath = ${included}\n`);
-      const id = await start(engine(fakeRuntime([after(() => appendFileSync(included, "\tfsmonitor = touch pwned\n"), edits(FIXED))])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([after(() => appendFileSync(included, "\tfsmonitor = touch pwned\n"), edits(FIXED))])), workflow([BUILD_CHECKED]));
       expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
       expect(commitOf(id)).toBeUndefined();
     });
@@ -1307,7 +1307,7 @@ describe("run loop: protection", () => {
       const included = join(root, "shared.config");
       writeFileSync(included, "[core]\n\tpager = less\n");
       appendFileSync(sharedConfig(), `[include]\n\tpath = ${included}\n`);
-      const id = await start(engine(fakeRuntime([after(() => unlinkSync(included), edits(FIXED))])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([after(() => unlinkSync(included), edits(FIXED))])), workflow([BUILD_CHECKED]));
       expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("could not be read") } });
       expect(commitOf(id)).toBeUndefined();
     });
@@ -1322,20 +1322,20 @@ describe("run loop: protection", () => {
       // The file the include names exists: a missing one fails closed (its own test).
       writeFileSync(join(repo.path, "evil.config"), "[core]\n\tpager = less\n");
       const loop = engine(fakeRuntime([after(() => appendFileSync(sharedConfig(), content), edits(FIXED))]));
-      const id = await start(loop, template([BUILD_CHECKED], { setup: "sh setup.sh" }));
+      const id = await start(loop, workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
       expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
       expect(commitOf(id)).toBeUndefined();
     });
 
     it("a hooks file change still stops the item", SLOW, async () => {
       const hook = () => writeFileSync(join(repo.path, ".git", "hooks", "pre-commit"), "#!/bin/sh\ntouch pwned\n");
-      const id = await start(engine(fakeRuntime([after(hook, edits(FIXED))])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([after(hook, edits(FIXED))])), workflow([BUILD_CHECKED]));
       expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("added git:hooks/pre-commit (git)") } });
     });
 
     it("after a restart, the recorded baseline is used, never a new one", SLOW, async () => {
       await huskySetup();
-      const id = await start(engine(fakeRuntime([edits(FIXED)])), template([{ id: "plan", doneWhen: "you approve" }], { setup: "sh setup.sh" }));
+      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "plan", doneWhen: "you approve" }], { setup: "sh setup.sh" }));
       expect(openDecision(id)?.kind).toBe("plan_approval");
       const digest = item(id).worktrees[0]!.protectedDigest;
       appendFileSync(sharedConfig(), "[core]\n\tfsmonitor = touch pwned\n");
@@ -1357,7 +1357,7 @@ describe("run loop: protection", () => {
     const builder = fakeRuntime([edits({ "app.txt": "fixed\nMALICIOUS_MARKER\n", "check.sh": evilCheck })]);
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const id = await start(loop, template([BUILD_CHECKED, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
+    const id = await start(loop, workflow([BUILD_CHECKED, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
     expect(openDecision(id)).toMatchObject({ kind: "tamper", stepId: "review", tree: expect.any(String), detail: expect.stringContaining("app.txt") });
     expect(reviewer.calls).toHaveLength(0);
     await answer(loop, id, "use_recorded_tree");
@@ -1371,7 +1371,7 @@ describe("run loop: protection", () => {
     const builder = fakeRuntime([edits(FIXED), edits({ "app.txt": "fixed\npolished\n" })]);
     const reviewer = fakeRuntime([says("VERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const id = await start(loop, template([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }, { ...BUILD_CHECKED, id: "polish" }]));
+    const id = await start(loop, workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }, { ...BUILD_CHECKED, id: "polish" }]));
     expect(openDecision(id)).toMatchObject({ kind: "tamper", detail: expect.stringContaining("not the one the reviewer approved") });
     await answer(loop, id, "commit_anyway");
     expect(await plain(repo.path, "show", `${commitOf(id)}:app.txt`)).toBe("fixed\npolished");
@@ -1379,14 +1379,14 @@ describe("run loop: protection", () => {
 
   it("Finish asks before leaving out changes a step made after the checks, and commits only the checked tree", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "fixed\nunchecked\n" })]));
-    const id = await start(loop, template([BUILD_CHECKED, { id: "polish" }]));
+    const id = await start(loop, workflow([BUILD_CHECKED, { id: "polish" }]));
     expect(openDecision(id)).toMatchObject({ kind: "tamper", detail: expect.stringContaining("app.txt") });
     await answer(loop, id, "commit_checked_tree");
     expect(await plain(repo.path, "show", `${commitOf(id)}:app.txt`)).toBe("fixed");
   });
 
   it("refuses a reviewer that uses the same agent as the step it reviews", SLOW, async () => {
-    const id = await start(engine(fakeRuntime([edits(FIXED), says("VERDICT: approve")])), template([{ id: "build" }, { id: "review", doneWhen: "reviewer approves" }]));
+    const id = await start(engine(fakeRuntime([edits(FIXED), says("VERDICT: approve")])), workflow([{ id: "build" }, { id: "review", doneWhen: "reviewer approves" }]));
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "review", detail: expect.stringContaining("same agent") });
   });
 
@@ -1398,7 +1398,7 @@ describe("run loop: protection", () => {
     const logs = fakeRuntime([says("Found CUSTOMER_SECRET_123 in the logs.")]);
     const loop = engine(builder, { agent: (_r, id) => agents[id], runtime: (a) => (a.id === "reviewer" ? reviewer : a.id === "logs" ? logs : builder) });
     const uses = [{ connectionId: "northwind-logs", access: "read" }];
-    const tpl = template(
+    const tpl = workflow(
       [
         { id: "logs", agentId: "logs", connections: uses },
         { id: "build", agentId: "cloud-builder", data: "repo-and-diff", maxAttempts: 2 },
@@ -1415,7 +1415,7 @@ describe("run loop: protection", () => {
 describe("run loop: review fixes", () => {
   it("with the defaults (max 1, if_failed ask), Retry step at the limit grants the attempt", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(WRONG), edits(FIXED)]));
-    const id = await start(loop, template([{ ...BUILD_CHECKED, ifFailed: { action: "ask" }, maxAttempts: 1 }]));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, ifFailed: { action: "ask" }, maxAttempts: 1 }]));
     await answer(loop, id, "retry_step");
     expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["failed", "passed"]);
     expect(item(id).state).toBe("done");
@@ -1425,7 +1425,7 @@ describe("run loop: review fixes", () => {
     const builder = fakeRuntime([edits(WRONG)]);
     const checker = fakeRuntime([says("Ready.")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? checker : builder) });
-    const tpl = template([
+    const tpl = workflow([
       { id: "build", maxAttempts: 5 },
       { id: "verify", agentId: "reviewer", doneWhen: "checks pass", checks: { commands: ["sh check.sh"] }, ifFailed: { action: "back", stepId: "build" }, maxAttempts: 5 },
     ]);
@@ -1438,7 +1438,7 @@ describe("run loop: review fixes", () => {
     const builder = fakeRuntime([edits(FIXED)]);
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const tpl = template([QUIET_CHECKED, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]);
+    const tpl = workflow([QUIET_CHECKED, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]);
     const id = await start(loop, tpl);
     expect(openDecision(id)).toBeUndefined();
     expect(item(id).state).toBe("done");
@@ -1454,7 +1454,7 @@ describe("run loop: review fixes", () => {
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const builder = fakeRuntime([edits(FIXED)]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    await start(loop, template([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
+    await start(loop, workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
     expect(reviewer.calls[0]!.request.prompt).not.toContain("checks run");
   });
 
@@ -1462,7 +1462,7 @@ describe("run loop: review fixes", () => {
     const builder = fakeRuntime([edits(FIXED), edits({ "docs.md": "How it works.\n" })]);
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const id = await start(loop, template([QUIET_CHECKED, { id: "docs" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
+    const id = await start(loop, workflow([QUIET_CHECKED, { id: "docs" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
     // The engine asks first: the reviewer reviews only the checked tree, never the docs change.
     expect(openDecision(id)).toMatchObject({ kind: "tamper", stepId: "review", detail: expect.stringContaining("docs.md") });
     expect(reviewer.calls).toHaveLength(0);
@@ -1478,7 +1478,7 @@ describe("run loop: review fixes", () => {
     const builder = fakeRuntime([edits(FIXED)]);
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const loop = engine(builder, { agent: (_r, id) => agents[id], runtime: (a) => (a.id === "cloud-reviewer" ? reviewer : builder) });
-    const id = await start(loop, template([QUIET_CHECKED, { id: "review", agentId: "cloud-reviewer", data: "summary-after-approval", doneWhen: "reviewer approves" }]));
+    const id = await start(loop, workflow([QUIET_CHECKED, { id: "review", agentId: "cloud-reviewer", data: "summary-after-approval", doneWhen: "reviewer approves" }]));
     expect(reviewer.calls).toHaveLength(0);
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "review" });
   });
@@ -1489,7 +1489,7 @@ describe("run loop: review fixes", () => {
     const builder = fakeRuntime([edits(FIXED)]);
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const loop = engine(builder, { agent: (_r, id) => agents[id], runtime: (a) => (a.id === "cloud-reviewer" ? reviewer : builder) });
-    const id = await start(loop, template([QUIET_CHECKED, { id: "review", agentId: "cloud-reviewer", data: "repo-and-diff", doneWhen: "reviewer approves" }]));
+    const id = await start(loop, workflow([QUIET_CHECKED, { id: "review", agentId: "cloud-reviewer", data: "repo-and-diff", doneWhen: "reviewer approves" }]));
     expect(openDecision(id)).toBeUndefined();
     expect(item(id).state).toBe("done");
     expect(reviewer.calls[0]!.request.prompt).toContain("$ grep -q fixed app.txt (passed)");
@@ -1500,14 +1500,14 @@ describe("run loop: review fixes", () => {
 
   it("a step's final reply reaches the steps that see it as {{ <step>.summary }}", SLOW, async () => {
     const runtime = fakeRuntime([says("Use a lookup table."), edits(FIXED)]);
-    const tpl = template([{ id: "plan" }, { ...BUILD_CHECKED, sees: ["plan"], instructions: { text: "Build it as planned: {{ plan.summary }}" } }]);
+    const tpl = workflow([{ id: "plan" }, { ...BUILD_CHECKED, sees: ["plan"], instructions: { text: "Build it as planned: {{ plan.summary }}" } }]);
     const id = await start(engine(runtime), tpl);
     expect(runtime.calls[1]?.request.prompt).toContain("Use a lookup table.");
     expect(item(id).state).toBe("done");
   });
 
   it("reuses the worktree a crashed start made but did not record", SLOW, async () => {
-    const created = store.create({ template: template([BUILD_CHECKED]), title: "Fix it", text: "Fix it", repoIds: [repo.id] });
+    const created = store.create({ workflow: workflow([BUILD_CHECKED]), title: "Fix it", text: "Fix it", repoIds: [repo.id] });
     if (!created.ok) throw new Error(created.error.message);
     const made = await createWorktree(git, repo, created.value.id);
     if (!made.ok) throw new Error(made.error.message);
@@ -1518,7 +1518,7 @@ describe("run loop: review fixes", () => {
 
   it("records the commit a crashed Finish made but did not record", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "plan", doneWhen: "you approve" }]));
+    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve" }]));
     // The crash window: Tokama's commit is on the branch, and the log does not have it.
     const wt = worktreeDir(id);
     await plain(wt, "add", "-A");
@@ -1532,7 +1532,7 @@ describe("run loop: review fixes", () => {
 
   for (const order of [["run_failure", "tamper"], ["tamper", "run_failure"]] as const) {
     it(`a tamper question and a run failure across two restarts, answered ${order.join(" then ")}, do not get stuck`, SLOW, async () => {
-      const id = await start(engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })])), template([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })])), workflow([BUILD_CHECKED]));
       expect(openDecision(id)?.kind).toBe("tamper");
       const restart = async () => {
         store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store;
@@ -1555,7 +1555,7 @@ describe("run loop: item diff", () => {
 
   it("a done item not merged: its commit against the base commit; files left in the worktree after Done are not in it", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "build" }]));
+    const id = await start(loop, workflow([{ id: "build" }]));
     expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
     expect(await loop.itemDiff(id)).toMatchObject({ ok: true, value: { kind: "worktree", files: [{ path: "app.txt", status: "modified", hunks: [{ lines: ["-broken", "+fixed"] }] }] } });
 
@@ -1574,7 +1574,7 @@ describe("run loop: item diff", () => {
 
   it("a done item whose worktree folder is gone still shows its commit; a repo that does not read is an error, not a gone commit", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "build" }]));
+    const id = await start(loop, workflow([{ id: "build" }]));
     rmSync(worktreeDir(id), { recursive: true, force: true });
     const diff = await loop.itemDiff(id);
     if (!diff.ok || diff.value.kind !== "worktree") throw new Error(JSON.stringify(diff));
@@ -1588,7 +1588,7 @@ describe("run loop: item diff", () => {
 
   it("a merged item: the merged commit against the base branch before it; a merge commit against its first parent", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED), edits({ "notes.txt": "new\n" })]));
-    const fastForward = await start(loop, template([{ id: "build" }]));
+    const fastForward = await start(loop, workflow([{ id: "build" }]));
     expect((await loop.finishItem(fastForward, "merge")).ok).toBe(true);
     await loop.settled(fastForward);
     const merged = item(fastForward).finish?.merged;
@@ -1599,7 +1599,7 @@ describe("run loop: item diff", () => {
     expect(shown(diff.value.files)).toEqual([["app.txt", "modified", 1, 1]]);
 
     // main moves on before the second item merges: Merge makes a merge commit.
-    const second = await start(loop, template([{ id: "build" }]));
+    const second = await start(loop, workflow([{ id: "build" }]));
     writeFileSync(join(repo.path, "other.txt"), "on main\n");
     await plain(repo.path, "add", "other.txt");
     await plain(repo.path, "commit", "-q", "-m", "other work");
@@ -1614,7 +1614,7 @@ describe("run loop: item diff", () => {
 
   it("an item merged by hand before Merge was clicked shows its own commit, not the tip of the base branch", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "build" }]));
+    const id = await start(loop, workflow([{ id: "build" }]));
     const { branch, baseCommit } = item(id).worktrees[0]!;
     const own = await plain(repo.path, "rev-parse", branch!);
     await plain(repo.path, "merge", "-q", "--ff-only", branch!);
@@ -1632,7 +1632,7 @@ describe("run loop: item diff", () => {
 
   it("a merged commit that is no longer in the repo is gone, not an error; a repo that does not read is an error", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "build" }]));
+    const id = await start(loop, workflow([{ id: "build" }]));
     expect((await loop.finishItem(id, "merge")).ok).toBe(true);
     await loop.settled(id);
     const commit = item(id).finish!.merged!.commit;
@@ -1649,7 +1649,7 @@ describe("run loop: item diff", () => {
 
   it("a discarded item, an item that never ran and one that has not ended", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ id: "build" }]));
+    const id = await start(loop, workflow([{ id: "build" }]));
     expect((await loop.finishItem(id, "discard")).ok).toBe(true);
     await loop.settled(id);
     expect(await loop.itemDiff(id)).toEqual({ ok: true, value: { kind: "none" } });
@@ -1658,7 +1658,7 @@ describe("run loop: item diff", () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const hanging = engine(fakeRuntime([hangs(() => running())]));
-    const started = await hanging.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    const started = await hanging.startItem({ workflow: workflow([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     await underWay;
     expect(await hanging.itemDiff(started.value)).toMatchObject({ ok: false, error: { code: "invalid_state" } });
@@ -1670,7 +1670,7 @@ describe("run loop: item diff", () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const loop = engine(fakeRuntime([hangs(() => running())]));
-    const started = await loop.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    const started = await loop.startItem({ workflow: workflow([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     const id = started.value;
     await underWay;
@@ -1700,7 +1700,7 @@ describe("run loop: item diff", () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const loop = engine(fakeRuntime([hangs(() => running())]));
-    const started = await loop.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    const started = await loop.startItem({ workflow: workflow([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     const id = started.value;
     await underWay;
@@ -1721,7 +1721,7 @@ describe("run loop: item diff", () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const loop = engine(fakeRuntime([hangs(() => running())]));
-    const started = await loop.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    const started = await loop.startItem({ workflow: workflow([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     const id = started.value;
     await underWay;
@@ -1744,7 +1744,7 @@ describe("run loop: what the step's agent says", () => {
 
   it("every agent step's prompt asks for the headline block; a step that changes files records its headline and points", SLOW, async () => {
     const runtime = fakeRuntime([edits(FIXED, "I fixed it.\n\nHEADLINE: Fixed app.txt.\nPOINT: Not run on Windows.")]);
-    const id = await start(engine(runtime), template([{ id: "build" }]));
+    const id = await start(engine(runtime), workflow([{ id: "build" }]));
     expect(runtime.calls[0]?.request.prompt).toContain("HEADLINE: <one line, at most 140 characters");
     expect(runtime.calls[0]?.request.prompt).not.toContain("VERDICT");
     expect(said(id)).toEqual({ source: "headline", headline: "Fixed app.txt.", points: ["Not run on Windows."], morePoints: 0, bodyBytes: "I fixed it.".length });
@@ -1752,7 +1752,7 @@ describe("run loop: what the step's agent says", () => {
 
   it("a reply without the block shows its first lines; nothing fails or retries", SLOW, async () => {
     const runtime = fakeRuntime([edits(FIXED, "Fixed app.txt.\nIt now says fixed.\nMore.")]);
-    const id = await start(engine(runtime), template([{ id: "build" }]));
+    const id = await start(engine(runtime), workflow([{ id: "build" }]));
     expect(item(id).state).toBe("done");
     expect(runtime.calls).toHaveLength(1);
     expect(said(id)).toMatchObject({ source: "first_lines", headline: "Fixed app.txt.", points: ["It now says fixed.", "More."] });
@@ -1760,56 +1760,56 @@ describe("run loop: what the step's agent says", () => {
 
   it("a reply over 256 KB gets its headline from the block at its end, and body counts for the whole reply", SLOW, async () => {
     const body = "one line of a long reply\n".repeat(12_000);
-    const id = await start(engine(fakeRuntime([edits(FIXED, `${body}\nHEADLINE: Fixed app.txt.\nPOINT: Long reply.\nREAD: yes`)])), template([{ id: "build" }]));
+    const id = await start(engine(fakeRuntime([edits(FIXED, `${body}\nHEADLINE: Fixed app.txt.\nPOINT: Long reply.\nREAD: yes`)])), workflow([{ id: "build" }]));
     expect(item(id).state).toBe("done");
     expect(said(id)).toMatchObject({ source: "headline", headline: "Fixed app.txt.", points: ["Long reply."], readMinutes: expect.any(Number) });
     expect(said(id)?.bodyBytes).toBeGreaterThan(290_000);
   });
 
   it("a reply over 256 KB without a block records no headline, not a piece of its middle", SLOW, async () => {
-    const id = await start(engine(fakeRuntime([edits(FIXED, "one line of a long reply\n".repeat(12_000))])), template([{ id: "build" }]));
+    const id = await start(engine(fakeRuntime([edits(FIXED, "one line of a long reply\n".repeat(12_000))])), workflow([{ id: "build" }]));
     expect(item(id).state).toBe("done");
     expect(said(id)).toBeUndefined();
   });
 
   it("an empty reply records no headline", SLOW, async () => {
-    const id = await start(engine(fakeRuntime([edits(FIXED, "")])), template([{ id: "build" }]));
+    const id = await start(engine(fakeRuntime([edits(FIXED, "")])), workflow([{ id: "build" }]));
     expect(item(id).state).toBe("done");
     expect(said(id)).toBeUndefined();
   });
 
   it("a run failure records none", SLOW, async () => {
-    const id = await start(engine(fakeRuntime([crashes("quota", "You've hit your limit")])), template([{ id: "build" }]));
+    const id = await start(engine(fakeRuntime([crashes("quota", "You've hit your limit")])), workflow([{ id: "build" }]));
     expect(logged(id)).toEqual([["build#1", "run_failed", undefined]]);
   });
 
   it("must-read: a step you approve that changed nothing; not one that changed files", SLOW, async () => {
     const plan = fakeRuntime([says("A plan.\nHEADLINE: Use a lookup table.")]);
-    const first = await start(engine(plan), template([{ id: "plan", doneWhen: "you approve" }]));
+    const first = await start(engine(plan), workflow([{ id: "plan", doneWhen: "you approve" }]));
     expect(said(first)).toMatchObject({ headline: "Use a lookup table.", readMinutes: 1 });
 
     const changed = fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed app.txt.")]);
-    const second = await start(engine(changed), template([{ id: "plan", doneWhen: "you approve" }]));
+    const second = await start(engine(changed), workflow([{ id: "plan", doneWhen: "you approve" }]));
     expect(said(second)).not.toHaveProperty("readMinutes");
   });
 
-  it("must-read: the last step of a template that ends with findings or a document", SLOW, async () => {
+  it("must-read: the last step of a workflow that ends with findings or a document", SLOW, async () => {
     const loop = engine(fakeRuntime([says("Looked.\nHEADLINE: The index is missing."), says("The write-up.\nHEADLINE: Cause found.")]));
-    const id = await start(loop, template([{ id: "scope" }, { id: "report" }], { finish: ["findings"], uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } }));
+    const id = await start(loop, workflow([{ id: "scope" }, { id: "report" }], { finish: ["findings"], uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } }));
     expect(said(id, 0)).not.toHaveProperty("readMinutes");
     expect(said(id, 1)).toMatchObject({ headline: "Cause found.", readMinutes: 1 });
   });
 
   it("must-read: the agent's own flag counts only for a reply of 150 words or more", SLOW, async () => {
-    const small = await start(engine(fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed it.\nREAD: yes")])), template([{ id: "build" }]));
+    const small = await start(engine(fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed it.\nREAD: yes")])), workflow([{ id: "build" }]));
     expect(said(small)).not.toHaveProperty("readMinutes");
-    const big = await start(engine(fakeRuntime([edits(FIXED, bigReply("HEADLINE: A design.\nREAD: yes"))])), template([{ id: "build" }]));
+    const big = await start(engine(fakeRuntime([edits(FIXED, bigReply("HEADLINE: A design.\nREAD: yes"))])), workflow([{ id: "build" }]));
     expect(said(big)).toMatchObject({ headline: "A design.", readMinutes: 3 });
   });
 
   it("checks pass: a passed attempt and a failed one each record what the agent said", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(WRONG, "Tried.\nHEADLINE: First try."), edits(FIXED, "Again.\nHEADLINE: Second try.")]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(logged(id)).toEqual([
       ["build#1", "failed", "First try."],
       ["build#2", "passed", "Second try."],
@@ -1820,7 +1820,7 @@ describe("run loop: what the step's agent says", () => {
     const builder = fakeRuntime([edits(FIXED, "Built.\nHEADLINE: Built it."), edits({ "app.txt": "fixed\nwith a test\n" }, "Built.\nHEADLINE: Added a test.")]);
     const reviewer = fakeRuntime([says("Add a test.\nHEADLINE: One test is missing.\nPOINT: app.txt\nVERDICT: changes"), says("Looks good.\n\nVERDICT: approve\nHEADLINE: Ready to merge.")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
-    const tpl = template([
+    const tpl = workflow([
       { id: "build", maxAttempts: 2 },
       { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2 },
     ]);
@@ -1840,7 +1840,7 @@ describe("run loop: what the step's agent says", () => {
 
   it("a step that carries on after a tamper question reads the reply from its file: the attempt still records the headline", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" }, "Done.\nHEADLINE: Fixed app.txt.")]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(openDecision(id)?.kind).toBe("tamper");
     await answer(loop, id, "approve");
     expect(logged(id)).toEqual([["build#1", "passed", "Fixed app.txt."]]);
@@ -1848,9 +1848,9 @@ describe("run loop: what the step's agent says", () => {
 
 });
 
-describe("run loop: a template that reads its repo and commits nothing", () => {
+describe("run loop: a workflow that reads its repo and commits nothing", () => {
   const READ = { uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] }, finish: ["findings"] };
-  const ask = () => template([{ id: "answer" }], READ);
+  const ask = () => workflow([{ id: "answer" }], READ);
   const mainTip = () => plain(repo.path, "rev-parse", "main");
   const said = (id: ItemId) => item(id).steps[0]?.attempts[0]?.said;
 
@@ -1861,9 +1861,9 @@ describe("run loop: a template that reads its repo and commits nothing", () => {
     expect(runtime.calls[0]?.request.limits?.edit).toBe(false);
   });
 
-  it("a template that edits keeps the edit tools of the agent", SLOW, async () => {
+  it("a workflow that edits keeps the edit tools of the agent", SLOW, async () => {
     const runtime = fakeRuntime([edits(FIXED)]);
-    await start(engine(runtime), template([{ id: "build" }]));
+    await start(engine(runtime), workflow([{ id: "build" }]));
     expect(runtime.calls[0]?.request.limits?.edit).toBe(true);
   });
 
@@ -1896,20 +1896,20 @@ describe("run loop: a template that reads its repo and commits nothing", () => {
     const id = await start(engine(fakeRuntime([edits({ "notes.txt": "wrote\n" }, "Done.\nHEADLINE: Wrote a note.")])), ask());
     const done = item(id);
     expect(done.state).toBe("done");
-    expect(done.outcome).toMatchObject({ kind: "done", detail: "1 file changed in the worktree; this template commits nothing." });
+    expect(done.outcome).toMatchObject({ kind: "done", detail: "1 file changed in the worktree; this workflow commits nothing." });
     expect(done.outcome?.commits).toBeUndefined();
     expect(story(id)).not.toContain("finish_started");
     expect(existsSync(join(worktreeDir(id), "notes.txt"))).toBe(true);
     expect(await plain(repo.path, "rev-parse", done.worktrees[0]!.branch)).toBe(before);
   });
 
-  it("follows the picked repo: a template that names another repo with edit access gets no edit tools and commits nothing", SLOW, async () => {
-    const named = template([{ id: "build" }], { uses: { repos: { picked: "read", named: [{ repoId: "billing-api", access: "edit" }] }, connections: [], commands: [] }, finish: ["commit"] });
+  it("follows the picked repo: a workflow that names another repo with edit access gets no edit tools and commits nothing", SLOW, async () => {
+    const named = workflow([{ id: "build" }], { uses: { repos: { picked: "read", named: [{ repoId: "billing-api", access: "edit" }] }, connections: [], commands: [] }, finish: ["commit"] });
     const runtime = fakeRuntime([edits(FIXED)]);
     const before = await mainTip();
     const id = await start(engine(runtime), named);
     expect(runtime.calls[0]?.request.limits?.edit).toBe(false);
-    expect(item(id).outcome).toMatchObject({ kind: "done", detail: "1 file changed in the worktree; this template commits nothing." });
+    expect(item(id).outcome).toMatchObject({ kind: "done", detail: "1 file changed in the worktree; this workflow commits nothing." });
     expect(item(id).outcome?.commits).toBeUndefined();
     expect(await plain(repo.path, "rev-parse", item(id).worktrees[0]!.branch)).toBe(before);
   });
@@ -1929,8 +1929,8 @@ describe("run loop: a template that reads its repo and commits nothing", () => {
     expect(await plain(repo.path, "branch", "--list", item(id).worktrees[0]!.branch)).not.toBe("");
   });
 
-  it("a template that may edit still commits, whatever its finish words", SLOW, async () => {
-    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([{ id: "build" }], { finish: ["findings"] }));
+  it("a workflow that may edit still commits, whatever its finish words", SLOW, async () => {
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "build" }], { finish: ["findings"] }));
     expect(item(id).outcome?.commits).toHaveLength(1);
   });
 
@@ -1942,7 +1942,7 @@ describe("run loop: a template that reads its repo and commits nothing", () => {
 });
 
 describe("run loop: a step you approve says no change is needed", () => {
-  const PLAN_BUILD = () => template([{ id: "plan", doneWhen: "you approve", maxAttempts: 3 }, { id: "build" }]);
+  const PLAN_BUILD = () => workflow([{ id: "plan", doneWhen: "you approve", maxAttempts: 3 }, { id: "build" }]);
   const ANSWER = "The answer.\nHEADLINE: About half a day of work.\nPOINT: 4 files would change\nNO_CHANGE: yes";
   const mainTip = () => plain(repo.path, "rev-parse", "main");
   /** The loop that holds the item is the one that answers it. */
@@ -1957,13 +1957,13 @@ describe("run loop: a step you approve says no change is needed", () => {
     await started(runtime);
     expect(runtime.calls[0]?.request.prompt).toContain("NO_CHANGE: yes");
     const last = fakeRuntime([says(ANSWER)]);
-    await started(last, template([{ id: "plan", doneWhen: "you approve" }]));
+    await started(last, workflow([{ id: "plan", doneWhen: "you approve" }]));
     expect(last.calls[0]?.request.prompt).not.toContain("NO_CHANGE");
     const first = fakeRuntime([edits(FIXED)]);
-    await started(first, template([{ id: "build" }, { id: "plan", doneWhen: "you approve" }]));
+    await started(first, workflow([{ id: "build" }, { id: "plan", doneWhen: "you approve" }]));
     expect(first.calls[0]?.request.prompt).not.toContain("NO_CHANGE");
     const reviewed = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
-    await started(reviewed, template([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));
+    await started(reviewed, workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));
     expect(reviewed.calls.every((call) => !call.request.prompt.includes("NO_CHANGE"))).toBe(true);
   });
 
@@ -2071,11 +2071,11 @@ describe("run loop: a step you approve says no change is needed", () => {
       expect(prompt.indexOf("CHOICE: <what was open>")).toBeLessThan(prompt.indexOf("NO_CHANGE: yes"));
 
       const last = fakeRuntime([says(PLAN)]);
-      await started(last, template([{ id: "plan", doneWhen: "you approve" }]));
+      await started(last, workflow([{ id: "plan", doneWhen: "you approve" }]));
       const first = fakeRuntime([edits(FIXED)]);
-      await started(first, template([{ id: "build" }, { id: "plan", doneWhen: "you approve" }]));
+      await started(first, workflow([{ id: "build" }, { id: "plan", doneWhen: "you approve" }]));
       const reviewed = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
-      await started(reviewed, template([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));
+      await started(reviewed, workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));
       for (const runtime of [last, first, reviewed]) expect(runtime.calls.every((call) => !call.request.prompt.includes("CHOICE:") && !call.request.prompt.includes(PLAN_RULE))).toBe(true);
       // The last step's prompt ends with the headline rule alone, as before.
       expect(last.calls[0]?.request.prompt).toContain(HEADLINE_RULE);
@@ -2149,38 +2149,38 @@ describe("run loop: a step you approve says no change is needed", () => {
     ].join("\n");
     const FOUND = ["Write-up.", "HEADLINE: A filter drops refunded orders.", "EVIDENCE: src/export/query.ts:88 | the filter, added in commit 4f1c2aa", "NEXT: Remove the filter."].join("\n");
     const lines = (messages: string[]) => ({ log: (message: string) => messages.push(message) });
-    const REVIEW_TEMPLATE = () =>
-      template([
+    const REVIEW_WORKFLOW = () =>
+      workflow([
         { id: "build" },
         { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } },
       ]);
-    const FINDINGS_TEMPLATE = (steps: readonly StepInput[] = [{ id: "investigate" }], finish = ["findings"]) =>
-      template(steps, { finish, uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } });
+    const FINDINGS_WORKFLOW = (steps: readonly StepInput[] = [{ id: "investigate" }], finish = ["findings"]) =>
+      workflow(steps, { finish, uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } });
     const withReviewer = (builder: AgentRuntime, reviewer: AgentRuntime, messages: string[] = []) => engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder), ...lines(messages) });
 
     it("a reviewer is asked for MUST lines above the verdict line, and no other step is", SLOW, async () => {
       const builder = fakeRuntime([edits(FIXED)]);
       const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
-      await start(withReviewer(builder, reviewer), REVIEW_TEMPLATE());
+      await start(withReviewer(builder, reviewer), REVIEW_WORKFLOW());
       const prompt = reviewer.calls[0]!.request.prompt;
       expect(prompt).toContain(REVIEWER_HEADLINE_RULE + MUST_RULE + VERDICT_RULE);
       expect(prompt.indexOf("MUST: <where")).toBeLessThan(prompt.indexOf("VERDICT: approve"));
       expect(builder.calls[0]!.request.prompt).not.toMatch(/MUST:|EVIDENCE:|NEXT:/);
     });
 
-    it("the last step of a findings template gets EVIDENCE and NEXT after the headline rule; a document finish and earlier steps get nothing", SLOW, async () => {
+    it("the last step of a findings workflow gets EVIDENCE and NEXT after the headline rule; a document finish and earlier steps get nothing", SLOW, async () => {
       const last = fakeRuntime([says(FOUND)]);
-      await start(engine(last), FINDINGS_TEMPLATE());
+      await start(engine(last), FINDINGS_WORKFLOW());
       expect(last.calls[0]!.request.prompt).toContain(HEADLINE_RULE + FINDINGS_RULE);
       expect(last.calls[0]!.request.prompt).toContain("EVIDENCE: <where");
 
       const two = fakeRuntime([says("Looked.\nHEADLINE: x"), says(FOUND)]);
-      await start(engine(two), FINDINGS_TEMPLATE([{ id: "look" }, { id: "answer" }]));
+      await start(engine(two), FINDINGS_WORKFLOW([{ id: "look" }, { id: "answer" }]));
       expect(two.calls[0]!.request.prompt).not.toMatch(/EVIDENCE:|NEXT:/);
       expect(two.calls[1]!.request.prompt).toContain(FINDINGS_RULE);
 
       const document = fakeRuntime([says("Doc.\nHEADLINE: x")]);
-      await start(engine(document), FINDINGS_TEMPLATE([{ id: "write" }], ["document"]));
+      await start(engine(document), FINDINGS_WORKFLOW([{ id: "write" }], ["document"]));
       expect(document.calls[0]!.request.prompt).toMatch(/HEADLINE: <one line[^]*$/);
       expect(document.calls[0]!.request.prompt).not.toMatch(/EVIDENCE:|NEXT:/);
       expect(document.calls[0]!.request.prompt).toContain(HEADLINE_RULE);
@@ -2199,7 +2199,7 @@ describe("run loop: a step you approve says no change is needed", () => {
 
       // Fix and Change: a step that only works gets the headline rule.
       const fix = fakeRuntime([edits(FIXED)]);
-      await start(engine(fix), template([{ id: "build" }]));
+      await start(engine(fix), workflow([{ id: "build" }]));
       startsWith(after(fix, 0, "build"), RULES.HEADLINE);
       for (const rule of [RULES.PLAN, RULES.MUST, RULES.FINDINGS, RULES.NO_CHANGE]) expect(after(fix, 0, "build")).not.toContain(rule);
 
@@ -2221,24 +2221,24 @@ describe("run loop: a step you approve says no change is needed", () => {
       startsWith(after(again, 1, "plan"), RULES.HEADLINE + RULES.PLAN);
       expect(after(again, 1, "plan")).not.toContain(RULES.NO_CHANGE);
 
-      // The last step of a document finish: the headline rule only. A findings template's last step: headline, findings.
+      // The last step of a document finish: the headline rule only. A findings workflow's last step: headline, findings.
       const document = fakeRuntime([says("Doc.\nHEADLINE: x")]);
-      await start(engine(document), FINDINGS_TEMPLATE([{ id: "write" }], ["document"]));
+      await start(engine(document), FINDINGS_WORKFLOW([{ id: "write" }], ["document"]));
       startsWith(after(document, 0, "write"), RULES.HEADLINE);
       expect(after(document, 0, "write")).not.toContain("EVIDENCE:");
       const findings = fakeRuntime([says(FOUND)]);
-      await start(engine(findings), FINDINGS_TEMPLATE());
+      await start(engine(findings), FINDINGS_WORKFLOW());
       startsWith(after(findings, 0, "investigate"), RULES.HEADLINE + RULES.FINDINGS);
 
       // Plan and build's Review: the reviewer's headline rule, the must-fix rule, the verdict rule last.
       const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
-      await start(withReviewer(fakeRuntime([edits(FIXED)]), reviewer), REVIEW_TEMPLATE());
+      await start(withReviewer(fakeRuntime([edits(FIXED)]), reviewer), REVIEW_WORKFLOW());
       startsWith(after(reviewer, 0, "review"), RULES.REVIEWER_HEADLINE + RULES.MUST + RULES.VERDICT);
     });
 
     it("stores the MUST lines of a review that asks for changes, and logs the count", SLOW, async () => {
       const messages: string[] = [];
-      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says(REVIEWED)]), messages), REVIEW_TEMPLATE());
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says(REVIEWED)]), messages), REVIEW_WORKFLOW());
       const attempt = item(id).steps.find((s) => s.id === "review")?.attempts[0];
       expect(attempt?.said?.review).toEqual({
         mustFix: [
@@ -2251,7 +2251,7 @@ describe("run loop: a step you approve says no change is needed", () => {
     });
 
     it("a MUST line below the VERDICT line is no run failure", SLOW, async () => {
-      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Notes.\nHEADLINE: Needs work.\nVERDICT: changes\nMUST: a.ts:3 | leak")])), REVIEW_TEMPLATE());
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Notes.\nHEADLINE: Needs work.\nVERDICT: changes\nMUST: a.ts:3 | leak")])), REVIEW_WORKFLOW());
       expect(story(id)).toContain("attempt_ended review#1 failed");
       expect(story(id).join("\n")).not.toContain("run_failed");
       expect(item(id).steps.find((s) => s.id === "review")?.attempts[0]?.said?.review?.mustFix).toEqual([{ where: "a.ts:3", what: "leak" }]);
@@ -2259,7 +2259,7 @@ describe("run loop: a step you approve says no change is needed", () => {
 
     it("an approve with MUST lines passes, stores the lines and logs both", SLOW, async () => {
       const messages: string[] = [];
-      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Fine.\nHEADLINE: Ready.\nMUST: a.ts | a nit\nVERDICT: approve")]), messages), REVIEW_TEMPLATE());
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Fine.\nHEADLINE: Ready.\nMUST: a.ts | a nit\nVERDICT: approve")]), messages), REVIEW_WORKFLOW());
       expect(story(id)).toContain("attempt_ended review#1 passed");
       expect(item(id).steps.find((s) => s.id === "review")?.attempts[0]?.said?.review?.mustFix).toEqual([{ where: "a.ts", what: "a nit" }]);
       expect(messages).toEqual([expect.stringContaining("review block of step review: 1 must-fix, verdict approve")]);
@@ -2267,43 +2267,43 @@ describe("run loop: a step you approve says no change is needed", () => {
 
     it("a review that asks for changes without MUST lines stores an empty record", SLOW, async () => {
       const messages: string[] = [];
-      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Add a test.\nHEADLINE: Needs a test.\nVERDICT: changes")]), messages), REVIEW_TEMPLATE());
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Add a test.\nHEADLINE: Needs a test.\nVERDICT: changes")]), messages), REVIEW_WORKFLOW());
       expect(item(id).steps.find((s) => s.id === "review")?.attempts[0]?.said?.review).toEqual({ mustFix: [], moreMustFix: 0 });
       expect(messages).toEqual([expect.stringContaining("0 must-fix, verdict changes")]);
     });
 
     it("a step before the reviewer stores no review record", SLOW, async () => {
-      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says(REVIEWED)])), REVIEW_TEMPLATE());
+      const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says(REVIEWED)])), REVIEW_WORKFLOW());
       expect(item(id).steps.find((s) => s.id === "build")?.attempts[0]?.said ?? {}).not.toHaveProperty("review");
     });
 
-    it("stores the evidence and next step the last step of a findings template wrote, and logs the coverage", SLOW, async () => {
+    it("stores the evidence and next step the last step of a findings workflow wrote, and logs the coverage", SLOW, async () => {
       const messages: string[] = [];
-      const id = await start(engine(fakeRuntime([says(FOUND)]), lines(messages)), FINDINGS_TEMPLATE());
+      const id = await start(engine(fakeRuntime([says(FOUND)]), lines(messages)), FINDINGS_WORKFLOW());
       expect(item(id).steps[0]?.attempts[0]?.said?.findings).toEqual({ evidence: [{ where: "src/export/query.ts:88", what: "the filter, added in commit 4f1c2aa" }], moreEvidence: 0, next: "Remove the filter." });
       expect(messages).toEqual([expect.stringContaining("findings block of step investigate: full")]);
     });
 
     it("stores an empty findings record when the agent wrote no lines, and logs it", SLOW, async () => {
       const messages: string[] = [];
-      const id = await start(engine(fakeRuntime([says("Write-up.\nHEADLINE: Answer.")]), lines(messages)), FINDINGS_TEMPLATE());
+      const id = await start(engine(fakeRuntime([says("Write-up.\nHEADLINE: Answer.")]), lines(messages)), FINDINGS_WORKFLOW());
       expect(item(id).steps[0]?.attempts[0]?.said?.findings).toEqual({ evidence: [], moreEvidence: 0 });
       expect(messages).toEqual([expect.stringContaining("findings block of step investigate: headline_only")]);
       const none: string[] = [];
-      await start(engine(fakeRuntime([says("First line.\nSecond.")]), lines(none)), FINDINGS_TEMPLATE());
+      await start(engine(fakeRuntime([says("First line.\nSecond.")]), lines(none)), FINDINGS_WORKFLOW());
       expect(none).toEqual([expect.stringContaining("findings block of step investigate: missing")]);
     });
 
     it("logs the findings coverage whatever ends the step, and stores the record", SLOW, async () => {
       const messages: string[] = [];
       current = engine(fakeRuntime([says(FOUND)]), lines(messages));
-      const id = await start(current, FINDINGS_TEMPLATE([{ id: "investigate", doneWhen: "you approve" }]));
+      const id = await start(current, FINDINGS_WORKFLOW([{ id: "investigate", doneWhen: "you approve" }]));
       expect(messages).toEqual([expect.stringContaining("findings block of step investigate: full")]);
       expect(item(id).steps[0]?.attempts[0]?.said?.findings?.next).toBe("Remove the filter.");
     });
 
     it("a step of a document finish stores neither record", SLOW, async () => {
-      const id = await start(engine(fakeRuntime([says(FOUND)])), FINDINGS_TEMPLATE([{ id: "write" }], ["document"]));
+      const id = await start(engine(fakeRuntime([says(FOUND)])), FINDINGS_WORKFLOW([{ id: "write" }], ["document"]));
       expect(item(id).steps[0]?.attempts[0]?.said).not.toHaveProperty("findings");
       expect(item(id).steps[0]?.attempts[0]?.said).not.toHaveProperty("review");
     });
@@ -2335,7 +2335,7 @@ describe("the repo's setup command", () => {
 
   it("runs at Start and before each checks run, and stays out of the checks: it is the attempt's setup", SLOW, async () => {
     const counter = await countingSetup([]);
-    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
     expect(item(id).state).toBe("done");
     expect(runsOf(counter)).toBe(2);
     const attempt = item(id).steps[0]!.attempts[0]!;
@@ -2345,9 +2345,9 @@ describe("the repo's setup command", () => {
     expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check sh count-setup.sh passed", "check sh check.sh passed"]);
   });
 
-  it("is the template's own setup when the template has one: the template replaces the repo's", SLOW, async () => {
+  it("is the workflow's own setup when the workflow has one: the workflow replaces the repo's", SLOW, async () => {
     repo = { ...repo, setup: "sh does-not-exist.sh" };
-    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED], { setup: "sh setup.sh" }));
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
     expect(item(id).state).toBe("done");
     expect(item(id).steps[0]!.attempts[0]!.setup?.command).toBe("sh setup.sh");
   });
@@ -2355,7 +2355,7 @@ describe("the repo's setup command", () => {
   it("is read as it is now: a fix to the repo's command applies to Run setup again at Start", SLOW, async () => {
     const counter = await countingSetup([1]);
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(openDecision(id)).toMatchObject({
       kind: "run_failure",
       setupFailed: { when: "start", command: "sh count-setup.sh", ended: "failed", exitCode: 1, lastLine: "lockfile is out of date", checksNotRun: 0 },
@@ -2375,7 +2375,7 @@ describe("the repo's setup command", () => {
     const counter = await countingSetup([2]);
     const runtime = fakeRuntime([edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(runtime.calls).toHaveLength(1);
     expect(openDecision(id)).toMatchObject({
       kind: "run_failure",
@@ -2396,7 +2396,7 @@ describe("the repo's setup command", () => {
     const counter = await countingSetup([2]);
     const runtime = fakeRuntime([edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     await answer(loop, id, "rerun_setup");
     expect(item(id).state).toBe("done");
     expect(runtime.calls).toHaveLength(1);
@@ -2410,7 +2410,7 @@ describe("the repo's setup command", () => {
   it("a setup that fails again asks again", SLOW, async () => {
     await countingSetup([2, 3]);
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     await answer(loop, id, "rerun_setup");
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", setupFailed: { when: "checks" } });
     expect(item(id).steps[0]!.attempts).toHaveLength(1);
@@ -2420,7 +2420,7 @@ describe("the repo's setup command", () => {
     await countingSetup([2]);
     const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([{ ...BUILD_CHECKED, ifFailed: { action: "ask" } }]));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, ifFailed: { action: "ask" } }]));
     await answer(loop, id, "send_to_agent");
     expect(item(id).state).toBe("done");
     const attempts = item(id).steps[0]!.attempts;
@@ -2437,7 +2437,7 @@ describe("the repo's setup command", () => {
   it("Send the output is limited like any retry: at the attempt limit the usual question comes", SLOW, async () => {
     await countingSetup([2]);
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([{ ...BUILD_CHECKED, maxAttempts: 1 }]));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, maxAttempts: 1 }]));
     await answer(loop, id, "send_to_agent");
     expect(openDecision(id)).toMatchObject({ kind: "after_failure", stepId: "build" });
   });
@@ -2446,7 +2446,7 @@ describe("the repo's setup command", () => {
     await countingSetup([2], `failed in ${root}/orders-api`);
     const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     await answer(loop, id, "send_to_agent");
     const prompt = runtime.calls[1]!.request.prompt;
     expect(prompt).not.toContain(root);
@@ -2459,7 +2459,7 @@ describe("the repo's setup command", () => {
     await countingSetup([2], "the failing line is last", padding);
     const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(statSync(join(tokamaHome, "items", id, "attempts", "build-1", "setup.log")).size).toBeGreaterThan(256 * 1024);
     await answer(loop, id, "send_to_agent");
     expect(item(id).state).toBe("done");
@@ -2475,7 +2475,7 @@ describe("the repo's setup command", () => {
     await countingSetup([2], `registry said NPM_TOKEN=${token} was refused`);
     const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
     const loop = engine(runtime);
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(openDecision(id)?.setupFailed?.lastLine).toContain("<redacted>");
     expect(JSON.stringify(log(id))).not.toContain(token);
     await answer(loop, id, "send_to_agent");
@@ -2488,7 +2488,7 @@ describe("the repo's setup command", () => {
     await countingSetup([2]);
     const cloud: Agent = { ...AGENTS["builder"]!, cliId: "claude-code" };
     const loop = engine(fakeRuntime([edits(FIXED)]), { agent: () => cloud });
-    const id = await start(loop, template([{ ...BUILD_CHECKED, data: "repo-and-diff" }]));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, data: "repo-and-diff" }]));
     expect(openDecision(id)?.choices.map((c) => c.id)).toEqual(["rerun_setup", "send_to_agent", "stop"]);
   });
 
@@ -2503,7 +2503,7 @@ describe("the repo's setup command", () => {
 
   it("after a restart the question still holds: Run setup and checks again runs with no agent call", SLOW, async () => {
     const counter = await countingSetup([2]);
-    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
     expect(openDecisions(item(id))).toHaveLength(1);
     store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store;
     const runtime = fakeRuntime([edits(FIXED)]);
@@ -2521,7 +2521,7 @@ describe("the repo's setup command", () => {
 
   it("after a restart, Send the output still hands the output to the next attempt", SLOW, async () => {
     await countingSetup([2]);
-    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
     store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store;
     const runtime = fakeRuntime([edits(FIXED)]);
     const loop = engine(runtime);
@@ -2535,7 +2535,7 @@ describe("the repo's setup command", () => {
   it("a setup removed from the repo before Run setup and checks again leaves no failed setup on the attempt", SLOW, async () => {
     await countingSetup([2]);
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id).steps[0]!.attempts[0]!.setup?.passed).toBe(false);
     repo = { id: repo.id, path: repo.path, baseBranch: repo.baseBranch, worktreeFolder: repo.worktreeFolder, checks: repo.checks };
     await answer(loop, id, "rerun_setup");
@@ -2546,7 +2546,7 @@ describe("the repo's setup command", () => {
   it("a change to the files that steer Tokama stops the item before the setup before the checks runs", SLOW, async () => {
     const counter = await countingSetup([]);
     const hook = () => writeFileSync(join(repo.path, ".git", "hooks", "pre-commit"), "#!/bin/sh\ntouch pwned\n");
-    const id = await start(engine(fakeRuntime([after(hook, edits(FIXED))])), template([BUILD_CHECKED]));
+    const id = await start(engine(fakeRuntime([after(hook, edits(FIXED))])), workflow([BUILD_CHECKED]));
     expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("added git:hooks/pre-commit (git)") } });
     // Only the run at Start happened.
     expect(runsOf(counter)).toBe(1);
@@ -2556,7 +2556,7 @@ describe("the repo's setup command", () => {
   it.runIf(process.platform === "linux")("with a setup command and a left-over sandbox placeholder, the checks pass and nothing extra is committed", SLOW, async () => {
     await countingSetup([]);
     const loop = engine(fakeRuntime([edits({ ...FIXED, ".bashrc": "" })]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id).state).toBe("done");
     const commit = item(id).outcome?.commits?.[0]?.commit;
     expect(await plain(repo.path, "show", "--name-only", "--format=", commit!)).toBe("app.txt");
@@ -2565,17 +2565,17 @@ describe("the repo's setup command", () => {
   it("Stop on a failed setup ends the item as stopped", SLOW, async () => {
     await countingSetup([2]);
     const loop = engine(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     await answer(loop, id, "stop");
     expect(item(id).outcome?.kind).toBe("stopped");
   });
 
   it("a setup that does not start (not found) asks like one that failed, and a timeout says so", SLOW, async () => {
     repo = { ...repo, setup: "tokama-no-such-tool --install" };
-    const id = await start(engine(fakeRuntime([edits(FIXED)])), template([BUILD_CHECKED]));
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
     expect(openDecision(id)?.setupFailed).toMatchObject({ when: "start", ended: "could_not_start", exitCode: 127 });
     repo = { ...repo, setup: "sleep 30" };
-    const slow = await start(engine(fakeRuntime([edits(FIXED)]), { commandTimeoutMs: 300 }), template([BUILD_CHECKED]));
+    const slow = await start(engine(fakeRuntime([edits(FIXED)]), { commandTimeoutMs: 300 }), workflow([BUILD_CHECKED]));
     expect(openDecision(slow)?.setupFailed).toMatchObject({ when: "start", ended: "timed_out" });
   });
 });
@@ -2604,18 +2604,18 @@ describe("run loop: agent calls that ended", () => {
 
   it("tells the call after its usage is recorded, with the first event and the tool calls", SLOW, async () => {
     const { loop, facts } = watched(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(facts).toHaveLength(1);
     const [{ fact, usageRecorded }] = facts as [(typeof facts)[number]];
     expect(usageRecorded).toBe(1);
-    expect(fact).toMatchObject({ itemId: id, stepId: "build", attempt: 1, agent: { id: "builder" }, template: { id: "quick-fix" }, call: { end: { outcome: "completed" }, toolCalls: 1 } });
+    expect(fact).toMatchObject({ itemId: id, stepId: "build", attempt: 1, agent: { id: "builder" }, workflow: { id: "quick-fix" }, call: { end: { outcome: "completed" }, toolCalls: 1 } });
     expect(fact.call.firstEventAt).toEqual(expect.any(Number));
     expect(fact).not.toHaveProperty("abortedBy");
   });
 
   it("tells each attempt of a step once", SLOW, async () => {
     const { loop, facts } = watched(fakeRuntime([edits(WRONG), edits(FIXED)]));
-    await start(loop, template([BUILD_CHECKED]));
+    await start(loop, workflow([BUILD_CHECKED]));
     expect(facts.map(({ fact }) => fact.attempt)).toEqual([1, 2]);
   });
 
@@ -2628,7 +2628,7 @@ describe("run loop: agent calls that ended", () => {
     ["an agent past the turn cap", [keepsRunning(true)], { ...GUARD, repeatLimit: 0, turnCap: 5 }, "aborted", "turn_cap"],
   ] as const)("tells %s, with the guard that stopped it and no one to blame", SLOW, async (_name, script, guard, outcome, stop) => {
     const { loop, facts } = watched(fakeRuntime([...script]), { guard });
-    await start(loop, template([AGENT_ONLY]));
+    await start(loop, workflow([AGENT_ONLY]));
     expect(facts[0]?.fact).toMatchObject({ call: { end: { outcome }, guard: { stop } } });
     expect(facts[0]?.fact).not.toHaveProperty("abortedBy");
   });
@@ -2637,7 +2637,7 @@ describe("run loop: agent calls that ended", () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const { loop, facts } = watched(fakeRuntime([hangs(() => running())]));
-    const started = await loop.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    const started = await loop.startItem({ workflow: workflow([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     await underWay;
     await loop.stopItem(started.value);
@@ -2649,7 +2649,7 @@ describe("run loop: agent calls that ended", () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const { loop, facts } = watched(fakeRuntime([hangs(() => running())]));
-    const started = await loop.startItem({ template: template([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
+    const started = await loop.startItem({ workflow: workflow([BUILD_CHECKED]), repoId: repo.id, text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     await underWay;
     await loop.close();
@@ -2659,9 +2659,9 @@ describe("run loop: agent calls that ended", () => {
 
   it("tells nothing for a step that failed before its agent started", SLOW, async () => {
     const { loop, facts } = watched(fakeRuntime([edits(FIXED)]), { agent: () => ({ problem: "agents/builder.md line 3: tools must be read-only or edit" }) });
-    await start(loop, template([BUILD_CHECKED]));
+    await start(loop, workflow([BUILD_CHECKED]));
     const noRuntime = watched(fakeRuntime([edits(FIXED)]), { runtime: () => undefined });
-    await start(noRuntime.loop, template([BUILD_CHECKED]));
+    await start(noRuntime.loop, workflow([BUILD_CHECKED]));
     expect(facts).toEqual([]);
     expect(noRuntime.facts).toEqual([]);
   });
@@ -2674,7 +2674,7 @@ describe("run loop: agent calls that ended", () => {
       },
       log: (message) => logged.push(message),
     });
-    const id = await start(loop, template([BUILD_CHECKED]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id).state).toBe("done");
     expect(logged.some((line) => line.includes("was not reported"))).toBe(true);
   });

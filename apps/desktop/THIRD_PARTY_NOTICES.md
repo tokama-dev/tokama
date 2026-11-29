@@ -3,7 +3,7 @@
 ## Lucide
 
 Every interface icon in the app (not the Tokama logo or the tool logos) is a Lucide 1.81.0 icon (ISC, Copyright Lucide Icons and Contributors). Only the icons the app
-lists in `src/renderer/ui/icons.tsx` and `src/renderer/shell/TemplateIcon.tsx` are bundled, as inline SVG. No icon
+lists in `src/renderer/ui/icons.tsx` and `src/renderer/shell/WorkflowIcon.tsx` are bundled, as inline SVG. No icon
 font and no download at run time.
 
 - Some Lucide icons derive from the Feather project (MIT, Copyright Cole Bemis, 2013-present).
@@ -47,7 +47,7 @@ process with the packages it needs:
 
 ## yaml
 
-yaml 2.9.1 reads and writes the YAML files of templates, agents and repos (ISC, Copyright Eemeli Aro). It is
+yaml 2.9.1 reads and writes the YAML files of workflows, agents and repos (ISC, Copyright Eemeli Aro). It is
 built into the engine bundle and into the app's main process.
 
 ## Zod

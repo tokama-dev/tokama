@@ -1,7 +1,7 @@
 // A home folder with item logs that hold recorded calls, and the `tokama.db` of schema version 4 that
 // an earlier engine kept beside them: one row per call, a plan sample and Claude Code's usage.
 import { DatabaseSync } from "node:sqlite";
-import { type AiCliId, ItemStore, loadHostId, localDate, manualClock, parseTemplateRecord, type RepoId, type StepId, type StoredItem } from "@tokama/core";
+import { type AiCliId, ItemStore, loadHostId, localDate, manualClock, parseWorkflowRecord, type RepoId, type StepId, type StoredItem } from "@tokama/core";
 import { V4_SCHEMA } from "./v4-schema.js";
 
 process.env.TZ = "Europe/Berlin";
@@ -12,8 +12,8 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const BUILD = "build" as StepId;
 
-function templateOf(ref: string, name: string) {
-  const parsed = parseTemplateRecord({
+function workflowOf(ref: string, name: string) {
+  const parsed = parseWorkflowRecord({
     schemaVersion: 2,
     ref,
     id: ref.split("/")[1],
@@ -64,10 +64,10 @@ export function writeUsageItems(home: string): StoredItem[] {
   const hostId = loadHostId(home);
   if (!hostId.ok) throw new Error(hostId.error);
   const store = ItemStore.open({ home, hostId: hostId.value, clock: manualClock(USAGE_NOW) }).store;
-  const quickFix = templateOf("orders-api/quick-fix", "Quick fix");
-  const triage = templateOf("northwind/triage", "Triage");
-  const make = (template: ReturnType<typeof templateOf>, title: string, repoIds: string[], calls: readonly Spent[]): StoredItem => {
-    const created = store.create({ template, title, text: "", repoIds: repoIds as RepoId[] });
+  const quickFix = workflowOf("orders-api/quick-fix", "Quick fix");
+  const triage = workflowOf("northwind/triage", "Triage");
+  const make = (workflow: ReturnType<typeof workflowOf>, title: string, repoIds: string[], calls: readonly Spent[]): StoredItem => {
+    const created = store.create({ workflow, title, text: "", repoIds: repoIds as RepoId[] });
     if (!created.ok) throw new Error(created.error.message);
     const appended = store.append(created.value.id, [
       { type: "step_started", stepId: BUILD },
@@ -110,7 +110,7 @@ export function writeV4Database(file: string, items: readonly StoredItem[]): voi
     const insert = raw.prepare("INSERT INTO usage_calls (call_id, item_id, title, template_ref, repo_id, ended_at, record) VALUES (?, ?, ?, ?, ?, ?, ?)");
     for (const item of items) {
       if (item.deleted) continue;
-      for (const call of item.calls ?? []) insert.run(call.callId, item.id, item.title, item.templateRef, item.repoIds[0] ?? null, call.endedAt, JSON.stringify(call));
+      for (const call of item.calls ?? []) insert.run(call.callId, item.id, item.title, item.workflowRef, item.repoIds[0] ?? null, call.endedAt, JSON.stringify(call));
     }
     raw.prepare("INSERT INTO plan_samples (cli_id, as_of, record) VALUES ('claude-code', ?, ?)").run(
       USAGE_NOW - 10 * MINUTE,

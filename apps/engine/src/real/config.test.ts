@@ -1,6 +1,6 @@
 import { type Agent, aiCliAdapters, type AgentId, type CliHealth, loadBuiltins } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { resolveAgent, roleLine, templateSummary, toolProblems } from "./config.js";
+import { resolveAgent, roleLine, workflowSummary, toolProblems } from "./config.js";
 
 describe("resolveAgent: limits the CLI cannot run", () => {
   const agent = (cliId: Agent["cliId"], commands: string[]): Agent => ({ id: "worker" as AgentId, name: "Worker", cliId, model: "m", limits: { edit: true, commands, web: false }, role: "", owner: { kind: "personal" } });
@@ -18,12 +18,12 @@ describe("resolveAgent: limits the CLI cannot run", () => {
   });
 });
 
-describe("templateSummary", () => {
-  it("passes the warnings of the template's load on, after the problems found here", async () => {
+describe("workflowSummary", () => {
+  it("passes the warnings of the workflow's load on, after the problems found here", async () => {
     const load = (await loadBuiltins(new Map([["builder", { cloud: false }]]))).find((candidate) => candidate.ok);
-    if (!load?.ok) throw new Error("no built-in template loaded");
+    if (!load?.ok) throw new Error("no built-in workflow loaded");
     const note = 'Line 14: Step "review": "if_failed" has no effect on a reviewer step; use "if_changes_requested".';
-    const summary = templateSummary(load.template, { agents: [], broken: [], problems: [] }, [note], []);
+    const summary = workflowSummary(load.workflow, { agents: [], broken: [], problems: [] }, [note], []);
     expect(summary.warnings.at(-1)).toBe(note);
   });
 });
@@ -35,14 +35,14 @@ describe("the tool of each step", () => {
   const codex: CliHealth = { cliId: "codex-cli", installed: true, loggedIn: true, version: "0.172.0" };
 
   const builtin = async () => {
-    const load = (await loadBuiltins(new Map([["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }], ["helper", { cloud: true }]]))).find((candidate) => candidate.ok && candidate.template.steps.some((step) => step.agentId === "builder"));
-    if (!load?.ok) throw new Error("no built-in template with the builder loaded");
-    return load.template;
+    const load = (await loadBuiltins(new Map([["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }], ["helper", { cloud: true }]]))).find((candidate) => candidate.ok && candidate.workflow.steps.some((step) => step.agentId === "builder"));
+    if (!load?.ok) throw new Error("no built-in workflow with the builder loaded");
+    return load.workflow;
   };
 
   it("names the tool and its state on every step with an agent, and leaves the steps Tokama runs alone", async () => {
-    const template = await builtin();
-    const summary = templateSummary(template, loaded(worker("claude-code")), [], [claude]);
+    const workflow = await builtin();
+    const summary = workflowSummary(workflow, loaded(worker("claude-code")), [], [claude]);
     for (const step of summary.steps) {
       if (step.agentId === "builder") expect(step.agentTool).toEqual({ cliId: "claude-code", state: "ready" });
       else expect(step).not.toHaveProperty("agentTool");
@@ -50,34 +50,34 @@ describe("the tool of each step", () => {
   });
 
   it("names the tool of an agent that cannot run, where agentAccess is left out", async () => {
-    const template = await builtin();
+    const workflow = await builtin();
     // A command list is refused on Codex CLI: no agentAccess, but the tool is still named.
-    const summary = templateSummary(template, loaded(worker("codex-cli", ["npm test:*"])), [], [codex]);
+    const summary = workflowSummary(workflow, loaded(worker("codex-cli", ["npm test:*"])), [], [codex]);
     const step = summary.steps.find((entry) => entry.agentId === "builder");
     expect(step).not.toHaveProperty("agentAccess");
     expect(step?.agentTool).toEqual({ cliId: "codex-cli", state: "ready" });
   });
 
   it("carries the engine's sentence when the tool is not ready", async () => {
-    const template = await builtin();
-    const gone = templateSummary(template, loaded(worker("codex-cli")), [], [{ cliId: "codex-cli", installed: false, loggedIn: false, message: "Codex CLI is not installed." }]);
+    const workflow = await builtin();
+    const gone = workflowSummary(workflow, loaded(worker("codex-cli")), [], [{ cliId: "codex-cli", installed: false, loggedIn: false, message: "Codex CLI is not installed." }]);
     expect(gone.steps.find((entry) => entry.agentId === "builder")?.agentTool).toEqual({ cliId: "codex-cli", state: "not_installed", problem: "Builder runs on Codex CLI, which is not installed." });
-    const old = templateSummary(template, loaded(worker("codex-cli")), [], [{ ...codex, version: "0.169.0", message: "Codex CLI 0.172.0 or newer is needed." }]);
+    const old = workflowSummary(workflow, loaded(worker("codex-cli")), [], [{ ...codex, version: "0.169.0", message: "Codex CLI 0.172.0 or newer is needed." }]);
     expect(old.steps.find((entry) => entry.agentId === "builder")?.agentTool).toEqual({ cliId: "codex-cli", state: "needs_fix", problem: "Builder runs on Codex CLI 0.169.0, which is too old. Tokama needs 0.172.0 or newer." });
   });
 
   it("names no tool for an agent whose file is missing or does not load", async () => {
-    const template = await builtin();
-    const summary = templateSummary(template, { agents: [], broken: [], problems: [] }, [], [claude]);
+    const workflow = await builtin();
+    const summary = workflowSummary(workflow, { agents: [], broken: [], problems: [] }, [], [claude]);
     expect(summary.steps.every((step) => step.agentTool === undefined)).toBe(true);
   });
 
   it("lists the sentence of each step whose tool is not ready, once", async () => {
-    const template = await builtin();
-    expect(toolProblems(template, loaded(worker("claude-code")), [claude])).toEqual([]);
+    const workflow = await builtin();
+    expect(toolProblems(workflow, loaded(worker("claude-code")), [claude])).toEqual([]);
     // A CLI the health check did not list is not checked (sample mode): nothing to refuse for.
-    expect(toolProblems(template, loaded(worker("codex-cli")), [claude])).toEqual([]);
-    expect(toolProblems(template, loaded(worker("codex-cli")), [claude, { cliId: "codex-cli", installed: true, loggedIn: false }])).toEqual(["Builder runs on Codex CLI, which is not logged in."]);
+    expect(toolProblems(workflow, loaded(worker("codex-cli")), [claude])).toEqual([]);
+    expect(toolProblems(workflow, loaded(worker("codex-cli")), [claude, { cliId: "codex-cli", installed: true, loggedIn: false }])).toEqual(["Builder runs on Codex CLI, which is not logged in."]);
   });
 });
 

@@ -21,8 +21,8 @@ import {
   type ReadRef,
   type RepoId,
   type StoredItem,
-  type TemplateRecord,
-  type TemplateSnapshot,
+  type WorkflowRecord,
+  type WorkflowSnapshot,
 } from "../../kernel/schemas/index.js";
 import { applyEvent, foldItem } from "./fold.js";
 import { appendEvents, fsyncDir, readLog, type LogFs } from "./log.js";
@@ -39,8 +39,8 @@ export interface ItemStoreOptions {
 }
 
 export interface CreateItem {
-  /** The validated template; the item keeps a copy, its ref and its step ids. */
-  readonly template: TemplateRecord;
+  /** The validated workflow; the item keeps a copy, its ref and its step ids. */
+  readonly workflow: WorkflowRecord;
   readonly title: string;
   readonly text: string;
   readonly repoIds: readonly RepoId[];
@@ -124,13 +124,13 @@ export class ItemStore {
     const itemId = ItemIdSchema.parse(newId("item", now));
     const body: ItemEventBody = {
       type: "item_created",
-      templateRef: input.template.ref,
-      template: templateSnapshot(input.template),
+      workflowRef: input.workflow.ref,
+      workflow: workflowSnapshot(input.workflow),
       title: input.title,
       text: input.text,
       repoIds: [...input.repoIds],
       ...(input.reads !== undefined && input.reads.length > 0 && { reads: input.reads.map((read) => ({ ...read })) }),
-      steps: input.template.steps.map((step) => ({ id: step.id })),
+      steps: input.workflow.steps.map((step) => ({ id: step.id })),
     };
     const events = this.envelop(itemId, -1, [body], now);
     if (!events.ok) return events;
@@ -231,12 +231,12 @@ function foldOnto(item: StoredItem | undefined, events: readonly ItemEvent[]): R
   return current === undefined ? err({ code: "rejected", message: "the log is empty" }) : ok(current);
 }
 
-/** The snapshot of a template record: the record and the SHA-256 of its canonical JSON. */
-export function templateSnapshot(record: TemplateRecord): TemplateSnapshot {
+/** The snapshot of a workflow record: the record and the SHA-256 of its canonical JSON. */
+export function workflowSnapshot(record: WorkflowRecord): WorkflowSnapshot {
   const canonical = canonicalJson(record);
   return {
     sha256: sha256Hex(canonical),
-    record: JSON.parse(canonical) as TemplateSnapshot["record"],
+    record: JSON.parse(canonical) as WorkflowSnapshot["record"],
   };
 }
 

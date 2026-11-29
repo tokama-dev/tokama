@@ -4,7 +4,7 @@ import { EmptyState } from "../ui/EmptyState.js";
 
 const TEXT = {
   noWork: "No work yet",
-  noWorkHint: "Describe a task or paste an alert below. It starts in the template you pick.",
+  noWorkHint: "Describe a task or paste an alert below. It starts in the workflow you pick.",
 } as const;
 
 export function NoWork() {

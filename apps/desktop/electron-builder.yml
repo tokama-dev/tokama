@@ -86,7 +86,7 @@ linux:
   maintainer: "Tokama <hello@tokama.dev>"
   vendor: Tokama
   synopsis: Agent workbench for engineers
-  description: Tokama runs AI coding agents one step at a time, following templates you write. Each step says when it is done - the checks pass, a reviewer approves, or you approve.
+  description: Tokama runs AI coding agents one step at a time, following workflows you write. Each step says when it is done - the checks pass, a reviewer approves, or you approve.
   # The window's own icon (a file in the asar cannot be used); the desktop entry and the launcher's icon are the hicolor files.
   extraResources:
     - from: build/icons/512x512.png

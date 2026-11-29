@@ -24,7 +24,7 @@ export const setup = {
     { id: "local-builder", name: "Local builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "hammer" },
     { id: "reviewer", name: "Reviewer", cliId: "codex-cli", model: "gpt-5-codex", runsOn: "cloud", icon: "eye" },
   ],
-  templates: [
+  workflows: [
     {
       id: "builtin/emergency-investigator",
       name: "Emergency investigator",
@@ -54,7 +54,7 @@ const item = (n: number, minutesAgo: number, fields: Record<string, unknown>) =>
   schemaVersion: 1,
   id: id(n),
   kind: "task",
-  templateId: "builtin/quick-fix",
+  workflowId: "builtin/quick-fix",
   text: "",
   repoIds: [],
   privacy: "local_only",
@@ -64,7 +64,7 @@ const item = (n: number, minutesAgo: number, fields: Record<string, unknown>) =>
 
 export const ITEMS = {
   queued: item(1, 2, {
-    templateId: "builtin/plan-and-build",
+    workflowId: "builtin/plan-and-build",
     title: "Add retry with backoff",
     repoIds: ["orders-api"],
     state: "queued",
@@ -72,7 +72,7 @@ export const ITEMS = {
   }),
   working: item(2, 14, {
     kind: "investigation",
-    templateId: "builtin/emergency-investigator",
+    workflowId: "builtin/emergency-investigator",
     title: "Checkout p95 latency spike",
     repoIds: ["checkout-web"],
     state: "running",
@@ -80,7 +80,7 @@ export const ITEMS = {
   }),
   needsYou: item(3, 41, {
     kind: "investigation",
-    templateId: "builtin/emergency-investigator",
+    workflowId: "builtin/emergency-investigator",
     repoIds: ["orders-api"],
     privacy: "local_and_cloud",
     title: "Orders API returns 500 after deploy",

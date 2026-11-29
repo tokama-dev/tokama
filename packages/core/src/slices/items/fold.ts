@@ -5,7 +5,7 @@
 // Two ways to fold. `applyEvent` copies the item first and never changes its argument; the writer
 // uses it. `foldItem` builds one working copy and changes it in place for every later event, so a
 // whole log costs no copy per event. The result may share nested values with its events
-// (`template`, `repoIds`, `choices`, `usage`, `tree`, `commits`, ...): a case replaces such a value
+// (`workflow`, `repoIds`, `choices`, `usage`, `tree`, `commits`, ...): a case replaces such a value
 // and never writes into it.
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
@@ -55,8 +55,8 @@ export function applyEvent(item: StoredItem | undefined, event: ItemEvent): Resu
       schemaVersion: STORED_ITEM_SCHEMA_VERSION,
       id: event.itemId,
       hostId: event.hostId,
-      templateRef: event.templateRef,
-      template: event.template,
+      workflowRef: event.workflowRef,
+      workflow: event.workflow,
       title: event.title,
       text: event.text,
       repoIds: event.repoIds,

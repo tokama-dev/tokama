@@ -9,7 +9,7 @@ import { Fragment, type ReactNode, useEffect, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { AgentBadge } from "../agent/AgentBadge.js";
 import { agentInfo } from "../agent/agent-info.js";
-import { templateOf } from "../drawer/describe.js";
+import { workflowOf } from "../drawer/describe.js";
 import { finishActions } from "../drawer/finish-view.js";
 import { formatDuration } from "../format/duration.js";
 import { clock } from "../format/time.js";
@@ -212,7 +212,7 @@ function Line({ item, mark, setup, primary, onSelectItem, onFinish, onDiscard }:
         <div className="away-line-top">
           <span className="away-line-title">{item.title}</span>
           <span className="away-line-src">
-            {templateOf(item, setup)?.name ?? item.templateId}
+            {workflowOf(item, setup)?.name ?? item.workflowId}
             {repos === "" ? "" : ` · ${repos}`}
           </span>
         </div>

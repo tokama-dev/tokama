@@ -27,7 +27,7 @@ afterEach(() => {
 
 const READY: Health = { git: { ok: true, version: "git version 2.47.1" }, clis: [{ cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.332" }], config: [] };
 const REPO = { id: "orders-api", baseBranch: "main", checks: ["npm test"], path: "~/code/orders-api" } as unknown as RepoSummary;
-const input = (overrides: Partial<ChecklistInput> = {}): ChecklistInput => ({ health: READY, checkFailed: false, checking: false, repos: [REPO], templates: [], started: false, firstItem: undefined, mac: true, ...overrides });
+const input = (overrides: Partial<ChecklistInput> = {}): ChecklistInput => ({ health: READY, checkFailed: false, checking: false, repos: [REPO], workflows: [], started: false, firstItem: undefined, mac: true, ...overrides });
 const handlers = () => ({ onCheckAgain: vi.fn(), onAddRepo: vi.fn(), onStart: vi.fn(), onAct: vi.fn() });
 const show = (given: Partial<ChecklistInput>, extra: Partial<GetStartedProps> = {}) => {
   const on = handlers();
@@ -72,7 +72,7 @@ describe("GetStarted", () => {
   it("says in step 4 that the Quick fix agent's tool is missing, with the way out, and opens that agent from Change in Settings", () => {
     const quickFix = { id: "builtin/quick-fix", name: "Quick fix", steps: [{ name: "Fix", agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code" }, agentTool: { cliId: "claude-code", state: "not_installed" } }] };
     const onOpenAgent = vi.fn();
-    show({ templates: [quickFix] as never }, { onOpenAgent });
+    show({ workflows: [quickFix] as never }, { onOpenAgent });
     const line = row("quick-fix").querySelector(".gs-tool-problem");
     expect(line?.textContent?.replace(/\s+/g, " ").trim()).toBe("✕Builder runs on Claude Code, which is not installed. Quick fix can’t start yet. Change in Settings › Agents How to install Claude Code ↗");
     expect(line?.querySelector("a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
@@ -91,7 +91,7 @@ describe("GetStarted", () => {
     const on = show({ repos: [] });
     await click(row("repo").querySelector("button"));
     expect(on.onAddRepo).toHaveBeenCalledOnce();
-    const ready = show({ templates: [] });
+    const ready = show({ workflows: [] });
     await click(row("quick-fix").querySelector("button"));
     expect(ready.onStart).toHaveBeenCalledWith({ repoId: "orders-api", text: "Fix typos and unclear sentences in README.md" });
     await click($(".gs-head-links button"));
@@ -184,12 +184,12 @@ describe("GetStarted", () => {
     expect(text(".gs-intro")).toBe("Everything is set up. If a step breaks later, its row shows the fix.");
   });
 
-  it("opens Settings > Templates from the safety note, and the repo dialog from add a check", async () => {
+  it("opens Settings > Workflows from the safety note, and the repo dialog from add a check", async () => {
     const quickFix = { id: "builtin/quick-fix", name: "Quick fix", steps: [{ name: "Run checks", checks: { from: "repo" } }] };
     const quickChange = { id: "builtin/quick-change", name: "Quick change", steps: [{ name: "Fix" }] };
-    const on = show({ repos: [{ ...REPO, checks: [] } as unknown as RepoSummary], templates: [quickFix, quickChange] as never });
+    const on = show({ repos: [{ ...REPO, checks: [] } as unknown as RepoSummary], workflows: [quickFix, quickChange] as never });
     await click($(".gs-note button"));
-    expect(on.onAct).toHaveBeenCalledWith("open-templates");
+    expect(on.onAct).toHaveBeenCalledWith("open-workflows");
     await click($(".gs-detail .btn-link"));
     expect(on.onAct).toHaveBeenLastCalledWith("edit-repo");
     expect(row("quick-fix").querySelector(".gs-action")?.textContent).toBe("Start a Quick change");

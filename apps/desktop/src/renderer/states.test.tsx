@@ -212,7 +212,7 @@ describe("a view with no work at all", () => {
   it("shows No work yet and points at the New work input", async () => {
     await mount(fakeBridge(CONNECTED, { boardItems: [] }), { initial: SETUP_DONE });
     expect(text(".board .empty-state-title")).toBe("No work yet");
-    expect(text(".board .empty-state-text")).toBe("Describe a task or paste an alert below. It starts in the template you pick.");
+    expect(text(".board .empty-state-text")).toBe("Describe a task or paste an alert below. It starts in the workflow you pick.");
     expect($(".filter-bar")).toBeNull();
     expect($(".np-text")).not.toBeNull();
   });

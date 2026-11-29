@@ -50,7 +50,7 @@ const SEED: Record<string, string> = {
   "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
   "vitest.config.ts": "export default {};\n",
   ".github/workflows/ci.yml": "on: push\n",
-  ".tokama/templates/fix.yaml": "format: 1\n",
+  ".tokama/workflows/fix.yaml": "format: 1\n",
   "src/total.ts": "export const total = 1;\n",
   "src/total.test.ts": "test('total', () => {});\n",
   "src/__snapshots__/total.test.ts.snap": "exports[`total`] = `1`;\n",
@@ -301,9 +301,9 @@ describe("a tamper event for each protected category", () => {
   });
 
   it.each([
-    ["worktree", ".tokama/templates/fix.yaml", "modified"],
+    ["worktree", ".tokama/workflows/fix.yaml", "modified"],
     ["worktree", ".tokama/agents/builder.md", "added"],
-    ["repo", ".tokama/templates/fix.yaml", "modified"],
+    ["repo", ".tokama/workflows/fix.yaml", "modified"],
     ["repo", ".tokama/agents/builder.md", "added"],
   ] as const)("tokama: %s %s %s", SLOW, async (area, path, change) => {
     const changes = await changesAfter(() => write(join(area === "repo" ? repo : wt, path), "format: 1\nrole: anything\n"));

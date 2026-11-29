@@ -13,7 +13,7 @@ const tokens = (input: number, output: number, cacheRead: number, cacheWrite: nu
 /** The value without the named keys: a field the state does not have is absent, not undefined. */
 const omit = (value: object, ...keys: string[]): Record<string, unknown> => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 
-const BUILD = { templateId: "builtin/plan-and-build", stepId: "build", agentId: "local-builder" };
+const BUILD = { workflowId: "builtin/plan-and-build", stepId: "build", agentId: "local-builder" };
 const weeklyStart = local(16, 9);
 const weeklyEnd = local(23, 9);
 // 82% used 102 hours into a 168-hour window: the limit runs out at 100 hours / 0.82 in.
@@ -59,7 +59,7 @@ const FLOW_ITEMS = [
 ];
 // Codex CLI reviewed the same items; Ollama triaged three.
 const flowRows = (cliId: string, agents: string[], pick: (row: (typeof FLOW_ITEMS)[number]) => number) =>
-  FLOW_ITEMS.map((row) => ({ ...item(row.id, row.title, row.runs, Math.round(pick(row) * 110_000), pick(row)), templateId: "builtin/plan-and-build", cliId, agents }));
+  FLOW_ITEMS.map((row) => ({ ...item(row.id, row.title, row.runs, Math.round(pick(row) * 110_000), pick(row)), workflowId: "builtin/plan-and-build", cliId, agents }));
 
 const week = {
   window: "current",
@@ -69,7 +69,7 @@ const week = {
   ],
   steps: [
     {
-      templateId: "builtin/plan-and-build",
+      workflowId: "builtin/plan-and-build",
       stepId: "review",
       stepName: "Review",
       agentId: "reviewer",
@@ -83,7 +83,7 @@ const week = {
       items: [item(ITEMS.verifying.id, ITEMS.verifying.title, 3, 400_000, 3.1)],
     },
     {
-      templateId: "builtin/plan-and-build",
+      workflowId: "builtin/plan-and-build",
       stepId: "build",
       stepName: "Build",
       agentId: "local-builder",
@@ -97,7 +97,7 @@ const week = {
       items: [item(ITEMS.verifying.id, ITEMS.verifying.title, 3, 500_000, 5.1), item(ITEMS.working.id, ITEMS.working.title, 2, 300_000, 3.9), item(ITEMS.queued.id, ITEMS.queued.title, 1, 100_000, 1.8)],
     },
     {
-      templateId: "builtin/plan-and-build",
+      workflowId: "builtin/plan-and-build",
       stepId: "plan",
       stepName: "Plan",
       agentId: "architect",
@@ -111,7 +111,7 @@ const week = {
       items: [],
     },
     {
-      templateId: "builtin/emergency-investigator",
+      workflowId: "builtin/emergency-investigator",
       stepId: "triage",
       stepName: "Triage",
       agentId: "local-builder",
@@ -127,9 +127,9 @@ const week = {
   items: [
     ...flowRows("claude-code", ["architect", "local-builder"], (row) => row.share),
     ...flowRows("codex-cli", ["reviewer"], (row) => row.codex),
-    { ...item(ITEMS.needsYou.id, ITEMS.needsYou.title, 2, 200_000), templateId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
-    { ...item(ITEMS.working.id, ITEMS.working.title, 3, 140_000), templateId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
-    { ...item("item_5e1f0a0b-0099-4c2d-8e3f-000000000099", "Nightly export is late", 1, 64_000), templateId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
+    { ...item(ITEMS.needsYou.id, ITEMS.needsYou.title, 2, 200_000), workflowId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
+    { ...item(ITEMS.working.id, ITEMS.working.title, 3, 140_000), workflowId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
+    { ...item("item_5e1f0a0b-0099-4c2d-8e3f-000000000099", "Nightly export is late", 1, 64_000), workflowId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
   ],
   helpers: [{ cliId: "claude-code", model: "haiku", calls: 38, tokens: 120_000, tokamaPercent: 2.4, sharePercent: 1 }],
   retries: [
@@ -158,8 +158,8 @@ const model = (name: string, cliId: string, runs: number, firstTryPassed: number
 });
 
 const stepModels = [
-  { templateId: "builtin/plan-and-build", stepId: "build", stepName: "Build", models: [model("sonnet", "claude-code", 46, 36, 1.3, 0.9, 11), model("opus", "claude-code", 12, 11, 1.1, 2.2, 14)] },
-  { templateId: "builtin/quick-change", stepId: "change", stepName: "Change", models: [model("sonnet", "claude-code", 31, 27, 1.2, 0.4, 5), model("haiku", "claude-code", 9, 6, 1.6, 0.2, 6)] },
+  { workflowId: "builtin/plan-and-build", stepId: "build", stepName: "Build", models: [model("sonnet", "claude-code", 46, 36, 1.3, 0.9, 11), model("opus", "claude-code", 12, 11, 1.1, 2.2, 14)] },
+  { workflowId: "builtin/quick-change", stepId: "change", stepName: "Change", models: [model("sonnet", "claude-code", 31, 27, 1.2, 0.4, 5), model("haiku", "claude-code", 9, 6, 1.6, 0.2, 6)] },
 ];
 
 const agentModels = [

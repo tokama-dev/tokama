@@ -92,21 +92,21 @@ describe("logFacts", () => {
 
 describe("plannedChecks", () => {
   const setup = {
-    templates: [
+    workflows: [
       { id: "own", steps: [{ checks: { commands: ["pnpm test", "pnpm lint"] } }] },
       { id: "repo", steps: [{ checks: { from: "repo" } }, {}] },
     ],
     repos: [{ id: "orders-api", checks: ["pnpm test"] }],
   } as never;
 
-  const item = (templateId: string, repoIds: string[]) => ({ templateId, repoIds }) as never;
+  const item = (workflowId: string, repoIds: string[]) => ({ workflowId, repoIds }) as never;
 
-  it("is the template's commands, or the repo's when the template takes them from it", () => {
+  it("is the workflow's commands, or the repo's when the workflow takes them from it", () => {
     expect(plannedChecks(item("own", ["orders-api"]), setup, 0)).toEqual(["pnpm test", "pnpm lint"]);
     expect(plannedChecks(item("repo", ["orders-api"]), setup, 0)).toEqual(["pnpm test"]);
   });
 
-  it("is none for a step without checks, an unknown template or no setup", () => {
+  it("is none for a step without checks, an unknown workflow or no setup", () => {
     expect(plannedChecks(item("repo", []), setup, 1)).toEqual([]);
     expect(plannedChecks(item("gone", []), setup, 0)).toEqual([]);
     expect(plannedChecks(item("own", []), undefined, 0)).toEqual([]);

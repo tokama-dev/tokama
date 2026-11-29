@@ -33,7 +33,7 @@ export function notices(electronVersion: string): ReadonlyArray<Notice & { reado
     { id: "electron-updater", name: "electron-updater and its dependencies", version: "6.8.12", role: "checks for and installs updates", licence: "MIT · ISC · BlueOak-1.0.0", site: "electron.build", copyright: "Copyright Loopline Systems and the authors of the packages listed",
       text: "electron-updater checks the update feed, downloads a new version and hands it to the system to install. It is built into the app's main process with: builder-util-runtime, debug, ms, supports-color, has-flag, fs-extra, graceful-fs, jsonfile, universalify, js-yaml, lazy-val, lodash.escaperegexp, lodash.isequal, semver and sax. Licences: MIT for electron-updater, builder-util-runtime, debug, ms, supports-color, has-flag, fs-extra, jsonfile, universalify, js-yaml, lazy-val and the two lodash parts; ISC for semver; BlueOak-1.0.0 for graceful-fs and sax." },
     { id: "yaml", name: "yaml", version: "2.9.1", role: "reads and writes YAML files", licence: "ISC", site: "eemeli.org/yaml", copyright: "Copyright Eemeli Aro",
-      text: "yaml reads and writes the YAML files of templates, agents and repos. It is built into the engine bundle and into the app's main process." },
+      text: "yaml reads and writes the YAML files of workflows, agents and repos. It is built into the engine bundle and into the app's main process." },
     { id: "zod", name: "Zod", version: "4.6.7", role: "checks data", licence: "MIT", site: "zod.dev", copyright: "Copyright Colin McDonnell",
       text: "Zod checks stored and incoming data. It is built into the engine bundle and into the app's main process." },
   ];

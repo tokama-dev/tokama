@@ -12,7 +12,7 @@ import type { Layout, ViewState } from "../useViewState.js";
 import { ConnectionFailure, EngineChip, startingWords, UpdatingEngine } from "./ConnectionStatus.js";
 import { NoWork } from "./EmptyStates.js";
 import { RepoIcon } from "../ui/icons.js";
-import { TemplateIcon } from "./TemplateIcon.js";
+import { WorkflowIcon } from "./WorkflowIcon.js";
 import { Button } from "../ui/Button.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { Placeholder } from "../ui/EmptyState.js";
@@ -70,7 +70,7 @@ export interface MainAreaProps {
 export function MainArea(props: MainAreaProps) {
   const { views, setup } = props;
   const { view } = views;
-  const template = view.kind === "workflow" ? setup?.templates.find((candidate) => candidate.id === view.id) : undefined;
+  const workflow = view.kind === "workflow" ? setup?.workflows.find((candidate) => candidate.id === view.id) : undefined;
   // Before the first item the board has no work to name or count: the checklist is the page.
   const firstRun = props.checklist?.where === "instead";
   return (
@@ -90,18 +90,18 @@ export function MainArea(props: MainAreaProps) {
                 ›
               </li>
               <li className="crumb-here" aria-current="page">
-                {view.kind === "workflow" ? <TemplateIcon icon={template?.icon} color={template?.color} size={13} /> : <RepoIcon size={13} />}
-                <h1 className={view.kind === "repo" ? "ellipsis mono" : "ellipsis"}>{template?.name ?? view.id}</h1>
+                {view.kind === "workflow" ? <WorkflowIcon icon={workflow?.icon} color={workflow?.color} size={13} /> : <RepoIcon size={13} />}
+                <h1 className={view.kind === "repo" ? "ellipsis mono" : "ellipsis"}>{workflow?.name ?? view.id}</h1>
               </li>
             </ol>
           </nav>
         )}
         <EngineChip state={props.connection} restartable={props.onRestartEngine !== undefined} />
         {setup !== undefined && !firstRun && <span className="summary mono">{summaryOf(props.items.filter((item) => inView(item, view)), props.counts.filter((row) => inView(row, view)), props.now)}</span>}
-        {template !== undefined && <LayoutSwitch layout={views.layout} onChange={views.setLayout} />}
+        {workflow !== undefined && <LayoutSwitch layout={views.layout} onChange={views.setLayout} />}
       </header>
       <section className="board" aria-label={TEXT.board}>
-        <Body {...props} template={template} />
+        <Body {...props} workflow={workflow} />
       </section>
       {props.composer}
     </main>
@@ -120,8 +120,8 @@ function LayoutSwitch({ layout, onChange }: { readonly layout: Layout; readonly 
   );
 }
 
-function Body(props: MainAreaProps & { readonly template: Setup["templates"][number] | undefined }) {
-  const { connection, loadError, onRetry, onRetryConnection, setup, items, counts, now, views, selectedItemId, onSelectItem, template } = props;
+function Body(props: MainAreaProps & { readonly workflow: Setup["workflows"][number] | undefined }) {
+  const { connection, loadError, onRetry, onRetryConnection, setup, items, counts, now, views, selectedItemId, onSelectItem, workflow } = props;
   if (connection.status === "failed") {
     return (
       <ConnectionFailure
@@ -163,7 +163,7 @@ function Body(props: MainAreaProps & { readonly template: Setup["templates"][num
             filter={views.filter}
             onFilter={views.setFilter}
             layout={views.layout}
-            template={template}
+            workflow={workflow}
             now={now}
             selectedItemId={selectedItemId}
             onSelectItem={onSelectItem}

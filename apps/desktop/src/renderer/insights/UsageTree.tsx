@@ -236,7 +236,7 @@ interface Cells {
 function cellsOf(row: TreeRow, setup: Setup | undefined, onSelectItem: (itemId: string) => void): Cells {
   switch (row.kind) {
     case "workflow":
-      return { name: <span className="ins-rank-name"><WorkflowName templateId={row.workflow.templateId} setup={setup} /></span>, value: row.workflow.value, text: row.workflow.text, facts: row.workflow.facts };
+      return { name: <span className="ins-rank-name"><WorkflowName workflowId={row.workflow.workflowId} setup={setup} /></span>, value: row.workflow.value, text: row.workflow.text, facts: row.workflow.facts };
     case "step":
       return {
         name: <span className="ins-rank-name">{row.step.stepName}</span>,

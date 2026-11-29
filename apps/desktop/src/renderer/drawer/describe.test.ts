@@ -2,7 +2,7 @@ import { type ItemState, MAX_NOTE_CHARS as ENGINE_NOTE_CHARS, parseItemRecord, p
 import { describe, expect, it } from "vitest";
 import { approved, committed, finishable, needsYou, stoppedReview, task, setup } from "../testing/drawer.js";
 import { MAX_NOTE_CHARS, REQUEST_CHANGES_ID } from "./DecisionChoices.js";
-import { attemptLine, hasEnded, itemMark, outcomeLine, stepAgent, stepMark, stepPosition, templateName, whereLine } from "./describe.js";
+import { attemptLine, hasEnded, itemMark, outcomeLine, stepAgent, stepMark, stepPosition, workflowName, whereLine } from "./describe.js";
 
 const { agents, connections } = setup;
 
@@ -84,11 +84,11 @@ describe("whereLine", () => {
   });
 });
 
-describe("templateName", () => {
-  it("uses the setup's template name, else the id", () => {
-    expect(templateName(needsYou, setup)).toBe("Emergency investigator");
-    expect(templateName({ templateId: "unknown" as never }, setup)).toBe("unknown");
-    expect(templateName(needsYou, undefined)).toBe("builtin/emergency-investigator");
+describe("workflowName", () => {
+  it("uses the setup's workflow name, else the id", () => {
+    expect(workflowName(needsYou, setup)).toBe("Emergency investigator");
+    expect(workflowName({ workflowId: "unknown" as never }, setup)).toBe("unknown");
+    expect(workflowName(needsYou, undefined)).toBe("builtin/emergency-investigator");
   });
 });
 

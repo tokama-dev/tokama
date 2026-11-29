@@ -42,7 +42,7 @@ import { playRequestHandler } from "./sound/play-request.js";
 import { playerFor, recordingPlayer, type SoundPlayer } from "./sound/player.js";
 import { appIcons, LINUX_DEV_DESKTOP_NAME } from "./icon.js";
 import { recordingShow, systemNotifications } from "./system-notification.js";
-import { openTemplateFile, showTemplateFile } from "./template-file.js";
+import { openWorkflowFile, showWorkflowFile } from "./workflow-file.js";
 import { notesDir, pathExists, whatsNewService } from "./whats-new.js";
 import { fitBounds, trackWindow } from "./window-state.js";
 import { backgroundModeEnabled, DOCS_URL, devServerUrl, e2eEnabled, guardedHandler, isAppUrl, isDevToolsUrl, notificationSettingsUrl, sampleEngineEnabled, secureWebPreferences, telemetryEnabled, telemetryUrls, websiteHref } from "./policy.js";
@@ -514,8 +514,8 @@ void app.whenReady().then(async () => {
     return window === null ? dialog.showOpenDialog(options) : dialog.showOpenDialog(window, options);
   }, store));
   // shell.openPath is looked up on each call too, so the UI flow tests can stand in for the editor.
-  handle(CHANNELS.openTemplateFile, (name) => openTemplateFile(name, { api, tokamaHome, openPath: (path) => shell.openPath(path) }));
-  handle(CHANNELS.showTemplateFile, (name) => showTemplateFile(name, { api, tokamaHome, showItemInFolder: (path) => shell.showItemInFolder(path) }));
+  handle(CHANNELS.openWorkflowFile, (name) => openWorkflowFile(name, { api, tokamaHome, openPath: (path) => shell.openPath(path) }));
+  handle(CHANNELS.showWorkflowFile, (name) => showWorkflowFile(name, { api, tokamaHome, showItemInFolder: (path) => shell.showItemInFolder(path) }));
   const ownQuery = mainQuery(() => watch.client());
   handle(CHANNELS.openAttemptFile, (name) => openAttemptFile(name, { query: ownQuery, tokamaHome, openPath: (path) => shell.openPath(path) }));
   const about = () => {

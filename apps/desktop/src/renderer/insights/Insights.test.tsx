@@ -167,7 +167,7 @@ describe("Insights: what uses the weekly limits", () => {
   it("shows the top 8 workflows of a list, then Show all", async () => {
     const many = {
       ...planReport,
-      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, templateId: `flow-${n}`, sharePercent: 10 - n * 0.5, items: [] })), helpers: [] },
+      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, workflowId: `flow-${n}`, sharePercent: 10 - n * 0.5, items: [] })), helpers: [] },
     } as unknown as UsageReport;
     render({}, many);
     const claude = () => listOf("Claude Code");
@@ -180,7 +180,7 @@ describe("Insights: what uses the weekly limits", () => {
   it("is a tree grid a screen reader can walk: every row holds only cells or column heads, and Show all sits in a row", async () => {
     const many = {
       ...planReport,
-      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, templateId: `flow-${n}`, sharePercent: 10 - n * 0.5 })), helpers: [] },
+      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, workflowId: `flow-${n}`, sharePercent: 10 - n * 0.5 })), helpers: [] },
     } as unknown as UsageReport;
     render({}, many);
     const check = () => {
@@ -281,7 +281,7 @@ describe("Insights: what uses the weekly limits", () => {
     await click($$('[aria-label="Group by"] [role="radio"]')[1] ?? null);
     // One icon per item row shown (the top 8), each with its workflow's name.
     expect(icons(listOf("Claude Code"))).toEqual(Array(LIST_ROWS).fill(["hammer", "sky", "true", "Plan and build"]));
-    render({ setup: { ...setup, templates: [] } });
+    render({ setup: { ...setup, workflows: [] } });
     expect(icons(listOf("Claude Code"))).toEqual(Array(LIST_ROWS).fill(["diagram-project", null, "true", "plan-and-build"]));
   });
 

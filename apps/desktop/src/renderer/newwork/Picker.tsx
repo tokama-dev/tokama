@@ -26,7 +26,7 @@ export interface PickerGroup {
 }
 
 export interface PickerProps {
-  /** What the dropdown chooses, shown on its button: "Template". */
+  /** What the dropdown chooses, shown on its button: "Workflow". */
   readonly label: string;
   /** The current choice, shown on the button. */
   readonly summary: string;

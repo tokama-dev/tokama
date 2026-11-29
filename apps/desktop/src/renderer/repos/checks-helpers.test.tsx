@@ -530,7 +530,7 @@ describe("Setup command", () => {
     expect(setupField().value).toBe("pnpm install --frozen-lockfile");
     expect(text()).toContain("✓ suggested");
     expect(text()).toContain("Found pnpm-lock.yaml. Runs once in every new worktree, before the checks.");
-    expect(text()).toContain("A template's own setup command replaces it.");
+    expect(text()).toContain("A workflow's own setup command replaces it.");
     // Once the user changes it, it is no longer the suggestion: the mark and "Found" go.
     await type(setupField(), "");
     expect(text()).not.toContain("Found pnpm-lock.yaml.");

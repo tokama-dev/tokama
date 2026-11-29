@@ -49,7 +49,7 @@ describe("needsYouRows", () => {
   });
 
   it("names a workflow or agent the setup does not list by its id", () => {
-    const unknown = waiting("item_u", 5, { templateId: "gone", steps: ITEMS.needsYou.steps.map((step) => ({ ...step, agentId: "retired" })) });
+    const unknown = waiting("item_u", 5, { workflowId: "gone", steps: ITEMS.needsYou.steps.map((step) => ({ ...step, agentId: "retired" })) });
     const [row] = needsYouRows([unknown], undefined, NOW);
     expect(row?.workflow.name).toBe("gone");
     expect(row?.agent?.name).toBe("retired");

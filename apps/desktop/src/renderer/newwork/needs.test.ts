@@ -1,4 +1,4 @@
-import type { AgentSummary, RepoSummary, TemplateSummary } from "@tokama/core";
+import type { AgentSummary, RepoSummary, WorkflowSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { MAX_READS, namedIn, readChoices, readerOf, readFacts, readsAllowed, toolProblems, wayOut } from "./needs.js";
 
@@ -19,10 +19,10 @@ const cloud = readerOf(askWith("architect"), agents);
 
 describe("readsAllowed", () => {
   it("is true for the built-in Ask only", () => {
-    const template = (id: string) => ({ id }) as never;
-    expect(readsAllowed(template("builtin/ask"))).toBe(true);
-    expect(readsAllowed(template("builtin/plan-and-build"))).toBe(false);
-    expect(readsAllowed(template("orders-api/ask"))).toBe(false);
+    const workflow = (id: string) => ({ id }) as never;
+    expect(readsAllowed(workflow("builtin/ask"))).toBe(true);
+    expect(readsAllowed(workflow("builtin/plan-and-build"))).toBe(false);
+    expect(readsAllowed(workflow("orders-api/ask"))).toBe(false);
     expect(readsAllowed(undefined)).toBe(false);
   });
 });
@@ -34,7 +34,7 @@ describe("readerOf", () => {
     expect(readerOf(askWith("reviewer"), agents)).toMatchObject({ cloud: true, claudeCode: false });
   });
 
-  it("is undefined for a template with no agent step", () => {
+  it("is undefined for a workflow with no agent step", () => {
     expect(readerOf({ steps: [{ name: "Run checks", stage: "verifying", data: "none" }] } as never, agents)).toBeUndefined();
     expect(readerOf(undefined, agents)).toBeUndefined();
   });
@@ -151,11 +151,11 @@ const step = (agentId: string, access: { owner: string; repoId?: string; name: s
   agentAccess: { cliId: "claude-code", edit: false, commands: [], web: false, ...access },
   agentTool: { cliId: "claude-code", state },
 });
-const templateOf = (...steps: object[]) => ({ steps }) as unknown as Pick<TemplateSummary, "steps">;
+const workflowOf = (...steps: object[]) => ({ steps }) as unknown as Pick<WorkflowSummary, "steps">;
 
 describe("toolProblems", () => {
   it("names each agent as Settings finds it, so a repo agent that shares an id with a built-in one is not mixed up", () => {
-    const problems = toolProblems(templateOf(step("builder", { owner: "repo", repoId: "orders-api", name: "Builder" }), step("builder", { owner: "builtin", name: "Builder" })));
+    const problems = toolProblems(workflowOf(step("builder", { owner: "repo", repoId: "orders-api", name: "Builder" }), step("builder", { owner: "builtin", name: "Builder" })));
     expect(problems).toHaveLength(1);
     expect(problems[0]?.names).toEqual(["Builder", "Builder"]);
     expect(problems[0]?.agents).toEqual([
@@ -165,18 +165,18 @@ describe("toolProblems", () => {
   });
 
   it("keeps the names in the order of the agents, so a link carries the name of the agent it opens", () => {
-    const problems = toolProblems(templateOf(step("architect", { owner: "builtin", name: "Architect" }), step("reviewer", { owner: "builtin", name: "Reviewer" })));
+    const problems = toolProblems(workflowOf(step("architect", { owner: "builtin", name: "Architect" }), step("reviewer", { owner: "builtin", name: "Reviewer" })));
     expect(problems[0]?.agents.map((agent) => agent.id)).toEqual(["architect", "reviewer"]);
     expect(problems[0]?.names).toEqual(["Architect", "Reviewer"]);
   });
 
   it("lists an agent once when two steps run it", () => {
-    const problems = toolProblems(templateOf(step("builder", { owner: "builtin", name: "Builder" }), step("builder", { owner: "builtin", name: "Builder" })));
+    const problems = toolProblems(workflowOf(step("builder", { owner: "builtin", name: "Builder" }), step("builder", { owner: "builtin", name: "Builder" })));
     expect(problems[0]?.agents).toEqual([{ id: "builder", owner: "builtin", repoId: undefined }]);
     expect(problems[0]?.text).toBe("Builder runs on Claude Code, which is not installed.");
   });
 
   it("says nothing for a tool that can run", () => {
-    expect(toolProblems(templateOf(step("builder", { owner: "builtin", name: "Builder" }, "ready")))).toEqual([]);
+    expect(toolProblems(workflowOf(step("builder", { owner: "builtin", name: "Builder" }, "ready")))).toEqual([]);
   });
 });

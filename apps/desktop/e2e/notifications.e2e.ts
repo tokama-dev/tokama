@@ -51,9 +51,9 @@ const startAsking = (page: Page, text: string) =>
   page.evaluate(async (text) => {
     const bridge = (globalThis as unknown as { tokama: TokamaBridge }).tokama;
     const setup = await bridge.query({ type: "setup" });
-    const template = setup.ok ? setup.data.templates.find((candidate) => candidate.name === "Plan and build") : undefined;
-    if (template === undefined) throw new Error("the sample has no Plan and build template");
-    const reply = await bridge.command({ type: "start_item", templateId: template.id, repoIds: ["orders-api"], text, options: { askBeforeCloud: true } });
+    const workflow = setup.ok ? setup.data.workflows.find((candidate) => candidate.name === "Plan and build") : undefined;
+    if (workflow === undefined) throw new Error("the sample has no Plan and build workflow");
+    const reply = await bridge.command({ type: "start_item", workflowId: workflow.id, repoIds: ["orders-api"], text, options: { askBeforeCloud: true } });
     if (!reply.ok) throw new Error(reply.error.message);
   }, text);
 const needsYouCount = (app: ElectronApplication, text: string) => async () => (await recorded(app)).filter((note) => note.title === `Needs you: ${text}`).length;

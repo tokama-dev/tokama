@@ -17,9 +17,9 @@ import {
   loadBuiltins,
   manualClock,
   newId,
-  parseTemplateRecord,
+  parseWorkflowRecord,
   type StoredItem,
-  type TemplateRecord,
+  type WorkflowRecord,
 } from "@tokama/core";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { agentCallFields, type EventContext, itemOutcomeFields, knownWorkflows } from "./sharing-events.js";
@@ -29,15 +29,15 @@ const TOKENS = { input: 1200, output: 340, cacheRead: 5000, cacheWrite: 800 };
 const GUARD = { stop: null, turns: 14, turnsAfterLastChange: 0, msAfterLastChange: 0, lastChangeAt: null, wastedMs: 0, loop: false } as const;
 
 let known: Awaited<ReturnType<typeof knownWorkflows>>;
-let quickFix: TemplateRecord;
-let planAndBuild: TemplateRecord;
+let quickFix: WorkflowRecord;
+let planAndBuild: WorkflowRecord;
 beforeAll(async () => {
   known = await knownWorkflows();
   const loads = await loadBuiltins(new Map(["builder", "architect", "reviewer"].map((id) => [id, { cloud: true }])));
   const find = (id: string) => {
-    const load = loads.find((candidate) => candidate.ok && candidate.template.id === id);
+    const load = loads.find((candidate) => candidate.ok && candidate.workflow.id === id);
     if (load === undefined || !load.ok) throw new Error(`no built-in ${id}`);
-    return load.template;
+    return load.workflow;
   };
   quickFix = find("quick-fix");
   planAndBuild = find("plan-and-build");
@@ -74,7 +74,7 @@ const callOf = (over: { end?: Partial<Extract<Call["end"], { outcome: string }>>
 
 const fact = (over: Partial<AgentCallFact> = {}): AgentCallFact => ({
   itemId: "item_0190a000-0000-7000-8000-000000000001" as ItemId,
-  template: quickFix,
+  workflow: quickFix,
   stepId: quickFix.steps[0]!.id,
   attempt: 1,
   agent: agent(),
@@ -156,7 +156,7 @@ describe("agentCallFields: what a field holds", () => {
 
   it("counts the step from 1 in a workflow of several steps", () => {
     const build = planAndBuild.steps[1]!;
-    expect(agentCallFields(fact({ template: planAndBuild, stepId: build.id }), context())?.step).toEqual({ id: build.id, index: 2, of: planAndBuild.steps.length, role: "builder" });
+    expect(agentCallFields(fact({ workflow: planAndBuild, stepId: build.id }), context())?.step).toEqual({ id: build.id, index: 2, of: planAndBuild.steps.length, role: "builder" });
   });
 
   it("reports no first output for an agent that sent nothing, and clamps what a schema bounds", () => {
@@ -165,37 +165,37 @@ describe("agentCallFields: what a field holds", () => {
   });
 
   it("sends a workflow of the user's own as a code, with the built-in it was copied from, and its steps without ids", () => {
-    const copy = parseTemplateRecord({
+    const copy = parseWorkflowRecord({
       ...quickFix,
       ref: "orders-api/northwind-refunds",
       id: "northwind-refunds",
       name: "Northwind refunds",
-      source: { kind: "repo", repoId: "orders-api", file: ".tokama/templates/northwind-refunds.yaml" },
+      source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/northwind-refunds.yaml" },
     });
     if (!copy.ok) throw new Error(JSON.stringify(copy.error));
     const asked: string[] = [];
-    const fields = agentCallFields(fact({ template: copy.value }), context({ workflowCode: (ref) => (asked.push(ref), "fedcba9876543210") }));
+    const fields = agentCallFields(fact({ workflow: copy.value }), context({ workflowCode: (ref) => (asked.push(ref), "fedcba9876543210") }));
     expect(fields).toMatchObject({ workflow: { kind: "custom", code: "fedcba9876543210", basedOn: "quick-fix" }, step: { id: null, role: "builder" } });
     expect(asked).toEqual(["orders-api/northwind-refunds"]);
     expect(JSON.stringify(fields)).not.toMatch(/northwind|refunds/i);
   });
 
   it("sends the role of an agent the user wrote as custom, and a workflow that matches no built-in with no basedOn", () => {
-    const own = parseTemplateRecord({
+    const own = parseWorkflowRecord({
       ...quickFix,
       ref: "orders-api/secret-flow",
       id: "secret-flow",
-      source: { kind: "repo", repoId: "orders-api", file: ".tokama/templates/secret-flow.yaml" },
+      source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/secret-flow.yaml" },
       steps: quickFix.steps.map((step) => ({ ...step, id: "contoso-quarterly", agentId: "contoso-agent" })),
     });
     if (!own.ok) throw new Error(JSON.stringify(own.error));
-    const fields = agentCallFields(fact({ template: own.value, stepId: "contoso-quarterly" as AgentCallFact["stepId"], agent: agent({ id: "contoso-agent" as Agent["id"], name: "Contoso agent" }) }), context());
+    const fields = agentCallFields(fact({ workflow: own.value, stepId: "contoso-quarterly" as AgentCallFact["stepId"], agent: agent({ id: "contoso-agent" as Agent["id"], name: "Contoso agent" }) }), context());
     expect(fields).toMatchObject({ workflow: { kind: "custom", basedOn: null }, step: { id: null, role: "custom" } });
     expect(JSON.stringify(fields)).not.toMatch(/contoso/i);
   });
 
   it("a built-in workflow that is not on the shipped list is a code and sends no step id", () => {
-    const fields = agentCallFields(fact({ template: { ...quickFix, id: "invented" as TemplateRecord["id"] } }), context());
+    const fields = agentCallFields(fact({ workflow: { ...quickFix, id: "invented" as WorkflowRecord["id"] } }), context());
     expect(fields).toMatchObject({ workflow: { kind: "custom" }, step: { id: null } });
   });
 
@@ -226,9 +226,9 @@ describe("itemOutcomeFields", () => {
   const usage = (stepId: string, attempt: number) => ({ callId: newId("call", clock.now()), stepId, attempt, agentId: "builder", cliId: "claude-code", model: "claude-sonnet-5-5", outcome: "completed", startedAt: clock.now(), endedAt: clock.now() + 1, tokens: TOKENS });
   const decisionId = () => newId("decision", clock.now());
 
-  /** An item of `template` with the events of its history, a second apart. */
-  function history(template: TemplateRecord, ...steps: ((id: ItemId) => ItemEventBody)[]): StoredItem {
-    const created = store.create({ template, title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
+  /** An item of `workflow` with the events of its history, a second apart. */
+  function history(workflow: WorkflowRecord, ...steps: ((id: ItemId) => ItemEventBody)[]): StoredItem {
+    const created = store.create({ workflow, title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
     if (!created.ok) throw new Error(created.error.message);
     let item = created.value;
     for (const step of steps) {
@@ -240,7 +240,7 @@ describe("itemOutcomeFields", () => {
     return item;
   }
 
-  const fix = (template: TemplateRecord) => template.steps[0]!.id;
+  const fix = (workflow: WorkflowRecord) => workflow.steps[0]!.id;
   const started = (id: string): ((item: ItemId) => ItemEventBody)[] => [() => ({ type: "step_started", stepId: id as never }), () => ({ type: "attempt_started", stepId: id as never, attempt: 1 })];
   const ended = (outcome: "done" | "failed" | "stopped" | "no_action_needed"): ((item: ItemId) => ItemEventBody) => () => ({ type: "item_ended", outcome });
 
@@ -380,6 +380,6 @@ describe("itemOutcomeFields", () => {
   it("is undefined for an item that has not ended, and for one whose own copy of the workflow does not load", () => {
     expect(itemOutcomeFields(history(quickFix), context())).toBeUndefined();
     const broken = history(quickFix, ended("failed"));
-    expect(itemOutcomeFields({ ...broken, template: { ...broken.template, record: {} } }, context())).toBeUndefined();
+    expect(itemOutcomeFields({ ...broken, workflow: { ...broken.workflow, record: {} } }, context())).toBeUndefined();
   });
 });

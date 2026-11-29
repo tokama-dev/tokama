@@ -1,6 +1,6 @@
 # Tokama
 
-Tokama is a desktop engineering companion: it runs AI agents (Claude Code, Codex CLI, local models) on code tasks and investigations, following user-written templates. Don't design anything around a fixed planner/executor/verifier trio, a single provider, or code-only work.
+Tokama is a desktop engineering companion: it runs AI agents (Claude Code, Codex CLI, local models) on code tasks and investigations, following user-written workflows. Don't design anything around a fixed planner/executor/verifier trio, a single provider, or code-only work.
 
 ## Where things are
 

@@ -46,14 +46,14 @@ const GROUPS = ["needs", "running", "done", "failed"] as const;
 const FIRST_PAGE_LIMIT = 10;
 
 /** Each request is a group with some of: a first day, a repo, a workflow and a search. */
-function firstPageQueries(items: readonly ItemRecord[], templateIds: readonly string[]): ListQuery[] {
+function firstPageQueries(items: readonly ItemRecord[], workflowIds: readonly string[]): ListQuery[] {
   const queries: ListQuery[] = [];
   for (const group of GROUPS)
     for (const since of [undefined, "2026-11-10"])
       for (const repo of [undefined, "checkout-web"])
-        for (const template of [undefined, templateIds[0]])
+        for (const workflow of [undefined, workflowIds[0]])
           for (const q of [undefined, "(#12", "plan and", "%", "orders builder", "SAME MILLISECOND"])
-            queries.push({ group, limit: FIRST_PAGE_LIMIT, ...(since !== undefined && { since }), ...(repo !== undefined && { repo }), ...(template !== undefined && { template }), ...(q !== undefined && { q }) });
+            queries.push({ group, limit: FIRST_PAGE_LIMIT, ...(since !== undefined && { since }), ...(repo !== undefined && { repo }), ...(workflow !== undefined && { workflow }), ...(q !== undefined && { q }) });
   // Searches for blanks, a repo id and an agent id; a repo that no item has.
   for (const q of ["   ", "checkout-web", "local-builder", "orders-api"]) queries.push({ group: "done", limit: FIRST_PAGE_LIMIT, q });
   queries.push({ group: "done", limit: FIRST_PAGE_LIMIT, repo: "unknown-repo" }, { group: "done", limit: FIRST_PAGE_LIMIT, repo: "orders" });
@@ -108,10 +108,10 @@ export function answers(
   const position = new Map(items.map((item, index) => [item.id as string, index]));
   const at = (id: string) => position.get(id)!;
   const ask = (query: ListQuery) => page(query, query.q === undefined ? undefined : nameHits(setup, query.q));
-  const templateIds = [...new Set(items.map((item) => item.templateId as string))].sort();
+  const workflowIds = [...new Set(items.map((item) => item.workflowId as string))].sort();
 
   const golden: Golden = { pages: [], walks: [], counts: [] };
-  for (const query of firstPageQueries(items, templateIds)) {
+  for (const query of firstPageQueries(items, workflowIds)) {
     const result = ask(query);
     golden.pages.push({ query, ids: result.ids.map(at), total: result.total, days: result.days.map((d) => [d.day, d.count]), more: result.nextCursor !== null });
   }

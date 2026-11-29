@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as composition from "./composition.js";
-import { createRunLoop, ItemStore, loadHostId, parseTemplateRecord, posixProcessTable, systemClock, type RepoId, type RunLoopDeps } from "./index.js";
+import { createRunLoop, ItemStore, loadHostId, parseWorkflowRecord, posixProcessTable, systemClock, type RepoId, type RunLoopDeps } from "./index.js";
 import { createGit } from "./kernel/git/index.js";
 import type { AgentRuntime } from "./kernel/ports/index.js";
 import { createProcessRunner, type ProcessRunner } from "./kernel/process/index.js";
@@ -50,7 +50,7 @@ describe.skipIf(!enabled || createRuntime === undefined)("run loop against the r
         role: "You fix small problems in this repository.",
         owner: { kind: "builtin" },
       };
-      const template = parseTemplateRecord({
+      const workflow = parseWorkflowRecord({
         schemaVersion: 2,
         ref: "builtin/quick-fix",
         id: "quick-fix",
@@ -76,7 +76,7 @@ describe.skipIf(!enabled || createRuntime === undefined)("run loop against the r
           },
         ],
       });
-      if (!template.ok) throw new Error(JSON.stringify(template.error));
+      if (!workflow.ok) throw new Error(JSON.stringify(workflow.error));
 
       const home = join(root, "tokama");
       const hostId = loadHostId(home);
@@ -108,7 +108,7 @@ describe.skipIf(!enabled || createRuntime === undefined)("run loop against the r
         runtime: () => createRuntime!({ runner: counting }),
         guard: { turnCap: 30, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 180_000 },
       });
-      const started = await loop.startItem({ template: template.value, repoId: repo.id, text: "greeting.txt has a typo: it must say exactly `hello world`." });
+      const started = await loop.startItem({ workflow: workflow.value, repoId: repo.id, text: "greeting.txt has a typo: it must say exactly `hello world`." });
       if (!started.ok) throw new Error(started.error.message);
       await loop.settled(started.value);
 

@@ -1,4 +1,4 @@
-// The sample data set of the fake engine mode: one set of repos, connections, agents and templates, and items in
+// The sample data set of the fake engine mode: one set of repos, connections, agents and workflows, and items in
 // every board stage, of both kinds and both privacy modes, one of them waiting for a decision.
 // Plain JSON shapes; sample.ts parses them with the engine's schemas when it loads them.
 // The "working" investigation is the one the tick moves (and loops); the others stay put.
@@ -66,7 +66,7 @@ const agents = {
 };
 
 /**
- * What each sample agent may do and who owns it, as the engine resolves it for a template step:
+ * What each sample agent may do and who owns it, as the engine resolves it for a workflow step:
  * a built-in, a personal agent, and a repo's agent with more power than the built-ins have.
  */
 const access = {
@@ -89,13 +89,13 @@ const access = {
   },
 } as const;
 
-/** What the sample agent `id` may do, as the Templates page shows it for a step; undefined for an unknown agent. The setup reply parses these same objects, so their shape is checked there. */
+/** What the sample agent `id` may do, as the Workflows page shows it for a step; undefined for an unknown agent. The setup reply parses these same objects, so their shape is checked there. */
 export function sampleAgentAccess(id: string): AgentAccess | undefined {
   const found: unknown = (access as Readonly<Record<string, unknown>>)[id];
   return found as AgentAccess | undefined;
 }
 
-const templates = {
+const workflows = {
   emergency: {
     id: "builtin/emergency-investigator",
     name: "Emergency investigator",
@@ -211,11 +211,11 @@ const templates = {
   },
 };
 
-/** The template with what each step's agent may do and the tool it runs on, as the engine's setup reply carries them. */
-function withAccess<T extends { steps: readonly { agentId?: string }[] }>(template: T, clis: readonly CliHealth[]) {
+/** The workflow with what each step's agent may do and the tool it runs on, as the engine's setup reply carries them. */
+function withAccess<T extends { steps: readonly { agentId?: string }[] }>(workflow: T, clis: readonly CliHealth[]) {
   return {
-    ...template,
-    steps: template.steps.map((step) => {
+    ...workflow,
+    steps: workflow.steps.map((step) => {
       const agentAccess = step.agentId === undefined ? undefined : access[step.agentId as keyof typeof access];
       if (agentAccess === undefined) return step;
       const tool = agentTool({ name: agentAccess.name, cliId: agentAccess.cliId, limits: { commands: agentAccess.commands } }, clis);
@@ -254,7 +254,7 @@ export function sampleSetupFor(missingCli?: string) {
       { id: "grafana-prod", name: "Grafana · prod", type: "MCP server" },
     ],
     agents: [agents.architect, agents.investigator, agents.reviewer, agents.builder, agents.repoBuilder, agents.codexBuilder],
-    templates: [templates.emergency, templates.slowQuery, templates.planAndBuild, templates.quickFix, templates.quickChange, templates.reviewOnly, templates.ask].map((template) => withAccess(template, clis)),
+    workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickFix, workflows.quickChange, workflows.reviewOnly, workflows.ask].map((workflow) => withAccess(workflow, clis)),
     health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, config: [] },
   };
 }
@@ -263,26 +263,26 @@ export const sampleSetup = sampleSetupFor();
 
 type StepState = "pending" | "running" | "needs_you" | "passed" | "failed";
 
-/** What ends each step of a sample template, as the engine records it on an item's steps (the template summary does not carry it). */
+/** What ends each step of a sample workflow, as the engine records it on an item's steps (the workflow summary does not carry it). */
 const DONE_WHEN: Readonly<Record<string, readonly string[]>> = {
-  [templates.emergency.id]: ["agent finishes", "agent finishes", "agent finishes", "you approve"],
-  [templates.slowQuery.id]: ["agent finishes", "agent finishes", "you approve"],
-  [templates.planAndBuild.id]: ["you approve", "agent finishes", "checks pass", "reviewer approves"],
-  [templates.quickFix.id]: ["agent finishes", "checks pass"],
-  [templates.quickChange.id]: ["you approve"],
-  [templates.reviewOnly.id]: ["reviewer approves"],
-  [templates.ask.id]: ["agent finishes"],
+  [workflows.emergency.id]: ["agent finishes", "agent finishes", "agent finishes", "you approve"],
+  [workflows.slowQuery.id]: ["agent finishes", "agent finishes", "you approve"],
+  [workflows.planAndBuild.id]: ["you approve", "agent finishes", "checks pass", "reviewer approves"],
+  [workflows.quickFix.id]: ["agent finishes", "checks pass"],
+  [workflows.quickChange.id]: ["you approve"],
+  [workflows.reviewOnly.id]: ["reviewer approves"],
+  [workflows.ask.id]: ["agent finishes"],
 };
 
-/** The template's steps with these states and detail lines (a passed step without one says "passed"). */
-function steps(template: { id: string; steps: readonly object[] }, states: readonly StepState[], details: Record<number, string> = {}) {
-  return template.steps.map((templateStep: { checks?: unknown }, index) => {
-    // Item steps carry no checks; the template summary does.
-    const step = { ...templateStep };
+/** The workflow's steps with these states and detail lines (a passed step without one says "passed"). */
+function steps(workflow: { id: string; steps: readonly object[] }, states: readonly StepState[], details: Record<number, string> = {}) {
+  return workflow.steps.map((workflowStep: { checks?: unknown }, index) => {
+    // Item steps carry no checks; the workflow summary does.
+    const step = { ...workflowStep };
     delete step.checks;
     const state = states[index] ?? "pending";
     const detail = details[index] ?? (state === "passed" ? "passed" : undefined);
-    const doneWhen = DONE_WHEN[template.id]?.[index];
+    const doneWhen = DONE_WHEN[workflow.id]?.[index];
     return { ...step, ...(doneWhen !== undefined && { doneWhen }), state, ...(detail ? { detail } : {}) };
   });
 }
@@ -511,7 +511,7 @@ export function sampleSetupItems(now: number): RawItem[] {
         schemaVersion: 1,
         id: ITEM_IDS.setupFailed,
         kind: "task",
-        templateId: templates.quickFix.id,
+        workflowId: workflows.quickFix.id,
         title: "Add order export endpoint",
         text: "Add GET /orders/export.csv to orders-api.",
         repoIds: ["orders-api"],
@@ -540,7 +540,7 @@ export function sampleSetupItems(now: number): RawItem[] {
             { id: "stop", label: "Stop" },
           ],
         },
-        steps: steps(templates.quickFix, ["passed", "needs_you"], { 0: "2 files changed", 1: "waits for you" }).map((step, index) =>
+        steps: steps(workflows.quickFix, ["passed", "needs_you"], { 0: "2 files changed", 1: "waits for you" }).map((step, index) =>
           index === 1
             ? { ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, checks: [], setup: { command: "pnpm install --frozen-lockfile", passed: false, exitCode: 1 } }] }
             : { ...step, attempts: [{ attempt: 1, result: "passed", checks: [] }] },
@@ -559,7 +559,7 @@ function changedItem(now: number, n: number, id: string, repo: string, minutesAg
       schemaVersion: 1,
       id,
       kind: "task",
-      templateId: templates.quickFix.id,
+      workflowId: workflows.quickFix.id,
       title: fields.title,
       text: fields.text,
       repoIds: [repo],
@@ -567,7 +567,7 @@ function changedItem(now: number, n: number, id: string, repo: string, minutesAg
       state: "done",
       createdAt: ago(now, minutesAgo),
       cardLine: `commit ${commit.slice(0, 7)} · tokama/000000${n}`,
-      steps: steps(templates.quickFix, ["passed", "passed"]).map((step, index) => ({
+      steps: steps(workflows.quickFix, ["passed", "passed"]).map((step, index) => ({
         ...step,
         attempts: [
           {
@@ -617,7 +617,7 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.queued,
       kind: "task",
-      templateId: templates.planAndBuild.id,
+      workflowId: workflows.planAndBuild.id,
       title: "Add retry with backoff to the payment client",
       text: "Add retry with backoff to the payment client in orders-api. Retry 5xx and timeouts, at most 3 times.",
       repoIds: ["orders-api"],
@@ -625,13 +625,13 @@ function rawItems(now: number): RawItem[] {
       state: "queued",
       createdAt: ago(now, 2),
       cardLine: "waiting for a free agent",
-      steps: steps(templates.planAndBuild, []),
+      steps: steps(workflows.planAndBuild, []),
     },
     {
       ...base,
       id: ITEM_IDS.working,
       kind: "investigation",
-      templateId: templates.emergency.id,
+      workflowId: workflows.emergency.id,
       title: "Checkout latency spike",
       text: "Alert: checkout p95 latency above 1.5 s for 10 minutes (orders-api, prod).",
       repoIds: [],
@@ -639,13 +639,13 @@ function rawItems(now: number): RawItem[] {
       state: "running",
       createdAt: ago(now, 14),
       cardLine: "p95 1.8s · 3 of 10 queries",
-      steps: steps(templates.emergency, ["passed", "running"], { 0: "scope: checkout, last 30 min", 1: "waits for App Insights query results" }),
+      steps: steps(workflows.emergency, ["passed", "running"], { 0: "scope: checkout, last 30 min", 1: "waits for App Insights query results" }),
     },
     {
       ...base,
       id: ITEM_IDS.building,
       kind: "task",
-      templateId: templates.planAndBuild.id,
+      workflowId: workflows.planAndBuild.id,
       title: "Paginate the orders list",
       text: "The orders list loads every order at once. Add cursor pagination to the API and the list.",
       repoIds: ["orders-api", "checkout-web"],
@@ -653,13 +653,13 @@ function rawItems(now: number): RawItem[] {
       state: "running",
       createdAt: ago(now, 33),
       cardLine: "turn 18 of 40",
-      steps: steps(templates.planAndBuild, ["passed", "running"], { 0: "plan approved", 1: "waits for Orders builder on Ollama" }),
+      steps: steps(workflows.planAndBuild, ["passed", "running"], { 0: "plan approved", 1: "waits for Orders builder on Ollama" }),
     },
     {
       ...base,
       id: ITEM_IDS.needsYou,
       kind: "investigation",
-      templateId: templates.emergency.id,
+      workflowId: workflows.emergency.id,
       title: "Orders API returns 500 after deploy",
       text: "Alert: orders-api 5xx rate at 4% since the 14:02 deploy.",
       repoIds: ["orders-api"],
@@ -682,13 +682,13 @@ function rawItems(now: number): RawItem[] {
           { id: "stop", label: "Stop" },
         ],
       },
-      steps: steps(templates.emergency, ["passed", "passed", "passed", "needs_you"], { 0: "scope: orders-api, last 2 h", 1: "6 queries · 41 rows", 2: "null customer region in TaxCalculator", 3: "waits for your approval of the cloud step" }),
+      steps: steps(workflows.emergency, ["passed", "passed", "passed", "needs_you"], { 0: "scope: orders-api, last 2 h", 1: "6 queries · 41 rows", 2: "null customer region in TaxCalculator", 3: "waits for your approval of the cloud step" }),
     },
     {
       ...base,
       id: ITEM_IDS.verifying,
       kind: "task",
-      templateId: templates.quickFix.id,
+      workflowId: workflows.quickFix.id,
       title: "Fix rounding in invoice totals",
       text: "Invoice totals are off by one cent for some multi-currency orders.",
       repoIds: ["orders-api"],
@@ -696,13 +696,13 @@ function rawItems(now: number): RawItem[] {
       state: "running",
       createdAt: ago(now, 23),
       cardLine: "pnpm test · 212 of 340",
-      steps: steps(templates.quickFix, ["passed", "running"], { 0: "2 files changed", 1: "runs pnpm test" }),
+      steps: steps(workflows.quickFix, ["passed", "running"], { 0: "2 files changed", 1: "runs pnpm test" }),
     },
     {
       ...base,
       id: ITEM_IDS.review,
       kind: "task",
-      templateId: templates.planAndBuild.id,
+      workflowId: workflows.planAndBuild.id,
       title: "Add order export endpoint",
       text: "Add GET /orders/export that streams orders as CSV, filtered by date range.",
       repoIds: ["orders-api", "checkout-web"],
@@ -710,13 +710,13 @@ function rawItems(now: number): RawItem[] {
       state: "running",
       createdAt: ago(now, 95),
       cardLine: "+184 −21 · 6 files",
-      steps: steps(templates.planAndBuild, ["passed", "passed", "passed", "running"], { 1: "+184 −21 · 6 files", 2: "pnpm test · 340 passed", 3: "waits for the Reviewer verdict" }),
+      steps: steps(workflows.planAndBuild, ["passed", "passed", "passed", "running"], { 1: "+184 −21 · 6 files", 2: "pnpm test · 340 passed", 3: "waits for the Reviewer verdict" }),
     },
     {
       ...base,
       id: ITEM_IDS.done,
       kind: "investigation",
-      templateId: templates.slowQuery.id,
+      workflowId: workflows.slowQuery.id,
       title: "Slow query on order_items",
       text: "order_items lookups take 900 ms at peak.",
       repoIds: [],
@@ -726,7 +726,7 @@ function rawItems(now: number): RawItem[] {
       cardLine: "missing index on order_items(order_id)",
       outcome: { kind: "done", at: ago(now, 110) },
       // The write-up is the thing to read: its headline comes with a read time.
-      steps: steps(templates.slowQuery, ["passed", "passed", "passed"]).map((step, index) =>
+      steps: steps(workflows.slowQuery, ["passed", "passed", "passed"]).map((step, index) =>
         index === 2 ? { ...step, attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_MUST_READ }] } : step,
       ),
     },
@@ -734,7 +734,7 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.finished,
       kind: "task",
-      templateId: templates.quickFix.id,
+      workflowId: workflows.quickFix.id,
       title: "Fix the null check in cart totals",
       text: "Cart totals crash when a line has no price. Fix the null check.",
       repoIds: ["orders-api"],
@@ -742,7 +742,7 @@ function rawItems(now: number): RawItem[] {
       state: "done",
       createdAt: ago(now, 150),
       cardLine: "commit 3f2a9c1 · tokama/00000011",
-      steps: steps(templates.quickFix, ["passed", "passed"]).map((step, index) => ({
+      steps: steps(workflows.quickFix, ["passed", "passed"]).map((step, index) => ({
         ...step,
         // This item's Fix ran on a cloud agent with the repo and diff, so its card has a "Sent out" line and Open PR is offered.
         ...(index === 0 && { agentId: "architect", data: "repo-and-diff" }),
@@ -770,7 +770,7 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.failed,
       kind: "task",
-      templateId: templates.quickFix.id,
+      workflowId: workflows.quickFix.id,
       title: "Upgrade the Postgres driver in orders-api",
       text: "Upgrade the Postgres driver in orders-api to the next major version.",
       repoIds: ["orders-api"],
@@ -779,7 +779,7 @@ function rawItems(now: number): RawItem[] {
       createdAt: ago(now, 130),
       cardLine: "checks failed 3 times",
       outcome: { kind: "failed", at: ago(now, 100) },
-      steps: steps(templates.quickFix, ["passed", "failed"], { 1: "pnpm test: 4 failing after 3 attempts" }).map((step, index) => ({
+      steps: steps(workflows.quickFix, ["passed", "failed"], { 1: "pnpm test: 4 failing after 3 attempts" }).map((step, index) => ({
         ...step,
         attempts: [1, 2, 3].map((attempt) =>
           index === 0
@@ -792,7 +792,7 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.quickChange,
       kind: "task",
-      templateId: templates.quickChange.id,
+      workflowId: workflows.quickChange.id,
       title: "Log the warehouse id on sync failures",
       text: "When an inventory sync fails, the log line does not say which warehouse. Add the warehouse id.",
       repoIds: ["inventory-service"],
@@ -815,13 +815,13 @@ function rawItems(now: number): RawItem[] {
           { id: "stop", label: "Stop" },
         ],
       },
-      steps: steps(templates.quickChange, ["needs_you"], { 0: "waits for you" }).map((step) => ({ ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [] }] })),
+      steps: steps(workflows.quickChange, ["needs_you"], { 0: "waits for you" }).map((step) => ({ ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [] }] })),
     },
     {
       ...base,
       id: ITEM_IDS.planApproval,
       kind: "task",
-      templateId: templates.planAndBuild.id,
+      workflowId: workflows.planAndBuild.id,
       title: "Reserve stock when an order is placed",
       text: "Reserve stock in inventory-service when an order is placed in orders-api, and release it when the order is cancelled.",
       repoIds: ["orders-api"],
@@ -844,7 +844,7 @@ function rawItems(now: number): RawItem[] {
       },
       // The plan changed no file, so what the Architect says of it is a must-read.
       // The first plan was sent back once; the second is the one waiting.
-      steps: steps(templates.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
+      steps: steps(workflows.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
         index === 0
           ? {
               ...step,
@@ -862,7 +862,7 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.reviewLimit,
       kind: "task",
-      templateId: templates.planAndBuild.id,
+      workflowId: workflows.planAndBuild.id,
       title: "Keep the start card still while it fades",
       text: "The start card jumps while it fades out in checkout-web. Keep its layout still.",
       repoIds: ["checkout-web"],
@@ -888,7 +888,7 @@ function rawItems(now: number): RawItem[] {
           { id: "stop", label: "Stop" },
         ],
       },
-      steps: steps(templates.planAndBuild, ["passed", "passed", "passed", "needs_you"], { 0: "plan approved", 1: "passed on attempt 2", 2: "passed on attempt 2", 3: "waits for you" }).map((step, index) => {
+      steps: steps(workflows.planAndBuild, ["passed", "passed", "passed", "needs_you"], { 0: "plan approved", 1: "passed on attempt 2", 2: "passed on attempt 2", 3: "waits for you" }).map((step, index) => {
         const attempts = [
           [{ attempt: 1, result: "passed", checks: [], said: SAID_PLAN_NO_LINES }],
           [
@@ -908,7 +908,7 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.ask,
       kind: "investigation",
-      templateId: templates.ask.id,
+      workflowId: workflows.ask.id,
       title: "How hard is it to add CSV export to orders?",
       text: "How hard is it to add CSV export to orders?",
       repoIds: ["orders-api"],
@@ -916,7 +916,7 @@ function rawItems(now: number): RawItem[] {
       state: "done",
       createdAt: ago(now, 95),
       cardLine: SAID_ANSWER.headline,
-      steps: steps(templates.ask, ["passed"]).map((step) => ({
+      steps: steps(workflows.ask, ["passed"]).map((step) => ({
         ...step,
         attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_ANSWER }],
       })),
@@ -927,7 +927,7 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.askRepos,
       kind: "investigation",
-      templateId: templates.ask.id,
+      workflowId: workflows.ask.id,
       title: "Why is the customer name cut at 40 characters on the order page?",
       text: "Why is the customer name cut at 40 characters on the order page?",
       repoIds: ["orders-api"],
@@ -940,7 +940,7 @@ function rawItems(now: number): RawItem[] {
       state: "done",
       createdAt: ago(now, 80),
       cardLine: "The cause is in payments-api: a 40-character column.",
-      steps: steps(templates.ask, ["passed"]).map((step) => ({
+      steps: steps(workflows.ask, ["passed"]).map((step) => ({
         ...step,
         attempts: [{ attempt: 1, result: "passed", checks: [], said: { ...SAID_ANSWER, headline: "The cause is in payments-api: customer_name is a 40-character column and the insert cuts it silently.", points: ["payments-api/db/schema.sql:42 declares varchar(40).", "orders-api sends the whole name."],
             morePoints: 0,
@@ -962,7 +962,7 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.askReposRunning,
       kind: "investigation",
-      templateId: templates.ask.id,
+      workflowId: workflows.ask.id,
       title: "Which service sets the order status to shipped?",
       text: "Which service sets the order status to shipped?",
       repoIds: ["orders-api"],
@@ -975,13 +975,13 @@ function rawItems(now: number): RawItem[] {
       state: "running",
       createdAt: ago(now, 2),
       cardLine: "reading payments-api",
-      steps: steps(templates.ask, ["running"], { 0: "reading payments-api" }),
+      steps: steps(workflows.ask, ["running"], { 0: "reading payments-api" }),
     },
     {
       ...base,
       id: ITEM_IDS.flaky,
       kind: "task",
-      templateId: templates.quickFix.id,
+      workflowId: workflows.quickFix.id,
       title: "Flaky inventory sync test",
       text: "InventorySyncTest fails about one run in ten on CI.",
       repoIds: ["inventory-service"],
@@ -989,14 +989,14 @@ function rawItems(now: number): RawItem[] {
       state: "running",
       createdAt: ago(now, 6),
       cardLine: "attempt 2 of 3",
-      steps: steps(templates.quickFix, ["running"], { 0: "waits for Local builder on Ollama" }),
+      steps: steps(workflows.quickFix, ["running"], { 0: "waits for Local builder on Ollama" }),
     },
     // A plan whose agent wrote a headline and none of the choice, reach and risk lines: the card says so.
     {
       ...base,
       id: ITEM_IDS.planNoLines,
       kind: "task",
-      templateId: templates.planAndBuild.id,
+      workflowId: workflows.planAndBuild.id,
       title: "Show the cart count in the page title",
       text: "Show the number of items in the cart in the browser tab title of checkout-web.",
       repoIds: ["checkout-web"],
@@ -1017,7 +1017,7 @@ function rawItems(now: number): RawItem[] {
           { id: "stop", label: "Stop" },
         ],
       },
-      steps: steps(templates.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
+      steps: steps(workflows.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
         index === 0 ? { ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_PLAN_NO_LINES_PENDING }] } : step,
       ),
     },
@@ -1289,7 +1289,7 @@ export const failedDiff = {
 
 const HISTORY_WORK = ["Tidy the logs", "Add a health check", "Rename the status enum", "Pin the Node version", "Speed up the build", "Fix a flaky test", "Drop an unused flag", "Retry the webhook"];
 const HISTORY_REPOS = ["orders-api", "checkout-web", "inventory-service"];
-const HISTORY_TEMPLATES = [templates.quickFix, templates.quickChange, templates.planAndBuild];
+const HISTORY_WORKFLOWS = [workflows.quickFix, workflows.quickChange, workflows.planAndBuild];
 
 /**
  * A long history for trying the work list: `count` finished items, a few on each local day from
@@ -1300,19 +1300,19 @@ export function sampleHistory(now: number, count: number) {
   const today = new Date(now);
   return Array.from({ length: count }, (_, index) => {
     const n = index + 1;
-    const template = HISTORY_TEMPLATES[index % HISTORY_TEMPLATES.length]!;
+    const workflow = HISTORY_WORKFLOWS[index % HISTORY_WORKFLOWS.length]!;
     const repo = HISTORY_REPOS[index % HISTORY_REPOS.length]!;
     const state = n % 7 === 0 ? "failed" : n % 11 === 0 ? "stopped" : "done";
     // Local calendar days, so the items of one day stay on it across a DST change.
     const daysBack = 1 + Math.floor((index * 60) / Math.max(count, 1));
     const createdAt = new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysBack, 9 + (index % 9), (index * 7) % 60).getTime();
-    const last = template.steps.length - 1;
-    const states = template.steps.map((_step, step): StepState => (state === "failed" && step === last ? "failed" : state === "stopped" && step === last ? "pending" : "passed"));
+    const last = workflow.steps.length - 1;
+    const states = workflow.steps.map((_step, step): StepState => (state === "failed" && step === last ? "failed" : state === "stopped" && step === last ? "pending" : "passed"));
     return {
       schemaVersion: 1,
       id: `item_00000000-0000-4000-9000-${String(n).padStart(12, "0")}`,
       kind: "task",
-      templateId: template.id,
+      workflowId: workflow.id,
       title: `${HISTORY_WORK[index % HISTORY_WORK.length]} in ${repo} (#${n})`,
       text: "",
       repoIds: [repo],
@@ -1320,7 +1320,7 @@ export function sampleHistory(now: number, count: number) {
       state,
       createdAt,
       // The first two finished items show the other two sizes of what an agent said.
-      steps: steps(template, states).map((step, at) => {
+      steps: steps(workflow, states).map((step, at) => {
         const said = at === 0 && state === "done" ? (n === 1 ? SAID_ONE_LINE : n === 2 ? SAID_FIRST_LINES : undefined) : undefined;
         return said === undefined ? step : { ...step, attempts: [{ attempt: 1, result: "passed", checks: [], said }] };
       }),

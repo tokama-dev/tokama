@@ -18,7 +18,7 @@ import { ChangedFiles } from "../ui/DiffView.js";
 import { type Notice, problem, REFRESH_ON } from "../drawer/ItemDrawer.js";
 import { previewOf, useStepOutput } from "../drawer/StepOutput.js";
 import { ConnectionFailure } from "../shell/ConnectionStatus.js";
-import { TemplateIcon } from "../shell/TemplateIcon.js";
+import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { type NeedsYouRow, needsYouRows } from "./rows.js";
 import { Button } from "../ui/Button.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
@@ -222,7 +222,7 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
           <span className="visually-hidden">{TEXT.needsYou}</span>
         </span>
         <span className="nr-workflow">
-          <TemplateIcon icon={row.workflow.icon} color={row.workflow.color} />
+          <WorkflowIcon icon={row.workflow.icon} color={row.workflow.color} />
           <span className="ellipsis">{row.workflow.name}</span>
         </span>
         <span className="nr-time mono" title={row.sinceTitle}>

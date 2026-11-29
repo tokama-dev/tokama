@@ -106,17 +106,17 @@ function bodyLine(kind: NoteKind, item: ItemRecord, now: number): string {
 
 export interface Note {
   readonly title: string;
-  /** The line about the item (a finished item's headline first, when its agent wrote one), then the template and the repos. */
+  /** The line about the item (a finished item's headline first, when its agent wrote one), then the workflow and the repos. */
   readonly body: string;
   readonly silent: boolean;
   /** The name of a sound file in the app bundle (macOS); without it, and not silent, the system's default plays. */
   readonly sound?: string;
 }
 
-/** The notification for a transition of `item`. `setup` names the template; without it the template's id stands in. */
-export function noteText(kind: NoteKind, item: ItemRecord, context: { readonly setup?: Pick<Setup, "templates">; readonly now: number; readonly platform: NodeJS.Platform }): Pick<Note, "title" | "body"> {
-  const template = context.setup?.templates.find((candidate) => candidate.id === item.templateId)?.name ?? item.templateId;
-  const where = [template, ...(item.repoIds.length === 0 ? [] : [item.repoIds.join(", ")])].join(" · ");
+/** The notification for a transition of `item`. `setup` names the workflow; without it the workflow's id stands in. */
+export function noteText(kind: NoteKind, item: ItemRecord, context: { readonly setup?: Pick<Setup, "workflows">; readonly now: number; readonly platform: NodeJS.Platform }): Pick<Note, "title" | "body"> {
+  const workflow = context.setup?.workflows.find((candidate) => candidate.id === item.workflowId)?.name ?? item.workflowId;
+  const where = [workflow, ...(item.repoIds.length === 0 ? [] : [item.repoIds.join(", ")])].join(" · ");
   const text = (value: string, max: number) => plainText(value, max, context.platform);
   // A finished item opens with what its agent said, when the agent wrote a headline.
   const said = kind === "finished" ? saidOf(item) : undefined;

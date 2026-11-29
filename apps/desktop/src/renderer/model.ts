@@ -1,7 +1,7 @@
 // What the shell derives from engine records: views, status filters, groups, badges, pipelines
 // and board columns. Pure functions that take the clock as an argument, so they are tested
 // without React or a real time.
-import type { AgentSummary, AiCliId, BoardCount, Health, ItemRecord, StepRecord, TemplateSummary } from "@tokama/core";
+import type { AgentSummary, AiCliId, BoardCount, Health, ItemRecord, StepRecord, WorkflowSummary } from "@tokama/core";
 import type { ToolsPathInfo } from "../shared/bridge.js";
 import { BACKEND_IDS, backendOf } from "./brand/backends/index.js";
 import { itemMark, stepAgent, type StepAgent, stepMark } from "./drawer/describe.js";
@@ -21,9 +21,9 @@ export const viewKey = (view: View): string => (view.kind === "all" ? "all" : `$
 
 export const sameView = (a: View, b: View): boolean => viewKey(a) === viewKey(b);
 
-/** Takes an item or a count row of the board: both name their template and repos. */
-export const inView = (item: Pick<ItemRecord, "templateId" | "repoIds">, view: View): boolean =>
-  view.kind === "all" || (view.kind === "workflow" ? item.templateId === view.id : (item.repoIds as readonly string[]).includes(view.id));
+/** Takes an item or a count row of the board: both name their workflow and repos. */
+export const inView = (item: Pick<ItemRecord, "workflowId" | "repoIds">, view: View): boolean =>
+  view.kind === "all" || (view.kind === "workflow" ? item.workflowId === view.id : (item.repoIds as readonly string[]).includes(view.id));
 
 /** Where an item counts for the status filter and the groups. A stopped item counts as done. */
 export type Bucket = "needs" | "active" | "done" | "failed";
@@ -340,24 +340,24 @@ export interface BoardColumn {
 }
 
 /**
- * One workflow's kanban columns: Queued, one per step of its template (by position, since names
+ * One workflow's kanban columns: Queued, one per step of its workflow (by position, since names
  * may repeat) and Done. A running item sits in the step it is in; finished items and items whose
- * steps all passed sit in Done. An item with more steps than the template's summary stays in the
+ * steps all passed sit in Done. An item with more steps than the workflow's summary stays in the
  * last step column. The items are those already scoped to the workflow.
  */
-export function boardColumns(items: readonly ItemRecord[], template: TemplateSummary): BoardColumn[] {
-  const last = template.steps.length - 1;
+export function boardColumns(items: readonly ItemRecord[], workflow: WorkflowSummary): BoardColumn[] {
+  const last = workflow.steps.length - 1;
   const columnOf = (item: ItemRecord): number => {
     if (item.state === "queued") return -1;
     const at = currentStep(item);
-    if (bucketOf(item) === "done" || bucketOf(item) === "failed" || at === undefined) return template.steps.length;
+    if (bucketOf(item) === "done" || bucketOf(item) === "failed" || at === undefined) return workflow.steps.length;
     return Math.min(at, last);
   };
   const at = (column: number) => items.filter((item) => columnOf(item) === column);
   return [
     { key: "queued", name: "Queued", items: at(-1) },
-    ...template.steps.map((step, index) => ({ key: `step-${index}`, name: step.name, items: at(index) })),
-    { key: "done", name: "Done", items: at(template.steps.length) },
+    ...workflow.steps.map((step, index) => ({ key: `step-${index}`, name: step.name, items: at(index) })),
+    { key: "done", name: "Done", items: at(workflow.steps.length) },
   ];
 }
 

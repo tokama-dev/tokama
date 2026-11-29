@@ -36,7 +36,7 @@ import {
   type AttemptChecksResult,
   type ItemActivity,
   type AttemptLogResult,
-  type TemplateRef,
+  type WorkflowRef,
   type TimerHandle,
   type Setup,
   summarizeOutput,
@@ -196,18 +196,18 @@ export class SampleEngine {
   }
 
   /**
-   * The template whose name shares the most words with the text; a template of the
+   * The workflow whose name shares the most words with the text; a workflow of the
    * kind the text suggests (an alert or a bug report reads as an investigation) wins a tie.
    */
-  suggestTemplate(text: string): TemplateRef | null {
-    const templates = this.setup.templates;
+  suggestWorkflow(text: string): WorkflowRef | null {
+    const workflows = this.setup.workflows;
     const words = new Set(text.toLowerCase().match(/[a-z0-9]+/g) ?? []);
     const kind = INVESTIGATION_WORDS.some((word) => words.has(word)) ? "investigation" : "task";
-    let best: { id: TemplateRef; score: number } | undefined;
-    for (const template of templates) {
-      const nameWords = template.name.toLowerCase().match(/[a-z0-9]+/g) ?? [];
-      const score = 2 * nameWords.filter((word) => word.length > 2 && words.has(word)).length + (template.kind === kind ? 1 : 0);
-      if (!best || score > best.score) best = { id: template.id, score };
+    let best: { id: WorkflowRef; score: number } | undefined;
+    for (const workflow of workflows) {
+      const nameWords = workflow.name.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+      const score = 2 * nameWords.filter((word) => word.length > 2 && words.has(word)).length + (workflow.kind === kind ? 1 : 0);
+      if (!best || score > best.score) best = { id: workflow.id, score };
     }
     return best?.id ?? null;
   }
@@ -260,19 +260,19 @@ export class SampleEngine {
   }
 
   private startItem(command: Extract<Command, { type: "start_item" }>): Result<CommandResult<"start_item">, CommandError> {
-    const template = this.setup.templates.find((candidate) => candidate.id === command.templateId);
-    if (!template) return err({ code: "not_found", message: `no template ${command.templateId}` });
+    const workflow = this.setup.workflows.find((candidate) => candidate.id === command.workflowId);
+    if (!workflow) return err({ code: "not_found", message: `no workflow ${command.workflowId}` });
     const unknownRepo = command.repoIds.find((repoId) => !this.setup.repos.some((repo) => repo.id === repoId));
     if (unknownRepo) return err({ code: "not_found", message: `no repo ${unknownRepo}` });
-    if (template.kind === "task" && command.repoIds.length === 0) {
+    if (workflow.kind === "task" && command.repoIds.length === 0) {
       return err({ code: "invalid_request", message: "a task needs at least one repo" });
     }
     const mainId = command.repoIds[0];
     let reads: ItemRecord["reads"];
     if (command.readRepoIds !== undefined && mainId !== undefined) {
-      const cloud = template.steps.some((step) => this.setup.agents.find((agent) => agent.id === step.agentId)?.runsOn === "cloud");
+      const cloud = workflow.steps.some((step) => this.setup.agents.find((agent) => agent.id === step.agentId)?.runsOn === "cloud");
       const checked = checkReadRepoIds({
-        template: { ref: template.id, name: template.name, uses: { repos: { picked: template.id === "builtin/ask" ? "read" : "edit" } } } as never,
+        workflow: { ref: workflow.id, name: workflow.name, uses: { repos: { picked: workflow.id === "builtin/ask" ? "read" : "edit" } } } as never,
         mainRepoId: mainId,
         readRepoIds: command.readRepoIds,
         repo: (id) => this.setup.repos.find((repo) => repo.id === id),
@@ -290,17 +290,17 @@ export class SampleEngine {
     const item: ItemRecord = {
       schemaVersion: 1,
       id: `item_${randomUUID()}` as ItemId,
-      kind: template.kind,
-      templateId: template.id,
+      kind: workflow.kind,
+      workflowId: workflow.id,
       title: titleOf(command.text),
       text: command.text,
       repoIds: [...new Set(command.repoIds)],
       ...(reads !== undefined && { reads }),
-      privacy: template.steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud",
+      privacy: workflow.steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud",
       state: "queued",
       createdAt: this.clock.now(),
-      cardLine: `queued · ${template.steps.length} steps`,
-      steps: template.steps.map(({ name, stage, agentId, data, uses }) => ({ name, stage, ...(agentId && { agentId }), data, ...(uses && { uses }), state: "pending" })),
+      cardLine: `queued · ${workflow.steps.length} steps`,
+      steps: workflow.steps.map(({ name, stage, agentId, data, uses }) => ({ name, stage, ...(agentId && { agentId }), data, ...(uses && { uses }), state: "pending" })),
     };
     this.store.put(item);
     this.live.add(item.id);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { AgentCallErrorKindSchema, AgentCallReasonSchema, ItemEndReasonSchema, ModelLabelSchema, RunFailureSchema, WorkflowRefSchema } from "../../kernel/schemas/index.js";
-import { basedOn, type CallEnd, type CallProblem, callReason, callResult, type GuardStop, type KnownWorkflow, modelLabel, PUBLIC_LOCAL_MODELS, reposRange, runFailureReason, stepRef, workflowRef } from "./events.js";
+import { AgentCallErrorKindSchema, AgentCallReasonSchema, ItemEndReasonSchema, ModelLabelSchema, RunFailureSchema, WorkflowEventRefSchema } from "../../kernel/schemas/index.js";
+import { basedOn, type CallEnd, type CallProblem, callReason, callResult, type GuardStop, type KnownWorkflow, modelLabel, PUBLIC_LOCAL_MODELS, reposRange, runFailureReason, stepRef, workflowEventRef } from "./events.js";
 
 const GUARD_STOPS: GuardStop[] = ["turn_cap", "repeat_limit", "idle", "silent", "tool_silent", "timeout"];
 const PROBLEMS: CallProblem[] = ["sandbox_refused", "cli_missing", "output_unreadable"];
@@ -139,25 +139,25 @@ const KNOWN: KnownWorkflow[] = [
 ];
 const codeOf = (ref: string) => `code-of-${ref}`;
 
-describe("workflowRef", () => {
+describe("workflowEventRef", () => {
   it("names a built-in workflow by its id and version, and nothing else", () => {
-    const ref = workflowRef({ ref: "builtin/quick-fix", builtin: true, id: "quick-fix", steps: KNOWN[0]!.steps }, KNOWN, codeOf);
+    const ref = workflowEventRef({ ref: "builtin/quick-fix", builtin: true, id: "quick-fix", steps: KNOWN[0]!.steps }, KNOWN, codeOf);
     expect(ref).toEqual({ kind: "builtin", id: "quick-fix", version: "3f9a1c7e" });
   });
 
   it("makes the user's own workflow a code and the built-in one it was copied from, and never its name", () => {
-    const ref = workflowRef({ ref: "orders-api/our-secret-flow", builtin: false, id: "our-secret-flow", steps: KNOWN[0]!.steps }, KNOWN, (r) => (r === "orders-api/our-secret-flow" ? "0123456789abcdef" : "x"));
+    const ref = workflowEventRef({ ref: "orders-api/our-secret-flow", builtin: false, id: "our-secret-flow", steps: KNOWN[0]!.steps }, KNOWN, (r) => (r === "orders-api/our-secret-flow" ? "0123456789abcdef" : "x"));
     expect(ref).toEqual({ kind: "custom", code: "0123456789abcdef", basedOn: "quick-fix" });
     expect(JSON.stringify(ref)).not.toMatch(/secret|orders/);
-    expect(WorkflowRefSchema.safeParse(ref).success).toBe(true);
+    expect(WorkflowEventRefSchema.safeParse(ref).success).toBe(true);
   });
 
   it("treats a built-in workflow that is not known as custom, so an unknown id is never named", () => {
-    expect(workflowRef({ ref: "builtin/new-one", builtin: true, id: "new-one", steps: [] }, KNOWN, () => "0123456789abcdef")).toEqual({ kind: "custom", code: "0123456789abcdef", basedOn: null });
+    expect(workflowEventRef({ ref: "builtin/new-one", builtin: true, id: "new-one", steps: [] }, KNOWN, () => "0123456789abcdef")).toEqual({ kind: "custom", code: "0123456789abcdef", basedOn: null });
   });
 
   it("makes a workflow named like a built-in one, but not shipped, custom", () => {
-    expect(workflowRef({ ref: "orders-api/quick-fix", builtin: false, id: "quick-fix", steps: [{ id: "x", agentId: "mine" }] }, KNOWN, () => "0123456789abcdef")).toMatchObject({ kind: "custom", basedOn: null });
+    expect(workflowEventRef({ ref: "orders-api/quick-fix", builtin: false, id: "quick-fix", steps: [{ id: "x", agentId: "mine" }] }, KNOWN, () => "0123456789abcdef")).toMatchObject({ kind: "custom", basedOn: null });
   });
 });
 
@@ -186,8 +186,8 @@ describe("stepRef", () => {
     expect(stepRef(shipped, { id: "build", agentId: "our-secret-agent" }, 0, 1, builtinAgents)).toEqual({ id: "build", index: 1, of: 1, role: "custom" });
   });
 
-  it("follows workflowRef: a workflow marked built-in that is not on the shipped list gets no step id", () => {
-    const ref = workflowRef({ ref: "r/x", builtin: true, id: "not-shipped", steps: [] }, KNOWN, () => "0123456789abcdef");
+  it("follows workflowEventRef: a workflow marked built-in that is not on the shipped list gets no step id", () => {
+    const ref = workflowEventRef({ ref: "r/x", builtin: true, id: "not-shipped", steps: [] }, KNOWN, () => "0123456789abcdef");
     expect(stepRef(ref, { id: "our-secret-step", agentId: "builder" }, 0, 1, builtinAgents).id).toBeNull();
   });
 });

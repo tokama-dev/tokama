@@ -76,7 +76,7 @@ describe.skipIf(!enabled)("real mode against the real Claude Code CLI", () => {
       if (!setup.ok) throw new Error(setup.error.message);
       expect(setup.data.health.clis).toContainEqual(expect.objectContaining({ cliId: "claude-code", installed: true, loggedIn: true }));
 
-      const reply = await client.command({ type: "start_item", templateId: "builtin/quick-fix", repoIds: ["orders-api"], text: "greeting.txt has a typo: it must say exactly `hello world`." });
+      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "greeting.txt has a typo: it must say exactly `hello world`." });
       if (!reply.ok) throw new Error(reply.error.message);
       let item: ItemRecord | undefined;
       for (const deadline = Date.now() + 280_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 500))) {

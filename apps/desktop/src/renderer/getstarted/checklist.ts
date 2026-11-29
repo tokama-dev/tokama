@@ -1,8 +1,8 @@
 // What the Get started checklist shows: four rows, each with a title that never changes, a mark and
-// a word, the line under it and its action. Pure: the engine's health, the repos and templates go
+// a word, the line under it and its action. Pure: the engine's health, the repos and workflows go
 // in, rows come out; nothing here reads the clock or the screen. Text comes from words.ts, and
 // whatever the engine wrote is carried as plain text, never as markup.
-import type { AiCliId, CliHealth, Health, RepoSummary, TemplateSummary } from "@tokama/core";
+import type { AiCliId, CliHealth, Health, RepoSummary, WorkflowSummary } from "@tokama/core";
 import { noChecks, QUICK_CHANGE_ID, type ToolProblem, toolProblems } from "../newwork/needs.js";
 import { type Mark, markOf } from "../ui/status.js";
 import { CLAUDE_CODE_MIN, COMMANDS, LINKS, SAMPLE_TASK, TEXT, TITLES, WORDS } from "./words.js";
@@ -22,14 +22,14 @@ export type Part =
   /** A link to the product site, opened in the browser. */
   | { readonly link: { readonly text: string; readonly href: string } }
   /** A link that does something in the app. */
-  | { readonly act: { readonly text: string; readonly id: "edit-repo" | "open-templates" } };
+  | { readonly act: { readonly text: string; readonly id: "edit-repo" | "open-workflows" } };
 
 export type Action =
   | { readonly kind: "link"; readonly label: string; readonly href: string }
   | { readonly kind: "add-repo"; readonly label: string }
   | { readonly kind: "check-again"; readonly label: string }
   /** Opens New work filled in with `prefill`; off (`locked`) until steps 1 to 3 are done. */
-  | { readonly kind: "start"; readonly label: string; readonly locked: boolean; readonly prefill?: { readonly templateId?: string; readonly repoId: string; readonly text: string } };
+  | { readonly kind: "start"; readonly label: string; readonly locked: boolean; readonly prefill?: { readonly workflowId?: string; readonly repoId: string; readonly text: string } };
 
 export interface Row {
   readonly id: RowId;
@@ -64,7 +64,7 @@ export interface ChecklistInput {
   /** Check again is running. */
   readonly checking: boolean;
   readonly repos: readonly RepoSummary[];
-  readonly templates: readonly TemplateSummary[];
+  readonly workflows: readonly WorkflowSummary[];
   /** An item or a finished-item count exists: step 4 is done. */
   readonly started: boolean;
   /** What the first item was, when known, for step 4's line. */
@@ -225,24 +225,24 @@ function quickFixRow(input: ChecklistInput, ready: boolean): Row {
   if (!ready || repo === undefined) {
     return row("quick-fix", title, TODO, WORDS.todo, { detail: [TEXT.quickLocked], action: { kind: "start", label: TEXT.quickStart, locked: true } });
   }
-  const quickFix = input.templates.find((template) => template.id === QUICK_FIX_ID);
+  const quickFix = input.workflows.find((workflow) => workflow.id === QUICK_FIX_ID);
   // Nothing switches by itself: with only Codex CLI ready, the built-in agents still run on Claude Code, and this says so.
   const missing = quickFix === undefined ? [] : toolProblems(quickFix);
   if (missing.length > 0) {
     return row("quick-fix", title, TODO, WORDS.todo, { toolProblems: missing.map((problem) => ({ ...problem, text: `${problem.text} ${TEXT.quickToolMissing}` })), action: { kind: "start", label: TEXT.quickStart, locked: true } });
   }
-  const blocked = noChecks(quickFix, input.repos, [repo.id], input.templates);
+  const blocked = noChecks(quickFix, input.repos, [repo.id], input.workflows);
   if (blocked !== undefined) {
     const change = blocked.instead;
     const addCheck: Part = { act: { text: TEXT.quickAddCheck, id: "edit-repo" } };
     return row("quick-fix", title, TODO, WORDS.todo, {
       detail: [`${TEXT.quickNoChecksBefore} ${repo.id} ${TEXT.quickNoChecksAfter} `, addCheck, ` ${TEXT.quickNoChecksEnd}`],
-      ...(change !== undefined && { action: { kind: "start", label: TEXT.quickChange, locked: false, prefill: { templateId: QUICK_CHANGE_ID, repoId: repo.id, text: SAMPLE_TASK } } }),
+      ...(change !== undefined && { action: { kind: "start", label: TEXT.quickChange, locked: false, prefill: { workflowId: QUICK_CHANGE_ID, repoId: repo.id, text: SAMPLE_TASK } } }),
     });
   }
   return row("quick-fix", title, TODO, WORDS.todo, {
     detail: [`${TEXT.quickReady} `, { quote: SAMPLE_TASK }, `. ${TEXT.quickReadyAfter}`],
-    action: { kind: "start", label: TEXT.quickStart, locked: false, prefill: { ...(quickFix !== undefined && { templateId: QUICK_FIX_ID }), repoId: repo.id, text: SAMPLE_TASK } },
+    action: { kind: "start", label: TEXT.quickStart, locked: false, prefill: { ...(quickFix !== undefined && { workflowId: QUICK_FIX_ID }), repoId: repo.id, text: SAMPLE_TASK } },
   });
 }
 

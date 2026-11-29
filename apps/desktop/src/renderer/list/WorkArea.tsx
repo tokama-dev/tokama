@@ -59,7 +59,7 @@ const TEXT = {
   everythingIn: (words: string) => `That is everything in the ${words}.`,
   showAllTime: "Show all time",
   noMatch: (q: string) => `No work matches ‘${q}’`,
-  searched: (scope: string) => `Searched titles, repos, templates and agents in ${scope}.`,
+  searched: (scope: string) => `Searched titles, repos, workflows and agents in ${scope}.`,
   clearSearch: "Clear search",
   searchAllTime: "Search all time",
   emptyTitle: {
@@ -86,7 +86,7 @@ export interface WorkAreaProps {
   readonly filter: Filter;
   readonly onFilter: (patch: Partial<Filter>) => void;
   readonly layout: Layout;
-  readonly template: Setup["templates"][number] | undefined;
+  readonly workflow: Setup["workflows"][number] | undefined;
   readonly now: number;
   readonly selectedItemId: string | undefined;
   readonly onSelectItem: (itemId: string) => void;
@@ -98,7 +98,7 @@ export interface WorkAreaProps {
 const finished = (group: GroupKey) => group === "done" || group === "failed";
 
 export function WorkArea(props: WorkAreaProps) {
-  const { bridge, connected, setup, scoped, counts, items, view, filter, onFilter, layout, template, now } = props;
+  const { bridge, connected, setup, scoped, counts, items, view, filter, onFilter, layout, workflow, now } = props;
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   const rangeRef = useRef<HTMLSelectElement>(null);
@@ -111,11 +111,11 @@ export function WorkArea(props: WorkAreaProps) {
     setQ("");
   };
 
-  const board = template !== undefined && layout === "board";
+  const board = workflow !== undefined && layout === "board";
   const searching = !board && q !== "";
   const range = effectiveRange(filter);
   const since = sinceOf(range, now);
-  const scope = view.kind === "repo" ? { repo: view.id } : view.kind === "workflow" ? { template: view.id } : {};
+  const scope = view.kind === "repo" ? { repo: view.id } : view.kind === "workflow" ? { workflow: view.id } : {};
   const keys = GROUPS_OF[filter.status];
   const requests: ListRequest[] = keys.filter((group) => finished(group) || searching).map((group) => ({ group, ...scope, ...(finished(group) && { since }), ...(searching && { q }) }));
   const list = useWorkList(bridge, connected, requests);
@@ -238,7 +238,7 @@ export function WorkArea(props: WorkAreaProps) {
         />
       )}
       {board ? (
-        <Board items={boardItems} notLoaded={notLoaded} agents={setup.agents} template={template} selectedItemId={props.selectedItemId} onSelect={props.onSelectItem} now={now} />
+        <Board items={boardItems} notLoaded={notLoaded} agents={setup.agents} workflow={workflow} selectedItemId={props.selectedItemId} onSelect={props.onSelectItem} now={now} />
       ) : hiddenAll && emptyTitle !== undefined ? (
         <div role="status">
           <EmptyState

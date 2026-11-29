@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TemplateRecordSchema, type AgentId, type StepId, type TemplateRecord } from "../../kernel/schemas/index.js";
+import { WorkflowRecordSchema, type AgentId, type StepId, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import { buildPrompt, PROMPT_LIMITS, runsInCloud, type PromptAgent, type PromptInput, type StepResults } from "./build-prompt.js";
 import { CHECK_OUTPUT_MAX_BYTES } from "./fence.js";
 import { TOKAMA_RULES } from "./rules.js";
@@ -25,12 +25,12 @@ interface StepSpec {
   connections?: string[];
 }
 
-function template(steps: StepSpec[]): TemplateRecord {
-  return TemplateRecordSchema.parse({
+function workflow(steps: StepSpec[]): WorkflowRecord {
+  return WorkflowRecordSchema.parse({
     schemaVersion: 2,
     ref: "orders-api/incident-fix",
     id: "incident-fix",
-    source: { kind: "repo", repoId: "orders-api", file: ".tokama/templates/incident-fix.yaml" },
+    source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/incident-fix.yaml" },
     name: "Incident fix",
     uses: { repos: { picked: "edit", named: [] }, connections: [{ connectionId: "northwind-logs", access: "query" }], commands: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
@@ -51,10 +51,10 @@ function template(steps: StepSpec[]): TemplateRecord {
   });
 }
 
-// A template that passes load validation: a local investigation with a connection, a local plan
+// A workflow that passes load validation: a local investigation with a connection, a local plan
 // that sees it, a cloud build that sees nothing, a cloud review of the build, and a cloud write-up
 // that sends only an approved summary.
-const TEMPLATE = template([
+const WORKFLOW = workflow([
   { id: "investigate", agentId: "investigator", text: "Query the logs for the alert.", connections: ["northwind-logs"] },
   { id: "plan", agentId: "planner", text: "Plan a fix from {{ investigate.findings }}.", sees: ["investigate"] },
   { id: "build", agentId: "builder", text: "Make the change. Do not use {{ plan.steps }}.", data: "repo-and-diff" },
@@ -71,9 +71,9 @@ const RESULTS: StepResults = {
 // An `undefined` in `over` removes that input.
 const base = (stepId: string, over: { [K in keyof PromptInput]?: PromptInput[K] | undefined } = {}): PromptInput => {
   const input: Record<string, unknown> = {
-    template: TEMPLATE,
+    workflow: WORKFLOW,
     stepId: stepId as StepId,
-    agent: AGENTS[TEMPLATE.steps.find((s) => s.id === stepId)!.agentId as keyof typeof AGENTS],
+    agent: AGENTS[WORKFLOW.steps.find((s) => s.id === stepId)!.agentId as keyof typeof AGENTS],
     results: RESULTS,
     itemText: "Checkout is slow since 09:40.",
     lastCheckOutput: "FAIL orders.test.ts",
@@ -145,11 +145,11 @@ describe("buildPrompt: inputs per step type", () => {
   });
 
   it("gives a local step on a summary rule everything: nothing leaves the machine", () => {
-    const local = template([
+    const local = workflow([
       { id: "investigate", agentId: "investigator", text: "Look.", connections: ["northwind-logs"] },
       { id: "report", agentId: "planner", text: "Report {{ investigate.findings }}.", data: "summary-after-approval", sees: ["investigate"] },
     ]);
-    const prompt = built(base("report", { template: local, agent: AGENTS.planner }));
+    const prompt = built(base("report", { workflow: local, agent: AGENTS.planner }));
     expect(prompt.user).toContain("SECRET-LOG-LINE");
     expect(prompt.record.cloud).toBe(false);
   });
@@ -175,8 +175,8 @@ describe("buildPrompt: inputs per step type", () => {
 
 describe("buildPrompt: runtime data rules", () => {
   it("refuses a cloud step with data: none", () => {
-    const forged = template([{ id: "build", agentId: "builder", text: "Build.", data: "none" }]);
-    expect(refusal(base("build", { template: forged })).code).toBe("cloud-data-none");
+    const forged = workflow([{ id: "build", agentId: "builder", text: "Build.", data: "none" }]);
+    expect(refusal(base("build", { workflow: forged })).code).toBe("cloud-data-none");
   });
 
   it("refuses a cloud summary step with no approved summary", () => {
@@ -186,18 +186,18 @@ describe("buildPrompt: runtime data rules", () => {
 
   it("refuses a cloud step that has connections, whatever its data rule", () => {
     for (const data of ["repo-and-diff", "summary-after-approval"] as const) {
-      const forged = template([{ id: "build", agentId: "builder", text: "Build.", data, connections: ["northwind-logs"] }]);
-      expect(refusal(base("build", { template: forged, approvedSummary: "s" })).code).toBe("cloud-connections");
+      const forged = workflow([{ id: "build", agentId: "builder", text: "Build.", data, connections: ["northwind-logs"] }]);
+      expect(refusal(base("build", { workflow: forged, approvedSummary: "s" })).code).toBe("cloud-connections");
     }
   });
 
   it("refuses a forged cloud repo-and-diff step that sees a connection-derived step", () => {
-    const forged = template([
+    const forged = workflow([
       { id: "investigate", agentId: "investigator", text: "Look.", connections: ["northwind-logs"] },
       { id: "plan", agentId: "planner", text: "Plan.", sees: ["investigate"] },
       { id: "review", agentId: "reviewer", text: "Review {{ plan.steps }}.", data: "repo-and-diff", sees: ["plan"] },
     ]);
-    const error = refusal(base("review", { template: forged }));
+    const error = refusal(base("review", { workflow: forged }));
     expect(error.code).toBe("cloud-connection-input");
     expect(error.message).toContain('"plan"');
   });
@@ -224,20 +224,20 @@ describe("buildPrompt: runtime data rules", () => {
   });
 
   it("follows a forged forward sees chain to the connection", () => {
-    const forged = template([
+    const forged = workflow([
       { id: "relay", agentId: "planner", text: "Relay.", sees: ["investigate"] },
       { id: "review", agentId: "reviewer", text: "Review.", data: "repo-and-diff", sees: ["relay"] },
       { id: "investigate", agentId: "investigator", text: "Look.", connections: ["northwind-logs"] },
     ]);
-    expect(refusal(base("review", { template: forged })).code).toBe("cloud-connection-input");
+    expect(refusal(base("review", { workflow: forged })).code).toBe("cloud-connection-input");
   });
 
   it("refuses a step whose own sees names a later or unknown step", () => {
-    const forged = template([
+    const forged = workflow([
       { id: "plan", agentId: "planner", text: "Plan.", sees: ["build"] },
       { id: "build", agentId: "builder", text: "Build.", data: "repo-and-diff" },
     ]);
-    expect(refusal(base("plan", { template: forged, agent: AGENTS.planner })).code).toBe("sees-not-earlier");
+    expect(refusal(base("plan", { workflow: forged, agent: AGENTS.planner })).code).toBe("sees-not-earlier");
   });
 
   it("refuses an unknown step and an agent that is not the step's agent", () => {
@@ -266,11 +266,11 @@ describe("buildPrompt: reference expansion", () => {
   });
 
   it("expands unknown references, prototype keys and malformed ones to nothing, with a warning each", () => {
-    const t = template([
+    const t = workflow([
       { id: "investigate", agentId: "investigator", text: "Look." },
       { id: "plan", agentId: "planner", text: "A{{ investigate.nope }}B{{ investigate.constructor }}C{{ alert }}D{{ {{ investigate.findings }} }}E", sees: ["investigate"] },
     ]);
-    const prompt = built(base("plan", { template: t, repoContext: undefined, lastCheckOutput: undefined }));
+    const prompt = built(base("plan", { workflow: t, repoContext: undefined, lastCheckOutput: undefined }));
     expect(prompt.record.warnings).toEqual([
       "{{ investigate.nope }} is not a result this step sees; it was left out.",
       "{{ investigate.constructor }} is not a result this step sees; it was left out.",
@@ -356,20 +356,20 @@ describe("buildPrompt: size limits", () => {
   });
 
   it("refuses more than the limit of references", () => {
-    const many = (n: number) => template([
+    const many = (n: number) => workflow([
       { id: "investigate", agentId: "investigator", text: "Look." },
       { id: "plan", agentId: "planner", text: "{{ investigate.findings }} ".repeat(n), sees: ["investigate"] },
     ]);
-    expect(refusal(base("plan", { template: many(PROMPT_LIMITS.references + 1) })).code).toBe("too-large");
-    expect(buildPrompt(base("plan", { template: many(PROMPT_LIMITS.references) })).ok).toBe(true);
+    expect(refusal(base("plan", { workflow: many(PROMPT_LIMITS.references + 1) })).code).toBe("too-large");
+    expect(buildPrompt(base("plan", { workflow: many(PROMPT_LIMITS.references) })).ok).toBe(true);
   });
 
   it("renders a repeated reference once and points to it after that", () => {
-    const t = template([
+    const t = workflow([
       { id: "investigate", agentId: "investigator", text: "Look." },
       { id: "plan", agentId: "planner", text: "First {{ investigate.findings }} then {{investigate.findings}} again.", sees: ["investigate"] },
     ]);
-    const prompt = built(base("plan", { template: t }));
+    const prompt = built(base("plan", { workflow: t }));
     expect(prompt.user.split(RESULTS.investigate!.findings!)).toHaveLength(2);
     expect(prompt.user).toContain('then (data block "investigate.findings" above) again.');
     expect(prompt.record.included.filter((i) => i.kind === "result")).toHaveLength(1);
@@ -393,7 +393,7 @@ describe("buildPrompt: never throws", () => {
 
   it("returns a refusal for broken input instead of throwing", () => {
     expect(() => buildPrompt(undefined as unknown as PromptInput)).not.toThrow();
-    expect(buildPrompt({ ...base("plan"), template: {} as TemplateRecord })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+    expect(buildPrompt({ ...base("plan"), workflow: {} as WorkflowRecord })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
     expect(buildPrompt({ ...base("plan"), drawMark: () => { throw new Error("no entropy"); } })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
   });
 });
@@ -453,12 +453,12 @@ describe("buildPrompt: tokens in check commands and output", () => {
 
 describe("buildPrompt: sees, local only and rules", () => {
   it("warns when a step sees a result its instructions never reference", () => {
-    const t = template([
+    const t = workflow([
       { id: "investigate", agentId: "investigator", text: "Look." },
       { id: "draft", agentId: "investigator", text: "Draft." },
       { id: "plan", agentId: "planner", text: "Plan from {{ investigate.findings }}.", sees: ["investigate", "draft"] },
     ]);
-    expect(built(base("plan", { template: t })).record.warnings).toEqual([
+    expect(built(base("plan", { workflow: t })).record.warnings).toEqual([
       'Step "plan" sees "draft" but its instructions do not reference it; its results were not sent.',
     ]);
   });

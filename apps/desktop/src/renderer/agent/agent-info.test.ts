@@ -5,9 +5,9 @@ import { type AgentAccess, agentInfo, extraPower } from "./agent-info.js";
 
 const access = { name: "Resolved name", owner: "repo", repoId: "orders-api", cliId: "codex-cli", model: "gpt-5", role: "You build.", edit: true, commands: ["pnpm test"], web: true };
 
-/** The sample setup where the "Plan and build" template's Plan step carries what the engine resolved for it. */
+/** The sample setup where the "Plan and build" workflow's Plan step carries what the engine resolved for it. */
 const withAccess = (over: Record<string, unknown> = access): Setup =>
-  ({ ...setup, templates: setup.templates.map((t) => (t.id === "builtin/plan-and-build" ? { ...t, steps: t.steps.map((s, i) => (i === 0 ? { ...s, agentAccess: over } : s)) } : t)) }) as unknown as Setup;
+  ({ ...setup, workflows: setup.workflows.map((t) => (t.id === "builtin/plan-and-build" ? { ...t, steps: t.steps.map((s, i) => (i === 0 ? { ...s, agentAccess: over } : s)) } : t)) }) as unknown as Setup;
 
 describe("agentInfo", () => {
   it("is undefined for a step Tokama runs itself", () => {
@@ -39,8 +39,8 @@ describe("agentInfo", () => {
     });
   });
 
-  it("ignores a template step whose agent is not the item's step agent", () => {
-    const moved = { ...setup, templates: setup.templates.map((t) => (t.id === "builtin/plan-and-build" ? { ...t, steps: t.steps.map((s, i) => (i === 0 ? { ...s, agentId: "reviewer", agentAccess: access } : s)) } : t)) } as unknown as Setup;
+  it("ignores a workflow step whose agent is not the item's step agent", () => {
+    const moved = { ...setup, workflows: setup.workflows.map((t) => (t.id === "builtin/plan-and-build" ? { ...t, steps: t.steps.map((s, i) => (i === 0 ? { ...s, agentId: "reviewer", agentAccess: access } : s)) } : t)) } as unknown as Setup;
     expect(agentInfo(ITEMS.queued, 0, moved)?.access).toBeUndefined();
   });
 

@@ -9,7 +9,7 @@
 // An entry has no install, machine or AI tool facts; a batch that sends entries carries them once.
 import { z } from "zod";
 import { AiCliStateSchema } from "./ai-clis.js";
-import { AgentIdSchema, AiCliIdSchema, BatchIdSchema, DiagnosticIdSchema, EpochMsSchema, ItemCodeSchema, SessionIdSchema, StepIdSchema, SupportIdSchema, TemplateIdSchema, WorkflowCodeSchema } from "./ids.js";
+import { AgentIdSchema, AiCliIdSchema, BatchIdSchema, DiagnosticIdSchema, EpochMsSchema, ItemCodeSchema, SessionIdSchema, StepIdSchema, SupportIdSchema, WorkflowIdSchema, WorkflowCodeSchema } from "./ids.js";
 import { DataRuleSchema, ItemKindSchema, ItemOutcomeSchema } from "./item.js";
 import { TokenUsageSchema } from "./usage.js";
 
@@ -224,9 +224,9 @@ export const ItemEndReasonSchema = z.enum([...AgentCallReasonSchema.exclude(["ok
  * its id and a version (8 hex of a hash of its file). A workflow of the user's own is only a code
  * made on this computer, and `basedOn` names the built-in one it was copied from, or is null.
  */
-export const WorkflowRefSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("builtin"), id: TemplateIdSchema, version: z.string().regex(/^[0-9a-f]{8}$/, "must be 8 hex characters") }),
-  z.strictObject({ kind: z.literal("custom"), code: WorkflowCodeSchema, basedOn: TemplateIdSchema.nullable() }),
+export const WorkflowEventRefSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("builtin"), id: WorkflowIdSchema, version: z.string().regex(/^[0-9a-f]{8}$/, "must be 8 hex characters") }),
+  z.strictObject({ kind: z.literal("custom"), code: WorkflowCodeSchema, basedOn: WorkflowIdSchema.nullable() }),
 ]);
 
 const stepPlace = { index: z.int().min(1).max(20), of: z.int().min(1).max(20) };
@@ -255,7 +255,7 @@ export const AgentCallFieldsSchema = z.strictObject({
   /** Joins the calls of one item. */
   item: ItemCodeSchema,
   itemKind: ItemKindSchema,
-  workflow: WorkflowRefSchema,
+  workflow: WorkflowEventRefSchema,
   step: StepRefSchema,
   attempt: z.int().min(1).max(50),
   cli: callCli,
@@ -279,7 +279,7 @@ export const AgentCallFieldsSchema = z.strictObject({
 export const ItemOutcomeFieldsSchema = z.strictObject({
   item: ItemCodeSchema,
   itemKind: ItemKindSchema,
-  workflow: WorkflowRefSchema,
+  workflow: WorkflowEventRefSchema,
   outcome: ItemOutcomeSchema,
   /** Null when the item ended done or needed no action. */
   reason: ItemEndReasonSchema.nullable(),
@@ -455,11 +455,11 @@ export type DiagnosticEntry = z.output<typeof DiagnosticEntrySchema>;
 export type AgentCallReason = z.output<typeof AgentCallReasonSchema>;
 export type AgentCallResult = z.output<typeof AgentCallResultSchema>;
 export type ItemEndReason = z.output<typeof ItemEndReasonSchema>;
-export type WorkflowRef = z.output<typeof WorkflowRefSchema>;
+export type WorkflowEventRef = z.output<typeof WorkflowEventRefSchema>;
 export type StepRef = z.output<typeof StepRefSchema>;
 export type StepPlace = z.output<typeof StepPlaceSchema>;
 /** What a builder makes (ids as plain strings); the schemas brand them. */
-export type WorkflowRefInput = z.input<typeof WorkflowRefSchema>;
+export type WorkflowEventRefInput = z.input<typeof WorkflowEventRefSchema>;
 export type StepRefInput = z.input<typeof StepRefSchema>;
 /** What the engine records for an agent call, an item outcome and a session start; it adds the envelope. */
 export type AgentCallFields = z.input<typeof AgentCallFieldsSchema>;

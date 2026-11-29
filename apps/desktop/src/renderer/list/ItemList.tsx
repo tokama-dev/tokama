@@ -11,7 +11,7 @@ import { AgentBadge } from "../agent/AgentBadge.js";
 import { workingAgent } from "../agent/agent-info.js";
 import { formatDuration } from "../format/duration.js";
 import { useNow } from "../useNow.js";
-import { templateOf } from "../drawer/describe.js";
+import { workflowOf } from "../drawer/describe.js";
 import { finishNote } from "../drawer/finish-view.js";
 import { askOf, type GroupKey, type ItemGroup, listEntries, rowLine, rowMark, timeOf } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
@@ -133,7 +133,7 @@ function MoreRepos({ item }: { readonly item: ItemRecord }) {
 function Row({ item, setup, now, selected, onSelect, onFinish, onDiscard, onOpenAgent }: RowProps) {
   const mark = rowMark(item);
   const line = rowLine(item, setup?.agents ?? []);
-  const template = templateOf(item, setup);
+  const workflow = workflowOf(item, setup);
   // The working agent's badge is the row's running mark; a step Tokama runs itself (the checks) shows its own mark.
   const info = workingAgent(item, setup);
   const ask = item.state === "needs_you" ? (askOf(item.decision) ?? mark.word) : undefined;
@@ -159,7 +159,7 @@ function Row({ item, setup, now, selected, onSelect, onFinish, onDiscard, onOpen
         <span className="pl-main" data-wide={(finished === undefined && facts.length === 0) || undefined}>
           <span className="pl-title">{item.title}</span>
           <span className="pl-meta">
-            <span className="pl-workflow">{template?.name ?? item.templateId}</span>
+            <span className="pl-workflow">{workflow?.name ?? item.workflowId}</span>
             {item.repoIds.length > 0 && (
               <>
                 {separator}

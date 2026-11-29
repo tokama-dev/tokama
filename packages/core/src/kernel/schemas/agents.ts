@@ -3,7 +3,7 @@
 // another machine; `source` is relative to Tokama's home or the repo.
 import { z } from "zod";
 import { AgentIdSchema, AiCliIdSchema, RepoIdSchema } from "./ids.js";
-import { IconNameSchema } from "./template.js";
+import { IconNameSchema } from "./workflow.js";
 
 const label = z.string().min(1).max(100);
 

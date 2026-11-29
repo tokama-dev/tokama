@@ -36,12 +36,12 @@ import {
   DecisionIdSchema,
   type ItemId,
   ItemIdSchema,
-  type TemplateId,
-  TemplateIdSchema,
+  type WorkflowId,
+  WorkflowIdSchema,
 } from "./ids.js";
 import { type ItemRecord, ItemRecordSchema } from "./item.js";
-import { type TemplateRecord, TemplateRecordSchema } from "./template.js";
-import { migrateTemplateRecord, type TemplateRecordError } from "./template-migrate.js";
+import { type WorkflowRecord, WorkflowRecordSchema } from "./workflow.js";
+import { migrateWorkflowRecord, type WorkflowRecordError } from "./workflow-migrate.js";
 import { type ItemEvent, ItemEventSchema } from "./item-log.js";
 import { type ParseError, parseWith } from "./parse.js";
 
@@ -59,9 +59,9 @@ export * from "./item-log.js";
 export * from "./usage.js";
 export * from "./machine.js";
 export * from "./setup.js";
-export * from "./template.js";
-export * from "./template-files.js";
-export * from "./template-migrate.js";
+export * from "./workflow.js";
+export * from "./workflow-files.js";
+export * from "./workflow-migrate.js";
 export { parseWith, type ParseError, type ParseIssue } from "./parse.js";
 
 export const parseClientMessage = (input: unknown): Result<ClientMessage, ParseError> => parseWith(ClientMessageSchema, input);
@@ -86,15 +86,15 @@ export function parseCommandResult<T extends CommandType>(type: T, data: unknown
   return parseWith(CommandResultSchemas[type], data) as Result<CommandResult<T>, ParseError>;
 }
 export const parseItemRecord = (input: unknown): Result<ItemRecord, ParseError> => parseWith(ItemRecordSchema, input);
-/** Parses a stored template record, upgrading an older schema version first. */
-export const parseTemplateRecord = (input: unknown): Result<TemplateRecord, TemplateRecordError> => {
-  const migrated = migrateTemplateRecord(input);
-  return migrated.ok ? parseWith(TemplateRecordSchema, migrated.value) : migrated;
+/** Parses a stored workflow record, upgrading an older schema version first. */
+export const parseWorkflowRecord = (input: unknown): Result<WorkflowRecord, WorkflowRecordError> => {
+  const migrated = migrateWorkflowRecord(input);
+  return migrated.ok ? parseWith(WorkflowRecordSchema, migrated.value) : migrated;
 };
 /** Parses one line of an item's event log, already decoded from JSON. */
 export const parseItemEvent = (input: unknown): Result<ItemEvent, ParseError> => parseWith(ItemEventSchema, input);
 
-export const parseTemplateId = (input: unknown): Result<TemplateId, ParseError> => parseWith(TemplateIdSchema, input);
+export const parseWorkflowId = (input: unknown): Result<WorkflowId, ParseError> => parseWith(WorkflowIdSchema, input);
 export const parseAgentId = (input: unknown): Result<AgentId, ParseError> => parseWith(AgentIdSchema, input);
 export const parseItemId = (input: unknown): Result<ItemId, ParseError> => parseWith(ItemIdSchema, input);
 export const parseCallId = (input: unknown): Result<CallId, ParseError> => parseWith(CallIdSchema, input);

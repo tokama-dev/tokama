@@ -45,7 +45,7 @@ export function Retries({ report, only, setup }: RetriesProps) {
   const week = report.week;
   const retries = (week?.retries ?? []).filter((retry) => (only === undefined || retry.cliId === only) && (retry.tokens > 0 || retry.causes.length > 0));
   if (week === undefined || retries.length === 0) return null;
-  const stepName = (templateId: string, stepId: string) => week.steps.find((step) => step.templateId === templateId && step.stepId === stepId)?.stepName ?? stepId;
+  const stepName = (workflowId: string, stepId: string) => week.steps.find((step) => step.workflowId === workflowId && step.stepId === stepId)?.stepName ?? stepId;
   return (
     <section className="ins-section" aria-labelledby="ins-retries-title">
       <header className="ins-section-head">
@@ -76,7 +76,7 @@ export function Retries({ report, only, setup }: RetriesProps) {
                   {retry.causes.map((cause, index) => {
                     const own = measure({ cliId: retry.cliId, tokens: cause.tokens, sharePercent: cause.sharePercent, costUsd: cause.costUsd }, plan);
                     return (
-                      <div key={`${cause.kind}:${cause.command ?? ""}:${cause.repoId ?? ""}:${cause.templateId}:${cause.stepId}:${index}`} role="row" className="ins-retry-row ins-line">
+                      <div key={`${cause.kind}:${cause.command ?? ""}:${cause.repoId ?? ""}:${cause.workflowId}:${cause.stepId}:${index}`} role="row" className="ins-retry-row ins-line">
                         <span role="cell" className="ins-cut">
                           {cause.kind === "check" ? (
                             <>
@@ -88,7 +88,7 @@ export function Retries({ report, only, setup }: RetriesProps) {
                           )}
                         </span>
                         <span role="cell" className="ins-cut muted">
-                          <WorkflowName templateId={cause.templateId} setup={setup} /> · {stepName(cause.templateId, cause.stepId)}
+                          <WorkflowName workflowId={cause.workflowId} setup={setup} /> · {stepName(cause.workflowId, cause.stepId)}
                         </span>
                         <span role="cell">
                           <AgentRing agentId={cause.agentId} agents={setup?.agents ?? []} />

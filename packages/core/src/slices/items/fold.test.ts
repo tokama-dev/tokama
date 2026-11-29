@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { ItemEventSchema, StoredItemSchema, type DecisionId, type ItemEvent, type ItemEventBody, type StoredItem } from "../../kernel/schemas/index.js";
 import { applyEvent, countedAttempts, foldItem, openAttempt, openDecisions, type FoldError } from "./fold.js";
-import { BUILD, created, DECISION, events, HOST, ITEM, REVIEW, T0, TEMPLATE_REF } from "./testing/events.js";
+import { BUILD, created, DECISION, events, HOST, ITEM, REVIEW, T0, WORKFLOW_REF } from "./testing/events.js";
 
 const decisionId = DECISION as DecisionId;
 
@@ -69,13 +69,13 @@ const call = (n: number, attempt = 1) => ({
 const startBuild: ItemEventBody[] = [created(), { type: "step_started", stepId: BUILD }, { type: "attempt_started", stepId: BUILD, attempt: 1 }];
 
 describe("foldItem", () => {
-  it("item_created: a queued item with pending steps and the template snapshot", () => {
+  it("item_created: a queued item with pending steps and the workflow snapshot", () => {
     const item = fold([created()]);
     expect(item).toMatchObject({
       schemaVersion: 1,
       id: ITEM,
       hostId: HOST,
-      templateRef: TEMPLATE_REF,
+      workflowRef: WORKFLOW_REF,
       title: "Fix the checkout timeout",
       repoIds: ["orders-api"],
       worktrees: [],
@@ -90,8 +90,8 @@ describe("foldItem", () => {
       updatedAt: T0,
       lastSeq: 0,
     });
-    expect(item.template.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(item.template.record).toMatchObject({ name: "Quick fix" });
+    expect(item.workflow.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(item.workflow.record).toMatchObject({ name: "Quick fix" });
   });
 
   it("worktree_added: records the repo-relative worktree; several repos may have one each", () => {

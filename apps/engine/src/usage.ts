@@ -19,7 +19,7 @@ import {
   type ItemUsage,
   itemUsageOf,
   keepPast,
-  parseTemplateRecord,
+  parseWorkflowRecord,
   type PastWindow,
   type PlanCandidate,
   type PlanReading,
@@ -28,7 +28,7 @@ import {
   type RunItem,
   type StoredItem,
   summarizeUsage,
-  type TemplateStepDef,
+  type WorkflowStepDef,
   type TokenUsage,
   type UsageReport,
   type UsageRow,
@@ -38,36 +38,36 @@ import {
 } from "@tokama/core";
 import { cliName } from "./real/clis.js";
 
-// The parsed steps of template records, by the record's hash, so a query does not parse them again.
+// The parsed steps of workflow records, by the record's hash, so a query does not parse them again.
 const STEP_CACHE_LIMIT = 200;
-const stepCache = new Map<string, ReadonlyMap<string, Pick<TemplateStepDef, "name" | "agentId" | "doneWhen">>>();
+const stepCache = new Map<string, ReadonlyMap<string, Pick<WorkflowStepDef, "name" | "agentId" | "doneWhen">>>();
 
-function templateSteps(item: Pick<StoredItem, "template">) {
-  const cached = stepCache.get(item.template.sha256);
+function workflowSteps(item: Pick<StoredItem, "workflow">) {
+  const cached = stepCache.get(item.workflow.sha256);
   if (cached !== undefined) return cached;
-  const parsed = parseTemplateRecord(item.template.record);
+  const parsed = parseWorkflowRecord(item.workflow.record);
   const steps = new Map((parsed.ok ? parsed.value.steps : []).map((step) => [step.id as string, { name: step.name, agentId: step.agentId, doneWhen: step.doneWhen }]));
   if (stepCache.size >= STEP_CACHE_LIMIT) stepCache.clear();
-  stepCache.set(item.template.sha256, steps);
+  stepCache.set(item.workflow.sha256, steps);
   return steps;
 }
 
 /**
  * The items with at least one call that ended at or after `since`, as the report reads them: each
- * step with its name, agent and rule from the template record the item started with (a record that
+ * step with its name, agent and rule from the workflow record the item started with (a record that
  * cannot be read leaves them out, and the step is told by its id), its attempts and their checks, and
  * every call of the item. A deleted item has none.
  */
-export function usageItemsOf(items: readonly Pick<StoredItem, "id" | "title" | "templateRef" | "template" | "repoIds" | "steps" | "calls" | "deleted">[], since: number): RunItem[] {
+export function usageItemsOf(items: readonly Pick<StoredItem, "id" | "title" | "workflowRef" | "workflow" | "repoIds" | "steps" | "calls" | "deleted">[], since: number): RunItem[] {
   const result: RunItem[] = [];
   for (const item of items) {
     const calls = item.calls ?? [];
     if (item.deleted || !calls.some((call) => call.endedAt >= since)) continue;
-    const defs = templateSteps(item);
+    const defs = workflowSteps(item);
     result.push({
       itemId: item.id,
       title: item.title,
-      templateId: item.templateRef,
+      workflowId: item.workflowRef,
       repoIds: item.repoIds,
       calls,
       steps: item.steps.map((step) => {
@@ -94,7 +94,7 @@ export function usageItemsOf(items: readonly Pick<StoredItem, "id" | "title" | "
  * One row per call that ended at or after `since`, oldest first (equal times by call id). The
  * calls are the ones the item logs hold; a deleted item has none.
  */
-export function usageRowsOf(items: readonly Pick<StoredItem, "id" | "title" | "templateRef" | "calls" | "deleted">[], since: number): UsageRow[] {
+export function usageRowsOf(items: readonly Pick<StoredItem, "id" | "title" | "workflowRef" | "calls" | "deleted">[], since: number): UsageRow[] {
   const rows: UsageRow[] = [];
   for (const item of items) {
     if (item.deleted) continue;

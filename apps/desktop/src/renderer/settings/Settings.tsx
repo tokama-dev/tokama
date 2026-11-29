@@ -6,8 +6,8 @@
 import type { Setup } from "@tokama/core";
 import { useState, type ComponentType } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
-import { AgentIcon, BellIcon, BookIcon, PrivacyIcon, PulseIcon, TemplateListIcon, TerminalIcon } from "../ui/icons.js";
-import { TemplatesPage } from "../templates/TemplatesPage.js";
+import { AgentIcon, BellIcon, BookIcon, PrivacyIcon, PulseIcon, WorkflowListIcon, TerminalIcon } from "../ui/icons.js";
+import { WorkflowsPage } from "../workflows/WorkflowsPage.js";
 import { AgentsPage } from "./AgentsPage.js";
 import type { AgentTarget } from "./describe.js";
 import { AiClisPage } from "./AiClisPage.js";
@@ -22,7 +22,7 @@ type NavIcon = ComponentType;
 
 const TEXT = { nav: "Settings", back: "← Back", title: "Settings" } as const;
 
-export type SettingsPage = "notifications" | "repos" | "templates" | "agents" | "ai-clis" | "diagnostics" | "privacy";
+export type SettingsPage = "notifications" | "repos" | "workflows" | "agents" | "ai-clis" | "diagnostics" | "privacy";
 
 type Entry = { readonly group: string; readonly label: string } & (
   | { readonly shown: true; readonly id: SettingsPage; readonly icon: NavIcon }
@@ -36,7 +36,7 @@ const ENTRIES: readonly Entry[] = [
   { group: "Personal", label: "Privacy", id: "privacy", icon: PrivacyIcon, shown: true },
   { group: "Setup", label: "Repos", id: "repos", icon: BookIcon, shown: true },
   { group: "Setup", label: "Connections", shown: false },
-  { group: "Setup", label: "Templates", id: "templates", icon: TemplateListIcon, shown: true },
+  { group: "Setup", label: "Workflows", id: "workflows", icon: WorkflowListIcon, shown: true },
   { group: "Setup", label: "Agents", id: "agents", icon: AgentIcon, shown: true },
   { group: "Engine", label: "AI CLIs", id: "ai-clis", icon: TerminalIcon, shown: true },
   { group: "Engine", label: "Local models", shown: false },
@@ -71,7 +71,7 @@ export interface SettingsProps {
 }
 
 /** The Settings page each Privacy link opens; the others leave Settings. */
-const INNER: Partial<Record<Target, SettingsPage>> = { diagnostics: "diagnostics", templates: "templates", "ai-clis": "ai-clis", repos: "repos" };
+const INNER: Partial<Record<Target, SettingsPage>> = { diagnostics: "diagnostics", workflows: "workflows", "ai-clis": "ai-clis", repos: "repos" };
 
 export function Settings({ bridge, connection, setup, onBack, initialPage = "agents", initialAgent, onOpenAbout, onOpenInsights, onOpenGetStarted, onReviewSharing }: SettingsProps) {
   const [page, setPage] = useState<SettingsPage>(initialPage);
@@ -113,8 +113,8 @@ export function Settings({ bridge, connection, setup, onBack, initialPage = "age
         <NotificationsPage bridge={bridge} />
       ) : page === "repos" ? (
         <ReposPage bridge={bridge} connection={connection} setup={setup} />
-      ) : page === "templates" ? (
-        <TemplatesPage bridge={bridge} connection={connection} agents={setup?.agents ?? []} connections={setup?.connections ?? []} onOpenAgent={openAgent} />
+      ) : page === "workflows" ? (
+        <WorkflowsPage bridge={bridge} connection={connection} agents={setup?.agents ?? []} connections={setup?.connections ?? []} onOpenAgent={openAgent} />
       ) : page === "ai-clis" ? (
         <AiClisPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "diagnostics" ? (

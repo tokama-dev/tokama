@@ -1,6 +1,6 @@
-// One workflow's kanban: Queued, one column per step of its template, and Done, each with a
+// One workflow's kanban: Queued, one column per step of its workflow, and Done, each with a
 // count. Selection lives with the caller, so the item drawer is shared with the list.
-import type { AgentSummary, ItemRecord, TemplateSummary } from "@tokama/core";
+import type { AgentSummary, ItemRecord, WorkflowSummary } from "@tokama/core";
 import { boardColumns } from "../model.js";
 import { useFocusFollow } from "../list/useFocusFollow.js";
 import { Card } from "./Card.js";
@@ -11,17 +11,17 @@ export interface BoardProps {
   /** Finished items that pass the filter but are not loaded: the Done column counts them too. */
   readonly notLoaded?: number;
   readonly agents: readonly AgentSummary[];
-  readonly template: TemplateSummary;
+  readonly workflow: WorkflowSummary;
   readonly selectedItemId: string | undefined;
   readonly onSelect: (itemId: string) => void;
   readonly now: number;
 }
 
-export function Board({ items, notLoaded = 0, agents, template, selectedItemId, onSelect, now }: BoardProps) {
+export function Board({ items, notLoaded = 0, agents, workflow, selectedItemId, onSelect, now }: BoardProps) {
   const focus = useFocusFollow();
   return (
     <div className="columns" onFocus={focus.onFocus} onBlur={focus.onBlur}>
-      {boardColumns(items, template).map((column) => (
+      {boardColumns(items, workflow).map((column) => (
         <section key={column.key} className="column" aria-labelledby={`column-${column.key}`}>
           <h3 className="column-heading" id={`column-${column.key}`}>
             <span className="column-name ellipsis" title={column.name}>

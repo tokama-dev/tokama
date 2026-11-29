@@ -106,7 +106,7 @@ const deferred = () => {
 };
 
 describe("ItemDrawer sections", () => {
-  it("shows the kind, template, privacy, title and state with its symbol and word", async () => {
+  it("shows the kind, workflow, privacy, title and state with its symbol and word", async () => {
     await renderDrawer(fakeBridge([needsYou]).bridge, needsYou.id);
     expect(text(".drawer-kind")).toBe("◎ Investigation · Emergency investigator · local + cloud");
     expect(text(".drawer h2")).toBe("Orders API returns 500 after deploy");
@@ -192,7 +192,7 @@ describe("ItemDrawer sections", () => {
 
   it("puts the amber ! on a step whose agent may edit and runs on Codex CLI, and on no other step", async () => {
     const onCodex = structuredClone(setup) as Setup;
-    const planAndBuild = onCodex.templates.find((template) => template.id === task.templateId)!;
+    const planAndBuild = onCodex.workflows.find((workflow) => workflow.id === task.workflowId)!;
     (planAndBuild as { steps: unknown[] }).steps = [planAndBuild.steps[0], { name: "Build", stage: "working", data: "none", agentId: "local-builder", agentAccess: { name: "Local builder", owner: "builtin", cliId: "codex-cli", edit: true, commands: [], web: false } }];
     await renderDrawer(fakeBridge([task]).bridge, task.id, vi.fn(), onCodex);
     expect($$(".step .cx-bang")).toHaveLength(1);
@@ -253,7 +253,7 @@ describe("ItemDrawer change to approve", () => {
   const DIFF_DECISION = "decision_00000000-0000-4000-8000-0000000000d1";
   const waiting = {
     ...task,
-    templateId: "builtin/quick-change",
+    workflowId: "builtin/quick-change",
     state: "needs_you",
     decision: {
       id: DIFF_DECISION,
@@ -1339,7 +1339,7 @@ describe("item drawer: the result card of an ended item", () => {
 
   describe("an Ask answer", () => {
     const answer = withSaid(said({ headline: "About half a day: one new endpoint and one test file.", points: ["4 files would change."], bodyBytes: 1020, readMinutes: 1 }), {
-      templateId: "builtin/ask",
+      workflowId: "builtin/ask",
       kind: "investigation",
       title: "How hard is it to add CSV export?",
       text: "How hard is it to add CSV export to orders?",
@@ -1452,8 +1452,8 @@ describe("item drawer: the result card of an ended item", () => {
       });
     });
 
-    it("an item of another template has no such link", async () => {
-      const other = { ...answer, templateId: "builtin/review-only" } as ItemRecord;
+    it("an item of another workflow has no such link", async () => {
+      const other = { ...answer, workflowId: "builtin/review-only" } as ItemRecord;
       await act(async () => root.render(<ItemDrawer bridge={fakeBridge([other]).bridge} itemId={other.id} setup={setup} onClose={vi.fn()} onRead={vi.fn()} onStartFrom={vi.fn()} />));
       expect(button("Start work from this…")).toBeUndefined();
       expect(button("Read the write-up")).toBeDefined();
@@ -1644,14 +1644,14 @@ describe("ItemDrawer full view", () => {
     expect(button("Side by side")).toBeUndefined();
   });
 
-  it("has a page header: ← back, the title as the page heading, state, template and repo, and ⤡ with Esc", async () => {
+  it("has a page header: ← back, the title as the page heading, state, workflow and repo, and ⤡ with Esc", async () => {
     const { bridge } = bridgeFor([plan]);
     const onCollapse = vi.fn();
     await show(bridge, plan.id, full(onCollapse));
     expect(text(".ex-back")).toBe("← All work");
     expect(text(".expanded h1")).toBe(plan.title);
     expect($(".expanded")?.getAttribute("aria-labelledby")).toBe($(".expanded h1")?.id);
-    expect(text(".ex-meta")).toBe("⏸needs you · step 1 of 2 · Plantemplate Plan and buildorders-api");
+    expect(text(".ex-meta")).toBe("⏸needs you · step 1 of 2 · Planworkflow Plan and buildorders-api");
     const collapse = button("Close full view, back to the list with the drawer open (Esc)")!;
     expect(collapse.textContent).toBe("Esc");
     await click(collapse);
@@ -2631,7 +2631,7 @@ describe("a setup that failed before the checks", () => {
     expect((document.querySelector("dialog.modal textarea.rd-setup") as HTMLTextAreaElement | null)?.value).toBe("pnpm install --frozen-lockfile");
   });
 
-  it("leaves out Edit the setup command when the command that failed is not the repo's, as when the template's own setup replaced it", async () => {
+  it("leaves out Edit the setup command when the command that failed is not the repo's, as when the workflow's own setup replaced it", async () => {
     const other = { ...setup, repos: setup.repos.map((repo) => ({ ...repo, setup: "npm ci" })) } as Setup;
     await renderDrawer(fakeBridge([waitingOnSetup]).bridge, waitingOnSetup.id, vi.fn(), other);
     expect(button("Edit the setup command…")).toBeUndefined();

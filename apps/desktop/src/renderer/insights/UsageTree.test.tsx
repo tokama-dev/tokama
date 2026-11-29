@@ -220,7 +220,7 @@ describe("UsageTree: the keyboard", () => {
   it("walks past Show all: the arrows go from the last workflow to the helpers, and Tab reaches the link", async () => {
     const many = {
       ...planReport,
-      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, templateId: `flow-${n}`, sharePercent: 10 - n * 0.5, items: [] })) },
+      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, workflowId: `flow-${n}`, sharePercent: 10 - n * 0.5, items: [] })) },
     } as unknown as UsageReport;
     render(listOf(many, "claude-code"));
     expect(names()).toEqual(["flow-0", "flow-1", "flow-2", "flow-3", "flow-4", "flow-5", "flow-6", "flow-7", "Tokama helpers", "Outside Tokama"]);

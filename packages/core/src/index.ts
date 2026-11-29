@@ -42,7 +42,7 @@ export {
   openDecisions,
   recoverItems,
   RUN_FAILURE_CHOICES,
-  templateSnapshot,
+  workflowSnapshot,
   type CreateItem,
   type FoldError,
   type ItemListener,
@@ -58,9 +58,9 @@ export { BWRAP_BLOCKED_HINT, createSandboxSupport, LINUX_SANDBOX_DOCS_URL, NESTE
 export { killLeftoverTree,posixProcessTable, type LeftoverOutcome, type ProcessInfo, type ProcessTable } from "./kernel/process/leftover.js";
 // The engine's lock and the per-OS process parts around it.
 export { posixEngineProcesses, probeSocket, readEngineLock, type EngineLock, type EngineProcesses, type Liveness } from "./kernel/process/own-engine.js";
-// Config, templates and the cloud rule, for the engine service's real mode.
+// Config, workflows and the cloud rule, for the engine service's real mode.
 export { BUILTIN_AGENT_IDS, loadAgents, type Agent, type BrokenAgent, type ConfigProblem, type LoadedAgents } from "./slices/config/index.js";
-export { loadBuiltins, lineWarning, loadTemplates, looksLikeQuestion, templateWarnings, type AgentLocation, type TemplateLoad, type TemplateProblem } from "./slices/templates/index.js";
+export { loadBuiltins, lineWarning, loadWorkflows, looksLikeQuestion, workflowWarnings, type AgentLocation, type WorkflowLoad, type WorkflowProblem } from "./slices/workflows/index.js";
 export { runsInCloud } from "./slices/prompting/index.js";
 // Git and child processes, for the engine service's run loop and its startup checks.
 export { MIN_GIT_VERSION, supportsNoLazyFetch } from "./kernel/git/index.js";
@@ -181,7 +181,7 @@ export {
   redactText,
   stackWithoutMessage,
   utcDay,
-  workflowRef,
+  workflowEventRef,
   type WorkflowSubject,
   type DiagnosticsStoreOptions,
   type RedactionContext,
@@ -249,8 +249,8 @@ export {
   parseQueryResult,
   parseServerMessage,
   isUnknownEvent,
-  parseTemplateId,
-  parseTemplateRecord,
+  parseWorkflowId,
+  parseWorkflowRecord,
   type AddRepoResult,
   type UpdateRepoResult,
   type AgentCallOutcome,
@@ -290,7 +290,7 @@ export {
   StepRefSchema,
   SupportIdSchema,
   WorkflowCodeSchema,
-  WorkflowRefSchema,
+  WorkflowEventRefSchema,
   type AgentCallFields,
   type AgentCallReason,
   type AgentCallResult,
@@ -306,8 +306,8 @@ export {
   type StepRefInput,
   type SupportId,
   type WorkflowCode,
-  type WorkflowRef,
-  type WorkflowRefInput,
+  type WorkflowEventRef,
+  type WorkflowEventRefInput,
   DiagnosticIdSchema,
   type DiagnosticId,
   DiagnosticReportSchema,
@@ -398,7 +398,7 @@ export {
   type StoredDecision,
   type StoredItem,
   type StoredStep,
-  type TemplateSnapshot,
+  type WorkflowSnapshot,
   type ItemId,
   type ItemKind,
   type ItemRecord,
@@ -427,7 +427,7 @@ export {
   type StepState,
   type SuggestRepoResult,
   type RepoBranchesResult,
-  type SuggestTemplateResult,
+  type SuggestWorkflowResult,
   type AgentDetail,
   type AgentOwner,
   type AgentsList,
@@ -439,12 +439,12 @@ export {
   type BrokenAgentDetail,
   MAX_LISTED_AGENTS,
   MAX_ROLE_CHARS,
-  type TemplateId,
-  type TemplateRecord,
-  type TemplateRef,
-  type TemplateStepDef,
-  type TemplateStep,
-  type TemplateSummary,
+  type WorkflowId,
+  type WorkflowRecord,
+  type WorkflowRef,
+  type WorkflowStepDef,
+  type WorkflowStep,
+  type WorkflowSummary,
   type TokenUsage,
   type WelcomeMessage,
   type OpeningMessage,
@@ -515,20 +515,20 @@ export {
   type ResetAgentResult,
   type SetAgentToolResult,
 } from "./kernel/schemas/index.js";
-// Template files for the Templates page: the validator, for the engine service's sample
-// templates, and the records the page shows.
-export { validateTemplate, type ValidateContext } from "./slices/templates/index.js";
-export { MAX_TEMPLATE_ENTRIES, RESERVED_REPO_IDS } from "./kernel/schemas/index.js";
+// Workflow files for the Workflows page: the validator, for the engine service's sample
+// workflows, and the records the page shows.
+export { validateWorkflow, type ValidateContext } from "./slices/workflows/index.js";
+export { MAX_WORKFLOW_ENTRIES, RESERVED_REPO_IDS } from "./kernel/schemas/index.js";
 export type {
   DoneWhen,
   Finish,
   StartNeed,
-  TemplateDetail,
-  TemplateDetailResult,
-  TemplateEntry,
-  TemplateFileKey,
-  TemplateProblemRecord,
-  TemplatesResult,
-  TemplateStepView,
-  TemplateView,
+  WorkflowDetail,
+  WorkflowDetailResult,
+  WorkflowEntry,
+  WorkflowFileKey,
+  WorkflowProblemRecord,
+  WorkflowsResult,
+  WorkflowStepView,
+  WorkflowView,
 } from "./kernel/schemas/index.js";

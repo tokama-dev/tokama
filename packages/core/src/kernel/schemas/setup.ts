@@ -1,11 +1,11 @@
 // The records the engine API serves for what is set up on this machine: what the sidebar, the New
-// work input and the per-template board view need. Templates here are summaries; the full
-// template file format comes with the templates slice.
+// work input and the per-workflow board view need. Workflows here are summaries; the full
+// workflow file format comes with the workflows slice.
 import { z } from "zod";
 import { AiCliStateSchema } from "./ai-clis.js";
-import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, RepoIdSchema, TemplateRefSchema } from "./ids.js";
+import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
 import { ConnectionUsesSchema, DataRuleSchema, ItemKindSchema, StageSchema } from "./item.js";
-import { IconNameSchema, StartNeedSchema, TagColorSchema } from "./template.js";
+import { IconNameSchema, StartNeedSchema, TagColorSchema } from "./workflow.js";
 
 const label = z.string().min(1).max(100);
 
@@ -51,7 +51,7 @@ export const AgentSummarySchema = z.strictObject({
 /** An agent as a step would run it now, by the file that defines it: whose it is and what it may do. */
 export const AgentAccessSchema = z.strictObject({
   name: label,
-  /** Built in, the engineer's own, or shared by the template's repo. */
+  /** Built in, the engineer's own, or shared by the workflow's repo. */
   owner: z.enum(["builtin", "personal", "repo"]),
   /** For a repo agent: the repo that shares it. */
   repoId: RepoIdSchema.optional(),
@@ -77,38 +77,38 @@ export const AgentToolSchema = z.strictObject({
   problem: z.string().min(1).max(1000).optional(),
 });
 
-export const TemplateStepSchema = z.strictObject({
+export const WorkflowStepSchema = z.strictObject({
   name: label,
   stage: StageSchema,
   /** Absent for steps Tokama runs itself, such as checks. */
   agentId: AgentIdSchema.optional(),
   data: DataRuleSchema,
-  /** The connections this step may use: a subset of the template's. */
+  /** The connections this step may use: a subset of the workflow's. */
   uses: ConnectionUsesSchema.optional(),
   /** The agent this step would run now. Absent when the agent cannot run (not set up, broken, or not supported yet). */
   agentAccess: AgentAccessSchema.optional(),
   agentTool: AgentToolSchema.optional(),
-  /** The checks Tokama runs after the step's agent: the picked repo's, or the template's own commands. */
+  /** The checks Tokama runs after the step's agent: the picked repo's, or the workflow's own commands. */
   checks: z.union([z.strictObject({ from: z.literal("repo") }), z.strictObject({ commands: z.array(command).min(1).max(20) })]).optional(),
 });
 
-export const TemplateSummarySchema = z.strictObject({
-  /** The template's ref: `<repo>/<id>` or `builtin/<id>`. */
-  id: TemplateRefSchema,
+export const WorkflowSummarySchema = z.strictObject({
+  /** The workflow's ref: `<repo>/<id>` or `builtin/<id>`. */
+  id: WorkflowRefSchema,
   name: label,
   kind: ItemKindSchema,
   /** An icon name such as `screwdriver-wrench`; clients map it to their icon set and draw a neutral icon for a name they do not know. */
   icon: IconNameSchema.optional(),
   /** The tag colour of the icon. */
   color: TagColorSchema.optional(),
-  /** The connections the template may use, with the access it asks for ("query", "read-only"). */
+  /** The connections the workflow may use, with the access it asks for ("query", "read-only"). */
   connections: ConnectionUsesSchema,
-  steps: z.array(TemplateStepSchema).min(1),
-  /** What New work asks for, and whether the template waits for approval before cloud steps. */
+  steps: z.array(WorkflowStepSchema).min(1),
+  /** What New work asks for, and whether the workflow waits for approval before cloud steps. */
   start: z.strictObject({ needs: z.array(StartNeedSchema).max(3), askBeforeCloud: z.boolean() }),
   /** Runs in the item's new worktree before the first step, with the engineer's rights. */
   setup: command.optional(),
-  /** Things the template does that the engineer may not expect, or why a step cannot run now. */
+  /** Things the workflow does that the engineer may not expect, or why a step cannot run now. */
   warnings: z.array(z.string().min(1).max(1000)).max(50),
 });
 
@@ -130,18 +130,18 @@ export const HealthSchema = z.strictObject({
   clis: z.array(CliHealthSchema).max(10),
   /** The GitHub CLI, which opens pull requests; absent when the engine did not check it. */
   gh: z.strictObject({ installed: z.boolean(), loggedIn: z.boolean(), message: z.string().min(1).max(1000).optional() }).optional(),
-  /** Config files that did not load (repos.yaml, agents, templates), each with its problem. */
+  /** Config files that did not load (repos.yaml, agents, workflows), each with its problem. */
   config: z.array(z.strictObject({ file: z.string().min(1).max(300), message: z.string().min(1).max(1000) })).max(100),
   /** A crash was recorded that the user has not seen yet; absent when the engine keeps no diagnostics. */
   crashWaiting: z.boolean().optional(),
 });
 
-/** Everything set up on this machine: one set of repos, connections, agents and templates. */
+/** Everything set up on this machine: one set of repos, connections, agents and workflows. */
 export const SetupSchema = z.strictObject({
   repos: z.array(RepoSummarySchema),
   connections: z.array(ConnectionSummarySchema),
   agents: z.array(AgentSummarySchema),
-  templates: z.array(TemplateSummarySchema),
+  workflows: z.array(WorkflowSummarySchema),
   health: HealthSchema,
 });
 
@@ -151,8 +151,8 @@ export type ConnectionSummary = z.output<typeof ConnectionSummarySchema>;
 export type AgentSummary = z.output<typeof AgentSummarySchema>;
 export type AgentAccess = z.output<typeof AgentAccessSchema>;
 export type AgentTool = z.output<typeof AgentToolSchema>;
-export type TemplateStep = z.output<typeof TemplateStepSchema>;
-export type TemplateSummary = z.output<typeof TemplateSummarySchema>;
+export type WorkflowStep = z.output<typeof WorkflowStepSchema>;
+export type WorkflowSummary = z.output<typeof WorkflowSummarySchema>;
 export type CliHealth = z.output<typeof CliHealthSchema>;
 export type Health = z.output<typeof HealthSchema>;
 export type Setup = z.output<typeof SetupSchema>;

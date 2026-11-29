@@ -26,7 +26,7 @@ describe("baseCategory", () => {
 
 describe("patternCategory", () => {
   it.each([
-    [".tokama/templates/fix.yaml", "tokama"],
+    [".tokama/workflows/fix.yaml", "tokama"],
     [".tokama/agents/builder.md", "tokama"],
     [".github/workflows/ci.yml", "ci"],
     [".github/actions/setup/action.yml", "ci"],

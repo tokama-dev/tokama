@@ -299,7 +299,7 @@ function ItemRows({ group, items, setup, cores, onSelectItem }: RowContext & { r
   const step = stepIndex === undefined ? undefined : item?.steps[stepIndex];
   const info = item === undefined || stepIndex === undefined ? undefined : agentInfo(item, stepIndex, setup);
   const tool = info?.cliId === undefined ? undefined : backendOf(info.cliId).shortName;
-  const workflow = item === undefined ? undefined : workflowName(item.templateId, setup);
+  const workflow = item === undefined ? undefined : workflowName(item.workflowId, setup);
   const title = item === undefined ? <span>{group.title}</span> : <Button variant="link" onClick={() => onSelectItem(item.id)}>{group.title}</Button>;
 
   if (isOneRow(group)) {

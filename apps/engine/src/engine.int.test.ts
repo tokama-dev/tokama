@@ -82,7 +82,7 @@ describe("engine service", () => {
     expect(engineClient.engineId).toBe(handle.engineId);
     expect(await engineClient.query({ type: "board" })).toEqual({ ok: true, data: { items: [], counts: [] } });
     expect(await engineClient.query({ type: "item", itemId: ITEM_ID })).toMatchObject({ ok: false, error: { code: "not_found" } });
-    expect(await engineClient.query({ type: "setup" })).toEqual({ ok: true, data: { repos: [], connections: [], agents: [], templates: [], health: { git: { ok: true }, clis: [], config: [] } } });
+    expect(await engineClient.query({ type: "setup" })).toEqual({ ok: true, data: { repos: [], connections: [], agents: [], workflows: [], health: { git: { ok: true }, clis: [], config: [] } } });
     expect(await engineClient.command({ type: "stop_item", itemId: ITEM_ID })).toMatchObject({
       ok: false,
       error: { code: "not_implemented" },
@@ -169,7 +169,7 @@ describe("engine service", () => {
         ...sampleItem(`Item ${n}`),
         id: `item_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
         state: open ? states[n % 3]! : n % 5 === 0 ? "failed" : n % 7 === 0 ? "stopped" : "done",
-        templateId: n % 2 === 0 ? "builtin/quick-fix" : "builtin/emergency-investigator",
+        workflowId: n % 2 === 0 ? "builtin/quick-fix" : "builtin/emergency-investigator",
         repoIds: n % 3 === 0 ? ["orders-api", "checkout-web"] : ["orders-api"],
         createdAt: now - (n % 100) * 86_400_000,
       } as never);

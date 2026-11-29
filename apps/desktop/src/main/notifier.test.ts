@@ -12,7 +12,7 @@ const item = (fields: Record<string, unknown> = {}): ItemRecord =>
     schemaVersion: 1,
     id: "item_1",
     kind: "task",
-    templateId: "builtin/plan-and-build",
+    workflowId: "builtin/plan-and-build",
     title: "Add order export endpoint",
     text: "",
     repoIds: ["orders-api"],
@@ -140,11 +140,11 @@ describe("durationText", () => {
   });
 });
 
-const setup = { templates: [{ id: "builtin/plan-and-build", name: "Plan and build" }] } as unknown as Setup;
+const setup = { workflows: [{ id: "builtin/plan-and-build", name: "Plan and build" }] } as unknown as Setup;
 const context = { setup, now: NOW, platform: "darwin" as const };
 
 describe("noteText", () => {
-  it("names a decision with its question, and the template and repo", () => {
+  it("names a decision with its question, and the workflow and repo", () => {
     expect(noteText("needsYou", asking(), context)).toEqual({ title: "Needs you: Add order export endpoint", body: "Build it this way?\nPlan and build · orders-api" });
   });
 
@@ -196,8 +196,8 @@ describe("noteText", () => {
     expect(noteText("failed", failed({ steps: [build] }), { ...context, platform: "linux" }).body).toBe("Stopped at Build, step 1 of 1: pnpm test &lt;a&gt; &amp;&amp; b failed\nPlan and build · orders-api");
   });
 
-  it("falls back to the template id without a setup, and leaves out the repos when there are none", () => {
-    expect(noteText("needsYou", asking("d1", { repoIds: [], templateId: "builtin/other" }), { now: NOW, platform: "darwin" }).body).toBe("Build it this way?\nbuiltin/other");
+  it("falls back to the workflow id without a setup, and leaves out the repos when there are none", () => {
+    expect(noteText("needsYou", asking("d1", { repoIds: [], workflowId: "builtin/other" }), { now: NOW, platform: "darwin" }).body).toBe("Build it this way?\nbuiltin/other");
     expect(noteText("needsYou", asking("d1", { repoIds: ["a", "b"] }), context).body).toMatch(/\nPlan and build · a, b$/);
   });
 
@@ -508,7 +508,7 @@ describe("createNotifier", () => {
     expect(shown).toEqual([]);
   });
 
-  it("shows nothing when the board never loaded, and a failed setup only costs the template name", async () => {
+  it("shows nothing when the board never loaded, and a failed setup only costs the workflow name", async () => {
     const none = setupNotifier({ board: undefined });
     await none.notifier.resync();
     none.notifier.onEvent(event(asking()));

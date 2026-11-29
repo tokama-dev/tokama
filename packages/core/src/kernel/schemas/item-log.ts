@@ -11,7 +11,7 @@ import {
   ItemIdSchema,
   RepoIdSchema,
   StepIdSchema,
-  TemplateRefSchema,
+  WorkflowRefSchema,
 } from "./ids.js";
 import {
   AttemptResultSchema,
@@ -66,13 +66,13 @@ export const CoveredPathSchema = z.strictObject({
   blob: GIT_ID.nullable(),
 });
 
-/** The template as the item started with it; later edits to the file do not change the item. */
-export const TemplateSnapshotSchema = z.strictObject({
+/** The workflow as the item started with it; later edits to the file do not change the item. */
+export const WorkflowSnapshotSchema = z.strictObject({
   /** SHA-256 of the record's canonical JSON (keys sorted). */
   sha256: SHA256,
   /**
-   * The validated template record. Kept as plain JSON, so an old log still reads after the
-   * template schema changes; the record carries its own schema version.
+   * The validated workflow record. Kept as plain JSON, so an old log still reads after the
+   * workflow schema changes; the record carries its own schema version.
    */
   record: z.record(z.string(), z.json()),
 });
@@ -82,15 +82,15 @@ export const ReadRefSchema = z.strictObject({ repoId: RepoIdSchema, baseBranch: 
 
 const ItemCreatedSchema = z.strictObject({
   type: z.literal("item_created"),
-  templateRef: TemplateRefSchema,
-  template: TemplateSnapshotSchema,
+  workflowRef: WorkflowRefSchema,
+  workflow: WorkflowSnapshotSchema,
   title: z.string().min(1).max(200),
   /** What the engineer asked for: the description or the pasted alert. */
   text: z.string().max(4000),
   repoIds: z.array(RepoIdSchema).max(20),
   /** The repos the item reads besides its own (read-only), distinct and not the item's own; absent for an item of one repo. */
   reads: z.array(ReadRefSchema).min(1).max(MAX_READ_REPOS).optional(),
-  /** The template's steps in order. */
+  /** The workflow's steps in order. */
   steps: z.array(z.strictObject({ id: StepIdSchema })).min(1).max(20),
 });
 /** A worktree the item works in. Items may have several; D0 uses one. */
@@ -417,8 +417,8 @@ export const StoredItemSchema = z.strictObject({
   id: ItemIdSchema,
   /** The host that created the item and owns its log. */
   hostId: HostIdSchema,
-  templateRef: TemplateRefSchema,
-  template: TemplateSnapshotSchema,
+  workflowRef: WorkflowRefSchema,
+  workflow: WorkflowSnapshotSchema,
   title: z.string(),
   text: z.string(),
   repoIds: z.array(RepoIdSchema),
@@ -459,7 +459,7 @@ export const StoredItemSchema = z.strictObject({
 export type ReadRef = z.output<typeof ReadRefSchema>;
 export type DecisionChoice = z.output<typeof DecisionChoiceSchema>;
 export type CoveredPath = z.output<typeof CoveredPathSchema>;
-export type TemplateSnapshot = z.output<typeof TemplateSnapshotSchema>;
+export type WorkflowSnapshot = z.output<typeof WorkflowSnapshotSchema>;
 export type ItemEventBody = z.output<typeof ItemEventBodySchema>;
 export type ItemEvent = z.output<typeof ItemEventSchema>;
 export type ItemEventType = ItemEventBody["type"];
