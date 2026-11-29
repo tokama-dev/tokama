@@ -16,6 +16,7 @@ import { fitPanels, sidebarMax } from "./layout/fit.js";
 import { ResizeEdge } from "./layout/ResizeEdge.js";
 import { useWindowWidth } from "./layout/useWindowWidth.js";
 import { useUsage } from "./insights/useUsage.js";
+import { useOpenRows } from "./insights/use-open-rows.js";
 import { ALL_WORK, type CliIssue, cliIssuesOf, healthProblemsOf, inView, needsYouCount, type View } from "./model.js";
 import { isMac, NewWork, type NewWorkDraft, type NewWorkHandle, type NewWorkPrefill } from "./newwork/NewWork.js";
 import { RepoDialog, type SetUpNote } from "./repos/RepoDialog.js";
@@ -103,6 +104,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     [usageTool, chooseUsageTool],
   );
   const clearUsageFocus = useCallback(() => setUsageFocus(undefined), []);
+  const usageOpenRows = useOpenRows();
   // The report loads every minute only while someone looks at it: the page, or a rail tool's tooltip.
   const [tipShown, setTipShown] = useState(false);
   const usage = useUsage(bridge, connection, usageWindow, page === "insights" || tipShown);
@@ -630,6 +632,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           onTool={chooseUsageTool}
           focusTool={usageFocus}
           onLanded={clearUsageFocus}
+          openRows={usageOpenRows}
           setup={setup}
           items={items}
           issues={issues}

@@ -8,6 +8,8 @@ import { machineReport } from "../testing/machine.js";
 import { items, ITEMS, NOW, setup } from "../testing/sample.js";
 import { atLimit, fewRuns, noReading, payPerUse, planReport, quiet } from "../testing/usage.js";
 import { Insights, type InsightsProps } from "./Insights.js";
+import { LIST_ROWS } from "./ranking-model.js";
+import { useOpenRows } from "./use-open-rows.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -28,8 +30,17 @@ const $$ = (selector: string) => [...container.querySelectorAll(selector)];
 const text = (selector: string) => $(selector)?.textContent;
 const click = (el: Element | null) => act(async () => el?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 
-function render(overrides: Partial<InsightsProps> = {}, report: UsageReport | undefined = planReport) {
-  const props: InsightsProps = {
+// The app keeps the open rows above the page; this host does the same, and can take the page away and bring it back.
+type PageProps = Omit<InsightsProps, "openRows">;
+function Host({ props, shown }: { props: PageProps; shown: boolean }) {
+  const openRows = useOpenRows();
+  return shown ? <Insights {...props} openRows={openRows} /> : null;
+}
+let lastProps: PageProps;
+const showPage = (shown: boolean) => act(() => root.render(<Host props={lastProps} shown={shown} />));
+
+function render(overrides: Partial<PageProps> = {}, report: UsageReport | undefined = planReport) {
+  const props: PageProps = {
     bridge: fakeBridge(CONNECTED).bridge,
     connection: CONNECTED,
     onRetryConnection: () => undefined,
@@ -46,10 +57,11 @@ function render(overrides: Partial<InsightsProps> = {}, report: UsageReport | un
     onNewWork: () => undefined,
     ...overrides,
   };
-  act(() => root.render(<Insights {...props} />));
+  lastProps = props;
+  showPage(true);
 }
 
-// Every row of every tool's list, in page order; a step's items are sub rows and not counted.
+// Every row of every tool's list, in page order; the steps and items under an open workflow are sub rows and not counted.
 const rankRows = () => $$('.ins-rank [role="row"]:not(.ins-rank-head):not(.ins-rank-sub):not(.ins-rank-more)');
 const rankNames = () => rankRows().map((row) => row.querySelector(".ins-rank-name")?.textContent);
 const rankValue = (row: Element | undefined) => row?.querySelector(".ins-rank-value")?.textContent;
@@ -122,18 +134,18 @@ describe("Insights: what uses the weekly limits", () => {
     expect($$(".ins-list .ins-rank-head").map((head) => head.textContent?.match(/Weekly limit|Of Tokama's use|Tokens/)?.[0])).toEqual(["Weekly limit", "Weekly limit", "Tokens"]);
   });
 
-  it("ranks each tool's steps by its own measure, with the outside row last on the same scale and shares of two tools never in one list", () => {
+  it("ranks each tool's workflows by its own measure, with the helpers, then the outside row last on the same scale, and shares of two tools never in one list", () => {
     render();
     const claude = listOf("Claude Code");
-    expect(namesIn(claude)).toEqual(["Plan and build · Build", "Plan and build · Plan", "Tokama helpers", "Outside Tokama"]);
-    expect(valuesIn(claude)).toEqual(["~25%", "~19%", "~1%", "~20%"]);
-    expect(rowsIn(claude)[0]?.textContent).toContain("Local builder");
-    expect(rowsIn(claude)[0]?.textContent).toContain("19 runs · 12 items");
-    expect(namesIn(listOf("Codex CLI"))).toEqual(["Plan and build · Review", "Outside Tokama"]);
+    expect(namesIn(claude)).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
+    expect(valuesIn(claude)).toEqual(["~43%", "~1%", "~20%"]);
+    expect(rowsIn(claude)[0]?.textContent).toContain("33 runs · 12 items");
+    expect(namesIn(listOf("Codex CLI"))).toEqual(["Plan and build", "Outside Tokama"]);
     expect(valuesIn(listOf("Codex CLI"))).toEqual(["~15%", "~8%"]);
+    expect(namesIn(listOf("Ollama"))).toEqual(["Emergency investigator"]);
     expect(valuesIn(listOf("Ollama"))).toEqual(["404k"]);
-    // The outside row is on the list's scale: ~20% against a longest bar of ~25% is 81% of the longest.
-    expect(rowsIn(claude)[3]?.querySelector(".ins-bar > span")?.getAttribute("style")).toMatch(/width: 80\.6\d*%/);
+    // The outside row is on the list's scale: ~20% against a longest bar of ~43% is 46% of the longest.
+    expect(rowsIn(claude)[2]?.querySelector(".ins-bar > span")?.getAttribute("style")).toMatch(/width: 46\.0\d*%/);
   });
 
   it("says why a tool's rows are a share of Tokama's use when its split is not known", () => {
@@ -152,10 +164,10 @@ describe("Insights: what uses the weekly limits", () => {
     expect(valuesIn(codex)).toEqual(["66%"]);
   });
 
-  it("shows the top 8 rows of a list, then Show all", async () => {
+  it("shows the top 8 workflows of a list, then Show all", async () => {
     const many = {
       ...planReport,
-      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, stepId: `step-${n}`, stepName: `Step ${n}`, sharePercent: 10 - n * 0.5, items: [] })), helpers: [] },
+      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, templateId: `flow-${n}`, sharePercent: 10 - n * 0.5, items: [] })), helpers: [] },
     } as unknown as UsageReport;
     render({}, many);
     const claude = () => listOf("Claude Code");
@@ -165,84 +177,138 @@ describe("Insights: what uses the weekly limits", () => {
     expect(namesIn(claude()).at(-1)).toBe("Outside Tokama");
   });
 
-  it("is a table a screen reader can walk: every row holds only cells or column heads, the expand button sits in a cell, and Show all sits in a row", async () => {
+  it("is a tree grid a screen reader can walk: every row holds only cells or column heads, and Show all sits in a row", async () => {
     const many = {
       ...planReport,
-      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, stepId: `step-${n}`, stepName: `Step ${n}`, sharePercent: 10 - n * 0.5 })), helpers: [] },
+      week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, templateId: `flow-${n}`, sharePercent: 10 - n * 0.5 })), helpers: [] },
     } as unknown as UsageReport;
     render({}, many);
     const check = () => {
-      const rows = $$(".ins-rank [role=\"row\"]");
+      const rows = $$('[role="treegrid"] [role="row"]');
       expect(rows.length).toBeGreaterThan(10);
       for (const row of rows) {
         const kids = [...row.children];
         expect(kids.length).toBeGreaterThan(0);
-        expect(kids.every((kid) => ["cell", "columnheader"].includes(kid.getAttribute("role") ?? ""))).toBe(true);
+        expect(kids.every((kid) => ["gridcell", "columnheader"].includes(kid.getAttribute("role") ?? ""))).toBe(true);
       }
-      // Nothing but rows sits directly in the table, and no row is itself a button.
-      expect([...$$(".ins-rank")[0]!.children].every((kid) => kid.getAttribute("role") === "row")).toBe(true);
+      // Nothing but rows sits directly in the grid, and no row is itself a button.
+      expect([...$$('[role="treegrid"]')[0]!.children].every((kid) => kid.getAttribute("role") === "row")).toBe(true);
       expect(rows.some((row) => row.tagName === "BUTTON")).toBe(false);
     };
     check();
-    const toggle = $(".ins-rank [aria-expanded]");
-    expect(toggle?.parentElement?.getAttribute("role")).toBe("cell");
     expect($(".ins-rank-more")?.getAttribute("role")).toBe("row");
-    await click($(".ins-rank [aria-expanded=\"false\"]"));
+    await click($('[role="treegrid"] [aria-expanded="false"]'));
     check();
     await click($(".ins-rank-more .btn"));
     check();
   });
 
-  it("opens a step to its items, with the rest in one line, and an item opens", async () => {
+  it("opens a workflow to its steps, a step to its items with the rest in one line, and an item opens", async () => {
     const onSelectItem = vi.fn<(id: string) => void>();
     render({ onSelectItem });
-    await click($('.ins-rank [aria-expanded="false"]'));
-    expect($$(".ins-rank-sub").map((row) => row.textContent)).toEqual([
+    const claude = () => listOf("Claude Code");
+    const subs = () => [...claude().querySelectorAll(".ins-rank-sub")].map((row) => row.textContent);
+    expect(subs()).toEqual([]);
+    await click(rowsIn(claude())[0] ?? null);
+    expect(subs()).toEqual([expect.stringContaining("Build"), expect.stringContaining("Plan")]);
+    await click(claude().querySelector('.ins-rank-sub[aria-expanded="false"]'));
+    expect(subs().slice(1, 5)).toEqual([
       `${ITEMS.verifying.title}~5.1%3 runs`,
       `${ITEMS.working.title}~3.9%2 runs`,
       `${ITEMS.queued.title}~1.8%1 run`,
       "9 more items~14%",
     ]);
-    await click($(".ins-rank-sub .btn"));
+    await click(claude().querySelector('.ins-rank-sub[aria-level="3"] .btn'));
     expect(onSelectItem).toHaveBeenCalledWith(ITEMS.verifying.id);
   });
 
-  it("groups by workflow with a row per workflow and tool, and by item", async () => {
+  it("keeps what is open after the page is left and opened again",async () => {
     render();
-    await click($$('[role="radio"]').find((radio) => radio.textContent?.includes("Workflow")) ?? null);
-    // Plan and build ran on two tools: a row in each tool's list, whose shares are never added.
+    const claude = () => listOf("Claude Code");
+    await click(rowsIn(claude())[0] ?? null);
+    expect(rowsIn(claude())[0]?.getAttribute("aria-expanded")).toBe("true");
+    showPage(false);
+    expect($(".ins-list")).toBeNull();
+    showPage(true);
+    expect(rowsIn(claude())[0]?.getAttribute("aria-expanded")).toBe("true");
+    expect(rowsIn(listOf("Codex CLI"))[0]?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("starts on the tree with two choices, keeps what is open across the week and the view, and lists items flat with their workflow", async () => {
+    render();
+    const radios = () => $$('[aria-label="Group by"] [role="radio"]').map((radio) => [radio.textContent?.replace("✓", ""), radio.getAttribute("aria-checked")]);
+    expect(radios()).toEqual([["Workflow", "true"], ["Item", "false"]]);
+    expect(listOf("Claude Code").querySelector(".ins-rank")?.getAttribute("role")).toBe("treegrid");
+    // Plan and build ran on two tools: a row in each tool's tree, whose shares are never added.
     expect(valuesIn(listOf("Claude Code"))[0]).toBe("~43%");
-    expect(namesIn(listOf("Claude Code"))[0]).toBe("Plan and build");
     expect(valuesIn(listOf("Codex CLI"))[0]).toBe("~15%");
-    expect(listOf("Claude Code").querySelector(".ins-rank")?.getAttribute("data-group")).toBe("workflow");
-    expect(listOf("Claude Code").querySelector(".ins-rank-head")?.textContent).not.toContain("Model");
-    await click($$('[role="radio"]').find((radio) => radio.textContent?.includes("Item")) ?? null);
-    expect(namesIn(listOf("Claude Code"))).toEqual([ITEMS.verifying.title, "Tokama helpers", "Outside Tokama"]);
-    expect(listOf("Claude Code").querySelector(".ins-rank-head")?.textContent).toMatch(/^Item/);
-    // One row per item: each agent once as an icon in its ring and a name, side by side, and no Model column.
+    expect(listOf("Claude Code").querySelector(".ins-rank-head")?.textContent).toContain("Workflow · step · item");
+    expect(rowsIn(listOf("Claude Code")).every((row) => row.getAttribute("aria-expanded") !== "true")).toBe(true);
+    await click(rowsIn(listOf("Claude Code"))[0] ?? null);
+    const opened = () => rowsIn(listOf("Claude Code"))[0]?.getAttribute("aria-expanded");
+    expect(opened()).toBe("true");
+    await click($$('[aria-label="Group by"] [role="radio"]')[1] ?? null);
+    expect(listOf("Claude Code").querySelector(".ins-rank")?.getAttribute("role")).toBe("table");
+    // The top 8 of the 12 items and the helpers (cut by "Show all"), then Outside Tokama.
+    expect(namesIn(listOf("Claude Code"))).toHaveLength(LIST_ROWS + 1);
+    expect(namesIn(listOf("Claude Code"))[0]).toBe(ITEMS.verifying.title);
+    expect(namesIn(listOf("Claude Code")).at(-1)).toBe("Outside Tokama");
+    expect(listOf("Claude Code").querySelector(".ins-rank-head")?.textContent).toMatch(/^ItemWorkflowAgents/);
+    // One row per item: its workflow with the icon, each agent once as an icon in its ring and a name, side by side, and no Model column.
     const first = rowsIn(listOf("Claude Code"))[0]!;
+    expect(first.querySelector(".ins-wf")?.textContent).toBe("Plan and build");
     expect(first.querySelector(".ins-rank-agents")?.textContent).toBe("ArchitectLocal builder");
     expect(first.querySelectorAll(".ag-ring")).toHaveLength(2);
     expect(first.querySelectorAll(".ins-model")).toHaveLength(0);
     expect(listOf("Claude Code").querySelector(".ins-rank-head")?.textContent).not.toContain("Model");
     expect(first.textContent).not.toContain("≈");
+    await click($$('[aria-label="Group by"] [role="radio"]')[0] ?? null);
+    expect(opened()).toBe("true");
+    render({ window: "previous" });
+    render({ window: "current" });
+    expect(opened()).toBe("true");
   });
 
-  it("colours a bar by its AI tool, with the outside row grey, and names the model short with its full id as the title", () => {
+  it("draws a workflow's icon in its tag colour before its name in the tree, the Item view, Retries and the model table, and the default icon for a workflow that is gone", async () => {
+    const icons = (el: Element | null | undefined) => [...(el?.querySelectorAll(".ins-wf") ?? [])].map((wf) => [wf.querySelector(".tpl-icon")?.getAttribute("data-icon"), wf.querySelector(".tpl-icon")?.getAttribute("data-tag"), wf.querySelector(".tpl-icon")?.getAttribute("aria-hidden"), wf.querySelector(".ins-wf-name")?.textContent]);
+    render();
+    expect(icons(listOf("Claude Code"))).toEqual([["hammer", "sky", "true", "Plan and build"]]);
+    // The icon comes first in the cell and the name is text beside it, so the colour is never the only sign.
+    expect(rowsIn(listOf("Claude Code"))[0]?.querySelector(".ins-wf")?.firstElementChild?.tagName.toLowerCase()).toBe("svg");
+    expect(icons($(".ins-retry"))).toEqual([["hammer", "sky", "true", "Plan and build"], ["hammer", "sky", "true", "Plan and build"], ["hammer", "sky", "true", "Plan and build"]]);
+    // The second workflow is not in the setup: the default icon with no tint, and the name its id gives.
+    expect(icons($(".ins-models"))).toEqual([["hammer", "sky", "true", "Plan and build"], ["diagram-project", null, "true", "quick-change"]]);
+    await click($$('[aria-label="Group by"] [role="radio"]')[1] ?? null);
+    // One icon per item row shown (the top 8), each with its workflow's name.
+    expect(icons(listOf("Claude Code"))).toEqual(Array(LIST_ROWS).fill(["hammer", "sky", "true", "Plan and build"]));
+    render({ setup: { ...setup, templates: [] } });
+    expect(icons(listOf("Claude Code"))).toEqual(Array(LIST_ROWS).fill(["diagram-project", null, "true", "plan-and-build"]));
+  });
+
+  it("colours a bar by its AI tool, with the outside row grey", () => {
     render();
     const colourOf = (row: Element) => /var\((--[a-z-]+)\)/.exec(row.querySelector(".ins-bar > span")?.getAttribute("style") ?? "")?.[1];
     expect(["Claude Code", "Codex CLI", "Ollama"].map((tool) => rowsIn(listOf(tool)).map(colourOf))).toEqual([
-      ["--tag-sky", "--tag-sky", "--tag-sky", "--chart-other"],
+      ["--tag-sky", "--tag-sky", "--chart-other"],
       ["--tag-sand", "--chart-other"],
       ["--tag-clay"],
     ]);
-    expect(rowsIn(listOf("Codex CLI"))[0]?.querySelector(".ins-model")?.getAttribute("title")).toBe("gpt-5");
+  });
+
+  it("names a step's model short with its full id as the title, and gives the steps and items thinner, paler bars", async () => {
+    render();
+    await click(rowsIn(listOf("Codex CLI"))[0] ?? null);
+    expect(listOf("Codex CLI").querySelector(".ins-model")?.getAttribute("title")).toBe("gpt-5");
+    expect(listOf("Codex CLI").querySelector(".ins-rank-sub .ins-model-name")?.textContent).toBe("gpt-5");
+    await click(listOf("Codex CLI").querySelector('.ins-rank-sub[aria-expanded="false"]'));
+    expect([...listOf("Codex CLI").querySelectorAll(".ins-bar")].map((bar) => bar.getAttribute("data-level")).slice(0, 4)).toEqual(["1", "2", "3", "3"]);
   });
 
   it("says when nothing ran this week, and offers new work", async () => {
     const onNewWork = vi.fn<() => void>();
     render({ onNewWork }, quiet);
     expect(text(".ins-empty")).toContain("No Tokama runs this week.");
+    expect(text(".ins-empty")).toContain("Workflows list here once items run.");
     await click($(".ins-empty .btn"));
     expect(onNewWork).toHaveBeenCalled();
   });
@@ -254,7 +320,7 @@ describe("Insights: what uses the weekly limits", () => {
     expect(onWindow).toHaveBeenCalledWith("previous");
     render({ window: "previous" });
     expect($(".ins-rank")).toBeNull();
-    expect(text("#ins-use-title + .muted")).toBe("last week · one list per AI tool, each with its own measure");
+    expect(text("#ins-use-title + .muted")).toBe("last week · one tree per AI tool, each with its own measure");
     expect(container.textContent).toContain("Loading usage");
   });
 });
@@ -339,8 +405,8 @@ describe("Insights: a plan, an API key, no reading", () => {
 
   it("shows a pay-per-use user the real cost, marks a price from the table, and no limit share, forecast or outside row", () => {
     render({}, payPerUse);
-    expect(rankNames()).toEqual(["Plan and build · Build", "Plan and build · Plan", "Plan and build · Review"]);
-    expect(rankRows().map(rankValue)).toEqual(["$16.10", "$11.40", "≈ $2.70"]);
+    expect(rankNames()).toEqual(["Plan and build"]);
+    expect(rankRows().map(rankValue)).toEqual(["≈ $30.20"]);
     expect(container.textContent).toContain("≈ marks a call the CLI gave no cost for");
     expect(container.textContent).toContain("prices as of 2026-11-03");
     expect($(".ins-list .split-bar")).toBeNull();
@@ -356,7 +422,7 @@ describe("Insights: a plan, an API key, no reading", () => {
       week: { ...planReport.week!, limits: planReport.week!.limits.filter((limit) => limit.cliId === "claude-code"), steps: planReport.week!.steps.map((step) => (step.cliId === "codex-cli" ? { ...step, sharePercent: undefined, costUsd: 16.1 } : step)) },
     } as UsageReport;
     render({}, mixed);
-    expect(valuesIn(listOf("Claude Code"))).toEqual(["~25%", "~19%", "~1%", "~20%"]);
+    expect(valuesIn(listOf("Claude Code"))).toEqual(["~43%", "~1%", "~20%"]);
     expect(valuesIn(listOf("Codex CLI"))).toEqual(["$16.10"]);
     expect(listOf("Codex CLI").querySelector(".ins-rank-head")?.textContent).toContain("Cost");
     expect(listOf("Claude Code").querySelector(".ins-rank-head")?.textContent).toContain("Weekly limit");
@@ -365,11 +431,14 @@ describe("Insights: a plan, an API key, no reading", () => {
 
   it("measures item and helper rows as the engine measures a step: one price-weighted part of Tokama's use for the whole list", async () => {
     render({}, noReading);
-    // Step view: the helpers row carries the engine's own part (2.4%), as a step row carries its own.
-    expect(valuesIn(listOf("Claude Code"))).toEqual(["40%", "30%", "2%"]);
+    // Workflow view: the helpers row carries the engine's own part (2.4%), as a workflow row carries its steps' parts together.
+    expect(valuesIn(listOf("Claude Code"))).toEqual(["70%", "2%"]);
     await click($$('[role="radio"]').find((radio) => radio.textContent?.includes("Item")) ?? null);
     // Item view: the item's own part (900k tokens = 18% in the fixture), and the same helpers row.
-    expect(valuesIn(listOf("Claude Code"))).toEqual(["18%", "2%"]);
+    expect(valuesIn(listOf("Claude Code"))[0]).toBe("18%");
+    expect(valuesIn(listOf("Claude Code"))).toHaveLength(LIST_ROWS);
+    await click(listOf("Claude Code").querySelector(".ins-rank-more .btn"));
+    expect(valuesIn(listOf("Claude Code")).at(-1)).toBe("2%");
   });
 
   it("says what retries cost with an API key from the cost of every retry, also one under no cause", () => {
@@ -384,7 +453,7 @@ describe("Insights: a plan, an API key, no reading", () => {
     expect($(".ins-list .split-bar")).toBeNull();
     expect(listOf("Claude Code").querySelector(".ins-list-text")?.textContent).toBe("no limit reading yet · Tokama's part of it is not known for this tool, so rows are a share of what Tokama used on it");
     expect(listOf("Claude Code").querySelector(".ins-rank-head")?.textContent).toContain("Of Tokama's use");
-    expect(valuesIn(listOf("Claude Code"))).toEqual(["40%", "30%", "2%"]);
+    expect(valuesIn(listOf("Claude Code"))).toEqual(["70%", "2%"]);
     expect(valuesIn(listOf("Codex CLI"))).toEqual(["66%"]);
     expect(valuesIn(listOf("Ollama"))).toEqual(["404k"]);
   });
@@ -455,14 +524,14 @@ describe("Insights: the AI tool filter", () => {
     expect(text(".ins-forecast-line")).toBe("At this pace you stay under your Codex CLI weekly limit: about 88% at the reset Sat 06:00");
     expect(meters()).toEqual([["Weekly", "30%, ok"]]);
     expect($$(".ins-list")).toHaveLength(1);
-    expect(rankNames()).toEqual(["Plan and build · Review", "Outside Tokama"]);
+    expect(rankNames()).toEqual(["Plan and build", "Outside Tokama"]);
     expect($(".ins-sentence")).toBeNull();
     expect($(".ins-models")).toBeNull();
   });
 
   it("counts tokens for a tool without limits", () => {
     render({ tool: "ollama" });
-    expect(rankNames()).toEqual(["Emergency investigator · Triage"]);
+    expect(rankNames()).toEqual(["Emergency investigator"]);
     expect(rankValue(rankRows()[0])).toBe("404k");
     expect($(".ins-rank-head")?.textContent).toContain("Tokens");
   });

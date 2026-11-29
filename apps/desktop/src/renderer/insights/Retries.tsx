@@ -6,7 +6,8 @@ import { AgentRing } from "../agent/AgentRing.js";
 import { cliName } from "../model.js";
 import { BackendMark } from "../ui/agent.js";
 import { measure } from "./ranking-model.js";
-import { formatCost, formatTokens, isPayPerUse, limitShare, workflowName } from "./usage-model.js";
+import { formatCost, formatTokens, isPayPerUse, limitShare } from "./usage-model.js";
+import { WorkflowName } from "./WorkflowName.js";
 
 type Week = NonNullable<UsageReport["week"]>;
 type Retry = Week["retries"][number];
@@ -87,7 +88,7 @@ export function Retries({ report, only, setup }: RetriesProps) {
                           )}
                         </span>
                         <span role="cell" className="ins-cut muted">
-                          {workflowName(cause.templateId, setup)} · {stepName(cause.templateId, cause.stepId)}
+                          <WorkflowName templateId={cause.templateId} setup={setup} /> · {stepName(cause.templateId, cause.stepId)}
                         </span>
                         <span role="cell">
                           <AgentRing agentId={cause.agentId} agents={setup?.agents ?? []} />

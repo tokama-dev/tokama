@@ -8,7 +8,7 @@ import { formatDuration } from "../format/duration.js";
 import { shortModel } from "../format/model.js";
 import { BackendMark } from "../ui/agent.js";
 import { firstTry, perRunOf } from "./model-record.js";
-import { workflowName } from "./usage-model.js";
+import { WorkflowName } from "./WorkflowName.js";
 
 const TEXT = {
   title: "Same step, different model",
@@ -68,7 +68,7 @@ export function ModelTable({ report, only, setup }: ModelTableProps) {
               <div key={`${group.templateId}:${group.stepId}`} role="rowgroup" className="ins-model-group">
                 <div role="row" className="ins-model-title">
                   <span role="rowheader">
-                    {workflowName(group.templateId, setup)} · {group.stepName}
+                    <WorkflowName templateId={group.templateId} setup={setup} /> · {group.stepName}
                   </span>
                   {agentId !== undefined && <AgentRing agentId={agentId} agents={setup?.agents ?? []} />}
                 </div>

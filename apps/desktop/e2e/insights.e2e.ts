@@ -40,36 +40,51 @@ flow("shows plan usage in a tool's tooltip, then the Usage tab: forecast, limits
   await expect.poll(() => page.locator('.ins-limits [role="meter"]').count(), { message: "a meter per window" }).toBe(4);
   await expect.poll(() => page.locator('.ins-limits [role="meter"]').evaluateAll((meters) => meters.map((meter) => meter.getAttribute("aria-valuetext")))).toContain("82%, near limit");
   await expect.poll(() => page.locator(".ins-list-head").first().innerText(), { message: "Tokama, outside Tokama and what is left" }).toMatch(/Claude Code[\s\S]*Tokama\s*~\d+%[\s\S]*Outside Tokama\s*~\d+%[\s\S]*Left\s*\d+%/);
-  // The ranking: steps with their agent and model; a plan user sees shares of a limit, never dollars.
-  await expect.poll(() => page.locator('.ins-rank [role="row"]').count(), { message: "ranking rows" }).toBeGreaterThan(5);
-  await expect.poll(() => page.locator(".ins-list").first().innerText()).toMatch(/Plan and build · Build[\s\S]*Local builder/);
+  // The usage tree: every workflow closed at first, an icon in its tag colour before its name; a plan user sees shares of a limit, never dollars.
+  const tree = page.locator('.ins-list [role="treegrid"]').first();
+  await expect.poll(() => tree.locator('[role="row"][aria-level="1"]').count(), { message: "the tree's top rows" }).toBeGreaterThan(2);
+  expect(await tree.locator('[aria-expanded="true"]').count(), "every workflow starts closed").toBe(0);
+  const workflow = tree.locator('[role="row"][aria-level="1"]', { hasText: "Plan and build" });
+  await expect.poll(() => workflow.locator(".ins-wf > svg").count(), { message: "an icon before the workflow's name" }).toBe(1);
+  expect(await workflow.locator(".ins-wf > svg").getAttribute("data-tag"), "the tag colour").not.toBeNull();
+  expect(await workflow.locator(".ins-wf").innerText()).toBe("Plan and build");
   expect(await page.locator(".ins-body").innerText()).not.toMatch(/\$\d/);
   await expect.poll(() => page.locator(".ins-sentence").first().innerText(), { message: "what retries took" }).toMatch(/^Retries took about \d+(\.\d)?% of the Claude Code weekly limit/);
-  await expect.poll(() => page.locator(".ins-models").innerText(), { message: "the model table" }).toMatch(/Plan and build · Build[\s\S]*sonnet 5\.5[\s\S]*opus 5\.5/);
+  await expect.poll(() => page.locator(".ins-models").innerText(), { message: "the model table" }).toMatch(/Plan and build\s*· Build[\s\S]*sonnet 5\.5[\s\S]*opus 5\.5/);
+  expect(await page.locator(".ins-models .ins-wf > svg").count(), "an icon before each workflow's name").toBeGreaterThan(0);
   await page.mouse.move(0, 0);
   await screenshot("7-insights-usage-1440");
 
-  // A step opens to its items, and an item opens its drawer.
-  await page.locator('.ins-rank [aria-expanded="false"]').first().click();
-  await expect.poll(() => page.locator(".ins-rank-sub").count(), { message: "the step's items" }).toBeGreaterThan(0);
-  await page.locator(".ins-rank-sub .btn").first().click();
+  // A click opens a workflow to its steps, with their agent and model, and the keyboard walks the rows: down to a step, right to open it and right again to its first item.
+  await workflow.click();
+  await expect.poll(() => tree.locator('[role="row"][aria-level="2"]').count(), { message: "the workflow's steps" }).toBeGreaterThan(1);
+  await expect.poll(() => tree.innerText()).toMatch(/Plan[\s\S]*Architect[\s\S]*opus 5\.5[\s\S]*Build[\s\S]*sonnet 5\.5/);
+  await page.keyboard.press("ArrowDown");
+  const focusedRow = () => page.evaluate(() => document.activeElement?.closest("[data-tree-key]")?.getAttribute("aria-level") ?? "none");
+  await expect.poll(focusedRow, { message: "focus on the first step" }).toBe("2");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => tree.locator('[role="row"][aria-level="3"]').count(), { message: "the step's items" }).toBeGreaterThan(0);
+  await page.mouse.move(0, 0);
+  await screenshot("10-insights-usage-tree-open");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(focusedRow, { message: "focus on the first item" }).toBe("3");
+  // Enter on an item opens it in its drawer.
+  await page.keyboard.press("Enter");
   await page.locator(".drawer, .expanded").first().waitFor();
   await open.click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
 
-  // Grouping and the week.
-  await page.getByRole("radio", { name: "Workflow" }).click();
-  await expect.poll(() => page.locator(".ins-rank-name").allInnerTexts()).toContain("Plan and build");
-  // The Item view: each agent once as an icon in its ring and a name, the AI tool once per row, no "≈ $" for a plan user.
+  // The Item view: the workflow with its icon, each agent once as an icon in its ring and a name, the AI tool once per row, no "≈ $" for a plan user.
   await page.getByRole("radio", { name: "Item" }).click();
   await expect.poll(() => page.locator(".ins-rank-agents .ag-ring").count()).toBeGreaterThan(0);
+  await expect.poll(() => page.locator('.ins-rank[data-group="item"] .ins-wf > svg').count(), { message: "an icon before each workflow's name" }).toBeGreaterThan(0);
   // One row per item, no Model column, one list per AI tool.
   expect(await page.locator(".ins-rank .ins-model").count()).toBe(0);
   expect(await page.locator(".ins-list").count()).toBeGreaterThan(1);
   expect(await page.locator(".ins-list").first().innerText()).not.toMatch(/≈|\$/);
   await page.mouse.move(0, 0);
   await screenshot("9-insights-usage-item-view");
-  await page.getByRole("radio", { name: "Step" }).click();
+  await page.getByRole("radio", { name: "Workflow" }).click();
   await page.getByRole("radio", { name: /Last week/ }).click();
   await expect.poll(() => page.locator("#ins-use-title + .muted").innerText()).toMatch(/^last week/);
   await page.getByRole("radio", { name: /This week/ }).click();

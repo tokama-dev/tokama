@@ -1,20 +1,20 @@
 // The lists of "What uses the weekly limits": one list per AI tool, each with its own measure, bar
 // scale and order, because a bar and a sort only mean something inside one measure. A tool's rows
-// (the report's steps, grouped as the person chose) are measured in the one thing that means
+// (the report's steps as a tree of workflow, step and item, or its items as a flat list) are measured in the one thing that means
 // something for the tool: a part of its own limit, a part of Tokama's use (no split known), money
 // (pay per use) or tokens (a local model, which has no limit). Rows of two tools never share a list.
-import type { AiCliId, CliPlan, Setup, UsageReport } from "@tokama/core";
+import type { AiCliId, CliPlan, UsageReport } from "@tokama/core";
 import { cliName } from "../model.js";
-import { formatCost, formatTokens, isPayPerUse, limitShare, liveWindows, usePercent, workflowName } from "./usage-model.js";
+import { formatCost, formatTokens, isPayPerUse, limitShare, liveWindows, usePercent } from "./usage-model.js";
 
 type Week = NonNullable<UsageReport["week"]>;
 type StepRow = Week["steps"][number];
 
-export type Group = "step" | "workflow" | "item";
+export type Group = "workflow" | "item";
 /** What a row is measured in. */
 export type Unit = "limit" | "use" | "cost" | "tokens";
 
-/** A list shows this many rows, then "Show all". */
+/** A list shows this many workflows (or item rows), then "Show all". */
 export const LIST_ROWS = 8;
 
 export interface Measure {
@@ -30,20 +30,43 @@ export interface SubRow extends Measure {
   readonly facts: string;
 }
 
+/** A row of its own: an item (Item view), the Tokama helpers of one model, or what ran outside Tokama. */
 export interface Row extends Measure {
   readonly key: string;
-  readonly kind: "step" | "workflow" | "item" | "helpers" | "outside";
+  readonly kind: "item" | "helpers" | "outside";
   readonly cliId: AiCliId;
   readonly name: string;
-  /** The agents of the row, each once: one for a step, several for a workflow or an item. */
+  /** The workflow of an item row. */
+  readonly templateId?: string;
+  /** The agents of an item row, each once. */
   readonly agentIds?: readonly string[];
-  /** The model's full id, for a step or helpers row. */
+  /** The model's full id, for a helpers row. */
   readonly model?: string;
   readonly itemId?: string;
   readonly facts: string;
-  readonly items?: readonly SubRow[];
+}
+
+/** A step of a workflow on one agent and model, with the items that used most of it. */
+export interface StepNode extends Measure {
+  readonly key: string;
+  readonly stepName: string;
+  readonly agentId: string;
+  readonly cliId: AiCliId;
+  /** The model's full id. */
+  readonly model: string;
+  readonly facts: string;
+  readonly items: readonly SubRow[];
   /** Items past the five listed: how many, and what they took together. */
   readonly more?: { readonly count: number; readonly text: string };
+}
+
+/** A workflow's use of one AI tool: its steps summed. */
+export interface WorkflowNode extends Measure {
+  readonly key: string;
+  readonly templateId: string;
+  readonly cliId: AiCliId;
+  readonly facts: string;
+  readonly steps: readonly StepNode[];
 }
 
 /** What the heading line of a list says: where the limit stands, or why there is none. */
@@ -56,7 +79,9 @@ export interface ToolList {
   readonly heading: Heading;
   /** The column head of the measure: "Weekly limit", "Of Tokama's use", "Tokens", "Cost". */
   readonly header: string;
-  /** Every row of the tool, most first; the list shows the first `LIST_ROWS` until asked for all. */
+  /** The tree of the Workflow view, most used first; the list shows the first `LIST_ROWS` until asked for all. Empty in the Item view. */
+  readonly workflows: readonly WorkflowNode[];
+  /** The Item view's rows and the helpers, most first (the list shows the first `LIST_ROWS` of the items); in the Workflow view only the helpers, after the workflows. */
   readonly rows: readonly Row[];
   /** "Outside Tokama": the last row, on the list's bar scale. */
   readonly outside?: Row;
@@ -66,6 +91,10 @@ export interface ToolList {
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 const runsFacts = (runs: number, itemCount: number): string => `${plural(runs, "run")} · ${plural(itemCount, "item")}`;
+
+/** The most item rows a week report carries: at this many, a count taken from them can be a lower bound. */
+const REPORT_ITEM_CAP = 50;
+const itemsText = (count: number, atLeast: boolean): string => (atLeast ? `${count}+ items` : plural(count, "item"));
 
 interface Source {
   readonly cliId: AiCliId;
@@ -88,7 +117,9 @@ export function measure(source: Source, plan: CliPlan | undefined): Measure {
 const sum = (rows: readonly (number | undefined)[]): number => rows.reduce<number>((total, value) => total + (value ?? 0), 0);
 const known = (values: readonly (number | undefined)[]): number | undefined => (values.some((value) => value !== undefined) ? sum(values) : undefined);
 
-function stepRow(step: StepRow, plan: CliPlan | undefined, setup: Setup | undefined): Row {
+const byValue = <T extends { readonly value: number; readonly key: string }>(a: T, b: T): number => b.value - a.value || (a.key < b.key ? -1 : 1);
+
+function stepNode(step: StepRow, plan: CliPlan | undefined): StepNode {
   const own = measure(step, plan);
   const itemMeasure = (item: StepRow["items"][number]): Measure =>
     measure({ cliId: step.cliId, tokens: item.tokens, sharePercent: item.sharePercent, costUsd: item.costUsd, costEstimated: step.costEstimated, tokamaPercent: item.tokamaPercent }, plan);
@@ -99,10 +130,9 @@ function stepRow(step: StepRow, plan: CliPlan | undefined, setup: Setup | undefi
   return {
     ...own,
     key: `step:${step.templateId}:${step.stepId}:${step.agentId}:${step.cliId}:${step.model}`,
-    kind: "step",
     cliId: step.cliId,
-    name: `${workflowName(step.templateId, setup)} · ${step.stepName}`,
-    agentIds: [step.agentId],
+    stepName: step.stepName,
+    agentId: step.agentId,
     model: step.model,
     facts: runsFacts(step.runs, step.itemCount),
     items,
@@ -110,10 +140,11 @@ function stepRow(step: StepRow, plan: CliPlan | undefined, setup: Setup | undefi
   };
 }
 
-function workflowRows(steps: readonly StepRow[], plan: CliPlan | undefined, setup: Setup | undefined): Row[] {
+/** The tree of one tool's steps: a node per workflow, its steps under it, each level most used first. */
+function workflowNodes(steps: readonly StepRow[], items: Week["items"], plan: CliPlan | undefined): WorkflowNode[] {
   const groups = new Map<string, StepRow[]>();
   for (const step of steps) groups.set(step.templateId, [...(groups.get(step.templateId) ?? []), step]);
-  return [...groups.values()].map((group): Row => {
+  return [...groups.values()].map((group): WorkflowNode => {
     const first = group[0]!;
     const own = measure(
       {
@@ -129,13 +160,13 @@ function workflowRows(steps: readonly StepRow[], plan: CliPlan | undefined, setu
     return {
       ...own,
       key: `workflow:${first.templateId}:${first.cliId}`,
-      kind: "workflow",
+      templateId: first.templateId,
       cliId: first.cliId,
-      name: workflowName(first.templateId, setup),
-      agentIds: [...new Set(group.map((step) => step.agentId))],
-      facts: runsFacts(sum(group.map((step) => step.runs)), Math.max(...group.map((step) => step.itemCount))),
+      // Steps of one workflow can run on different items, so the items are counted once, from the item rows.
+      facts: `${plural(sum(group.map((step) => step.runs)), "run")} · ${itemsText(items.filter((item) => item.cliId === first.cliId && item.templateId === first.templateId).length, items.length >= REPORT_ITEM_CAP)}`,
+      steps: group.map((step) => stepNode(step, plan)).sort(byValue),
     };
-  });
+  }).sort(byValue);
 }
 
 /** The heading of a tool's list: the split bar when Tokama knows its part of the limit, else one sentence saying why not. */
@@ -163,7 +194,7 @@ function urgency(plan: CliPlan | undefined, cliId: AiCliId, now: number): number
 }
 
 /** The lists for the picked AI tool (all tools when `only` is undefined), most urgent tool first. */
-export function listsOf(week: Week, clis: readonly CliPlan[], group: Group, only: AiCliId | undefined, setup: Setup | undefined, now: number): ToolList[] {
+export function listsOf(week: Week, clis: readonly CliPlan[], group: Group, only: AiCliId | undefined, now: number): ToolList[] {
   const plans = new Map(clis.map((plan) => [plan.cliId, plan]));
   const cliIds = new Set<AiCliId>([...week.steps.map((s) => s.cliId), ...week.items.map((i) => i.cliId), ...week.helpers.map((h) => h.cliId)]);
   const lists: ToolList[] = [];
@@ -171,8 +202,7 @@ export function listsOf(week: Week, clis: readonly CliPlan[], group: Group, only
     const plan = plans.get(cliId);
     const steps = week.steps.filter((step) => step.cliId === cliId);
     const rows: Row[] = [];
-    if (group === "step") rows.push(...steps.map((step) => stepRow(step, plan, setup)));
-    if (group === "workflow") rows.push(...workflowRows(steps, plan, setup));
+    const workflows = group === "workflow" ? workflowNodes(steps, week.items, plan) : [];
     if (group === "item") {
       for (const item of week.items.filter((entry) => entry.cliId === cliId)) {
         rows.push({
@@ -181,6 +211,7 @@ export function listsOf(week: Week, clis: readonly CliPlan[], group: Group, only
           kind: "item",
           cliId,
           name: item.title,
+          templateId: item.templateId,
           itemId: item.itemId,
           agentIds: item.agents,
           facts: plural(item.runs, "run"),
@@ -198,20 +229,22 @@ export function listsOf(week: Week, clis: readonly CliPlan[], group: Group, only
         facts: plural(helper.calls, "call"),
       });
     }
-    rows.sort((a, b) => b.value - a.value || (a.key < b.key ? -1 : 1));
+    rows.sort(byValue);
     const limit = week.limits.find((entry) => entry.cliId === cliId);
     const outside: Row | undefined =
       limit?.outsidePercent === undefined || isPayPerUse(plan)
         ? undefined
         : { unit: "limit", value: limit.outsidePercent, text: limitShare(limit.outsidePercent), key: `outside:${cliId}`, kind: "outside", cliId, name: "Outside Tokama", facts: "your own sessions" };
-    if (rows.length === 0 && outside === undefined) continue;
+    const first = workflows[0] ?? rows[0] ?? outside;
+    if (first === undefined) continue;
     lists.push({
       cliId,
       heading: headingOf(plan, cliId, limit),
-      header: HEADERS[(rows[0] ?? outside)!.unit],
+      header: HEADERS[first.unit],
+      workflows,
       rows,
       ...(outside !== undefined && { outside }),
-      scale: Math.max(0, ...rows.map((row) => row.value), outside?.value ?? 0),
+      scale: Math.max(0, ...workflows.map((node) => node.value), ...rows.map((row) => row.value), outside?.value ?? 0),
     });
   }
   return lists.sort((a, b) => urgency(plans.get(a.cliId), a.cliId, now) - urgency(plans.get(b.cliId), b.cliId, now) || cliName(a.cliId).localeCompare(cliName(b.cliId)));
