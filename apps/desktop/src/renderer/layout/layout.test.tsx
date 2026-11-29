@@ -196,10 +196,30 @@ describe("a narrow window", () => {
     expect(fake.saveLayout).not.toHaveBeenCalled();
   });
 
-  it("limits the sidebar edge so the main area keeps its room", async () => {
-    await mount();
+  it("keeps the dragged width of a squeezed sidebar and shows it when the window has room", async () => {
+    const fake = await mount();
     await resizeWindow(800);
-    expect(edge("sidebar").getAttribute("aria-valuemax")).toBe("320");
+    const sidebar = edge("sidebar");
+    await pointer(sidebar, "pointerdown", 324);
+    await pointer(sidebar, "pointermove", 900);
+    expect(widths()[0]).toBe("320px");
+    await pointer(sidebar, "pointerup", 900);
+    expect(fake.saveLayout).toHaveBeenLastCalledWith({ sidebar: { width: 360, collapsed: false } });
+    await resizeWindow(1440);
+    expect(widths()[0]).toBe("360px");
+  });
+
+  it("keeps the dragged width of a squeezed drawer and shows it when the window has room", async () => {
+    const fake = await mount();
+    await openDrawer();
+    await resizeWindow(1100);
+    const drawer = edge("drawer");
+    await pointer(drawer, "pointerdown", 1000);
+    await pointer(drawer, "pointermove", 940);
+    await pointer(drawer, "pointerup", 940);
+    expect(fake.saveLayout).toHaveBeenLastCalledWith({ drawer: { width: 416 } });
+    await resizeWindow(1440);
+    expect(widths()[1]).toBe("416px");
   });
 });
 
