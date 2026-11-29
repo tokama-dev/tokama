@@ -385,7 +385,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               )}
             </div>
             {shown && (
-              <p className="np-steps">
+              <div className="np-steps">
                 <span className="visually-hidden">{TEXT.steps}: </span>
                 {stepSegments(shown, setup.agents).map((segment, index) => (
                   <span key={index} className="np-step">
@@ -412,7 +412,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                     )}
                   </span>
                 ))}
-              </p>
+              </div>
             )}
             {problems.map((problem) => (
               <ToolProblemLine key={problem.text} className="np-tool-problem" text={problem.text} cliId={problem.cliId} state={problem.state} agent={problem.agents[0]} onOpenAgent={onOpenAgent} />

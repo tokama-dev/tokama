@@ -60,11 +60,13 @@ export interface AgentToolProps {
   readonly onChanged: () => void;
   /** A save starts (true) or ends (false); the page keeps its other buttons off for the time between. */
   readonly onBusy?: ((busy: boolean) => void) | undefined;
+  /** Something else on the page (Reset) is writing this agent's file: the lists wait. */
+  readonly blocked?: boolean | undefined;
   /** Shown under the model field: what the agent's runs on each model came to. */
   readonly children?: ReactNode;
 }
 
-export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged, onBusy, children }: AgentToolProps) {
+export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged, onBusy, blocked = false, children }: AgentToolProps) {
   // What was just saved shows at once; it gives way to the file's values when the agents are read again.
   const [after, setAfter] = useState<{ readonly cliId: AiCliId; readonly model: string } | undefined>(undefined);
   useEffect(() => setAfter(undefined), [fromFile.cliId, fromFile.model]);
@@ -100,12 +102,12 @@ export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged,
 
   const pickTool = (cliId: string) => {
     const target = clis?.find((entry) => entry.cliId === cliId);
-    if (busy || target === undefined || target.cliId === agent.cliId || target.defaultModel === undefined) return;
+    if (busy || blocked || target === undefined || target.cliId === agent.cliId || target.defaultModel === undefined) return;
     const model = target.defaultModel;
     void save(target.cliId, model, (builtIn) => (builtIn ? TEXT.savedCopy(agent.name) : TEXT.saved) + TEXT.newModel(model, toolName(target.cliId)));
   };
   const pickModel = (model: string) => {
-    if (busy || model === agent.model) return;
+    if (busy || blocked || model === agent.model) return;
     void save(agent.cliId, model, (builtIn) => (builtIn ? TEXT.savedCopy(agent.name) : TEXT.saved));
   };
 

@@ -216,9 +216,9 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
       </header>
       <p className="agent-stored">
         {TEXT.stored} <span className="mono">{agent.source}</span> · {ownerLabel(agent.owner, agent.replacesBuiltin)}
-        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={onChanged} disabled={saving} />}
+        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={onChanged} disabled={saving} onBusy={setSaving} />}
       </p>
-      <AgentTool bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged} onBusy={setSaving}>
+      <AgentTool bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged} onBusy={setSaving} blocked={saving}>
         <ModelRecords agentId={agent.id} report={report} />
       </AgentTool>
       <Field label={TEXT.whereItRuns}>
@@ -241,11 +241,17 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
 }
 
 /** "Reset to built-in": removes the personal copy of a built-in agent, after one question. Only that file goes. */
-function Reset({ bridge, agent, onChanged, disabled }: { readonly bridge: TokamaBridge; readonly agent: AgentDetail; readonly onChanged: () => void; readonly disabled: boolean }) {
+function Reset({ bridge, agent, onChanged, disabled, onBusy }: { readonly bridge: TokamaBridge; readonly agent: AgentDetail; readonly onChanged: () => void; readonly disabled: boolean; readonly onBusy: (busy: boolean) => void }) {
   const [asking, setAsking] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const reset = async () => {
+    if (resetting) return;
+    setResetting(true);
+    onBusy(true);
     const reply = await bridge.command({ type: "reset_agent", agentId: agent.id }).catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
+    setResetting(false);
+    onBusy(false);
     if (reply.ok) onChanged();
     else {
       setAsking(false);
