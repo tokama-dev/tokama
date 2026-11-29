@@ -223,6 +223,11 @@ export interface RunLoop {
   /** Settles when the item's loop waits for the engineer or has ended, and its finish action has ended. */
   settled(itemId: ItemId): Promise<void>;
   /**
+   * For engine shutdown, before it drains other work: aborts restart recovery and stops the loop
+   * from starting any item. Runs that are going keep going until close(). Safe to call twice.
+   */
+  stopStarting(): void;
+  /**
    * For engine shutdown: stops every running agent and check and waits for the loops, recording
    * nothing more than a stopped call's usage, so the next start's recovery asks Retry step / Stop.
    * Commands are refused after.
@@ -2004,6 +2009,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       endItem(itemId, "stopped", "Stopped by the engineer.");
       forget(itemId);
       return ok(null);
+    },
+
+    stopStarting() {
+      closing = true;
+      recoveryAbort.abort();
     },
 
     async close() {

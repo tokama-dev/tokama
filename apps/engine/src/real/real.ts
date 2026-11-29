@@ -426,6 +426,11 @@ export class RealEngine {
     return ok(reads);
   }
 
+  /** Called first on shutdown: recovery stops and no item starts while the engine drains; close() does the rest. */
+  stopStarting(): void {
+    this.loop.stopStarting();
+  }
+
   /** Stops running agents and checks without recording an end; the next start asks Retry step / Stop. */
   async close(): Promise<void> {
     // A health check still running holds commands and temp folders: it is told to stop first, so it ends while the rest closes.
