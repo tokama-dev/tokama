@@ -899,6 +899,60 @@ describe("a delete while a batch is listed but not posted", () => {
     expect(events()).toHaveLength(1);
   });
 
+  it("posts nothing when the delete comes while the pass is in its forget step", async () => {
+    const { sender, events, state, fake } = setup();
+    // Connected before the entries, so the forget step and the send are due together.
+    sender.connected();
+    await share(sender);
+    record(2);
+    let release: () => void = () => undefined;
+    let held = false;
+    state.client = {
+      ...fake.client,
+      query: async (query: { type: string }) => {
+        if (query.type === "diagnostics_settings" && !held) {
+          held = true;
+          await new Promise<void>((done) => (release = done));
+        }
+        return fake.client.query(query as never);
+      },
+    } as unknown as EngineClient;
+    await advance(FIRST_SEND_MS);
+    expect(held).toBe(true);
+    const deleted = sender.deleting(async () => fake.client.command({ type: "diagnostics_delete", ids: store.list().entries.map((entry) => entry.id) }));
+    state.client = fake.client;
+    release();
+    await deleted;
+    await advance(SEND_INTERVAL_MS * 2);
+    expect(events()).toHaveLength(0);
+    expect(store.list().entries).toHaveLength(0);
+  });
+
+  it("lets a request that is already out finish when turning off with a forget request, and forgets after it", async () => {
+    const { sender, state, events, forgets, posts } = setup();
+    await share(sender);
+    record(2);
+    sender.connected();
+    let signal: AbortSignal | undefined;
+    let release: () => void = () => undefined;
+    state.reply = async (options) => {
+      if (options.expect === "ok") return ok<PostReply | null>(null);
+      signal = options.signal;
+      await new Promise<void>((done) => (release = done));
+      return ok<PostReply | null>({ id: "r_1", accepted: 2, dropped: 0 });
+    };
+    await advance(FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    const off = sender.setAnswer("dont_share", { forget: true });
+    await settle();
+    expect(signal?.aborted).toBe(false);
+    expect(forgets()).toHaveLength(0);
+    release();
+    expect(await off).toEqual({ ok: true, forget: "done" });
+    expect(posts.map((call) => call.url)).toEqual([TELEMETRY_URLS.events.href, TELEMETRY_URLS.forget.href]);
+    expect(Object.values(store.list().marks).map((mark) => mark.state)).toEqual(["sent", "sent"]);
+  });
+
   it("cancels a request that has not been answered", async () => {
     const { sender, state, events } = setup();
     await share(sender);
