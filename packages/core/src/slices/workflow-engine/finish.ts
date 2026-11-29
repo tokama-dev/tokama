@@ -29,6 +29,8 @@ export interface FinishDeps {
   /** Runs gh. */
   readonly runner: ProcessRunner;
   readonly repo: (id: RepoId) => Repo | undefined;
+  /** Where a note about something Discard left behind goes. */
+  readonly log?: (message: string) => void;
   /** argv that starts gh. Default: `["gh"]`. */
   readonly ghCommand?: readonly [string, ...string[]];
   /** The SSH agent socket, given to a push to an SSH remote and to nothing else. */
@@ -289,11 +291,15 @@ export function createFinisher(deps: FinishDeps): Finisher {
         // one the agent changed too: the engineer decided, so nothing is kept as evidence now.
         const folder = dirname(worktreePath(repo.path, worktree));
         for (const read of item.reads ?? []) {
-          const other = deps.repo(read.repoId);
-          if (other === undefined) continue;
           // A repo that cannot be reached must not keep the engineer from discarding the item: the
-          // copy then stays, and so does the folder.
-          await removeReadCopy(git, { repoPath: other.path, path: readCopyPath(folder, read.repoId) });
+          // copy then stays, and so does the folder. The next engine start with the repo back removes both.
+          const other = deps.repo(read.repoId);
+          if (other === undefined) {
+            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: the repo is not set up`);
+            continue;
+          }
+          const removedCopy = await removeReadCopy(git, { repoPath: other.path, path: readCopyPath(folder, read.repoId) });
+          if (!removedCopy.ok) deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: ${cutText(removedCopy.error.message, 200)}`);
         }
         const write = () => discardWorktree(git, repo.path, worktree);
         const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);

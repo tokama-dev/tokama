@@ -360,6 +360,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     aroundRefs: refLedger.around,
     runner: deps.runner,
     repo: deps.repo,
+    ...(deps.log !== undefined && { log: deps.log }),
     ...(deps.ghCommand !== undefined && { ghCommand: deps.ghCommand }),
     ...(deps.sshAuthSock !== undefined && { sshAuthSock: deps.sshAuthSock }),
     ...(deps.localOnly !== undefined && { localOnly: deps.localOnly }),
@@ -650,7 +651,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (ctx.item.reads === undefined) return undefined;
     const copies = copiesOf(ctx.item, worktree);
     if (!copies.ok) return options.problem(copies.error);
-    const stop = (repoId: string, what: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${what} the read-only copy of ${repoId}. The copy is kept in the item's folder until the engine starts again.` });
+    const stop = (repoId: string, what: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${what} the read-only copy of ${repoId}. The copy is kept in the item's folder.` });
     for (const copy of copies.value) {
       const recorded = ctx.item.readCopies?.some((c) => c.repoId === copy.repoId) === true;
       // Made now (nothing of it was recorded: no agent has seen the path), or made again after it was deleted.
@@ -680,13 +681,23 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   const releasing = new Map<ItemId, Promise<void>>();
 
+  /** Whether anything is at the path, a link included. */
+  const isThere = (path: string): boolean => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   /**
    * After an item ended: removes its read-only copies, then its folder once the item's own
-   * worktree is gone too. A copy that changed is evidence while the engineer has not seen the
-   * stop: it stays, and so does the folder. With `seen` (the engine started again after the item
-   * ended) it goes too. Safe to run again: a copy or folder that is gone is done.
+   * worktree is gone too. A copy that changed is evidence: it stays, and so does the folder,
+   * until the engineer discards the item (the finish record says the worktree is gone). Safe to
+   * run again: a copy or folder that is gone is done.
    */
-  const releaseReads = (itemId: ItemId, seen = false): Promise<void> => {
+  const releaseReads = (itemId: ItemId): Promise<void> => {
     const known = releasing.get(itemId);
     if (known !== undefined) return known;
     const run = (async () => {
@@ -706,7 +717,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         }
         const copy = { repoPath: other.path, path: readCopyPath(folder, read.repoId), commit: read.commit };
         const state = await checkReadCopy(git, copy);
-        if (!state.ok || (state.value === "changed" && !seen)) {
+        if (!state.ok || (state.value === "changed" && item.finish?.worktreeRemoved !== true)) {
           kept = true;
           deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was kept: ${state.ok ? "it changed" : detail(state.error)}`);
           continue;
@@ -714,7 +725,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         const removed = await removeReadCopy(git, copy);
         if (!removed.ok) {
           kept = true;
-          deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was not removed: ${detail(removed.error.message)}`);
+          // A removal that raced with Discard's own may fail on a copy that is gone: nothing was kept then.
+          if (isThere(copy.path)) deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was not removed: ${detail(removed.error.message)}`);
         }
       }
       await finisher.settled(itemId);
@@ -1738,7 +1750,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     for (const item of store.list()) {
       if (closing) break;
       // An item that ended while the engine was down (or before its copies went) still has them.
-      if (!item.deleted && item.outcome !== undefined && item.reads !== undefined && item.readCopies !== undefined && item.hostId === store.hostId) void releaseReads(item.id, true);
+      if (!item.deleted && item.outcome !== undefined && item.reads !== undefined && item.readCopies !== undefined && item.hostId === store.hostId) void releaseReads(item.id);
       if (item.deleted || item.outcome !== undefined || item.hostId !== store.hostId || openDecisions(item).length > 0) continue;
       if (!item.steps.some((s) => s.state !== "pending")) void drive(item.id, { kind: "begin" });
       else if (item.currentStepId === undefined) void drive(item.id, { kind: "finish" });
