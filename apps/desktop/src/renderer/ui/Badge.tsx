@@ -1,5 +1,6 @@
 // Counts. Badge: a small mark on an icon button that says the user has to do something: a count, or
-// one "!" when the cause matters more than how many (the button's label says it in words).
+// one "!" when the cause matters more than how many (the button's label says it in words). In red
+// it is the level of a meter instead: "!" near a limit, "✕" at it.
 // StatusCounts: a row of symbol-and-count badges, such as a sidebar row's "⏸ 2 ✕ 1", with their
 // words for screen readers and in a tooltip.
 import { type CSSProperties, useId } from "react";
@@ -8,10 +9,10 @@ import { useHostTip } from "./useTip.js";
 
 export interface BadgeProps {
   readonly count: number;
-  /** Every mark is the one amber look. */
-  readonly tone: "warn";
-  /** "!" in place of the count. */
-  readonly symbol?: "!" | undefined;
+  /** Amber asks you to act; red is a meter's level (an AI tool near or at its limit). */
+  readonly tone: "warn" | "fail";
+  /** A mark in place of the count: "!", or "✕" for a limit reached. */
+  readonly symbol?: string | undefined;
 }
 
 /** Nothing at zero; 1 to 9, then 9+. Hidden from screen readers: the button's label carries the exact count. */

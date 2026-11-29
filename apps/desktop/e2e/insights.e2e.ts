@@ -1,21 +1,26 @@
-// The Insights flows: the rail tooltip and the Usage tab, against the sample engine's 90 days of
+// The Insights flows: a rail tool's tooltip and the Usage tab, against the sample engine's 90 days of
 // usage (apps/engine/src/sample/usage.ts), plus the page on a real engine with no history. Each
 // sample step saves a screenshot, at 1440 and at 1040 pixels wide.
 import { expect } from "vitest";
 import { flow } from "./harness.js";
 
-flow("shows plan usage in the Insights tooltip, then the Usage tab: forecast, limits, what uses each limit, retries and models", async ({ page, screenshot, resize }) => {
-  const insights = page.locator('.rail button[aria-label="Insights"]');
-  // Claude Code is near its weekly limit in the sample: the words are in the tooltip, and the icon has no mark (near is not at).
+flow("shows plan usage in a tool's tooltip, then the Usage tab: forecast, limits, what uses each limit, retries and models", async ({ page, screenshot, resize }) => {
+  const [insights, codex] = [page.locator(".rail-tool").first(), page.locator(".rail-tool").nth(1)];
+  // Claude Code is near its weekly limit in the sample: its ring is red with a "!", and its tooltip has the windows.
   await insights.waitFor();
-  expect(await page.locator(".rail .insights .badge").count()).toBe(0);
   await insights.hover();
-  const tip = page.locator(".insights-tip");
+  const tip = page.locator(".tool-tip");
   await tip.waitFor({ state: "visible" });
-  await expect
-    .poll(() => tip.locator('[role="meter"]').evaluateAll((meters) => meters.map((meter) => `${meter.getAttribute("aria-label")} ${meter.getAttribute("aria-valuetext")}`)), { message: "the tooltip's meters" })
-    .toEqual(["Claude Code Session window 36%, ok", "Claude Code Weekly window 82%, near limit", "Claude Code Fable weekly window 47%, ok", "Codex CLI Weekly window 41%, ok"]);
-  await expect.poll(() => tip.innerText(), { message: "today's items and totals" }).toMatch(/TODAY[\s\S]*Tokens today[\s\S]*Agent time today/i);
+  const meters = (parent: typeof tip) => parent.locator('[role="meter"]').evaluateAll((all) => all.map((meter) => `${meter.getAttribute("aria-label")} ${meter.getAttribute("aria-valuetext")}`));
+  await expect.poll(() => meters(tip), { message: "Claude Code's meters" }).toEqual(["Session window 36%, ok", "Weekly window 82%, near limit", "Fable weekly window 47%, ok"]);
+  expect(await tip.innerText(), "no list of today's items any more").not.toMatch(/Tokens today/i);
+  await page.mouse.move(700, 400);
+  await tip.waitFor({ state: "detached" });
+  await codex.hover();
+  await tip.waitFor({ state: "visible" });
+  await expect.poll(() => meters(tip), { message: "Codex CLI's meters" }).toEqual(["Weekly window 41%, ok"]);
+  await insights.hover();
+  await expect.poll(() => tip.locator(".it-head").innerText(), { message: "back on Claude Code" }).toBe("Claude Code");
   // The pointer rests on the icon: the tooltip stays shown, with no flicker, while the data refreshes.
   const shown: boolean[] = [];
   for (let i = 0; i < 20; i++) {
@@ -84,7 +89,8 @@ flow("shows plan usage in the Insights tooltip, then the Usage tab: forecast, li
 flow(
   "opens Insights on a real engine with no history: the page says what is missing and shows nothing it cannot know",
   async ({ page }) => {
-    await page.locator('.rail button[aria-label="Insights"]').click();
+    // A tool's icon when this machine has one, else the plain Insights icon.
+    await page.locator('.rail-tool, .rail button[aria-label="Insights"]').first().click();
     await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
     // Nothing ran this week, and no limit was read: no forecast and no invented number.
     await page.locator(".ins-empty").waitFor();

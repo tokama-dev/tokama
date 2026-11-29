@@ -27,6 +27,7 @@ import { SharingLine, SharingQuestion, useSharingQuestion } from "./privacy/Shar
 import { CrashPrompt, useCrashPrompt } from "./shell/CrashPrompt.js";
 import { MainArea } from "./shell/MainArea.js";
 import { Rail } from "./shell/Rail.js";
+import { runningTools } from "./shell/rail-tools.js";
 import { runningItems } from "./update/running.js";
 import { UpdateChip } from "./update/UpdateChip.js";
 import { useUpdate } from "./update/useUpdate.js";
@@ -69,7 +70,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   const windowWidth = useWindowWidth();
   // What the main area shows: the board, the Needs you page, Insights or About; Settings takes the whole window.
   const [page, setPage] = useState<"board" | "needs-you" | "insights" | "about" | "settings">("board");
-  // The Settings page to open on: the rail's Settings button opens the default, the tooltip AI CLIs.
+  // The Settings page to open on: the rail's Settings button opens the default; an agent's link opens Agents.
   const [settingsPage, setSettingsPage] = useState<SettingsPage | undefined>(undefined);
   // The agent Settings selects on its Agents page: the one an agent tooltip linked to.
   const [settingsAgent, setSettingsAgent] = useState<AgentTarget | undefined>(undefined);
@@ -88,7 +89,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     },
     [bridge],
   );
-  // The report loads every minute only while someone looks at it: the page, or the rail tooltip.
+  // The report loads every minute only while someone looks at it: the page, or a rail tool's tooltip.
   const [tipShown, setTipShown] = useState(false);
   const usage = useUsage(bridge, connection, usageWindow, page === "insights" || tipShown);
   const crashEntryWaiting = useDiagnosticsWaiting(bridge, connection);
@@ -382,6 +383,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   // Running items block the restart, so the chip's panel lists them.
   const update = useUpdate(bridge);
   const runningNow = useMemo(() => runningItems(items, setup?.templates), [items, setup]);
+  // The rail's AI tool icons breathe while an agent works on them: from every item, not the filtered list.
+  const workingTools = useMemo(() => runningTools(items, setup), [items, setup]);
   const updateView = update === undefined ? undefined : updateChip(update, runningNow.length, onLinux());
   const [updatePanel, setUpdatePanel] = useState(false);
   const updateReady = updateView?.kind === "ready";
@@ -551,15 +554,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           setPage("settings");
         }}
         setup={setup}
-        onSelectItem={(itemId) => {
-          // About hides the drawer: leave it, so the chosen item shows now.
-          if (aboutOpen) setPage("board");
-          setSelectedItemId(itemId);
-        }}
-        onCliSettings={() => {
-          setSettingsPage("ai-clis");
-          setPage("settings");
-        }}
+        running={workingTools}
         crashWaiting={crashMark}
         {...(!panelOpen && (updateView?.kind === "ready" || updateView?.kind === "stalled") && { update: { view: updateView, onActivate: activateUpdate, onOpenNotes: openUpdateNotes } })}
       />

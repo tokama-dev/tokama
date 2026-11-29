@@ -1,23 +1,24 @@
-// The icon rail: panel toggle, Board, Needs you, Insights, Settings, Attention, then the user.
-// A mark on an icon means the user has to do something, never that something exists: a number on
-// Needs you (1 to 9, then 9+), one "!" on any other icon. The reason is in the icon's name and its
-// tooltip. Insights is the one usage entry: hovering or focusing it lists each AI CLI's plan
-// limits, and clicking opens the Insights page; a "!" shows only while a limit is reached. Settings
-// shows a "!" only while a crash report waits for an answer, and then opens on Diagnostics.
+// The icon rail: panel toggle, Board, Needs you, one icon per AI tool, Settings, Attention, then the
+// user. A mark on an icon means the user has to do something, never that something exists: a number
+// on Needs you (1 to 9, then 9+), one "!" on any other icon. The reason is in the icon's name and its
+// tooltip. The AI tools are the usage entry: each has a ring that fills to its fullest plan window (a
+// meter with its own red "!" and "✕", not a call to act), hovering or focusing it shows that tool's
+// plan limits, and clicking opens the Insights page. With no tool set up a plain Insights icon stands
+// in. Settings shows a "!" only while a crash report waits for an answer, and then opens on Diagnostics.
 // Attention is in the rail only while something is broken, and opens a popup with the issues and
 // how to fix them. A ready update shows above the user button while the sidebar is closed. The
 // user button opens About. Needs you opens its page, Settings opens Settings.
-import type { Setup, UsageReport } from "@tokama/core";
+import type { AiCliId, Setup, UsageReport } from "@tokama/core";
 import { type CSSProperties, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { brand } from "../brand/index.js";
-import { railBadge } from "../insights/usage-model.js";
+import { railTools } from "../insights/usage-model.js";
 import type { UpdateChipView } from "../../shared/update.js";
 import { type CliIssue, type HealthProblem } from "../model.js";
 import { UpdateRailIcon } from "../update/UpdateChip.js";
 import { AttentionPopup, attentionName } from "./Attention.js";
-import { InsightsTip } from "./InsightsTip.js";
+import { RailTool } from "./RailTool.js";
 import { Tooltip } from "../ui/Tooltip.js";
-import { useHostTip, useTip } from "../ui/useTip.js";
+import { useHostTip } from "../ui/useTip.js";
 import { AttentionIcon, BoardIcon, InboxIcon, InsightsIcon, PanelIcon, SettingsIcon, UserIcon } from "../ui/icons.js";
 import { Button, type ButtonProps } from "../ui/Button.js";
 import { Badge } from "../ui/Badge.js";
@@ -29,7 +30,7 @@ const TEXT = {
   needsYou: "Needs you",
   outOfDate: "out of date",
   insights: "Insights",
-  usage: "Usage",
+  tools: "AI tools",
   settings: "Settings",
   attention: "Attention",
   crashWaiting: "Tokama stopped unexpectedly. Send the report?",
@@ -49,14 +50,16 @@ export interface RailProps {
   readonly problems?: readonly HealthProblem[];
   /** Attention opened: the issues should be checked again. */
   readonly onAttention?: () => void;
-  /** The plan windows the tooltip lists; undefined until loaded. */
+  /** The plan windows the rings and tooltips show; undefined until loaded. */
   readonly usage?: UsageReport | undefined;
   readonly now?: number;
   /** The Insights page is the open view. */
   readonly insightsOpen?: boolean;
   readonly onInsights?: () => void;
-  /** The tooltip opened (true) or closed (false): its numbers should be current while it shows. */
+  /** Some tool's tooltip opened (true) or the last one closed (false): the numbers should be current while one shows. */
   readonly onInsightsTip?: (shown: boolean) => void;
+  /** The agents working on each AI tool now, by name. */
+  readonly running?: ReadonlyMap<AiCliId, readonly string[]>;
   /** About is the open view; the Board button then leads back. */
   readonly aboutOpen: boolean;
   /** The Needs you page is the open view. */
@@ -65,12 +68,8 @@ export interface RailProps {
   readonly onNeedsYou: () => void;
   readonly onAbout: () => void;
   readonly onSettings: () => void;
-  /** The setup: the tooltip names agents and shows Claude Code's login and version from it. */
+  /** The setup: which AI tools are installed, and each one's login and version. */
   readonly setup?: Setup | undefined;
-  /** An item in the tooltip's Today list was chosen. */
-  readonly onSelectItem?: (itemId: string) => void;
-  /** The tooltip's Settings link: the AI CLIs settings. */
-  readonly onCliSettings?: () => void;
   /** A crash report waits for an answer and asking after a crash is on: Settings shows "!". */
   readonly crashWaiting?: boolean;
   /** A ready update, shown above the user button while the sidebar is closed (its chip shows there when it is open). */
@@ -78,6 +77,9 @@ export interface RailProps {
 }
 
 export { TIP_CLOSE_MS, TIP_OPEN_MS } from "../ui/useTip.js";
+
+/** No agent works on the tool. */
+const NONE: readonly string[] = [];
 
 /** "Needs you · 2", or just "Needs you" when there are none. */
 const withCount = (label: string, count: number) => (count > 0 ? `${label} · ${count}` : label);
@@ -161,33 +163,24 @@ function AttentionButton({ issues, problems, onOpen, returnFocus }: AttentionBut
   );
 }
 
-export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, problems = [], onAttention, usage, now = Date.now(), insightsOpen = false, onInsights, onInsightsTip, aboutOpen, needsYouOpen, onBoard, onNeedsYou, onAbout, onSettings, setup, onSelectItem, onCliSettings, crashWaiting = false, update }: RailProps) {
-  const tipId = useId();
+export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, problems = [], onAttention, usage, now = Date.now(), insightsOpen = false, onInsights, onInsightsTip, running, aboutOpen, needsYouOpen, onBoard, onNeedsYou, onAbout, onSettings, setup, crashWaiting = false, update }: RailProps) {
   const attention = issues.length + problems.length;
   const boardButton = useRef<HTMLButtonElement>(null);
-  // The Insights tooltip. Its own state, not a CSS :hover, decides when it shows: the wrapper holds
-  // the button and the tooltip, so moving between them keeps it open, and short delays absorb the
-  // enter and leave events a pointer sends at an edge, so it never flickers. Escape or a click
-  // closes it until the pointer or the focus comes back. It stays closed while the Insights page is
-  // open, which shows the same numbers.
-  const tip = useTip(onInsightsTip, insightsOpen);
-  const insightsButton = useRef<HTMLButtonElement>(null);
-  // Closing the tooltip while focus is on one of its buttons hands focus back to Insights, so it
-  // never falls to the page; an item drawer then also returns focus there when it closes.
-  const closeTip = useCallback(() => {
-    if (insightsButton.current?.parentElement?.contains(document.activeElement) === true) insightsButton.current.focus();
-    tip.dismiss();
-  }, [tip.dismiss]);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeTip();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [closeTip]);
-  const limitCause = railBadge(usage, issues, now);
+  // The usage reloads while any tool's tooltip shows. Each tool opens and closes its own, and moving
+  // from one to the next closes the first after the second opens, so the rail reports only the
+  // change between "some tooltip shows" and "none does".
+  const shownTips = useRef(new Set<AiCliId>());
+  const tipHeard = useRef(onInsightsTip);
+  tipHeard.current = onInsightsTip;
+  const onTip = useCallback((cliId: AiCliId, shown: boolean) => {
+    const tips = shownTips.current;
+    const before = tips.size > 0;
+    if (shown) tips.add(cliId);
+    else tips.delete(cliId);
+    if (tips.size > 0 !== before) tipHeard.current?.(tips.size > 0);
+  }, []);
+  const tools = railTools(usage, setup, issues);
   const settingsLabel = withCause(TEXT.settings, crashWaiting ? TEXT.crashWaiting : undefined);
-  const insightsLabel = withCause(TEXT.insights, limitCause);
   const needsYouLabel = needsYou === undefined ? `${TEXT.needsYou} · ${TEXT.outOfDate}` : withCount(TEXT.needsYou, needsYou);
   return (
     <nav className="rail" aria-label={TEXT.rail}>
@@ -210,45 +203,27 @@ export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, prob
         <InboxIcon />
         <Badge count={needsYou ?? 0} tone="warn" />
       </RailButton>
-      <div className="insights" data-open={tip.open || undefined} {...tip.triggers}>
-        <Button
-          variant="plain"
-          className="rail-button"
-          data-tone={limitCause === undefined ? undefined : "warn"}
-          ref={insightsButton}
-          aria-label={insightsLabel}
-          aria-expanded={tip.open}
-          aria-controls={tipId}
-          aria-current={insightsOpen ? "page" : undefined}
-          onClick={() => {
-            tip.dismiss();
-            onInsights?.();
-          }}
-        >
+      {tools.length === 0 ? (
+        <RailButton label={TEXT.insights} aria-current={insightsOpen ? "page" : undefined} onClick={onInsights}>
           <InsightsIcon />
-          {limitCause !== undefined && <Badge count={1} tone="warn" symbol="!" />}
-        </Button>
-        <div role="group" aria-label={TEXT.usage} id={tipId} className="tooltip insights-tip">
-          <div className="it-scroll">
-            <InsightsTip
-            cause={limitCause}
-            usage={usage}
-            issues={issues}
-            health={setup?.health.clis}
-            setup={setup}
-            now={now}
-            onSelectItem={(itemId) => {
-              closeTip();
-              onSelectItem?.(itemId);
-            }}
-            onCliSettings={() => {
-              closeTip();
-              onCliSettings?.();
-            }}
+        </RailButton>
+      ) : (
+        <div role="group" aria-label={TEXT.tools} className="rail-tools" aria-current={insightsOpen ? "page" : undefined}>
+          {tools.map((cliId) => (
+            <RailTool
+              key={cliId}
+              cliId={cliId}
+              usage={usage}
+              issue={issues.find((issue) => issue.cliId === cliId)}
+              health={setup?.health.clis.find((entry) => entry.cliId === cliId)}
+              running={running?.get(cliId) ?? NONE}
+              now={now}
+              onInsights={onInsights}
+              onTip={onTip}
             />
-          </div>
+          ))}
         </div>
-      </div>
+      )}
       <RailButton label={settingsLabel} onClick={onSettings}>
         <SettingsIcon />
         {crashWaiting && <Badge count={1} tone="warn" symbol="!" />}

@@ -26,13 +26,11 @@ export function MeterBar({ name, usedPercent }: MeterBarProps) {
 export interface MeterProps extends MeterBarProps {
   /** The visible label; default: `name`. */
   readonly label?: ReactNode;
-  /** The line under the bar; with `compact`, the text after the level word instead, led by "·". */
+  /** The line under the bar. */
   readonly children?: ReactNode;
-  /** Two lines in place of three: the children sit in the head line, after the level word. */
-  readonly compact?: boolean;
 }
 
-export function Meter({ name, label = name, usedPercent, children, compact = false }: MeterProps) {
+export function Meter({ name, label = name, usedPercent, children }: MeterProps) {
   const shown = Math.round(usedPercent);
   const level = levelOf(shown);
   const word = LEVEL_WORD[level];
@@ -45,11 +43,10 @@ export function Meter({ name, label = name, usedPercent, children, compact = fal
             {word}
           </span>
         )}
-        {compact && children !== undefined && <span className="muted ins-reset">· {children}</span>}
         <span className="mono ins-pct">{shown}%</span>
       </div>
       <MeterBar name={name} usedPercent={usedPercent} />
-      {!compact && children !== undefined && <p className="muted ins-reset">{children}</p>}
+      {children !== undefined && <p className="muted ins-reset">{children}</p>}
     </div>
   );
 }

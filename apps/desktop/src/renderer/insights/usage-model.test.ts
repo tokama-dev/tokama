@@ -17,11 +17,12 @@ import {
   levelOf,
   limitName,
   limitShare,
-  railBadge,
+  limitTail,
+  railTools,
   resetWhen,
+  ringOf,
   shareText,
   toolColour,
-  tipTools,
   usageTools,
   usePercent,
   windowLabel,
@@ -80,40 +81,75 @@ describe("plan window words", () => {
   });
 });
 
-describe("the rail mark on Insights", () => {
+describe("the ring of an AI tool in the rail", () => {
   const codexAt = (windows: object[]) => ({ ...planReport, clis: [planReport.clis[0]!, { cliId: "codex-cli", windows }, planReport.clis[2]!] }) as unknown as UsageReport;
+  const planOf = (usage: UsageReport, cliId: "claude-code" | "codex-cli" | "ollama") => usage.clis.find((cli) => cli.cliId === cliId);
+  const ring = (usage: UsageReport | undefined, cliId: "claude-code" | "codex-cli" | "ollama" = "claude-code", issue?: { cliId: "claude-code" | "codex-cli"; kind: "logged_out" | "not_installed" }) =>
+    ringOf(cliId, usage === undefined ? undefined : planOf(usage, cliId), issue, usage, NOW);
 
-  it("has none near a limit, logged out or not found: only a reached limit marks the icon", () => {
-    // Claude Code is at 82% of its weekly limit.
-    expect(railBadge(planReport, [], NOW)).toBeUndefined();
-    expect(railBadge(undefined, [], NOW)).toBeUndefined();
-    expect(railBadge(planReport, [{ cliId: "codex-cli", kind: "logged_out" }], NOW)).toBeUndefined();
-    expect(railBadge(planReport, [{ cliId: "codex-cli", kind: "not_installed" }], NOW)).toBeUndefined();
-    // Said once: a logged-out CLI shows on Attention, even if its last report was at the limit.
-    expect(railBadge(atLimit, [{ cliId: "claude-code", kind: "logged_out" }], NOW)).toBeUndefined();
+  it("reads the fullest live window by its rounded percentage, and a window past its reset not at all", () => {
+    // Claude Code: session 36%, weekly 82%, Fable weekly 47%.
+    expect(ring(planReport)).toMatchObject({ kind: "reading", percent: 82, level: "near", window: { window: "weekly_all" } });
+    expect(ring(planReport, "codex-cli")).toMatchObject({ kind: "reading", percent: 30, level: "ok" });
+    const stale = codexAt([
+      { window: "five_hour", usedPercent: 90, resetsAt: NOW - 1 },
+      { window: "seven_day", usedPercent: 20, resetsAt: at(23, 9) },
+    ]);
+    expect(ring(stale, "codex-cli")).toMatchObject({ kind: "reading", percent: 20 });
+    expect(ring(codexAt([{ window: "five_hour", usedPercent: 90, resetsAt: NOW - 1 }]), "codex-cli")).toEqual({ kind: "none", why: "unknown" });
   });
 
-  it("names the CLI, the window and the reset time once a window is at its limit", () => {
-    expect(railBadge(atLimit, [], NOW)).toBe("Claude Code weekly limit reached. Its steps cannot run until Thu 09:00.");
+  it("takes the first of two equal windows, and reads 79.6% as 80% and near its limit", () => {
+    const tied = codexAt([
+      { window: "five_hour", usedPercent: 50.2 },
+      { window: "seven_day", usedPercent: 49.6 },
+    ]);
+    expect(ring(tied, "codex-cli")).toMatchObject({ percent: 50, window: { window: "five_hour" } });
+    expect(ring(codexAt([{ window: "seven_day", usedPercent: 79.6 }]), "codex-cli")).toMatchObject({ percent: 80, level: "near" });
+    expect(ring(codexAt([{ window: "seven_day", usedPercent: 59.4 }]), "codex-cli")).toMatchObject({ percent: 59, level: "ok" });
+    expect(ring(codexAt([{ window: "seven_day", usedPercent: 59.6 }]), "codex-cli")).toMatchObject({ percent: 60, level: "high" });
+  });
+
+  it("counts a scoped window at its limit: any full window stops steps", () => {
+    const scoped = codexAt([
+      { window: "seven_day", usedPercent: 30 },
+      { window: "weekly_scoped", scope: "Fable", usedPercent: 100 },
+    ]);
+    expect(ring(scoped, "codex-cli")).toMatchObject({ kind: "reading", level: "limit", window: { scope: "Fable" } });
+  });
+
+  it("has no reading and says why: a login problem, loading, a local tool, pay per use, no windows", () => {
+    expect(ring(planReport, "claude-code", { cliId: "claude-code", kind: "logged_out" })).toEqual({ kind: "none", why: "logged_out" });
+    expect(ring(planReport, "claude-code", { cliId: "claude-code", kind: "not_installed" })).toEqual({ kind: "none", why: "not_installed" });
+    // A login problem wins over a reading that is still live.
+    expect(ring(atLimit, "claude-code", { cliId: "claude-code", kind: "logged_out" })).toEqual({ kind: "none", why: "logged_out" });
+    expect(ring(undefined)).toEqual({ kind: "none", why: "loading" });
+    expect(ring(planReport, "ollama")).toEqual({ kind: "none", why: "local" });
+    expect(ring(payPerUse)).toEqual({ kind: "none", why: "pay_per_use" });
+    expect(ring(noReading, "claude-code")).toEqual({ kind: "none", why: "unknown" });
+  });
+
+  it("gives the limit sentence only for a window at its limit, naming it and the reset time", () => {
+    expect(limitTail(planOf(atLimit, "claude-code"), NOW)).toBe("weekly limit reached. Its steps cannot run until Thu 09:00.");
+    expect(limitTail(planOf(planReport, "claude-code"), NOW)).toBeUndefined();
     // A window that is full but already reset says nothing.
-    expect(railBadge(codexAt([{ window: "five_hour", usedPercent: 100, resetsAt: NOW - 1 }]), [], NOW)).toBeUndefined();
+    expect(limitTail(planOf(codexAt([{ window: "five_hour", usedPercent: 100, resetsAt: NOW - 1 }]), "codex-cli"), NOW)).toBeUndefined();
   });
 
   it("says the time today as the clock, leaves the time out when the report has none, and names a scoped window as it is", () => {
-    expect(railBadge(codexAt([{ window: "five_hour", usedPercent: 100, resetsAt: at(20, 18, 30) }]), [], NOW)).toBe("Codex CLI 5-hour limit reached. Its steps cannot run until 18:30.");
-    expect(railBadge(codexAt([{ window: "seven_day_opus", usedPercent: 100, resetsAt: at(23, 9) }]), [], NOW)).toBe("Codex CLI Opus weekly limit reached. Its steps cannot run until Thu 09:00.");
-    expect(railBadge(codexAt([{ window: "five_hour", usedPercent: 100 }]), [], NOW)).toBe("Codex CLI 5-hour limit reached. Its steps cannot run until the limit resets.");
-    expect(railBadge(codexAt([{ window: "weekly_scoped", scope: "Fable", usedPercent: 99.6, resetsAt: at(23, 9) }]), [], NOW)).toBe("Codex CLI Fable weekly limit reached. Its steps cannot run until Thu 09:00.");
+    const tail = (window: object) => limitTail(planOf(codexAt([window]), "codex-cli"), NOW);
+    expect(tail({ window: "five_hour", usedPercent: 100, resetsAt: at(20, 18, 30) })).toBe("5-hour limit reached. Its steps cannot run until 18:30.");
+    expect(tail({ window: "seven_day_opus", usedPercent: 100, resetsAt: at(23, 9) })).toBe("Opus weekly limit reached. Its steps cannot run until Thu 09:00.");
+    expect(tail({ window: "five_hour", usedPercent: 100 })).toBe("5-hour limit reached. Its steps cannot run until the limit resets.");
+    expect(tail({ window: "weekly_scoped", scope: "Fable", usedPercent: 99.6, resetsAt: at(23, 9) })).toBe("Fable weekly limit reached. Its steps cannot run until Thu 09:00.");
   });
 
-  it("gives the window that resets last when several are full, and one sentence per CLI", () => {
+  it("gives the window that resets last when several are full", () => {
     const both = codexAt([
       { window: "five_hour", usedPercent: 100, resetsAt: at(20, 18, 30) },
       { window: "seven_day", usedPercent: 100, resetsAt: at(23, 9) },
     ]);
-    expect(railBadge(both, [], NOW)).toBe("Codex CLI weekly limit reached. Its steps cannot run until Thu 09:00.");
-    const twoClis = { ...atLimit, clis: [atLimit.clis[0]!, both.clis[1]!, atLimit.clis[2]!] } as unknown as UsageReport;
-    expect(railBadge(twoClis, [], NOW)).toBe("Claude Code weekly limit reached. Its steps cannot run until Thu 09:00. Codex CLI weekly limit reached. Its steps cannot run until Thu 09:00.");
+    expect(limitTail(planOf(both, "codex-cli"), NOW)).toBe("weekly limit reached. Its steps cannot run until Thu 09:00.");
   });
 });
 
@@ -194,14 +230,15 @@ describe("AI tools", () => {
     expect(usageTools(quietReport, installed)).toEqual(["claude-code"]);
   });
 
-  it("lists in the tooltip the page's tools plus any with a login problem, from the setup alone before the usage loads, and Claude Code when none", () => {
+  it("puts in the rail the page's tools plus any with a login problem, from the setup alone before the usage loads, and none when nothing is set up", () => {
     const quietReport = { ...planReport, clis: planReport.clis.map((cli) => ({ cliId: cli.cliId, windows: [] })), week: { ...planReport.week!, steps: [], helpers: [] } };
     const installed = { ...setup, health: { ...setup.health, clis: [{ cliId: "claude-code" as const, installed: true, loggedIn: true }, { cliId: "codex-cli" as const, installed: false, loggedIn: false }] } };
-    expect(tipTools(planReport, setup, [])).toEqual(["claude-code", "codex-cli", "ollama"]);
-    expect(tipTools(quietReport, installed, [{ cliId: "codex-cli", kind: "logged_out" }])).toEqual(["claude-code", "codex-cli"]);
-    expect(tipTools(undefined, installed, [])).toEqual(["claude-code"]);
-    expect(tipTools(quietReport, setup, [])).toEqual(["claude-code"]);
-    expect(tipTools(quietReport, setup, [{ cliId: "codex-cli", kind: "not_installed" }])).toEqual(["codex-cli"]);
+    expect(railTools(planReport, setup, [])).toEqual(["claude-code", "codex-cli", "ollama"]);
+    expect(railTools(quietReport, installed, [{ cliId: "codex-cli", kind: "logged_out" }])).toEqual(["claude-code", "codex-cli"]);
+    expect(railTools(undefined, installed, [])).toEqual(["claude-code"]);
+    expect(railTools(quietReport, setup, [])).toEqual([]);
+    expect(railTools(undefined, undefined, [])).toEqual([]);
+    expect(railTools(quietReport, setup, [{ cliId: "codex-cli", kind: "not_installed" }])).toEqual(["codex-cli"]);
   });
 
   it("colours a tool by its place in the list, never by an amount", () => {
