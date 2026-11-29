@@ -25,5 +25,5 @@ runs:
           sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || true
           sudo apparmor_parser -r /etc/apparmor.d/bwrap
           # Log what bubblewrap runs under now: `bwrap (unconfined)` when the replacement profile is in force.
-          bwrap --ro-bind / / cat /proc/self/attr/current
+          bwrap --ro-bind / / cat /proc/self/attr/current || echo "bwrap probe failed"
         fi
