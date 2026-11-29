@@ -57,36 +57,83 @@ describe("prices", () => {
 });
 
 describe("summarizeUsage", () => {
-  it("lists today's items with their tokens, agents and agent time, and today's totals", () => {
+  const agent = (id: string) => id as AgentCallUsage["agentId"];
+
+  it("lists today's items per AI CLI, an item that ran on two under both with only each one's share", () => {
     const today = [
       row(ITEM_A, call({ endedAt: at(0, 9), startedAt: at(0, 9) - 120_000 })),
-      row(ITEM_B, call({ endedAt: at(0, 10), agentId: "reviewer" as AgentCallUsage["agentId"], cliId: "codex-cli", tokens: MILLION })),
-      row(ITEM_A, call({ endedAt: at(0, 11), agentId: "builder" as AgentCallUsage["agentId"] })),
+      row(ITEM_B, call({ endedAt: at(0, 10), agentId: agent("reviewer"), cliId: "codex-cli", tokens: MILLION })),
+      row(ITEM_A, call({ endedAt: at(0, 11), agentId: agent("builder") })),
+      // The same item on the second CLI, with another agent.
+      row(ITEM_A, call({ endedAt: at(0, 12), agentId: agent("reviewer"), cliId: "codex-cli", tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 } })),
       // Just before midnight: yesterday, not today.
       row(ITEM_A, call({ endedAt: new Date(2025, 9, 19, 23, 59).getTime(), tokens: MILLION })),
     ];
     const report = summarizeUsage({ rows: today, now: NOW, clis: [] });
-    expect(report.today).toEqual({
-      items: [
-        { itemId: ITEM_B, title: "Slow query", agents: [{ agentId: "reviewer", cliId: "codex-cli" }], tokens: 1_000_000, durationMs: 60_000 },
-        { itemId: ITEM_A, title: "Add order export", agents: [{ agentId: "architect", cliId: "claude-code" }, { agentId: "builder", cliId: "claude-code" }], tokens: 2 * 1150, durationMs: 180_000 },
-      ],
-      itemCount: 2,
-      tokens: { input: 1_000_200, output: 100, cacheRead: 2000, cacheWrite: 0 },
-      durationMs: 240_000,
-    });
+    expect(report.today).toEqual([
+      {
+        cliId: "claude-code",
+        items: [{ itemId: ITEM_A, title: "Add order export", agents: ["architect", "builder"], tokens: 2 * 1150, durationMs: 180_000 }],
+        itemCount: 1,
+        tokens: { input: 200, output: 100, cacheRead: 2000, cacheWrite: 0 },
+        durationMs: 180_000,
+        helperCalls: 0,
+      },
+      {
+        cliId: "codex-cli",
+        items: [
+          { itemId: ITEM_B, title: "Slow query", agents: ["reviewer"], tokens: 1_000_000, durationMs: 60_000 },
+          { itemId: ITEM_A, title: "Add order export", agents: ["reviewer"], tokens: 30, durationMs: 60_000 },
+        ],
+        itemCount: 2,
+        tokens: { input: 1_000_010, output: 20, cacheRead: 0, cacheWrite: 0 },
+        durationMs: 120_000,
+        helperCalls: 0,
+      },
+    ]);
     expect(UsageReportSchema.safeParse(report).success).toBe(true);
-    // Seven items today: the five with the most tokens, and the count of all.
-    const many = Array.from({ length: 7 }, (_, n) => row(`item_0190a000-0000-7000-8000-00000000010${n}` as ItemId, call({ endedAt: at(0, 9), tokens: { ...MILLION, input: n + 1 } }), `Item ${n}`));
-    const busy = summarizeUsage({ rows: many, now: NOW, clis: [] }).today;
-    expect(busy?.items.map((item) => item.title)).toEqual(["Item 6", "Item 5", "Item 4", "Item 3", "Item 2"]);
-    expect(busy?.itemCount).toBe(7);
-    // An item with more agents than the report holds keeps the first 20.
-    const crowded = Array.from({ length: 25 }, (_, n) => row(ITEM_A, call({ endedAt: at(0, 9), agentId: `agent-${n}` as AgentCallUsage["agentId"] })));
+  });
+
+  it("keeps the three items with the most tokens and counts all, per AI CLI", () => {
+    const itemId = (n: number) => `item_0190a000-0000-7000-8000-00000000010${n}` as ItemId;
+    const four = Array.from({ length: 4 }, (_, n) => row(itemId(n), call({ endedAt: at(0, 9), tokens: { ...MILLION, input: n + 1 } }), `Item ${n}`));
+    const other = row(itemId(7), call({ endedAt: at(0, 9), cliId: "codex-cli" }), "Item 7");
+    const report = summarizeUsage({ rows: [...four, other], now: NOW, clis: [] });
+    const [claude, codex] = report.today;
+    expect(claude?.items.map((item) => item.title)).toEqual(["Item 3", "Item 2", "Item 1"]);
+    expect([claude?.itemCount, codex?.itemCount, codex?.items.length]).toEqual([4, 1, 1]);
+    expect(UsageReportSchema.safeParse(report).success).toBe(true);
+  });
+
+  it("counts a helper call in its AI CLI's totals and helperCalls, never in an item", () => {
+    const rows = [row(ITEM_A, call({ endedAt: at(0, 10), tokens: MILLION }))];
+    const helper = (cliId: AgentCallUsage["cliId"], endedAt: number) => ({
+      helperId: "suggest-checks" as const,
+      call: call({ endedAt, cliId, stepId: "suggest-checks" as AgentCallUsage["stepId"], agentId: agent("helper"), tokens: MILLION }),
+    });
+    const report = summarizeUsage({ rows, helperCalls: [helper("claude-code", at(0, 9)), helper("claude-code", at(2, 9)), helper("ollama", at(0, 8))], now: NOW, clis: [] });
+    const [claude, ollama] = report.today;
+    expect(report.today.map((entry) => entry.cliId)).toEqual(["claude-code", "ollama"]);
+    expect(claude).toMatchObject({ itemCount: 1, tokens: { input: 2_000_000 }, durationMs: 120_000, helperCalls: 1 });
+    expect(claude?.items.map((item) => [item.title, item.tokens, item.agents])).toEqual([["Add order export", 1_000_000, ["architect"]]]);
+    // A tool with only helper calls has an entry without items.
+    expect(ollama).toEqual({ cliId: "ollama", items: [], itemCount: 0, tokens: MILLION, durationMs: 60_000, helperCalls: 1 });
+    expect(UsageReportSchema.safeParse(report).success).toBe(true);
+  });
+
+  it("has no entry for a tool without a call today, and an empty list when nothing ran", () => {
+    const rows = [row(ITEM_A, call({ endedAt: at(1, 10), cliId: "codex-cli" })), row(ITEM_A, call({ endedAt: at(0, 10) }))];
+    expect(summarizeUsage({ rows, now: NOW, clis: [] }).today.map((entry) => entry.cliId)).toEqual(["claude-code"]);
+    expect(summarizeUsage({ rows: [], now: NOW, clis: [] }).today).toEqual([]);
+  });
+
+  it("lists each agent once per tool, in the order it first ran, and the first 20 at most", () => {
+    const calls = [row(ITEM_A, call({ endedAt: at(0, 9), agentId: agent("builder") })), row(ITEM_A, call({ endedAt: at(0, 10), agentId: agent("architect") })), row(ITEM_A, call({ endedAt: at(0, 11), agentId: agent("builder") }))];
+    expect(summarizeUsage({ rows: calls, now: NOW, clis: [] }).today[0]?.items[0]?.agents).toEqual(["builder", "architect"]);
+    const crowded = Array.from({ length: 25 }, (_, n) => row(ITEM_A, call({ endedAt: at(0, 9), agentId: agent(`agent-${n}`) })));
     const full = summarizeUsage({ rows: crowded, now: NOW, clis: [] });
-    expect(full.today?.items[0]?.agents.length).toBe(20);
+    expect(full.today[0]?.items[0]?.agents.length).toBe(20);
     expect(UsageReportSchema.safeParse(full).success).toBe(true);
-    expect(summarizeUsage({ rows: [], now: NOW, clis: [] }).today).toEqual({ items: [], itemCount: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: 0 });
   });
 
   it("leaves out calls of other days and of the future", () => {
@@ -95,28 +142,11 @@ describe("summarizeUsage", () => {
       row(ITEM_A, call({ endedAt: at(2, 9), tokens: MILLION })),
       row(ITEM_A, call({ endedAt: at(-1, 9), tokens: MILLION })),
     ];
-    expect(summarizeUsage({ rows, now: NOW, clis: [] }).today?.tokens.input).toBe(1_000_000);
+    expect(summarizeUsage({ rows, now: NOW, clis: [] }).today[0]?.tokens.input).toBe(1_000_000);
   });
 
   it("counts days in local time", () => {
     expect(localDate(new Date(2025, 0, 5, 23, 59).getTime())).toBe("2025-01-05");
-  });
-});
-
-describe("summarizeUsage with helper calls", () => {
-  const helperCall = (endedAt: number, fields: Partial<AgentCallUsage> = {}) => ({
-    helperId: "suggest-checks" as const,
-    call: call({ endedAt, stepId: "suggest-checks" as AgentCallUsage["stepId"], agentId: "helper" as AgentCallUsage["agentId"], model: "claude-haiku-5-5", tokens: MILLION, ...fields }),
-  });
-  const rows = [row(ITEM_A, call({ endedAt: at(0, 10), tokens: MILLION }))];
-
-  it("counts today's helper calls in today's tokens and time, but in no item", () => {
-    const report = summarizeUsage({ rows, helperCalls: [helperCall(at(0, 9)), helperCall(at(2, 9))], now: NOW, clis: [] });
-    expect(report.today?.tokens.input).toBe(2_000_000);
-    expect(report.today?.durationMs).toBe(120_000);
-    expect(report.today?.itemCount).toBe(1);
-    expect(report.today?.items[0]?.tokens).toBe(1_000_000);
-    expect(UsageReportSchema.safeParse(report).success).toBe(true);
   });
 });
 
@@ -137,8 +167,8 @@ describe("local days in a zone with a DST change", () => {
     expect(new Date(late).getUTCDate()).toBe(2);
     expect(localDate(late)).toBe("2025-11-01");
     const rows = [row(ITEM_A, call({ endedAt: late }))];
-    expect(summarizeUsage({ rows, now: new Date(2025, 10, 1, 23, 45).getTime(), clis: [] }).today?.itemCount).toBe(1);
-    expect(summarizeUsage({ rows, now: new Date(2025, 10, 2, 0, 15).getTime(), clis: [] }).today?.itemCount).toBe(0);
+    expect(summarizeUsage({ rows, now: new Date(2025, 10, 1, 23, 45).getTime(), clis: [] }).today[0]?.itemCount).toBe(1);
+    expect(summarizeUsage({ rows, now: new Date(2025, 10, 2, 0, 15).getTime(), clis: [] }).today).toEqual([]);
   });
 });
 

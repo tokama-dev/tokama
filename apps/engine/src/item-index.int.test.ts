@@ -519,7 +519,7 @@ describe("engine start with a home folder", () => {
     if (!connected.ok) throw new Error(connected.error.message);
     cleanups.push(() => connected.value.close());
     const usage = await connected.value.query({ type: "usage" });
-    expect(usage.ok && usage.data.today?.items.map((row) => row.title)).toEqual(["Fix it"]);
+    expect(usage.ok && usage.data.today.flatMap((tool) => tool.items.map((row) => row.title))).toEqual(["Fix it"]);
 
     expect(logs.some((line) => line.includes("is damaged"))).toBe(true);
     const aside = readdirSync(home).filter((name) => name.includes(".damaged-") && !name.endsWith("-wal") && !name.endsWith("-shm"));

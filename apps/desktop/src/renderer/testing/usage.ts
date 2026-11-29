@@ -147,15 +147,27 @@ export const planReport = {
   asOf: NOW,
   pricesAsOf: "2026-11-03",
   clis: [claudeCode, codexCli, ollama],
-  today: {
-    items: [
-      { itemId: ITEMS.verifying.id, title: ITEMS.verifying.title, agents: [{ agentId: "architect", cliId: "claude-code" }, { agentId: "reviewer", cliId: "codex-cli" }], tokens: 141_000, durationMs: 26 * MINUTE },
-      { itemId: ITEMS.needsYou.id, title: ITEMS.needsYou.title, agents: [{ agentId: "local-builder", cliId: "claude-code" }], tokens: 63_000, durationMs: 18 * MINUTE },
-    ],
-    itemCount: 2,
-    tokens: tokens(171_000, 23_000, 48_000, 0),
-    durationMs: 44 * MINUTE,
-  },
+  today: [
+    {
+      cliId: "claude-code",
+      items: [
+        { itemId: ITEMS.verifying.id, title: ITEMS.verifying.title, agents: ["architect"], tokens: 101_000, durationMs: 19 * MINUTE },
+        { itemId: ITEMS.needsYou.id, title: ITEMS.needsYou.title, agents: ["local-builder"], tokens: 63_000, durationMs: 18 * MINUTE },
+      ],
+      itemCount: 2,
+      tokens: tokens(150_000, 20_000, 40_000, 0),
+      durationMs: 37 * MINUTE,
+      helperCalls: 2,
+    },
+    {
+      cliId: "codex-cli",
+      items: [{ itemId: ITEMS.verifying.id, title: ITEMS.verifying.title, agents: ["reviewer"], tokens: 40_000, durationMs: 7 * MINUTE }],
+      itemCount: 1,
+      tokens: tokens(21_000, 3_000, 8_000, 0),
+      durationMs: 7 * MINUTE,
+      helperCalls: 0,
+    },
+  ],
   week,
   stepModels,
   agentModels,

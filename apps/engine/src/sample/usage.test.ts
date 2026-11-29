@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type ItemRecord, localDate, parseQueryResult, summarizeUsage } from "@tokama/core";
 import { sampleSetup } from "./data.js";
-import { sampleUsageItems, sampleUsageRows } from "./usage.js";
+import { sampleHelperCalls, sampleUsageItems, sampleUsageRows } from "./usage.js";
 
 const setup = (() => {
   const parsed = parseQueryResult("setup", sampleSetup);
@@ -22,7 +22,16 @@ describe("sample usage", () => {
     expect(rows.every((row) => row.call.endedAt <= now && row.call.startedAt <= row.call.endedAt)).toBe(true);
     expect(rows.some((row) => localDate(row.call.endedAt) === localDate(now))).toBe(true);
     expect(sampleUsageRows(setup, [], now)).toEqual(rows);
-    expect(summarizeUsage({ rows, now, clis: [] }).today?.itemCount).toBeGreaterThan(0);
+    expect(summarizeUsage({ rows, now, clis: [] }).today.map((tool) => tool.itemCount > 0)).toEqual([true, true, true]);
+  });
+
+  it("has today's items on Claude Code, Codex CLI and Ollama, one item on both of the first two, and two helper calls on Claude Code", () => {
+    const rows = sampleUsageRows(setup, [], NOW);
+    const today = summarizeUsage({ rows, helperCalls: sampleHelperCalls(NOW), now: NOW, clis: [] }).today;
+    expect(today.map((tool) => [tool.cliId, tool.helperCalls])).toEqual([["claude-code", 2], ["codex-cli", 0], ["ollama", 0]]);
+    const [claude, codex] = today;
+    const shared = claude!.items.filter((item) => codex!.items.some((other) => other.itemId === item.itemId));
+    expect(shared.length).toBeGreaterThan(0);
   });
 
   describe("the items", () => {

@@ -247,16 +247,31 @@ describe("usage report", () => {
       { cliId: "claude-code", windows: [{ window: "five_hour", usedPercent: 36, resetsAt: 1_760_010_000_000 }], source: "request", asOf: 1_759_999_000_000, plan: "max", extraUsage: "off" },
       { cliId: "codex-cli", windows: [], note: "Codex comes later." },
     ],
-    today: {
-      items: [{ itemId: ITEM_ID, title: "Add order export", agents: [{ agentId: "architect", cliId: "claude-code" }], tokens: 10, durationMs: 60_000 }],
-      itemCount: 1,
-      tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
-      durationMs: 60_000,
-    },
+    today: [
+      {
+        cliId: "claude-code",
+        items: [{ itemId: ITEM_ID, title: "Add order export", agents: ["architect"], tokens: 10, durationMs: 60_000 }],
+        itemCount: 1,
+        tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 },
+        durationMs: 60_000,
+        helperCalls: 0,
+      },
+    ],
   });
 
   it("accepts a report with unknown plan windows", () => {
     expect(parseWith(UsageReportSchema, report())).toEqual({ ok: true, value: report() });
+  });
+
+  it("takes an empty today and a tool with only helper calls, and refuses a tool listed twice or a missing today", () => {
+    const entry = report().today[0]!;
+    const helperOnly = { ...entry, cliId: "codex-cli", items: [], itemCount: 0, helperCalls: 2 };
+    expect(parseWith(UsageReportSchema, { ...report(), today: [] }).ok).toBe(true);
+    expect(parseWith(UsageReportSchema, { ...report(), today: [entry, helperOnly] }).ok).toBe(true);
+    expect(parseWith(UsageReportSchema, { ...report(), today: [entry, entry] }).ok).toBe(false);
+    expect(parseWith(UsageReportSchema, { ...report(), today: { items: [], itemCount: 0 } }).ok).toBe(false);
+    expect(parseWith(UsageReportSchema, { ...report(), today: undefined }).ok).toBe(false);
+    expect(parseWith(UsageReportSchema, { ...report(), today: [{ ...entry, items: Array.from({ length: 4 }, () => entry.items[0]) }] }).ok).toBe(false);
   });
 
   it("refuses the day, workflow, model, repo and cost parts of the earlier report", () => {
