@@ -57,11 +57,13 @@ const answer = (claude: object = CLAUDE) => ({ clis: [claude, ...OTHERS] }) as u
 const withClis = (reply: (n: number) => Reply = () => ({ ok: true, data: answer() })) => {
   let calls = 0;
   const fake = fakeBridge(CONNECTED, { reply: (query) => (query.type === "ai_clis" ? reply(++calls) : query.type === "setup" ? { ok: true, data: structuredClone(setup) } : undefined) });
-  return { ...fake, calls: () => calls };
+  return { ...fake, calls: () => calls, forget: () => void (calls = 0) };
 };
-const open = async (fake: { bridge: TokamaBridge }) => {
+const open = async (fake: { bridge: TokamaBridge; forget?: () => void }) => {
   await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={NOW} />));
   await click($$(".rail button").find((button) => /^Settings/.test(button.getAttribute("aria-label") ?? "")));
+  // Settings opens on Agents, which reads the tools too: count from the AI CLIs page on.
+  fake.forget?.();
   await click($$(".settings-entry").find((el) => el.textContent === "AI CLIs"));
 };
 const detail = () => $(".ai-cli-detail")?.textContent ?? "";

@@ -25,9 +25,6 @@ const ROW_HOSTS: Record<string, RowId> = { "updates.tokama.dev": "updates", "api
 const BROWSER_ONLY = new Set(["tokama.dev"]);
 /** Hosts in the source that are not a call, each with its reason. */
 const NOT_CONTACTED: Record<string, string> = {
-  "www.anthropic.com": "where a brand asset came from, in a comment",
-  "openai.com": "where a brand asset came from, in a comment",
-  "cdn.openai.com": "where a brand asset came from, in a comment",
   "nodejs.org": "the build script that fetches Node for packaging; it does not ship in the app",
   "127.0.0.1": "the loopback test server a development build may be pointed at",
   host: "a placeholder in a comment about address parsing",

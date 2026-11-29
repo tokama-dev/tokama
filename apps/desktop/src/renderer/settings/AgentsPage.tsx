@@ -9,17 +9,22 @@ import { shortModel } from "../format/model.js";
 import { firstTry, perRunOf } from "../insights/model-record.js";
 import { useUsage } from "../insights/useUsage.js";
 import { TemplateIcon } from "../shell/TemplateIcon.js";
-import { type AgentTarget, agentRows, filterRows, isTarget, limitsNotes, limitsTitle, ownerLabel, rowLine, rowName, runsOnName, summaryLine } from "./describe.js";
+import { AgentIcon } from "../agent/AgentRing.js";
+import { cliName } from "../model.js";
+import { canRun, stateSentence } from "../tools.js";
+import { AgentTool, type SupportedCli } from "./AgentTool.js";
+import { type AgentTarget, agentRows, filterRows, isTarget, limitsNotes, limitsTitle, ownerLabel, rowLine, rowName, summaryLine } from "./describe.js";
 import { useAgents } from "./useAgents.js";
-import { BackendMark } from "../ui/agent.js";
+import { useAiClis } from "./useAiClis.js";
 import { Button } from "../ui/Button.js";
+import { CodexMark, showsCodexNote } from "../ui/CodexNote.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { Placeholder } from "../ui/EmptyState.js";
 
 const TEXT = {
   heading: "Agents",
-  hint: "Who runs a step. Tokama's own definitions, not tied to one CLI.",
+  hint: "Who runs a step. Each agent has one AI tool and one model.",
   filter: "Filter agents",
   list: "Agents",
   noMatch: "No agent matches",
@@ -30,19 +35,20 @@ const TEXT = {
   loadFailed: "Could not load the agents",
   problemsHeading: "Files that did not load",
   stored: "Stored in",
-  runsOn: "Runs on",
-  model: "Model",
+  reset: "Reset to built-in",
+  resetAsk: (name: string) => `Remove your copy of ${name}?`,
+  resetYes: "Remove it",
+  resetNo: "Keep it",
   record: "This agent's record · last 90 days · models with 5 or more runs",
   whereItRuns: "Where it runs",
   limits: "Tool limits",
   role: "Role",
   roleCut: "The role is longer; only the start is shown.",
-  owner: "Kept by",
   cloud: "Your plan at the provider (cloud)",
   local: "This machine; nothing leaves it",
   brokenTitle: "This file does not load",
   brokenHint: "Steps that use this agent fail until the file is fixed. It still holds its id, so a built-in agent of the same name does not take its place.",
-  edit: "Agent files are edited in your own editor. Tokama re-reads them when this page opens.",
+  edit: "Your changes to the AI tool and the model are saved in ~/.tokama/agents/. Tokama never writes to a repo’s files. Name, icon, limits and role are edited in the agent file, in your own editor; Tokama re-reads the files when this page opens.",
   select: "Select an agent",
 } as const;
 
@@ -55,7 +61,9 @@ export interface AgentsPageProps {
 }
 
 export function AgentsPage({ bridge, connection, setup, initialAgent }: AgentsPageProps) {
-  const { state, reload } = useAgents(bridge, connection, setup);
+  const { state, reload, refresh } = useAgents(bridge, connection, setup);
+  const tools = useAiClis(bridge, connection, setup);
+  const clis: readonly SupportedCli[] | undefined = tools.state.status === "loaded" ? tools.state.data.clis.filter((cli): cli is SupportedCli => cli.supported) : undefined;
   // Each agent's record per model covers 90 days: it is read when the page opens and on a change, never on a timer.
   const usage = useUsage(bridge, connection, "current", false);
   const [query, setQuery] = useState("");
@@ -78,15 +86,9 @@ export function AgentsPage({ bridge, connection, setup, initialAgent }: AgentsPa
               {shown.map((row) => (
                 <li key={row.key}>
                   <Button variant="plain" className="agent-row" aria-pressed={row.key === selected?.key} data-broken={row.broken || undefined} onClick={() => setSelectedKey(row.key)}>
+                    <span className="agent-row-icon">{row.broken ? null : <AgentIcon icon={row.agent.icon} />}</span>
                     <span className="agent-row-name ellipsis">{row.broken ? <span className="agent-row-flag">{TEXT.broken}</span> : null}{rowName(row)}</span>
-                    <span className="agent-row-line mono ellipsis">
-                      {!row.broken && (
-                        <>
-                          <BackendMark cliId={row.agent.cliId} named />{" "}
-                        </>
-                      )}
-                      {rowLine(row)}
-                    </span>
+                    <RowTool row={row} clis={clis} />
                   </Button>
                 </li>
               ))}
@@ -97,10 +99,31 @@ export function AgentsPage({ bridge, connection, setup, initialAgent }: AgentsPa
         )}
         <p className="agents-note">{TEXT.edit}</p>
       </div>
-      <div className="agent-detail">{selected === undefined ? <Placeholder>{data === undefined ? "" : TEXT.select}</Placeholder> : selected.broken ? <BrokenDetail entry={selected.entry} /> : <Detail agent={selected.agent} report={usage.report} />}</div>
+      <div className="agent-detail">{selected === undefined ? <Placeholder>{data === undefined ? "" : TEXT.select}</Placeholder> : selected.broken ? <BrokenDetail entry={selected.entry} /> : <Detail key={selected.key} agent={selected.agent} report={usage.report} bridge={bridge} clis={clis} onRecheck={tools.reload} onChanged={refresh} />}</div>
     </section>
   );
 }
+
+/** The second line of a list row: the tool and the model as text; the "!" of an agent that edits on Codex CLI; or the tool's problem. */
+function RowTool({ row, clis }: { readonly row: AgentRows[number]; readonly clis: readonly SupportedCli[] | undefined }) {
+  if (row.broken) return <span className="agent-row-line mono ellipsis">{rowLine(row)}</span>;
+  const cli = clis?.find((entry) => entry.cliId === row.agent.cliId);
+  const problem = cli === undefined || canRun(cli.state) ? undefined : stateSentence(row.agent.cliId, cli.state);
+  return (
+    <span className="agent-row-line mono ellipsis" data-problem={problem !== undefined || undefined}>
+      {problem !== undefined && <span className="agent-row-flag">{markOf("failed").symbol} </span>}
+      {rowLine(row)}
+      {showsCodexNote(row.agent.cliId, row.agent.limits.edit) && (
+        <>
+          {" "}
+          <CodexMark />
+        </>
+      )}
+    </span>
+  );
+}
+
+type AgentRows = ReturnType<typeof agentRows>;
 
 function Body({ state, connected, onRetry }: { readonly state: ReturnType<typeof useAgents>["state"]; readonly connected: boolean; readonly onRetry: () => void }) {
   if (!connected) return <Placeholder>{TEXT.starting}</Placeholder>;
@@ -167,7 +190,16 @@ function ModelRecords({ agentId, report }: { readonly agentId: string; readonly 
   );
 }
 
-function Detail({ agent, report }: { readonly agent: AgentDetail; readonly report: UsageReport | undefined }) {
+interface DetailProps {
+  readonly agent: AgentDetail;
+  readonly report: UsageReport | undefined;
+  readonly bridge: TokamaBridge;
+  readonly clis: readonly SupportedCli[] | undefined;
+  readonly onRecheck: () => void;
+  readonly onChanged: () => void;
+}
+
+function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailProps) {
   return (
     <article aria-label={agent.name}>
       <header className="agent-head">
@@ -176,26 +208,18 @@ function Detail({ agent, report }: { readonly agent: AgentDetail; readonly repor
         </span>
         <div className="agent-head-text">
           <h2 className="ellipsis">{agent.name}</h2>
-          <p className="mono">
-            <BackendMark cliId={agent.cliId} named /> {summaryLine(agent)}
+          <p>
+            {cliName(agent.cliId)} · <span className="mono">{summaryLine(agent)}</span>
           </p>
         </div>
       </header>
       <p className="agent-stored">
-        {TEXT.stored} <span className="mono">{agent.source}</span>
+        {TEXT.stored} <span className="mono">{agent.source}</span> · {ownerLabel(agent.owner, agent.replacesBuiltin)}
+        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={onChanged} />}
       </p>
-      <Field label={TEXT.runsOn}>
-        <p className="agent-value">
-          <span className="monogram mono" aria-hidden="true">
-            <BackendMark cliId={agent.cliId} size={16} />
-          </span>
-          {runsOnName(agent)}
-        </p>
-      </Field>
-      <Field label={TEXT.model}>
-        <p className="agent-value mono">{agent.model}</p>
+      <AgentTool bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged}>
         <ModelRecords agentId={agent.id} report={report} />
-      </Field>
+      </AgentTool>
       <Field label={TEXT.whereItRuns}>
         <p className="agent-value">{agent.runsOn === "local" ? TEXT.local : TEXT.cloud}</p>
       </Field>
@@ -211,10 +235,47 @@ function Detail({ agent, report }: { readonly agent: AgentDetail; readonly repor
         <pre className="agent-role">{agent.role}</pre>
         {agent.roleCut && <p className="agents-note">{TEXT.roleCut}</p>}
       </Field>
-      <Field label={TEXT.owner}>
-        <p className="agent-value">{ownerLabel(agent.owner, agent.replacesBuiltin)}</p>
-      </Field>
     </article>
+  );
+}
+
+/** "Reset to built-in": removes the personal copy of a built-in agent, after one question. Only that file goes. */
+function Reset({ bridge, agent, onChanged }: { readonly bridge: TokamaBridge; readonly agent: AgentDetail; readonly onChanged: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const reset = async () => {
+    const reply = await bridge.command({ type: "reset_agent", agentId: agent.id }).catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
+    if (reply.ok) onChanged();
+    else {
+      setAsking(false);
+      setError(reply.error.message);
+    }
+  };
+  return (
+    <span className="agent-reset">
+      {" · "}
+      {asking ? (
+        <>
+          <span role="alert">{TEXT.resetAsk(agent.name)}</span>{" "}
+          <Button variant="link" inline onClick={() => void reset()}>
+            {TEXT.resetYes}
+          </Button>{" "}
+          <Button variant="link" inline onClick={() => setAsking(false)}>
+            {TEXT.resetNo}
+          </Button>
+        </>
+      ) : (
+        <Button variant="link" inline onClick={() => setAsking(true)}>
+          {TEXT.reset}
+        </Button>
+      )}
+      {error !== undefined && (
+        <span role="alert" className="agent-save-failed">
+          {" "}
+          <StatusMark status="failed" className="symbol" /> {error}
+        </span>
+      )}
+    </span>
   );
 }
 

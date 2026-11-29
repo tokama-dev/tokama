@@ -12,10 +12,13 @@ export const TIP_CLOSE_MS = 200;
  * absence; a leave and a new enter within that time change nothing. Focus opens it at once. A
  * dismissed tooltip comes back when the pointer or the focus returns. While `suppressed`, it stays
  * closed whatever the pointer does. `onShown` hears each change once.
+ * A click can pin it (`togglePin`): a pinned tooltip stays open whatever the pointer and the focus
+ * do, until the next toggle, `dismiss` (Escape) or `unpin` (a click elsewhere).
  */
 export function useTip(onShown: ((shown: boolean) => void) | undefined, suppressed = false) {
   const [open, setOpen] = useState(false);
-  const state = useRef({ hover: false, focus: false, dismissed: false, open: false, suppressed });
+  const [pinned, setPinned] = useState(false);
+  const state = useRef({ hover: false, focus: false, dismissed: false, open: false, suppressed, pinned: false });
   state.current.suppressed = suppressed;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const notify = useRef(onShown);
@@ -34,17 +37,40 @@ export function useTip(onShown: ((shown: boolean) => void) | undefined, suppress
       s[by] = held;
       // A dismissed tooltip comes back when the pointer or the focus returns.
       if (held || (!s.hover && !s.focus)) s.dismissed = false;
-      const wanted = (s.hover || s.focus) && !s.dismissed && !s.suppressed;
+      const wanted = s.pinned || ((s.hover || s.focus) && !s.dismissed && !s.suppressed);
       clearTimeout(timer.current);
       timer.current = undefined;
       if (wanted === s.open) return;
-      if (wanted && s.focus) return show(true);
+      if (wanted && (s.focus || s.pinned)) return show(true);
       timer.current = setTimeout(() => show(wanted), wanted ? TIP_OPEN_MS : TIP_CLOSE_MS);
     },
     [show],
   );
+  const pin = useCallback(
+    (next: boolean) => {
+      const s = state.current;
+      if (s.pinned === next) return;
+      s.pinned = next;
+      setPinned(next);
+      if (next) {
+        s.dismissed = false;
+        show(true);
+      } else {
+        // Closed by the toggle: it comes back on the next hover or focus, not by itself.
+        s.dismissed = true;
+        show(false);
+      }
+    },
+    [show],
+  );
+  const togglePin = useCallback(() => pin(!state.current.pinned), [pin]);
+  const unpin = useCallback(() => pin(false), [pin]);
   const dismiss = useCallback(() => {
     state.current.dismissed = true;
+    if (state.current.pinned) {
+      state.current.pinned = false;
+      setPinned(false);
+    }
     show(false);
   }, [show]);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -61,7 +87,7 @@ export function useTip(onShown: ((shown: boolean) => void) | undefined, suppress
     }),
     [hold],
   );
-  return { open, hold, dismiss, triggers };
+  return { open, pinned, hold, dismiss, togglePin, unpin, triggers };
 }
 
 /**

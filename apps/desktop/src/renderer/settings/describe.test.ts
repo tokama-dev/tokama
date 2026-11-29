@@ -46,8 +46,14 @@ describe("agent words", () => {
     expect(ownerLabel({ kind: "personal" }, true)).toBe("Personal, replaces the built-in");
     expect(ownerLabel({ kind: "builtin" })).toBe("Built-in");
     const [loaded, broken] = agentRows([agent({ replacesBuiltin: true })], [brokenEntry({ replacesBuiltin: true })]);
-    expect([rowLine(loaded!), rowLine(broken!)]).toEqual(["sonnet · cloud · replaces built-in", "agents/scribe.md · replaces built-in"]);
-    expect(rowLine(agentRows([agent()], [])[0]!)).toBe("sonnet · cloud");
+    expect([rowLine(loaded!), rowLine(broken!)]).toEqual(["Claude Code · sonnet · replaces built-in", "agents/scribe.md · replaces built-in"]);
+    expect(rowLine(agentRows([agent()], [])[0]!)).toBe("Claude Code · sonnet");
+  });
+
+  it("says in the limits that an agent that edits on Codex CLI runs any command, and keeps the command list on Claude Code", () => {
+    expect(limitsNotes(agent({ cliId: "codex-cli", limits: { edit: true, commands: [], web: false } }))[1]).toBe("On Codex CLI: runs any command inside the worktree. No network.");
+    expect(limitsNotes(agent({ cliId: "codex-cli", limits: { edit: false, commands: [], web: false } }))[1]).toBe("Runs no shell commands of its own.");
+    expect(limitsNotes(agent({ limits: { edit: true, commands: ["pnpm test"], web: false } }))[1]).toBe("May run: pnpm test");
   });
 
   it("names the owner", () => {
@@ -61,11 +67,17 @@ describe("agent rows", () => {
   it("lists loaded agents, then broken files, and keys the same id in two places apart", () => {
     const rows = agentRows([agent(), shared("orders-api"), shared("billing-api")], [brokenEntry()]);
     expect(rows.map((row) => [row.key, row.broken, rowName(row)])).toEqual([
-      ["builtin::builder", false, "Builder"],
+      ["home::builder", false, "Builder"],
       ["repo:orders-api:triager", false, "Triager orders-api"],
       ["repo:billing-api:triager", false, "Triager billing-api"],
-      ["personal::scribe", true, "scribe"],
+      ["home::scribe", true, "scribe"],
     ]);
+  });
+
+  it("keeps one key for a built-in and the personal copy that replaces it, so the row stays selected after the first change", () => {
+    const [builtin] = agentRows([agent()], []);
+    const [copy] = agentRows([agent({ owner: { kind: "personal" }, replacesBuiltin: true })], []);
+    expect(copy?.key).toBe(builtin?.key);
   });
 
   it("filters by every word, over name, id, model, source, tool name and monogram, ignoring case", () => {

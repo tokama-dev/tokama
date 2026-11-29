@@ -184,7 +184,7 @@ describe("notificationSettingsUrl", () => {
 });
 
 describe("isWebsiteUrl", () => {
-  it.each(["https://tokama.dev", "https://tokama.dev/", "HTTPS://TOKAMA.DEV/", "https://tokama.dev/docs/", "https://tokama.dev/docs/install-claude-code", "https://tokama.dev/docs/install-git", "https://tokama.dev/docs/linux-sandbox", "https://tokama.dev/privacy/"])("accepts %s", (url) => {
+  it.each(["https://tokama.dev", "https://tokama.dev/", "HTTPS://TOKAMA.DEV/", "https://tokama.dev/docs/", "https://tokama.dev/docs/install-claude-code", "https://tokama.dev/docs/install-codex-cli", "https://tokama.dev/docs/install-git", "https://tokama.dev/docs/linux-sandbox", "https://tokama.dev/privacy/"])("accepts %s", (url) => {
     expect(isWebsiteUrl(url)).toBe(true);
   });
 

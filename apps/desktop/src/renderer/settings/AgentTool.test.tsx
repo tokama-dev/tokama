@@ -1,0 +1,224 @@
+// @vitest-environment happy-dom
+import type { AgentsListResult, AiClisResult } from "@tokama/core";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { App } from "../App.js";
+import { CONNECTED, fakeBridge, type Reply } from "../testing/bridge.js";
+import { NOW, setup } from "../testing/sample.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+const $ = (selector: string) => container.querySelector<HTMLElement>(selector);
+const $$ = (selector: string) => [...container.querySelectorAll<HTMLElement>(selector)];
+const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
+
+const cli = (cliId: string, name: string, over: object = {}) => ({
+  supported: true,
+  cliId,
+  name,
+  description: "A coding agent CLI.",
+  state: "ready",
+  version: cliId === "codex-cli" ? "0.172.0" : "2.1.332",
+  loginCommand: cliId === "codex-cli" ? "codex login" : "claude auth login",
+  command: cliId === "codex-cli" ? "codex" : "claude",
+  headlessArgs: [],
+  modelArgs: [],
+  permissionArgs: [],
+  promptVia: "stdin",
+  roleArgs: [],
+  envNames: [],
+  models: cliId === "codex-cli" ? [{ id: "gpt-5-codex" }, { id: "gpt-5" }, { id: "gpt-5-mini", label: "GPT-5 mini" }] : [{ id: "opus" }, { id: "sonnet" }, { id: "haiku" }],
+  defaultModel: cliId === "codex-cli" ? "gpt-5-codex" : "sonnet",
+  usedBy: [],
+  ...over,
+});
+const CLAUDE = cli("claude-code", "Claude Code");
+const CODEX = cli("codex-cli", "Codex CLI");
+const clisOf = (...list: object[]) => ({ clis: list }) as unknown as AiClisResult;
+
+const agent = (id: string, name: string, over: object = {}) => ({
+  id,
+  name,
+  cliId: "claude-code",
+  model: "sonnet",
+  runsOn: "cloud",
+  limits: { edit: true, commands: [], web: false },
+  role: "Do it.",
+  roleCut: false,
+  replacesBuiltin: false,
+  owner: { kind: "builtin" },
+  source: `builtin/${id}.md`,
+  ...over,
+});
+const list = (...agents: object[]) => ({ agents, broken: [], problems: [] }) as unknown as AgentsListResult;
+
+interface Setup {
+  readonly agents: AgentsListResult;
+  readonly clis?: AiClisResult | undefined;
+  readonly command?: (command: { type: string }) => Reply;
+}
+const open = async ({ agents, clis = clisOf(CLAUDE, CODEX), command }: Setup) => {
+  const fake = fakeBridge(CONNECTED, {
+    reply: (query) => (query.type === "agents_list" ? { ok: true, data: agents } : query.type === "ai_clis" ? { ok: true, data: clis } : query.type === "setup" ? { ok: true, data: structuredClone(setup) } : undefined),
+    ...(command !== undefined && { commandReply: command }),
+  });
+  await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={NOW} />));
+  await click($$(".rail button").find((button) => /^Settings/.test(button.getAttribute("aria-label") ?? "")));
+  return fake;
+};
+const toolField = () => $(".agent-field button.combobox-trigger")!;
+const fields = () => $$(".agent-field").map((field) => field.querySelector(".agent-field-label")?.textContent);
+const options = () => $$('[role="option"]');
+const pickOption = (text: string) => click(options().find((option) => option.textContent?.includes(text)));
+const detail = () => $(".agent-detail")?.textContent ?? "";
+
+describe("Settings > Agents: AI tool and model", () => {
+  it("shows the tool and the model as two lists, with the tool's state in words, and no Runs on field", async () => {
+    await open({ agents: list(agent("builder", "Builder")) });
+    expect(fields().slice(0, 2)).toEqual(["AI tool", "Model"]);
+    expect(fields()).not.toContain("Runs on");
+    expect(toolField().textContent).toBe("CCClaude Code▾");
+    expect($(".agent-tool-state")?.textContent).toContain("2.1.332 · ready");
+    await click(toolField());
+    expect(options().map((option) => option.textContent)).toEqual(["✓CCClaude Code2.1.332 · ready", "CXCodex CLI0.172.0 · ready"]);
+  });
+
+  it("lists the models of the tool, marks its default, and keeps a model the file names that the tool does not list", async () => {
+    await open({ agents: list(agent("builder", "Builder", { model: "sonnet-preview" })) });
+    await click($$(".agent-field button.combobox-trigger")[1]);
+    expect(options().map((option) => option.textContent)).toEqual(["✓sonnet-preview· from the file", "opus", "sonnet· tool default", "haiku"]);
+  });
+
+  it("saves a new tool at once to the agent's file, with the tool's default model, and says so", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder")), command: () => ({ ok: true, data: { source: "agents/builder.md" } }) });
+    await click(toolField());
+    await pickOption("Codex CLI");
+    expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "builder", cliId: "codex-cli", model: "gpt-5-codex" });
+    expect($(".agent-saved")?.textContent).toContain("Saved as your own copy. The built-in Builder is unchanged. Model set to gpt-5-codex, the default of Codex CLI.");
+    // The lists show what the file says, so the new tool shows once the agents are read again.
+    expect($$("button").filter((el) => el.textContent === "Save")).toEqual([]);
+  });
+
+  it("saves a new model on the same tool", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder", { owner: { kind: "personal" }, source: "agents/builder.md" })), command: () => ({ ok: true, data: { source: "agents/builder.md" } }) });
+    await click($$(".agent-field button.combobox-trigger")[1]);
+    await pickOption("haiku");
+    expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "builder", cliId: "claude-code", model: "haiku" });
+    expect($(".agent-saved")?.textContent).toContain("Saved.");
+    expect($(".agent-saved")?.textContent).not.toContain("own copy");
+  });
+
+  it("says what went wrong in the engine's words and offers to try again, and the lists keep the file's values", async () => {
+    let calls = 0;
+    const fake = await open({
+      agents: list(agent("builder", "Builder")),
+      command: () => (++calls === 1 ? { ok: false, error: { code: "write_failed", message: "EACCES: permission denied, open '~/.tokama/agents/builder.md'" } } : { ok: true, data: { source: "agents/builder.md" } }),
+    });
+    await click(toolField());
+    await pickOption("Codex CLI");
+    expect($(".agent-save-failed")?.textContent).toContain("Could not save: EACCES: permission denied");
+    expect(toolField().textContent).toBe("CCClaude Code▾");
+    await click($(".agent-save-failed button"));
+    expect(fake.command).toHaveBeenCalledTimes(2);
+    expect($(".agent-save-failed")).toBeNull();
+  });
+
+  it("keeps a tool that cannot run the agent in the list, off, with the reason, and never sends it", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder", { limits: { edit: true, commands: ["pnpm test"], web: false } })) });
+    await click(toolField());
+    const codex = options().find((option) => option.textContent?.includes("Codex CLI"))!;
+    expect(codex.getAttribute("aria-disabled")).toBe("true");
+    expect(codex.textContent).toContain("can’t limit commands to a list");
+    await click(codex);
+    expect(fake.command).not.toHaveBeenCalled();
+  });
+
+  it("keeps Helper on Claude Code, with the reason", async () => {
+    await open({ agents: list(agent("helper", "Helper", { limits: { edit: false, commands: [], web: false }, model: "haiku" })) });
+    await click(toolField());
+    const codex = options().find((option) => option.textContent?.includes("Codex CLI"))!;
+    expect(codex.getAttribute("aria-disabled")).toBe("true");
+    expect(codex.textContent).toContain("can’t run helpers yet");
+  });
+
+  it("lists a tool that is not installed, off, with its state", async () => {
+    await open({ agents: list(agent("builder", "Builder")), clis: clisOf(CLAUDE, cli("codex-cli", "Codex CLI", { state: "not_installed", version: undefined })) });
+    await click(toolField());
+    const codex = options().find((option) => option.textContent?.includes("Codex CLI"))!;
+    expect(codex.getAttribute("aria-disabled")).toBe("true");
+    expect(codex.textContent).toContain("not installed");
+  });
+
+  it("says a missing tool in words with how to fix it, and changes nothing by itself", async () => {
+    const fake = await open({ agents: list(agent("architect", "Architect", { limits: { edit: false, commands: [], web: false } })), clis: clisOf(cli("claude-code", "Claude Code", { state: "not_installed", version: undefined }), CODEX) });
+    expect($(".agent-tool-state")?.textContent).toBe("✕ Claude Code is not installed. Steps that Architect runs can’t start.");
+    expect($(".agent-fix a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
+    expect($(".agent-row-line")?.textContent).toContain("✕ Claude Code · opus".replace("opus", "sonnet"));
+    expect(fake.command).not.toHaveBeenCalled();
+  });
+
+  it("gives a logged-out tool its login command to copy", async () => {
+    await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5" })), clis: clisOf(CLAUDE, cli("codex-cli", "Codex CLI", { state: "not_logged_in" })) });
+    expect($(".agent-tool-state")?.textContent).toContain("Codex CLI is logged out.");
+    expect($(".agent-fix code")?.textContent).toBe("codex login");
+  });
+
+  it("carries the amber mark on an agent that edits on Codex CLI, in the list and beside the tool", async () => {
+    await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5-codex" }), agent("reviewer", "Reviewer", { cliId: "codex-cli", model: "gpt-5", limits: { edit: false, commands: [], web: false } })) });
+    expect($$(".agent-row-line .cx-mark")).toHaveLength(1);
+    expect($(".agent-row-line .cx-mark")?.closest(".agent-row")?.textContent).toContain("Builder");
+    expect($$(".agent-tool-row button.cx-bang")).toHaveLength(1);
+    expect($(".agent-notes")?.textContent).toContain("On Codex CLI: runs any command inside the worktree. No network.");
+    await click($$(".agent-row").find((row) => row.textContent?.includes("Reviewer")));
+    expect($(".agent-tool-row .cx-bang")).toBeNull();
+  });
+
+  it("turns both lists off for an agent a repo shares, and names the file to change", async () => {
+    const fake = await open({ agents: list(agent("orders-builder", "Orders builder", { owner: { kind: "repo", repoId: "orders-api" }, source: "orders-api/.tokama/agents/orders-builder.md" })) });
+    expect($$(".agent-field button.combobox-trigger")).toEqual([]);
+    expect(detail()).toContain("Shared in orders-api. Tokama never changes files in a repo: set runs_on and model in .tokama/agents/orders-builder.md there.");
+    expect(fake.command).not.toHaveBeenCalled();
+  });
+
+  it("shows a local model's tool and model as text only", async () => {
+    await open({ agents: list(agent("local", "Local investigator", { cliId: "ollama", drivenBy: "claude-code", model: "qwen3-coder:30b", runsOn: "local" })), clis: clisOf(CLAUDE, CODEX, cli("ollama", "Ollama", { models: [] })) });
+    expect($$(".agent-field button.combobox-trigger")).toEqual([]);
+    expect(detail()).toContain("This agent runs a local model.");
+  });
+
+  it("says when the model list could not be read, shows the model as text, and checks again on request", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5" })), clis: clisOf(CLAUDE, cli("codex-cli", "Codex CLI", { models: [], defaultModel: undefined, modelsProblem: "codex printed something Tokama did not understand." })) });
+    expect($$(".agent-field button.combobox-trigger")).toHaveLength(1);
+    expect(detail()).toContain("Could not read the models of Codex CLI. codex printed something Tokama did not understand.");
+    const before = fake.query.mock.calls.filter(([q]) => q.type === "ai_clis").length;
+    await click($$(".agent-field button").find((button) => button.textContent === "Check again"));
+    expect(fake.query.mock.calls.filter(([q]) => q.type === "ai_clis").length).toBe(before + 1);
+  });
+
+  it("offers Reset to built-in on a personal copy of a built-in, asks once, and removes only that file", async () => {
+    const fake = await open({ agents: list(agent("architect", "Architect", { owner: { kind: "personal" }, replacesBuiltin: true, source: "agents/architect.md" })), command: () => ({ ok: true, data: {} }) });
+    await click($$(".agent-stored button").find((button) => button.textContent === "Reset to built-in"));
+    expect($(".agent-stored")?.textContent).toContain("Remove your copy of Architect?");
+    expect(fake.command).not.toHaveBeenCalled();
+    await click($$(".agent-stored button").find((button) => button.textContent === "Remove it"));
+    expect(fake.command).toHaveBeenCalledWith({ type: "reset_agent", agentId: "architect" });
+  });
+
+  it("offers no Reset on a built-in that was never changed", async () => {
+    await open({ agents: list(agent("architect", "Architect")) });
+    expect($(".agent-reset")).toBeNull();
+  });
+});

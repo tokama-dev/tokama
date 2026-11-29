@@ -45,9 +45,10 @@
 }
 
 .agent-row {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 1px var(--space-8);
+  align-items: center;
   width: 100%;
   min-width: 0;
   padding: var(--space-6) var(--space-8);
@@ -66,8 +67,17 @@
 }
 
 .agent-row-line {
+  grid-column: 2;
   font-size: var(--text-sm);
   color: var(--muted);
+}
+
+.agent-row-line[data-problem] {
+  color: var(--fail);
+}
+
+.agent-row-line .cx-mark {
+  vertical-align: middle;
 }
 
 .agent-row-flag,
@@ -189,16 +199,49 @@
   color: var(--text-2);
 }
 
-.monogram {
-  display: inline-flex;
+.agent-tool-row {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius);
-  background: var(--raised);
-  font-weight: 600;
+  gap: var(--space-10);
+  max-width: 320px;
+}
+
+.agent-tool-row .combobox {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.agent-tool-state,
+.agent-saved,
+.agent-save-failed,
+.agent-fix {
+  margin: var(--space-6) 0 0;
+  font-size: var(--text-base);
   color: var(--text-2);
+}
+
+.agent-save-failed .symbol,
+.agent-tool-state .symbol {
+  display: inline-block;
+  width: 1.4em;
+}
+
+.agent-saved .symbol {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--pass);
+}
+
+.agent-save-failed .symbol {
+  color: var(--fail);
+}
+
+.agent-code {
+  color: var(--text-2);
+}
+
+.agent-reset {
+  white-space: normal;
 }
 
 .agent-notes {

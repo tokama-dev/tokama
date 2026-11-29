@@ -146,6 +146,7 @@ export const WEBSITE_URLS: ReadonlySet<string> = new Set([
   "https://tokama.dev/",
   "https://tokama.dev/docs/",
   "https://tokama.dev/docs/install-claude-code",
+  "https://tokama.dev/docs/install-codex-cli",
   "https://tokama.dev/docs/install-git",
   "https://tokama.dev/docs/linux-sandbox",
   "https://tokama.dev/privacy/",

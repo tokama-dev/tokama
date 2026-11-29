@@ -10,8 +10,10 @@ import { cliName } from "../model.js";
 import { useTip } from "../ui/useTip.js";
 import { type AgentAccess, type AgentInfo, extraPower } from "./agent-info.js";
 import { Button } from "../ui/Button.js";
-import { AgentName, BackendMark } from "../ui/agent.js";
+import { AgentName } from "../ui/agent.js";
+import { CodexLine, showsCodexNote } from "../ui/CodexNote.js";
 import { Pill } from "../ui/Pill.js";
+import { AgentIcon } from "./AgentRing.js";
 import { Tooltip } from "../ui/Tooltip.js";
 import { BuiltinIcon, EyeIcon, GlobeIcon, PencilIcon, RepoIcon, ShellIcon, UserIcon } from "../ui/icons.js";
 
@@ -77,7 +79,7 @@ export function AgentLabel({ info, onOpen, coloured = false }: AgentLabelProps) 
     <span ref={wrapper} className="al" {...triggers}>
       <Button variant="plain" ref={button} className="al-button" data-open={open || undefined} aria-describedby={open ? tipId : undefined} style={anchorStyle}>
         <span className="al-who">
-          {info.cliId !== undefined && <BackendMark cliId={info.cliId} named hoverName={false} />}
+          <AgentIcon icon={info.icon} />
           <span className="ellipsis">
             <AgentName name={info.name} hue={info.hue} coloured={coloured} />
           </span>
@@ -102,12 +104,11 @@ export function AgentTip({ id, anchor, info, onOpen }: { readonly id: string; re
       </div>
       {info.cliId !== undefined && (
         <div className="al-run">
-          <span className="al-cli">
-            <BackendMark cliId={info.cliId} size={16} /> {cliName(info.cliId)}
-          </span>
           {info.model !== undefined && <span className="mono">{info.model}</span>}
+          <span className="al-cli">{cliName(info.cliId)}</span>
         </div>
       )}
+      {access !== undefined && showsCodexNote(info.cliId, access.edit) && <CodexLine />}
       {access !== undefined && <May access={access} />}
       {access?.role !== undefined && <p className="al-role">{`“${access.role}”`}</p>}
       {onOpen !== undefined && (

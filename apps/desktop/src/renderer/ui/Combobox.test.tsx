@@ -258,3 +258,60 @@ describe("Combobox", () => {
     expect(labels()).toContain("<b>x</b>");
   });
 });
+
+describe("Combobox rows with a label, a detail and a reason", () => {
+  const TOOLS: ComboboxGroup[] = [
+    {
+      options: [
+        { value: "claude-code", label: "Claude Code", detail: "2.1.332 · ready", mark: <span className="m">CC</span> },
+        { value: "codex-cli", label: "Codex CLI", detail: "can’t limit commands to a list", mark: <span className="m">CX</span>, disabled: true },
+      ],
+    },
+  ];
+  const picked = vi.fn();
+  const mountTools = (props: { disabled?: boolean } = {}) =>
+    act(() =>
+      root.render(
+        <>
+          <span id="label">AI tool</span>
+          <Combobox id="field" labelledBy="label" value="claude-code" valueLabel="Claude Code" valueMark={<span className="m">CC</span>} groups={TOOLS} listLabel="AI tool" searchLabel="Search AI tools" searchPlaceholder="Search" onChange={picked} {...props} />
+        </>,
+      ),
+    );
+  beforeEach(() => picked.mockClear());
+
+  it("shows the label and the mark on the button, and the label, detail and mark on each row", () => {
+    mountTools();
+    expect(trigger().textContent).toBe("CCClaude Code▾");
+    open();
+    expect(labels()).toEqual(["✓CCClaude Code2.1.332 · ready", "–CXCodex CLI can’t limit commands to a list".replace("CLI ", "CLI")]);
+    expect(options()[0]?.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("lists a disabled row with its reason, marks it, and does not pick it", () => {
+    mountTools();
+    open();
+    const off = options()[1]!;
+    expect(off.getAttribute("aria-disabled")).toBe("true");
+    act(() => off.click());
+    expect(picked).not.toHaveBeenCalled();
+    expect(search()).not.toBeNull();
+    press("ArrowDown");
+    press("Enter");
+    expect(picked).not.toHaveBeenCalled();
+  });
+
+  it("finds a row by its label as well as its value", () => {
+    mountTools();
+    open();
+    type("codex");
+    expect(options()).toHaveLength(1);
+    type("claude code");
+    expect(options()).toHaveLength(1);
+  });
+
+  it("is off when disabled", () => {
+    mountTools({ disabled: true });
+    expect(trigger().disabled).toBe(true);
+  });
+});

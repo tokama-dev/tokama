@@ -234,7 +234,7 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
       <p className="nr-where">
         {row.stepLine !== undefined && <span className="mono">{row.stepLine}</span>}
         {row.agent !== undefined && (
-          <AgentChip agent={row.agent} className="nr-agent" coloured markNamed={row.cli === undefined}>
+          <AgentChip agent={row.agent} className="nr-agent" coloured>
             {row.cli !== undefined && <span className="mono nr-cli">{row.cli}</span>}
           </AgentChip>
         )}
