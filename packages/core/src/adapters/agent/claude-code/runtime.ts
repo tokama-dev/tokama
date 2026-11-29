@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
 import { replaceTextSync } from "../../../kernel/fs-safe/index.js";
-import { buildEnv, createProcessRunner, type ProcessRunner, type RunResult } from "../../../kernel/process/index.js";
+import { buildEnv, createProcessRunner, LINE_CUT_EXPLANATION, type ProcessRunner, type RunResult } from "../../../kernel/process/index.js";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
 import { checkSandboxSpec, createSandboxSupport, NESTED_BLOCKED_HINT, toolCacheDirs, usableCacheDirs, type SandboxSpec, type SandboxSupport } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
@@ -264,7 +264,8 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, signa
   // A CLI too old for a flag Tokama passes (`--safe-mode`, `--restricted`) exits at once with this on stderr.
   if (/unknown option/i.test(stderr)) return failed(state, UPDATE_CLAUDE, "crash", durationMs);
   const exit = result.exitCode !== null ? `exit code ${result.exitCode}` : `signal ${result.signal ?? "unknown"}`;
-  const said = state.assistantError?.text || stderr.trim() || `Claude Code ended without a result (${exit})`;
+  const lost = result.stdoutCut ? `Claude Code ended without a result (${exit}): ${LINE_CUT_EXPLANATION}` : undefined;
+  const said = state.assistantError?.text || lost || stderr.trim() || `Claude Code ended without a result (${exit})`;
   return failed(state, parser.scrub(said), classifyFailure(state, stderr), durationMs);
 }
 

@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
 import { createGit } from "../../../kernel/git/index.js";
-import { buildEnv, createProcessRunner, interruptTree, posixProcessTable, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
+import { buildEnv, createProcessRunner, interruptTree, LINE_CUT_EXPLANATION, posixProcessTable, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
 import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import { checkSandboxSpec, isWithin, type SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
@@ -275,7 +275,8 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, reaso
   // A CLI too old for a setting Tokama passes exits at once, before any event, with this on its output.
   if (/unknown configuration field|unknown variant|unknown option|unexpected argument/i.test(stderr)) return failed(parser, UPDATE_CODEX, "crash", durationMs);
   const exit = result.exitCode !== null ? `exit code ${result.exitCode}` : `signal ${result.signal ?? "unknown"}`;
-  const said = state.lastError ?? (stderr.trim() || `Codex CLI ended without a result (${exit})`);
+  const lost = result.stdoutCut ? `Codex CLI ended without a result (${exit}): ${LINE_CUT_EXPLANATION}` : undefined;
+  const said = state.lastError ?? lost ?? (stderr.trim() || `Codex CLI ended without a result (${exit})`);
   return failed(parser, said, classifyFailure(said), durationMs);
 }
 

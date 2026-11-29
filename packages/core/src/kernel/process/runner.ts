@@ -117,11 +117,15 @@ export interface RunnerOptions {
 }
 
 /**
- * Default line limit: 8 Mi characters, about 16 MB in memory. A real line is far smaller: the
+ * Default line limit: 8 Mi characters. One endless line then takes 60 to 80 MB above the start
+ * (measured: the line, its flat copy and the chunks in flight). A real line is far smaller: the
  * largest an agent CLI writes is one JSON event that holds a big tool result, a few hundred
  * kilobytes, and the longest answer Tokama reads in one line (a CLI's model list) is about 1 MB.
  */
 export const MAX_LINE_CHARS = 8 * 1024 * 1024;
+
+/** For an error message when a call ended without a result and a line of its output was cut. */
+export const LINE_CUT_EXPLANATION = "an output line of the CLI was longer than Tokama reads (8 Mi characters) and was skipped";
 
 // O_NOFOLLOW does not exist on Windows; the Windows tree implementation will need its own guard.
 const OUTPUT_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0);
@@ -138,6 +142,7 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
   const killGraceMs = options.killGraceMs ?? 2_000;
   const drainMs = options.drainMs ?? 2_000;
   const maxLineChars = options.maxLineChars ?? MAX_LINE_CHARS;
+  if (!(maxLineChars > 0)) throw new RangeError(`maxLineChars must be greater than 0, got ${maxLineChars}`);
 
   return {
     run(request) {
@@ -254,7 +259,8 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
           }
         }
 
-        function finish(result: RunResult) {
+        // A function builds the result after the last partial lines were flushed, so it can report them.
+        function finish(result: RunResult | (() => RunResult)) {
           if (settled) return;
           settled = true;
           timers.forEach((handle) => clock.clearTimeout(handle));
@@ -263,7 +269,7 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
           flushers.forEach((flush) => flush());
           closeFiles();
           if (failure !== undefined) reject(failure.error);
-          else resolve(result);
+          else resolve(typeof result === "function" ? result() : result);
         }
         const finished = (): RunFinished => {
           const endedAt = exit?.at ?? clock.now();
@@ -299,11 +305,11 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
           later(drainMs, () => {
             child.stdout?.destroy();
             child.stderr?.destroy();
-            finish(finished());
+            finish(finished);
           });
         });
         child.once("close", () => {
-          if (child.pid !== undefined) finish(finished());
+          if (child.pid !== undefined) finish(finished);
         });
       });
     },
@@ -317,6 +323,12 @@ function spawnError(error: NodeJS.ErrnoException): RunNotStarted {
     message: error.message,
     ...(error.code !== undefined && { code: error.code }),
   };
+}
+
+/** Where to cut `text` at `max` characters without splitting a surrogate pair. */
+function startOfCut(text: string, max: number): number {
+  const last = text.charCodeAt(max - 1);
+  return last >= 0xd800 && last <= 0xdbff ? max - 1 : max;
 }
 
 /**
@@ -343,7 +355,7 @@ function pipeOutput(
     const cut = text.length > maxChars;
     if (cut) anyCut = true;
     try {
-      sink.onLine(cut ? text.slice(0, maxChars) : text, cut);
+      sink.onLine(cut ? text.slice(0, startOfCut(text, maxChars)) : text, cut);
     } catch (error) {
       failed = true;
       fail(error);
@@ -360,7 +372,8 @@ function pipeOutput(
       }
       if (end === -1) {
         partial += text;
-        if (partial.length > maxChars) {
+        // A last "\r" may belong to a line break that comes next, so it does not count yet.
+        if (partial.length > maxChars + (partial.endsWith("\r") ? 1 : 0)) {
           emit(partial);
           partial = "";
           dropping = true;

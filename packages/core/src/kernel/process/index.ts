@@ -22,6 +22,7 @@ export {
 } from "./leftover.js";
 export {
   createProcessRunner,
+  LINE_CUT_EXPLANATION,
   type OutputSink,
   type ProcessCommand,
   type ProcessRunner,
