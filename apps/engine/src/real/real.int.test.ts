@@ -182,6 +182,22 @@ describe("real mode", () => {
     expect(signal?.aborted).toBe(true);
   });
 
+  it("closes quickly while a health check that ignores the stop signal is still running", SLOW, async () => {
+    let started = false;
+    // Like git or gh, which take no signal: this check ends on its own after 5 s.
+    const stubborn: HealthChecks = () => {
+      started = true;
+      return new Promise((resolve) => setTimeout(() => resolve({ git: { ok: true }, clis: [] }), 5_000).unref());
+    };
+    const { client, stop } = await engine(scripted([{ writes: {} }]), undefined, { checks: stubborn });
+    void client.query({ type: "setup" }).catch(() => undefined);
+    await waitFor(() => started);
+    const began = Date.now();
+    await stop();
+    // The wait for the check ends after 1 s, long before the check's own 5 s; the rest is margin for a loaded CI runner.
+    expect(Date.now() - began).toBeLessThan(2_500);
+  });
+
   it("runs Quick fix: the agent edits, the repo's checks pass, and Tokama commits on the item branch", SLOW, async () => {
     const runtime = scripted([{ writes: { "greeting.txt": "hello world\n" } }]);
     const { client } = await engine(runtime);
