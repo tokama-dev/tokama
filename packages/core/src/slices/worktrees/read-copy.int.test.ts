@@ -175,6 +175,22 @@ describe("removeReadCopy", () => {
     expect(await plain(payments, "worktree", "list", "--porcelain")).not.toContain(copy.path);
   });
 
+  it("refuses a link at the copy path and leaves the worktree it points to, with its uncommitted work", SLOW, async () => {
+    const { folder, copy } = await setup();
+    // Another detached worktree of the same repo, holding work that was not committed.
+    const other = join(root, "other-copy");
+    value(await createReadCopy(git, { repoPath: payments, path: other, commit: copy.commit }, { fresh: true }));
+    writeFileSync(join(other, "notes.txt"), "uncommitted\n");
+    symlinkSync(other, copy.path);
+    const removed = await removeReadCopy(git, copy);
+    expect(removed.ok).toBe(false);
+    expect(readFileSync(join(other, "notes.txt"), "utf8")).toBe("uncommitted\n");
+    expect(await plain(payments, "worktree", "list", "--porcelain")).toContain(other);
+    expect(lstatSync(copy.path).isSymbolicLink()).toBe(true);
+    // The item folder is not removed over a link either.
+    expect((await removeItemFolder(folder)).removed).toBe(false);
+  });
+
   it("never removes an item's own worktree, which is on a branch", SLOW, async () => {
     const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
     const path = worktreePath(orders.path, main);

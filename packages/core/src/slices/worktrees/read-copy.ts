@@ -5,7 +5,7 @@
 // the agent's sandbox never lets a command write there. A copy is removed by its exact path and
 // only while git lists it as detached, so an item's `tokama/*` worktree is never touched.
 import { lstat, readdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { hasCode } from "../../kernel/errno/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
@@ -84,9 +84,16 @@ export async function checkReadCopy(git: Git, copy: ReadCopy): Promise<Result<Re
  */
 export async function removeReadCopy(git: Git, copy: Pick<ReadCopy, "repoPath" | "path">): Promise<Result<void, WorktreeError>> {
   if (!RepoIdSchema.safeParse(basename(copy.path)).success) return refuse("remove", `not a read copy folder: ${basename(copy.path)}`);
+  // A link at the path is never followed: it could lead to a worktree that is not this copy.
+  try {
+    if ((await lstat(copy.path)).isSymbolicLink()) return refuse("remove", `${basename(copy.path)} is a link, not a copy`);
+  } catch (error) {
+    if (!hasCode(error, "ENOENT")) return refuse("remove", (error as Error).message);
+  }
   const listed = await git.worktreeList(copy.repoPath);
   if (!listed.ok) return refuse("remove", listed.error.message);
-  const target = await real(copy.path);
+  // The folder above the copy may be reached through links (a temp folder); the copy itself may not.
+  const target = join(await real(dirname(copy.path)), basename(copy.path));
   const entries = [];
   for (const entry of listed.value) if (entry.branch === undefined && (await real(entry.path)) === target) entries.push(entry);
   return removeEntries(git, copy.repoPath, entries, true);

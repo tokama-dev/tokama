@@ -366,6 +366,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     aroundRefs: refLedger.around,
     runner: deps.runner,
     repo: deps.repo,
+    ...(deps.log !== undefined && { log: deps.log }),
     ...(deps.ghCommand !== undefined && { ghCommand: deps.ghCommand }),
     ...(deps.sshAuthSock !== undefined && { sshAuthSock: deps.sshAuthSock }),
     ...(deps.localOnly !== undefined && { localOnly: deps.localOnly }),
@@ -686,10 +687,21 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   const releasing = new Map<ItemId, Promise<void>>();
 
+  /** Whether anything is at the path, a link included. */
+  const isThere = (path: string): boolean => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   /**
    * After an item ended: removes its read-only copies, then its folder once the item's own
-   * worktree is gone too. A copy that changed is evidence and stays, and so does the folder.
-   * Safe to run again: a copy or folder that is gone is done.
+   * worktree is gone too. A copy that changed is evidence: it stays, and so does the folder,
+   * until the engineer discards the item (the finish record says the worktree is gone). Safe to
+   * run again: a copy or folder that is gone is done.
    */
   const releaseReads = (itemId: ItemId): Promise<void> => {
     const known = releasing.get(itemId);
@@ -711,7 +723,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         }
         const copy = { repoPath: other.path, path: readCopyPath(folder, read.repoId), commit: read.commit };
         const state = await checkReadCopy(git, copy);
-        if (!state.ok || state.value === "changed") {
+        if (!state.ok || (state.value === "changed" && item.finish?.worktreeRemoved !== true)) {
           kept = true;
           deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was kept: ${state.ok ? "it changed" : detail(state.error)}`);
           continue;
@@ -719,7 +731,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         const removed = await removeReadCopy(git, copy);
         if (!removed.ok) {
           kept = true;
-          deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was not removed: ${detail(removed.error.message)}`);
+          // A removal that raced with Discard's own may fail on a copy that is gone: nothing was kept then.
+          if (isThere(copy.path)) deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was not removed: ${detail(removed.error.message)}`);
         }
       }
       await finisher.settled(itemId);
