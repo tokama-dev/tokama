@@ -301,6 +301,56 @@ describe("process runner: output streaming", SLOW, () => {
     expect(readFileSync(file, "utf8").split("\n").sort()).toEqual(["", "err1", "out1", "out2"]);
   });
 
+  it("keeps the start and the real end of a file over the cap, and says so", async () => {
+    const file = join(dir, "big.log");
+    const cap = 64 * 1024;
+    // About 10 MB in 100 writes, then a last line.
+    const result = await createProcessRunner({ maxFileBytes: cap }).run({
+      command: {
+        argv: node(`
+          const line = (i) => String(i).padStart(7, "0") + " " + "x".repeat(92) + "\\n";
+          let n = 0;
+          for (let w = 0; w < 100; w++) { let s = ""; for (let i = 0; i < 1000; i++) s += line(n++); process.stdout.write(s); }
+          process.stdout.write("THE END\\n");`),
+      },
+      cwd: dir,
+      stdout: { file },
+    });
+    expect(result).toMatchObject({ kind: "finished", exitCode: 0, outputFileCut: true });
+    // The cap, one chunk (64 KiB) of room for the tail, and the mark.
+    expect(statSync(file).size).toBeLessThanOrEqual(cap + 64 * 1024 + 100);
+    const text = readFileSync(file, "utf8");
+    expect(text.startsWith("0000000 x")).toBe(true);
+    expect(text).toMatch(/\n\[\.\.\. \d+ bytes of output cut by Tokama \.\.\.\]\n/);
+    expect(text.endsWith("0099999 " + "x".repeat(92) + "\nTHE END\n")).toBe(true);
+  });
+
+  it("leaves a file under the cap when a command prints without stopping", async () => {
+    const file = join(dir, "endless.log");
+    const cap = 256 * 1024;
+    const result = await createProcessRunner({ maxFileBytes: cap }).run({
+      command: { argv: node(`setInterval(() => process.stdout.write("y".repeat(31) + "\\n".repeat(1) + "z".repeat(32 * 1024) + "\\n"), 1);`) },
+      cwd: dir,
+      timeoutMs: 1_500,
+      stdout: { file },
+    });
+    expect(result).toMatchObject({ kind: "finished", timedOut: true, outputFileCut: true });
+    expect(statSync(file).size).toBeLessThanOrEqual(cap + 64 * 1024 + 100);
+  });
+
+  it("does not set outputFileCut for a file under the cap", async () => {
+    const result = await createProcessRunner({ maxFileBytes: 1024 }).run({
+      command: { argv: node(`process.stdout.write("small\\n")`) },
+      cwd: dir,
+      stdout: { file: join(dir, "small.log") },
+    });
+    expect(result).not.toHaveProperty("outputFileCut");
+  });
+
+  it("rejects a file cap too small to split", () => {
+    expect(() => createProcessRunner({ maxFileBytes: 3 })).toThrow(RangeError);
+  });
+
   it("creates output files readable by the owner only, also when the file existed", async () => {
     const file = join(dir, "out.txt");
     writeFileSync(file, "old", { mode: 0o644 });

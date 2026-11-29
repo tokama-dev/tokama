@@ -3,7 +3,8 @@
 // environment, its own process group and a timeout. The policy controls the command string only
 // (which commands start, no shell syntax that escapes the allowlist), not the code those commands
 // run: `pnpm test` runs whatever the worktree's scripts and config say. Output comes back as a
-// capped tail; the full output can go to a file the caller names, outside the worktree.
+// capped tail; the raw output can go to a file the caller names, outside the worktree. The runner
+// caps that file too: a huge output keeps its start and its end, with a mark where the middle was cut.
 import { checkCommand, posixSh, type CommandDecision } from "../../kernel/command-policy/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 
@@ -118,7 +119,7 @@ export async function runCommand(runner: ProcessRunner, command: string, options
       : result.exitCode === 0
         ? "passed"
         : "failed";
-  return { command, outcome, exitCode: result.exitCode, durationMs: result.durationMs, output: text, outputTruncated: truncated };
+  return { command, outcome, exitCode: result.exitCode, durationMs: result.durationMs, output: text, outputTruncated: truncated || result.outputFileCut === true };
 }
 
 /** Runs every command in order, each with its own timeout, and returns every result. */

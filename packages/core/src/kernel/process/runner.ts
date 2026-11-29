@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { closeSync, constants, fchmodSync, openSync, writeSync } from "node:fs";
+import { constants, fchmodSync, openSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { systemClock, type Clock, type TimerHandle } from "../clock/index.js";
 import { buildEnv } from "./env.js";
 import { posixTree } from "./posix.js";
+import { RawOutputFile } from "./raw-file.js";
 
 export type TreeSignal = "SIGTERM" | "SIGKILL";
 
@@ -26,7 +27,8 @@ export interface OutputSink {
   /**
    * Created or truncated with mode 0600 (transcripts can hold secrets); a symlink at the path is
    * refused. Raw bytes are written as they arrive, before any callback runs. stdout and stderr
-   * may name the same file.
+   * may name the same file. The file is capped (`RunnerOptions.maxFileBytes`): past the cap its
+   * middle is cut and marked, so it keeps the start and the real end of the output.
    */
   readonly file?: string;
   /**
@@ -79,6 +81,8 @@ export interface RunFinished {
   readonly stdoutCut?: true;
   /** Set (true) only when a stderr line went over the line limit and was cut. */
   readonly stderrCut?: true;
+  /** Set (true) only when an output file went over its size cap and the middle of its output was left out. */
+  readonly outputFileCut?: true;
   readonly startedAt: number;
   /** When the child exited (output may drain a little later). */
   readonly endedAt: number;
@@ -114,7 +118,19 @@ export interface RunnerOptions {
    * one unterminated line can take. Default: `MAX_LINE_CHARS`.
    */
   readonly maxLineChars?: number;
+  /**
+   * The most one output file holds, in bytes, plus up to one chunk (64 KiB) and the one-line mark:
+   * the first quarter and the last three quarters of the output. Default: `MAX_FILE_BYTES`.
+   */
+  readonly maxFileBytes?: number;
 }
+
+/**
+ * Default cap of one output file: 32 MiB. A real check log is a few hundred kilobytes; a failing
+ * test run with full stack traces stays under a few megabytes. A command that never stops writes
+ * hundreds of megabytes a minute, and a check may run 20 minutes, so without a cap it can fill the disk.
+ */
+export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 
 /**
  * Default line limit: 8 Mi characters. One endless line then takes 60 to 80 MB above the start
@@ -143,6 +159,9 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
   const drainMs = options.drainMs ?? 2_000;
   const maxLineChars = options.maxLineChars ?? MAX_LINE_CHARS;
   if (!(maxLineChars > 0)) throw new RangeError(`maxLineChars must be greater than 0, got ${maxLineChars}`);
+  const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES;
+  if (!(maxFileBytes >= 4)) throw new RangeError(`maxFileBytes must be at least 4, got ${maxFileBytes}`);
+  const headBytes = Math.floor(maxFileBytes / 4);
 
   return {
     run(request) {
@@ -153,33 +172,34 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
       const [file, ...args] = argv;
       if (file === undefined) return Promise.reject(new TypeError("empty argv"));
       const env = buildEnv(parentEnv, request.env);
-      const fds = new Map<string, number>();
+      const files = new Map<string, RawOutputFile>();
       const openFile = (path: string | undefined) => {
         if (path === undefined) return undefined;
         const key = resolvePath(path);
-        let fd = fds.get(key);
-        if (fd === undefined) {
-          fd = openSync(path, OUTPUT_FLAGS, 0o600);
-          fds.set(key, fd);
+        let file = files.get(key);
+        if (file === undefined) {
+          const fd = openSync(path, OUTPUT_FLAGS, 0o600);
+          file = new RawOutputFile(fd, clock, headBytes, maxFileBytes - headBytes);
+          files.set(key, file);
           // The mode above applies only to a new file.
           fchmodSync(fd, 0o600);
         }
-        return fd;
+        return file;
       };
       const closeFiles = () => {
-        fds.forEach((fd) => closeSync(fd));
-        fds.clear();
+        // The map stays: the result still asks the files whether they were cut.
+        files.forEach((file) => file.close());
       };
 
       return new Promise<RunResult>((resolve, reject) => {
         let child: ChildProcess;
         let startedAt: number;
         const flushers: Array<() => void> = [];
-        let stdoutFd: number | undefined;
-        let stderrFd: number | undefined;
+        let stdoutFile: RawOutputFile | undefined;
+        let stderrFile: RawOutputFile | undefined;
         try {
-          stdoutFd = openFile(request.stdout?.file);
-          stderrFd = openFile(request.stderr?.file);
+          stdoutFile = openFile(request.stdout?.file);
+          stderrFile = openFile(request.stderr?.file);
         } catch (error) {
           closeFiles();
           reject(error);
@@ -206,12 +226,23 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
           child.stdin?.on("error", () => {});
           child.stdin?.end(request.stdin);
         }
-        const stdoutPipe = pipeOutput(child.stdout, request.stdout, stdoutFd, maxLineChars, fail);
-        const stderrPipe = pipeOutput(child.stderr, request.stderr, stderrFd, maxLineChars, fail);
+        const stdoutPipe = pipeOutput(child.stdout, request.stdout, stdoutFile, maxLineChars, fail);
+        const stderrPipe = pipeOutput(child.stderr, request.stderr, stderrFile, maxLineChars, fail);
         flushers.push(stdoutPipe.flush, stderrPipe.flush);
 
         let stopping: "timeout" | "abort" | "failure" | undefined;
         let failure: { error: unknown } | undefined;
+        files.forEach((file) => {
+          file.onError = fail;
+          // Before the files close, so the tail of a capped file reaches the disk.
+          flushers.push(() => {
+            try {
+              file.flush();
+            } catch (error) {
+              failure ??= { error };
+            }
+          });
+        });
         let exit: { code: number | null; signal: NodeJS.Signals | null; at: number } | undefined;
         let settled = false;
         const timers = new Set<TimerHandle>();
@@ -287,6 +318,7 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
             aborted: stopping === "abort" && stopped,
             ...(stdoutPipe.cut() && { stdoutCut: true as const }),
             ...(stderrPipe.cut() && { stderrCut: true as const }),
+            ...([...files.values()].some((file) => file.cut) && { outputFileCut: true as const }),
             startedAt,
             endedAt,
             durationMs: endedAt - startedAt,
@@ -332,14 +364,14 @@ function startOfCut(text: string, max: number): number {
 }
 
 /**
- * Writes each chunk to `fd`, then splits it into lines for `sink.onLine`. A line over `maxChars` is
+ * Writes each chunk to `file`, then splits it into lines for `sink.onLine`. A line over `maxChars` is
  * passed on cut at `maxChars`, and the rest of it is dropped as it arrives, so memory stays bounded
  * by the limit. `flush` delivers the last partial line; `cut` tells whether any line was cut.
  */
 function pipeOutput(
   stream: Readable | null,
   sink: OutputSink | undefined,
-  fd: number | undefined,
+  file: RawOutputFile | undefined,
   maxChars: number,
   fail: (error: unknown) => void,
 ): { flush: () => void; cut: () => boolean } {
@@ -388,7 +420,7 @@ function pipeOutput(
   stream?.on("data", (chunk: Buffer) => {
     if (failed) return;
     try {
-      if (fd !== undefined) writeSync(fd, chunk);
+      file?.write(chunk);
     } catch (error) {
       failed = true;
       fail(error);

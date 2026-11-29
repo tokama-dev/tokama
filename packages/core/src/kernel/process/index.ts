@@ -23,6 +23,7 @@ export {
 export {
   createProcessRunner,
   LINE_CUT_EXPLANATION,
+  MAX_FILE_BYTES,
   type OutputSink,
   type ProcessCommand,
   type ProcessRunner,
