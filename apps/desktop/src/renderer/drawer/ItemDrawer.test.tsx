@@ -393,7 +393,7 @@ describe("ItemDrawer change to approve", () => {
     });
     await escape();
     expect(onClose).not.toHaveBeenCalled();
-    expect(document.activeElement).not.toBe(note);
+    expect(document.activeElement).toBe(button("Send to Local builder"));
     expect(($(".decision-note-text") as HTMLTextAreaElement).value).toBe("Keep the old name.");
     await escape();
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -1729,6 +1729,7 @@ describe("ItemDrawer full view", () => {
       note.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => note.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(document.activeElement?.closest(".decision-note")).not.toBeNull();
     expect(document.activeElement).not.toBe(note);
     expect(($(".decision-note-text") as HTMLTextAreaElement).value).toBe("Leave the metrics line out.");
     expect(onCollapse).not.toHaveBeenCalled();

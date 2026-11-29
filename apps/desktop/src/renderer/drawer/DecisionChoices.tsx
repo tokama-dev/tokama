@@ -108,7 +108,8 @@ export function DecisionChoices({ decision, busy, onChoose, context, agent, run,
           onKeyDown={(event) => {
             if (event.key !== "Escape" || !hasText) return;
             event.preventDefault();
-            event.currentTarget.blur();
+            // Focus moves to the note's Send button (Cancel when Send is disabled), so keyboard users keep their place.
+            event.currentTarget.form?.querySelector<HTMLButtonElement>(".btn:not(:disabled)")?.focus();
           }}
         />
         <span id={hintId} className="decision-note-hint">
