@@ -174,12 +174,12 @@ function ToolListView({ list, group, tools, setup, open, onToggle, showAll, onSh
   return (
     <section className="ins-list" aria-label={`${name}: what uses its weekly limit`}>
       <div className="ins-list-head" data-landed={landed || undefined}>
-        <span className="ins-list-tool">
+        <div className="ins-list-tool">
           <BackendMark cliId={list.cliId} size={16} />
           <h3 className="ins-limit-name" tabIndex={-1} ref={headingRef}>
             {name}
           </h3>
-        </span>
+        </div>
         {list.heading.kind === "split" ? <SplitLine name={name} heading={list.heading} colour={colour} /> : <span className="ins-list-text">{list.heading.text}</span>}
       </div>
       <div className="ins-scroll">

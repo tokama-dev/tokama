@@ -508,7 +508,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   if (page === "settings") {
     return (
       <div className="shell">
-        <Settings key={settingsPage} bridge={bridge} connection={connection} setup={setup} onBack={() => setPage("board")} {...(settingsPage !== undefined && { initialPage: settingsPage })} {...(settingsAgent !== undefined && { initialAgent: settingsAgent })} onOpenAbout={() => setPage("about")} onOpenInsights={() => setPage("insights")} onOpenGetStarted={openGetStarted} onReviewSharing={sharing.reopen} />
+        <Settings key={settingsPage} bridge={bridge} connection={connection} setup={setup} onBack={() => setPage("board")} {...(settingsPage !== undefined && { initialPage: settingsPage })} {...(settingsAgent !== undefined && { initialAgent: settingsAgent })} onOpenAbout={() => setPage("about")} onOpenInsights={() => openInsights()} onOpenGetStarted={openGetStarted} onReviewSharing={sharing.reopen} />
         {crashPrompt}
         {sharingNodes}
       </div>
