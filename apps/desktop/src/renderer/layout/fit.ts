@@ -45,6 +45,3 @@ export function fitPanels(windowWidth: number, choice: PanelChoice): PanelFit {
   }
   return { sidebar, drawer, floating: false };
 }
-
-/** The widest the sidebar may be dragged or moved by key: its own limit, and a main area that keeps its minimum. */
-export const sidebarMax = (windowWidth: number): number => Math.max(SIDEBAR_WIDTH.min, Math.min(SIDEBAR_WIDTH.max, windowWidth - RAIL_WIDTH - MAIN_MIN_WIDTH));

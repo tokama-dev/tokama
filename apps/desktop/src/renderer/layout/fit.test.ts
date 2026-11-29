@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DRAWER_WIDTH, MAIN_MIN_WIDTH, RAIL_WIDTH, SIDEBAR_WIDTH } from "../../shared/desktop-state.js";
-import { fitPanels, type PanelChoice, sidebarMax } from "./fit.js";
+import { fitPanels, type PanelChoice } from "./fit.js";
 
 const defaults: PanelChoice = { sidebarOpen: true, drawerOpen: true, sidebar: SIDEBAR_WIDTH.default, drawer: DRAWER_WIDTH.default };
 const main = (width: number, fit: ReturnType<typeof fitPanels>) => width - RAIL_WIDTH - fit.sidebar - (fit.floating ? 0 : fit.drawer);
@@ -67,11 +67,11 @@ describe("fitPanels", () => {
   });
 });
 
-describe("sidebarMax", () => {
-  it("is 360, or less where the main area needs the room, and never under 200", () => {
-    expect(sidebarMax(1440)).toBe(360);
-    expect(sidebarMax(800)).toBe(320);
-    expect(sidebarMax(720)).toBe(240);
-    expect(sidebarMax(600)).toBe(200);
+describe("a chosen sidebar wider than the room", () => {
+  it("shows the room, down to the sidebar minimum", () => {
+    const sidebarOnly = { ...defaults, sidebar: 360, drawerOpen: false };
+    expect(fitPanels(800, sidebarOnly).sidebar).toBe(320);
+    expect(fitPanels(720, sidebarOnly).sidebar).toBe(240);
+    expect(fitPanels(600, sidebarOnly).sidebar).toBe(200);
   });
 });

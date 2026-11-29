@@ -12,7 +12,7 @@ import { GetStarted } from "./getstarted/GetStarted.js";
 import { SetupDoneLine } from "./getstarted/SetupDoneLine.js";
 import { Insights } from "./insights/Insights.js";
 import type { UsageFocus } from "./insights/Ranking.js";
-import { fitPanels, sidebarMax } from "./layout/fit.js";
+import { fitPanels } from "./layout/fit.js";
 import { ResizeEdge } from "./layout/ResizeEdge.js";
 import { useWindowWidth } from "./layout/useWindowWidth.js";
 import { useUsage } from "./insights/useUsage.js";
@@ -741,7 +741,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           value={fit.sidebar}
           chosen={chosen.sidebar}
           min={SIDEBAR_WIDTH.min}
-          max={sidebarMax(windowWidth)}
+          max={SIDEBAR_WIDTH.max}
           defaultValue={SIDEBAR_WIDTH.default}
           grow={1}
           onChange={(width) => setChosen((now) => ({ ...now, sidebar: width }))}
