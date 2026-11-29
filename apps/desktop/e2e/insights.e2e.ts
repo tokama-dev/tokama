@@ -68,6 +68,9 @@ flow("shows plan usage in a tool's tooltip, then the Usage tab: forecast, limits
   await screenshot("10-insights-usage-tree-open");
   await page.keyboard.press("ArrowRight");
   await expect.poll(focusedRow, { message: "focus on the first item" }).toBe("3");
+  // Keyboard focus on an item shows its whole title in the shared tooltip.
+  const itemTitle = (await tree.locator('[role="row"][aria-level="3"]:focus .ins-rank-name').innerText()).trim();
+  await expect.poll(() => page.locator('[role="tooltip"].ins-title-tip').innerText(), { message: "the item's whole title" }).toBe(itemTitle);
   // Enter on an item opens it in its drawer.
   await page.keyboard.press("Enter");
   await page.locator(".drawer, .expanded").first().waitFor();

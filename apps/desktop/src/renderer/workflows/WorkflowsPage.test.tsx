@@ -84,10 +84,12 @@ describe("WorkflowsPage", () => {
     expect($('.tp-flow[role="group"]')?.getAttribute("aria-label")).toContain("Start → Plan → Build → Review → Finish");
     expect($$(".tp-loop-label").map((el) => el.textContent)).toEqual(["checks fail · retry, up to 3", "changes asked · back to Build, up to 3"]);
     expect($$(".tp-steps-row").map((row) => $$cells(row))).toEqual([
-      ["1Plan", "AgentArchitect · Claude Code", "Done whenyou approve", "Sendsrepo + diff", "If it failsask you"],
-      ["2Build", "AgentLocal builder · Claude Code", "Done whenchecks pass", "Sendsnothing", "If it failsretry, up to 3"],
-      ["3Review", "AgentReviewer · Codex CLI", "Done whenit approves", "Sendsrepo + diff", "If it failsback to Build, up to 3"],
+      ["1Plan", "AgentArchitect · ", "Done whenyou approve", "Sendsrepo + diff", "If it failsask you"],
+      ["2Build", "AgentLocal builder · ", "Done whenchecks pass", "Sendsnothing", "If it failsretry, up to 3"],
+      ["3Review", "AgentReviewer · ", "Done whenit approves", "Sendsrepo + diff", "If it failsback to Build, up to 3"],
     ]);
+    // The Steps table shows the tool as its icon alone, a tab stop named by the tool; no tool name is written beside it.
+    expect($$(".tp-steps-sub img").map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Codex CLI"]);
     expect($$(".tp-steps-head [role=columnheader]").map((el) => el.textContent)).toEqual(["Step", "Agent", "Done when", "Sends", "If it fails"]);
     expect(section("You get at the end")).toBe("You get at the end✓Commit · on the item’s branch✓Pull request · opened from the item’s branch");
     expect($(".tp-head")?.textContent).toContain("budget 1 h 30 m");
@@ -96,7 +98,8 @@ describe("WorkflowsPage", () => {
   it("says who runs each step in its box: a grey ring, the name in the agent's colour, the tool in words", async () => {
     await render(bridgeWith());
     const boxes = $$(".tp-node[data-kind=step]");
-    expect(boxes.map((box) => box.textContent)).toEqual(["PlanArchitectClaude Code", "BuildLocal builderClaude Code", "ReviewReviewerCodex CLI"]);
+    expect(boxes.map((box) => box.textContent)).toEqual(["PlanArchitect", "BuildLocal builder", "ReviewReviewer"]);
+    expect(boxes.map((box) => box.querySelector(".tp-tool img")?.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Codex CLI"]);
     expect(boxes.map((box) => box.querySelector(".agent-name")?.getAttribute("data-agent"))).toEqual(["1", "2", "3"]);
     expect($$(".tp-node .ag-ring")).toHaveLength(3);
     // The name is cut to one line in a narrow box; the title keeps the whole name.
@@ -177,7 +180,8 @@ describe("WorkflowsPage", () => {
     const tip = $('[role="tooltip"]');
     expect(tip?.querySelector(".al-name")?.textContent).toBe("Local builder");
     expect(tip?.textContent).toContain("built-in");
-    expect(tip?.textContent).toContain("qwen3-coder:30bClaude Code");
+    expect(tip?.querySelector(".al-run")?.textContent).toBe("qwen3-coder:30b");
+    expect(tip?.querySelector(".al-run img")?.getAttribute("alt")).toBe("Claude Code");
     expect(tip?.textContent).toContain("edits files");
     expect(tip?.textContent).toContain("runs: pnpm test");
     expect(tip?.textContent).toContain("Open in Settings →");

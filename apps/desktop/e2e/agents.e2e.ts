@@ -20,7 +20,8 @@ flow("lists the built-in and personal agents, and a file that does not load with
   const rows = page.locator(".agents-list .agent-row");
   await rows.first().waitFor();
   expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Architect", "Builder", "Helper", "Reviewer", "Scribe", "✕ brokentriager"]);
-  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["Claude Code · opus", "Claude Code · sonnet", "Claude Code · haiku", "Claude Code · opus", "Claude Code · sonnet", "agents/triager.md"]);
+  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· opus", "· sonnet", "· haiku", "· opus", "· sonnet", "agents/triager.md"]);
+  expect(await rows.locator(".agent-row-line img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(Array(5).fill("Claude Code"));
 
   const detail = page.locator(".agent-detail");
   expect(await detail.getByRole("heading", { name: "Architect", level: 2 }).count()).toBe(1);
@@ -87,7 +88,8 @@ flow(
     await screenshot("10-agents-codex-note");
     await page.keyboard.press("Escape");
     await page.getByRole("tooltip").waitFor({ state: "detached" });
-    await expect.poll(() => builder.locator(".agent-row-line").innerText()).toContain("Codex CLI · gpt-5-codex");
+    await expect.poll(() => builder.locator(".agent-row-line img").getAttribute("alt")).toBe("Codex CLI");
+    await expect.poll(() => builder.locator(".agent-row-line").innerText()).toContain("· gpt-5-codex");
 
     // Reset asks once and removes only that file.
     await detail.getByRole("button", { name: "Reset to built-in" }).click();
@@ -95,7 +97,8 @@ flow(
     await screenshot("10-agents-reset");
     await detail.getByRole("button", { name: "Remove it" }).click();
     await expect.poll(() => existsSync(file)).toBe(false);
-    await expect.poll(() => builder.locator(".agent-row-line").innerText()).toContain("Claude Code · sonnet");
+    await expect.poll(() => builder.locator(".agent-row-line img").getAttribute("alt")).toBe("Claude Code");
+    await expect.poll(() => builder.locator(".agent-row-line").innerText()).toContain("· sonnet");
     expect(await detail.locator(".cx-bang").count()).toBe(0);
     // The page shows the reset state, not the message about the copy that is gone.
     await expect.poll(() => detail.locator(".agent-was-reset").innerText()).toContain("Builder is the built-in again");

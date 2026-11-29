@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { backendOf } from "../brand/backends/index.js";
-import { AgentChip, AgentName, agentHue, BackendMark } from "./agent.js";
+import { AgentChip, AgentName, agentHue, BackendMark, ToolMark } from "./agent.js";
+import { TIP_CLOSE_MS } from "./useTip.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,6 +87,63 @@ describe("BackendMark hover name", () => {
   it("adds no title where the name is printed beside the icon", () => {
     act(() => root.render(<BackendMark cliId="claude-code" />));
     expect(container.querySelector("img.backend-mark")?.hasAttribute("title")).toBe(false);
+  });
+});
+
+describe("ToolMark", () => {
+  const tip = () => document.querySelector('[role="tooltip"]');
+
+  it("is the icon alone: no tool name as text, the name as its accessible name, a tab stop", () => {
+    act(() => root.render(<ToolMark cliId="claude-code" />));
+    expect(container.textContent).toBe("");
+    const stop = container.querySelector<HTMLElement>(".tool-mark")!;
+    expect(stop.tabIndex).toBe(0);
+    expect(stop.querySelector("img")?.getAttribute("alt")).toBe("Claude Code");
+    expect(stop.querySelector("img")?.hasAttribute("title")).toBe(false);
+  });
+
+  it("shows the name in the shared tooltip on keyboard focus and closes it on blur", async () => {
+    act(() => root.render(<ToolMark cliId="codex-cli" />));
+    expect(tip()).toBeNull();
+    await act(async () => container.querySelector<HTMLElement>(".tool-mark")!.focus());
+    expect(tip()?.textContent).toBe("Codex CLI");
+    await act(async () => container.querySelector<HTMLElement>(".tool-mark")!.blur());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, TIP_CLOSE_MS + 50))));
+    expect(tip()).toBeNull();
+  });
+
+  it("gives the tab stop an image role and the tool's name", () => {
+    act(() => root.render(<ToolMark cliId="claude-code" />));
+    const stop = container.querySelector(".tool-mark")!;
+    expect(stop.getAttribute("role")).toBe("img");
+    expect(stop.getAttribute("aria-label")).toBe("Claude Code");
+  });
+
+  it("host mode has no tab stop and opens the tooltip with its host's hover and focus", async () => {
+    act(() => root.render(<button type="button"><ToolMark cliId="codex-cli" tip="host" /></button>));
+    const button = container.querySelector("button")!;
+    expect(container.querySelector(".tool-mark")?.hasAttribute("tabindex")).toBe(false);
+    await act(async () => button.focus());
+    expect(tip()?.textContent).toBe("Codex CLI");
+    await act(async () => button.blur());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, TIP_CLOSE_MS + 50))));
+    expect(tip()).toBeNull();
+  });
+
+  it("keeps the monogram and writes the name for a tool without an icon", () => {
+    act(() => root.render(<ToolMark cliId="ollama" />));
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector(".tool-mark")).toBeNull();
+    expect(container.textContent).toBe("OL Ollama");
+  });
+
+  it("names the icon for assistive tech without a tab stop or tooltip of its own inside a button or a tooltip", () => {
+    act(() => root.render(<ToolMark cliId="claude-code" tip="none" />));
+    expect(container.querySelector(".tool-mark")).toBeNull();
+    expect(container.querySelector("img")?.getAttribute("alt")).toBe("Claude Code");
+    expect(container.querySelector("img")?.hasAttribute("title")).toBe(false);
+    act(() => root.render(<ToolMark cliId="claude-code" tip="title" />));
+    expect(container.querySelector("img")?.getAttribute("title")).toBe("Claude Code");
   });
 });
 

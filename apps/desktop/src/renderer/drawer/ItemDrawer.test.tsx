@@ -138,21 +138,24 @@ describe("ItemDrawer sections", () => {
       detail: li.querySelector(".step-detail")?.textContent,
     }));
     expect(steps).toEqual([
-      { name: "Triage ✓ passed", colour: "2", where: "Local investigator · qwen3-coder:30b · Claude Code · local", detail: "scope: orders-api, last 2 h" },
+      { name: "Triage ✓ passed", colour: "2", where: "Local investigator · qwen3-coder:30b ·  · local", detail: "scope: orders-api, last 2 h" },
       {
         name: "Query logs and metrics ✓ passed",
         colour: "2",
-        where: "Local investigator · qwen3-coder:30b · Claude Code · local · App Insights (query), Postgres (read-only)",
+        where: "Local investigator · qwen3-coder:30b ·  · local · App Insights (query), Postgres (read-only)",
         detail: "6 queries · 41 rows",
       },
-      { name: "Find the cause ✓ passed", colour: "2", where: "Local investigator · qwen3-coder:30b · Claude Code · local", detail: undefined },
+      { name: "Find the cause ✓ passed", colour: "2", where: "Local investigator · qwen3-coder:30b ·  · local", detail: undefined },
       {
         name: "Propose a fix ⏸ needs you",
         colour: "1",
-        where: "Architect · opus · Claude Code · cloud · sees your approved summary only",
+        where: "Architect · opus ·  · cloud · sees your approved summary only",
         detail: "waits for your approval of the cloud step",
       },
     ]);
+    // The tool is its icon alone, with its name as the accessible name; no step line writes it.
+    expect($$(".step-tool img").map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Claude Code", "Claude Code"]);
+    expect($$(".step-where").some((el) => (el.textContent ?? "").includes("Claude Code"))).toBe(false);
     expect($(".agent-dot")).toBeNull();
   });
 
@@ -182,11 +185,12 @@ describe("ItemDrawer sections", () => {
     expect(text(".drawer-kind")).toBe("▣ Task · Plan and build · local + cloud");
     expect($(".needs-you")).toBeNull();
     expect($$(".step-where").map((el) => el.textContent)).toEqual([
-      "Architect · opus · Claude Code · cloud · sees the repo and the diff",
-      "Local builder · qwen3-coder:30b · Claude Code · local",
+      "Architect · opus ·  · cloud · sees the repo and the diff",
+      "Local builder · qwen3-coder:30b ·  · local",
       "Tokama · local",
-      "Reviewer · gpt-5-codex · Codex CLI · cloud · sees the repo and the diff",
+      "Reviewer · gpt-5-codex ·  · cloud · sees the repo and the diff",
     ]);
+    expect($$(".step-tool img").map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Codex CLI"]);
     expect($$(".drawer-actions button").map((el) => [el.textContent, el.className, el.getAttribute("aria-disabled")])).toEqual([["Stop", "btn btn-danger", null]]);
   });
 
@@ -2387,9 +2391,19 @@ describe("ItemDrawer usage", () => {
 
   it("names each tool when the item ran on two, and never adds their shares", async () => {
     await renderDrawer(withUsage({ tokens: 212_000, shares: [{ cliId: "claude-code", sharePercent: 1.2 }, { cliId: "codex-cli", sharePercent: 0.4 }] }).bridge, stoppedReview.id);
-    expect(fact()).toContain("~1.2% of Claude Code weekly limit");
-    expect(fact()).toContain("~0.4% of Codex CLI weekly limit");
+    expect(fact()).toContain("~1.2% of weekly limit");
+    expect(fact()).toContain("~0.4% of weekly limit");
+    expect([...document.querySelectorAll(".usage-fact img")].map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Codex CLI"]);
+    expect(fact()).not.toContain("Claude Code");
     expect(fact()).not.toContain("1.6%");
+  });
+
+  it("keeps one fact per tool when two shares are equal, with no React key warning", async () => {
+    const warn = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await renderDrawer(withUsage({ tokens: 212_000, shares: [{ cliId: "claude-code", sharePercent: 0.4 }, { cliId: "codex-cli", sharePercent: 0.4 }] }).bridge, stoppedReview.id);
+    expect([...document.querySelectorAll(".usage-fact img")].map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Codex CLI"]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("says tokens when no share can be told, and the real cost with an API key", async () => {
@@ -2404,7 +2418,7 @@ describe("ItemDrawer usage", () => {
 
   it("keeps the plan share when another tool of the item was billed per use", async () => {
     await renderDrawer(withUsage({ tokens: 212_000, shares: [{ cliId: "claude-code", sharePercent: 1.2 }], costUsd: 0.42 }).bridge, stoppedReview.id);
-    expect(fact()).toContain("~1.2% of Claude Code weekly limit");
+    expect(fact()).toContain("~1.2% of weekly limit");
     expect(fact()).toContain("$0.42");
   });
 

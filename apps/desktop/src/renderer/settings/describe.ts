@@ -30,10 +30,9 @@ export const ownerLabel = (owner: AgentOwner, replacesBuiltin = false): string =
   return replacesBuiltin ? `${label}, replaces the built-in` : label;
 };
 
-/** The second line of a list row: the tool and the model as text, or the file of a broken agent; a note when the agent hides a built-in. */
-export function rowLine(row: AgentRow): string {
-  const line = row.broken ? row.entry.source : `${cliName(row.agent.cliId)} · ${row.agent.model}`;
-  return (row.broken ? row.entry.replacesBuiltin : row.agent.replacesBuiltin) ? `${line} · replaces built-in` : line;
+/** The second line of a broken agent's list row: its file; a note when it hides a built-in. */
+export function rowLine(row: Extract<AgentRow, { readonly broken: true }>): string {
+  return row.entry.replacesBuiltin ? `${row.entry.source} · replaces built-in` : row.entry.source;
 }
 
 /** A row in the list: a loaded agent or a file that does not load. The key keeps the same id in two places apart. */

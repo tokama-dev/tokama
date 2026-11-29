@@ -223,7 +223,7 @@ flow(
     expect(await page.locator(".np-trigger", { hasText: "Repos" }).innerText()).toContain("orders-api");
     await page.locator(".np-start:not([disabled])").waitFor();
     expect(await page.locator(".np-tool-problem").count()).toBe(0);
-    expect(await page.locator(".np-steps").innerText()).toContain("Codex CLI");
+    expect(await page.locator(".np-steps .np-tool .tool-mark").getAttribute("aria-label")).toBe("Codex CLI");
     expect(await page.locator(".np-steps .cx-bang").count()).toBe(1);
     await screenshot("20-gs-9-newwork-codex");
 
@@ -236,7 +236,8 @@ flow(
     await flowBox.waitFor();
     expect(await flowBox.locator(".cx-bang").count()).toBe(1);
     expect(await flowBox.locator(".tp-tool img.backend-mark").count()).toBe(1);
-    expect(await flowBox.innerText()).toContain("Codex CLI");
+    expect(await flowBox.locator(".tp-tool img.backend-mark").getAttribute("alt")).toBe("Codex CLI");
+    expect(await flowBox.innerText()).not.toContain("Codex CLI");
     expect(await page.locator(".tp-steps-row", { hasText: "Builder" }).locator(".cx-bang").count()).toBe(1);
     await screenshot("20-gs-10-workflow-codex");
   },

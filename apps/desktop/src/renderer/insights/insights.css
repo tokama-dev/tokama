@@ -435,6 +435,13 @@
   color: var(--text);
 }
 
+/* An item's whole title, where the row cuts it. */
+.ins-title-tip {
+  max-width: min(480px, calc(100vw - 16px));
+  padding: var(--space-6) var(--space-10);
+  overflow-wrap: anywhere;
+}
+
 /* An item's title is a button: it cuts with an ellipsis itself, an inline child gets none from its parent. */
 .ins-rank-name > .btn {
   display: block;

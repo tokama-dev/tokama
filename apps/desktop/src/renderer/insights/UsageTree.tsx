@@ -5,12 +5,14 @@
 // opens or goes to the first row below, left closes or goes to the row it belongs to, Home and End
 // go to the first and last row, Enter and Space toggle a workflow or a step and open an item.
 import type { AiCliId, Setup } from "@tokama/core";
-import { Fragment, type KeyboardEvent, type ReactNode, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import { AgentRing } from "../agent/AgentRing.js";
 import { shortModel } from "../format/model.js";
 import { BackendMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
 import { ChevronIcon } from "../ui/icons.js";
+import { Tooltip } from "../ui/Tooltip.js";
+import { useEscapeDismiss, useTip } from "../ui/useTip.js";
 import { Bar } from "./Bar.js";
 import { LIST_TEXT } from "./list-text.js";
 import { LIST_ROWS, type Row, type StepNode, type SubRow, type ToolList, type WorkflowNode } from "./ranking-model.js";
@@ -178,9 +180,15 @@ interface TreeLineProps {
 
 function TreeLine({ row, scale, colour, setup, tabStop, onToggle, onSelectItem }: TreeLineProps) {
   const openable = canOpen(row);
-  const cells = cellsOf(row, setup, onSelectItem);
+  // An item's title is cut with an ellipsis; its row (the tree's focus unit) shows it whole on hover and keyboard focus.
+  const tip = useTip(undefined, row.kind !== "item");
+  useEscapeDismiss(tip.open, tip.dismiss);
+  const tipId = useId();
+  const anchor = `--ins-title-${tipId.replace(/[^a-zA-Z0-9]/g, "")}`;
+  const cells = cellsOf(row, setup, onSelectItem, anchor);
   return (
     <div
+      {...tip.triggers}
       role="row"
       className={`ins-rank-row ins-tree-row${row.level > 1 ? " ins-rank-sub" : ""}`}
       data-tree-key={row.key}
@@ -197,6 +205,11 @@ function TreeLine({ row, scale, colour, setup, tabStop, onToggle, onSelectItem }
           {openable && <ChevronIcon />}
         </span>
         {cells.name}
+        {tip.open && row.kind === "item" && (
+          <Tooltip id={tipId} anchor={anchor} className="ins-title-tip" decorative>
+            {row.item.title}
+          </Tooltip>
+        )}
       </span>
       <span role="gridcell" className="ins-rank-cell ins-rank-agents">
         {cells.agent}
@@ -233,7 +246,7 @@ interface Cells {
   readonly facts?: string | undefined;
 }
 
-function cellsOf(row: TreeRow, setup: Setup | undefined, onSelectItem: (itemId: string) => void): Cells {
+function cellsOf(row: TreeRow, setup: Setup | undefined, onSelectItem: (itemId: string) => void, titleAnchor: string): Cells {
   switch (row.kind) {
     case "workflow":
       return { name: <span className="ins-rank-name"><WorkflowName workflowId={row.workflow.workflowId} setup={setup} /></span>, value: row.workflow.value, text: row.workflow.text, facts: row.workflow.facts };
@@ -249,9 +262,9 @@ function cellsOf(row: TreeRow, setup: Setup | undefined, onSelectItem: (itemId: 
     case "item":
       return {
         name: (
-          <span className="ins-rank-name">
+          <span className="ins-rank-name" style={{ anchorName: titleAnchor } as CSSProperties}>
             {/* Not a tab stop of its own: the tree is one, and Enter on its row opens the item. */}
-            <Button variant="quiet" tabIndex={-1} title={row.item.title} onClick={() => onSelectItem(row.item.itemId)}>
+            <Button variant="quiet" tabIndex={-1} onClick={() => onSelectItem(row.item.itemId)}>
               {row.item.title}
             </Button>
           </span>

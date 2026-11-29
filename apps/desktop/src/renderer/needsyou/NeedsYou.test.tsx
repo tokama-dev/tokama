@@ -107,7 +107,8 @@ describe("the Needs you page", () => {
     expect(plan?.querySelector(".nr-kind")).toBeNull();
     expect(plan?.querySelector(".nr-mark")?.textContent).toBe("⏸Needs you");
     expect(plan?.querySelector(".nr-workflow")?.textContent).toBe("Plan and build");
-    expect(plan?.querySelector(".nr-where")?.textContent).toBe("step 1 of 2 · PlanArchitectClaude Code");
+    expect(plan?.querySelector(".nr-where")?.textContent).toBe("step 1 of 2 · PlanArchitect");
+    expect(plan?.querySelector(".nr-where img")?.getAttribute("alt")).toBe("Claude Code");
     expect(plan?.querySelector(".nr-time")?.textContent).toBe("started 1 h 10 m ago");
     expect(plan?.querySelector(".nr-question")?.textContent).toBe("Approve the plan?");
     // The agent is its name, with no tool mark in it; the tool follows with its official icon.

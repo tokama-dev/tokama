@@ -3,8 +3,10 @@
 // ones and Tokama itself stay neutral). The colour only ever tints the name's text. An agent is its own
 // icon and its name; the AI tool it runs on is a separate thing, marked by a neutral monogram.
 import type { AiCliId } from "@tokama/core";
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useId } from "react";
 import { backendOf } from "../brand/backends/index.js";
+import { Tooltip } from "./Tooltip.js";
+import { useEscapeDismiss, useHostTip, useTip } from "./useTip.js";
 
 /** 1, 2 or 3 for the first three agents; "neutral" for later ones, unknown ones and Tokama. */
 export type AgentHue = 1 | 2 | 3 | "neutral";
@@ -55,6 +57,46 @@ export function BackendMark({ cliId, named = false, hoverName = named, size = 12
     <span className="backend-mono mono" aria-hidden="true">
       {monogram}
     </span>
+  );
+}
+
+/** How a tool's icon says its name: in its own tooltip, in the tooltip of the button around it, in a plain `title`, or only to assistive tech. */
+export type ToolTipMode = "own" | "host" | "title" | "none";
+
+/**
+ * An AI tool beside other text: its official icon alone, with the name in the shared tooltip and as the
+ * accessible name. `own` makes the icon a tab stop that opens the tooltip on hover and focus; `host` opens it
+ * with the button that holds the icon (a list row); `title` is for a mark inside a tooltip; `none` is for
+ * a mark inside a button whose own tooltip already names the tool. A tool without an icon (Ollama) keeps its
+ * monogram and writes its name.
+ */
+export function ToolMark({ cliId, size = 12, tip = "own" }: { readonly cliId: AiCliId; readonly size?: 12 | 16 | 20; readonly tip?: ToolTipMode }) {
+  const { name, iconUrl } = backendOf(cliId);
+  const own = useTip(undefined);
+  useEscapeDismiss(own.open, own.dismiss);
+  const host = useHostTip(tip === "host" && iconUrl !== undefined);
+  const id = useId();
+  const anchor = `--tool-${id.replace(/[^a-zA-Z0-9]/g, "")}`;
+  if (iconUrl === undefined) {
+    return (
+      <>
+        <BackendMark cliId={cliId} size={size} /> {name}
+      </>
+    );
+  }
+  if (tip === "title" || tip === "none") return <BackendMark cliId={cliId} size={size} named hoverName={tip === "title"} />;
+  const open = tip === "own" ? own.open : host.open;
+  return (
+    <>
+      <span ref={host.ref} className="tool-mark" role="img" aria-label={name} tabIndex={tip === "own" ? 0 : undefined} style={{ anchorName: anchor } as CSSProperties} {...(tip === "own" ? own.triggers : {})}>
+        <BackendMark cliId={cliId} size={size} named hoverName={false} />
+      </span>
+      {open && (
+        <Tooltip id={id} anchor={anchor} className="tool-mark-tip" decorative>
+          {name}
+        </Tooltip>
+      )}
+    </>
   );
 }
 

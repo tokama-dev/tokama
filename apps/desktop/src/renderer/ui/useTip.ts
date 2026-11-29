@@ -1,7 +1,7 @@
 // The open and close timing every hover tooltip shares: the pointer must rest before it opens and
 // be away for a moment before it closes, so the enter and leave events a pointer sends at an
 // edge never make it flicker. Focus opens it at once.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 /** How long the pointer rests on the trigger before the tooltip opens, and how long it may be away before it closes. */
 export const TIP_OPEN_MS = 120;
@@ -99,7 +99,8 @@ export function useHostTip(active = true) {
   const ref = useRef<HTMLElement>(null);
   const { open, hold, dismiss } = useTip(undefined);
   useEscapeDismiss(open, dismiss);
-  useEffect(() => {
+  // A layout effect, so its cleanup runs before the unmount's timer cleanup and leaves no close timer behind.
+  useLayoutEffect(() => {
     const host = active ? (ref.current?.closest("button") ?? ref.current?.parentElement) : null;
     if (host === null || host === undefined) return;
     // A click focuses the button, but only the keyboard's focus shows the tooltip: the pointer's own hover already did.

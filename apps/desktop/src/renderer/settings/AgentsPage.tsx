@@ -10,8 +10,7 @@ import { firstTry, perRunOf } from "../insights/model-record.js";
 import { useUsage } from "../insights/useUsage.js";
 import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { AgentIcon } from "../agent/AgentRing.js";
-import { cliName } from "../model.js";
-import { BackendMark } from "../ui/agent.js";
+import { ToolMark } from "../ui/agent.js";
 import { canRun, stateSentence } from "../tools.js";
 import { AgentTool, type SupportedCli } from "./AgentTool.js";
 import { type AgentTarget, agentRows, filterRows, isTarget, limitsNotes, limitsTitle, ownerLabel, rowLine, rowName, summaryLine } from "./describe.js";
@@ -118,7 +117,8 @@ function RowTool({ row, clis }: { readonly row: AgentRows[number]; readonly clis
           {markOf("failed").symbol}{" "}
         </span>
       )}
-      {rowLine(row)}
+      <ToolMark cliId={row.agent.cliId} tip="host" />
+      {` · ${row.agent.model}${row.agent.replacesBuiltin ? " · replaces built-in" : ""}`}
       {showsCodexNote(row.agent.cliId, row.agent.limits.edit) && (
         <>
           {" "}
@@ -216,10 +216,9 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
         </span>
         <div className="agent-head-text">
           <h2 className="ellipsis">{agent.name}</h2>
-          <p>
-            <BackendMark cliId={agent.cliId} />
-            {cliName(agent.cliId)} · <span className="mono">{summaryLine(agent)}</span>
-          </p>
+          <div className="agent-head-line">
+            <ToolMark cliId={agent.cliId} tip="host" /> · <span className="mono">{summaryLine(agent)}</span>
+          </div>
         </div>
       </header>
       <p className="agent-stored">

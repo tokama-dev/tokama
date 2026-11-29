@@ -93,7 +93,9 @@ describe("Settings > Agents: AI tool and model", () => {
     // A tool is its official icon and its name, in the button and in each row; the agent has no tool mark.
     expect(toolField().textContent).toBe("Claude Code▾");
     expect(toolField().querySelector("img.backend-mark")).not.toBeNull();
-    expect($(".agent-row img")).toBeNull();
+    // In the list row the tool is its icon alone, named for assistive tech; the model stays as text.
+    expect($(".agent-row-line img")?.getAttribute("alt")).toBe("Claude Code");
+    expect($(".agent-row-line")?.textContent?.trim()).toBe("· sonnet");
     expect($(".agent-tool-state")?.textContent).toContain("2.1.332 · ready");
     await click(toolField());
     expect(options().map((option) => option.textContent)).toEqual(["✓Claude Code2.1.332 · ready", "Codex CLI0.172.0 · ready"]);
@@ -171,7 +173,8 @@ describe("Settings > Agents: AI tool and model", () => {
     const fake = await open({ agents: list(agent("architect", "Architect", { limits: { edit: false, commands: [], web: false } })), clis: clisOf(cli("claude-code", "Claude Code", { state: "not_installed", version: undefined }), CODEX) });
     expect($(".agent-tool-state")?.textContent).toBe("✕ Claude Code is not installed. Steps that Architect runs can’t start.");
     expect($(".agent-fix a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
-    expect($(".agent-row-line")?.textContent).toContain("✕ Claude Code · opus".replace("opus", "sonnet"));
+    expect($(".agent-row-line")?.textContent?.replace(/\s+/g, " ")).toContain("✕ · sonnet");
+    expect($(".agent-row-line img")?.getAttribute("alt")).toBe("Claude Code");
     expect(fake.command).not.toHaveBeenCalled();
   });
 

@@ -159,17 +159,8 @@
   color: var(--text);
 }
 
-.agent-head-text p {
-  margin: 0;
+.agent-head-line {
   color: var(--muted);
-}
-
-.agent-head-text .backend-mark {
-  margin-right: var(--space-4);
-}
-
-.agent-head-text .backend-mono {
-  margin-right: var(--space-4);
 }
 
 .agent-broken-title {

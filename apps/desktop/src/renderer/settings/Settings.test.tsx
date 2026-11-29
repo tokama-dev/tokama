@@ -68,20 +68,19 @@ describe("Settings > Agents", () => {
     expect($("nav.rail")).toBeNull();
     expect($('nav[aria-label="Settings"] [aria-current="page"]')?.textContent).toBe("Agents");
     expect(rowNames()).toEqual(["Architect", "Builder", "Reviewer", "Local investigator", "✕ brokenscribe"]);
-    // An agent is its own icon in the grey ring and its name; its tool and model are text below, with no monogram.
+    // An agent is its own icon in the grey ring and its name; its tool is its icon alone (Ollama has none: monogram and name) and the model is text below.
     expect($$(".agent-row-line").map((el) => el.textContent?.trim())).toEqual([
-      "Claude Code · opus",
-      "Claude Code · sonnet",
-      "Codex CLI · gpt-5 · replaces built-in",
-      "Ollama · qwen3-coder:30b",
+      "· opus",
+      "· sonnet",
+      "· gpt-5 · replaces built-in",
+      "OL Ollama · qwen3-coder:30b",
       "agents/scribe.md",
     ]);
+    expect($$(".agent-row-line img").map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Codex CLI"]);
     expect($$(".agent-row .ag-ring")).toHaveLength(4);
-    expect($(".agent-row .backend-mono")).toBeNull();
+    expect($$(".agent-row .backend-mono")).toHaveLength(1);
     expect(fake.query).toHaveBeenCalledWith({ type: "agents_list" });
     expect($(".agents img:not(.backend-mark), .agents svg image")).toBeNull();
-    // The list rows carry no tool icon: that is the AI tool field's.
-    expect($(".agent-list-pane img, .agents-list img")).toBeNull();
   });
 
   it("shows an agent's record per model under Model, only for an agent with enough runs, and asks for usage only while Agents is open", async () => {
@@ -162,8 +161,8 @@ describe("Settings > Agents", () => {
     await click(row("Reviewer"));
     expect($$(".agent-row").find((el) => el.getAttribute("aria-pressed") === "true")?.textContent).toContain("Reviewer");
     expect($(".agent-head-text h2")?.textContent).toBe("Reviewer");
-    expect($(".agent-head-text p")?.textContent).toBe("Codex CLI · gpt-5 · cloud");
-    expect(detail()).toContain("Codex CLI");
+    expect($(".agent-head-line")?.textContent?.trim()).toBe("· gpt-5 · cloud");
+    expect($(".agent-head-line img")?.getAttribute("alt")).toBe("Codex CLI");
     expect(detail()).toContain("gpt-5");
     // Reviewer runs on Codex CLI, which has a shell whatever the file lists.
     expect(detail()).toContain("On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network.");
