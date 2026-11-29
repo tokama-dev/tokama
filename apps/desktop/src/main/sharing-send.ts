@@ -3,7 +3,9 @@
 // send 60 s after the engine connects, then every 30 minutes, and on Send now. It also owns turning
 // sharing off and replacing the support id, because the order matters: stop, wait for the batch in
 // flight, delete what was not sent, flip the answer, ask the receiver to forget, and only then drop
-// the request. Changes run one at a time.
+// the request. Changes run one at a time. Anything that deletes entries (turning off, a new id,
+// "delete all") first cancels the send in progress: a batch already listed is dropped and a request
+// not yet answered is aborted, so entries the user deleted are never posted.
 //
 // A send happens only when every condition holds, and they are read again before every post:
 // the answer is Share for the current list, the build has a receiver address, TOKAMA_TELEMETRY is
@@ -71,6 +73,11 @@ export interface SharingSender {
    * Fails when the engine changed nothing, so the window never says it worked when it did not.
    */
   includeEarlier(): Promise<SharingAnswerResult>;
+  /**
+   * Runs a delete of entries the user asked for ("delete all"). A batch listed but not posted is dropped,
+   * a request not yet answered is cancelled, and no send starts until `work` ends.
+   */
+  deleting<T>(work: () => Promise<T>): Promise<T>;
   /** Whether a batch is on its way, and since when the automatic send fails. Reads state only; sends nothing. */
   status(): SharingStatus;
   /** The app quits: no more timers, and waits for a batch in flight. */
@@ -114,6 +121,12 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
   /** Changes of the answer or the id in line, run one at a time; `changing` counts them, so the first to end does not unpause the sender. */
   let changes: Promise<unknown> = Promise.resolve();
   let changing = 0;
+  /** Aborted when entries are about to be deleted: a batch listed before that is dropped, and a request on its way is cancelled. */
+  let cancelSignal = new AbortController();
+  const cancelSend = () => {
+    cancelSignal.abort();
+    cancelSignal = new AbortController();
+  };
 
   /** Runs a change to the sharing settings with the sender paused and no batch in flight, after any change before it. */
   const whilePaused = <T>(work: () => Promise<T>): Promise<T> => {
@@ -210,6 +223,8 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
     let sent = 0;
     let dropped = 0;
     for (;;) {
+      // Taken before anything is read: a delete that starts after this point aborts it.
+      const signal = cancelSignal.signal;
       const client = options.client();
       const settings = client === undefined ? undefined : await client.query({ type: "diagnostics_settings" });
       if (client === undefined || settings === undefined || !settings.ok) {
@@ -225,6 +240,8 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
         sendDue = clock.now() + NO_ENGINE_RETRY_MS;
         return { ok: false, reason: "not_connected" };
       }
+      // The user deleted entries while they were listed: nothing of this list is posted.
+      if (signal.aborted) return { ok: false, reason: "busy" };
       const header = { mode: "shared", batchId: newBatchId(), sentAt: clock.now(), machine: listing.machine, clis: listing.clis, supportId: settings.data.supportId, consentVersion: SHARING_LIST_VERSION } as const;
       const batches = splitBatches([...listing.entries].reverse().map((entry) => ({ id: entry.id, text: entryText(entry) })), headerBytes(header));
       const batch = batches[0];
@@ -238,7 +255,9 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
       const body = eventsBatchText(header, batch.map((item) => item.text));
       const ids = batch.map((item) => item.id);
       posting = true;
-      const posted = await post({ url: urls.events, text: body, maxBytes: BATCH_LIMIT_BYTES, timeoutMs: POST_TIMEOUT_MS, clock }).finally(() => (posting = false));
+      const posted = await post({ url: urls.events, text: body, maxBytes: BATCH_LIMIT_BYTES, timeoutMs: POST_TIMEOUT_MS, clock, signal }).finally(() => (posting = false));
+      // A request cancelled by a delete is no failure of the receiver: no backoff, no mark. The delete removes the entries.
+      if (!posted.ok && signal.aborted) return { ok: false, reason: "busy" };
       if (!posted.ok) {
         // Only a refusal of the whole batch counts toward "not sent": an entry the receiver
         // refuses three times is marked, so it never blocks the rest. A busy or failing receiver does not.
@@ -302,8 +321,14 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
         }),
       );
     },
-    setAnswer: (answer, answerOptions = {}) =>
-      whilePaused(async () => {
+    deleting: (work) => {
+      cancelSend();
+      return whilePaused(work);
+    },
+    setAnswer: (answer, answerOptions = {}) => {
+      // Turning off deletes the unsent entries, so a batch already listed must not go out first.
+      if (answer === "dont_share") cancelSend();
+      return whilePaused(async () => {
         const client = options.client();
         if (client === undefined) return { ok: false, reason: "not_connected" };
         try {
@@ -325,9 +350,12 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
           options.log?.(`could not apply the sharing answer: ${String(error)}`);
           return { ok: false, reason: "failed" };
         }
-      }),
-    resetSupportId: () =>
-      whilePaused(async () => {
+      });
+    },
+    resetSupportId: () => {
+      // The unsent entries of the old id are deleted, so a batch already listed must not go out first.
+      cancelSend();
+      return whilePaused(async () => {
         const client = options.client();
         if (client === undefined) return { ok: false, reason: "not_connected" };
         try {
@@ -343,7 +371,8 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
           options.log?.(`could not reset the support id: ${String(error)}`);
           return { ok: false, reason: "failed" };
         }
-      }),
+      });
+    },
     includeEarlier: () =>
       whilePaused(async () => {
         const client = options.client();

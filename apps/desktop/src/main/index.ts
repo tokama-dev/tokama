@@ -488,7 +488,7 @@ void app.whenReady().then(async () => {
   handle(CHANNELS.getConnection, () => watch.state());
   handle(CHANNELS.retryConnection, () => watch.retry());
   handle(CHANNELS.restartEngine, () => watch.restartEngine());
-  const api = engineApi(() => watch.client());
+  const api = engineApi(() => watch.client(), undefined, (work) => sharing.deleting(work));
   handle(CHANNELS.query, (query) => api.query(query));
   handle(CHANNELS.command, (command) => api.command(command));
   // The Diagnostics page. Send all posts to the app's own address; a development build posts nowhere
