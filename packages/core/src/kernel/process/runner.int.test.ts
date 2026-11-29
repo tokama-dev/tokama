@@ -346,7 +346,7 @@ describe("process runner: output streaming", SLOW, () => {
         argv: node(`
           const out = "o".repeat(99) + "\\n", err = "e".repeat(99) + "\\n";
           for (let w = 0; w < 200; w++) { process.stdout.write(out.repeat(500)); process.stderr.write(err.repeat(500)); }
-          setTimeout(() => process.stderr.write("LAST\\n"), 50);`),
+          setTimeout(() => process.stdout.write("LAST\\n"), 300);`),
       },
       cwd: dir,
       stdout: { file, capFile: true },
@@ -356,6 +356,7 @@ describe("process runner: output streaming", SLOW, () => {
     expect(statSync(file).size).toBeLessThanOrEqual(cap + 64 * 1024 + 100);
     const text = readFileSync(file, "utf8");
     expect(text.match(/bytes of output cut by Tokama/g)).toHaveLength(1);
+    // Two pipes have no common order, so only the stream that stayed quiet is sure to end the file.
     expect(text.endsWith("LAST\n")).toBe(true);
   });
 
