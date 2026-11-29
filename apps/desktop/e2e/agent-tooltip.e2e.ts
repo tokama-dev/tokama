@@ -40,7 +40,7 @@ flow("shows the agent and the step in words on a row, and opens the agent toolti
   const tip = page.locator('[role="tooltip"]');
   await tip.waitFor({ state: "visible" });
   await expect.poll(() => flat(tip.locator(".al-owner").innerText())).toBe("repo orders-api");
-  await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("Claude Code qwen3-coder:30b");
+  await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("qwen3-coder:30b Claude Code");
   await expect.poll(() => tip.locator(".al-role").innerText()).toBe("“You change orders-api and keep its migrations reversible.”");
   // Extra commands and web access of a repo agent: amber, with the icon and the words.
   const amber = tip.locator(".al-can[data-extra]");
@@ -249,7 +249,7 @@ flow(
     await badge.hover();
     const tip = page.locator('[role="tooltip"]');
     await tip.waitFor({ state: "visible" });
-    await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("Claude Code qwen3-coder:30b");
+    await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("qwen3-coder:30b Claude Code");
   },
   "sample",
   seedNarrow,

@@ -11,12 +11,12 @@ import { useEscapeDismiss, useTip } from "./useTip.js";
 
 export const CODEX_NOTE = {
   title: "Codex CLI can’t limit commands to a list",
-  body: (agent: string) => `When ${agent} edits code on Codex CLI, it can run any command inside the worktree. Tokama can’t hold it to a list of allowed commands, as it does on Claude Code.`,
+  body: (agent: string) => `When ${agent} edits code on Codex CLI, it can run any command, and the command can read files outside the worktree. Tokama can’t hold it to a list of allowed commands, as it does on Claude Code.`,
   same: "This is how Codex CLI works, not a Tokama limit. It is the same when you run Codex CLI outside Tokama.",
   enforced: "What Tokama still enforces:",
-  keeps: ["Files change only inside the item’s worktree.", "No network for any command.", "You review the change before it is merged."],
-  short: "Runs any command inside the worktree. No network.",
-  label: "Codex CLI runs any command inside the worktree. Why?",
+  keeps: ["Files change only inside the item’s worktree and a temp folder.", "No network for any command.", "You review the change before it is merged."],
+  short: "Runs any command and can read files outside the worktree. It writes only inside the worktree and a temp folder, with no network.",
+  label: "Codex CLI runs any command and can read files outside the worktree. Why?",
 } as const;
 
 /** Whether an agent carries the "!": it may edit, and it runs on Codex CLI. A read-only agent runs in Codex's read-only sandbox. */

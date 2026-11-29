@@ -297,7 +297,7 @@ describe("step 4: the first Quick fix", () => {
     const missing = { ...TEMPLATES[0]!, steps: TEMPLATES[0]!.steps.map((entry) => ({ ...entry, agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code", edit: true, commands: [], web: false }, agentTool: { cliId: "claude-code", state: "not_installed" } })) } as unknown as TemplateSummary;
     const row = fourth({ templates: [missing, TEMPLATES[1]!] });
     expect([row.mark.symbol, row.word, row.done]).toEqual(["○", "To do", false]);
-    expect(row.toolProblems).toEqual([{ text: "Builder runs on Claude Code, which is not installed. Quick fix can’t start yet.", cliId: "claude-code", state: "not_installed", agents: [{ id: "builder", owner: "builtin", repoId: undefined }] }]);
+    expect(row.toolProblems).toEqual([{ text: "Builder runs on Claude Code, which is not installed. Quick fix can’t start yet.", cliId: "claude-code", state: "not_installed", agents: [{ id: "builder", owner: "builtin", repoId: undefined }], names: ["Builder"] }]);
     expect(row.action).toMatchObject({ kind: "start", label: "Start a Quick fix", locked: true });
   });
 

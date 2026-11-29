@@ -136,7 +136,7 @@ describe("Settings > AI CLIs", () => {
     expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "✓Holds an agent to its list of commands.", "✓Runs helpers: Suggest with AI in Add repo."]);
     expect($(".ai-cli-can .cx-bang")).toBeNull();
     await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
-    expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "!An edit step runs any command inside the worktree, with no network.", "–Not yet: agents with a list of commands, helpers (Suggest with AI), plan limits in Insights."]);
+    expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "!An edit step runs any command and can read files outside the worktree, with no network.", "–Not yet: agents with a list of commands, helpers (Suggest with AI), plan limits in Insights."]);
     expect($$(".ai-cli-can .cx-bang")).toHaveLength(1);
     // A tool that is not installed links to its install page.
     const missing: Record<string, unknown> = { ...CODEX, state: "not_installed", message: "Codex CLI is not installed." };

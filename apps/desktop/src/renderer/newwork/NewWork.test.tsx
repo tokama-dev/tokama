@@ -388,7 +388,7 @@ describe("New work input", () => {
     it("says it once for all the agents on that tool, before Start, marks the tool in the steps line, and turns Start off", async () => {
       await mount({ setup: noTool("not_installed", "Architect runs on Claude Code, which is not installed."), suggest: SUGGEST });
       await pick();
-      expect($$(".np-tool-problem").map((el) => el.textContent?.replace(/\s+/g, " ").trim())).toEqual(["✕Architect, Local builder and Reviewer run on Claude Code, which is not installed. Change in Settings › Agents How to install Claude Code ↗"]);
+      expect($$(".np-tool-problem").map((el) => el.textContent?.replace(/\s+/g, " ").trim())).toEqual(["✕Architect, Local builder and Reviewer run on Claude Code, which is not installed. Change in Settings › Agents: Architect Local builder Reviewer How to install Claude Code ↗"]);
       expect($(".np-tool-problem a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
       expect($$(".np-tool[data-missing]").length).toBeGreaterThan(0);
       expect($(".np-tool[data-missing]")?.textContent).toBe("✕ Claude Code");

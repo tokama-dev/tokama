@@ -138,18 +138,18 @@ describe("ItemDrawer sections", () => {
       detail: li.querySelector(".step-detail")?.textContent,
     }));
     expect(steps).toEqual([
-      { name: "Triage ✓ passed", colour: "2", where: "Local investigator · qwen3-coder:30b · local", detail: "scope: orders-api, last 2 h" },
+      { name: "Triage ✓ passed", colour: "2", where: "Local investigator · qwen3-coder:30b · Claude Code · local", detail: "scope: orders-api, last 2 h" },
       {
         name: "Query logs and metrics ✓ passed",
         colour: "2",
-        where: "Local investigator · qwen3-coder:30b · local · App Insights (query), Postgres (read-only)",
+        where: "Local investigator · qwen3-coder:30b · Claude Code · local · App Insights (query), Postgres (read-only)",
         detail: "6 queries · 41 rows",
       },
-      { name: "Find the cause ✓ passed", colour: "2", where: "Local investigator · qwen3-coder:30b · local", detail: undefined },
+      { name: "Find the cause ✓ passed", colour: "2", where: "Local investigator · qwen3-coder:30b · Claude Code · local", detail: undefined },
       {
         name: "Propose a fix ⏸ needs you",
         colour: "1",
-        where: "Architect · opus · cloud · sees your approved summary only",
+        where: "Architect · opus · Claude Code · cloud · sees your approved summary only",
         detail: "waits for your approval of the cloud step",
       },
     ]);
@@ -182,10 +182,10 @@ describe("ItemDrawer sections", () => {
     expect(text(".drawer-kind")).toBe("▣ Task · Plan and build · local + cloud");
     expect($(".needs-you")).toBeNull();
     expect($$(".step-where").map((el) => el.textContent)).toEqual([
-      "Architect · opus · cloud · sees the repo and the diff",
-      "Local builder · qwen3-coder:30b · local",
+      "Architect · opus · Claude Code · cloud · sees the repo and the diff",
+      "Local builder · qwen3-coder:30b · Claude Code · local",
       "Tokama · local",
-      "Reviewer · gpt-5-codex · cloud · sees the repo and the diff",
+      "Reviewer · gpt-5-codex · Codex CLI · cloud · sees the repo and the diff",
     ]);
     expect($$(".drawer-actions button").map((el) => [el.textContent, el.className, el.getAttribute("aria-disabled")])).toEqual([["Stop", "btn btn-danger", null]]);
   });

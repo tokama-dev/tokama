@@ -51,7 +51,7 @@ describe("agent words", () => {
   });
 
   it("says in the limits that an agent that edits on Codex CLI runs any command, and keeps the command list on Claude Code", () => {
-    expect(limitsNotes(agent({ cliId: "codex-cli", limits: { edit: true, commands: [], web: false } }))[1]).toBe("On Codex CLI: runs any command inside the worktree. No network.");
+    expect(limitsNotes(agent({ cliId: "codex-cli", limits: { edit: true, commands: [], web: false } }))[1]).toBe("On Codex CLI: runs any command and can read files outside the worktree. No network.");
     expect(limitsNotes(agent({ cliId: "codex-cli", limits: { edit: false, commands: [], web: false } }))[1]).toBe("Runs no shell commands of its own.");
     expect(limitsNotes(agent({ limits: { edit: true, commands: ["pnpm test"], web: false } }))[1]).toBe("May run: pnpm test");
   });

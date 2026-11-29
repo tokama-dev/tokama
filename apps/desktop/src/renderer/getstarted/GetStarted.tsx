@@ -105,7 +105,7 @@ function RowView({ row, filled, onCheckAgain, onAddRepo, onStart, onAct, onOpenA
             </span>
           )}
           {row.toolProblems?.map((problem) => (
-            <ToolProblemLine key={problem.text} className="gs-tool-problem" text={problem.text} cliId={problem.cliId} state={problem.state} agent={problem.agents[0]} onOpenAgent={onOpenAgent} />
+            <ToolProblemLine key={problem.text} className="gs-tool-problem" text={problem.text} cliId={problem.cliId} state={problem.state} agents={problem.agents} names={problem.names}onOpenAgent={onOpenAgent} />
           ))}
         </span>
       </div>

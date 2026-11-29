@@ -217,13 +217,10 @@ flow(
     await page.getByRole("button", { name: "← Back" }).click();
     await page.locator(".settings").waitFor({ state: "detached" });
 
-    // Back in New work: no missing tool, Start is on, and the step shows Codex CLI with the "!".
-    await page.locator("textarea.np-text").fill(SAMPLE_TASK);
-    await page.locator(".np-trigger", { hasText: "Template" }).click();
-    await page.getByRole("option", { name: /^Quick fix/ }).click();
-    await page.locator(".np-trigger", { hasText: "Repos" }).click();
-    await page.getByRole("option", { name: /orders-api/ }).click();
-    await page.keyboard.press("Escape");
+    // Back in New work: the form holds what it held before Settings (text, template, repo), no tool is missing,
+    // Start is on, and the step shows Codex CLI with the "!".
+    expect(await page.locator("textarea.np-text").inputValue()).toBe(SAMPLE_TASK);
+    expect(await page.locator(".np-trigger", { hasText: "Repos" }).innerText()).toContain("orders-api");
     await page.locator(".np-start:not([disabled])").waitFor();
     expect(await page.locator(".np-tool-problem").count()).toBe(0);
     expect(await page.locator(".np-steps").innerText()).toContain("Codex CLI");

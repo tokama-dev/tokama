@@ -149,9 +149,9 @@ describe("agent label in the drawer", () => {
   it("shows each step's agent with its model and the same tooltip", async () => {
     await openDrawer();
     expect($$(".step-where").map((el) => el.textContent)).toEqual([
-      "Local builder · qwen3-coder:30b · local",
-      "Local builder · qwen3-coder:30b · local",
-      "Architect · opus · cloud",
+      "Local builder · qwen3-coder:30b · Claude Code · local",
+      "Local builder · qwen3-coder:30b · Claude Code · local",
+      "Architect · opus · Claude Code · cloud",
     ]);
     await focus($$(".step-where .al-button")[2]);
     expect($('[role="tooltip"] .al-owner')?.textContent).toBe("built-in");

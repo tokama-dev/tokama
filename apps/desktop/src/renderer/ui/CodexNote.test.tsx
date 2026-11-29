@@ -48,7 +48,7 @@ describe("CodexNote", () => {
     fire(bang(), "focusin");
     const text = tip()?.textContent ?? "";
     expect(text).toContain(CODEX_NOTE.title);
-    expect(text).toContain("When Builder edits code on Codex CLI, it can run any command inside the worktree.");
+    expect(text).toContain("When Builder edits code on Codex CLI, it can run any command, and the command can read files outside the worktree.");
     expect(text).toContain(CODEX_NOTE.same);
     for (const line of CODEX_NOTE.keeps) expect(text).toContain(line);
     expect(bang().getAttribute("aria-describedby")).toBe(tip()?.id);

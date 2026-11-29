@@ -2,6 +2,7 @@
 // agent, how to install the tool or the command that signs in. One place holds the words, so New
 // work and the workflow page say the same thing. `text` is the engine's sentence or ours, shown as text.
 import type { AiCliId, AiCliState } from "@tokama/core";
+import { Fragment } from "react";
 import type { AgentTarget } from "../settings/describe.js";
 import { INSTALL_LINKS, LOGIN_COMMANDS, toolName } from "../tools.js";
 import { Button } from "./Button.js";
@@ -11,6 +12,7 @@ import { StatusMark } from "./status.js";
 
 const TEXT = {
   change: "Change in Settings › Agents",
+  changeEach: "Change in Settings › Agents: ",
   howToInstall: (tool: string) => `How to install ${tool}`,
   loginIn: "Run this in a terminal and follow the login steps:",
 } as const;
@@ -19,24 +21,40 @@ export interface ToolProblemLineProps {
   readonly text: string;
   readonly cliId: AiCliId;
   readonly state: AiCliState;
-  /** The agent to open in Settings; without one, or without `onOpenAgent`, there is no change link. */
-  readonly agent: AgentTarget | undefined;
+  /** The agents that run on the tool, to open in Settings; without any, or without `onOpenAgent`, there is no change link. */
+  readonly agents: readonly AgentTarget[];
+  /** Their names, in the same order: with several agents each name opens its own agent. */
+  readonly names?: readonly string[] | undefined;
   readonly onOpenAgent: ((agent: AgentTarget) => void) | undefined;
   /** The screen's class for the line's place. */
   readonly className?: string | undefined;
 }
 
-export function ToolProblemLine({ text, cliId, state, agent, onOpenAgent, className }: ToolProblemLineProps) {
+export function ToolProblemLine({ text, cliId, state, agents, names = [], onOpenAgent, className }: ToolProblemLineProps) {
   const install = INSTALL_LINKS[cliId];
   const login = LOGIN_COMMANDS[cliId];
+  const several = agents.length > 1 && names.length === agents.length;
   return (
     <p className={className} role="alert">
       <StatusMark status="failed" className="symbol" />
       {text}{" "}
-      {onOpenAgent !== undefined && agent !== undefined && (
-        <Button variant="link" inline onClick={() => onOpenAgent(agent)}>
+      {onOpenAgent !== undefined && agents[0] !== undefined && !several && (
+        <Button variant="link" inline onClick={() => onOpenAgent(agents[0] as AgentTarget)}>
           {TEXT.change}
         </Button>
+      )}
+      {onOpenAgent !== undefined && several && (
+        <>
+          <span>{TEXT.changeEach}</span>
+          {agents.map((agent, index) => (
+            <Fragment key={`${agent.owner}:${agent.repoId}:${agent.id}`}>
+              {index > 0 && " "}
+              <Button variant="link" inline onClick={() => onOpenAgent(agent)}>
+                {names[index]}
+              </Button>
+            </Fragment>
+          ))}
+        </>
       )}
       {install !== undefined && state === "not_installed" && (
         <>

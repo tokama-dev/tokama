@@ -135,6 +135,8 @@ export interface ToolProblem {
   readonly state: AiCliState;
   /** The agents that run on it, in step order, each as Settings finds it: a repo agent may share an id with a personal one. */
   readonly agents: readonly AgentTarget[];
+  /** The agents' names, in the same order. */
+  readonly names: readonly string[];
 }
 
 /**
@@ -160,9 +162,9 @@ export function toolProblems(template: Pick<TemplateSummary, "steps">): ToolProb
   return [...groups.values()].flatMap((group): ToolProblem[] => {
     const plain = group.state === "not_installed" || group.state === "not_logged_in";
     // Several agents on a tool that is not installed or not logged in: one sentence for all of them.
-    if (plain && group.names.length > 1) return [{ text: runsOnSentence(group.names, group.cliId, group.state), cliId: group.cliId, state: group.state, agents: group.targets }];
+    if (plain && group.names.length > 1) return [{ text: runsOnSentence(group.names, group.cliId, group.state), cliId: group.cliId, state: group.state, agents: group.targets, names: group.names }];
     const sentences = group.sentences.size > 0 ? [...group.sentences] : [runsOnSentence(group.names, group.cliId, group.state)];
-    return sentences.map((text) => ({ text, cliId: group.cliId, state: group.state, agents: group.targets }));
+    return sentences.map((text) => ({ text, cliId: group.cliId, state: group.state, agents: group.targets, names: group.names }));
   });
 }
 

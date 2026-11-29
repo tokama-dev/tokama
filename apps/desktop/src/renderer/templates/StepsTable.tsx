@@ -92,7 +92,7 @@ export function StepsTable({ facts, picked, onPick, onOpenAgent }: StepsTablePro
             </span>
             {agent.toolMissing !== undefined && (
               <span className="tp-steps-problem" role="cell">
-                <ToolProblemLine className="tp-steps-tool-line" text={agent.toolMissing.text} cliId={agent.toolMissing.cliId} state={agent.toolMissing.state} agent={agent.target} onOpenAgent={onOpenAgent} />
+                <ToolProblemLine className="tp-steps-tool-line" text={agent.toolMissing.text} cliId={agent.toolMissing.cliId} state={agent.toolMissing.state} agents={[agent.target]}onOpenAgent={onOpenAgent} />
               </span>
             )}
             {!agent.known && (

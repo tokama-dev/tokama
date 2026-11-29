@@ -72,7 +72,7 @@ describe("AgentLabel", () => {
     const codex: AgentInfo = { ...BUILTIN, cliId: "codex-cli", model: "gpt-5-codex" };
     render(codex);
     act(() => $(".al-button")!.focus());
-    expect(words($(".cx-line"))).toBe("! Runs any command inside the worktree. No network.");
+    expect(words($(".cx-line"))).toBe("! Runs any command and can read files outside the worktree. It writes only inside the worktree and a temp folder, with no network.");
     expect(words($(".al-run"))).toBe("gpt-5-codex Codex CLI");
     render({ ...codex, access: { ...codex.access!, edit: false } });
     expect($(".cx-line")).toBeNull();

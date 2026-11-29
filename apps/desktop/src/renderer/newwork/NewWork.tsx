@@ -415,7 +415,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               </div>
             )}
             {problems.map((problem) => (
-              <ToolProblemLine key={problem.text} className="np-tool-problem" text={problem.text} cliId={problem.cliId} state={problem.state} agent={problem.agents[0]} onOpenAgent={onOpenAgent} />
+              <ToolProblemLine key={problem.text} className="np-tool-problem" text={problem.text} cliId={problem.cliId} state={problem.state} agents={problem.agents} names={problem.names}onOpenAgent={onOpenAgent} />
             ))}
             {commands.length > 0 && (
               <p className="np-commands">

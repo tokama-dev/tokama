@@ -21,7 +21,7 @@ export function limitsNotes(agent: AgentDetail): string[] {
   const { commands, web, edit } = agent.limits;
   return [
     edit ? "Can edit files inside the item's worktree only. Never the base checkout." : "Reads files. Cannot edit or write anywhere.",
-    showsCodexNote(agent.cliId, edit) ? "On Codex CLI: runs any command inside the worktree. No network." : commands.length > 0 ? `May run: ${commands.join(", ")}` : "Runs no shell commands of its own.",
+    showsCodexNote(agent.cliId, edit) ? "On Codex CLI: runs any command and can read files outside the worktree. No network." : commands.length > 0 ? `May run: ${commands.join(", ")}` : "Runs no shell commands of its own.",
     web ? "May search and fetch from the web." : "No web access.",
   ];
 }
