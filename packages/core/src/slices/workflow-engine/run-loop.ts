@@ -682,10 +682,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   /**
    * After an item ended: removes its read-only copies, then its folder once the item's own
-   * worktree is gone too. A copy that changed is evidence and stays, and so does the folder.
-   * Safe to run again: a copy or folder that is gone is done.
+   * worktree is gone too. A copy that changed is evidence while the engineer has not seen the
+   * stop: it stays, and so does the folder. With `seen` (the engine started again after the item
+   * ended) it goes too. Safe to run again: a copy or folder that is gone is done.
    */
-  const releaseReads = (itemId: ItemId): Promise<void> => {
+  const releaseReads = (itemId: ItemId, seen = false): Promise<void> => {
     const known = releasing.get(itemId);
     if (known !== undefined) return known;
     const run = (async () => {
@@ -705,7 +706,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         }
         const copy = { repoPath: other.path, path: readCopyPath(folder, read.repoId), commit: read.commit };
         const state = await checkReadCopy(git, copy);
-        if (!state.ok || state.value === "changed") {
+        if (!state.ok || (state.value === "changed" && !seen)) {
           kept = true;
           deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was kept: ${state.ok ? "it changed" : detail(state.error)}`);
           continue;
@@ -1737,7 +1738,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     for (const item of store.list()) {
       if (closing) break;
       // An item that ended while the engine was down (or before its copies went) still has them.
-      if (!item.deleted && item.outcome !== undefined && item.reads !== undefined && item.readCopies !== undefined && item.hostId === store.hostId) void releaseReads(item.id);
+      if (!item.deleted && item.outcome !== undefined && item.reads !== undefined && item.readCopies !== undefined && item.hostId === store.hostId) void releaseReads(item.id, true);
       if (item.deleted || item.outcome !== undefined || item.hostId !== store.hostId || openDecisions(item).length > 0) continue;
       if (!item.steps.some((s) => s.state !== "pending")) void drive(item.id, { kind: "begin" });
       else if (item.currentStepId === undefined) void drive(item.id, { kind: "finish" });

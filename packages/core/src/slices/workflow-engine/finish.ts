@@ -21,7 +21,7 @@ import { sharedGitHashes, sharedGitSettings, type GitSetting, type TamperChange 
 import type { ItemStore } from "../items/index.js";
 import { digestOf, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { branchRef } from "./moved-refs.js";
-import { discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, removeItemFolder, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
+import { discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, readCopyPath, removeItemFolder, removeReadCopy, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
 
 export interface FinishDeps {
   readonly store: ItemStore;
@@ -285,10 +285,19 @@ export function createFinisher(deps: FinishDeps): Finisher {
         return failed(pushRecord.ok ? opened.error : `${opened.error} The branch was pushed to ${pushTarget(hosted)}, but Tokama could not record it: ${pushRecord.error.message}`);
       }
       case "discard": {
+        // An item that read several repos worked in its own folder. Its read-only copies go first,
+        // one the agent changed too: the engineer decided, so nothing is kept as evidence now.
+        const folder = dirname(worktreePath(repo.path, worktree));
+        for (const read of item.reads ?? []) {
+          const other = deps.repo(read.repoId);
+          if (other === undefined) continue;
+          const removedCopy = await removeReadCopy(git, { repoPath: other.path, path: readCopyPath(folder, read.repoId) });
+          if (!removedCopy.ok) return failed(`Cannot remove the read-only copy of ${read.repoId}: ${removedCopy.error.message}`);
+        }
         const write = () => discardWorktree(git, repo.path, worktree);
         const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);
-        // An item that read several repos worked in its own folder: it goes once nothing else is in it.
-        if (discarded.ok && item.reads !== undefined) await removeItemFolder(dirname(worktreePath(repo.path, worktree)));
+        // The folder goes once nothing else is in it.
+        if (discarded.ok && item.reads !== undefined) await removeItemFolder(folder);
         return discarded.ok ? { type: "discarded", repoId: repo.id } : failed(`Cannot remove the worktree and branch: ${discarded.error.message}`);
       }
     }

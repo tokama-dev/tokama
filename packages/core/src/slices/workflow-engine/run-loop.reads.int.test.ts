@@ -235,6 +235,43 @@ describe("an Ask item that reads other repos", () => {
     expect(await plain(repos.get("payments-api")!.path, "worktree", "list", "--porcelain")).not.toContain(".tokama");
   });
 
+  it("removes a copy the agent changed, and its entry in the other repo, once the engine starts again", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits({ "payments-api/db/schema.sql": "name varchar(1)\n" })]));
+    const id = await start(loop, [await readRef("payments-api")]);
+    const other = repos.get("payments-api")!.path;
+    // Just after the stop the copy is kept for the engineer to see.
+    expect(existsSync(join(itemFolder(id), "payments-api"))).toBe(true);
+    expect(await plain(other, "worktree", "list", "--porcelain")).toContain(".tokama");
+    const again = engine(fakeRuntime([says("x")]));
+    await again.ready;
+    await again.settled(id);
+    expect(existsSync(join(itemFolder(id), "payments-api"))).toBe(false);
+    expect(await plain(other, "worktree", "list", "--porcelain")).not.toContain(".tokama");
+  });
+
+  it("removes a changed copy on Discard, with its entry in the other repo", SLOW, async () => {
+    const read = await readRef("payments-api");
+    // The item changes a file of its own worktree, so it ends done with the worktree still there.
+    const loop = engine(fakeRuntime([edits({ "orders-api/src/order.ts": "export const name = 2;\n" })]));
+    const id = await start(loop, [read]);
+    expect(item(id).outcome?.kind).toBe("done");
+    // A copy that changed after the item ended is kept, whatever the engine did when it ended.
+    const folder = itemFolder(id);
+    const other = repos.get("payments-api")!.path;
+    const copy = { repoPath: other, path: readCopyPath(folder, "payments-api"), commit: read.commit };
+    expect((await createReadCopy(git, copy, { fresh: true })).ok).toBe(true);
+    writeFileSync(join(copy.path, "db", "schema.sql"), "name varchar(1)\n");
+    expect(await plain(other, "worktree", "list", "--porcelain")).toContain(".tokama");
+
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish?.worktreeRemoved).toBe(true);
+    expect(existsSync(folder)).toBe(false);
+    for (const name of ["orders-api", "payments-api"]) {
+      expect(await plain(repos.get(name)!.path, "worktree", "list", "--porcelain")).not.toContain(".tokama");
+    }
+  });
+
   it("refuses a cloud agent when a repo it would read stays on this machine, and calls nothing", SLOW, async () => {
     localOnly = new Set(["payments-api"]);
     const runtime = fakeRuntime([says("never")]);
