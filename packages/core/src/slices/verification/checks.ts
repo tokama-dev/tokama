@@ -6,7 +6,7 @@
 // capped tail; the raw output can go to a file the caller names, outside the worktree. The runner
 // caps that file too: a huge output keeps its start and its end, with a mark where the middle was cut.
 import { checkCommand, posixSh, type CommandDecision } from "../../kernel/command-policy/index.js";
-import type { ProcessRunner } from "../../kernel/process/index.js";
+import { sweepFields, type ProcessRunner } from "../../kernel/process/index.js";
 
 export type CheckOutcome =
   | "passed"
@@ -30,6 +30,12 @@ export interface CheckResult {
   readonly output: string;
   /** Earlier output was dropped to stay within the cap. */
   readonly outputTruncated: boolean;
+  /** Pids of processes the command started that still run after the sweep of leftovers; absent when none. */
+  readonly leftRunning?: readonly number[];
+  /** Why the sweep could not tell whether the command left a process running; absent when it could. */
+  readonly sweepUnread?: string;
+  /** How many processes the sweep stopped that the command left running; absent when none. */
+  readonly stoppedRunning?: number;
 }
 
 export interface RunCommandOptions {
@@ -102,6 +108,8 @@ export async function runCommand(runner: ProcessRunner, command: string, options
     command: { shell: `exec 2>&1\n${command}` },
     cwd: options.cwd,
     timeoutMs: options.timeoutMs,
+    // A background process of a check or setup must not change the files after it ended.
+    sweepOrphans: true,
     stdout: sink,
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -119,7 +127,15 @@ export async function runCommand(runner: ProcessRunner, command: string, options
       : result.exitCode === 0
         ? "passed"
         : "failed";
-  return { command, outcome, exitCode: result.exitCode, durationMs: result.durationMs, output: text, outputTruncated: truncated || result.outputFileCut === true };
+  return {
+    command,
+    outcome,
+    exitCode: result.exitCode,
+    durationMs: result.durationMs,
+    output: text,
+    outputTruncated: truncated || result.outputFileCut === true,
+    ...sweepFields(result),
+  };
 }
 
 /** Runs every command in order, each with its own timeout, and returns every result. */

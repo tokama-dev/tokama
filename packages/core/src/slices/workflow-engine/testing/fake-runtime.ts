@@ -101,6 +101,13 @@ export const editsThenCrashes = (files: Readonly<Record<string, string>>, errorK
     yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: "the CLI crashed", errorKind };
   };
 
+/** Writes the files, then the call ends completed while processes it started (pids) still run. */
+export const editsThenLeavesRunning = (files: Readonly<Record<string, string>>, leftRunning: readonly [number, ...number[]]): Behavior =>
+  async function* ({ request }) {
+    write(request.cwd, files);
+    yield { type: "end", outcome: "completed", usage: NO_TOKENS, leftRunning: [...leftRunning] };
+  };
+
 /** Writes the files, then runs until stopped (or a guard's timeout). */
 export const editsThenHangs = (files: Readonly<Record<string, string>>): Behavior =>
   async function* (call) {

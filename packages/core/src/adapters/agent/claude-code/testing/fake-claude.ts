@@ -97,6 +97,15 @@ function run(prompt: string): void {
       hang();
       return;
     }
+    case "detached-child": {
+      // A tool the agent started in its own session (setsid), left running after the result.
+      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { detached: true, stdio: "ignore" });
+      child.unref();
+      init();
+      text(`child ${child.pid ?? 0}`);
+      success();
+      return;
+    }
     case "result-then-hang":
       replay("success");
       hang();
