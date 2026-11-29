@@ -168,9 +168,11 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
 
   it("does not load the repo's own .codex/ settings or hooks (no login, no model call)", async () => {
     // A setting that `--strict-config` rejects if it is read, and a hook that leaves a marker outside the worktree if it runs.
+    // The folder is marked trusted in the Codex home, so only the call's own arguments keep the repo layer out.
     const repoWork = join(repo, ".tokama", "wt", "codex-dir");
     const marker = join(root, "hook-ran.txt");
     mkdirSync(join(repoWork, ".codex"), { recursive: true });
+    writeFileSync(join(root, "chome", "config.toml"), `[projects.${JSON.stringify(repoWork)}]\ntrust_level = "trusted"\n`);
     writeFileSync(join(repoWork, ".codex", "config.toml"), 'tokama_unknown_setting = "from the repo"\n');
     const hook = { type: "command", command: `sh -c 'echo ran > "${marker}"'` };
     writeFileSync(join(repoWork, ".codex", "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [hook] }], SessionStart: [{ hooks: [hook] }], UserPromptSubmit: [{ hooks: [hook] }] } }));

@@ -70,7 +70,7 @@ jobs:
           if [ -n "$number" ]; then
             gh issue comment "$number" -R "$REPO" --body "$note"
           else
-            gh issue create -R "$REPO" --title "$title" --label chore --label area:core --label security \
+            gh issue create -R "$REPO" --title "$title" --label chore --label area:core \
               --body "$note
 
           The \`codex-latest\` workflow runs \`real.int.test.ts\` of the Codex CLI adapter against the newest release every night. The pinned version still passes in the \`ci\` workflow. Find the first failing test in the run, then either fix the adapter or raise the pinned version and the minimum version."
