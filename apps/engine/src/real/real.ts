@@ -65,6 +65,7 @@ import {
   suggestRepo,
   summarizeOutput,
   supportsNoLazyFetch,
+  withDeadline,
 } from "@tokama/core";
 import type { MemoryItemStore } from "../store.js";
 import { agentsFor, type Config, findTemplate, loadConfig, resolveAgent, startProblem, stepProblems, toolProblems, toSetup } from "./config.js";
@@ -122,6 +123,9 @@ const forms = (path: string): string[] => {
 type ItemCommand = Extract<Command, { type: "start_item" | "resolve_decision" | "stop_item" | "finish_item" | "accept_git_changes" }>;
 
 const fail = (code: CommandError["code"], message: string): Result<never, CommandError> => err({ code, message });
+
+/** How long closing waits for a health check that was told to stop. */
+const HEALTH_STOP_MS = 3_000;
 
 export class RealEngine {
   /** Settles once restart recovery is done. */
@@ -424,10 +428,14 @@ export class RealEngine {
 
   /** Stops running agents and checks without recording an end; the next start asks Retry step / Stop. */
   async close(): Promise<void> {
+    // A health check still running holds commands and temp folders: it is told to stop first, so it ends while the rest closes.
+    const health = this.health.stop();
     await this.helpers.close();
     await this.trials.close();
     await this.loop.close();
     this.unsubscribe();
+    // git and gh take no signal: the wait for them is cut off, and they leave nothing in the temp folder.
+    await withDeadline(this.options.clock, health, HEALTH_STOP_MS);
   }
 }
 

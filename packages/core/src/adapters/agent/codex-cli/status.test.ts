@@ -103,6 +103,40 @@ describe("codexCliStatus", () => {
     expect(status).toMatchObject({ installed: true, loggedIn: false, timedOut: true, version: "0.172.0" });
   });
 
+  it("stops a sandbox check that is running when the caller's signal fires, and passes the signal to each command", async () => {
+    const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: { exitCode: 0 } });
+    const signals: (AbortSignal | undefined)[] = [];
+    const inner = runner.run;
+    runner.run = (request) => (signals.push(request.signal), inner(request));
+    const stop = new AbortController();
+    let sandboxSignal: AbortSignal | undefined;
+    const sandboxCheck = async (signal: AbortSignal): Promise<SandboxCheck> => {
+      sandboxSignal = signal;
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return { ok: false, problem: "The check was stopped." };
+    };
+    const pending = checkStatus({ runner, sandboxCheck, signal: stop.signal });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    stop.abort();
+    await pending;
+    expect(sandboxSignal?.aborted).toBe(true);
+    expect(signals).toEqual([stop.signal, stop.signal]);
+  });
+
+  it("says a status stopped while a command runs, or before it starts, did not answer: not missing and not logged out", async () => {
+    for (const stopAt of ["during", "before"] as const) {
+      const stop = new AbortController();
+      if (stopAt === "before") stop.abort();
+      const runner: ProcessRunner = {
+        run: async () => {
+          stop.abort();
+          return stopAt === "before" ? { kind: "not-started", reason: "spawn-error", message: "aborted", code: "ABORTED" } : { kind: "finished", pid: 2, exitCode: 1, signal: "SIGTERM", timedOut: false, aborted: true, startedAt: 0, endedAt: 0, durationMs: 0 };
+        },
+      };
+      expect(await codexCliStatus({ runner, signal: stop.signal })).toMatchObject({ installed: true, loggedIn: false, timedOut: true });
+    }
+  });
+
   it("starts the command it is given", async () => {
     const runner = fakeRunner({ "/opt/codex --no-daemon --version --disable daemon_auto_start": { exitCode: 0, out: "codex-cli 0.172.0" }, "/opt/codex --no-daemon login status --disable daemon_auto_start": { exitCode: 0 } });
     expect(await codexCliStatus({ runner, command: ["/opt/codex"] })).toMatchObject({ loggedIn: true });

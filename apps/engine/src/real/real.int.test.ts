@@ -9,7 +9,7 @@ import { connect, type EngineClient } from "@tokama/client";
 import { type AgentCallRequest, type AgentRuntime, type CommandInput, createGit, createProcessRunner, type ItemRecord, type ProcessTable } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
-import { tempEngineDir } from "../testing/helpers.js";
+import { tempEngineDir, waitFor } from "../testing/helpers.js";
 import type { HealthChecks } from "./health.js";
 
 const SLOW = { timeout: 60_000 };
@@ -165,6 +165,21 @@ describe("real mode", () => {
       warnings: [],
     });
     expect(reply.data.health).toEqual({ crashWaiting: false, git: { ok: true, version: "git version 2.54.0" }, clis: [{ cliId: "claude-code", installed: true, loggedIn: true }], config: [] });
+  });
+
+  it("ends a health check that is still running when the engine closes, and closes without waiting for it to finish on its own", SLOW, async () => {
+    let signal: AbortSignal | undefined;
+    // A check that answers only when it is stopped, as one whose sandbox probe is still running.
+    const hanging: HealthChecks = (given) => {
+      signal = given;
+      return new Promise((resolve) => given?.addEventListener("abort", () => resolve({ git: { ok: true }, clis: [] }), { once: true }));
+    };
+    const { client, stop } = await engine(scripted([{ writes: {} }]), undefined, { checks: hanging });
+    void client.query({ type: "setup" }).catch(() => undefined);
+    await waitFor(() => signal !== undefined);
+    expect(signal?.aborted).toBe(false);
+    await stop();
+    expect(signal?.aborted).toBe(true);
   });
 
   it("runs Quick fix: the agent edits, the repo's checks pass, and Tokama commits on the item branch", SLOW, async () => {

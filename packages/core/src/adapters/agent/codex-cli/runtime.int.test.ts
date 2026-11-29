@@ -112,8 +112,19 @@ describe("createCodexCliRuntime: calls", () => {
   });
 
   it("runs an editing call, and starts the CLI in the working folder with its own temp folder, removed afterwards", SLOW, async () => {
-    const before = new Set(readdirSync(tmpdir()).filter((name) => name.startsWith("tokama-codex-")));
-    const events = await run(runtime({ CODEX_HOME: "/codex-home" }), editing("echo", { role: "Be careful." }));
+    // The call makes its temp folder in the system temp folder, which tests running at the same time also use.
+    // Pointing it at a folder of this test alone keeps their folders out of the listing.
+    const own = join(dir, "tmp");
+    mkdirSync(own);
+    const outer = process.env["TMPDIR"];
+    process.env["TMPDIR"] = own;
+    let events: AgentCallEvent[];
+    try {
+      events = await run(runtime({ CODEX_HOME: "/codex-home" }), editing("echo", { role: "Be careful." }));
+    } finally {
+      if (outer === undefined) delete process.env["TMPDIR"];
+      else process.env["TMPDIR"] = outer;
+    }
     const said = events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("");
     const seen = JSON.parse(said) as { argv: string[]; cwd: string; env: string[]; tmpdir: string };
     expect(endOf(events).outcome).toBe("completed");
@@ -123,11 +134,10 @@ describe("createCodexCliRuntime: calls", () => {
     expect(seen.argv.some((word) => word.startsWith("developer_instructions="))).toBe(true);
     expect(seen.env).toEqual(expect.arrayContaining(["CODEX_HOME", "PATH", "TMPDIR"]));
     expect(seen.env).not.toContain("OPENAI_API_KEY");
-    expect(seen.tmpdir).toContain("tokama-codex-");
+    expect(seen.tmpdir.startsWith(join(realpathSync(own), "tokama-codex-"))).toBe(true);
     expect(seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem="))).toContain(`"${seen.tmpdir}"="write"`);
     expect(existsSync(seen.tmpdir)).toBe(false);
-    const left = readdirSync(tmpdir()).filter((name) => name.startsWith("tokama-codex-") && !before.has(name) && join(tmpdir(), name) !== dir);
-    expect(left).toEqual([]);
+    expect(readdirSync(own)).toEqual([]);
   });
 
   it("closes Codex's own folder to commands, besides the folders it is given", SLOW, async () => {

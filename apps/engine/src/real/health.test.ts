@@ -20,6 +20,37 @@ describe("cachedChecks", () => {
     expect(checks).toHaveBeenCalledTimes(2);
   });
 
+  it("stop ends a run in progress and waits until it has finished", async () => {
+    let finished = false;
+    const checks: HealthChecks = (signal) =>
+      new Promise((resolve) =>
+        signal?.addEventListener("abort", () => setTimeout(() => ((finished = true), resolve(healthy)), 20), { once: true }),
+      );
+    const cached = cachedChecks(checks, () => 0);
+    void cached.get();
+    await cached.stop();
+    expect(finished).toBe(true);
+  });
+
+  it("stop with no run in progress returns at once", async () => {
+    await expect(cachedChecks(async () => healthy, () => 0).stop()).resolves.toBeUndefined();
+  });
+
+  it("after stop, get() starts no check and answers unknown for each CLI, with or without an earlier get()", async () => {
+    const message = "The checks were stopped.";
+    const unknown = { git: { ok: false, message }, clis: [expect.objectContaining({ cliId: "claude-code", timedOut: true, message }), expect.objectContaining({ cliId: "codex-cli", timedOut: true, message })] };
+    for (const earlier of [true, false]) {
+      const checks = vi.fn<HealthChecks>(async () => healthy);
+      let now = 0;
+      const cached = cachedChecks(checks, () => now, 5_000);
+      if (earlier) await cached.get();
+      await cached.stop();
+      now += 10_000;
+      expect(await cached.get()).toEqual(unknown);
+      expect(checks).toHaveBeenCalledTimes(earlier ? 1 : 0);
+    }
+  });
+
   it("turns checks that throw into a git problem and an unknown entry for each CLI, not a failed setup", async () => {
     const cached = cachedChecks(async () => Promise.reject(new Error("spawn failed")), () => 0);
     const message = "The checks failed: Error: spawn failed";
