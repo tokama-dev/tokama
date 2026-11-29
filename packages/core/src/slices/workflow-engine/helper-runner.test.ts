@@ -133,6 +133,14 @@ describe("a helper run", () => {
     expect(request.prompt).toContain(BUILDS);
   });
 
+  it("never sends a token a gatherer returned, whatever the input holds", async () => {
+    const token = `ghp_${"a1B2c3D4e5F6g7H8i9J0".repeat(2)}`;
+    const gather: HelperGatherer = async () => ok({ "repo-file-names": NAMES, "repo-build-files": `${BUILDS}\nFAIL: fetch failed with ${token}\n` });
+    const { runtime } = await run({ gather });
+    expect(runtime.calls[0]!.request.prompt).toContain("fetch failed with <redacted>");
+    for (const call of runtime.calls) expect(`${call.request.prompt}${call.request.role ?? ""}`).not.toContain(token);
+  });
+
   it("does not ask a helper for the headline block: its answer is one JSON object, and it also gets no verdict rule", async () => {
     const { runtime } = await run();
     for (const call of runtime.calls) {
