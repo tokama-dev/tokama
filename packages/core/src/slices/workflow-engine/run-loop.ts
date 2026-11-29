@@ -498,8 +498,18 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** The command that gets a new worktree ready: the workflow's own replaces the repo's, which is read as it is now. */
   const setupOf = (ctx: { readonly workflow: WorkflowRecord; readonly repo: Repo }): string | undefined => ctx.workflow.setup ?? ctx.repo.setup;
 
-  const leftRunningText = (pids: readonly number[]) =>
-    `A process this step started is still running (pid ${pids.slice(0, 3).join(", ")}${pids.length > 3 ? ", ..." : ""}) and could change the files.`;
+  /**
+   * What the sweep of a call's leftover processes says. Returns the run failure's sentence when a
+   * process is still running or the sweep could not tell (fail closed), else undefined. Processes
+   * it stopped are written to the engine log, so a check that fails beside it can be explained.
+   */
+  const sweepProblem = (itemId: ItemId, result: { readonly leftRunning?: readonly number[] | undefined; readonly sweepUnread?: string | undefined; readonly stoppedRunning?: number | undefined }): string | undefined => {
+    if (result.stoppedRunning !== undefined) deps.log?.(`item ${itemId}: Stopped ${result.stoppedRunning} ${result.stoppedRunning === 1 ? "process" : "processes"} this step left running`);
+    const pids = result.leftRunning;
+    if (pids !== undefined) return `A process this step started is still running (pid ${pids.slice(0, 3).join(", ")}${pids.length > 3 ? ", ..." : ""}) and could change the files.`;
+    if (result.sweepUnread !== undefined) return `Tokama could not check whether this step left a process running (${cutText(result.sweepUnread, 200)}).`;
+    return undefined;
+  };
 
   /** How a setup ended, for the card: exit code, time, and the last line it printed as text. */
   const setupFailureOf = (result: CheckResult, when: "start" | "checks", checksNotRun: number): SetupFailed => {
@@ -899,7 +909,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         const after = await intact(current, worktree);
         if (after !== undefined) return after;
       }
-      if (setup.leftRunning !== undefined) return askRunFailure(item, leftRunningText(setup.leftRunning));
+      const setupSweep = sweepProblem(item.id, setup);
+      if (setupSweep !== undefined) return askRunFailure(item, setupSweep);
       if (setup.outcome !== "passed") {
         // Before any step ran: no attempt exists, so only Run setup again (which begins again) and Stop are offered.
         const text = `Setup failed before ${workflow.steps[0]!.name} started. ${commandFailure(setup)} Its output is in the item's setup.log.`;
@@ -1184,7 +1195,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // done_when decides.
     const { end } = call;
     // Before staging: a process the call left could still change the files.
-    if (end.leftRunning !== undefined) return runFailed(item, stepId, attempt, "crash", leftRunningText(end.leftRunning));
+    const callSweep = sweepProblem(item.id, end);
+    if (callSweep !== undefined) return runFailed(item, stepId, attempt, "crash", callSweep);
     if (call.guard.stop === "silent") return runFailed(item, stepId, attempt, "silent", `${agent.name} was silent for ${minutes(guard.silentMs)}.`);
     if (call.guard.stop === "tool_silent") return runFailed(item, stepId, attempt, "tool_silent", `${agent.name}'s command ran for ${minutes(guard.toolSilentMs)} with no output.`);
     if (call.guard.stop === "timeout" || end.errorKind === "timeout") return runFailed(item, stepId, attempt, "timeout", `The agent call ran for ${minutes(guard.timeoutMs)} (the limit).`);
@@ -1344,7 +1356,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const setupRefs = await refsMoved(item, stepId, attempt);
       if (setupRefs !== undefined) return setupRefs;
       // Before staging: a process setup left could still change the files.
-      if (setup.leftRunning !== undefined) return fail(leftRunningText(setup.leftRunning));
+      const setupSweep = sweepProblem(item.id, setup);
+      if (setupSweep !== undefined) return fail(setupSweep);
       if (setup.outcome !== "passed") return askAfterSetupFailed(ctx, stepId, setup);
     }
     const tree = await stageItem(git, worktree.path);
@@ -1359,7 +1372,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const result = await runOne(runner, command, worktree.path, signal, itemPath(item.id, outputFile)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
       if (signal.aborted) return WAIT;
       // The next check and the commit must not run beside a process this one left.
-      if (result.leftRunning !== undefined) return fail(leftRunningText(result.leftRunning));
+      const checkSweep = sweepProblem(item.id, result);
+      if (checkSweep !== undefined) return fail(checkSweep);
       if (result.outcome === "refused" || result.outcome === "not-started") {
         // An earlier check may have moved a ref before this one could not start.
         const earlier = await refsMoved(item, stepId, attempt);

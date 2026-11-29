@@ -2765,6 +2765,33 @@ describe("run loop: processes a step left running", () => {
     }
   });
 
+  it("fails closed as a run failure when the process list cannot be read to check a command", SLOW, async () => {
+    const blind = createProcessRunner({
+      parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") },
+      killGraceMs: 100,
+      orphans: { ...posixOrphanTable, marked: () => Promise.reject(new Error("ps: fork failed")) },
+    });
+    const loop = engine(fakeRuntime([edits(FIXED)]), { runner: blind });
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(story(id)).toContain("attempt_ended build#1 run_failed crash");
+    expect(story(id)).toContain("decision run_failure build");
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual([]);
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: "Tokama could not check whether this step left a process running (ps: fork failed)." });
+    expect(item(id).state).not.toBe("done");
+  });
+
+  it("writes one log line when a sweep stopped processes", SLOW, async () => {
+    const logged: string[] = [];
+    const swept = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") }, killGraceMs: 200, watchMs: 50 });
+    const loop = engine(fakeRuntime([edits({ ...FIXED, "detach.js": DETACH() })]), { runner: swept, log: (line) => logged.push(line) });
+    try {
+      await start(loop, workflow([{ ...DETACHING_CHECK, checks: { commands: ["node detach.js"] } }]));
+      expect(logged.filter((line) => line.includes("left running"))).toEqual([expect.stringMatching(/: Stopped 1 process this step left running$/)]);
+    } finally {
+      killChild();
+    }
+  });
+
   it("makes a call that ended with a process still running a run failure before staging", SLOW, async () => {
     const loop = engine(fakeRuntime([editsThenLeavesRunning(FIXED, [4321])]));
     const id = await start(loop, workflow([BUILD_CHECKED]));

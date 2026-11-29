@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
 import { replaceTextSync } from "../../../kernel/fs-safe/index.js";
-import { buildEnv, createProcessRunner, leftPids, LINE_CUT_EXPLANATION, type ProcessRunner, type RunResult } from "../../../kernel/process/index.js";
+import { buildEnv, createProcessRunner, LINE_CUT_EXPLANATION, sweepFields, type ProcessRunner, type RunResult } from "../../../kernel/process/index.js";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
 import { checkSandboxSpec, createSandboxSupport, NESTED_BLOCKED_HINT, toolCacheDirs, usableCacheDirs, type SandboxSpec, type SandboxSupport } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
@@ -168,8 +168,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         .then(
           (result) => {
             const end = endEvent(result, parser, stderr.join("\n"), signal, timeoutMs, callDir !== undefined);
-            const left = leftPids(result);
-            return left.length > 0 ? { ...end, leftRunning: [...left] } : end;
+            return { ...end, ...sweepFields(result) };
           },
           (error: unknown) => failed(parser.state(), `the call failed: ${String(error)}`, "crash"),
         )

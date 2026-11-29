@@ -99,10 +99,11 @@ export interface RunFinished {
   /** Set (true) only when an output file went over its size cap and the middle of its output was left out. */
   readonly outputFileCut?: true;
   /**
-   * Only for a call with `sweepOrphans`: how many leftover processes the sweep stopped, and the pids
-   * still running after it. A sweep that could not read the process table leaves this out.
+   * Only for a call with `sweepOrphans`: how many leftover processes the sweep stopped, the pids
+   * still running after it, and `unread` when the process table could not be read (a caller must
+   * then treat the call as one that may have left a process).
    */
-  readonly orphans?: { readonly stopped: number; readonly left: readonly number[] };
+  readonly orphans?: OrphanSweep;
   readonly startedAt: number;
   /** When the child exited (output may drain a little later). */
   readonly endedAt: number;
@@ -149,9 +150,19 @@ export interface RunnerOptions {
   readonly watchMs?: number;
 }
 
-/** The pids a finished call left running after its sweep; empty for any other result. */
-export function leftPids(result: RunResult): readonly number[] {
-  return result.kind === "finished" ? (result.orphans?.left ?? []) : [];
+/**
+ * What a result says about the sweep, as fields to spread into an end event or a check result:
+ * pids still running, why the table could not be read, and how many processes were stopped.
+ * Empty for a call without a sweep.
+ */
+export function sweepFields(result: RunResult): { leftRunning?: number[]; sweepUnread?: string; stoppedRunning?: number } {
+  const swept = result.kind === "finished" ? result.orphans : undefined;
+  if (swept === undefined) return {};
+  return {
+    ...(swept.left.length > 0 && { leftRunning: [...swept.left] }),
+    ...(swept.unread !== undefined && { sweepUnread: swept.unread }),
+    ...(swept.stopped > 0 && { stoppedRunning: swept.stopped }),
+  };
 }
 
 /**
@@ -345,13 +356,16 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
             else resolve(typeof result === "function" ? result() : result);
           };
           if (marker === undefined || child.pid === undefined) return done();
-          // The sweep runs on every path, a rejection included, and never makes a call fail by itself.
+          // The sweep runs on every path, a rejection included. A sweep that fails is reported as unread, never as clean.
           sweepMarked(marker, { table: orphanTable, clock, graceMs: killGraceMs, ...(seen !== undefined && { seen }) }).then(
             (sweep) => {
               swept = sweep;
               done();
             },
-            () => done(),
+            (error: unknown) => {
+              swept = { stopped: 0, left: [], unread: error instanceof Error ? error.message : String(error) };
+              done();
+            },
           );
         }
         const finished = (): RunFinished => {

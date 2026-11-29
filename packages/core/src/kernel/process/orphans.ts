@@ -30,6 +30,8 @@ export interface OrphanSweep {
   readonly stopped: number;
   /** Pids that were still running at the deadline. */
   readonly left: readonly number[];
+  /** Why the process table could not be read (after one retry). Then `left` is what was known, and nothing can be said of the rest. */
+  readonly unread?: string;
 }
 
 export interface SweepOptions {
@@ -68,7 +70,22 @@ export async function sweepMarked(marker: string, options: SweepOptions): Promis
     return [...found.values()].filter((p) => p.pid > 1 && p.pid !== selfPid);
   };
 
-  let live = await find();
+  // A read that fails is tried once more; a second failure ends the sweep as unread, never as clean.
+  const read = async (): Promise<ProcessInfo[] | string> => {
+    try {
+      return await find();
+    } catch {
+      try {
+        return await find();
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    }
+  };
+
+  const first = await read();
+  if (typeof first === "string") return { stopped: 0, left: [], unread: first };
+  let live = first;
   if (live.length === 0) return { stopped: 0, left: [] };
   const everyone = new Set(live.map(identity));
   const termed = new Set<string>();
@@ -81,7 +98,9 @@ export async function sweepMarked(marker: string, options: SweepOptions): Promis
       termed.add(identity(p));
     }
     await sleep(clock, pollMs);
-    live = await find();
+    const next = await read();
+    if (typeof next === "string") return { stopped: everyone.size - live.length, left: live.map((p) => p.pid), unread: next };
+    live = next;
     live.forEach((p) => everyone.add(identity(p)));
     if (live.length === 0) break;
     if (clock.now() - start >= deadlineMs) break;
@@ -97,11 +116,16 @@ export function watchTree(table: ProcessTable, rootPid: number, clock: Clock, in
   const seen = new Set<string>();
   let timer: TimerHandle | undefined;
   let stopped = false;
+  // The root as the first read showed it: after it exits, its pid may belong to another process.
+  let rootIdentity: string | undefined;
   const read = () => {
     table.list().then(
       (snapshot) => {
-        const root = snapshot.find((p) => p.pid === rootPid);
-        if (root !== undefined) for (const p of descendants(snapshot, root)) if (p.pid !== rootPid) seen.add(identity(p));
+        const root = snapshot.find((p) => p.pid === rootPid && (rootIdentity === undefined || identity(p) === rootIdentity));
+        if (root !== undefined) {
+          rootIdentity ??= identity(root);
+          for (const p of descendants(snapshot, root)) if (p.pid !== rootPid) seen.add(identity(p));
+        }
         next();
       },
       () => next(),

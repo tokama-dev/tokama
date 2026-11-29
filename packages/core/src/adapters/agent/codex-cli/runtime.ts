@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
 import { createGit } from "../../../kernel/git/index.js";
-import { buildEnv, createProcessRunner, interruptTree, leftPids, LINE_CUT_EXPLANATION, posixProcessTable, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
+import { buildEnv, createProcessRunner, interruptTree, LINE_CUT_EXPLANATION, posixProcessTable, sweepFields, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
 import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import { checkSandboxSpec, isWithin, type SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
@@ -222,8 +222,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         .then(
           (result) => {
             const end = endEvent(result, parser, stderr.join("\n"), reason, timeoutMs);
-            const left = leftPids(result);
-            return left.length > 0 ? { ...end, leftRunning: [...left] } : end;
+            return { ...end, ...sweepFields(result) };
           },
           (error: unknown) => failed(parser, `the call failed: ${String(error)}`, "crash"),
         )

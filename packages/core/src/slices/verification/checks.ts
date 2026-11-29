@@ -6,7 +6,7 @@
 // capped tail; the raw output can go to a file the caller names, outside the worktree. The runner
 // caps that file too: a huge output keeps its start and its end, with a mark where the middle was cut.
 import { checkCommand, posixSh, type CommandDecision } from "../../kernel/command-policy/index.js";
-import { leftPids, type ProcessRunner } from "../../kernel/process/index.js";
+import { sweepFields, type ProcessRunner } from "../../kernel/process/index.js";
 
 export type CheckOutcome =
   | "passed"
@@ -32,6 +32,10 @@ export interface CheckResult {
   readonly outputTruncated: boolean;
   /** Pids of processes the command started that still run after the sweep of leftovers; absent when none. */
   readonly leftRunning?: readonly number[];
+  /** Why the sweep could not tell whether the command left a process running; absent when it could. */
+  readonly sweepUnread?: string;
+  /** How many processes the sweep stopped that the command left running; absent when none. */
+  readonly stoppedRunning?: number;
 }
 
 export interface RunCommandOptions {
@@ -123,7 +127,6 @@ export async function runCommand(runner: ProcessRunner, command: string, options
       : result.exitCode === 0
         ? "passed"
         : "failed";
-  const left = leftPids(result);
   return {
     command,
     outcome,
@@ -131,7 +134,7 @@ export async function runCommand(runner: ProcessRunner, command: string, options
     durationMs: result.durationMs,
     output: text,
     outputTruncated: truncated || result.outputFileCut === true,
-    ...(left.length > 0 && { leftRunning: left }),
+    ...sweepFields(result),
   };
 }
 

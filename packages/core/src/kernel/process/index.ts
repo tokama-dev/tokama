@@ -24,7 +24,7 @@ export {
 export { posixOrphanTable, RUN_ID_VARIABLE, sweepMarked, type OrphanSweep, type OrphanTable, type SweepOptions } from "./orphans.js";
 export {
   createProcessRunner,
-  leftPids,
+  sweepFields,
   LINE_CUT_EXPLANATION,
   MAX_FILE_BYTES,
   type OutputSink,

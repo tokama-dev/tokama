@@ -95,6 +95,40 @@ describe("sweepMarked", () => {
     expect(signals).toEqual([[60, "SIGTERM"]]);
   });
 
+  it("reads again once when the table fails to read, and goes on", async () => {
+    const { table, signals } = fakeTable([proc(60)], [60]);
+    let failures = 1;
+    const flaky: OrphanTable = {
+      ...table,
+      marked: async (marker) => {
+        if (failures-- > 0) throw new Error("ps: fork failed");
+        return table.marked(marker);
+      },
+    };
+    expect(await sweep(flaky)).toEqual({ stopped: 1, left: [] });
+    expect(signals).toEqual([[60, "SIGTERM"]]);
+  });
+
+  it("reports the sweep as unread, not clean, when the table cannot be read twice", async () => {
+    const { table, signals } = fakeTable([proc(60)], [60]);
+    const broken: OrphanTable = { ...table, marked: async () => Promise.reject(new Error("ps: fork failed")) };
+    expect(await sweep(broken)).toEqual({ stopped: 0, left: [], unread: "ps: fork failed" });
+    expect(signals).toEqual([]);
+  });
+
+  it("keeps what it knew when the table fails after the first signals", async () => {
+    const { table } = fakeTable([proc(60)], [60], { 60: ["SIGTERM", "SIGKILL"] });
+    let reads = 0;
+    const dying: OrphanTable = {
+      ...table,
+      marked: async (marker) => {
+        if (reads++ >= 1) throw new Error("ps: timed out");
+        return table.marked(marker);
+      },
+    };
+    expect(await sweep(dying)).toEqual({ stopped: 0, left: [60], unread: "ps: timed out" });
+  });
+
   it("never signals init, itself or a pid below 2", async () => {
     const { table, signals } = fakeTable([proc(1, 0), proc(900), proc(60)], [1, 900, 60]);
     expect(await sweep(table)).toEqual({ stopped: 1, left: [] });
@@ -114,6 +148,19 @@ describe("watchTree", () => {
     clock.advance(500);
     await new Promise((resolve) => setImmediate(resolve));
     expect([...watch.stop()].sort()).toEqual([`101@${START}`, `102@${START}`]);
+  });
+
+  it("ignores a process that took the root's pid after the root exited", async () => {
+    const clock = manualClock(START);
+    let snapshot = [proc(100), proc(101, 100)];
+    const table = { list: async () => snapshot } as unknown as OrphanTable;
+    const watch = watchTree(table, 100, clock, 500);
+    await new Promise((resolve) => setImmediate(resolve));
+    // The root is gone; a stranger got pid 100 a minute later, with a child.
+    snapshot = [proc(100, 1, START + 60_000), proc(555, 100, START + 60_000)];
+    clock.advance(500);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect([...watch.stop()]).toEqual([`101@${START}`]);
   });
 
   it("stops reading after stop", async () => {
