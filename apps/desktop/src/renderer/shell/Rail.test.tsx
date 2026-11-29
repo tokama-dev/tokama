@@ -29,6 +29,12 @@ function render(props: Partial<Parameters<typeof Rail>[0]> = {}) {
     ),
   );
 }
+/** The plan report as one AI CLI: Claude Code alone, with nothing run through another tool. */
+const claudeOnly = (() => {
+  const report = { ...planReport, clis: planReport.clis.filter((cli) => cli.cliId === "claude-code") };
+  delete report.week;
+  return report;
+})();
 const insights = () => container.querySelector(".insights")!;
 const fire = (type: string) => act(() => void insights().dispatchEvent(new (type.startsWith("focus") ? FocusEvent : MouseEvent)(type, { bubbles: true, relatedTarget: document.body })));
 
@@ -141,20 +147,115 @@ describe("Rail: Insights tooltip", () => {
     expect(container.querySelector(".insights-tip")?.textContent).not.toContain("82%");
   });
 
-  it("lists every Claude Code limit as a meter, a model's weekly limit with its share included", () => {
-    render({ usage: planReport });
+  describe("with two or more AI CLIs", () => {
+    const health = { ...setup.health, clis: [{ cliId: "claude-code" as const, installed: true, loggedIn: true, version: "2.1.331" }, { cliId: "codex-cli" as const, installed: true, loggedIn: true, version: "0.142.0" }] };
+    const withHealth = { setup: { ...setup, health } };
+    const blocks = () => [...container.querySelectorAll(".insights-tip .it-cli")];
+    const head = (block: Element | undefined) => block?.querySelector(".it-cli-head")?.textContent;
+    const meters = (block: Element | undefined) => [...(block?.querySelectorAll('[role="meter"]') ?? [])].map((meter) => [meter.getAttribute("aria-label"), meter.getAttribute("aria-valuetext")]);
+
+    it("draws one block per AI CLI, in the app's order, with its status and a compact meter per window", () => {
+      render({ usage: planReport, ...withHealth });
+      expect(container.querySelector(".insights-tip .it-status")).toBeNull();
+      expect(container.querySelector('.insights-tip [aria-label="Plan"]')).toBeNull();
+      // Ollama has runs in the report, so the page lists it too, with the engine's note in place of windows.
+      const [claude, codex, ollama] = blocks();
+      expect(blocks().map((block) => block.getAttribute("aria-label"))).toEqual(["Claude Code", "Codex CLI", "Ollama"]);
+      expect(head(claude)).toBe("Claude Code✓ logged in · 2.1.331");
+      expect(head(codex)).toBe("Codex CLI✓ logged in · 0.142.0 · data 34 m old");
+      expect(ollama?.querySelector(".it-note")?.textContent).toBe("Local models have no plan limit.");
+      // No login is claimed for a local runtime.
+      expect(head(ollama)).toBe("OLOllamaruns on this machine");
+      expect(meters(claude)).toEqual([
+        ["Claude Code Session window", "36%, ok"],
+        ["Claude Code Weekly window", "82%, near limit"],
+        ["Claude Code Fable weekly window", "47%, ok"],
+      ]);
+      expect(meters(codex)).toEqual([["Codex CLI Weekly window", "30%, ok"]]);
+      // Two lines per window: name, level word, reset time and percentage, then the bar. No share text.
+      expect([...claude!.querySelectorAll(".ins-window-head")].map((line) => line.textContent)).toEqual(["Session· resets 17:1036%", "Weekly! near limit· resets Thu 23 Oct 09:0082%", "Fable weekly· resets Thu 23 Oct 09:0047%"]);
+      expect(claude!.querySelector("p.ins-reset")).toBeNull();
+    });
+
+    it("keeps an AI CLI without plan windows, with one grey line where the meters would be (#499)", () => {
+      const codexNoWindows = { ...claudeOnly, clis: [...claudeOnly.clis, { cliId: "codex-cli" as const, windows: [] }] };
+      render({ usage: codexNoWindows, ...withHealth });
+      const [claude, codex] = blocks();
+      expect(meters(claude)).toHaveLength(3);
+      expect(head(codex)).toBe("Codex CLI✓ logged in · 0.142.0");
+      expect(meters(codex)).toEqual([]);
+      expect(codex!.querySelector(".it-note")?.textContent).toBe("plan windows unknown");
+    });
+
+    it("lists an installed AI CLI that has no reading at all", () => {
+      render({ usage: claudeOnly, ...withHealth });
+      expect(blocks().map((block) => block.getAttribute("aria-label"))).toEqual(["Claude Code", "Codex CLI"]);
+      expect(blocks()[1]!.querySelector(".it-note")?.textContent).toBe("plan windows unknown");
+    });
+
+    it("says why the engine has no windows, and that the usage is not loaded yet", () => {
+      render({ usage: { ...claudeOnly, clis: [...claudeOnly.clis, { cliId: "codex-cli" as const, windows: [], note: "No plan reading from this CLI yet." }] }, ...withHealth });
+      expect(blocks()[1]!.querySelector(".it-note")?.textContent).toBe("No plan reading from this CLI yet.");
+      render({ usage: undefined, ...withHealth });
+      expect(blocks().map((block) => block.querySelector(".it-note")?.textContent)).toEqual(["usage not loaded yet", "usage not loaded yet"]);
+    });
+
+    it("shows a logged-out or missing AI CLI as its head line alone", () => {
+      render({ usage: claudeOnly, issues: [{ cliId: "codex-cli", kind: "logged_out" }], ...withHealth });
+      const codex = blocks()[1];
+      expect(codex?.textContent).toBe("Codex CLI✕ logged out · 0.142.0");
+      expect(codex?.querySelector(".it-note")).toBeNull();
+      render({ usage: claudeOnly, issues: [{ cliId: "codex-cli", kind: "not_installed" }] });
+      expect(blocks()[1]?.textContent).toBe("Codex CLI✕ not found");
+    });
+
+    it("says not found for a listed AI CLI the engine reports as not installed, even with no issue", () => {
+      const missing = { ...setup.health, clis: [health.clis[0]!, { cliId: "codex-cli" as const, installed: false, loggedIn: false }] };
+      // The page lists it because it has a reading; the engine says it is gone.
+      render({ usage: { ...claudeOnly, clis: [...claudeOnly.clis, { cliId: "codex-cli" as const, windows: [], billing: "plan" as const }] }, setup: { ...setup, health: missing } });
+      expect(blocks()[1]?.textContent).toBe("Codex CLI✕ not found");
+    });
+
+    it("keeps a window of a logged-out AI CLI that is still live", () => {
+      render({ usage: planReport, issues: [{ cliId: "codex-cli", kind: "logged_out" }], ...withHealth });
+      expect(head(blocks()[1])).toBe("Codex CLI✕ logged out · 0.142.0 · data 34 m old");
+      expect(meters(blocks()[1])).toHaveLength(1);
+    });
+
+    it("drops a window past its reset time from its own AI CLI only", () => {
+      const clis = planReport.clis.map((cli) => (cli.cliId === "codex-cli" ? { ...cli, windows: cli.windows.map((w) => ({ ...w, resetsAt: NOW - 1 })) } : cli));
+      render({ usage: { ...planReport, clis }, ...withHealth });
+      expect(meters(blocks()[0])).toHaveLength(3);
+      expect(meters(blocks()[1])).toEqual([]);
+      expect(blocks()[1]!.querySelector(".it-note")?.textContent).toBe("plan windows unknown");
+    });
+
+    it("says the login is not checked yet while the setup health is missing", () => {
+      render({ usage: planReport });
+      expect(head(blocks()[0])).toBe("Claude Codelogin not checked yet");
+    });
+  });
+
+  it("draws the single-CLI layout for an only AI CLI that is not Claude Code", () => {
+    const codexOnly = { ...claudeOnly, clis: planReport.clis.filter((cli) => cli.cliId === "codex-cli") };
+    render({ usage: codexOnly });
+    expect(container.querySelector(".insights-tip .it-status")?.textContent).toBe("Codex CLIlogin not checked yet");
+    expect([...container.querySelectorAll('.insights-tip [aria-label="Plan"] [role="meter"]')].map((meter) => meter.getAttribute("aria-label"))).toEqual(["Weekly window"]);
+    expect(container.querySelector(".insights-tip .it-cli")).toBeNull();
+  });
+
+  it("lists every limit of the only AI CLI as a meter, a model's weekly limit with its share included", () => {
+    render({ usage: claudeOnly });
     const plan = container.querySelector('.insights-tip [aria-label="Plan"]');
     expect([...(plan?.querySelectorAll('[role="meter"]') ?? [])].map((meter) => [meter.getAttribute("aria-label"), meter.getAttribute("aria-valuetext")])).toEqual([
       ["Session window", "36%, ok"],
       ["Weekly window", "82%, near limit"],
       ["Fable weekly window", "47%, ok"],
-      ["Codex CLI Weekly window", "30%, ok"],
     ]);
     expect([...(plan?.querySelectorAll(".ins-reset") ?? [])].map((line) => line.textContent)).toEqual([
       "resets 17:10",
       "resets Thu 23 Oct 09:00",
       "50% share of the weekly limit · resets Thu 23 Oct 09:00",
-      "resets Sat 25 Oct 06:00",
     ]);
     expect(plan?.querySelector(".ins-window-head")?.textContent).toBe("Session window36%");
   });
@@ -163,7 +264,7 @@ describe("Rail: Insights tooltip", () => {
     const onSelectItem = vi.fn<(itemId: string) => void>();
     const onCliSettings = vi.fn<() => void>();
     const health = { ...setup.health, clis: [{ cliId: "claude-code" as const, installed: true, loggedIn: true, version: "2.1.331" }] };
-    render({ setup: { ...setup, health }, onSelectItem, onCliSettings });
+    render({ usage: claudeOnly, setup: { ...setup, health }, onSelectItem, onCliSettings });
     const tip = container.querySelector(".insights-tip")!;
     expect(tip.querySelector(".it-status")?.textContent).toBe("Claude Code✓ logged in · version 2.1.331");
     const today = tip.querySelector('[aria-label="Today"]');
@@ -200,11 +301,11 @@ describe("Rail: Insights tooltip", () => {
   });
 
   it("says when Claude Code is logged out, and when nothing ran today", () => {
-    render({ issues: [{ cliId: "claude-code", kind: "logged_out" }], usage: { ...planReport, today: { items: [], itemCount: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: 0 } } });
+    render({ issues: [{ cliId: "claude-code", kind: "logged_out" }], usage: { ...claudeOnly, today: { items: [], itemCount: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: 0 } } });
     const tip = container.querySelector(".insights-tip")!;
     expect(tip.querySelector(".it-status-line")?.textContent).toBe("✕ logged out");
     expect(tip.querySelector('[aria-label="Today"] .it-note')?.textContent).toBe("No agent calls today.");
-    const older = { ...planReport };
+    const older = { ...claudeOnly };
     delete older.today;
     render({ usage: older });
     expect(tip.querySelector('[aria-label="Today"] .it-note')?.textContent).toBe("today's usage unknown: the engine is older than this app");

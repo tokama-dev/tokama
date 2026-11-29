@@ -241,7 +241,8 @@ describe("an AI CLI that is logged out", () => {
     await mount(fakeBridge(CONNECTED), { cliIssues: codex });
     // Said once: Insights has no mark for it, and Attention is the mark itself.
     expect($$(".badge").map((badge) => [badge.getAttribute("data-tone"), badge.textContent])).toEqual([["warn", "1"]]);
-    expect($(".rail .insights-tip .it-other")?.textContent).toBe(" Codex CLI✕ logged out");
+    // The only AI CLI the setup knows of is the one with the issue, so it has the single-CLI layout.
+    expect($(".rail .insights-tip .it-status")?.textContent).toBe("Codex CLI✕ logged out");
     expect($('.rail button[aria-label="Attention · Codex CLI is logged out"]')).not.toBeNull();
   });
 
