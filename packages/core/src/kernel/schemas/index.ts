@@ -1,6 +1,7 @@
 // Versioned schemas for records and engine API messages.
 // Stored records carry `schemaVersion`; API messages carry `apiVersion`.
 import type { Result } from "../result/index.js";
+import { upgradeLegacyItemEvent } from "./legacy-item-log.js";
 import {
   type ClientMessage,
   ClientMessageSchema,
@@ -91,8 +92,8 @@ export const parseWorkflowRecord = (input: unknown): Result<WorkflowRecord, Work
   const migrated = migrateWorkflowRecord(input);
   return migrated.ok ? parseWith(WorkflowRecordSchema, migrated.value) : migrated;
 };
-/** Parses one line of an item's event log, already decoded from JSON. */
-export const parseItemEvent = (input: unknown): Result<ItemEvent, ParseError> => parseWith(ItemEventSchema, input);
+/** Parses one line of an item's event log, already decoded from JSON; the old keys of a development log are read as the new ones. */
+export const parseItemEvent = (input: unknown): Result<ItemEvent, ParseError> => parseWith(ItemEventSchema, upgradeLegacyItemEvent(input));
 
 export const parseWorkflowId = (input: unknown): Result<WorkflowId, ParseError> => parseWith(WorkflowIdSchema, input);
 export const parseAgentId = (input: unknown): Result<AgentId, ParseError> => parseWith(AgentIdSchema, input);
