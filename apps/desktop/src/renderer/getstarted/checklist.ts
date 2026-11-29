@@ -2,7 +2,7 @@
 // a word, the line under it and its action. Pure: the engine's health, the repos and templates go
 // in, rows come out; nothing here reads the clock or the screen. Text comes from words.ts, and
 // whatever the engine wrote is carried as plain text, never as markup.
-import type { CliHealth, Health, RepoSummary, TemplateSummary } from "@tokama/core";
+import type { AiCliId, CliHealth, Health, RepoSummary, TemplateSummary } from "@tokama/core";
 import { noChecks, QUICK_CHANGE_ID } from "../newwork/needs.js";
 import { type Mark, markOf } from "../ui/status.js";
 import { CLAUDE_CODE_MIN, COMMANDS, LINKS, SAMPLE_TASK, TEXT, TITLES, WORDS } from "./words.js";
@@ -17,8 +17,8 @@ export type Part =
   | { readonly strong: string }
   | { readonly code: string }
   | { readonly quote: string }
-  /** The tool's icon before its name. */
-  | { readonly tool: "claude-code" }
+  /** The tool's monogram before its name. */
+  | { readonly tool: AiCliId }
   /** A link to the product site, opened in the browser. */
   | { readonly link: { readonly text: string; readonly href: string } }
   /** A link that does something in the app. */
@@ -86,7 +86,7 @@ export const numberIn = (text: string | undefined): string | undefined => (text 
 
 export type AiCliState =
   /** `cliId`: the CLI that is ready; Claude Code when it is, else another one that can run work. */
-  | { readonly kind: "ready"; readonly version: string; readonly cliId: string }
+  | { readonly kind: "ready"; readonly version: string; readonly cliId: AiCliId }
   | { readonly kind: "not_installed" }
   | { readonly kind: "logged_out"; readonly version: string | undefined }
   | { readonly kind: "too_old"; readonly version: string }
@@ -165,7 +165,7 @@ function aiCliRow(input: ChecklistInput): Row {
     case "slow":
       return row("ai-cli", title, markOf("warning"), WORDS.couldNotCheck, { detail: [], ...(state.message !== undefined && { engineText: state.message }), action: recheck });
     case "not_installed":
-      return row("ai-cli", title, FAILED, WORDS.notInstalled, { detail: [TEXT.cliNone], action: { kind: "link", label: TEXT.cliInstall, href: LINKS.installClaudeCode } });
+      return row("ai-cli", title, FAILED, WORDS.notInstalled, { detail: [TEXT.cliNone, " ", { link: { text: TEXT.cliInstallCodex, href: LINKS.installCodexCli } }, "."], action: { kind: "link", label: TEXT.cliInstall, href: LINKS.installClaudeCode } });
     case "logged_out":
       return row("ai-cli", title, FAILED, WORDS.loggedOut, { detail: [...named(state.version), ` ${TEXT.cliLoggedOut}`], command: COMMANDS.login });
     case "too_old":
@@ -177,7 +177,7 @@ function aiCliRow(input: ChecklistInput): Row {
       });
     case "ready":
       return row("ai-cli", title, READY, WORDS.ready, {
-        detail: state.cliId === "claude-code" ? [...named(state.version), ` ${TEXT.cliReady}`] : [{ strong: [TEXT.cliNames[state.cliId] ?? state.cliId, state.version].filter((part) => part !== "").join(" ") }, ` ${TEXT.cliReady}`],
+        detail: [{ tool: state.cliId }, { strong: [TEXT.cliNames[state.cliId] ?? state.cliId, state.version].filter((part) => part !== "").join(" ") }, ` ${TEXT.cliReady}`],
       });
   }
 }

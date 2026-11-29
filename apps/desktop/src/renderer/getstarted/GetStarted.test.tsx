@@ -140,7 +140,8 @@ describe("GetStarted", () => {
       expect(a.getAttribute("rel")).toBe("noreferrer noopener");
       expect(isWebsiteUrl(a.getAttribute("href") ?? "")).toBe(true);
     }
-    expect($$("a").map((a) => a.textContent)).toEqual(["Install Claude Code ↗"]);
+    // Both install pages are on the main process's list.
+    expect($$("a").map((a) => a.textContent)).toEqual(["install Codex CLI ↗", "Install Claude Code ↗"]);
   });
 
   it("shows the engine's words about a sandbox problem as plain text: no markup, no link, no Copy", () => {

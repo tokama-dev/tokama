@@ -90,7 +90,7 @@ describe("step 1: the AI CLI", () => {
   it("is not installed: says so, links to the install page and has no command", () => {
     const row = first({ health: health({ cli: claude({ installed: false, loggedIn: false, version: undefined }) }) });
     expect([row.mark.symbol, row.word]).toEqual(["✕", "Not installed"]);
-    expect(textOf(row)).toBe("Tokama works through an AI CLI, such as Claude Code. None was found on this computer. Install it, log in, then come back: this row updates by itself.");
+    expect(textOf(row)).toBe("Tokama works through an AI CLI, such as Claude Code. None was found on this computer. Install it, log in, then come back: this row updates by itself. Codex CLI works too: install Codex CLI.");
     expect(row.action).toEqual({ kind: "link", label: "Install Claude Code", href: "https://tokama.dev/docs/install-claude-code" });
     expect(row.command).toBeUndefined();
   });
