@@ -186,7 +186,7 @@ describe("Settings > Agents: AI tool and model", () => {
     expect($$(".agent-row-line .cx-mark")).toHaveLength(1);
     expect($(".agent-row-line .cx-mark")?.closest(".agent-row")?.textContent).toContain("Builder");
     expect($$(".agent-tool-row button.cx-bang")).toHaveLength(1);
-    expect($(".agent-notes")?.textContent).toContain("On Codex CLI: runs any command and can read files outside the worktree. No network.");
+    expect($(".agent-notes")?.textContent).toContain("On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network.");
     await click($$(".agent-row").find((row) => row.textContent?.includes("Reviewer")));
     expect($(".agent-tool-row .cx-bang")).toBeNull();
   });

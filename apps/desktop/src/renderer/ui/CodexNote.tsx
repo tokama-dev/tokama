@@ -15,8 +15,7 @@ export const CODEX_NOTE = {
   same: "This is how Codex CLI works, not a Tokama limit. It is the same when you run Codex CLI outside Tokama.",
   enforced: "What Tokama still enforces:",
   keeps: ["Files change only inside the item’s worktree and a temp folder.", "No network for any command.", "You review the change before it is merged."],
-  short: "Runs any command and can read files outside the worktree. It writes only inside the worktree and a temp folder, with no network.",
-  label: "Codex CLI runs any command and can read files outside the worktree. Why?",
+  short: "Runs any command and can read files outside the worktree. It writes only inside the worktree and a temp folder, and its commands have no network.",  label: "Codex CLI runs any command and can read files outside the worktree. Why?",
 } as const;
 
 /** Whether an agent carries the "!": it may edit, and it runs on Codex CLI. A read-only agent runs in Codex's read-only sandbox. */

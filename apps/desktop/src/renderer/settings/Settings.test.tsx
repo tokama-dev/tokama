@@ -165,7 +165,9 @@ describe("Settings > Agents", () => {
     expect($(".agent-head-text p")?.textContent).toBe("Codex CLI · gpt-5 · cloud");
     expect(detail()).toContain("Codex CLI");
     expect(detail()).toContain("gpt-5");
-    expect(detail()).toContain("May run: git diff");
+    // Reviewer runs on Codex CLI, which has a shell whatever the file lists.
+    expect(detail()).toContain("On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network.");
+    expect(detail()).not.toContain("Runs no shell commands");
     expect(detail()).toContain("May search and fetch from the web.");
     expect(detail()).toContain("Your plan at the provider (cloud)");
     expect(detail()).toContain("Personal, replaces the built-in");

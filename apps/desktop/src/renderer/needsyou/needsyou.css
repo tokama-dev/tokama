@@ -93,6 +93,12 @@
   color: var(--muted);
 }
 
+.nr-cli {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
 .nr-output {
   display: flex;
   flex-direction: column;

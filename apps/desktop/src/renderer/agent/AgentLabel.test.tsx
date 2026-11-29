@@ -72,7 +72,7 @@ describe("AgentLabel", () => {
     const codex: AgentInfo = { ...BUILTIN, cliId: "codex-cli", model: "gpt-5-codex" };
     render(codex);
     act(() => $(".al-button")!.focus());
-    expect(words($(".cx-line"))).toBe("! Runs any command and can read files outside the worktree. It writes only inside the worktree and a temp folder, with no network.");
+    expect(words($(".cx-line"))).toBe("! Runs any command and can read files outside the worktree. It writes only inside the worktree and a temp folder, and its commands have no network.");
     expect(words($(".al-run"))).toBe("gpt-5-codex Codex CLI");
     render({ ...codex, access: { ...codex.access!, edit: false } });
     expect($(".cx-line")).toBeNull();
@@ -169,6 +169,15 @@ describe("AgentLabel", () => {
     expect(words($(".al-may"))).toBe("May reads files only · runs: nothing · web: off");
   });
 
+  it("never says that a Codex agent runs nothing, read-only or not, and shows the official icon of the tool in the tooltip", () => {
+    render({ ...BUILTIN, cliId: "codex-cli", model: "gpt-5-codex", access: { ...BUILTIN.access!, edit: false, commands: [] } });
+    act(() => $(".al-button")!.focus());
+    expect(words($(".al-may"))).toBe("May reads files only · runs: any command (Codex) · web: off");
+    expect($(".cx-line")).toBeNull();
+    expect($(".al-run .al-cli .backend-mark")).not.toBeNull();
+    expect($(".al-button .backend-mark, .al-button .backend-mono")).toBeNull();
+  });
+
   it("names the first commands and counts the rest", () => {
     render({ ...BUILTIN, access: { ...BUILTIN.access!, commands: ["a", "b", "c", "d", "e", "f"] } });
     act(() => $(".al-button")!.focus());
@@ -184,7 +193,7 @@ describe("AgentLabel", () => {
   it("renders engine text as text, never as markup", () => {
     render({ ...BUILTIN, name: "<b>Builder</b>", access: { ...BUILTIN.access!, role: "<img src=x onerror=alert(1)>", commands: ["<i>x</i>"] } });
     act(() => $(".al-button")!.focus());
-    expect(container.querySelector("b:not(.al-name), img, i")).toBeNull();
+    expect(container.querySelector("b:not(.al-name), img:not(.backend-mark), i")).toBeNull();
     expect(words($(".al-role"))).toBe("“<img src=x onerror=alert(1)>”");
   });
 

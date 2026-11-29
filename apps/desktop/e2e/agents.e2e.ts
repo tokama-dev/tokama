@@ -97,6 +97,10 @@ flow(
     await expect.poll(() => existsSync(file)).toBe(false);
     await expect.poll(() => builder.locator(".agent-row-line").innerText()).toContain("Claude Code · sonnet");
     expect(await detail.locator(".cx-bang").count()).toBe(0);
+    // The page shows the reset state, not the message about the copy that is gone.
+    await expect.poll(() => detail.locator(".agent-was-reset").innerText()).toContain("Builder is the built-in again");
+    expect(await detail.locator(".agent-saved").count()).toBe(0);
+    expect(await detail.locator(".agent-stored").innerText()).toContain("Built-in");
   },
   "real",
   (_home, tmp) => {

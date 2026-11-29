@@ -2,7 +2,6 @@
 import type { AgentDetail, AgentOwner, BrokenAgentDetail } from "@tokama/core";
 import { backendOf } from "../brand/backends/index.js";
 import { cliName } from "../model.js";
-import { showsCodexNote } from "../ui/CodexNote.js";
 
 /** "opus · cloud", or "qwen3-coder:30b · this machine · via Claude Code" for a local model. The screen puts the CLI's mark before it. */
 export function summaryLine(agent: AgentDetail): string {
@@ -21,7 +20,7 @@ export function limitsNotes(agent: AgentDetail): string[] {
   const { commands, web, edit } = agent.limits;
   return [
     edit ? "Can edit files inside the item's worktree only. Never the base checkout." : "Reads files. Cannot edit or write anywhere.",
-    showsCodexNote(agent.cliId, edit) ? "On Codex CLI: runs any command and can read files outside the worktree. No network." : commands.length > 0 ? `May run: ${commands.join(", ")}` : "Runs no shell commands of its own.",
+    agent.cliId === "codex-cli" ? "On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network." : commands.length > 0 ? `May run: ${commands.join(", ")}` : "Runs no shell commands of its own.",
     web ? "May search and fetch from the web." : "No web access.",
   ];
 }

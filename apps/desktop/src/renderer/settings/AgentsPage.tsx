@@ -11,6 +11,7 @@ import { useUsage } from "../insights/useUsage.js";
 import { TemplateIcon } from "../shell/TemplateIcon.js";
 import { AgentIcon } from "../agent/AgentRing.js";
 import { cliName } from "../model.js";
+import { BackendMark } from "../ui/agent.js";
 import { canRun, stateSentence } from "../tools.js";
 import { AgentTool, type SupportedCli } from "./AgentTool.js";
 import { type AgentTarget, agentRows, filterRows, isTarget, limitsNotes, limitsTitle, ownerLabel, rowLine, rowName, summaryLine } from "./describe.js";
@@ -38,6 +39,7 @@ const TEXT = {
   reset: "Reset to built-in",
   resetAsk: (name: string) => `Remove your copy of ${name}?`,
   resetYes: "Remove it",
+  wasReset: (name: string) => `Reset. ${name} is the built-in again.`,
   resetNo: "Keep it",
   record: "This agent's record · last 90 days · models with 5 or more runs",
   whereItRuns: "Where it runs",
@@ -111,7 +113,11 @@ function RowTool({ row, clis }: { readonly row: AgentRows[number]; readonly clis
   const problem = cli === undefined || canRun(cli.state) ? undefined : stateSentence(row.agent.cliId, cli.state);
   return (
     <span className="agent-row-line mono ellipsis" data-problem={problem !== undefined || undefined}>
-      {problem !== undefined && <span className="agent-row-flag">{markOf("failed").symbol} </span>}
+      {problem !== undefined && (
+        <span className="agent-row-flag" role="img" aria-label={problem}>
+          {markOf("failed").symbol}{" "}
+        </span>
+      )}
       {rowLine(row)}
       {showsCodexNote(row.agent.cliId, row.agent.limits.edit) && (
         <>
@@ -201,6 +207,7 @@ interface DetailProps {
 
 function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailProps) {
   const [saving, setSaving] = useState(false);
+  const [resets, setResets] = useState(0);
   return (
     <article aria-label={agent.name}>
       <header className="agent-head">
@@ -210,17 +217,24 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
         <div className="agent-head-text">
           <h2 className="ellipsis">{agent.name}</h2>
           <p>
+            <BackendMark cliId={agent.cliId} />
             {cliName(agent.cliId)} · <span className="mono">{summaryLine(agent)}</span>
           </p>
         </div>
       </header>
       <p className="agent-stored">
         {TEXT.stored} <span className="mono">{agent.source}</span> · {ownerLabel(agent.owner, agent.replacesBuiltin)}
-        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={onChanged} disabled={saving} onBusy={setSaving} />}
+        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={() => { setResets((count) => count + 1); onChanged(); }} disabled={saving} onBusy={setSaving} />}
       </p>
-      <AgentTool bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged} onBusy={setSaving} blocked={saving}>
+      {/* A new key after a reset drops what the tool fields said about the copy that is gone ("Saved as your own copy…"). */}
+      <AgentTool key={resets} bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged} onBusy={setSaving} blocked={saving}>
         <ModelRecords agentId={agent.id} report={report} />
       </AgentTool>
+      {resets > 0 && agent.owner.kind === "builtin" && (
+        <p role="status" className="agent-was-reset">
+          <StatusMark status={markOf("passed")} className="symbol" /> {TEXT.wasReset(agent.name)}
+        </p>
+      )}
       <Field label={TEXT.whereItRuns}>
         <p className="agent-value">{agent.runsOn === "local" ? TEXT.local : TEXT.cloud}</p>
       </Field>

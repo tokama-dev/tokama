@@ -14,6 +14,7 @@ const TEXT = {
   change: "Change in Settings › Agents",
   changeEach: "Change in Settings › Agents: ",
   howToInstall: (tool: string) => `How to install ${tool}`,
+  howToUpdate: (tool: string) => `How to update ${tool}`,
   loginIn: "Run this in a terminal and follow the login steps:",
 } as const;
 
@@ -35,7 +36,7 @@ export function ToolProblemLine({ text, cliId, state, agents, names = [], onOpen
   const login = LOGIN_COMMANDS[cliId];
   const several = agents.length > 1 && names.length === agents.length;
   return (
-    <p className={className} role="alert">
+    <p className={className} role="status">
       <StatusMark status="failed" className="symbol" />
       {text}{" "}
       {onOpenAgent !== undefined && agents[0] !== undefined && !several && (
@@ -48,7 +49,7 @@ export function ToolProblemLine({ text, cliId, state, agents, names = [], onOpen
           <span>{TEXT.changeEach}</span>
           {agents.map((agent, index) => (
             <Fragment key={`${agent.owner}:${agent.repoId}:${agent.id}`}>
-              {index > 0 && " "}
+              {index > 0 && ", "}
               <Button variant="link" inline onClick={() => onOpenAgent(agent)}>
                 {names[index]}
               </Button>
@@ -60,6 +61,12 @@ export function ToolProblemLine({ text, cliId, state, agents, names = [], onOpen
         <>
           {" "}
           <ExternalLink href={install}>{TEXT.howToInstall(toolName(cliId))}</ExternalLink>
+        </>
+      )}
+      {install !== undefined && state === "needs_fix" && (
+        <>
+          {" "}
+          <ExternalLink href={install}>{TEXT.howToUpdate(toolName(cliId))}</ExternalLink>
         </>
       )}
       {login !== undefined && state === "not_logged_in" && (

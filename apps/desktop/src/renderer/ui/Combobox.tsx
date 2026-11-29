@@ -15,7 +15,7 @@ export interface ComboboxOption {
   readonly tag?: string | undefined;
   /** Why the row is the way it is, at the row's right end ("0.172.0 · ready", "not installed"). */
   readonly detail?: string | undefined;
-  /** A small mark before the label (a tool's monogram); hidden from assistive tech, the label names the row. */
+  /** A small mark before the label (a tool's official icon); hidden from assistive tech, the label names the row. */
   readonly mark?: ReactNode | undefined;
   /** Listed with its reason but not pickable. */
   readonly disabled?: boolean | undefined;

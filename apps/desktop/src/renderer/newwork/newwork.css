@@ -207,6 +207,12 @@
   white-space: nowrap;
 }
 
+.np-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
 .np-tool[data-missing] {
   color: var(--fail);
 }

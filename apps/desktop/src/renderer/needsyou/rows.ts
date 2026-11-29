@@ -1,9 +1,9 @@
 // What the Needs you page lists: every item that waits for the engineer, oldest first, with what
 // its row says about the decision. Pure functions that take the clock as an argument.
-import type { Decision, ItemRecord, Setup, StepRecord } from "@tokama/core";
+import type { AiCliId, Decision, ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { stepAgent, type StepAgent, templateOf } from "../drawer/describe.js";
 import { ago, formatDuration } from "../format/duration.js";
-import { cliName, timeOf } from "../model.js";
+import { timeOf } from "../model.js";
 
 export interface NeedsYouRow {
   readonly item: ItemRecord;
@@ -13,7 +13,7 @@ export interface NeedsYouRow {
   readonly stepLine: string | undefined;
   readonly agent: StepAgent | undefined;
   /** The AI CLI of the step's agent, when the setup lists the agent. */
-  readonly cli: string | undefined;
+  readonly cliId: AiCliId | undefined;
   readonly workflow: { readonly name: string; readonly icon: string | undefined; readonly color: string | undefined };
   /** How long ago the item started ("41 m ago"). The engine records no time for the question, so this is the best known lower bound of the wait. */
   readonly since: string;
@@ -58,7 +58,7 @@ export function needsYouRows(items: readonly ItemRecord[], setup: Setup | undefi
         decision,
         stepLine: at === undefined ? undefined : `step ${at.index + 1} of ${item.steps.length} · ${at.step.name}`,
         agent,
-        cli: cliId === undefined ? undefined : cliName(cliId),
+        cliId,
         workflow: { name: template?.name ?? item.templateId, icon: template?.icon, color: template?.color },
         since: ago(now - item.createdAt),
         sinceTitle: time.title,

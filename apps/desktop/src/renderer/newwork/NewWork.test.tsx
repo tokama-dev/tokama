@@ -356,6 +356,8 @@ describe("New work input", () => {
     expect($(".np-uses")?.textContent).toBe("usesApp Insights · prod (query)");
     expect($(".np-uses .pill")?.tagName).toBe("SPAN");
     // Step, agent and tool for every step; there is no "(cloud)" word and no "Runs on" field.
+    // Each tool shows its official icon before its name.
+    expect($$(".np-steps .np-tool img.backend-mark").length).toBe(3);
     expect($(".np-steps")?.textContent).toBe("Steps: Triage · Local builder · Claude Code→ Query logs · Local builder · Claude Code→ Propose a fix · Architect · Claude Code");
     expect($$("label").map((label) => label.textContent)).not.toContain("Runs on");
     await click(trigger("Template"));
@@ -388,7 +390,7 @@ describe("New work input", () => {
     it("says it once for all the agents on that tool, before Start, marks the tool in the steps line, and turns Start off", async () => {
       await mount({ setup: noTool("not_installed", "Architect runs on Claude Code, which is not installed."), suggest: SUGGEST });
       await pick();
-      expect($$(".np-tool-problem").map((el) => el.textContent?.replace(/\s+/g, " ").trim())).toEqual(["✕Architect, Local builder and Reviewer run on Claude Code, which is not installed. Change in Settings › Agents: Architect Local builder Reviewer How to install Claude Code ↗"]);
+      expect($$(".np-tool-problem").map((el) => el.textContent?.replace(/\s+/g, " ").trim())).toEqual(["✕Architect, Local builder and Reviewer run on Claude Code, which is not installed. Change in Settings › Agents: Architect, Local builder, Reviewer How to install Claude Code ↗"]);
       expect($(".np-tool-problem a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
       expect($$(".np-tool[data-missing]").length).toBeGreaterThan(0);
       expect($(".np-tool[data-missing]")?.textContent).toBe("✕ Claude Code");

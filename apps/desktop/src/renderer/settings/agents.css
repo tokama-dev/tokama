@@ -164,6 +164,14 @@
   color: var(--muted);
 }
 
+.agent-head-text .backend-mark {
+  margin-right: var(--space-4);
+}
+
+.agent-head-text .backend-mono {
+  margin-right: var(--space-4);
+}
+
 .agent-broken-title {
   color: var(--text-2);
 }
@@ -213,6 +221,7 @@
 
 .agent-tool-state,
 .agent-saved,
+.agent-was-reset,
 .agent-save-failed,
 .agent-fix {
   margin: var(--space-6) 0 0;
@@ -226,6 +235,7 @@
   width: 1.4em;
 }
 
+.agent-was-reset .symbol,
 .agent-saved .symbol {
   display: inline-block;
   width: 1.4em;

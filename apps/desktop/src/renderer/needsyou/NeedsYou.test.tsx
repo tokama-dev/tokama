@@ -110,8 +110,9 @@ describe("the Needs you page", () => {
     expect(plan?.querySelector(".nr-where")?.textContent).toBe("step 1 of 2 · PlanArchitectClaude Code");
     expect(plan?.querySelector(".nr-time")?.textContent).toBe("started 1 h 10 m ago");
     expect(plan?.querySelector(".nr-question")?.textContent).toBe("Approve the plan?");
-    // The agent is its name; the tool's name follows as text, with no mark.
-    expect(plan?.querySelector(".nr-agent .backend-mono")).toBeNull();
+    // The agent is its name, with no tool mark in it; the tool follows with its official icon.
+    expect(plan?.querySelector(".nr-agent .agent-name .backend-mark, .nr-agent .agent-name .backend-mono")).toBeNull();
+    expect(plan?.querySelector(".nr-agent .nr-cli img.backend-mark")).not.toBeNull();
     // The name takes the agent's colour here, where the engineer decides on its work; no dot.
     expect(plan?.querySelector(".nr-agent .agent-name")?.getAttribute("data-agent")).toBe("1");
     expect(plan?.querySelector(".agent-dot")).toBeNull();

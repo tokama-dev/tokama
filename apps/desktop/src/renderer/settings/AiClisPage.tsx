@@ -171,7 +171,7 @@ const IN_TOKAMA: Readonly<Partial<Record<AiCliId, readonly Can[]>>> = {
   ],
   "codex-cli": [
     { mark: "passed", text: "Runs workflow steps: read-only and edit." },
-    { mark: "warning", text: "An edit step runs any command and can read files outside the worktree, with no network." },
+    { mark: "warning", text: "An edit step runs any command and can read files outside the worktree, and its commands have no network." },
     { mark: "unknown", text: "Not yet: agents with a list of commands, helpers (Suggest with AI), plan limits in Insights." },
   ],
 };
