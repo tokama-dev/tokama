@@ -5,7 +5,7 @@
 // a part of that tool's own limit, and rows of two tools never share a list. Engine text (titles,
 // names) is React text only.
 import type { AiCliId, Setup, UsageReport, UsageWindow } from "@tokama/core";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AgentRing } from "../agent/AgentRing.js";
 import { shortModel } from "../format/model.js";
 import { cliName } from "../model.js";
@@ -53,13 +53,48 @@ export interface RankingProps {
   readonly onWindow: (window: UsageWindow) => void;
   readonly onSelectItem: (itemId: string) => void;
   readonly onNewWork: () => void;
+  /** A click on an AI tool's icon in the rail: its list comes to the top of the view. A new `at` lands again. */
+  readonly focusTool?: UsageFocus | undefined;
+  /** The click has landed (or has nowhere to), so a later visit to the page does not land again. */
+  readonly onLanded?: (() => void) | undefined;
 }
 
-export function WeeklyUse({ report, only, tools, setup, now, window, onWindow, onSelectItem, onNewWork }: RankingProps) {
+/** The AI tool whose list a click asked for, and when (so a second click on the same tool counts). */
+export interface UsageFocus {
+  readonly tool: AiCliId;
+  readonly at: number;
+}
+
+/** How long the heading a click landed on keeps its raised ground. */
+export const LANDED_MS = 2000;
+
+export function WeeklyUse({ report, only, tools, setup, now, window, onWindow, onSelectItem, onNewWork, focusTool, onLanded }: RankingProps) {
   const [group, setGroup] = useState<Group>("step");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [all, setAll] = useState<ReadonlySet<AiCliId>>(new Set());
   const week = report.week;
+  // The headings a tool icon's click can land on: each list's, and the section's when the tool has no list this week.
+  const sectionHead = useRef<HTMLHeadingElement>(null);
+  const listHeads = useRef(new Map<AiCliId, HTMLHeadingElement>());
+  const [landed, setLanded] = useState<AiCliId | "section" | undefined>(undefined);
+  const landedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const ready = week !== undefined && week.window === window;
+  const landOn = focusTool?.at;
+  useEffect(() => {
+    if (focusTool === undefined || !ready) return;
+    const list = listHeads.current.get(focusTool.tool);
+    const heading = list ?? sectionHead.current;
+    if (heading === null || heading === undefined) return;
+    const calm = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    heading.scrollIntoView?.({ block: "start", behavior: calm ? "auto" : "smooth" });
+    heading.focus({ preventScroll: true });
+    setLanded(list === undefined ? "section" : focusTool.tool);
+    clearTimeout(landedTimer.current);
+    landedTimer.current = setTimeout(() => setLanded(undefined), LANDED_MS);
+    onLanded?.();
+    // Only a new click (a new `at`) or the report arriving lands; the rest of the focus value is read as it stands.
+  }, [landOn, ready]);
+  useEffect(() => () => clearTimeout(landedTimer.current), []);
   if (week === undefined) return null;
   const stale = week.window !== window;
   const lists = listsOf(week, report.clis, group, only, setup, now);
@@ -70,8 +105,8 @@ export function WeeklyUse({ report, only, tools, setup, now, window, onWindow, o
   };
   return (
     <section className="ins-section" aria-labelledby="ins-use-title">
-      <header className="ins-section-head">
-        <h2 id="ins-use-title" className="ins-h2">
+      <header className="ins-section-head" data-landed={landed === "section" || undefined}>
+        <h2 id="ins-use-title" className="ins-h2" tabIndex={-1} ref={sectionHead}>
           {TEXT.title}
         </h2>
         <span className="muted">{TEXT.note(window === "previous")}</span>
@@ -102,6 +137,11 @@ export function WeeklyUse({ report, only, tools, setup, now, window, onWindow, o
               showAll={all.has(list.cliId)}
               onShowAll={() => toggle(all, list.cliId, setAll)}
               onSelectItem={onSelectItem}
+              landed={landed === list.cliId}
+              headingRef={(element) => {
+                if (element === null) listHeads.current.delete(list.cliId);
+                else listHeads.current.set(list.cliId, element);
+              }}
             />
           ))}
           {lists.some((list) => list.heading.kind === "split" || list.rows.some((row) => row.unit === "limit")) && <p className="muted ins-note">{TEXT.estimate}</p>}
@@ -122,19 +162,24 @@ interface ToolListViewProps {
   readonly showAll: boolean;
   readonly onShowAll: () => void;
   readonly onSelectItem: (itemId: string) => void;
+  /** A tool icon's click landed on this list: its heading line keeps the raised ground for a moment. */
+  readonly landed: boolean;
+  readonly headingRef: (element: HTMLHeadingElement | null) => void;
 }
 
-function ToolListView({ list, group, tools, setup, open, onToggle, showAll, onShowAll, onSelectItem }: ToolListViewProps) {
+function ToolListView({ list, group, tools, setup, open, onToggle, showAll, onShowAll, onSelectItem, landed, headingRef }: ToolListViewProps) {
   const name = cliName(list.cliId);
   const colour = toolColour(list.cliId, tools);
   const shown = showAll ? list.rows : list.rows.slice(0, LIST_ROWS);
   return (
     <section className="ins-list" aria-label={`${name}: what uses its weekly limit`}>
-      <div className="ins-list-head">
-        <span className="ins-list-tool">
+      <div className="ins-list-head" data-landed={landed || undefined}>
+        <div className="ins-list-tool">
           <BackendMark cliId={list.cliId} size={16} />
-          <b className="ins-limit-name">{name}</b>
-        </span>
+          <h3 className="ins-limit-name" tabIndex={-1} ref={headingRef}>
+            {name}
+          </h3>
+        </div>
         {list.heading.kind === "split" ? <SplitLine name={name} heading={list.heading} colour={colour} /> : <span className="ins-list-text">{list.heading.text}</span>}
       </div>
       <div className="ins-scroll">

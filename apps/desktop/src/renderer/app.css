@@ -309,13 +309,6 @@
   border-radius: var(--radius-md);
 }
 
-/* While Insights is open the group is the current page: one raised ground behind every tool. */
-.rail-tools[aria-current="page"] {
-  background: var(--raised);
-  box-shadow: 0 0 0 2px var(--raised);
-  color: var(--text);
-}
-
 .rail-tool-wrap {
   flex: none;
 }
@@ -346,10 +339,6 @@
   box-shadow: 0 0 0 2px var(--ground);
 }
 
-.rail-tools[aria-current="page"] .rail-tool .badge {
-  box-shadow: 0 0 0 2px var(--raised);
-}
-
 /* The agent works on this tool: a still blue dot, so it also shows when the icon does not breathe. */
 .rail-tool-dot {
   position: absolute;
@@ -360,10 +349,6 @@
   border-radius: 50%;
   background: var(--live);
   box-shadow: 0 0 0 2px var(--ground);
-}
-
-.rail-tools[aria-current="page"] .rail-tool-dot {
-  box-shadow: 0 0 0 2px var(--raised);
 }
 
 /* The tool's tooltip: text only, to the right of the icon, level with its top; where there is no room below, level with its bottom; where there is room for neither, held on the window's bottom edge. */

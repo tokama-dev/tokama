@@ -21,6 +21,7 @@ flow("marks only what needs you: a count on Needs you, a ! for a waiting crash r
     "Sidebar",
     "Board",
     expect.stringMatching(/^Needs you · \d+$/),
+    "Insights",
     "Settings · Tokama stopped unexpectedly. Send the report?",
     expect.stringMatching(/^Claude Code · \d+% of the .* window used/),
     expect.stringMatching(/^Codex CLI · \d+% of the .* window used/),
@@ -29,7 +30,7 @@ flow("marks only what needs you: a count on Needs you, a ! for a waiting crash r
   ]);
   const all = await marks(page);
   // Needs you counts; Claude Code at 82% of a limit has the meter's red "!" on its ring; the gear says the crash report, not the six entries.
-  expect(all.map(([, badge]) => badge)).toEqual([null, null, expect.stringMatching(/^[1-9]$|^9\+$/), "!", "!", null, null, null]);
+  expect(all.map(([, badge]) => badge)).toEqual([null, null, expect.stringMatching(/^[1-9]$|^9\+$/), null, "!", "!", null, null, null]);
   // Every mark is a number or one "!", and 11 px or more; on a tool's ring it is 14 px high, elsewhere 16.
   const sizes = await rail(page).locator(".badge").evaluateAll((badges) => badges.map((badge) => [Number.parseFloat(getComputedStyle(badge).fontSize), badge.getBoundingClientRect().height, badge.closest(".rail-tool") !== null] as const));
   for (const [font, height, onTool] of sizes) {
@@ -109,10 +110,53 @@ flow("shows one icon per AI tool: a tooltip on hover and focus, a click to Insig
   const tipBox = await tip.boundingBox();
   expect((tipBox?.y ?? 0) + (tipBox?.height ?? 0)).toBeLessThanOrEqual(480);
   expect(tipBox?.y ?? -1).toBeGreaterThanOrEqual(0);
-  // A click opens Insights, and the group is the current page.
+  // A click opens Insights; the Insights icon, not the tool group, is the current page.
   await tools.first().click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
-  expect(await rail(page).locator(".rail-tools").getAttribute("aria-current")).toBe("page");
+  expect(await rail(page).getByRole("button", { name: "Insights" }).getAttribute("aria-current")).toBe("page");
+  expect(await rail(page).locator(".rail-tools").getAttribute("aria-current")).toBeNull();
+});
+
+flow("has the Insights icon in the top group, and a click on a tool's ring opens Insights at that tool's list", async ({ page }) => {
+  const insights = rail(page).getByRole("button", { name: "Insights" });
+  await insights.waitFor();
+  // The Insights icon is on the board, before Settings, and has no tooltip other than its name.
+  const names = await rail(page).locator("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+  expect(names.indexOf("Insights")).toBeGreaterThan(names.findIndex((name) => name?.startsWith("Needs you")));
+  expect(names.indexOf("Insights")).toBeLessThan(names.findIndex((name) => name?.startsWith("Settings")));
+  expect(await insights.locator(".badge").count()).toBe(0);
+  const codex = rail(page).locator(".rail-tool").nth(1);
+  await codex.click();
+  await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
+  // The list's heading has the focus and shows in the view.
+  const heading = page.getByRole("heading", { name: "Codex CLI", level: 3 });
+  await expect.poll(() => heading.evaluate((element) => element === document.activeElement), { message: "the Codex CLI heading has the focus" }).toBe(true);
+  await expect.poll(() => heading.evaluate((element) => element.closest(".ins-list-head")?.hasAttribute("data-landed")), { message: "the heading line is raised" }).toBe(true);
+  await expect.poll(async () => {
+    const box = await heading.boundingBox();
+    return box !== null && box.y >= 0 && box.y < 400;
+  }, { message: "the heading is near the top of the view" }).toBe(true);
+  // After 2 s the raised ground is gone.
+  await expect.poll(() => heading.evaluate((element) => element.closest(".ins-list-head")?.hasAttribute("data-landed")), { message: "the raised ground goes", timeout: 5000 }).toBe(false);
+  // The Insights icon opens the page as it was left, without landing again.
+  await rail(page).getByRole("button", { name: "Board" }).click();
+  await insights.click();
+  await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
+  expect(await heading.evaluate((element) => element.closest(".ins-list-head")?.hasAttribute("data-landed"))).toBe(false);
+});
+
+flow("keeps a tool's tooltip open while the pointer moves from its icon into it, and closes it when the pointer is away", async ({ page }) => {
+  const tool = rail(page).locator(".rail-tool").first();
+  const tip = page.locator(".tool-tip");
+  await tool.hover();
+  await tip.waitFor({ state: "visible" });
+  const box = await tip.boundingBox();
+  if (box === null) throw new Error("the tooltip has no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + 20, { steps: 8 });
+  await page.waitForTimeout(400);
+  expect(await tip.isVisible()).toBe(true);
+  await page.mouse.move(700, 600);
+  await tip.waitFor({ state: "detached" });
 });
 
 flow(

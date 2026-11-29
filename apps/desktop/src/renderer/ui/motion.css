@@ -100,6 +100,8 @@
   }
 
   .sec-chev,
+  .ins-list-head,
+  .ins-section-head,
   .about-calling {
     transition: none;
   }
