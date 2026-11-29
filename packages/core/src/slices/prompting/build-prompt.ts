@@ -6,7 +6,7 @@ import { isAbsolute } from "node:path";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   connectionDerivedSteps,
-  TEMPLATE_REFERENCE,
+  REFERENCE_PLACEHOLDER,
   type AgentId,
   type AiCliId,
   type DataRule,
@@ -258,7 +258,7 @@ function build(input: PromptInput): BuiltPrompt {
   // repeat points to its block.
   const warnings: string[] = [];
   const visible = new Set<string>(step.sees);
-  const occurrences = [...step.instructions.text.matchAll(TEMPLATE_REFERENCE)].map((match) => match[1]!);
+  const occurrences = [...step.instructions.text.matchAll(REFERENCE_PLACEHOLDER)].map((match) => match[1]!);
   if (occurrences.length > PROMPT_LIMITS.references) {
     refuse("too-large", `${name} has ${occurrences.length} references in its instructions, over the limit of ${PROMPT_LIMITS.references}.`);
   }
@@ -309,7 +309,7 @@ function build(input: PromptInput): BuiltPrompt {
   // are (no `$&` patterns), and inserted text is never scanned for references again.
   const rendered = new Set<Block>();
   let next = 0;
-  const instructions = step.instructions.text.replace(TEMPLATE_REFERENCE, () => {
+  const instructions = step.instructions.text.replace(REFERENCE_PLACEHOLDER, () => {
     const block = resolved[next++];
     if (!block) return "";
     if (rendered.has(block)) return `(data block ${JSON.stringify(block.name)} above)`;

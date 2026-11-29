@@ -20,7 +20,7 @@ export const ConnectionAccessSchema = z.enum(["read", "write"]);
 /** Names kept for later reference roots such as {{ inputs.ticket }}; no step may take them. */
 export const RESERVED_STEP_IDS: readonly string[] = ["inputs", "item", "repo", "steps"];
 /** `{{ ... }}` with no braces inside: a nested `{{ {{ x }} }}` only ever matches its inner part. */
-export const TEMPLATE_REFERENCE = /\{\{([^{}]*)\}\}/g;
+export const REFERENCE_PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 
 /** A connection a workflow or step may use, with the access it asks for. The file allows read or write; the record keeps text so older records still read. */
 export const ConnectionUseSchema = z.strictObject({ connectionId: ConnectionIdSchema, access: z.string().min(1).max(100) });

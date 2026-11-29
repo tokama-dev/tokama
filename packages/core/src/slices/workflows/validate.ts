@@ -10,7 +10,7 @@ import {
   connectionDerivedSteps,
   ConnectionAccessSchema,
   RESERVED_STEP_IDS,
-  TEMPLATE_REFERENCE,
+  REFERENCE_PLACEHOLDER,
   WORKFLOW_SCHEMA_VERSION,
   WorkflowRecordSchema,
   type AgentId,
@@ -503,7 +503,7 @@ function checkCloudData(file: WorkflowFile, steps: readonly WorkflowStepDef[], s
 function checkReferences(steps: readonly WorkflowStepDef[], scope: StepScope): void {
   for (const [i, step] of steps.entries()) {
     const roots = new Set<string>();
-    for (const match of step.instructions.text.matchAll(TEMPLATE_REFERENCE)) {
+    for (const match of step.instructions.text.matchAll(REFERENCE_PLACEHOLDER)) {
       const root = /^\s*([^\s.{}]+)\./.exec(match[1]!)?.[1];
       if (root !== undefined && !scope.indexOf.has(root)) roots.add(root);
     }
