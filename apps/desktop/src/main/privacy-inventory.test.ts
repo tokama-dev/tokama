@@ -119,6 +119,7 @@ const STARTS_PROCESSES: Record<string, RowId | string> = {
   "packages/core/src/kernel/process/runner.ts": "the runner every start goes through",
   "packages/core/src/kernel/process/detached.ts": "starts the engine on this computer",
   "packages/core/src/kernel/process/leftover.ts": "reads the process table (ps)",
+  "packages/core/src/kernel/process/orphans.ts": "reads the process table (ps) to find what a call left running",
   "packages/core/src/kernel/process/login-path.ts": "reads the login shell's PATH",
   "packages/core/src/kernel/metrics/macos.ts": "reads local system numbers",
   "packages/core/src/kernel/secrets/keychain.ts": "reads the macOS keychain",

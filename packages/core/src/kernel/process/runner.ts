@@ -4,7 +4,9 @@ import { resolve as resolvePath } from "node:path";
 import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { systemClock, type Clock, type TimerHandle } from "../clock/index.js";
+import { randomBytes } from "node:crypto";
 import { buildEnv } from "./env.js";
+import { posixOrphanTable, RUN_ID_VARIABLE, sweepMarked, watchTree, type OrphanSweep, type OrphanTable } from "./orphans.js";
 import { posixTree } from "./posix.js";
 import { RawOutputFile } from "./raw-file.js";
 
@@ -67,6 +69,12 @@ export interface RunRequest {
    * A throw stops the process and rejects the run.
    */
   readonly onSpawn?: (pid: number) => void;
+  /**
+   * Before the result, stop every process the call left running outside its process group (a
+   * `setsid` or double-forked child), found by the `TOKAMA_RUN_ID` variable the call carries; the
+   * result then has `orphans`. For a call whose files must not change after it ended.
+   */
+  readonly sweepOrphans?: true;
 }
 
 export interface RunFinished {
@@ -90,6 +98,11 @@ export interface RunFinished {
   readonly stderrCut?: true;
   /** Set (true) only when an output file went over its size cap and the middle of its output was left out. */
   readonly outputFileCut?: true;
+  /**
+   * Only for a call with `sweepOrphans`: how many leftover processes the sweep stopped, and the pids
+   * still running after it. A sweep that could not read the process table leaves this out.
+   */
+  readonly orphans?: { readonly stopped: number; readonly left: readonly number[] };
   readonly startedAt: number;
   /** When the child exited (output may drain a little later). */
   readonly endedAt: number;
@@ -130,6 +143,15 @@ export interface RunnerOptions {
    * the one-line mark: the first quarter and the last three quarters of the output. Default: `MAX_FILE_BYTES`.
    */
   readonly maxFileBytes?: number;
+  /** The process table for `RunRequest.sweepOrphans`. Default: the OS's own. */
+  readonly orphans?: OrphanTable;
+  /** Where the process tree is read while a swept call runs, on an OS that hides some environments. Default: 500 ms. */
+  readonly watchMs?: number;
+}
+
+/** The pids a finished call left running after its sweep; empty for any other result. */
+export function leftPids(result: RunResult): readonly number[] {
+  return result.kind === "finished" ? (result.orphans?.left ?? []) : [];
 }
 
 /**
@@ -169,6 +191,8 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
   const maxFileBytes = options.maxFileBytes ?? MAX_FILE_BYTES;
   if (!(maxFileBytes >= 4)) throw new RangeError(`maxFileBytes must be at least 4, got ${maxFileBytes}`);
   const headBytes = Math.floor(maxFileBytes / 4);
+  const orphanTable = options.orphans ?? posixOrphanTable;
+  const watchMs = options.watchMs ?? 500;
 
   return {
     run(request) {
@@ -178,7 +202,10 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
       const argv = "argv" in request.command ? [...request.command.argv] : tree.shellArgv(request.command.shell);
       const [file, ...args] = argv;
       if (file === undefined) return Promise.reject(new TypeError("empty argv"));
-      const env = buildEnv(parentEnv, request.env);
+      // Last, so the caller cannot replace it. 32 hex characters; the name holds no KEY, SECRET or
+      // TOKEN, which Codex CLI filters out of its commands' environment.
+      const marker = request.sweepOrphans === true ? randomBytes(16).toString("hex") : undefined;
+      const env = buildEnv(parentEnv, { ...request.env, ...(marker !== undefined && { [RUN_ID_VARIABLE]: marker }) });
       const files = new Map<string, RawOutputFile>();
       const openFile = (sink: OutputSink | undefined) => {
         const path = sink?.file;
@@ -298,6 +325,11 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
           }
         }
 
+        // The tree is read while the call runs only where `ps -E` cannot show every environment.
+        const watch =
+          marker !== undefined && child.pid !== undefined && orphanTable.hidesEnvironment ? watchTree(orphanTable, child.pid, clock, watchMs) : undefined;
+        let swept: OrphanSweep | undefined;
+
         // A function builds the result after the last partial lines were flushed, so it can report them.
         function finish(result: RunResult | (() => RunResult)) {
           if (settled) return;
@@ -307,8 +339,20 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
           request.signal?.removeEventListener("abort", onAbort);
           flushers.forEach((flush) => flush());
           closeFiles();
-          if (failure !== undefined) reject(failure.error);
-          else resolve(typeof result === "function" ? result() : result);
+          const seen = watch?.stop();
+          const done = () => {
+            if (failure !== undefined) reject(failure.error);
+            else resolve(typeof result === "function" ? result() : result);
+          };
+          if (marker === undefined || child.pid === undefined) return done();
+          // The sweep runs on every path, a rejection included, and never makes a call fail by itself.
+          sweepMarked(marker, { table: orphanTable, clock, graceMs: killGraceMs, ...(seen !== undefined && { seen }) }).then(
+            (sweep) => {
+              swept = sweep;
+              done();
+            },
+            () => done(),
+          );
         }
         const finished = (): RunFinished => {
           const endedAt = exit?.at ?? clock.now();
@@ -327,6 +371,7 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
             ...(stdoutPipe.cut() && { stdoutCut: true as const }),
             ...(stderrPipe.cut() && { stderrCut: true as const }),
             ...([...files.values()].some((file) => file.cut) && { outputFileCut: true as const }),
+            ...(swept !== undefined && { orphans: swept }),
             startedAt,
             endedAt,
             durationMs: endedAt - startedAt,

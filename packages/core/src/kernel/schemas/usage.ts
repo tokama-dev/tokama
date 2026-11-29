@@ -86,6 +86,11 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     /** Why the call failed, in words. */
     error: z.string().min(1).optional(),
     errorKind: AgentCallErrorKindSchema.optional(),
+    /**
+     * Pids of processes the call started that were still running after the stop and the sweep
+     * of leftovers. Set only when there are some; they could still change the files.
+     */
+    leftRunning: z.array(z.int().positive()).min(1).optional(),
     /** The CLI's session id, for resuming the session later. */
     sessionId: z.string().min(1).optional(),
     /** Wall time from start to exit. */

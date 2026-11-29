@@ -1,5 +1,6 @@
 // kernel/process: spawn agents and checks, stream their output to disk as it arrives, kill the
-// whole process tree on stop or timeout, pass only allowlisted environment variables, kill
+// whole process tree on stop or timeout, stop the processes a call left outside its group (marked
+// by an environment variable), pass only allowlisted environment variables, kill
 // an agent tree left over from before a restart, read the pid files that name a process, and
 // read the login shell's PATH for a client that starts the engine.
 // spawnDetached (detached.ts) is exported from core's public entry only: it is for clients that
@@ -20,8 +21,10 @@ export {
   type ProcessInfo,
   type ProcessTable,
 } from "./leftover.js";
+export { posixOrphanTable, RUN_ID_VARIABLE, sweepMarked, type OrphanSweep, type OrphanTable, type SweepOptions } from "./orphans.js";
 export {
   createProcessRunner,
+  leftPids,
   LINE_CUT_EXPLANATION,
   MAX_FILE_BYTES,
   type OutputSink,

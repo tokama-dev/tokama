@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { systemClock, type Clock } from "../../kernel/clock/index.js";
 import { createGit, SNAPSHOT_LIMITS, type Git } from "../../kernel/git/index.js";
 import type { AgentRuntime } from "../../kernel/ports/index.js";
-import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
+import { createProcessRunner, posixOrphanTable, type ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
 import {
   HostIdSchema,
@@ -27,7 +27,7 @@ import { type AgentCallFact, createRunLoop, parseVerdict, type RunLoop, type Run
 import { mayHandOverCheckOutput } from "./run-loop.js";
 import * as RULES from "./testing/rules-text.js";
 import { VERDICT_RULE } from "./verdict.js";
-import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenHangs, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
+import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenHangs, editsThenLeavesRunning, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
 
 const SLOW = { timeout: 60_000 };
 const HOST = HostIdSchema.parse("host_0190a000-0000-7000-8000-000000000001");
@@ -2677,5 +2677,109 @@ describe("run loop: agent calls that ended", () => {
     const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(item(id).state).toBe("done");
     expect(logged.some((line) => line.includes("was not reported"))).toBe(true);
+  });
+});
+
+describe("run loop: processes a step left running", () => {
+  const isAlive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM" ? false : (error as NodeJS.ErrnoException).code !== "ESRCH";
+    }
+  };
+  const until = async (condition: () => boolean, what: string) => {
+    for (let waited = 0; !condition(); waited += 20) {
+      if (waited > 10_000) throw new Error(`timed out waiting for ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+
+  /**
+   * A check that starts a detached child (its own session, so no group kill reaches it) which
+   * appends to `late.txt` outside the worktree until it is stopped, and leaves it running.
+   */
+  const DETACH = () => {
+    const late = join(root, "late.txt");
+    const writer = `const fs = require("fs"); setInterval(() => fs.appendFileSync(${JSON.stringify(late)}, "x"), 50); setTimeout(() => process.exit(), 20000);`;
+    return `
+      const { spawn } = require("child_process");
+      const fs = require("fs");
+      const child = spawn(process.execPath, ["-e", ${JSON.stringify(writer)}], { detached: true, stdio: "ignore" });
+      child.unref();
+      fs.writeFileSync(${JSON.stringify(late + ".pid")}, String(child.pid));
+      const timer = setInterval(() => {
+        if (fs.existsSync(${JSON.stringify(late)})) { clearInterval(timer); process.exit(0); }
+      }, 10);
+    `;
+  };
+  const DETACHING_CHECK: StepInput = { ...BUILD_CHECKED, checks: { commands: ["node detach.js", "sh check.sh"] }, maxAttempts: 1 };
+  const lateSize = () => statSync(join(root, "late.txt")).size;
+  const childPid = () => Number(readFileSync(join(root, "late.txt.pid"), "utf8"));
+  const killChild = () => {
+    try {
+      process.kill(childPid(), "SIGKILL");
+    } catch {
+      // never started, or gone
+    }
+  };
+
+  it("stops a detached child of a check before the next check and the commit, and the step passes", SLOW, async () => {
+    const swept = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") }, killGraceMs: 200, watchMs: 50 });
+    const loop = engine(fakeRuntime([edits({ ...FIXED, "detach.js": DETACH() })]), { runner: swept });
+    try {
+      const id = await start(loop, workflow([DETACHING_CHECK]));
+      expect(story(id)).toContain("check node detach.js passed");
+      expect(item(id).state).toBe("done");
+      await until(() => !isAlive(childPid()), "the detached child to stop");
+      const size = lateSize();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(lateSize()).toBe(size);
+    } finally {
+      killChild();
+    }
+  });
+
+  it("makes a child that survives a run failure before the next check starts", SLOW, async () => {
+    // Signals do nothing here, so the child cannot be stopped.
+    const unstoppable = createProcessRunner({
+      parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") },
+      killGraceMs: 100,
+      watchMs: 50,
+      orphans: { ...posixOrphanTable, signalPid: () => undefined },
+    });
+    const loop = engine(fakeRuntime([edits({ ...FIXED, "detach.js": DETACH() })]), { runner: unstoppable });
+    try {
+      const id = await start(loop, workflow([DETACHING_CHECK]));
+      const pid = childPid();
+      expect(story(id)).toContain("attempt_ended build#1 run_failed crash");
+      expect(story(id)).toContain("decision run_failure build");
+      expect(story(id).filter((line) => line.startsWith("check "))).toEqual([]);
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: `A process this step started is still running (pid ${pid}) and could change the files.` });
+      // The second check never started: it would have written this file.
+      expect(existsSync(join(worktreeDir(id), "check-output.txt"))).toBe(false);
+      expect(item(id).state).not.toBe("done");
+    } finally {
+      killChild();
+    }
+  });
+
+  it("makes a call that ended with a process still running a run failure before staging", SLOW, async () => {
+    const loop = engine(fakeRuntime([editsThenLeavesRunning(FIXED, [4321])]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(story(id)).toContain("attempt_ended build#1 run_failed crash");
+    expect(story(id)).toContain("decision run_failure build");
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual([]);
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: "A process this step started is still running (pid 4321) and could change the files." });
+    // The check would have written this file.
+    expect(existsSync(join(worktreeDir(id), "check-output.txt"))).toBe(false);
+  });
+
+  it("leaves a normal run alone", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(story(id)).toContain("check sh check.sh passed");
+    expect(item(id).state).toBe("done");
   });
 });

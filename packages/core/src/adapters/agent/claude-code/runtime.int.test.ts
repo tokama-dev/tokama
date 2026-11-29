@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../../kernel/clock/index.js";
-import { createProcessRunner, type ProcessRunner } from "../../../kernel/process/index.js";
+import { createProcessRunner, posixOrphanTable, type ProcessRunner } from "../../../kernel/process/index.js";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
@@ -457,6 +457,27 @@ describe("Claude Code runtime", SLOW, () => {
     const grandchild = Number(child.text.split(" ")[1]);
     tracked.push(grandchild);
     await waitGone(grandchild);
+  });
+
+  it("stops a tool the agent started in its own session before the call ends", async () => {
+    const events = await collect(runtime().launch(request("detached-child"), new AbortController().signal));
+    const child = events.find((event) => event.type === "text");
+    if (child?.type !== "text") throw new Error("missing child");
+    const grandchild = Number(child.text.split(" ")[1]);
+    tracked.push(grandchild);
+    expect(end(events)).toMatchObject({ outcome: "completed" });
+    expect(end(events)).not.toHaveProperty("leftRunning");
+    await waitGone(grandchild);
+  });
+
+  it("reports the pids of a tool that could not be stopped on the end event", async () => {
+    const runner = createProcessRunner({ killGraceMs: 100, drainMs: 500, orphans: { ...posixOrphanTable, signalPid: () => undefined } });
+    const events = await collect(runtime(undefined, { runner }).launch(request("detached-child"), new AbortController().signal));
+    const child = events.find((event) => event.type === "text");
+    if (child?.type !== "text") throw new Error("missing child");
+    const grandchild = Number(child.text.split(" ")[1]);
+    tracked.push(grandchild);
+    expect(end(events)).toMatchObject({ outcome: "completed", leftRunning: [grandchild] });
   });
 
   it("kills the process group when the caller stops reading", async () => {

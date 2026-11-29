@@ -31,7 +31,7 @@ export type InterruptOutcome =
   | { readonly kind: "stopped"; readonly forced: readonly number[] };
 
 /** Signals one process. A process that is gone (ESRCH) or not ours (EPERM, a zombie group on macOS) is not an error. */
-export function signalPid(pid: number, signal: InterruptSignal): void {
+export function signalPid(pid: number, signal: NodeJS.Signals): void {
   // 0 and 1 would signal our own group or init.
   if (!Number.isInteger(pid) || pid <= 1) throw new RangeError(`not a child pid: ${pid}`);
   try {
