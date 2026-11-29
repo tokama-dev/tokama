@@ -2,7 +2,26 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { apparmorProfile, apparmorReport, applicationsDir, backupFile, devEntry, electronBinary, failure, installCommands, installedBinary, isSymlink, profileStatus } from "./linux-dev-entry.js";
+import {
+  apparmorProfile,
+  apparmorReport,
+  applicationsDir,
+  backupFile,
+  devEntry,
+  electronBinary,
+  failure,
+  installCommands,
+  installedBinary,
+  isHelperMade,
+  isSymlink,
+  needsBackup,
+  profileFile,
+  profileName,
+  restoreHint,
+  shellQuote,
+  staleProfiles,
+  usernsRestricted,
+} from "./linux-dev-entry.js";
 import { parseDesktopEntry } from "./verify-package-linux.js";
 
 describe("devEntry", () => {
@@ -51,10 +70,25 @@ describe("applicationsDir", () => {
 
 const BINARY = "/work/tokama/node_modules/.pnpm/electron@45.4.1/node_modules/electron/dist/electron";
 const OLD_BINARY = "/work/tokama/node_modules/.pnpm/electron@45.3.0/node_modules/electron/dist/electron";
+const NAME = profileName(BINARY);
+const FILE = `/etc/apparmor.d/${NAME}`;
+const BACKUP = `/home/u/.local/state/tokama/apparmor/${NAME}.bak-2026-11-29T23-30-00-000Z`;
+const text = (lines: string[]): string => lines.join("\n");
+
+describe("profileName", () => {
+  it("is tokama-dev-electron plus 8 hex digits of the path, so each checkout has its own profile", () => {
+    expect(NAME).toMatch(/^tokama-dev-electron-[0-9a-f]{8}$/);
+    expect(profileName(BINARY)).toBe(NAME);
+    expect(profileName(OLD_BINARY)).not.toBe(NAME);
+    expect(profileFile(BINARY)).toBe(FILE);
+  });
+});
 
 describe("apparmorProfile", () => {
-  it("attaches a user-namespace profile to the binary and leaves it unconfined otherwise", () => {
-    expect(apparmorProfile(BINARY)).toBe(`abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile tokama-dev-electron ${BINARY} flags=(unconfined) {\n  userns,\n}\n`);
+  it("attaches a user-namespace profile to the binary, in the shape of Ubuntu's own, with a local include", () => {
+    expect(apparmorProfile(BINARY)).toBe(
+      `abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile ${NAME} ${BINARY} flags=(unconfined) {\n  userns,\n\n  # Local rules that survive a new run of this helper.\n  include if exists <local/${NAME}>\n}\n`,
+    );
   });
 
   it.each([
@@ -63,6 +97,8 @@ describe("apparmorProfile", () => {
     ["a quote", "/work/it's/electron"],
     ["a glob", "/work/*/electron"],
     ["a brace", "/work/{a,b}/electron"],
+    ["a hash", "/work/#1/electron"],
+    ["a C1 control", "/work/a\u0085b/electron"],
     ["a newline", "/work/a\n}\nprofile x /bin/sh {"],
   ])("refuses a path with %s", (_name, path) => {
     expect(() => apparmorProfile(path)).toThrow(/cannot go into an AppArmor profile/);
@@ -70,7 +106,7 @@ describe("apparmorProfile", () => {
 });
 
 describe("installedBinary", () => {
-  it("reads the path from a one-line profile, a multi-line one and a quoted path", () => {
+  it("reads the path from a profile, a hand-made multi-line one and a quoted path", () => {
     expect(installedBinary(apparmorProfile(BINARY))).toBe(BINARY);
     expect(installedBinary(`abi <abi/4.0>,\ninclude <tunables/global>\n\n# made by hand\nprofile tokama-dev-electron ${BINARY} flags=(unconfined) {\n  userns,\n}\n`)).toBe(BINARY);
     expect(installedBinary(`profile tokama-dev-electron "/work/a b/electron" {\n}\n`)).toBe("/work/a b/electron");
@@ -81,81 +117,109 @@ describe("installedBinary", () => {
   });
 });
 
-describe("profileStatus", () => {
-  it("is missing without a file, current for this binary, stale for another one or for no path", () => {
-    expect(profileStatus(undefined, BINARY)).toEqual({ kind: "missing" });
-    expect(profileStatus(apparmorProfile(BINARY), BINARY)).toEqual({ kind: "current" });
-    expect(profileStatus(apparmorProfile(OLD_BINARY), BINARY)).toEqual({ kind: "stale", installed: OLD_BINARY });
-    expect(profileStatus("# empty\n", BINARY)).toEqual({ kind: "stale", installed: undefined });
+describe("isHelperMade and needsBackup", () => {
+  it("knows the helper's own text and keeps a hand-made profile safe", () => {
+    expect(isHelperMade(apparmorProfile(BINARY))).toBe(true);
+    expect(isHelperMade(apparmorProfile(BINARY).replace("userns,", "userns,\n  network,"))).toBe(false);
+    expect(isHelperMade("# empty\n")).toBe(false);
+    expect(needsBackup(undefined)).toBe(false);
+    expect(needsBackup(apparmorProfile(OLD_BINARY))).toBe(false);
+    expect(needsBackup(`profile tokama-dev-electron ${BINARY} flags=(unconfined) { userns, }\n`)).toBe(true);
+  });
+});
+
+describe("usernsRestricted", () => {
+  it("is true only when the sysctl says 1", () => {
+    expect(usernsRestricted("1\n")).toBe(true);
+    expect(usernsRestricted("0\n")).toBe(false);
+    expect(usernsRestricted(undefined)).toBe(false);
+  });
+});
+
+describe("staleProfiles", () => {
+  it("lists a profile whose binary is gone, after an Electron upgrade, and keeps one that still has its binary", () => {
+    const profiles = [
+      { file: "/etc/apparmor.d/tokama-dev-electron-aaaaaaaa", text: apparmorProfile(OLD_BINARY) },
+      { file: "/etc/apparmor.d/tokama-dev-electron", text: apparmorProfile(BINARY) },
+      { file: "/etc/apparmor.d/tokama-dev-electron-bbbbbbbb", text: "# nothing\n" },
+    ];
+    expect(staleProfiles(profiles, (path) => path === BINARY)).toEqual([{ file: "/etc/apparmor.d/tokama-dev-electron-aaaaaaaa", binary: OLD_BINARY }]);
   });
 });
 
 describe("apparmorReport", () => {
-  const text = (lines: string[]): string => lines.join("\n");
-
-  it("prints the profile and the install commands when none is installed", () => {
-    const report = text(apparmorReport(BINARY, undefined));
-    expect(report).toContain("is not installed");
+  it("prints the profile and the install commands when there is no profile for the binary", () => {
+    const report = text(apparmorReport(BINARY, undefined, [], false, BACKUP));
+    expect(report).toContain(`${FILE} is missing`);
     expect(report).toContain(apparmorProfile(BINARY).trimEnd());
-    expect(report).toContain("sudo apparmor_parser -r /etc/apparmor.d/tokama-dev-electron");
+    expect(report).toContain(`sudo apparmor_parser -r ${FILE}`);
     expect(report).toContain("--apparmor");
+    expect(report).not.toContain("copied");
   });
 
-  it("says the installed profile is for the old binary after an Electron upgrade", () => {
-    const report = text(apparmorReport(BINARY, apparmorProfile(OLD_BINARY)));
-    expect(report).toContain(`is for ${OLD_BINARY}, not this binary`);
-    expect(report).toContain(apparmorProfile(BINARY).trimEnd());
+  it("names a profile whose binary is gone and how to remove it", () => {
+    const report = text(apparmorReport(BINARY, undefined, [{ file: "/etc/apparmor.d/tokama-dev-electron-aaaaaaaa", binary: OLD_BINARY }], false, BACKUP));
+    expect(report).toContain(`is for ${OLD_BINARY}, which is gone`);
+    expect(report).toContain("sudo apparmor_parser -R /etc/apparmor.d/tokama-dev-electron-aaaaaaaa && sudo rm /etc/apparmor.d/tokama-dev-electron-aaaaaaaa");
   });
 
-  it("offers a rewrite when a hand-made profile names this binary with other text", () => {
-    expect(text(apparmorReport(BINARY, `profile tokama-dev-electron ${BINARY} flags=(unconfined) {\n  userns,\n}\n`))).toContain("its text differs");
+  it("says a hand-made profile goes to the backup first", () => {
+    const hand = `profile ${NAME} ${BINARY} flags=(unconfined) {\n  userns,\n}\n`;
+    const report = text(apparmorReport(BINARY, hand, [], true, BACKUP));
+    expect(report).toContain("its text differs");
+    expect(report).toContain(`is copied to ${BACKUP} before it is replaced`);
+    expect(report).toContain(`cp ${FILE} '${BACKUP}'`);
+    expect(report).not.toContain("Install it with --apparmor");
+  });
+
+  it("makes no backup of a profile the helper made", () => {
+    const report = text(apparmorReport(BINARY, apparmorProfile(OLD_BINARY), [], true, BACKUP));
+    expect(report).not.toContain("copied");
+    expect(report).not.toContain("mkdir -p");
   });
 
   it("has nothing to install when the file is the profile", () => {
-    const report = text(apparmorReport(BINARY, apparmorProfile(BINARY)));
+    const report = text(apparmorReport(BINARY, apparmorProfile(BINARY), [], false, BACKUP));
     expect(report).toContain("up to date");
     expect(report).not.toContain("sudo");
-  });
-
-  it("names the commands it runs, not the flag, when applying", () => {
-    expect(text(apparmorReport(BINARY, undefined, true))).not.toContain("Install it with --apparmor");
   });
 });
 
 describe("installCommands", () => {
-  const write = `printf '%s\\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' 'profile tokama-dev-electron ${BINARY} flags=(unconfined) {' '  userns,' '}' | sudo tee /etc/apparmor.d/tokama-dev-electron > /dev/null`;
+  const write = `printf '%s\\n' 'abi <abi/4.0>,' 'include <tunables/global>' '' 'profile ${NAME} ${BINARY} flags=(unconfined) {' '  userns,' '' '  # Local rules that survive a new run of this helper.' '  include if exists <local/${NAME}>' '}' | sudo tee ${FILE} > /dev/null`;
 
   it("writes the profile and loads it, as two sudo commands", () => {
-    expect(installCommands(apparmorProfile(BINARY))).toEqual([write, "sudo apparmor_parser -r /etc/apparmor.d/tokama-dev-electron"]);
+    expect(installCommands(BINARY)).toEqual([write, `sudo apparmor_parser -r ${FILE}`]);
   });
 
-  it("copies an existing profile away first", () => {
-    const commands = installCommands(apparmorProfile(BINARY), "/home/u/.local/state/tokama/apparmor/tokama-dev-electron.bak-2026-11-29");
-    expect(commands[0]).toBe("mkdir -p '/home/u/.local/state/tokama/apparmor' && cp /etc/apparmor.d/tokama-dev-electron '/home/u/.local/state/tokama/apparmor/tokama-dev-electron.bak-2026-11-29'");
+  it("copies an existing profile into the user's folder first, without sudo", () => {
+    const commands = installCommands(BINARY, BACKUP);
+    expect(commands[0]).toBe(`mkdir -p '/home/u/.local/state/tokama/apparmor' && cp ${FILE} '${BACKUP}'`);
     expect(commands).toHaveLength(3);
+  });
+
+  it("quotes a quote in the home path", () => {
+    expect(installCommands(BINARY, "/home/o'neil/b")[0]).toContain(`'/home/o'\\''neil/b'`);
+    expect(shellQuote("a'b")).toBe(`'a'\\''b'`);
   });
 });
 
 describe("backups and failures", () => {
   const now = new Date("2026-11-29T23:30:00Z");
 
-  const backup = "/home/u/.local/state/tokama/apparmor/tokama-dev-electron.bak-2026-11-29";
-
-  it("keeps the backup in the user's own state folder, never in /etc/apparmor.d, named after the date", () => {
-    expect(backupFile(now, "/home/u")).toBe(backup);
-  });
-
-  it("says where an existing different profile goes, and nothing when none exists", () => {
-    expect(apparmorReport(BINARY, "profile x /y {}\n", true, backup).join("\n")).toContain(`is copied to ${backup} before it is replaced`);
-    const fresh = apparmorReport(BINARY, undefined, true, backup).join("\n");
-    expect(fresh).not.toContain("copied");
-    expect(fresh).not.toContain("cp /etc");
+  it("keeps the backup in the user's own state folder, never in /etc/apparmor.d, named after the time to the millisecond", () => {
+    expect(backupFile(now, "/home/u", NAME)).toBe(BACKUP);
   });
 
   it("tells a stop by a signal from an exit code and a spawn error", () => {
     expect(failure("sudo tee x", { status: null, signal: "SIGINT" })).toBe("sudo tee x stopped (SIGINT).");
     expect(failure("sudo tee x", { status: 1, signal: null })).toBe("sudo tee x failed (exit 1).");
     expect(failure("sudo tee x", { status: null, signal: null, error: new Error("spawn sudo ENOENT") })).toBe("sudo tee x failed (spawn sudo ENOENT).");
+  });
+
+  it("says the file stays after a parser failure and how to undo it", () => {
+    expect(restoreHint(FILE, undefined)).toBe(`${FILE} stays and is loaded at boot. To undo: sudo rm ${FILE}`);
+    expect(restoreHint(FILE, BACKUP)).toContain(`sudo cp '${BACKUP}' ${FILE} && sudo apparmor_parser -r ${FILE}`);
   });
 });
 

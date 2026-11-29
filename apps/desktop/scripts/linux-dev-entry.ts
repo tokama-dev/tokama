@@ -10,13 +10,15 @@
 //
 // Ubuntu 24.04 and later stop an unconfined program from using a user namespace
 // (kernel.apparmor_restrict_unprivileged_userns=1), and Electron's Chromium sandbox needs one, so
-// `pnpm dev` dies at start. The run also prints an AppArmor profile that lets this checkout's own
-// Electron binary use user namespaces, the commands that install it, and whether the profile that
-// is installed names this checkout's binary. The sandbox stays on. With --apparmor the helper runs
-// those commands with sudo; without the flag it never runs sudo.
+// `pnpm dev` dies at start. On such a system the run also prints an AppArmor profile that lets this
+// checkout's own Electron binary use user namespaces, the commands that install it, and whether
+// that profile is installed. The sandbox stays on. The profile is named after the binary's path, so
+// checkouts do not replace each other's profile. With --apparmor the helper writes the launcher
+// entry and runs those commands with sudo; without the flag it never runs sudo.
 //   pnpm --filter @tokama/desktop linux:dev-entry --apparmor   install the profile too
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -24,11 +26,23 @@ import { LINUX_DEV_DESKTOP_NAME } from "../src/main/icon.ts";
 
 const appDir = join(import.meta.dirname, "..");
 
-export const PROFILE_NAME = "tokama-dev-electron";
-export const PROFILE_FILE = `/etc/apparmor.d/${PROFILE_NAME}`;
+const PROFILE_PREFIX = "tokama-dev-electron";
+const PROFILE_DIR = "/etc/apparmor.d";
+const RESTRICT_USERNS_FILE = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+/** The profile name for the binary at `binary`: one per path, so checkouts keep their own profiles. */
+export function profileName(binary: string): string {
+  return `${PROFILE_PREFIX}-${createHash("sha256").update(binary).digest("hex").slice(0, 8)}`;
+}
+
+/** The file of the profile for `binary`. */
+export function profileFile(binary: string): string {
+  return join(PROFILE_DIR, profileName(binary));
+}
 
 /** The binary `pnpm dev` starts, as the kernel sees it: the real file, past the links of node_modules. */
 export function electronBinary(fromDir: string): string {
+  // electron-vite starts the same file when the repo has one electron package in node_modules.
   const packageFile = createRequire(join(fromDir, "package.json")).resolve("electron/package.json");
   const binary = join(dirname(packageFile), "dist", "electron");
   try {
@@ -41,73 +55,107 @@ export function electronBinary(fromDir: string): string {
 /** The AppArmor profile that lets the Electron binary at `binary` (absolute) use user namespaces. */
 export function apparmorProfile(binary: string): string {
   // These characters are special to AppArmor or to the shell commands printed below; no real checkout path has one.
-  if (!isAbsolute(binary) || /[\s"'\\*?[\]{}^,]/.test(binary) || [...binary].some((char) => char < " " || char === "\u007f")) throw new Error(`The Electron path cannot go into an AppArmor profile: ${JSON.stringify(binary)}`);
+  if (!isAbsolute(binary) || /[\s"'\\*?[\]{}^,#]/.test(binary) || [...binary].some((char) => char < " " || (char >= "\u007f" && char <= "\u009f"))) throw new Error(`The Electron path cannot go into an AppArmor profile: ${JSON.stringify(binary)}`);
+  const name = profileName(binary);
   // The shape of Ubuntu's own userns profiles (chrome, code): the 4.0 ABI is what makes the parser accept `userns`.
-  return ["abi <abi/4.0>,", "include <tunables/global>", "", `profile ${PROFILE_NAME} ${binary} flags=(unconfined) {`, "  userns,", "}", ""].join("\n");
+  return ["abi <abi/4.0>,", "include <tunables/global>", "", `profile ${name} ${binary} flags=(unconfined) {`, "  userns,", "", "  # Local rules that survive a new run of this helper.", `  include if exists <local/${name}>`, "}", ""].join("\n");
 }
 
-/** Where --apparmor copies an existing, different profile to before it replaces it. */
-export function backupFile(date: Date, home: string): string {
-  return join(home, ".local", "state", "tokama", "apparmor", `${PROFILE_NAME}.bak-${date.toISOString().slice(0, 10)}`);
-}
-
-/** The binary path that the installed profile text is attached to, or undefined when it has no such line. */
+/** The binary path that a tokama-dev-electron profile text is attached to, or undefined when it has no such line. */
 export function installedBinary(text: string): string | undefined {
-  const match = /^\s*profile\s+tokama-dev-electron\s+(?:"([^"]+)"|(\S+))/m.exec(text);
+  const match = /^\s*profile\s+tokama-dev-electron\S*\s+(?:"([^"]+)"|(\S+))/m.exec(text);
   return match?.[1] ?? match?.[2];
 }
 
-export type ProfileStatus =
-  | { kind: "missing" }
-  | { kind: "current" }
-  | { kind: "stale"; installed: string | undefined };
-
-/** How the installed profile text (undefined when the file is missing) relates to the binary in use. */
-export function profileStatus(installedText: string | undefined, binary: string): ProfileStatus {
-  if (installedText === undefined) return { kind: "missing" };
-  const installed = installedBinary(installedText);
-  return installed === binary ? { kind: "current" } : { kind: "stale", installed };
+/** Whether the helper wrote `text` itself, so replacing it loses nothing of the user's. */
+export function isHelperMade(text: string): boolean {
+  const binary = installedBinary(text);
+  if (binary === undefined) return false;
+  try {
+    return apparmorProfile(binary) === text;
+  } catch {
+    return false;
+  }
 }
 
-/** The shell commands that install `profile`; they are what --apparmor runs, apart from the shell. */
-export function installCommands(profile: string, backup?: string): string[] {
-  const lines = profile.trimEnd().split("\n").map((line) => `'${line}'`).join(" ");
+/** Where --apparmor copies an existing profile of the user's own to before it replaces it; `date` goes into the name to the millisecond. */
+export function backupFile(date: Date, home: string, name: string): string {
+  return join(home, ".local", "state", "tokama", "apparmor", `${name}.bak-${date.toISOString().replace(/[:.]/g, "-")}`);
+}
+
+/** Whether the file text needs a backup before it is replaced. */
+export function needsBackup(installedText: string | undefined): boolean {
+  return installedText !== undefined && !isHelperMade(installedText);
+}
+
+/** Whether the kernel stops unconfined programs from creating user namespaces; `value` is the sysctl text, undefined when it does not exist. */
+export function usernsRestricted(value: string | undefined): boolean {
+  return value?.trim() === "1";
+}
+
+/** A profile file of the helper whose binary is gone (an Electron upgrade, a removed checkout). */
+export interface StaleProfile {
+  file: string;
+  binary: string;
+}
+
+/** The profiles among `profiles` (file path and text) that name a binary that does not exist any more. */
+export function staleProfiles(profiles: { file: string; text: string }[], exists: (path: string) => boolean): StaleProfile[] {
+  const stale: StaleProfile[] = [];
+  for (const { file, text } of profiles) {
+    const binary = installedBinary(text);
+    if (binary !== undefined && !exists(binary)) stale.push({ file, binary });
+  }
+  return stale;
+}
+
+/** Single-quotes `text` for a POSIX shell. */
+export function shellQuote(text: string): string {
+  return `'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/** The shell commands that install the profile for `binary`; they are what --apparmor does, apart from the shell. */
+export function installCommands(binary: string, backup?: string): string[] {
+  const file = profileFile(binary);
+  const lines = apparmorProfile(binary).trimEnd().split("\n").map(shellQuote).join(" ");
   return [
-    ...(backup === undefined ? [] : [`mkdir -p '${dirname(backup)}' && cp ${PROFILE_FILE} '${backup}'`]),
-    `printf '%s\\n' ${lines} | sudo tee ${PROFILE_FILE} > /dev/null`,
-    `sudo apparmor_parser -r ${PROFILE_FILE}`,
+    ...(backup === undefined ? [] : [`mkdir -p ${shellQuote(dirname(backup))} && cp ${file} ${shellQuote(backup)}`]),
+    `printf '%s\\n' ${lines} | sudo tee ${file} > /dev/null`,
+    `sudo apparmor_parser -r ${file}`,
   ];
 }
 
-/** The lines the helper prints about the profile; `installedText` is the profile file, undefined when it is missing. */
-export function apparmorReport(binary: string, installedText: string | undefined, apply = false, backupPath = backupFile(new Date(), homedir())): string[] {
+/** How to undo an install whose file stays in the profile folder: back to the saved copy, or away. */
+export function restoreHint(file: string, backup: string | undefined): string {
+  const undo = backup === undefined ? `sudo rm ${file}` : `sudo cp ${shellQuote(backup)} ${file} && sudo apparmor_parser -r ${file}`;
+  return `${file} stays and is loaded at boot. To undo: ${undo}`;
+}
+
+/**
+ * The lines the helper prints about the profile of `binary`. `installedText` is its file, undefined
+ * when the file is missing; `backup` is where an existing profile of the user's own would go.
+ */
+export function apparmorReport(binary: string, installedText: string | undefined, stale: StaleProfile[], apply: boolean, backup: string): string[] {
   const profile = apparmorProfile(binary);
-  const backup = installedText === undefined ? undefined : backupPath;
-  const status = profileStatus(installedText, binary);
+  const file = profileFile(binary);
   const lines = ["", `Electron binary of this checkout: ${binary}`];
+  for (const { file: staleFile, binary: staleBinary } of stale) {
+    lines.push(`${staleFile} is for ${staleBinary}, which is gone (Electron was upgraded or a checkout was removed). Remove it: sudo apparmor_parser -R ${staleFile} && sudo rm ${staleFile}`);
+  }
   if (installedText === profile) {
-    lines.push(`${PROFILE_FILE} is up to date; nothing to install.`);
+    lines.push(`${file} is up to date; nothing to install.`);
     return lines;
   }
-  if (status.kind === "stale") {
-    lines.push(
-      status.installed === undefined
-        ? `${PROFILE_FILE} has no "profile ${PROFILE_NAME} <path>" line, so it does not name this binary.`
-        : `${PROFILE_FILE} is for ${status.installed}, not this binary (Electron was upgraded or the checkout moved).`,
-    );
-  } else if (status.kind === "current") {
-    lines.push(`${PROFILE_FILE} names this binary but its text differs from the profile below.`);
-  } else {
-    lines.push(`${PROFILE_FILE} is not installed.`);
-  }
+  lines.push(installedText === undefined ? `There is no AppArmor profile for this binary: ${file} is missing.` : `${file} exists but its text differs from the profile below.`);
+  const saved = needsBackup(installedText) ? backup : undefined;
   lines.push(
     "On Ubuntu 24.04 and later, pnpm dev needs this AppArmor profile (the Chromium sandbox stays on):",
     "",
     profile.trimEnd(),
     "",
-    ...(backup === undefined ? [] : [`The profile that is installed now is copied to ${backup} before it is replaced.`, ""]),
+    ...(saved === undefined ? [] : [`The profile that is installed now is copied to ${saved} before it is replaced.`, ""]),
     apply ? "Running these commands (sudo asks for your password):" : "Install it with --apparmor, or by hand:",
-    ...installCommands(profile, backup).map((command) => `  ${command}`),
+    ...installCommands(binary, saved).map((command) => `  ${command}`),
   );
   return lines;
 }
@@ -161,29 +209,61 @@ function main(): void {
   writeFileSync(file, devEntry(join(appDir, "build", "icons", "512x512.png")));
   console.log(`Wrote ${file}. Start pnpm dev again to see the icon.`);
   const apply = args[0] === "--apparmor";
-  const binary = electronBinary(appDir);
-  const installedText = readInstalledProfile();
-  const backup = backupFile(new Date(), homedir());
-  console.log(apparmorReport(binary, installedText, apply, backup).join("\n"));
-  if (apply && installedText !== apparmorProfile(binary)) {
-    // The profile file is world-readable, so the copy in the user's own folder needs no sudo.
-    if (installedText !== undefined) {
-      mkdirSync(dirname(backup), { recursive: true });
-      writeFileSync(backup, installedText);
-      console.log(`Saved the old profile to ${backup}.`);
-    }
-    installProfile(apparmorProfile(binary));
+  if (!apply && !usernsRestricted(readIfThere(RESTRICT_USERNS_FILE))) return;
+  let binary: string;
+  try {
+    binary = electronBinary(appDir);
+  } catch (error) {
+    if (apply) throw error;
+    console.log(`Note: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  const installedText = readProfile(profileFile(binary));
+  const backup = backupFile(new Date(), homedir(), profileName(binary));
+  const stale = staleProfiles(otherProfiles(profileFile(binary)), existsSync);
+  console.log(apparmorReport(binary, installedText, stale, apply, backup).join("\n"));
+  if (!apply || installedText === apparmorProfile(binary)) return;
+  const saved = needsBackup(installedText) ? backup : undefined;
+  if (saved !== undefined && installedText !== undefined) {
+    // The profile file is world-readable, so the copy in the user's own folder needs no sudo. "wx" never overwrites an older copy.
+    mkdirSync(dirname(saved), { recursive: true });
+    writeFileSync(saved, installedText, { flag: "wx" });
+    console.log(`Saved the old profile to ${saved}.`);
+  }
+  installProfile(binary, saved);
+}
+
+function readIfThere(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
   }
 }
 
-function readInstalledProfile(): string | undefined {
+function readProfile(path: string): string | undefined {
   try {
-    return readFileSync(PROFILE_FILE, "utf8");
+    return readFileSync(path, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return undefined;
-    throw new Error(`Cannot read ${PROFILE_FILE} (${code ?? "unknown error"}). Check its permissions or move it away, then run the helper again.`, { cause: error });
+    throw new Error(`Cannot read ${path} (${code ?? "unknown error"}). Check its permissions or move it away, then run the helper again.`, { cause: error });
   }
+}
+
+/** The profile files of the helper in the profile folder, `except` one. */
+function otherProfiles(except: string): { file: string; text: string }[] {
+  const profiles: { file: string; text: string }[] = [];
+  try {
+    for (const name of readdirSync(PROFILE_DIR)) {
+      const file = join(PROFILE_DIR, name);
+      const text = /^tokama-dev-electron(-[0-9a-f]{8})?$/.test(name) && file !== except ? readIfThere(file) : undefined;
+      if (text !== undefined) profiles.push({ file, text });
+    }
+  } catch {
+    // No profile folder: nothing is installed.
+  }
+  return profiles;
 }
 
 /** Why a finished sudo command failed, in words. */
@@ -194,12 +274,13 @@ export function failure(command: string, result: Pick<SpawnSyncReturns<unknown>,
 }
 
 /** Writes and loads the profile with sudo; the one place the helper runs sudo. */
-function installProfile(profile: string): void {
-  if (!existsSync(dirname(PROFILE_FILE))) throw new Error(`There is no ${dirname(PROFILE_FILE)}; this system does not use AppArmor, so there is nothing to install.`);
-  const write = spawnSync("sudo", ["tee", PROFILE_FILE], { input: profile, stdio: ["pipe", "ignore", "inherit"] });
-  if (write.status !== 0) throw new Error(failure(`sudo tee ${PROFILE_FILE}`, write));
-  const load = spawnSync("sudo", ["apparmor_parser", "-r", PROFILE_FILE], { stdio: "inherit" });
-  if (load.status !== 0) throw new Error(failure(`sudo apparmor_parser -r ${PROFILE_FILE}`, load));
+function installProfile(binary: string, backup: string | undefined): void {
+  const file = profileFile(binary);
+  if (!existsSync(PROFILE_DIR)) throw new Error(`There is no ${PROFILE_DIR}; this system does not use AppArmor, so there is nothing to install.`);
+  const write = spawnSync("sudo", ["tee", file], { input: apparmorProfile(binary), stdio: ["pipe", "ignore", "inherit"] });
+  if (write.status !== 0) throw new Error(failure(`sudo tee ${file}`, write));
+  const load = spawnSync("sudo", ["apparmor_parser", "-r", file], { stdio: "inherit" });
+  if (load.status !== 0) throw new Error(`${failure(`sudo apparmor_parser -r ${file}`, load)} ${restoreHint(file, backup)}`);
   console.log("Profile loaded. Start pnpm dev again.");
 }
 
