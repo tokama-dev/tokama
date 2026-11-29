@@ -1,4 +1,4 @@
-/* A tooltip's surface (ui/Tooltip.tsx, and the rail's Insights tooltip). Screens set its size and place. */
+/* A tooltip's surface (ui/Tooltip.tsx, and the rail's AI tool tooltips). Screens set its size and place. */
 .tooltip {
   box-sizing: border-box;
   border: 1px solid var(--hairline);

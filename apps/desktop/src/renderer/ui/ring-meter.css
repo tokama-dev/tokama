@@ -1,0 +1,33 @@
+/* A ring around an icon (ui/RingMeter.tsx). The screen sets its size and place. */
+.ring-meter {
+  display: block;
+  fill: none;
+  stroke-linecap: round;
+}
+
+.ring-track {
+  stroke: var(--hairline);
+  stroke-width: 2.5;
+}
+
+.ring-arc {
+  stroke-width: 2.5;
+}
+
+.ring-meter[data-tone="pass"] .ring-arc {
+  stroke: var(--text-2);
+}
+
+.ring-meter[data-tone="warn"] .ring-arc {
+  stroke: var(--warn);
+}
+
+.ring-meter[data-tone="fail"] .ring-arc {
+  stroke: var(--fail);
+}
+
+/* No reading: a thin dashed grey ring. */
+.ring-none {
+  stroke: var(--chart-other);
+  stroke-width: 1.5;
+}

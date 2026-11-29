@@ -12,7 +12,7 @@ flow("hides the drawer on Insights, Settings and About, and brings the same item
   await drawer(page).getByRole("heading", { name: VERIFYING }).waitFor();
   const rail = page.locator("nav.rail");
   const pages: ReadonlyArray<readonly [string, () => Promise<void>, () => Promise<void>]> = [
-    ["Insights", () => rail.getByRole("button", { name: "Insights" }).click(), () => rail.getByRole("button", { name: "Board" }).click()],
+    ["Insights", () => rail.locator(".rail-tool").first().click(), () => rail.getByRole("button", { name: "Board" }).click()],
     ["About", () => rail.getByRole("button", { name: "About Tokama" }).click(), () => rail.getByRole("button", { name: "Board" }).click()],
     ["Settings", () => rail.getByRole("button", { name: "Settings" }).click(), () => page.locator(".settings-back").click()],
   ];
@@ -33,7 +33,7 @@ flow("hides the drawer on Insights, Settings and About, and brings the same item
 flow("keeps the Insights header apart from the Usage and Machine tabs at narrow widths", async ({ page, resize }) => {
   await openRow(page, VERIFYING);
   await drawer(page).getByRole("heading", { name: VERIFYING }).waitFor();
-  await page.locator("nav.rail").getByRole("button", { name: "Insights" }).click();
+  await page.locator("nav.rail .rail-tool").first().click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
   for (const [width, height] of [[1200, 800], [900, 700], [720, 480]] as const) {
     await resize(width, height);
@@ -53,22 +53,21 @@ flow("keeps the Insights header apart from the Usage and Machine tabs at narrow 
   }
 });
 
-flow("closes the rail tooltip when Insights opens and keeps it closed there", async ({ page }) => {
-  const insights = page.locator('.rail button[aria-label="Insights"]');
-  const tip = page.locator(".insights-tip");
-  await insights.hover();
+flow("shows a tool's tooltip again over the Insights page, where its group is the current page", async ({ page }) => {
+  const tool = page.locator(".rail-tool").first();
+  const tip = page.locator(".tool-tip");
+  await tool.hover();
   await tip.waitFor({ state: "visible" });
-  await insights.click();
+  await tool.click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
-  const box = await insights.boundingBox();
-  if (box === null) throw new Error("the Insights button has no box");
+  expect(await page.locator(".rail-tools").getAttribute("aria-current")).toBe("page");
+  const box = await tool.boundingBox();
+  if (box === null) throw new Error("the tool button has no box");
   // The pointer leaves the button and comes back, as an edge of the button sends it.
-  for (let i = 0; i < 4; i++) {
-    await page.mouse.move(box.x + box.width + 120, box.y + box.height / 2);
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.waitForTimeout(300);
-    expect(await tip.isVisible(), "the tooltip stays closed over the Insights page").toBe(false);
-  }
+  await page.mouse.move(box.x + box.width + 120, box.y + box.height / 2);
+  await tip.waitFor({ state: "detached" });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await tip.waitFor({ state: "visible" });
 });
 
 flow("shows the drawer's Stop as a danger button, and no actions that do nothing", async ({ page }) => {

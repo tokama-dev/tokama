@@ -3,6 +3,7 @@
 // agent the step runs); the setup's agent list fills in what that lacks.
 import type { AiCliId, ItemRecord, Setup } from "@tokama/core";
 import { type StepAgent, stepAgent } from "../drawer/describe.js";
+import { currentStep, rowMark } from "../model.js";
 
 export interface AgentInfo {
   readonly id: string;
@@ -45,6 +46,14 @@ export function agentInfo(item: Pick<ItemRecord, "templateId" | "steps">, index:
         ? undefined
         : { owner: resolved.owner, repoId: resolved.repoId, role: resolved.role, edit: resolved.edit, commands: resolved.commands, web: resolved.web },
   };
+}
+
+/**
+ * The agent that works the item now: its row's breathing badge and the rail's AI tool rings both
+ * follow this. None while the item waits, ended, or runs a step Tokama checks itself.
+ */
+export function workingAgent(item: Pick<ItemRecord, "templateId" | "state" | "steps">, setup: Setup | undefined): AgentInfo | undefined {
+  return item.state === "running" && rowMark(item).word === "running" ? agentInfo(item, currentStep(item) ?? 0, setup) : undefined;
 }
 
 /** A repo's agent that may run commands or use the web: what the engineer did not pick, so it shows in amber. */

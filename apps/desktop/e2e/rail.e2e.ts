@@ -1,50 +1,41 @@
-// The icon rail's marks in the real app: a mark means something needs you, never that something
-// exists. On the sample engine: Needs you has a count, Claude Code is near a limit with no mark,
-// six diagnostics entries wait with one crash report among them, and no AI CLI is broken. On the
-// real engine with a fake `claude` on the PATH: Attention is in the rail only while an AI CLI is
-// broken. Each flow reads the rail's names and badges, and saves a screenshot of the rail.
+// The icon rail's marks in the real app: a mark on Needs you, Settings and Attention means something
+// needs you, never that something exists; an AI tool's ring is a meter with its own red marks. On the
+// sample engine: Needs you has a count, Claude Code is near a limit (ring and a red "!"), six
+// diagnostics entries wait with one crash report among them, and no AI CLI is broken. On the real
+// engine with a fake `claude` on the PATH: Attention is in the rail only while an AI CLI is broken.
+// Each flow reads the rail's names and badges, and saves a screenshot of the rail.
 import { expect } from "vitest";
 import type { Page } from "playwright-core";
 import { fakeToolsEnv, setClaude } from "./fake-tools.js";
 import { flow } from "./harness.js";
 
 const rail = (page: Page) => page.locator("nav.rail");
-/** The name and the badge of every button in the rail, outside the Insights tooltip. */
+/** The name and the badge of every button in the rail. */
 const marks = (page: Page) =>
   rail(page)
     .locator("button")
-    .evaluateAll((buttons) =>
-      buttons
-        .filter((button) => button.closest(".insights-tip") === null)
-        .map((button) => [button.getAttribute("aria-label"), button.querySelector(".badge")?.textContent ?? null] as const),
-    );
+    .evaluateAll((buttons) => buttons.map((button) => [button.getAttribute("aria-label"), button.querySelector(".badge")?.textContent ?? null] as const));
 
-flow("marks only what needs you: a count on Needs you, a ! for a waiting crash report, nothing for what merely exists", async ({ page, screenshot }) => {
+flow("marks only what needs you: a count on Needs you, a ! for a waiting crash report; a tool's ring has its own red mark", async ({ page, screenshot }) => {
   await expect.poll(async () => (await marks(page)).map(([name]) => name), { message: "the rail's names" }).toEqual([
     "Sidebar",
     "Board",
     expect.stringMatching(/^Needs you · \d+$/),
-    "Insights",
     "Settings · Tokama stopped unexpectedly. Send the report?",
+    expect.stringMatching(/^Claude Code · \d+% of the .* window used/),
+    expect.stringMatching(/^Codex CLI · \d+% of the .* window used/),
+    expect.stringMatching(/^Ollama · /),
     "About Tokama",
   ]);
   const all = await marks(page);
-  // Needs you counts; Claude Code at 82% of a limit has no mark; the gear says the crash report, not the six entries.
-  expect(all.map(([, badge]) => badge)).toEqual([null, null, expect.stringMatching(/^[1-9]$|^9\+$/), null, "!", null]);
-  // Every mark is a number or one "!", and 11 px or more.
-  const sizes = await rail(page).locator(".badge").evaluateAll((badges) => badges.map((badge) => [Number.parseFloat(getComputedStyle(badge).fontSize), badge.getBoundingClientRect().height]));
-  for (const [font, height] of sizes) {
+  // Needs you counts; Claude Code at 82% of a limit has the meter's red "!" on its ring; the gear says the crash report, not the six entries.
+  expect(all.map(([, badge]) => badge)).toEqual([null, null, expect.stringMatching(/^[1-9]$|^9\+$/), "!", "!", null, null, null]);
+  // Every mark is a number or one "!", and 11 px or more; on a tool's ring it is 14 px high, elsewhere 16.
+  const sizes = await rail(page).locator(".badge").evaluateAll((badges) => badges.map((badge) => [Number.parseFloat(getComputedStyle(badge).fontSize), badge.getBoundingClientRect().height, badge.closest(".rail-tool") !== null] as const));
+  for (const [font, height, onTool] of sizes) {
     expect(font).toBeGreaterThanOrEqual(11);
-    expect(height).toBe(16);
+    expect(height).toBe(onTool ? 14 : 16);
   }
-  // Hovering Insights lists every AI CLI the Insights page lists, each with its login and plan.
-  await rail(page).getByRole("button", { name: "Insights" }).hover();
-  const usageTip = page.locator(".insights-tip");
-  await usageTip.waitFor({ state: "visible" });
-  await expect.poll(() => usageTip.locator(".it-cli").evaluateAll((blocks) => blocks.map((block) => block.getAttribute("aria-label")))).toEqual(expect.arrayContaining(["Claude Code", "Codex CLI"]));
-  await screenshot("499-insights-tip", page.locator("body"));
-  await page.mouse.move(700, 400);
-  await usageTip.waitFor({ state: "hidden" });
   // Names show in the shared tooltip, never as the system title.
   for (const name of [/^Needs you/, /^Settings/]) {
     const button = rail(page).getByRole("button", { name });
@@ -64,6 +55,64 @@ flow("marks only what needs you: a count on Needs you, a ! for a waiting crash r
   await rail(page).getByRole("button", { name: /^Settings/ }).click();
   await page.getByRole("navigation", { name: "Settings" }).locator('[aria-current="page"]').waitFor();
   expect(await page.getByRole("navigation", { name: "Settings" }).locator('[aria-current="page"]').innerText()).toBe("Diagnostics");
+});
+
+flow("shows one icon per AI tool: a tooltip on hover and focus, a click to Insights, breathing while an agent runs and still under reduced motion", async ({ page, screenshot, resize }) => {
+  const tools = rail(page).locator(".rail-tool");
+  await expect.poll(() => tools.count(), { message: "one icon per sample tool" }).toBe(3);
+  const tip = page.locator(".tool-tip");
+  // Hover: that tool's tooltip, text only, with its name and a meter.
+  await tools.first().hover();
+  await tip.waitFor({ state: "visible" });
+  expect(await tip.locator(".it-head").innerText()).toBe("Claude Code");
+  await expect.poll(() => tip.locator('[role="meter"]').count(), { message: "a meter per window" }).toBeGreaterThan(0);
+  expect(await tip.locator("button, a, input").count()).toBe(0);
+  expect(await tools.first().getAttribute("title")).toBeNull();
+  expect((await tip.boundingBox())?.width).toBe(300);
+  await screenshot("rail-tools-tip", page.locator("body"));
+  await page.mouse.move(700, 400);
+  await tip.waitFor({ state: "detached" });
+  // Keyboard focus opens it too, and Escape closes it.
+  await tools.nth(1).focus();
+  await tip.waitFor({ state: "visible" });
+  expect(await tip.locator(".it-head").innerText()).toBe("Codex CLI");
+  await page.keyboard.press("Escape");
+  await tip.waitFor({ state: "detached" });
+  await tools.nth(1).blur();
+  // The sample has running items on Claude Code: its icon breathes and a still dot sits on the ring; the ring never moves.
+  const breathing = rail(page).locator('.rail-tool-mark[data-breathe="true"]');
+  await expect.poll(() => breathing.count(), { message: "an icon that breathes" }).toBeGreaterThan(0);
+  const worked = rail(page).locator(".rail-tool", { has: page.locator(".rail-tool-dot") });
+  expect(await worked.count()).toBe(await breathing.count());
+  const animation = (selector: string) => rail(page).locator(selector).first().evaluate((element) => getComputedStyle(element).animationName);
+  expect(await animation('.rail-tool-mark[data-breathe="true"]')).toBe("tk-breathe");
+  expect(await animation(".ring-meter")).toBe("none");
+  await page.mouse.move(700, 400);
+  await screenshot("rail-tools", rail(page));
+  // Reduced motion keeps everything still, and the dot still says it works.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await animation('.rail-tool-mark[data-breathe="true"]')).toBe("none");
+  expect(await rail(page).locator(".rail-tool-dot").count()).toBeGreaterThan(0);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // In the narrowest window the rail scrolls: every tool is reachable and none overlaps the next.
+  await resize(720, 480);
+  const boxes = await tools.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect()).map((box) => [box.top, box.bottom] as const));
+  for (const [index, [top]] of boxes.entries()) if (index > 0) expect(top).toBeGreaterThanOrEqual(boxes[index - 1]![1]);
+  await rail(page).getByRole("button", { name: "About Tokama" }).scrollIntoViewIfNeeded();
+  const user = await rail(page).getByRole("button", { name: "About Tokama" }).boundingBox();
+  expect((user?.y ?? 0) + (user?.height ?? 0)).toBeLessThanOrEqual(480);
+  // The tallest tooltip (Claude Code, with agents running) still ends inside the short window.
+  await tools.first().scrollIntoViewIfNeeded();
+  await tools.first().hover();
+  await tip.waitFor({ state: "visible" });
+  expect(await tip.locator(".it-running").count()).toBe(1);
+  const tipBox = await tip.boundingBox();
+  expect((tipBox?.y ?? 0) + (tipBox?.height ?? 0)).toBeLessThanOrEqual(480);
+  expect(tipBox?.y ?? -1).toBeGreaterThanOrEqual(0);
+  // A click opens Insights, and the group is the current page.
+  await tools.first().click();
+  await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
+  expect(await rail(page).locator(".rail-tools").getAttribute("aria-current")).toBe("page");
 });
 
 flow(

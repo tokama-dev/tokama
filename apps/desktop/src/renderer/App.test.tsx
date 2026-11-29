@@ -50,62 +50,70 @@ describe("App shell", () => {
     expect($('img[alt="Tokama"]')).not.toBeNull();
   });
 
-  it("has every rail destination and the user (who opens About), and no usage rings", async () => {
-    await render(fakeBridge(CONNECTED).bridge);
-    const labels = $$(".rail button")
-      .filter((button) => button.closest(".insights-tip") === null)
-      .map((button) => button.getAttribute("aria-label"));
-    expect(labels).toEqual(["Sidebar", "Board", "Needs you · 1", "Insights", "Settings", "About Tokama"]);
-    expect($(".usage-ring")).toBeNull();
+  it("has every rail destination, one icon per AI tool above the user (who opens About)", async () => {
+    await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
+    const labels = $$(".rail button").map((button) => button.getAttribute("aria-label"));
+    expect(labels).toEqual([
+      "Sidebar",
+      "Board",
+      "Needs you · 1",
+      "Settings",
+      "Claude Code · 82% of the weekly window used, near limit · running: Local builder",
+      "Codex CLI · 30% of the weekly window used",
+      "Ollama · runs on this machine, no plan limit",
+      "About Tokama",
+    ]);
+    expect($('.rail-tools[role="group"]')?.getAttribute("aria-label")).toBe("AI tools");
     expect($('.rail-user[aria-label="About Tokama"]')).not.toBeNull();
   });
 
-  it("lists every AI CLI with its windows, reset times and data age in the Insights tooltip, and puts no mark on the icon near a limit", async () => {
+  it("shows a tool's windows, reset times and data age in its tooltip, and marks near a limit with the meter's red, never amber", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
-    const insights = $('.rail button[aria-label="Insights"]')!;
-    const tip = $(".rail .insights-tip")!;
-    expect(insights.getAttribute("aria-controls")).toBe(tip.id);
-    expect(insights.getAttribute("aria-expanded")).toBe("false");
-    expect([...tip.querySelectorAll('[role="meter"]')].map((meter) => meter.getAttribute("aria-label"))).toEqual(["Claude Code Session window", "Claude Code Weekly window", "Claude Code Fable weekly window", "Codex CLI Weekly window"]);
-    expect(tip.querySelector(".ins-tone")?.textContent).toBe("! near limit");
-    expect([...tip.querySelectorAll(".it-cli")].map((block) => block.getAttribute("aria-label"))).toEqual(["Claude Code", "Codex CLI", "Ollama"]);
-    expect(tip.querySelectorAll(".it-cli-status")[1]?.textContent).toContain("data 34 m old");
-    // Near a limit is a forecast, not something to do: only Needs you has a mark.
-    expect($$(".rail .badge").map((badge) => [badge.getAttribute("data-tone"), badge.textContent])).toEqual([["warn", "1"]]);
-    expect(insights.getAttribute("aria-label")).toBe("Insights");
+    expect($(".tool-tip")).toBeNull();
+    await act(async () => $$(".rail-tool")[1]!.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    const tip = $(".tool-tip")!;
+    expect($$(".rail-tool")[1]!.hasAttribute("aria-describedby")).toBe(false);
+    expect([...tip.querySelectorAll('[role="meter"]')].map((meter) => meter.getAttribute("aria-label"))).toEqual(["Weekly window"]);
+    expect(tip.querySelector(".it-aside")?.textContent).toBe("data 34 m old");
+    expect($$(".rail .badge").map((badge) => [badge.getAttribute("data-tone"), badge.textContent])).toEqual([
+      ["warn", "1"],
+      ["fail", "!"],
+    ]);
   });
 
-  it("loads the usage report again when the Insights tooltip opens", async () => {
+  it("loads the usage report again when a tool's tooltip opens", async () => {
     const fake = fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) });
     await render(fake.bridge);
     const usageQueries = () => fake.query.mock.calls.filter(([q]) => q.type === "usage").length;
     expect(usageQueries()).toBe(1);
-    await act(async () => $(".insights")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+    await act(async () => $(".rail-tool-wrap")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
     await wait(TIP_OPEN_MS + 30);
     expect(usageQueries()).toBe(2);
   });
 
-  it("opens the AI CLIs settings from the tooltip, and the rail's Settings on its first page again", async () => {
+  it("opens the rail's Settings on its first page", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
-    await click($(".insights-tip .it-link")!);
-    expect($(".settings-entry[aria-current='page']")?.textContent).toBe("AI CLIs");
-    await click($(".settings-back")!);
     await click($('.rail button[aria-label="Settings"]')!);
     expect($(".settings-entry[aria-current='page']")?.textContent).toBe("Agents");
   });
 
-  it("opens a Today item from the tooltip in the drawer, leaving About so the drawer shows", async () => {
-    await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
-    await click($('.rail-user[aria-label="About Tokama"]')!);
-    expect($(".drawer")).toBeNull();
-    await click($(".insights-tip .it-title")!);
-    expect($(".drawer")).not.toBeNull();
-    expect(text(".main-header h1")).toBe("All work");
+  it("keeps the plain Insights icon, with no mark, until the setup or the usage finds an AI tool", async () => {
+    await render(fakeBridge(CONNECTED).bridge);
+    expect($(".rail-tools")).toBeNull();
+    expect($('.rail button[aria-label="Insights"]')).not.toBeNull();
+    await click($('.rail button[aria-label="Insights"]')!);
+    expect(text(".main-header h1")).toBe("Insights");
+    expect($('.rail button[aria-label="Insights"]')?.getAttribute("aria-current")).toBe("page");
   });
 
-  it("says usage is not loaded yet in the Insights tooltip until the engine answers", async () => {
-    await render(fakeBridge(CONNECTED).bridge);
-    expect($$(".rail .insights-tip .it-note").map((note) => note.textContent)).toEqual(["usage not loaded yet", "usage not loaded yet"]);
+  it("breathes the icon of the tool an agent works on, from the running items", async () => {
+    await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
+    // The sample's running items work on Local builder, which runs on Claude Code; Run checks has no agent.
+    const [claude, codex] = $$(".rail-tool");
+    expect(claude!.getAttribute("aria-label")).toMatch(/ · running: Local builder$/);
+    expect(claude!.querySelector('.rail-tool-mark[data-breathe="true"]')).not.toBeNull();
+    expect(claude!.querySelector(".rail-tool-dot")).not.toBeNull();
+    expect(codex!.querySelector("[data-breathe]")).toBeNull();
   });
 
   it("hides the item drawer on Insights, Settings and About, and reopens the same item on the board", async () => {
@@ -115,7 +123,7 @@ describe("App shell", () => {
     expect($(".drawer")).not.toBeNull();
     expect(title).toBeTruthy();
     for (const [label, leave] of [
-      ["Insights", () => click($('.rail button[aria-label="Insights"]')!)],
+      ["Insights", () => click($(".rail-tool")!)],
       ["About", () => click($('.rail-user[aria-label="About Tokama"]')!)],
       ["Settings", () => click($('.rail button[aria-label="Settings"]')!)],
     ] as const) {
@@ -144,7 +152,7 @@ describe("App shell", () => {
     expect(text(".expanded h1")).toBe(title);
     expect(text(".ex-back")).toBe("← All work");
 
-    await click($('.rail button[aria-label="Insights"]')!);
+    await click($(".rail-tool")!);
     expect($(".expanded")).toBeNull();
     await click($('.rail button[aria-label="Board"]')!);
     expect(text(".expanded h1"), "back in the full view after Insights").toBe(title);
@@ -165,7 +173,7 @@ describe("App shell", () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
     await click($(".pl-row")!);
     await click($('.drawer button[aria-label="Open full view"]')!);
-    await click($('.rail button[aria-label="Insights"]')!);
+    await click($(".rail-tool")!);
     await click($('.rail button[aria-label="Board"]')!);
     expect($(".expanded")).not.toBeNull();
     await click($(".new-work")!);
@@ -202,7 +210,7 @@ describe("App shell", () => {
   it("leaves focus on the rail button that hid the drawer, also after a round trip", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
     await click($(".pl-row")!);
-    const insights = $('.rail button[aria-label="Insights"]') as HTMLElement;
+    const insights = $(".rail-tool") as HTMLElement;
     for (let trip = 0; trip < 2; trip++) {
       insights.focus();
       await click(insights);
@@ -215,10 +223,10 @@ describe("App shell", () => {
 
   it("opens the Insights page from the rail and goes back with Board", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
-    await click($('.rail button[aria-label="Insights"]')!);
+    await click($(".rail-tool")!);
     expect(text(".main-header h1")).toBe("Insights");
-    expect($(".insights")?.hasAttribute("data-open")).toBe(false);
-    expect($('.rail button[aria-label="Insights"]')?.getAttribute("aria-current")).toBe("page");
+    expect($(".tool-tip")).toBeNull();
+    expect($(".rail-tools")?.getAttribute("aria-current")).toBe("page");
     expect($('.rail button[aria-label="Board"]')?.hasAttribute("aria-current")).toBe(false);
     expect($$(".ins-limit-tool").map((tool) => tool.textContent)).toEqual(["Claude CodeMAX", "Codex CLIPLUS", "OLOllama"]);
     await click($('.rail button[aria-label="Board"]')!);
@@ -229,7 +237,7 @@ describe("App shell", () => {
     const reply = (q: { type: string }) => (q.type === "usage" ? { ok: true as const, data: planReport } : undefined);
     const fake = fakeBridge(CONNECTED, { reply });
     await render(fake.bridge);
-    await click($('.rail button[aria-label="Insights"]')!);
+    await click($(".rail-tool")!);
     await click($$('[aria-label="AI tool"] [role="radio"]')[2]!);
     expect(fake.saveLayout).toHaveBeenLastCalledWith({ usageTool: "codex-cli" });
     await click($$('[aria-label="AI tool"] [role="radio"]')[0]!);
@@ -238,14 +246,14 @@ describe("App shell", () => {
     root = createRoot(container);
     const again = fakeBridge(CONNECTED, { reply });
     await act(async () => root.render(<App bridge={again.bridge} retryDelayMs={10} now={NOW} initial={{ ...DEFAULT_DESKTOP_STATE, usageTool: "ollama" }} />));
-    await click($('.rail button[aria-label="Insights"]')!);
+    await click($(".rail-tool")!);
     expect($('[aria-label="AI tool"] [aria-checked="true"]')?.getAttribute("aria-label")).toBe("Ollama");
   });
 
   it("opens the board and its New work composer from the Machine tab's empty state", async () => {
     const reply = (q: { type: string }) => (q.type === "machine" ? { ok: true as const, data: { ...machineReport, items: [] } } : q.type === "usage" ? { ok: true as const, data: planReport } : undefined);
     await render(fakeBridge(CONNECTED, { reply }).bridge);
-    await click($('.rail button[aria-label="Insights"]')!);
+    await click($(".rail-tool")!);
     await click($$('[role="tab"]').find((tab) => tab.textContent === "Machine")!);
     expect(text(".mc-empty")).toContain("No items running.");
     await click($(".mc-new")!);
@@ -253,17 +261,17 @@ describe("App shell", () => {
     expect($('form[aria-label="New work"]')?.getAttribute("data-expanded")).toBe("true");
   });
 
-  it("closes the Insights tooltip on Escape and brings it back when the pointer or focus returns", async () => {
-    await render(fakeBridge(CONNECTED).bridge);
-    const insights = $(".insights")!;
-    expect(insights.hasAttribute("data-open")).toBe(false);
-    await act(async () => insights.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
-    expect(insights.hasAttribute("data-open")).toBe(true);
+  it("closes a tool's tooltip on Escape and brings it back when the pointer or focus returns", async () => {
+    await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
+    const tool = $(".rail-tool")!;
+    expect($(".tool-tip")).toBeNull();
+    await act(async () => tool.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    expect($(".tool-tip")).not.toBeNull();
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(insights.hasAttribute("data-open")).toBe(false);
-    await act(async () => insights.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+    expect($(".tool-tip")).toBeNull();
+    await act(async () => tool.parentElement!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
     await wait(TIP_OPEN_MS + 30);
-    expect(insights.hasAttribute("data-open")).toBe(true);
+    expect($(".tool-tip")).not.toBeNull();
   });
 
   it("shows the needs-you count as an amber badge and no attention badge at zero", async () => {

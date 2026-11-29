@@ -6,7 +6,7 @@ import type { AiCliId, CliPlan, Setup, TemplateSummary, UsageReport } from "@tok
 import { formatDuration } from "../format/duration.js";
 import { clock, sameDay, stamp, weekday } from "../format/time.js";
 import { AI_CLIS, cliName, type CliIssue } from "../model.js";
-import { markOf, type Tone as StatusTone } from "../ui/status.js";
+import { BADGE_SYMBOLS, type BadgeSymbol, markOf, type Tone as StatusTone } from "../ui/status.js";
 
 /** A window at or above this share of its limit is high, then near it. */
 export const HIGH = 60;
@@ -53,10 +53,13 @@ export const levelOf = (usedPercent: number): Level => (usedPercent >= 100 ? "li
 export const LEVEL_TONE: Readonly<Record<Level, "pass" | Tone>> = { ok: "pass", high: "warn", near: "fail", limit: "fail" };
 /** The word beside the percentage; ok needs none. */
 export const LEVEL_WORD: Readonly<Record<Level, string | undefined>> = { ok: undefined, high: "high", near: `${WARN} near limit`, limit: `${FAIL} at limit` };
+/** The mark a tool's ring carries at the level: "!" near the limit, "✕" at it; none below. */
+export const LEVEL_MARK: Readonly<Record<Level, BadgeSymbol | undefined>> = { ok: undefined, high: undefined, near: BADGE_SYMBOLS.warning, limit: BADGE_SYMBOLS.failed };
 /** The level for a screen reader, after the percentage. */
 export const LEVEL_SPOKEN: Readonly<Record<Level, string>> = { ok: "ok", high: "high", near: "near limit", limit: "at limit" };
 
-export type CliAlert = "logged_out" | "not_installed" | "limit" | "near_limit";
+/** A login problem of an AI CLI. */
+export type CliAlert = CliIssue["kind"];
 
 /**
  * The windows that still say something about now: one whose reset time has passed is dropped,
@@ -64,43 +67,59 @@ export type CliAlert = "logged_out" | "not_installed" | "limit" | "near_limit";
  */
 export const liveWindows = (plan: CliPlan | undefined, now: number): CliPlan["windows"] => (plan?.windows ?? []).filter((w) => w.resetsAt === undefined || w.resetsAt > now);
 
-/** What the rail badge and the tooltip say about a CLI: a login problem first, then its windows. */
-export function cliAlert(plan: CliPlan | undefined, issue: CliIssue | undefined, now: number): CliAlert | undefined {
-  if (issue !== undefined) return issue.kind;
-  // By the shown (rounded) number, so the badge agrees with the meter.
-  const levels = liveWindows(plan, now).map((w) => levelOf(Math.round(w.usedPercent)));
-  return levels.includes("limit") ? "limit" : levels.includes("near") ? "near_limit" : undefined;
-}
-
 export const ALERT_TEXT: Readonly<Record<CliAlert, string>> = {
   logged_out: `${FAIL} logged out`,
   not_installed: `${FAIL} not found`,
-  limit: `${FAIL} at limit`,
-  near_limit: `${WARN} near limit`,
 };
-export const alertTone = (alert: CliAlert): Tone => (alert === "near_limit" ? "warn" : "fail");
 
 /**
- * The words behind the "!" on the Insights icon, or undefined when there is no mark: some AI CLI has a
- * window at its limit ("Claude Code weekly limit reached. Its steps cannot run until Wed 18:00."). Near a
- * limit, logged out and not found give none: the first is a forecast, the others show on Attention.
- * Of a CLI's windows at the limit, the one that resets last decides the time; a window without a reset
- * time leaves it out. Two CLIs at their limits give two sentences.
+ * A window as a phrase: "weekly", a scoped "Fable weekly", "5-hour", "session"; the older "Weekly · Opus"
+ * reads "Opus weekly".
  */
-export function railBadge(usage: UsageReport | undefined, issues: readonly CliIssue[], now: number): string | undefined {
-  const causes = AI_CLIS.flatMap((cli) => {
-    const plan = usage?.clis.find((entry) => entry.cliId === cli.id);
-    if (cliAlert(plan, issues.find((issue) => issue.cliId === cli.id), now) !== "limit") return [];
-    const full = liveWindows(plan, now).filter((w) => levelOf(Math.round(w.usedPercent)) === "limit");
-    const last = full.reduce((a, b) => (a.resetsAt === undefined || (b.resetsAt !== undefined && a.resetsAt >= b.resetsAt) ? a : b));
-    // "Weekly" reads "weekly", a scoped "Fable weekly" stays, the older "Weekly · Opus" reads "Opus weekly".
-    const short = windowShort(last);
-    const named = /^Weekly · (.+)$/.exec(short);
-    const name = named !== null ? `${named[1]} weekly` : last.scope === undefined ? short.charAt(0).toLowerCase() + short.slice(1) : short;
-    const until = last.resetsAt === undefined ? "the limit resets" : sameDay(last.resetsAt, now) ? clock(last.resetsAt) : resetWhen(last.resetsAt, now);
-    return [`${cli.name} ${name} limit reached. Its steps cannot run until ${until}.`];
-  });
-  return causes.length === 0 ? undefined : causes.join(" ");
+export function windowWords(w: Pick<PlanWindow, "window" | "scope">): string {
+  const short = windowShort(w);
+  const named = /^Weekly · (.+)$/.exec(short);
+  return named !== null ? `${named[1]} weekly` : w.scope === undefined ? short.charAt(0).toLowerCase() + short.slice(1) : short;
+}
+
+/** Why a tool's ring shows no percentage. */
+export type NoReading = "logged_out" | "not_installed" | "loading" | "local" | "pay_per_use" | "unknown";
+
+/** What a tool's ring in the rail shows: its fullest live window, or why there is no reading. */
+export type Ring =
+  | { readonly kind: "reading"; /** The shown (rounded) percentage. */ readonly percent: number; readonly level: Level; readonly window: PlanWindow }
+  | { readonly kind: "none"; readonly why: NoReading };
+
+/**
+ * The ring of one AI tool: its fullest live window by the rounded percentage the tooltip shows (the
+ * first of equal ones), so a scoped window at its limit counts too: any full window stops steps. A
+ * login problem, a local or pay-per-use tool, a report that is not loaded and a tool without windows
+ * have no reading.
+ */
+export function ringOf(cliId: AiCliId, plan: CliPlan | undefined, issue: CliIssue | undefined, usage: UsageReport | undefined, now: number): Ring {
+  if (issue !== undefined) return { kind: "none", why: issue.kind };
+  if (usage === undefined) return { kind: "none", why: "loading" };
+  if (cliId === "ollama") return { kind: "none", why: "local" };
+  if (isPayPerUse(plan)) return { kind: "none", why: "pay_per_use" };
+  let fullest: { readonly window: PlanWindow; readonly percent: number } | undefined;
+  for (const window of liveWindows(plan, now)) {
+    const percent = Math.round(window.usedPercent);
+    if (fullest === undefined || percent > fullest.percent) fullest = { window, percent };
+  }
+  return fullest === undefined ? { kind: "none", why: "unknown" } : { kind: "reading", ...fullest, level: levelOf(fullest.percent) };
+}
+
+/**
+ * What follows the tool's name when a window is at its limit: "weekly limit reached. Its steps cannot
+ * run until Wed 18:00." Of the windows at the limit, the one that resets last decides the time; a window
+ * without a reset time leaves it out.
+ */
+export function limitTail(plan: CliPlan | undefined, now: number): string | undefined {
+  const full = liveWindows(plan, now).filter((w) => levelOf(Math.round(w.usedPercent)) === "limit");
+  if (full.length === 0) return undefined;
+  const last = full.reduce((a, b) => (a.resetsAt === undefined || (b.resetsAt !== undefined && a.resetsAt >= b.resetsAt) ? a : b));
+  const until = last.resetsAt === undefined ? "the limit resets" : sameDay(last.resetsAt, now) ? clock(last.resetsAt) : resetWhen(last.resetsAt, now);
+  return `${windowWords(last)} limit reached. Its steps cannot run until ${until}.`;
 }
 
 /** "data 34 m old" once the data is older than a few minutes. */
@@ -192,14 +211,13 @@ export function usageTools(report: UsageReport, setup: Setup | undefined): reado
 }
 
 /**
- * The AI CLIs the rail tooltip lists: the page's list, plus any CLI with a login problem. Before the
- * usage loads, those the setup finds installed. Never empty: Claude Code stands alone then.
+ * The AI tools the rail shows, one icon each: the page's list, plus any tool with a login problem.
+ * Before the usage loads, those the setup finds installed. Empty when nothing is set up.
  */
-export function tipTools(usage: UsageReport | undefined, setup: Setup | undefined, issues: readonly CliIssue[]): readonly AiCliId[] {
+export function railTools(usage: UsageReport | undefined, setup: Setup | undefined, issues: readonly CliIssue[]): readonly AiCliId[] {
   const listed = new Set<AiCliId>(usage === undefined ? (setup?.health.clis ?? []).filter((health) => health.installed).map((health) => health.cliId) : usageTools(usage, setup));
   for (const issue of issues) listed.add(issue.cliId);
-  const ids = AI_CLIS.map((cli) => cli.id).filter((id) => listed.has(id));
-  return ids.length > 0 ? ids : ["claude-code"];
+  return AI_CLIS.map((cli) => cli.id).filter((id) => listed.has(id));
 }
 
 /** The colour of an AI tool's bars: by the place the tool has in the list, never by the amount. Further tools stay grey. */

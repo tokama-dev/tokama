@@ -298,59 +298,98 @@
   overflow-wrap: anywhere;
 }
 
-/* Rail: the Insights tooltip */
+/* Rail: the AI tool buttons and their tooltips */
 
-.insights {
+.rail-tools {
+  display: flex;
   flex: none;
-  anchor-name: --insights;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  border-radius: var(--radius-md);
 }
 
-/* Fixed and anchored to the button, so the scrolling rail does not clip it. Too tall for the space
-   below the button, it sits on the window's bottom edge instead; taller than the window, it scrolls. */
-.insights-tip {
-  position: fixed;
-  position-anchor: --insights;
-  top: anchor(top);
-  left: anchor(right);
-  position-try-fallbacks: --insights-tip-up;
-  margin: calc(-1 * var(--space-6)) 0 0 var(--space-10);
-  z-index: 9;
-  display: none;
-  width: 380px;
+/* While Insights is open the group is the current page: one raised ground behind every tool. */
+.rail-tools[aria-current="page"] {
+  background: var(--raised);
+  box-shadow: 0 0 0 2px var(--raised);
+  color: var(--text);
 }
 
-@position-try --insights-tip-up {
+.rail-tool-wrap {
+  flex: none;
+}
+
+.rail-tool .ring-meter {
+  position: absolute;
+  inset: 4px;
+  width: 32px;
+  height: 32px;
+}
+
+.rail-tool-mark {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+/* A mark on a tool sits a little further out than on the other buttons and keeps the rail's ground round it, so it reads over the ring. */
+.rail-tool .badge {
+  top: -1px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  line-height: 14px;
+  box-shadow: 0 0 0 2px var(--ground);
+}
+
+.rail-tools[aria-current="page"] .rail-tool .badge {
+  box-shadow: 0 0 0 2px var(--raised);
+}
+
+/* The agent works on this tool: a still blue dot, so it also shows when the icon does not breathe. */
+.rail-tool-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--live);
+  box-shadow: 0 0 0 2px var(--ground);
+}
+
+.rail-tools[aria-current="page"] .rail-tool-dot {
+  box-shadow: 0 0 0 2px var(--raised);
+}
+
+/* The tool's tooltip: text only, to the right of the icon, level with its top; where there is no room below, level with its bottom; where there is room for neither, held on the window's bottom edge. */
+@position-try --tool-tip-pinned {
   top: auto;
   bottom: 8px;
-  margin: 0 0 0 var(--space-10);
 }
 
-/* Bridges the gap to the button, so the pointer can move onto the tooltip. */
-.insights-tip::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -12px;
-  width: 12px;
+.tooltip.tool-tip[popover] {
+  top: anchor(top);
+  bottom: auto;
+  left: calc(anchor(right) + 8px);
+  width: 300px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: var(--space-14) var(--space-16);
+  position-try-fallbacks: flip-block, --tool-tip-pinned;
 }
 
-.insights[data-open] .insights-tip {
-  display: block;
-}
-
-/* The scrolling is inside, so the bridge above stays outside the tooltip's clip. */
-.it-scroll {
+.tool-tip-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-14);
-  max-height: calc(100vh - 18px);
-  overflow-y: auto;
-  box-sizing: border-box;
-  padding: var(--space-16);
+  gap: var(--space-12);
 }
 
-.insights-tip p {
+.tool-tip p {
   margin: 0;
 }
 

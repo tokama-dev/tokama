@@ -237,12 +237,13 @@ describe("a view with no work at all", () => {
 describe("an AI CLI that is logged out", () => {
   const codex = [{ cliId: "codex-cli", kind: "logged_out" }] as const;
 
-  it("shows it on the Attention icon alone, with no count, and names the CLI in the Insights tooltip", async () => {
+  it("shows it on the Attention icon alone, with no count, and names the CLI on its own rail icon", async () => {
     await mount(fakeBridge(CONNECTED), { cliIssues: codex });
-    // Said once: Insights has no mark for it, and Attention is the mark itself.
+    // Said once: the tool's ring has no mark for it, and Attention is the mark itself.
     expect($$(".badge").map((badge) => [badge.getAttribute("data-tone"), badge.textContent])).toEqual([["warn", "1"]]);
-    // The only AI CLI the setup knows of is the one with the issue, so it has the single-CLI layout.
-    expect($(".rail .insights-tip .it-status")?.textContent).toBe("Codex CLI✕ logged out");
+    // The only AI CLI the setup knows of is the one with the issue: its icon has a dashed ring.
+    expect($$(".rail-tool").map((tool) => tool.getAttribute("aria-label"))).toEqual(["Codex CLI · logged out"]);
+    expect($(".rail-tool .ring-none")).not.toBeNull();
     expect($('.rail button[aria-label="Attention · Codex CLI is logged out"]')).not.toBeNull();
   });
 

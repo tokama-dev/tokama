@@ -37,6 +37,10 @@ const MARKS = {
 
 export type Status = keyof typeof MARKS;
 
+/** The two symbols a Badge may carry in place of a count: a warning's and a failure's. */
+export const BADGE_SYMBOLS = { warning: MARKS.warning.symbol, failed: MARKS.failed.symbol } as const;
+export type BadgeSymbol = (typeof BADGE_SYMBOLS)[keyof typeof BADGE_SYMBOLS];
+
 /** The mark of a status, with its own word when the screen says it differently ("merged", "1 problem"). */
 export function markOf(status: Status, word?: string): Mark {
   const base: Mark = MARKS[status];

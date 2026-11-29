@@ -1,7 +1,7 @@
 /* The Insights page and the rail tooltip's usage lines. Colours come from theme.css tokens only. */
 
 .insights-page .muted,
-.insights-tip .muted {
+.tool-tip .muted {
   color: var(--muted);
 }
 
@@ -592,7 +592,7 @@
   white-space: nowrap;
 }
 
-/* Rail tooltip: each AI CLI's status and Plan, Today, today's totals and the footer. */
+/* Rail tooltip of one AI tool: its status, who works on it now and its Plan. */
 
 .it-block {
   display: flex;
@@ -615,8 +615,7 @@
   color: var(--text);
 }
 
-.it-status-line,
-.it-total-name {
+.it-status-line {
   font-size: var(--text-md);
   color: var(--muted);
 }
@@ -653,131 +652,36 @@
   color: var(--muted);
 }
 
-/* Why the icon shows its "!": the first line of the rail tooltip. */
+/* Why the tool's ring shows its "✕": the first line of its tooltip. */
 .it-cause {
   margin: 0;
-  color: var(--warn);
+  color: var(--fail);
   font-weight: 600;
 }
 
-.insights-tip .ins-window {
+.tool-tip .ins-window {
   gap: var(--space-4);
 }
 
-.insights-tip .ins-window-head {
+.tool-tip .ins-window-head {
   font-size: var(--text-base);
 }
 
-.insights-tip .ins-pct {
+.tool-tip .ins-pct {
   font-size: var(--text-body);
 }
 
-.insights-tip .ins-reset {
+.tool-tip .ins-reset {
   font-size: var(--text-sm);
 }
 
-/* With two or more AI CLIs: one block each; the login and version sit at the right of the name and wrap under it when short of room. */
-.it-cli {
-  gap: var(--space-6);
-}
-
-.it-first {
-  padding-top: 0;
-  border-top: 0;
-}
-
-.it-cli-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2) var(--space-8);
-}
-
-.it-cli-status {
-  margin-left: auto;
+/* The agents working on the tool now: a still blue dot, as on the icon. */
+.it-running {
+  margin: 0;
   font-size: var(--text-md);
-  color: var(--muted);
-}
-
-.it-items {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 52px 56px;
-  gap: 1px var(--space-10);
-  align-items: baseline;
-}
-
-.it-item {
-  display: contents;
-}
-
-.it-title {
-  padding: 0;
-  overflow: hidden;
-  font-size: var(--text-base);
   color: var(--text-2);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.it-title:hover {
-  color: var(--text);
-  text-decoration: underline;
-}
-
-.it-tokens,
-.it-time {
-  font-size: var(--text-md);
-  text-align: right;
-}
-
-.it-tokens {
-  color: var(--text);
-}
-
-.it-time {
-  color: var(--muted);
-}
-
-.it-agents {
-  grid-column: 1 / 4;
-  margin-bottom: var(--space-6);
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-
-.it-items .it-note {
-  grid-column: 1 / 4;
-}
-
-.it-totals {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-4) var(--space-10);
-}
-
-.it-total {
-  color: var(--text);
-  text-align: right;
-}
-
-.it-total-parts {
-  grid-column: 1 / 3;
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-
-.it-foot {
-  display: flex;
-  align-items: center;
-  gap: var(--space-10);
-  font-size: var(--text-md);
-  color: var(--muted);
-}
-
-.it-link {
-  padding: 0;
-  margin-left: auto;
-  color: var(--link);
-  white-space: nowrap;
+.it-live {
+  color: var(--live);
 }

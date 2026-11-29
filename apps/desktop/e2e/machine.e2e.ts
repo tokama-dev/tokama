@@ -16,7 +16,7 @@ const seedWideSidebar = (home: string): void => {
 flow("shows the Machine tab on sample readings: the whole machine, the running items by item, and the chart with its two-value tooltip", async ({ page, resize, screenshot }) => {
   // Tall enough to show the whole tab in one screenshot.
   await resize(1440, 1250);
-  await page.locator('.rail button[aria-label="Insights"]').click();
+  await page.locator(".rail-tool").first().click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
   await page.getByRole("tab", { name: "Machine" }).click();
   await page.getByRole("tab", { name: "Machine", selected: true }).waitFor();
@@ -70,7 +70,7 @@ flow(
   "breaks the facts of a row between facts, not inside one, when the sample's longest workflow and step names do not fit on a line",
   async ({ page, resize }) => {
     await resize(1040, 1350);
-    await page.locator('.rail button[aria-label="Insights"]').click();
+    await page.locator(".rail-tool").first().click();
     await page.getByRole("tab", { name: "Machine" }).click();
     const row = page.locator(".mc-item", { hasText: "Checkout latency spike" });
     await row.waitFor();
@@ -88,7 +88,7 @@ flow(
 );
 
 flow("stops reading the machine while the window is hidden, and reads again at once when it shows", async ({ page }) => {
-  await page.locator('.rail button[aria-label="Insights"]').click();
+  await page.locator(".rail-tool").first().click();
   await page.getByRole("tab", { name: "Machine" }).click();
   await page.locator(".mc-summary").waitFor();
   const asOf = () => page.locator("#mc-now-title + span .mono").innerText();
@@ -112,7 +112,7 @@ flow("stops reading the machine while the window is hidden, and reads again at o
 flow(
   "reads the real machine with no item running: the whole machine, a chart that starts now, and only the engine in the table",
   async ({ page, screenshot }) => {
-    await page.locator('.rail button[aria-label="Insights"]').click();
+    await page.locator(".rail-tool").first().click();
     await page.getByRole("tab", { name: "Machine" }).click();
     // The first reading takes a moment: the engine needs two to tell the CPU load.
     await page.locator(".mc-summary").waitFor({ timeout: 30_000 });
@@ -130,7 +130,7 @@ flow(
 );
 
 flow("a tab chosen with the mouse shows no focus ring; one reached with the arrow keys does", async ({ page }) => {
-  await page.locator('.rail button[aria-label="Insights"]').click();
+  await page.locator(".rail-tool").first().click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();
   await page.getByRole("tab", { name: "Machine" }).click();
   await page.getByRole("tab", { name: "Machine", selected: true }).waitFor();
@@ -148,7 +148,7 @@ flow("a tab chosen with the mouse shows no focus ring; one reached with the arro
 flow("on a page that scrolls, the Machine tab keeps equal gaps left and right, with no content under the scroll bar", async ({ page, resize, screenshot }) => {
   for (const [name, width] of [["default", 1000], ["narrow", 760]] as const) {
     await resize(width, 600);
-    await page.locator('.rail button[aria-label="Insights"]').click();
+    await page.locator(".rail-tool").first().click();
     await page.getByRole("tab", { name: "Machine" }).click();
     await expect.poll(() => page.locator("svg.mc-svg").count(), { message: "CPU and memory charts" }).toBe(2);
     await expect.poll(() => page.locator(".mc-table tbody .mc-item").count()).toBeGreaterThan(0);

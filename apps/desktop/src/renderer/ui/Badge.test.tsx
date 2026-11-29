@@ -36,6 +36,11 @@ describe("Badge", () => {
     expect(container.querySelector(".badge")).toBeNull();
   });
 
+  it("draws a meter's level in red, with a ! or a ✕ in place of the count", () => {
+    render(<Badge count={1} tone="fail" symbol="✕" />);
+    expect([container.querySelector(".badge")?.textContent, container.querySelector(".badge")?.getAttribute("data-tone"), container.querySelector(".badge")?.getAttribute("aria-hidden")]).toEqual(["✕", "fail", "true"]);
+  });
+
   it("shows a ! instead of the count when given one", () => {
     render(<Badge count={1} tone="warn" symbol="!" />);
     expect(container.querySelector(".badge")?.textContent).toBe("!");

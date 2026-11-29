@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
+import type { UsageReport } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { updateChip } from "../../shared/update.js";
-import { ITEMS, NOW, setup } from "../testing/sample.js";
+import { NOW, setup } from "../testing/sample.js";
 import { atLimit, planReport } from "../testing/usage.js";
 import { Rail, TIP_CLOSE_MS, TIP_OPEN_MS } from "./Rail.js";
 
@@ -29,291 +30,299 @@ function render(props: Partial<Parameters<typeof Rail>[0]> = {}) {
     ),
   );
 }
-/** The plan report as one AI CLI: Claude Code alone, with nothing run through another tool. */
-const claudeOnly = (() => {
-  const report = { ...planReport, clis: planReport.clis.filter((cli) => cli.cliId === "claude-code") };
-  delete report.week;
-  return report;
-})();
-const insights = () => container.querySelector(".insights")!;
-const fire = (type: string) => act(() => void insights().dispatchEvent(new (type.startsWith("focus") ? FocusEvent : MouseEvent)(type, { bubbles: true, relatedTarget: document.body })));
 
-describe("Rail: Insights tooltip", () => {
-  afterEach(() => void vi.useRealTimers());
-  const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
-  const open = () => insights().hasAttribute("data-open");
+/** The plan report with Codex CLI's one window at `percent`. */
+const codexAt = (percent: number): UsageReport => ({ ...planReport, clis: planReport.clis.map((cli) => (cli.cliId === "codex-cli" ? { ...cli, windows: [{ window: "seven_day", usedPercent: percent, resetsAt: NOW + 3_600_000 }] } : cli)) }) as UsageReport;
+const health = { ...setup.health, clis: [{ cliId: "claude-code" as const, installed: true, loggedIn: true, version: "2.1.331" }, { cliId: "codex-cli" as const, installed: true, loggedIn: true, version: "0.142.0" }] };
 
-  it("stays open while the pointer or the focus holds it, and says so once when neither does", () => {
-    vi.useFakeTimers();
-    const onInsightsTip = vi.fn<(shown: boolean) => void>();
-    render({ onInsightsTip });
-    fire("mouseover");
-    fire("focusin");
-    fire("mouseout");
-    expect(onInsightsTip.mock.calls).toEqual([[true]]);
-    fire("focusout");
-    wait(TIP_CLOSE_MS);
-    expect(onInsightsTip.mock.calls).toEqual([[true], [false]]);
-    expect(open()).toBe(false);
-  });
+/** The rail button whose name starts with `name`. */
+const button = (name: string) => [...container.querySelectorAll<HTMLButtonElement>(".rail button")].find((el) => el.getAttribute("aria-label")?.startsWith(name))!;
+const mark = (name: string) => button(name).querySelector(".badge")?.textContent ?? null;
+const tools = () => [...container.querySelectorAll<HTMLButtonElement>(".rail-tool")];
+const wrapOf = (name: string) => button(name).parentElement!;
+const tipOf = () => container.querySelector<HTMLElement>('[role="tooltip"].tool-tip');
+const meters = (parent: ParentNode) => [...parent.querySelectorAll('[role="meter"]')].map((meter) => [meter.getAttribute("aria-label"), meter.getAttribute("aria-valuetext")]);
+const hover = (name: string) => act(() => void wrapOf(name).dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: document.body })));
+const leaveTo = (name: string, to: Element) => act(() => void wrapOf(name).dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: to })));
+const focus = (name: string) => act(() => void button(name).dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+const blur = (name: string) => act(() => void button(name).dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body })));
+const escape = () => act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
-  it("closes when the Insights page opens, and stays closed there whatever the pointer does", () => {
-    vi.useFakeTimers();
-    const onInsightsTip = vi.fn<(shown: boolean) => void>();
-    render({ onInsightsTip });
-    fire("mouseover");
-    fire("focusin");
-    expect(open()).toBe(true);
-    render({ onInsightsTip, insightsOpen: true });
-    expect(open()).toBe(false);
-    expect(onInsightsTip.mock.calls).toEqual([[true], [false]]);
-    // The browser re-sends enter events at an edge, and a focus can come back: nothing opens it.
-    for (let i = 0; i < 5; i++) {
-      fire("mouseout");
-      fire("mouseover");
-      fire("focusin");
-      wait(TIP_OPEN_MS * 2);
-      expect(open()).toBe(false);
-    }
-    expect(onInsightsTip.mock.calls).toEqual([[true], [false]]);
-    // Leaving the page and coming back with the pointer opens it again.
-    fire("mouseout");
-    fire("focusout");
-    render({ onInsightsTip, insightsOpen: false });
-    fire("mouseover");
-    wait(TIP_OPEN_MS);
-    expect(open()).toBe(true);
-  });
-
-  it("opens after the pointer rests, and does not flicker on the enter and leave events an edge sends", () => {
-    vi.useFakeTimers();
-    const onInsightsTip = vi.fn<(shown: boolean) => void>();
-    render({ onInsightsTip });
-    fire("mouseover");
-    expect(open()).toBe(false);
-    wait(TIP_OPEN_MS);
-    expect(open()).toBe(true);
-    // The pointer stays on Insights, but the browser reports it leaving and coming back again and again.
-    for (let i = 0; i < 20; i++) {
-      fire("mouseout");
-      wait(TIP_CLOSE_MS / 4);
-      expect(open()).toBe(true);
-      fire("mouseover");
-      wait(TIP_CLOSE_MS / 4);
-    }
-    // A data refresh while it shows keeps the same tooltip element.
-    const tip = container.querySelector(".insights-tip");
-    render({ onInsightsTip, usage: planReport });
-    expect(container.querySelector(".insights-tip")).toBe(tip);
-    expect(open()).toBe(true);
-    expect(onInsightsTip.mock.calls).toEqual([[true]]);
-    fire("mouseout");
-    wait(TIP_CLOSE_MS);
-    expect(open()).toBe(false);
-    expect(onInsightsTip.mock.calls).toEqual([[true], [false]]);
-  });
-
-  it("opens on focus after an Escape pressed while nothing held it", () => {
+describe("Rail: the AI tools", () => {
+  it("shows one button per AI tool in the app's order, each named by its ring", () => {
     render();
-    act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    fire("focusin");
-    expect(open()).toBe(true);
+    expect(container.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("AI tools");
+    expect(tools().map((tool) => tool.getAttribute("aria-label"))).toEqual([
+      "Claude Code · 82% of the weekly window used, near limit",
+      "Codex CLI · 30% of the weekly window used",
+      "Ollama · runs on this machine, no plan limit",
+    ]);
+    // They stand at the bottom of the rail, directly above the user button.
+    const children = [...container.querySelector(".rail")!.children];
+    expect(children.at(-1)?.classList.contains("rail-user")).toBe(true);
+    expect(children.at(-2)?.classList.contains("rail-tools")).toBe(true);
+    expect(button("Insights")).toBeUndefined();
   });
 
-  it("hands focus back to Insights when Escape closes the tooltip from inside it", () => {
-    render();
-    fire("focusin");
-    const link = container.querySelector<HTMLButtonElement>(".insights-tip .it-link")!;
-    link.focus();
-    act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    expect(open()).toBe(false);
-    expect(document.activeElement).toBe(container.querySelector('.rail button[aria-label="Insights"]'));
+  it("keeps the plain Insights icon, without a mark, while no AI tool is set up or the setup is not loaded", () => {
+    render({ usage: undefined, setup: undefined });
+    expect(tools()).toEqual([]);
+    expect(container.querySelector(".rail-tools")).toBeNull();
+    expect([button("Insights").getAttribute("aria-label"), mark("Insights"), button("Insights").hasAttribute("aria-current")]).toEqual(["Insights", null, false]);
+    // It stands in the tools' place, directly above the user button.
+    expect(button("Insights").nextElementSibling?.classList.contains("rail-user")).toBe(true);
+    const onInsights = vi.fn();
+    render({ usage: undefined, setup, onInsights, insightsOpen: true });
+    expect(button("Insights").getAttribute("aria-current")).toBe("page");
+    act(() => button("Insights").click());
+    expect(onInsights).toHaveBeenCalledOnce();
+    // The setup finds one tool: its icon takes the place.
+    render({ usage: undefined, setup: { ...setup, health: { ...setup.health, clis: health.clis.slice(0, 1) } } });
+    expect(tools().map((tool) => tool.getAttribute("aria-label"))).toEqual(["Claude Code · usage not loaded yet"]);
   });
 
-  it("does not open for a pointer that only passes over Insights", () => {
-    vi.useFakeTimers();
-    render();
-    fire("mouseover");
-    wait(TIP_OPEN_MS / 2);
-    fire("mouseout");
-    wait(TIP_OPEN_MS);
-    expect(open()).toBe(false);
+  describe("the ring", () => {
+    const ring = (name: string) => button(name).querySelector<SVGElement>(".ring-meter")!;
+    const pill = (name: string) => button(name).querySelector(".badge");
+
+    it("fills grey below 60%, amber from 60%, and red from 80% with a ! and at 100% with a ✕", () => {
+      const rows = [
+        [36, "pass", null],
+        [59.4, "pass", null],
+        [68, "warn", null],
+        [84, "fail", "!"],
+        [99.6, "fail", "✕"],
+        [100, "fail", "✕"],
+      ] as const;
+      for (const [percent, tone, symbol] of rows) {
+        render({ usage: codexAt(percent) });
+        expect([percent, ring("Codex CLI").getAttribute("data-tone"), pill("Codex CLI")?.textContent ?? null]).toEqual([percent, tone, symbol]);
+        if (symbol !== null) expect(pill("Codex CLI")?.getAttribute("data-tone")).toBe("fail");
+      }
+    });
+
+    it("draws the arc to the rounded percentage, never shorter than a dot, and none at 0%", () => {
+      const arc = (percent: number) => {
+        render({ usage: codexAt(percent) });
+        return ring("Codex CLI").querySelector(".ring-arc")?.getAttribute("stroke-dasharray") ?? null;
+      };
+      expect([arc(36), arc(1), arc(100), arc(0)]).toEqual(["36 64", "3 97", "100 0", null]);
+    });
+
+    it("draws a dashed ring and no mark for a tool with no reading, whatever its last reading was", () => {
+      render({ usage: atLimit, issues: [{ cliId: "claude-code", kind: "logged_out" }] });
+      for (const name of ["Claude Code", "Ollama"]) {
+        expect(ring(name).querySelector(".ring-none")).not.toBeNull();
+        expect(ring(name).querySelector(".ring-arc")).toBeNull();
+        expect(pill(name)).toBeNull();
+      }
+      expect(button("Claude Code").getAttribute("aria-label")).toBe("Claude Code · logged out");
+      expect(ring("Codex CLI").querySelector(".ring-arc")).not.toBeNull();
+    });
+
+    it("hides the ring and the mark from screen readers: the button's name has them", () => {
+      render({ usage: atLimit });
+      expect(ring("Claude Code").getAttribute("aria-hidden")).toBe("true");
+      expect(pill("Claude Code")?.getAttribute("aria-hidden")).toBe("true");
+      expect(button("Claude Code").getAttribute("aria-label")).toBe("Claude Code · weekly limit reached. Its steps cannot run until Thu 09:00.");
+    });
+
+    it("marks a ring with a meter's red, never the amber of something you have to do", () => {
+      // Claude Code at 82% is the only mark in the rail: no call to act, so no amber.
+      render({ needsYou: 0 });
+      expect([...container.querySelectorAll(".rail .badge")].map((badge) => [badge.textContent, badge.getAttribute("data-tone")])).toEqual([["!", "fail"]]);
+    });
   });
 
-  it("drops a window past its reset time from the badge and the tooltip, even when the report is old", () => {
-    const report = { ...planReport, clis: planReport.clis.map((cli) => ({ ...cli, windows: cli.windows.map((w) => ({ ...w, resetsAt: NOW - 1 })) })) };
-    render({ usage: report });
-    expect(container.querySelector(".insights .badge")).toBeNull();
-    expect(container.querySelector(".insights-tip")?.textContent).not.toContain("82%");
+  describe("an agent working on a tool", () => {
+    const running = new Map([["claude-code" as const, ["Builder", "Reviewer"]]]);
+
+    it("breathes the icon and shows a still dot only on the tool that works", () => {
+      render({ running });
+      const mark = (name: string) => button(name).querySelector(".rail-tool-mark");
+      expect(mark("Claude Code")?.getAttribute("data-breathe")).toBe("true");
+      expect(button("Claude Code").querySelector(".rail-tool-dot")).not.toBeNull();
+      expect(button("Claude Code").querySelector(".rail-tool-dot")?.getAttribute("aria-hidden")).toBe("true");
+      // The ring does not move: the breathing is on the icon alone.
+      expect(button("Claude Code").querySelector(".ring-meter")?.closest("[data-breathe]")).toBeNull();
+      for (const name of ["Codex CLI", "Ollama"]) {
+        expect(mark(name)?.hasAttribute("data-breathe")).toBe(false);
+        expect(button(name).querySelector(".rail-tool-dot")).toBeNull();
+      }
+      expect(button("Claude Code").getAttribute("aria-label")).toBe("Claude Code · 82% of the weekly window used, near limit · running: Builder, Reviewer");
+    });
+
+    it("stops with the last agent", () => {
+      render({ running });
+      render({ running: new Map() });
+      expect(container.querySelector("[data-breathe]")).toBeNull();
+      expect(container.querySelector(".rail-tool-dot")).toBeNull();
+    });
   });
 
-  describe("with two or more AI CLIs", () => {
-    const health = { ...setup.health, clis: [{ cliId: "claude-code" as const, installed: true, loggedIn: true, version: "2.1.331" }, { cliId: "codex-cli" as const, installed: true, loggedIn: true, version: "0.142.0" }] };
-    const withHealth = { setup: { ...setup, health } };
-    const blocks = () => [...container.querySelectorAll(".insights-tip .it-cli")];
-    const head = (block: Element | undefined) => block?.querySelector(".it-cli-head")?.textContent;
-    const meters = (block: Element | undefined) => [...(block?.querySelectorAll('[role="meter"]') ?? [])].map((meter) => [meter.getAttribute("aria-label"), meter.getAttribute("aria-valuetext")]);
+  describe("the tooltip", () => {
+    afterEach(() => void vi.useRealTimers());
 
-    it("draws one block per AI CLI, in the app's order, with its status and a compact meter per window", () => {
-      render({ usage: planReport, ...withHealth });
-      expect(container.querySelector(".insights-tip .it-status")).toBeNull();
-      expect(container.querySelector('.insights-tip [aria-label="Plan"]')).toBeNull();
-      // Ollama has runs in the report, so the page lists it too, with the engine's note in place of windows.
-      const [claude, codex, ollama] = blocks();
-      expect(blocks().map((block) => block.getAttribute("aria-label"))).toEqual(["Claude Code", "Codex CLI", "Ollama"]);
-      expect(head(claude)).toBe("Claude Code✓ logged in · 2.1.331");
-      expect(head(codex)).toBe("Codex CLI✓ logged in · 0.142.0 · data 34 m old");
-      expect(ollama?.querySelector(".it-note")?.textContent).toBe("Local models have no plan limit.");
-      // No login is claimed for a local runtime.
-      expect(head(ollama)).toBe("OLOllamaruns on this machine");
-      expect(meters(claude)).toEqual([
-        ["Claude Code Session window", "36%, ok"],
-        ["Claude Code Weekly window", "82%, near limit"],
-        ["Claude Code Fable weekly window", "47%, ok"],
+    it("opens on keyboard focus with the tool's login, version and one meter per window, and closes on Escape", () => {
+      render({ setup: { ...setup, health } });
+      focus("Claude Code");
+      const tip = tipOf()!;
+      // The button's own name already carries the limit sentence, so the tooltip is not read a second time.
+      expect(button("Claude Code").hasAttribute("aria-describedby")).toBe(false);
+      expect(tip.querySelector(".it-head")?.textContent).toBe("Claude Code");
+      expect(tip.querySelector(".it-status-line")?.textContent).toBe("✓ logged in · version 2.1.331");
+      expect(meters(tip)).toEqual([
+        ["Session window", "36%, ok"],
+        ["Weekly window", "82%, near limit"],
+        ["Fable weekly window", "47%, ok"],
       ]);
-      expect(meters(codex)).toEqual([["Codex CLI Weekly window", "30%, ok"]]);
-      // Two lines per window: name, level word, reset time and percentage, then the bar. No share text.
-      expect([...claude!.querySelectorAll(".ins-window-head")].map((line) => line.textContent)).toEqual(["Session· resets 17:1036%", "Weekly! near limit· resets Thu 23 Oct 09:0082%", "Fable weekly· resets Thu 23 Oct 09:0047%"]);
-      expect(claude!.querySelector("p.ins-reset")).toBeNull();
-      expect([...codex!.querySelectorAll(".ins-window-head")].map((line) => line.textContent)).toEqual(["Weekly· resets Sat 25 Oct 06:0030%"]);
+      expect(tip.querySelector(".it-cause")).toBeNull();
+      escape();
+      expect(tipOf()).toBeNull();
+      // Focus coming back opens it again.
+      blur("Claude Code");
+      focus("Claude Code");
+      expect(tipOf()).not.toBeNull();
     });
 
-    it("keeps an AI CLI without plan windows, with one grey line where the meters would be (#499)", () => {
-      const codexNoWindows = { ...claudeOnly, clis: [...claudeOnly.clis, { cliId: "codex-cli" as const, windows: [] }] };
-      render({ usage: codexNoWindows, ...withHealth });
-      const [claude, codex] = blocks();
-      expect(meters(claude)).toHaveLength(3);
-      expect(head(codex)).toBe("Codex CLI✓ logged in · 0.142.0");
-      expect(meters(codex)).toEqual([]);
-      expect(codex!.querySelector(".it-note")?.textContent).toBe("plan windows unknown");
+    it("opens after the pointer rests and does not flicker on the events an edge sends", () => {
+      vi.useFakeTimers();
+      render();
+      hover("Codex CLI");
+      expect(tipOf()).toBeNull();
+      wait(TIP_OPEN_MS);
+      expect(tipOf()?.querySelector(".it-head")?.textContent).toBe("Codex CLI");
+      const tip = tipOf();
+      for (let i = 0; i < 10; i++) {
+        act(() => void wrapOf("Codex CLI").dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+        wait(TIP_CLOSE_MS / 4);
+        hover("Codex CLI");
+        wait(TIP_CLOSE_MS / 4);
+      }
+      expect(tipOf()).toBe(tip);
+      act(() => void wrapOf("Codex CLI").dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+      wait(TIP_CLOSE_MS);
+      expect(tipOf()).toBeNull();
     });
 
-    it("lists an installed AI CLI that has no reading at all", () => {
-      render({ usage: claudeOnly, ...withHealth });
-      expect(blocks().map((block) => block.getAttribute("aria-label"))).toEqual(["Claude Code", "Codex CLI"]);
-      expect(blocks()[1]!.querySelector(".it-note")?.textContent).toBe("plan windows unknown");
+    it("says the limit sentence first when a window is at its limit, and what runs on the tool", () => {
+      render({ usage: atLimit, running: new Map([["claude-code" as const, ["Builder", "Architect", "Reviewer", "Tester"]]]) });
+      focus("Claude Code");
+      const tip = tipOf()!;
+      expect(tip.firstElementChild?.firstElementChild?.className).toBe("it-cause");
+      expect(tip.querySelector(".it-cause")?.textContent).toBe("✕ Claude Code weekly limit reached. Its steps cannot run until Thu 09:00.");
+      expect(tip.querySelector(".it-running")?.textContent).toBe("● running · Builder, Architect, Reviewer and 1 more");
+      expect(meters(tip).map(([, value]) => value)).toEqual(["36%, ok", "100%, at limit"]);
     });
 
-    it("says why the engine has no windows, and that the usage is not loaded yet", () => {
-      render({ usage: { ...claudeOnly, clis: [...claudeOnly.clis, { cliId: "codex-cli" as const, windows: [], note: "No plan reading from this CLI yet." }] }, ...withHealth });
-      expect(blocks()[1]!.querySelector(".it-note")?.textContent).toBe("No plan reading from this CLI yet.");
+    it("says why there is no meter: not loaded, no plan limit, windows unknown; and nothing more for logged out", () => {
+      vi.useFakeTimers();
+      /** Shows one tool's tooltip alone, then lets it go. */
+      const shown = (name: string) => {
+        focus(name);
+        const tip = tipOf()!;
+        const read = { status: tip.querySelector(".it-status-line")?.textContent, note: tip.querySelector(".it-note")?.textContent, plan: tip.querySelector('[aria-label="Plan"]') !== null };
+        blur(name);
+        wait(TIP_CLOSE_MS);
+        expect(tipOf()).toBeNull();
+        return read;
+      };
+      const withHealth = { setup: { ...setup, health } };
       render({ usage: undefined, ...withHealth });
-      expect(blocks().map((block) => block.querySelector(".it-note")?.textContent)).toEqual(["usage not loaded yet", "usage not loaded yet"]);
-    });
-
-    it("shows a logged-out or missing AI CLI as its head line alone", () => {
-      render({ usage: claudeOnly, issues: [{ cliId: "codex-cli", kind: "logged_out" }], ...withHealth });
-      const codex = blocks()[1];
-      expect(codex?.textContent).toBe("Codex CLI✕ logged out · 0.142.0");
-      expect(codex?.querySelector(".it-note")).toBeNull();
-      render({ usage: claudeOnly, issues: [{ cliId: "codex-cli", kind: "not_installed" }] });
-      expect(blocks()[1]?.textContent).toBe("Codex CLI✕ not found");
-    });
-
-    it("says not found for a listed AI CLI the engine reports as not installed, even with no issue", () => {
-      const missing = { ...setup.health, clis: [health.clis[0]!, { cliId: "codex-cli" as const, installed: false, loggedIn: false }] };
-      // The page lists it because it has a reading; the engine says it is gone.
-      render({ usage: { ...claudeOnly, clis: [...claudeOnly.clis, { cliId: "codex-cli" as const, windows: [], billing: "plan" as const }] }, setup: { ...setup, health: missing } });
-      expect(blocks()[1]?.textContent).toBe("Codex CLI✕ not found");
-    });
-
-    it("keeps a window of a logged-out AI CLI that is still live", () => {
+      expect(shown("Claude Code").note).toBe("usage not loaded yet");
+      render({ usage: planReport, ...withHealth });
+      expect(shown("Ollama")).toMatchObject({ status: "runs on this machine", note: "no plan limit" });
+      const empty = { ...planReport, clis: planReport.clis.map((cli) => (cli.cliId === "codex-cli" ? { ...cli, windows: [] } : cli)) } as UsageReport;
+      render({ usage: empty, ...withHealth });
+      expect(shown("Codex CLI").note).toBe("plan windows unknown");
       render({ usage: planReport, issues: [{ cliId: "codex-cli", kind: "logged_out" }], ...withHealth });
-      expect(head(blocks()[1])).toBe("Codex CLI✕ logged out · 0.142.0 · data 34 m old");
-      expect(meters(blocks()[1])).toHaveLength(1);
+      expect(shown("Codex CLI")).toMatchObject({ status: "✕ logged out · version 0.142.0", plan: false });
     });
 
-    it("drops a window past its reset time from its own AI CLI only", () => {
-      const clis = planReport.clis.map((cli) => (cli.cliId === "codex-cli" ? { ...cli, windows: cli.windows.map((w) => ({ ...w, resetsAt: NOW - 1 })) } : cli));
-      render({ usage: { ...planReport, clis }, ...withHealth });
-      expect(meters(blocks()[0])).toHaveLength(3);
-      expect(meters(blocks()[1])).toEqual([]);
-      expect(blocks()[1]!.querySelector(".it-note")?.textContent).toBe("plan windows unknown");
+    it("is text only, with no system title on the button", () => {
+      render({ running: new Map([["claude-code" as const, ["Builder"]]]) });
+      focus("Claude Code");
+      expect(tipOf()?.querySelector("button, a, input, [tabindex]")).toBeNull();
+      for (const tool of tools()) expect(tool.hasAttribute("title")).toBe(false);
     });
 
-    it("says the login is not checked yet while the setup health is missing", () => {
-      render({ usage: planReport });
-      expect(head(blocks()[0])).toBe("Claude Codelogin not checked yet");
+    it("also shows while the Insights page is open", () => {
+      render({ insightsOpen: true });
+      focus("Codex CLI");
+      expect(tipOf()).not.toBeNull();
+    });
+
+    it("names the status when the engine's check says not found, has not run yet or timed out, and for Ollama not found", () => {
+      vi.useFakeTimers();
+      const status = (name: string) => {
+        focus(name);
+        const text = tipOf()?.querySelector(".it-status-line")?.textContent;
+        blur(name);
+        wait(TIP_CLOSE_MS);
+        return text;
+      };
+      const [claude, codex] = health.clis;
+      const withClis = (clis: readonly unknown[]) => ({ setup: { ...setup, health: { ...setup.health, clis } } }) as Partial<Parameters<typeof Rail>[0]>;
+      // Not installed, and no login issue: not found.
+      render({ usage: planReport, ...withClis([{ ...claude, installed: false, loggedIn: false, version: undefined }, codex]) });
+      expect(status("Claude Code")).toBe("✕ not found");
+      // No check yet for this tool, or the check timed out: not checked.
+      render({ usage: planReport, ...withClis([codex]) });
+      expect(status("Claude Code")).toBe("login not checked yet");
+      render({ usage: planReport, ...withClis([{ ...claude, timedOut: true }, codex]) });
+      expect(status("Claude Code")).toBe("login not checked yet");
+      // Ollama has no login; not installed is the only thing to report.
+      render({ usage: planReport, ...withClis([claude, codex, { cliId: "ollama", installed: false, loggedIn: false }]) });
+      expect(status("Ollama")).toBe("✕ not found");
+    });
+
+    it("asks for current numbers while any tool's tooltip shows, once per change, also when the pointer moves from one tool to the next", () => {
+      vi.useFakeTimers();
+      const onInsightsTip = vi.fn<(shown: boolean) => void>();
+      render({ onInsightsTip });
+      hover("Claude Code");
+      wait(TIP_OPEN_MS);
+      expect(onInsightsTip.mock.calls).toEqual([[true]]);
+      // Moving on: the first closes as the next opens, so two never show together and the usage keeps loading.
+      leaveTo("Claude Code", button("Codex CLI"));
+      hover("Codex CLI");
+      wait(TIP_OPEN_MS);
+      expect(container.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
+      expect(tipOf()?.querySelector(".it-head")?.textContent).toBe("Codex CLI");
+      expect(onInsightsTip.mock.calls).toEqual([[true]]);
+      act(() => void wrapOf("Codex CLI").dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body })));
+      wait(TIP_CLOSE_MS);
+      expect(onInsightsTip.mock.calls).toEqual([[true], [false]]);
+    });
+
+    it("says the usage is no longer looked at when a tool with an open tooltip leaves the rail", () => {
+      const onInsightsTip = vi.fn<(shown: boolean) => void>();
+      render({ onInsightsTip });
+      focus("Codex CLI");
+      expect(onInsightsTip.mock.calls).toEqual([[true]]);
+      render({ onInsightsTip, usage: { ...planReport, clis: planReport.clis.filter((cli) => cli.cliId !== "codex-cli"), week: { ...planReport.week!, steps: [], helpers: [] } } });
+      expect(button("Codex CLI")).toBeUndefined();
+      expect(onInsightsTip.mock.calls).toEqual([[true], [false]]);
     });
   });
 
-  it("draws the single-CLI layout for an only AI CLI that is not Claude Code", () => {
-    const codexOnly = { ...claudeOnly, clis: planReport.clis.filter((cli) => cli.cliId === "codex-cli") };
-    render({ usage: codexOnly });
-    expect(container.querySelector(".insights-tip .it-status")?.textContent).toBe("Codex CLIlogin not checked yet");
-    expect([...container.querySelectorAll('.insights-tip [aria-label="Plan"] [role="meter"]')].map((meter) => meter.getAttribute("aria-label"))).toEqual(["Weekly window"]);
-    expect(container.querySelector(".insights-tip .it-cli")).toBeNull();
+  it("opens Insights on a click, closes the tooltip, and marks the group as the current page while Insights shows", () => {
+    const onInsights = vi.fn();
+    render({ onInsights });
+    const group = container.querySelector(".rail-tools")!;
+    expect(group.hasAttribute("aria-current")).toBe(false);
+    focus("Codex CLI");
+    expect(tipOf()).not.toBeNull();
+    act(() => button("Codex CLI").click());
+    expect(onInsights).toHaveBeenCalledOnce();
+    expect(tipOf()).toBeNull();
+    render({ onInsights, insightsOpen: true });
+    expect(group.getAttribute("aria-current")).toBe("page");
+    // The buttons inside are not the current page one by one, and Board is not the current page.
+    expect(tools().filter((tool) => tool.hasAttribute("aria-current"))).toEqual([]);
+    expect(button("Board").hasAttribute("aria-current")).toBe(false);
   });
-
-  it("lists every limit of the only AI CLI as a meter, a model's weekly limit with its share included", () => {
-    render({ usage: claudeOnly });
-    const plan = container.querySelector('.insights-tip [aria-label="Plan"]');
-    expect([...(plan?.querySelectorAll('[role="meter"]') ?? [])].map((meter) => [meter.getAttribute("aria-label"), meter.getAttribute("aria-valuetext")])).toEqual([
-      ["Session window", "36%, ok"],
-      ["Weekly window", "82%, near limit"],
-      ["Fable weekly window", "47%, ok"],
-    ]);
-    expect([...(plan?.querySelectorAll(".ins-reset") ?? [])].map((line) => line.textContent)).toEqual([
-      "resets 17:10",
-      "resets Thu 23 Oct 09:00",
-      "50% share of the weekly limit · resets Thu 23 Oct 09:00",
-    ]);
-    expect(plan?.querySelector(".ins-window-head")?.textContent).toBe("Session window36%");
-    // A fresh reading shows when it was taken.
-    expect(plan?.querySelector(".it-section-head .it-aside")?.textContent).toMatch(/^as of \d\d:\d\d$/);
-  });
-
-  it("shows Claude Code's login and version, today's items with tokens, agents and time, today's totals and the footer", () => {
-    const onSelectItem = vi.fn<(itemId: string) => void>();
-    const onCliSettings = vi.fn<() => void>();
-    const health = { ...setup.health, clis: [{ cliId: "claude-code" as const, installed: true, loggedIn: true, version: "2.1.331" }] };
-    render({ usage: claudeOnly, setup: { ...setup, health }, onSelectItem, onCliSettings });
-    const tip = container.querySelector(".insights-tip")!;
-    expect(tip.querySelector(".it-status")?.textContent).toBe("Claude Code✓ logged in · version 2.1.331");
-    const today = tip.querySelector('[aria-label="Today"]');
-    expect([...(today?.querySelectorAll(".it-item") ?? [])].map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
-      [ITEMS.verifying.title, "141k", "26 m", "Architect · Reviewer"],
-      [ITEMS.needsYou.title, "63k", "18 m", "Local builder"],
-    ]);
-    expect(tip.querySelector(".it-totals")?.textContent).toBe("Tokens today194kinput 171k · output 23kAgent time today44 m");
-    expect(tip.querySelector(".it-foot")?.textContent).toBe("From each call’s result event. Recorded, not limited.Settings");
-    // Choosing an item or Settings closes the tooltip and hands focus back to Insights.
-    const button = container.querySelector<HTMLButtonElement>('.rail button[aria-label="Insights"]')!;
-    fire("focusin");
-    expect(open()).toBe(true);
-    const title = today?.querySelector<HTMLButtonElement>(".it-title");
-    title?.focus();
-    act(() => title?.click());
-    expect(onSelectItem).toHaveBeenCalledWith(ITEMS.verifying.id);
-    expect(open()).toBe(false);
-    expect(document.activeElement).toBe(button);
-    fire("mouseover");
-    expect(open()).toBe(true);
-    act(() => (tip.querySelector(".it-link") as HTMLElement).click());
-    expect(onCliSettings).toHaveBeenCalledOnce();
-    expect(open()).toBe(false);
-  });
-
-  it("lists three of today's items and counts the rest", () => {
-    const item = planReport.today!.items[0]!;
-    const items = Array.from({ length: 5 }, (_, n) => ({ ...item, itemId: `${item.itemId.slice(0, -1)}${n}` as typeof item.itemId, title: `Item ${n}` }));
-    render({ usage: { ...planReport, today: { ...planReport.today!, items, itemCount: 7 } } });
-    const today = container.querySelector('.insights-tip [aria-label="Today"]');
-    expect([...(today?.querySelectorAll(".it-title") ?? [])].map((title) => title.textContent)).toEqual(["Item 0", "Item 1", "Item 2"]);
-    expect(today?.querySelector(".it-note")?.textContent).toBe("and 4 more items");
-  });
-
-  it("says when Claude Code is logged out, and when nothing ran today", () => {
-    render({ issues: [{ cliId: "claude-code", kind: "logged_out" }], usage: { ...claudeOnly, today: { items: [], itemCount: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: 0 } } });
-    const tip = container.querySelector(".insights-tip")!;
-    expect(tip.querySelector(".it-status-line")?.textContent).toBe("✕ logged out");
-    expect(tip.querySelector('[aria-label="Today"] .it-note')?.textContent).toBe("No agent calls today.");
-    const older = { ...claudeOnly };
-    delete older.today;
-    render({ usage: older });
-    expect(tip.querySelector('[aria-label="Today"] .it-note')?.textContent).toBe("today's usage unknown: the engine is older than this app");
-  });
-
 });
 
 describe("Rail: update icon", () => {
@@ -330,7 +339,9 @@ describe("Rail: update icon", () => {
     expect(icon()?.getAttribute("aria-label")).toBe("Update: Tokama 0.2.0 is ready. Click to update, then confirm the restart.");
     const children = [...container.querySelector(".rail")!.children];
     expect(children.at(-1)?.classList.contains("rail-user")).toBe(true);
-    expect(children.at(-2)?.classList.contains("up-rail")).toBe(true);
+    // The tools stay directly above the user button; the update icon sits above them.
+    expect(children.at(-2)?.classList.contains("rail-tools")).toBe(true);
+    expect(children.at(-3)?.classList.contains("up-rail")).toBe(true);
     act(() => icon()!.click());
     expect(onActivate).toHaveBeenCalledTimes(1);
   });
@@ -342,14 +353,9 @@ describe("Rail: update icon", () => {
   });
 });
 
-/** The rail button whose name starts with `name`, and what its badge says. */
-const button = (name: string) => [...container.querySelectorAll<HTMLButtonElement>(".rail button")].find((el) => el.getAttribute("aria-label")?.startsWith(name))!;
-const mark = (name: string) => button(name).querySelector(".badge")?.textContent ?? null;
-
 describe("Rail: a mark means something needs you", () => {
   it("shows no mark and plain names when nothing needs you, whatever exists", () => {
-    // Claude Code is at 82% of its weekly limit, which is near it and needs nothing.
-    render({ needsYou: 0, usage: planReport });
+    render({ needsYou: 0, usage: undefined, setup: undefined });
     expect(container.querySelector(".rail .badge")).toBeNull();
     expect(["Needs you", "Insights", "Settings"].map((name) => button(name).getAttribute("aria-label"))).toEqual(["Needs you", "Insights", "Settings"]);
     expect(button("Attention")).toBeUndefined();
@@ -372,20 +378,6 @@ describe("Rail: a mark means something needs you", () => {
     expect([button("Settings").getAttribute("aria-label"), mark("Settings"), button("Settings").querySelector(".badge")?.getAttribute("data-tone")]).toEqual(["Settings · Tokama stopped unexpectedly. Send the report?", "!", "warn"]);
     render({ crashWaiting: false });
     expect([button("Settings").getAttribute("aria-label"), mark("Settings")]).toEqual(["Settings", null]);
-  });
-
-  it("marks Insights with a ! and the cause only at a reached limit, and says it first in the tooltip", () => {
-    render({ usage: atLimit });
-    const cause = "Claude Code weekly limit reached. Its steps cannot run until Thu 09:00.";
-    expect([button("Insights").getAttribute("aria-label"), mark("Insights"), button("Insights").querySelector(".badge")?.getAttribute("data-tone")]).toEqual([`Insights · ${cause}`, "!", "warn"]);
-    expect(container.querySelector(".insights-tip .it-cause")?.textContent).toBe(`Insights · ${cause}`);
-    // Logged out: the Attention icon says it, not Insights.
-    render({ usage: atLimit, issues: [{ cliId: "claude-code", kind: "logged_out" }] });
-    expect([button("Insights").getAttribute("aria-label"), mark("Insights")]).toEqual(["Insights", null]);
-    expect(container.querySelector(".insights-tip .it-cause")).toBeNull();
-    // The limit has reset.
-    render({ usage: { ...atLimit, clis: atLimit.clis.map((cli) => ({ ...cli, windows: cli.windows.map((w) => ({ ...w, resetsAt: NOW - 1 })) })) } });
-    expect(mark("Insights")).toBeNull();
   });
 
   it("has no Attention button without an issue; with one it names the cause and has no count", () => {
