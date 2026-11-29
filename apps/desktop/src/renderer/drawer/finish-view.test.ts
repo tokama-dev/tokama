@@ -88,8 +88,8 @@ describe("finishView: a stopped or failed item", () => {
     expect(none.left).toBeUndefined();
     expect(flat(discarded({ readCopiesRemoved: 1 }).detail)).toBe(`Worktree, branch and 1 read copy deleted · ${clock(AT_TIME)} · the log is kept`);
     expect(flat(discarded({ readCopiesRemoved: 2 }).detail)).toContain("Worktree, branch and 2 read copies deleted");
-    expect(discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never] }).left).toBe("1 read copy of payments-api is still there: the repo is not set up.");
-    expect(discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never, "inventory-service" as never] }).left).toBe("2 read copies are still there, of payments-api, inventory-service: the repos are not set up.");
+    expect(discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never] }).left).toBe("1 read copy of payments-api is still there: the repo is not set up, or the copy could not be removed.");
+    expect(discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never, "inventory-service" as never] }).left).toBe("2 read copies are still there, of payments-api, inventory-service: a repo is not set up, or a copy could not be removed.");
   });
 
   it("offers nothing when nothing is on disk", () => {

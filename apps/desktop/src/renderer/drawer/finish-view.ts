@@ -172,7 +172,7 @@ function leftoverView(item: Pick<ItemRecord, "outcome" | "finish" | "onDisk" | "
       detail: [`${withTime(what, finish.at)} · the log is kept`],
       removable: false,
       ...(left.length > 0 && {
-        left: left.length === 1 ? `1 read copy of ${left[0]} is still there: the repo is not set up.` : `${left.length} read copies are still there, of ${left.join(", ")}: the repos are not set up.`,
+        left: left.length === 1 ? `1 read copy of ${left[0]} is still there: the repo is not set up, or the copy could not be removed.` : `${left.length} read copies are still there, of ${left.join(", ")}: a repo is not set up, or a copy could not be removed.`,
       }),
     };
   }

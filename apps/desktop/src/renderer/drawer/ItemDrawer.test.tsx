@@ -2833,7 +2833,7 @@ describe("item drawer: Discard on a stopped or failed item", () => {
     expect($(".finish-ended .btn")).toBeNull();
     await fake.push({ ...stoppedAsk, finish: { worktreeRemoved: true, readCopiesRemoved: 0, readCopiesLeft: ["payments-api"], at: 1_760_000_100_500 } } as unknown as ItemRecord);
     expect(text(".finish-ended .finish-text")).toMatch(/^Worktree and branch deleted/);
-    expect(container.textContent).toContain("1 read copy of payments-api is still there: the repo is not set up.");
+    expect(container.textContent).toContain("1 read copy of payments-api is still there: the repo is not set up, or the copy could not be removed.");
   });
 
   it("keeps the button and says what failed when the removal did not finish", async () => {

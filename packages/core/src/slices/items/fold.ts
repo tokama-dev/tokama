@@ -120,6 +120,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
 
     case "read_copy_kept": {
       if (next.reads?.some((read) => read.repoId === event.repoId) !== true) return fail(`the item does not read ${event.repoId}`);
+      if (next.finish?.worktreeRemoved === true) return fail("the item was discarded already");
       const kept = { repoId: event.repoId, reason: event.reason, ...(event.files !== undefined && { files: event.files }) };
       next.keptReads = [...(next.keptReads ?? []).filter((read) => read.repoId !== event.repoId), kept];
       break;

@@ -759,7 +759,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             const files = state.ok ? await changedFileCount(git, copy) : undefined;
             const reason = state.ok ? "changed" : "unreadable";
             const known = store.get(itemId)?.keptReads?.find((entry) => entry.repoId === read.repoId);
-            if (known?.reason !== reason || known.files !== files) append(itemId, [{ type: "read_copy_kept", repoId: read.repoId, reason, ...(files !== undefined && { files }) }]);
+            // Discard may have run while the copy was being looked at.
+            if (store.get(itemId)?.finish?.worktreeRemoved !== true && (known?.reason !== reason || known.files !== files)) append(itemId, [{ type: "read_copy_kept", repoId: read.repoId, reason, ...(files !== undefined && { files }) }]);
           }
           continue;
         }

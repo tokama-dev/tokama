@@ -307,7 +307,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
           const other = deps.repo(read.repoId);
           if (other === undefined) {
             deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: the repo is not set up`);
-            left.push(read.repoId);
+            if (existsSync(readCopyPath(folder, read.repoId))) left.push(read.repoId);
             continue;
           }
           const path = readCopyPath(folder, read.repoId);

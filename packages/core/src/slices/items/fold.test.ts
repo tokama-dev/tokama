@@ -587,6 +587,7 @@ describe("finish events", () => {
     expect(foldError([first!, second!, { type: "item_ended", outcome: "stopped" }, { type: "read_copy_kept", repoId: "inventory-service" as never, reason: "changed" }])).toMatch(/does not read inventory-service/);
     expect(foldError([created(), { type: "item_ended", outcome: "failed" }, { type: "worktree_kept", commits: 0, files: 0 }])).toMatch(/no worktree/);
     expect(foldError([created(), worktree, { type: "item_ended", outcome: "failed" }, start("discard"), { type: "worktree_kept", commits: 0, files: 0 }])).toMatch(/being removed or is gone/);
+    expect(foldError([first!, second!, { type: "item_ended", outcome: "stopped" }, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }, { type: "read_copy_kept", repoId: "payments-api" as never, reason: "changed" }])).toMatch(/discarded already/);
   });
 
   it("a decision keeps what it proposes; an older log has none", () => {
