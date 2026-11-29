@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_STACK_CHARS, MAX_STACK_LINES } from "../../kernel/schemas/index.js";
-import { cleanStack, describeThrown, fingerprint, nameOfStack, redactText, stackWithoutMessage } from "./redact.js";
+import { cleanStack, describeThrown, fingerprint, nameOfStack, redactAssignments, redactText, stackWithoutMessage } from "./redact.js";
 import { FORBIDDEN, SENTINEL, SENTINEL_CONTEXT, sentinelStack } from "./testing.js";
 
 const none = { codeRoots: [], paths: [], repoNames: [] };
@@ -307,5 +307,67 @@ describe("describeThrown", () => {
     expect(nameOfStack("RangeError: too big\n    at x")).toBe("RangeError");
     expect(nameOfStack("something odd happened")).toBe("Error");
     expect(nameOfStack("TypeError [ERR_X]: y\norders_api: boom")).toBe("Error");
+  });
+});
+
+describe("redactAssignments", () => {
+  // The quadratic pattern this function replaced.
+  const OLD =
+    /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth|credential)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s'",;})]+)/gi;
+  const old = (text: string) =>
+    text.replace(OLD, (_match, key: string, value: string) => {
+      const quote = value[0] === '"' || value[0] === "'" ? value[0] : "";
+      return `${key}${quote}<token>${quote}`;
+    });
+
+  const samples = [
+    "DB_PASSWORD=hunter2 next",
+    '{"client_secret":"abc def","name":"x"}',
+    "--api-key=abc123 --verbose",
+    "curl -H 'Authorization: Bearer abc' x",
+    "name=value other=thing",
+    "a=token=secret",
+    "a=b=password=c",
+    "token= ,",
+    "token=",
+    "token: 'unterminated",
+    'secret = "two words" tail',
+    "x.y-z_AUTH :  v1;rest",
+    "PASSWORD=a,PASSWD=b;SECRET=c",
+    "key=(token=abc)",
+    "a=a=a=a=auth=z",
+    "multi\nline: secret=\n  value",
+    "ApiKey=1 API_KEY=2 api-key=3 accessKey=4 access_key=5 private-key=6 CREDENTIALS=7",
+    "",
+  ];
+
+  it("hides what the old pattern hid, on samples", () => {
+    for (const sample of samples) expect(redactAssignments(sample), sample).toBe(old(sample));
+  });
+
+  it("hides what the old pattern hid, on generated mixes", () => {
+    const parts = ["token", "a", "secret_", "-", ".", "=", ":", " ", "\n", "\t", " ", '"', "'", "x1", "auth", ",", ";", ")", "}", "é", "key", "Password", "api_key"];
+    let seed = 7;
+    // The high bits of a power-of-two LCG; its low bits repeat with a short period.
+    const next = (): number => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) >> 8;
+    for (let run = 0; run < 3000; run++) {
+      let text = "";
+      for (let n = next() % 14; n >= 0; n--) text += parts[next() % parts.length];
+      expect(redactAssignments(text), JSON.stringify(text)).toBe(old(text));
+    }
+  });
+
+  it("stays fast on a full-size run of a secret word", () => {
+    for (const unit of ["authtoken", "auth", "secret_", "--token-", "apikey-", "a=", "token=a="]) {
+      const text = unit.repeat(Math.ceil(128_000 / unit.length)).slice(0, 128_000);
+      // The best of three runs, so a pause of the garbage collector does not fail a linear pass.
+      let took = Infinity;
+      for (let run = 0; run < 3; run++) {
+        const start = performance.now();
+        redactAssignments(text);
+        took = Math.min(took, performance.now() - start);
+      }
+      expect(took, `${unit}: ${took.toFixed(1)} ms`).toBeLessThan(250);
+    }
   });
 });

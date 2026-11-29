@@ -47,8 +47,12 @@ const SK_RUN = /\bsk-[A-Za-z0-9_-]{16,}/g;
 const BEARER = /\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 // A value whose key names a secret, the key's other parts included: `DB_PASSWORD=...`,
 // `"client_secret":"..."`, `--api-key=...`. A quoted value goes whole, spaces too, up to its quote.
-const SECRET_ASSIGNMENT =
-  /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth|credential)[A-Za-z0-9_.-]*["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s'",;})]+)/gi;
+// Linear: the key is read as one run and tested for a secret word afterwards (a pattern with the
+// word inside the run re-scans the run from every start, which is quadratic), and a value is read
+// only for a key that names a secret, so a key that does not cannot make the value scan twice.
+const ASSIGNMENT_KEY = /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]+["']?\s*[=:]\s*)/g;
+const ASSIGNMENT_VALUE = /"[^"\n]*"|'[^'\n]*'|[^\s'",;})]+/y;
+const SECRET_WORD = /password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth|credential/i;
 const WINDOWS_PATH = /\b[A-Za-z]:\\[^\s'"<>()|*?]*/g;
 const UNC_PATH = /\\\\[^\s'"<>()|*?]+/g;
 // Not inside a word of any script, and not after `<app>`, whose built-file path is kept.
@@ -84,10 +88,7 @@ export function redactText(input: string, context: RedactionContext): string {
   text = scrubTokens(text).replaceAll(REDACTED, "<token>");
   text = text.replace(SK_RUN, "<token>");
   text = text.replace(BEARER, "$1 <token>");
-  text = text.replace(SECRET_ASSIGNMENT, (_match, key: string, value: string) => {
-    const quote = value[0] === '"' || value[0] === "'" ? value[0] : "";
-    return `${key}${quote}<token>${quote}`;
-  });
+  text = redactAssignments(text);
   text = text.replace(WINDOWS_PATH, "<path>").replace(UNC_PATH, "<path>");
   text = text.replace(ABSOLUTE_PATH, "<path>");
   text = text.replace(RELATIVE_PATH, "<path>");
@@ -224,6 +225,24 @@ function safeString(value: unknown): string {
 /** The mark an own file waits under: NUL, one private-use character, NUL. No pattern matches it. */
 function ownMark(index: number): string {
   return `\u0000${String.fromCharCode(0xe000 + index)}\u0000`;
+}
+
+/** Replaces the value of every `key=value` or `key: value` whose key names a secret. */
+export function redactAssignments(text: string): string {
+  let out = "";
+  let done = 0;
+  ASSIGNMENT_KEY.lastIndex = 0;
+  for (let match = ASSIGNMENT_KEY.exec(text); match !== null; match = ASSIGNMENT_KEY.exec(text)) {
+    if (!SECRET_WORD.test(match[1]!)) continue;
+    ASSIGNMENT_VALUE.lastIndex = ASSIGNMENT_KEY.lastIndex;
+    const value = ASSIGNMENT_VALUE.exec(text)?.[0];
+    if (value === undefined) continue;
+    const quote = value[0] === '"' || value[0] === "'" ? value[0] : "";
+    out += `${text.slice(done, ASSIGNMENT_KEY.lastIndex)}${quote}<token>${quote}`;
+    done = ASSIGNMENT_KEY.lastIndex + value.length;
+    ASSIGNMENT_KEY.lastIndex = done;
+  }
+  return out + text.slice(done);
 }
 
 function trimSlash(path: string): string {
