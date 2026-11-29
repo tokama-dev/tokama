@@ -223,7 +223,7 @@ flow(
     expect(await page.locator(".np-trigger", { hasText: "Repos" }).innerText()).toContain("orders-api");
     await page.locator(".np-start:not([disabled])").waitFor();
     expect(await page.locator(".np-tool-problem").count()).toBe(0);
-    expect(await page.locator('.np-steps .np-tool .tool-mark[aria-label="Codex CLI"]').count()).toBeGreaterThan(0);
+    expect(await page.locator(".np-steps .np-tool .tool-mark").getAttribute("aria-label")).toBe("Codex CLI");
     expect(await page.locator(".np-steps .cx-bang").count()).toBe(1);
     await screenshot("20-gs-9-newwork-codex");
 
