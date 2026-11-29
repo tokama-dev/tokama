@@ -32,6 +32,7 @@ import {
   StepIdSchema,
   terminalText,
   type TokenUsage,
+  addTokens,
 } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths } from "../../kernel/text/index.js";
 import type { Agent, LoadedAgents } from "../config/index.js";
@@ -150,8 +151,6 @@ async function prepareScratch(dir: string, empty: boolean): Promise<string | und
     return `The helper's working folder cannot be used: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
-
-const sumTokens = (a: TokenUsage, b: TokenUsage): TokenUsage => ({ input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite });
 
 export function createHelperRunner(deps: HelperRunnerDeps): HelperRunner {
   const { clock } = deps;
@@ -278,7 +277,7 @@ export function createHelperRunner(deps: HelperRunnerDeps): HelperRunner {
           }
 
           const usage = callUsage({ callId: CallIdSchema.parse(newId("call", call.startedAt)), stepId: StepIdSchema.parse(definition.id), attempt, agentId: target.id, cliId: target.cliId, model: target.model, call });
-          tokens = sumTokens(tokens ?? NO_TOKENS, call.end.usage);
+          tokens = addTokens(tokens ?? NO_TOKENS, call.end.usage);
           cost = cost !== undefined && call.end.costUsd !== undefined ? cost + call.end.costUsd : undefined;
           const { error: endError, ...endRest } = call.end;
           tries.push({ attempt, end: { ...endRest, ...(endError !== undefined && { error: clean(endError) || "The call failed." }) }, guard: call.guard });

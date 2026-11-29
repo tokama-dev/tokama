@@ -4,6 +4,7 @@
 // limit runs out before it resets (and that closed a week ago), Codex CLI on pace with no log to
 // split it by, and a local model host without a plan.
 import {
+  addTokens,
   type AgentCallUsage,
   type AgentId,
   type AiCliId,
@@ -399,7 +400,7 @@ export function sampleLogTotals(calls: readonly AgentCallUsage[], from: number, 
   for (const call of claudeCalls(calls, from, to)) {
     for (const [model, tokens] of Object.entries(call.models ?? { [call.model]: call.tokens })) {
       const sum = byModel.get(model) ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-      byModel.set(model, { input: sum.input + tokens.input, output: sum.output + tokens.output, cacheRead: sum.cacheRead + tokens.cacheRead, cacheWrite: sum.cacheWrite + tokens.cacheWrite });
+      byModel.set(model, addTokens(sum, tokens));
     }
   }
   return [...byModel].map(([model, t]) => ({

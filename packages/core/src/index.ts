@@ -479,6 +479,7 @@ export {
   type ItemDiff,
   type ItemChange,
   type TreeDiff,
+  addTokens,
   AgentCallUsageSchema,
   AiCliIdSchema,
   CheckTrialSchema,
