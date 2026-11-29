@@ -265,6 +265,15 @@ describe("cleanStack", () => {
     ]);
   });
 
+  it("keeps a frame in every module this Node has, and in an Electron init bundle", () => {
+    // A name a new Node adds fails here, not silently in a report.
+    const ids = process.getBuiltinModule("node:module").builtinModules.map((id) => id.replace(/^node:/, ""));
+    expect(ids.length).toBeGreaterThan(50);
+    // One id at a time, because the stack is capped in lines.
+    for (const id of ids) expect(cleanStack(`Error: x\n    at f (node:${id}:1:1)`, none), id).toBe(`Error\n    at f (node:${id}:1:1)`);
+    expect(cleanStack("Error: x\n    at g (node:electron/js2c/browser_init:2:12345)\n    at h (node:internal/readline/emitKeypressEvents:1:1)", none)).toBe("Error\n    at g (node:electron/js2c/browser_init:2:12345)\n    at h (node:internal/readline/emitKeypressEvents:1:1)");
+  });
+
   it("drops a line of a message that only looks like a frame", () => {
     const stack = ["Error: first", "    at the CANARYOFFICE we keep the keys", "    at NorthwindBillingService.charge (<path>)", "    at a (node:internal/fs:1:1)"].join("\n");
     expect(cleanStack(stack, none)).toBe("Error\n    at a (node:internal/fs:1:1)");

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -167,7 +167,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         })
         .then(
           (result) => {
-            const end = endEvent(result, parser, stderr.join("\n"), signal, timeoutMs, callDir !== undefined);
+            const end = endEvent(result, parser, stderr.join("\n"), signal, timeoutMs, callDir !== undefined, request.cwd);
             return { ...end, ...sweepFields(result) };
           },
           (error: unknown) => failed(parser.state(), `the call failed: ${String(error)}`, "crash"),
@@ -240,11 +240,11 @@ type EndEvent = Extract<AgentCallEvent, { type: "end" }>;
 
 const UPDATE_CLAUDE = `Update Claude Code (for example with \`${UPDATE_COMMAND}\`), then try again.`;
 
-function endEvent(result: RunResult, parser: StreamParser, stderr: string, signal: AbortSignal, timeoutMs: number, sandboxed: boolean): EndEvent {
+function endEvent(result: RunResult, parser: StreamParser, stderr: string, signal: AbortSignal, timeoutMs: number, sandboxed: boolean, cwd: string): EndEvent {
   const state = parser.state();
   if (result.kind === "not-started") {
     if (result.reason === "aborted") return { type: "end", outcome: "aborted", usage: NO_TOKENS };
-    return failed(state, `Claude Code did not start: ${parser.scrub(result.message)}`, "crash", undefined, result.code === "ENOENT" ? "cli_missing" : undefined);
+    return failed(state, `Claude Code did not start: ${parser.scrub(result.message)}`, "crash", undefined, result.code === "ENOENT" && existsSync(cwd) ? "cli_missing" : undefined);
   }
   const { durationMs } = result;
   // Commands were refused: the step did not do its work, whatever the agent said after that.

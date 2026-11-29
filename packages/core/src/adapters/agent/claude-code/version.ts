@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { ProcessRunner } from "../../../kernel/process/index.js";
 import { compareVersions } from "../../../kernel/version/index.js";
 
@@ -57,7 +58,7 @@ export async function readClaudeVersion(options: ReadVersionOptions): Promise<Ve
     stdout: { onLine: (line) => void (lines.length < VERSION_LINES && lines.push(line)) },
   });
   if (result.kind === "not-started") {
-    return result.reason === "aborted" ? { kind: "aborted" } : { kind: "unknown", why: "`claude --version` did not start", ...(result.code === "ENOENT" && { missing: true as const }) };
+    return result.reason === "aborted" ? { kind: "aborted" } : { kind: "unknown", why: "`claude --version` did not start", ...(result.code === "ENOENT" && existsSync(options.cwd) && { missing: true as const }) };
   }
   if (result.aborted || options.signal.aborted) return { kind: "aborted" };
   if (result.timedOut) return { kind: "unknown", why: `it did not answer within ${Math.round(timeoutMs / 1000)} s` };

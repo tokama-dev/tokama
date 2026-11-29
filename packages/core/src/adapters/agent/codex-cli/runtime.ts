@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
@@ -221,7 +221,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         })
         .then(
           (result) => {
-            const end = endEvent(result, parser, stderr.join("\n"), reason, timeoutMs);
+            const end = endEvent(result, parser, stderr.join("\n"), reason, timeoutMs, request.cwd);
             return { ...end, ...sweepFields(result) };
           },
           (error: unknown) => failed(parser, `the call failed: ${String(error)}`, "crash"),
@@ -260,11 +260,11 @@ type EndEvent = Extract<AgentCallEvent, { type: "end" }>;
 
 const UPDATE_CODEX = `Update Codex CLI (for example with \`${UPDATE_COMMAND}\`), then try again.`;
 
-function endEvent(result: RunResult, parser: StreamParser, stderr: string, reason: StopReason | undefined, timeoutMs: number): EndEvent {
+function endEvent(result: RunResult, parser: StreamParser, stderr: string, reason: StopReason | undefined, timeoutMs: number, cwd: string): EndEvent {
   const state = parser.state();
   if (result.kind === "not-started") {
     if (result.reason === "aborted") return { type: "end", outcome: "aborted", usage: NO_TOKENS };
-    return failed(parser, `Codex CLI did not start: ${parser.scrub(result.message)}`, "crash", undefined, result.code === "ENOENT" ? "cli_missing" : undefined);
+    return failed(parser, `Codex CLI did not start: ${parser.scrub(result.message)}`, "crash", undefined, result.code === "ENOENT" && existsSync(cwd) ? "cli_missing" : undefined);
   }
   const { durationMs } = result;
   // What the call did that its step does not allow outranks anything the agent said after it.
@@ -282,8 +282,9 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, reaso
   const lost = result.stdoutCut ? `Codex CLI ended without a result (${exit}): ${LINE_CUT_EXPLANATION}` : undefined;
   const said = state.lastError ?? lost ?? (stderr.trim() || `Codex CLI ended without a result (${exit})`);
   // A line too long to read cut the output, so the result may have been in it.
-  const unreadable = lost !== undefined && state.lastError === undefined ? "output_unreadable" : undefined;
-  return failed(parser, said, classifyFailure(said), durationMs, unreadable);
+  const kind = classifyFailure(said);
+  const unreadable = lost !== undefined && state.lastError === undefined && kind === "crash" ? "output_unreadable" : undefined;
+  return failed(parser, said, kind, durationMs, unreadable);
 }
 
 function failed(parser: StreamParser, error: string, errorKind: AgentCallErrorKind, durationMs?: number, problem?: AgentCallProblem): EndEvent {
