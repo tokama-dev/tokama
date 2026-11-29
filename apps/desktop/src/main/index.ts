@@ -65,7 +65,11 @@ const fakeUpdate = e2eEnabled(process.env["TOKAMA_E2E"], app.isPackaged) ? fakeU
 
 // UI tests only: says on stdout that the app's own quit is done. The Electron process needs more
 // time to end on a loaded machine (seconds, also for an empty app), so the harness times the quit and not the exit.
-if (recordNotifications) app.on("quit", () => process.stdout.write("tokama-e2e: quit\n"));
+if (recordNotifications) {
+  // A harness that is gone must not turn the write into an error of the main process.
+  process.stdout.on("error", () => undefined);
+  app.on("quit", () => process.stdout.write("tokama-e2e: quit\n"));
+}
 
 /** Registers a bridge channel; it answers app pages only. */
 function handle(channel: string, fn: (...args: unknown[]) => unknown): void {
