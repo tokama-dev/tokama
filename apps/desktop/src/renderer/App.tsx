@@ -621,7 +621,11 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           onRetryConnection={() => void bridge.retryConnection()}
           usage={usage}
           window={usageWindow}
-          onWindow={setUsageWindow}
+          onWindow={(next) => {
+            // A week picked by hand cancels a landing that still waits for its report.
+            setUsageFocus(undefined);
+            setUsageWindow(next);
+          }}
           tool={usageTool}
           onTool={chooseUsageTool}
           focusTool={usageFocus}

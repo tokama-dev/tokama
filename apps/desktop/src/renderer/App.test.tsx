@@ -228,7 +228,7 @@ describe("App shell", () => {
     await click($('.rail button[aria-label="Insights"]')!);
     expect(text(".main-header h1")).toBe("Insights");
     expect($('.rail button[aria-label="Insights"]')?.getAttribute("aria-current")).toBe("page");
-    expect($(".tool-tip")).toBeNull();
+    expect(document.activeElement?.tagName).not.toBe("H3");
     expect($(".rail-tools")?.hasAttribute("aria-current")).toBe(false);
     expect($('.rail button[aria-label="Board"]')?.hasAttribute("aria-current")).toBe(false);
     expect($$(".ins-limit-tool").map((tool) => tool.textContent)).toEqual(["Claude CodeMAX", "Codex CLIPLUS", "OLOllama"]);
@@ -261,7 +261,7 @@ describe("App shell", () => {
     };
     /** The AI filter values saved so far, in order. */
     const savedTools = (fake: ReturnType<typeof fakeBridge>) => fake.saveLayout.mock.calls.flatMap(([layout]) => (layout !== undefined && "usageTool" in layout ? [layout.usageTool] : []));
-    const toolHeading =() => document.activeElement?.textContent;
+    const toolHeading = () => document.activeElement?.textContent;
 
     it("moves the AI filter to All and saves it when the filter was on another tool, and focuses that tool's list", async () => {
       const fake = fakeBridge(CONNECTED, { reply });
@@ -289,10 +289,36 @@ describe("App shell", () => {
       expect($('[aria-label="Week"] [aria-checked="true"]')?.textContent).toContain("This week");
     });
 
-    it("opens the page as it was left on a click on the Insights icon, with no tool landed on", async () => {
+    it("opens the page as it was left on a click on the Insights icon, with no tool landed on, also after a landing", async () => {
       await render(fakeBridge(CONNECTED, { reply }).bridge);
       await click($('.rail button[aria-label="Insights"]')!);
       expect(text(".main-header h1")).toBe("Insights");
+      expect(document.activeElement?.tagName).not.toBe("H3");
+      await click($$(".rail-tool")[1]!);
+      expect(toolHeading()).toBe("Codex CLI");
+      await click($('.rail button[aria-label="Board"]')!);
+      await click($('.rail button[aria-label="Insights"]')!);
+      expect(document.activeElement?.tagName).not.toBe("H3");
+    });
+
+    it("drops a landing that still waits for its report when the week is picked by hand", async () => {
+      let hang = false;
+      const slow = (q: { type: string; window?: string }) => {
+        if (q.type !== "usage") return undefined;
+        if (q.window === "current" && hang) return new Promise<never>(() => undefined);
+        return { ok: true as const, data: q.window === "previous" ? { ...planReport, week: { ...planReport.week!, window: "previous" as const } } : planReport };
+      };
+      await render(fakeBridge(CONNECTED, { reply: slow }).bridge);
+      await click($('.rail button[aria-label="Insights"]')!);
+      await click($$('[aria-label="Week"] [role="radio"]')[1]!);
+      expect($$(".ins-list").length).toBeGreaterThan(0);
+      hang = true;
+      // This week's report never comes, so the click's landing waits.
+      await click($$(".rail-tool")[1]!);
+      expect($('[aria-label="Week"] [aria-checked="true"]')?.textContent).toContain("This week");
+      expect(document.activeElement?.tagName).not.toBe("H3");
+      await click($$('[aria-label="Week"] [role="radio"]')[1]!);
+      expect($$(".ins-list").length).toBeGreaterThan(0);
       expect(document.activeElement?.tagName).not.toBe("H3");
     });
   });
