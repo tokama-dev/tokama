@@ -5,7 +5,7 @@
 import type { ItemRecord, Setup } from "@tokama/core";
 import { type FormEvent, type KeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
-import { agentLines, ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, stepSegments, stepsLine, toolProblems, toolsMissing, usesOf, wayOut } from "./needs.js";
+import { agentLines, ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, stepSegments, toolProblems, toolsMissing, usesOf, wayOut } from "./needs.js";
 import { Picker } from "./Picker.js";
 import { useSuggestion } from "./useSuggestion.js";
 import type { AgentTarget } from "../settings/describe.js";
@@ -389,7 +389,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               )}
             </div>
             {shown && (
-              <p className="np-steps" title={stepsLine(shown, setup.agents)}>
+              <p className="np-steps">
                 <span className="visually-hidden">{TEXT.steps}: </span>
                 {stepSegments(shown, setup.agents).map((segment, index) => (
                   <span key={index} className="np-step">
@@ -427,13 +427,13 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                     {TEXT.changeAgents}
                   </Button>
                 )}
-                {INSTALL_LINKS[problem.cliId] !== undefined && problem.text.includes("not installed") && (
+                {INSTALL_LINKS[problem.cliId] !== undefined && problem.state === "not_installed" && (
                   <>
                     {" "}
                     <ExternalLink href={INSTALL_LINKS[problem.cliId]!}>{TEXT.howToInstall(toolName(problem.cliId))}</ExternalLink>
                   </>
                 )}
-                {LOGIN_COMMANDS[problem.cliId] !== undefined && problem.text.includes("not logged in") && (
+                {LOGIN_COMMANDS[problem.cliId] !== undefined && problem.state === "not_logged_in" && (
                   <>
                     {" "}
                     <span className="np-login">{TEXT.loginIn}</span> <CommandCopy command={LOGIN_COMMANDS[problem.cliId]!} />

@@ -131,6 +131,7 @@ export const stepsLine = (template: TemplateSummary, agents: readonly AgentSumma
 export interface ToolProblem {
   readonly text: string;
   readonly cliId: AiCliId;
+  readonly state: AiCliState;
   /** The ids of the agents that run on it, in step order. */
   readonly agentIds: readonly string[];
 }
@@ -160,9 +161,9 @@ export function toolProblems(template: Pick<TemplateSummary, "steps">): ToolProb
     const tool = toolName(group.cliId);
     const plain = group.state === "not_installed" ? "which is not installed" : group.state === "not_logged_in" ? "which is not logged in" : undefined;
     // Several agents on a tool that is not installed or not logged in: one sentence for all of them.
-    if (plain !== undefined && group.names.length > 1) return [{ text: `${list(group.names)} run on ${tool}, ${plain}.`, cliId: group.cliId, agentIds: group.ids }];
+    if (plain !== undefined && group.names.length > 1) return [{ text: `${list(group.names)} run on ${tool}, ${plain}.`, cliId: group.cliId, state: group.state, agentIds: group.ids }];
     const sentences = group.sentences.size > 0 ? [...group.sentences] : [`${list(group.names)} ${group.names.length > 1 ? "run" : "runs"} on ${tool}${plain === undefined ? "" : `, ${plain}`}.`];
-    return sentences.map((text) => ({ text, cliId: group.cliId, agentIds: group.ids }));
+    return sentences.map((text) => ({ text, cliId: group.cliId, state: group.state, agentIds: group.ids }));
   });
 }
 

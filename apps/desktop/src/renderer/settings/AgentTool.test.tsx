@@ -108,7 +108,8 @@ describe("Settings > Agents: AI tool and model", () => {
     await pickOption("Codex CLI");
     expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "builder", cliId: "codex-cli", model: "gpt-5-codex" });
     expect($(".agent-saved")?.textContent).toContain("Saved as your own copy. The built-in Builder is unchanged. Model set to gpt-5-codex, the default of Codex CLI.");
-    // The lists show what the file says, so the new tool shows once the agents are read again.
+    // What was saved shows at once, with no wait for the agents to be read again, and no Save button.
+    expect(toolField().textContent).toBe("CXCodex CLI▾");
     expect($$("button").filter((el) => el.textContent === "Save")).toEqual([]);
   });
 

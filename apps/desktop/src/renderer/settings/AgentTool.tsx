@@ -5,7 +5,7 @@
 // An agent a repo shares, or one on a local model, shows the fields as text. Engine text is
 // rendered as React text only.
 import type { AgentDetail, AiCli, AiCliId } from "@tokama/core";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { type ComboboxGroup, Combobox } from "../ui/Combobox.js";
 import { BackendMark } from "../ui/agent.js";
@@ -62,7 +62,11 @@ export interface AgentToolProps {
   readonly children?: ReactNode;
 }
 
-export function AgentTool({ bridge, agent, clis, onRecheck, onChanged, children }: AgentToolProps) {
+export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged, children }: AgentToolProps) {
+  // What was just saved shows at once; it gives way to the file's values when the agents are read again.
+  const [after, setAfter] = useState<{ readonly cliId: AiCliId; readonly model: string } | undefined>(undefined);
+  useEffect(() => setAfter(undefined), [fromFile.cliId, fromFile.model]);
+  const agent: AgentDetail = after === undefined ? fromFile : { ...fromFile, cliId: after.cliId, model: after.model };
   const toolId = useId();
   const modelId = useId();
   const [busy, setBusy] = useState(false);
@@ -80,6 +84,7 @@ export function AgentTool({ bridge, agent, clis, onRecheck, onChanged, children 
     const reply = await bridge.command({ type: "set_agent_tool", agentId: agent.id, cliId, model }).catch((error: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(error) } }));
     setBusy(false);
     if (reply.ok) {
+      setAfter({ cliId, model });
       setSaved(say(replacedBuiltIn));
       onChanged();
     } else {
@@ -91,12 +96,12 @@ export function AgentTool({ bridge, agent, clis, onRecheck, onChanged, children 
 
   const pickTool = (cliId: string) => {
     const target = clis?.find((entry) => entry.cliId === cliId);
-    if (target === undefined || target.cliId === agent.cliId || target.defaultModel === undefined) return;
+    if (busy || target === undefined || target.cliId === agent.cliId || target.defaultModel === undefined) return;
     const model = target.defaultModel;
     void save(target.cliId, model, (builtIn) => (builtIn ? TEXT.savedCopy(agent.name) : TEXT.saved) + TEXT.newModel(model, toolName(target.cliId)));
   };
   const pickModel = (model: string) => {
-    if (model === agent.model) return;
+    if (busy || model === agent.model) return;
     void save(agent.cliId, model, (builtIn) => (builtIn ? TEXT.savedCopy(agent.name) : TEXT.saved));
   };
 
@@ -148,7 +153,6 @@ export function AgentTool({ bridge, agent, clis, onRecheck, onChanged, children 
               value={agent.cliId}
               valueLabel={name}
               valueMark={<BackendMark cliId={agent.cliId} size={16} />}
-              disabled={busy}
               groups={toolGroups}
               listLabel={TEXT.toolList}
               searchLabel={TEXT.searchTools}
@@ -188,7 +192,7 @@ export function AgentTool({ bridge, agent, clis, onRecheck, onChanged, children 
         {locked || cli === undefined || models.length === 0 ? (
           <p className="agent-value mono">{agent.model}</p>
         ) : (
-          <Combobox id={`${modelId}-field`} labelledBy={modelId} value={agent.model} disabled={busy} groups={modelGroups} listLabel={TEXT.modelList} searchLabel={TEXT.searchModels} searchPlaceholder={TEXT.searchModels} mono onChange={pickModel} />
+          <Combobox id={`${modelId}-field`} labelledBy={modelId} value={agent.model} groups={modelGroups} listLabel={TEXT.modelList} searchLabel={TEXT.searchModels} searchPlaceholder={TEXT.searchModels} mono onChange={pickModel} />
         )}
         {!locked && cli !== undefined && models.length === 0 && (
           <p className="agents-note">
