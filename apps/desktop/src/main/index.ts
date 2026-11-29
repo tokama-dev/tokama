@@ -231,9 +231,9 @@ function createWindow(store: DesktopStore, reporter: Reporter): BrowserWindow {
   window.on("unresponsive", () => reporter.report({ type: "warning", source: "renderer", code: "renderer_unresponsive" }));
   if (background) {
     // A background test run never takes focus and shows nothing: the window is on screen but fully transparent and
-    // click-through, and never active. A window that was never ordered in has no frames guaranteed on macOS: the
-    // runner then stalled animations and screenshots for seconds. Maximizing or full-screening would show it
-    // for real, so they are left out.
+    // click-through, and never active. A window that was never ordered in seems to get no frames on the macOS
+    // runner at times: animations and screenshots stalled for seconds. Maximizing or full-screening would show
+    // it for real, so they are left out.
     window.setOpacity(0);
     window.setIgnoreMouseEvents(true);
     window.once("ready-to-show", () => window.showInactive());
