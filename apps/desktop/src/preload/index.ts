@@ -48,6 +48,8 @@ export const bridge: TokamaBridge = {
   showWorkflowFile: ({ origin, file }) => ipcRenderer.invoke(CHANNELS.showWorkflowFile, { origin, file }) as Promise<OpenResult>,
   // Only the four names cross, whatever else the renderer passes.
   openAttemptFile: ({ itemId, stepIndex, attempt, file }) => ipcRenderer.invoke(CHANNELS.openAttemptFile, { itemId, stepIndex, attempt, file }) as Promise<OpenResult>,
+  // Only the two names cross, whatever else the renderer passes.
+  openReadCopy: ({ itemId, repoId }) => ipcRenderer.invoke(CHANNELS.openReadCopy, { itemId, repoId }) as Promise<OpenResult>,
   getToolsPath: () => ipcRenderer.invoke(CHANNELS.getToolsPath) as Promise<ToolsPathInfo>,
   getAboutInfo: () => ipcRenderer.invoke(CHANNELS.getAboutInfo) as Promise<AboutInfo>,
   copyBuildInfo: () => ipcRenderer.invoke(CHANNELS.copyBuildInfo) as Promise<void>,

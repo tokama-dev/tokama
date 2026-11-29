@@ -71,6 +71,7 @@ import { buildPrompt, runsInCloud, type StepResults } from "../prompting/index.j
 import { builtinWorkflowVersion } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
 import {
+  changedFileCount,
   checkReadCopy,
   commitItem,
   createReadCopy,
@@ -215,6 +216,8 @@ export interface RunLoop {
   attemptLog(itemId: ItemId, stepIndex: number, attempt: number): Promise<Result<AttemptLogResult, CommandError>>;
   /** The full path of a saved file of a step's attempt, when it exists: for the desktop's Open the file only. */
   attemptFile(itemId: ItemId, stepIndex: number, attempt: number, file: AttemptFile): Promise<Result<{ path: string }, CommandError>>;
+  /** The full path of a read copy kept for an ended item, for the desktop's Open the folder only. */
+  readCopyPath(itemId: ItemId, repoId: RepoId): Promise<Result<{ path: string }, CommandError>>;
   /** Kills the running agent or check, keeps the worktree, and ends the item as stopped. */
   stopItem(itemId: ItemId): Promise<Result<null, CommandError>>;
   /**
@@ -418,6 +421,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     refWatches.get(itemId)?.watch.close();
     refWatches.delete(itemId);
     void releaseReads(itemId);
+    void noteLeftovers(itemId);
   };
 
   // ---- writing ----------------------------------------------------------------------------
@@ -750,6 +754,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         if (!state.ok || (state.value === "changed" && item.finish?.worktreeRemoved !== true)) {
           kept = true;
           deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was kept: ${state.ok ? "it changed" : detail(state.error)}`);
+          // Said once, so the screen can say it: not again at the next engine start, nor after Discard.
+          if (item.finish?.worktreeRemoved !== true) {
+            const files = state.ok ? await changedFileCount(git, copy) : undefined;
+            const reason = state.ok ? "changed" : "unreadable";
+            const known = store.get(itemId)?.keptReads?.find((entry) => entry.repoId === read.repoId);
+            if (known?.reason !== reason || known.files !== files) append(itemId, [{ type: "read_copy_kept", repoId: read.repoId, reason, ...(files !== undefined && { files }) }]);
+          }
           continue;
         }
         const removed = await removeReadCopy(git, copy);
@@ -769,6 +780,32 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       .finally(() => releasing.delete(itemId));
     releasing.set(itemId, run);
     return run;
+  };
+
+  /**
+   * After an item ended stopped or failed: records once what its worktree still holds (commits
+   * and files not committed), for the question Discard asks. Git runs in the worktree only while
+   * the files that steer it are as they were at Start, as in `itemDiff`; otherwise nothing is recorded.
+   */
+  const noteLeftovers = async (itemId: ItemId): Promise<void> => {
+    try {
+      const item = store.get(itemId);
+      const kind = item?.outcome?.kind;
+      if (item === undefined || (kind !== "failed" && kind !== "stopped") || item.keptWorktree !== undefined || item.finish?.worktreeRemoved === true || item.finish?.running !== undefined || item.hostId !== store.hostId) return;
+      const repo = deps.repo(item.repoIds[0]!);
+      const worktree = repo === undefined ? undefined : worktreeOf({ item, repo });
+      if (repo === undefined || worktree === undefined || !existsSync(worktree.path)) return;
+      const set = await protectedSet(git, { repoPath: repo.path, worktreePath: worktree.path, worktreeFolder: repo.worktreeFolder, baseCommit: worktree.baseCommit, branch: worktree.branch });
+      const hashes = set.ok ? await set.value.hash() : undefined;
+      if (worktree.protectedDigest === undefined || hashes === undefined || !hashes.ok || digestOf(steeringEntries(hashes.value, worktree.branch)) !== worktree.protectedDigest) return;
+      const tip = await git.revParse(repo.path, `refs/heads/${worktree.branch}`);
+      const commits = tip.ok ? await git.revListCount(repo.path, worktree.baseCommit, tip.value) : undefined;
+      const status = await git.status(worktree.path);
+      if (commits === undefined || !commits.ok || !status.ok) return;
+      append(itemId, [{ type: "worktree_kept", commits: commits.value, files: status.value.length }]);
+    } catch (error) {
+      deps.log?.(`item ${itemId}: what the worktree holds was not read: ${String(error)}`);
+    }
   };
 
   const checkCommands = (ctx: Context, step: WorkflowStepDef): readonly string[] =>
@@ -1784,6 +1821,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (noCommands) break;
       // An item that ended while the engine was down (or before its copies went) still has them.
       if (!item.deleted && item.outcome !== undefined && item.reads !== undefined && item.readCopies !== undefined && item.hostId === store.hostId) void releaseReads(item.id);
+      if (!item.deleted && item.outcome !== undefined) void noteLeftovers(item.id);
       if (item.deleted || item.outcome !== undefined || item.hostId !== store.hostId || openDecisions(item).length > 0) continue;
       if (!item.steps.some((s) => s.state !== "pending")) void drive(item.id, { kind: "begin" });
       else if (item.currentStepId === undefined) void drive(item.id, { kind: "finish" });
@@ -2025,6 +2063,20 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (!existsSync(path)) {
         return failure("not_found", file === "transcript" ? `Attempt ${record.attempt} has no saved transcript.` : file === "setup" ? `Attempt ${record.attempt} has no saved setup output.` : `Check ${file} of attempt ${record.attempt} has no saved output.`);
       }
+      return ok({ path });
+    },
+
+    async readCopyPath(itemId, repoId) {
+      await ready;
+      if (closing) return closed();
+      const item = store.get(itemId);
+      if (item === undefined || item.deleted) return failure("not_found", `No item ${itemId}.`);
+      // Only a copy Tokama recorded as kept, found from the stored item: the query names nothing else.
+      const main = item.worktrees[0];
+      const repo = item.repoIds[0] === undefined ? undefined : deps.repo(item.repoIds[0]);
+      if (main === undefined || repo === undefined || item.keptReads?.some((read) => read.repoId === repoId) !== true) return failure("not_found", `Item ${itemId} keeps no read copy of ${repoId}.`);
+      const path = readCopyPath(join(repo.path, ...posix.dirname(main.dir).split("/")), repoId);
+      if (!existsSync(path)) return failure("not_found", `The read copy of ${repoId} is not there.`);
       return ok({ path });
     },
 

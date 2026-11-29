@@ -831,6 +831,10 @@ describe("API on a real repo", () => {
     const main = value(await git.revParse(repo, "HEAD"));
     expect(value(await git.isAncestor(repo, base, side))).toBe(true);
     expect(value(await git.isAncestor(repo, side, main))).toBe(false);
+    expect(value(await git.revListCount(repo, base, side))).toBe(1);
+    expect(value(await git.revListCount(repo, side, side))).toBe(0);
+    expect(await git.revListCount(repo, "--all", side)).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+    expect(await git.revListCount(repo, base, "no-such-ref")).toMatchObject({ ok: false });
 
     const clean = value(await git.mergeTree(repo, main, side));
     if (!clean.clean) throw new Error("expected a clean merge");

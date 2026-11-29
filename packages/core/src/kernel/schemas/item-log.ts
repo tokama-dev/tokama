@@ -121,6 +121,14 @@ const WorktreeAddedSchema = z.strictObject({
  */
 const ReadCopyAddedSchema = z.strictObject({ type: z.literal("read_copy_added"), repoId: RepoIdSchema, dir: RepoDirSchema });
 /**
+ * An ended item's read copy was kept: the agent changed it (`files` = changed files), or Tokama
+ * could not look at it. Written once per repo and reason; it follows the item's end.
+ */
+export const KEPT_READ_REASONS = ["changed", "unreadable"] as const;
+const ReadCopyKeptSchema = z.strictObject({ type: z.literal("read_copy_kept"), repoId: RepoIdSchema, reason: z.enum(KEPT_READ_REASONS), files: z.int().nonnegative().optional() });
+/** What an item that ended stopped or failed left in its worktree: commits ahead of the base commit, and files not committed. Follows the item's end. */
+const WorktreeKeptSchema = z.strictObject({ type: z.literal("worktree_kept"), commits: z.int().nonnegative(), files: z.int().nonnegative() });
+/**
  * The item's protected baseline, taken once after setup passed at Start: SHA-256 over the files
  * that steer Tokama (git config entries, hooks, attributes, HEAD, `.tokama/`). Any later
  * difference stops the item. Recorded once per worktree; never replaced.
@@ -261,7 +269,14 @@ const MergedSchema = z.strictObject({
 const BranchPushedSchema = z.strictObject({ type: z.literal("branch_pushed"), repoId: RepoIdSchema });
 const PrOpenedSchema = z.strictObject({ type: z.literal("pr_opened"), repoId: RepoIdSchema, url: PullRequestUrlSchema });
 /** The worktree and the branch are gone. */
-const DiscardedSchema = z.strictObject({ type: z.literal("discarded"), repoId: RepoIdSchema });
+const DiscardedSchema = z.strictObject({
+  type: z.literal("discarded"),
+  repoId: RepoIdSchema,
+  /** How many read copies Discard removed. */
+  readCopiesRemoved: z.int().nonnegative(),
+  /** The repos whose read copy is still there, because the repo is not set up or the removal failed. */
+  readCopiesLeft: z.array(RepoIdSchema).min(1).max(20).optional(),
+});
 /** The action did not run to its end, or was refused; the detail says why in plain words. */
 const FinishFailedSchema = z.strictObject({
   type: z.literal("finish_failed"),
@@ -285,6 +300,8 @@ export const ItemEventBodySchema = z.discriminatedUnion("type", [
   ItemCreatedSchema,
   WorktreeAddedSchema,
   ReadCopyAddedSchema,
+  ReadCopyKeptSchema,
+  WorktreeKeptSchema,
   BaselineRecordedSchema,
   StepStartedSchema,
   AttemptStartedSchema,
@@ -321,6 +338,8 @@ export const ItemEventSchema = z.discriminatedUnion("type", [
   ItemCreatedSchema.extend(envelope),
   WorktreeAddedSchema.extend(envelope),
   ReadCopyAddedSchema.extend(envelope),
+  ReadCopyKeptSchema.extend(envelope),
+  WorktreeKeptSchema.extend(envelope),
   BaselineRecordedSchema.extend(envelope),
   StepStartedSchema.extend(envelope),
   AttemptStartedSchema.extend(envelope),
@@ -424,6 +443,9 @@ export const StoredFinishSchema = z.strictObject({
   pushed: z.strictObject({ at: EpochMsSchema }).optional(),
   /** The worktree and branch are gone: discarded, or removed after a merge. */
   worktreeRemoved: z.boolean(),
+  /** What the last Discard did with the read copies: how many it removed, and the repos whose copy is still there. */
+  readCopiesRemoved: z.int().nonnegative().optional(),
+  readCopiesLeft: z.array(RepoIdSchema).min(1).max(20).optional(),
   /** The last action that did not succeed, until the next one starts. */
   failed: z
     .strictObject({
@@ -467,6 +489,10 @@ export const StoredItemSchema = z.strictObject({
   reads: z.array(ReadRefSchema).optional(),
   /** The read-only copies made so far, by repo; the folder is relative to the item's own repo. */
   readCopies: z.array(z.strictObject({ repoId: RepoIdSchema, dir: RepoDirSchema })).optional(),
+  /** The read copies an ended item keeps, by repo, with why; Discard clears the ones it removes. */
+  keptReads: z.array(z.strictObject({ repoId: RepoIdSchema, reason: z.enum(KEPT_READ_REASONS), files: z.int().nonnegative().optional() })).optional(),
+  /** What an item that ended stopped or failed left in its worktree; cleared by Discard. */
+  keptWorktree: z.strictObject({ commits: z.int().nonnegative(), files: z.int().nonnegative() }).optional(),
   state: ItemStateSchema,
   /** The step the item is in; absent before the first step and between steps. */
   currentStepId: StepIdSchema.optional(),

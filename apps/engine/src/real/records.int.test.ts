@@ -418,9 +418,32 @@ describe("toItemRecord", () => {
       // An item ended by the quiet End: no action needed has no finish record at all.
       const quiet = append(created(), [{ type: "worktree_added", repoId: "orders-api" as never, branch: "tokama/0b9f3c1e", dir: ".tokama/wt/item-0b9f3c1e", baseCommit: COMMIT }, { type: "item_ended", outcome: "no_action_needed" }]);
       expect(toItemRecord(quiet)!.finish).toBeUndefined();
-      const removed = toItemRecord(append(ended, [{ type: "finish_started", action: "discard" }, { type: "discarded", repoId: "orders-api" as never }]))!;
+      const removed = toItemRecord(append(ended, [{ type: "finish_started", action: "discard" }, { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }]))!;
       expect(removed).toMatchObject({ state: "done", cardLine: "No change needed: the answer is the result.", outcome: { kind: "no_action_needed" }, finish: { worktreeRemoved: true } });
       expect(parseItemRecord(removed).ok).toBe(true);
+    });
+
+    it("a stopped or failed item says what is on disk until Discard, which it then says it did", () => {
+      const ended = (outcome: "stopped" | "failed") =>
+        append(created({ names: ["Plan", "Build"] }), [
+          { type: "worktree_added", repoId: "orders-api" as never, branch: "tokama/0b9f3c1e", dir: ".tokama/wt/item-0b9f3c1e", baseCommit: COMMIT },
+          { type: "item_ended", outcome, detail: "Stopped by you." },
+        ] as never);
+      const failed = ended("failed");
+      expect(toItemRecord(failed)).toMatchObject({ state: "failed", onDisk: { worktree: { branch: "tokama/0b9f3c1e" }, readCopies: [] } });
+      expect(toItemRecord(failed)!.finish).toBeUndefined();
+      const counted = append(failed, [{ type: "worktree_kept", commits: 2, files: 3 }]);
+      expect(toItemRecord(counted)!.onDisk).toEqual({ worktree: { branch: "tokama/0b9f3c1e", commits: 2, uncommittedFiles: 3 }, readCopies: [] });
+      const started = append(counted, [{ type: "finish_started", action: "discard" }]);
+      expect(toItemRecord(started)).toMatchObject({ finish: { running: "discard", worktreeRemoved: false }, onDisk: { worktree: {} } });
+      const removed = toItemRecord(append(started, [{ type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }]))!;
+      // The card keeps saying why it failed; nothing is on disk; the record is valid.
+      expect(removed).toMatchObject({ state: "failed", finish: { worktreeRemoved: true, readCopiesRemoved: 0 } });
+      expect(removed.cardLine).not.toBe("discarded");
+      expect(removed.onDisk).toBeUndefined();
+      expect(parseItemRecord(removed).ok).toBe(true);
+      // A done item and a running one have none.
+      expect(toItemRecord(created())!.onDisk).toBeUndefined();
     });
 
     it("a next step whose name is no command is asked as Go on to <name> this way", () => {

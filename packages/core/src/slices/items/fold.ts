@@ -86,8 +86,9 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
   if (next.deleted) return fail("nothing may follow a tombstone");
   // A call that a stop ended reports its usage after the item ended; finish actions follow a done item.
   const finishEvent = FINISH_EVENTS.has(event.type);
-  if (next.outcome !== undefined && event.type !== "tombstone" && event.type !== "usage_recorded" && !finishEvent) return fail(`the item has ended; ${event.type} is not allowed`);
-  if (finishEvent && next.outcome?.kind !== "done" && !(next.outcome?.kind === "no_action_needed" && isDiscard(event))) return fail(`${event.type} is allowed only once the item is done`);
+  if (next.outcome !== undefined && event.type !== "tombstone" && event.type !== "usage_recorded" && event.type !== "read_copy_kept" && event.type !== "worktree_kept" && !finishEvent) return fail(`the item has ended; ${event.type} is not allowed`);
+  if ((event.type === "read_copy_kept" || event.type === "worktree_kept") && next.outcome === undefined) return fail(`${event.type} is allowed only once the item has ended`);
+  if (finishEvent && next.outcome?.kind !== "done" && !(DISCARDABLE.has(next.outcome?.kind ?? "") && isDiscard(event))) return fail(`${event.type} is allowed only once the item is done`);
 
   next.lastSeq = event.seq;
   // Usage is accounting, not a change of the item's state: the board order stays.
@@ -115,6 +116,19 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (next.reads?.some((read) => read.repoId === event.repoId) !== true) return fail(`the item does not read ${event.repoId}`);
       if (next.readCopies?.some((copy) => copy.repoId === event.repoId) === true) return fail(`the item already has a copy of ${event.repoId}`);
       (next.readCopies ??= []).push({ repoId: event.repoId, dir: event.dir });
+      break;
+
+    case "read_copy_kept": {
+      if (next.reads?.some((read) => read.repoId === event.repoId) !== true) return fail(`the item does not read ${event.repoId}`);
+      const kept = { repoId: event.repoId, reason: event.reason, ...(event.files !== undefined && { files: event.files }) };
+      next.keptReads = [...(next.keptReads ?? []).filter((read) => read.repoId !== event.repoId), kept];
+      break;
+    }
+
+    case "worktree_kept":
+      if (next.worktrees.length === 0) return fail("the item has no worktree");
+      if (next.finish?.worktreeRemoved === true || next.finish?.running !== undefined) return fail("the worktree is being removed or is gone");
+      next.keptWorktree = { commits: event.commits, files: event.files };
       break;
 
     case "baseline_recorded": {
@@ -322,6 +336,15 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         finish.pullRequest = { url: event.url, at: event.at };
       } else if (event.type === "discarded") {
         finish.worktreeRemoved = true;
+        finish.readCopiesRemoved = event.readCopiesRemoved;
+        if (event.readCopiesLeft !== undefined) finish.readCopiesLeft = event.readCopiesLeft;
+        else delete finish.readCopiesLeft;
+        // A copy Discard left is still kept; the rest is gone, and so is the worktree.
+        const left = new Set<string>(event.readCopiesLeft ?? []);
+        const stillKept = (next.keptReads ?? []).filter((read) => left.has(read.repoId));
+        if (stillKept.length > 0) next.keptReads = stillKept;
+        else delete next.keptReads;
+        delete next.keptWorktree;
       } else {
         finish.failed = {
           action,
@@ -357,7 +380,9 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
 }
 
 const FINISH_EVENTS: ReadonlySet<string> = new Set(["finish_started", "merged", "branch_pushed", "pr_opened", "discarded", "finish_failed", "git_changes_accepted"]);
-/** The finish events of a discard: the only ones that may follow an item that ended with no action needed, whose unused worktree is removed. */
+/** The outcomes, besides done, that leave something on disk for Discard: the unused worktree of a no-action answer, and what a stopped or failed item left. */
+const DISCARDABLE: ReadonlySet<string> = new Set(["no_action_needed", "stopped", "failed"]);
+/** The finish events of a discard: the only ones that may follow such an item. */
 const isDiscard = (event: ItemEvent): boolean => event.type === "discarded" || ((event.type === "finish_started" || event.type === "finish_failed") && event.action === "discard");
 const RESULT_OF ={ merged: "merge", pr_opened: "pull_request", discarded: "discard" } as const;
 

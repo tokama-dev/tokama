@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { systemClock } from "../../kernel/clock/index.js";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
@@ -310,6 +310,100 @@ describe("an Ask item that reads other repos", () => {
     await again.settled(id);
     expect(existsSync(folder)).toBe(false);
     expect(await plain(copy.repoPath, "worktree", "list", "--porcelain")).not.toContain(".tokama");
+  });
+
+  // A failed item: the agent wrote into a read-only copy, so the item stopped and kept the copy.
+  async function failedWithChangedCopy() {
+    const loop = engine(fakeRuntime([edits({ "payments-api/db/schema.sql": "name varchar(1)\n" })]));
+    const id = await start(loop, [await readRef("payments-api")]);
+    expect(item(id).outcome?.kind).toBe("failed");
+    await vi.waitFor(() => expect(item(id).keptWorktree).toBeDefined());
+    return { loop, id, folder: itemFolder(id) };
+  }
+  const worktreeLists = async () => {
+    const lists: string[] = [];
+    for (const name of ["orders-api", "payments-api", "inventory-service"]) lists.push(await plain(repos.get(name)!.path, "worktree", "list", "--porcelain"));
+    return lists.join("\n");
+  };
+
+  it("records a changed copy once, with what the worktree holds, and removes nothing by itself", SLOW, async () => {
+    const { id, folder } = await failedWithChangedCopy();
+    expect(item(id).keptReads).toEqual([{ repoId: "payments-api", reason: "changed", files: 1 }]);
+    expect(item(id).keptWorktree).toEqual({ commits: 0, files: 0 });
+    expect(existsSync(join(folder, "payments-api"))).toBe(true);
+    // The next engine start finds the same copy and says nothing more.
+    const again = engine(fakeRuntime([says("x")]));
+    await again.ready;
+    await again.settled(id);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(events(id).filter((event) => event.type === "read_copy_kept" || event.type === "worktree_kept")).toHaveLength(2);
+    expect(existsSync(join(folder, "payments-api"))).toBe(true);
+  });
+
+  it("Discard on a failed item refuses Merge and Open PR, then removes the worktree, the branch, the folder and every copy, the changed one too", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    expect(await worktreeLists()).toContain(".tokama");
+    expect(await loop.finishItem(id, "merge")).toMatchObject({ ok: false, error: { code: "invalid_state", message: "Only a done item can be merged or opened as a pull request." } });
+    expect(await loop.finishItem(id, "pull_request")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    expect(item(id).finish?.readCopiesLeft).toBeUndefined();
+    expect(item(id).keptReads).toBeUndefined();
+    expect(item(id).keptWorktree).toBeUndefined();
+    expect(existsSync(folder)).toBe(false);
+    expect(await worktreeLists()).not.toContain(".tokama");
+    expect(await plain(repos.get("orders-api")!.path, "branch", "--list", "tokama/*")).toBe("");
+    // The item stays, its log too; a second Discard is refused.
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+  });
+
+  it("Discard names the repo whose copy is still there, and removes it with the folder once the repo is back", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    const payments = repos.get("payments-api")!;
+    repos.delete("payments-api");
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 0, readCopiesLeft: ["payments-api"] });
+    expect(item(id).keptReads).toEqual([{ repoId: "payments-api", reason: "changed", files: 1 }]);
+    expect(existsSync(join(folder, "payments-api"))).toBe(true);
+    repos.set("payments-api", payments);
+    const again = engine(fakeRuntime([says("x")]));
+    await again.ready;
+    await again.settled(id);
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it("Discard works when the item's own worktree is gone already but a copy is left", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    rmSync(join(folder, "orders-api"), { recursive: true, force: true });
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    expect(existsSync(folder)).toBe(false);
+    expect(await worktreeLists()).not.toContain(".tokama");
+  });
+
+  it("a worktree that cannot be removed fails Discard and leaves everything else, the copies and the folder included", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    await plain(repos.get("orders-api")!.path, "worktree", "lock", join(folder, "orders-api"));
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish?.worktreeRemoved).toBe(false);
+    expect(item(id).finish?.failed?.detail).toMatch(/^Cannot remove the worktree and branch: .*Nothing else was removed\.$/);
+    expect(existsSync(join(folder, "payments-api"))).toBe(true);
+    expect(item(id).keptReads).toHaveLength(1);
+    // The button stays: Discard can run again once the worktree is free.
+    await plain(repos.get("orders-api")!.path, "worktree", "unlock", join(folder, "orders-api"));
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish?.worktreeRemoved).toBe(true);
+  });
+
+  it("names the copy of a path only for a copy Tokama kept", SLOW, async () => {
+    const { loop, id } = await failedWithChangedCopy();
+    expect(await loop.readCopyPath(id, "payments-api" as RepoId)).toMatchObject({ ok: true, value: { path: join(itemFolder(id), "payments-api") } });
+    expect(await loop.readCopyPath(id, "inventory-service" as RepoId)).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 
   it("refuses a cloud agent when a repo it would read stays on this machine, and calls nothing", SLOW, async () => {

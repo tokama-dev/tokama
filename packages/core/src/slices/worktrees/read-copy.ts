@@ -79,6 +79,17 @@ export async function checkReadCopy(git: Git, copy: ReadCopy): Promise<Result<Re
 }
 
 /**
+ * How many files of a copy differ from the commit it shows, files left out of the snapshot
+ * counted too; undefined when that cannot be read.
+ */
+export async function changedFileCount(git: Git, copy: ReadCopy): Promise<number | undefined> {
+  const [tree, snapshot] = await Promise.all([git.revParse(copy.path, `${copy.commit}^{tree}`), git.snapshotTree(copy.path)]);
+  if (!tree.ok || !snapshot.ok) return undefined;
+  const names = await git.diffNames(copy.path, tree.value, snapshot.value.tree);
+  return names.ok ? names.value.length + snapshot.value.skipped.count : undefined;
+}
+
+/**
  * Removes the copy, changes included: git's own entry for it, found by its exact path and only
  * while detached, then its folder. A copy that is already gone is done.
  */

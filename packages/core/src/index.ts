@@ -471,6 +471,7 @@ export {
   type AttemptChecksResult,
   type AttemptFile,
   type AttemptFileResult,
+  type ReadCopyPathResult,
   type AttemptLogResult,
   type CheckState,
   type DiffFile,

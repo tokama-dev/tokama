@@ -13,6 +13,7 @@ import { aboutInfo, noticesPath } from "./about.js";
 import { engineApi, mainQuery } from "./api.js";
 import { createAway } from "./away.js";
 import { openAttemptFile } from "./attempt-file.js";
+import { openReadCopy } from "./read-copy-folder.js";
 import { type ConnectionWatch, watchConnection } from "./connection.js";
 import { type DesktopStore, desktopStore } from "./desktop-store.js";
 import { diagnosticsService, saveToFile } from "./diagnostics-send.js";
@@ -526,6 +527,7 @@ void app.whenReady().then(async () => {
   handle(CHANNELS.showWorkflowFile, (name) => showWorkflowFile(name, { api, tokamaHome, showItemInFolder: (path) => shell.showItemInFolder(path) }));
   const ownQuery = mainQuery(() => watch.client());
   handle(CHANNELS.openAttemptFile, (name) => openAttemptFile(name, { query: ownQuery, tokamaHome, openPath: (path) => shell.openPath(path) }));
+  handle(CHANNELS.openReadCopy, (name) => openReadCopy(name, { query: ownQuery, openPath: (path) => shell.openPath(path) }));
   const about = () => {
     return aboutInfo({
       version: app.getVersion(),

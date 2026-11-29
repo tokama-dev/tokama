@@ -287,6 +287,17 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
 
   const finishWith = (done: ItemRecord) => (action: FinishAction) => void send({ type: "finish_item", itemId: done.id, action });
   const acceptChanges = (done: ItemRecord) => () => void send({ type: "accept_git_changes", itemId: done.id });
+  // Open the folder of a read copy Tokama kept; the engine names the folder, this window never sees a path.
+  const openCopy = (repoId: string) => {
+    if (item === undefined) return;
+    const sentFor = item.id;
+    void bridge
+      .openReadCopy({ itemId: sentFor, repoId })
+      .catch((cause: unknown) => ({ ok: false as const, message: String(cause) }))
+      .then((opened) => {
+        if (!opened.ok && currentId.current === sentFor) setNotice({ tone: "warn", text: opened.message });
+      });
+  };
   const resolve = (decision: Decision, choice: string, note?: string) => {
     if (item) void send({ type: "resolve_decision", itemId: item.id, decisionId: decision.id, choice, ...(note !== undefined && { note }) });
   };
@@ -486,13 +497,14 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
         />
       )}
 
-      {item?.state === "done" && (
+      {(item?.state === "done" || item?.state === "stopped" || item?.state === "failed") && (
         <Finish
           item={item}
           setup={setup}
           busy={busy}
           askDiscard={discardAsks > 0 ? discardAsks : undefined}
           buttonElsewhere={full}
+          onOpenCopy={openCopy}
           {...(onCheckAgain !== undefined && { onCheckAgain })}
           onFinish={finishWith(item)}
           onAcceptChanges={acceptChanges(item)}

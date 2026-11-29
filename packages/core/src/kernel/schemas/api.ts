@@ -250,6 +250,11 @@ export const QuerySchema = z.discriminatedUnion("type", [
    * desktop's main process asks; it never passes the path on to its window.
    */
   z.strictObject({ type: z.literal("attempt_file"), ...attemptKey, file: AttemptFileSchema }),
+  /**
+   * The full path of the read copy Tokama kept for an ended item, for the desktop's Open the
+   * folder. Only the desktop's main process asks; it never passes the path on to its window.
+   */
+  z.strictObject({ type: z.literal("read_copy_path"), itemId: ItemIdSchema, repoId: RepoIdSchema }),
   /** The workflow the engine suggests for New work text, by ref; `workflowId` is null when none fits. */
   z.strictObject({ type: z.literal("suggest_workflow"), text: z.string().max(4000) }),
   /** What the engine proposes for a folder before add_repo: id, base branch and checks. */
@@ -406,6 +411,7 @@ export const QueryResultSchemas = {
   attempt_checks: AttemptChecksSchema,
   attempt_log: AttemptLogSchema,
   attempt_file: z.strictObject({ path: z.string().min(1).max(4096) }),
+  read_copy_path: z.strictObject({ path: z.string().min(1).max(4096) }),
   // `reason` says why the workflow is suggested, when the text is the reason: "question" for Ask.
   suggest_workflow: z.strictObject({ workflowId: WorkflowRefSchema.nullable(), reason: z.literal("question").optional() }),
   suggest_repo: RepoSuggestionSchema,
@@ -676,6 +682,7 @@ export type StepOutputResult = QueryResult<"step_output">;
 export type AttemptChecksResult = QueryResult<"attempt_checks">;
 export type AttemptLogResult = QueryResult<"attempt_log">;
 export type AttemptFileResult = QueryResult<"attempt_file">;
+export type ReadCopyPathResult = QueryResult<"read_copy_path">;
 export type SetupResult = QueryResult<"setup">;
 export type SuggestWorkflowResult = QueryResult<"suggest_workflow">;
 export type SuggestRepoResult = QueryResult<"suggest_repo">;

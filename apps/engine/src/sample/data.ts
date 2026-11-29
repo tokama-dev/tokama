@@ -52,6 +52,8 @@ export const ITEM_IDS = {
   askRepos: "item_1a2b3c4d-0019-4a1b-8c1d-000000000019",
   /** An Ask item that reads two more repos and is still running. */
   askReposRunning: "item_1a2b3c4d-001a-4a1b-8c1d-00000000001a",
+  /** An Ask item over three repos that you stopped: its worktree is left, and the read copy of payments-api, which the agent changed. */
+  askReposStopped: "item_1a2b3c4d-001b-4a1b-8c1d-00000000001b",
 } as const;
 
 const agents = {
@@ -779,6 +781,7 @@ function rawItems(now: number): RawItem[] {
       createdAt: ago(now, 130),
       cardLine: "checks failed 3 times",
       outcome: { kind: "failed", at: ago(now, 100) },
+      onDisk: { worktree: { branch: "tokama/00000009", commits: 2, uncommittedFiles: 3 }, readCopies: [] },
       steps: steps(workflows.quickFix, ["passed", "failed"], { 1: "pnpm test: 4 failing after 3 attempts" }).map((step, index) => ({
         ...step,
         attempts: [1, 2, 3].map((attempt) =>
@@ -982,6 +985,27 @@ function rawItems(now: number): RawItem[] {
       createdAt: ago(now, 2),
       cardLine: "reading payments-api",
       steps: steps(workflows.ask, ["running"], { 0: "reading payments-api" }),
+    },
+    {
+      ...base,
+      id: ITEM_IDS.askReposStopped,
+      kind: "investigation",
+      workflowId: workflows.ask.id,
+      title: "Why are customer names cut at 40 characters?",
+      text: "Why are customer names cut at 40 characters?",
+      repoIds: ["orders-api"],
+      reads: [
+        { repoId: "orders-api", folder: "orders-api", role: "main", branch: "main", commit: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" },
+        { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: "b2c3d4e5f60718293a4b5c6d7e8f901234567890" },
+        { repoId: "inventory-service", folder: "inventory-service", role: "also", branch: "develop", commit: "c3d4e5f60718293a4b5c6d7e8f90123456789012" },
+      ],
+      privacy: "local_and_cloud",
+      state: "stopped",
+      createdAt: ago(now, 40),
+      cardLine: "stopped by you",
+      steps: steps(workflows.ask, ["running"], { 0: "stopped by you" }).map((step) => ({ ...step, state: "stopped" as const })),
+      outcome: { kind: "stopped", detail: "Stopped by you.", at: ago(now, 35) },
+      onDisk: { worktree: { branch: "tokama/00000020", commits: 0, uncommittedFiles: 0 }, readCopies: [{ repoId: "payments-api", reason: "changed", files: 2 }] },
     },
     {
       ...base,

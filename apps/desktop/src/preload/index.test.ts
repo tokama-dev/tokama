@@ -22,7 +22,7 @@ const [, pushOpenGetStarted] = electron.on.mock.calls.find(([channel]) => channe
 describe("preload bridge", () => {
   it("exposes window.tokama with only the bridge methods", () => {
     expect(exposed).toEqual([["tokama", bridge]]);
-    expect(Object.keys(bridge).sort()).toEqual(["command", "copyBuildInfo", "countUsage", "getAboutInfo", "getConnection", "getDesktopState", "getToolsPath", "onConnection", "onEvent", "onOpenGetStarted", "onOpenItem", "openAttemptFile", "openWorkflowFile", "showWorkflowFile", "pickFolder", "query", "reportError", "restartEngine", "retryConnection", "saveLayout", "saveNotifications", "playSound", "notificationStatus", "sendTestNotification", "openNotificationSettings", "setViewedItem", "showDataFolder", "loadDiagnostics", "sendDiagnostics", "saveDiagnostics", "stopCrashPrompt", "getSharing", "setSharing", "sendSharingNow", "resetSupportId", "includeEarlier", "getSharingStatus", "getWhatsNew", "closeWhatsNew", "getUpdate", "onUpdate", "checkForUpdates", "installUpdate", "openUpdateNotes", "openNotices", "getAway", "onAway", "closeAway"].sort());
+    expect(Object.keys(bridge).sort()).toEqual(["command", "copyBuildInfo", "countUsage", "getAboutInfo", "getConnection", "getDesktopState", "getToolsPath", "onConnection", "onEvent", "onOpenGetStarted", "onOpenItem", "openAttemptFile", "openReadCopy", "openWorkflowFile", "showWorkflowFile", "pickFolder", "query", "reportError", "restartEngine", "retryConnection", "saveLayout", "saveNotifications", "playSound", "notificationStatus", "sendTestNotification", "openNotificationSettings", "setViewedItem", "showDataFolder", "loadDiagnostics", "sendDiagnostics", "saveDiagnostics", "stopCrashPrompt", "getSharing", "setSharing", "sendSharingNow", "resetSupportId", "includeEarlier", "getSharingStatus", "getWhatsNew", "closeWhatsNew", "getUpdate", "onUpdate", "checkForUpdates", "installUpdate", "openUpdateNotes", "openNotices", "getAway", "onAway", "closeAway"].sort());
   });
 
   it("the release notes calls: one without arguments, and a close that sends only two strings", async () => {
@@ -75,6 +75,13 @@ describe("preload bridge", () => {
     const name = { itemId: "item_x", stepIndex: 1, attempt: 2, file: 1, path: "/bin/sh" } as { itemId: string; stepIndex: number; attempt: number; file: number };
     await expect(bridge.openAttemptFile(name)).resolves.toEqual({ ok: true });
     expect(electron.invoke).toHaveBeenCalledWith(CHANNELS.openAttemptFile, { itemId: "item_x", stepIndex: 1, attempt: 2, file: 1 });
+  });
+
+  it("openReadCopy sends the item and the repo only", async () => {
+    electron.invoke.mockResolvedValue({ ok: true });
+    const name = { itemId: "item_x", repoId: "payments-api", path: "/bin/sh" } as { itemId: string; repoId: string };
+    await expect(bridge.openReadCopy(name)).resolves.toEqual({ ok: true });
+    expect(electron.invoke).toHaveBeenCalledWith(CHANNELS.openReadCopy, { itemId: "item_x", repoId: "payments-api" });
   });
 
   it("reportError sends the message and stack only, as strings", async () => {

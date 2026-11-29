@@ -429,6 +429,9 @@ export const ItemRecordSchema = z.strictObject({
       pushed: z.literal(true).optional(),
       /** The worktree and branch are gone: discarded, or removed after a merge. */
       worktreeRemoved: z.boolean(),
+      /** After Discard: how many read copies it removed, and the repos whose copy is still there. */
+      readCopiesRemoved: z.int().nonnegative().optional(),
+      readCopiesLeft: z.array(RepoIdSchema).min(1).max(20).optional(),
       /** The last action that did not succeed, and why, until the next one starts. */
       failed: z
         .strictObject({
@@ -445,6 +448,23 @@ export const ItemRecordSchema = z.strictObject({
       detail: z.string().min(1).max(500).optional(),
       /** Where Open PR pushes, e.g. `github.com/acme/orders-api`; absent when it can't push anywhere. */
       pushTarget: z.string().min(1).max(300).optional(),
+    })
+    .optional(),
+  /**
+   * What an item that ended stopped or failed still has on disk: its worktree, and the read
+   * copies Tokama kept. Absent for any other item, and once Discard has removed it all.
+   */
+  onDisk: z
+    .strictObject({
+      worktree: z
+        .strictObject({
+          branch: z.string().min(1).max(200),
+          /** Commits on the branch and files not committed, as read when the item ended; absent when they could not be read. */
+          commits: z.int().nonnegative().optional(),
+          uncommittedFiles: z.int().nonnegative().optional(),
+        })
+        .optional(),
+      readCopies: z.array(z.strictObject({ repoId: RepoIdSchema, reason: z.enum(["changed", "unreadable"]), files: z.int().nonnegative().optional() })).max(20),
     })
     .optional(),
 });
