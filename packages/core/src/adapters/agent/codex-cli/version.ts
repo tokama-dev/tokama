@@ -20,7 +20,7 @@ export function parseVersion(out: string): string | undefined {
   return /^codex-cli (\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)(?:\s|$)/.exec(out.trim())?.[1];
 }
 
-export type VersionRead = { readonly kind: "version"; readonly version: string } | { readonly kind: "aborted" } | { readonly kind: "unknown"; readonly why: string };
+export type VersionRead = { readonly kind: "version"; readonly version: string } | { readonly kind: "aborted" } | { readonly kind: "unknown"; readonly why: string; /** The CLI is not installed (no such command). */ readonly missing?: true };
 
 export interface ReadVersionOptions {
   readonly command: readonly [string, ...string[]];
@@ -44,7 +44,9 @@ export async function readCodexVersion(options: ReadVersionOptions): Promise<Ver
     ...(options.env !== undefined && { env: options.env }),
     stdout: { onLine: (line) => void (lines.length < 20 && lines.push(line)) },
   });
-  if (result.kind === "not-started") return result.reason === "aborted" ? { kind: "aborted" } : { kind: "unknown", why: "`codex --version` did not start" };
+  if (result.kind === "not-started") {
+    return result.reason === "aborted" ? { kind: "aborted" } : { kind: "unknown", why: "`codex --version` did not start", ...(result.code === "ENOENT" && { missing: true as const }) };
+  }
   if (result.aborted || options.signal.aborted) return { kind: "aborted" };
   if (result.timedOut) return { kind: "unknown", why: `it did not answer within ${Math.round(timeoutMs / 1000)} s` };
   if (result.exitCode !== 0) return { kind: "unknown", why: `it exited with code ${result.exitCode ?? "none"}` };

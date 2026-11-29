@@ -7,7 +7,7 @@ import { createGit } from "../../../kernel/git/index.js";
 import { buildEnv, createProcessRunner, interruptTree, LINE_CUT_EXPLANATION, posixProcessTable, sweepFields, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
 import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import { checkSandboxSpec, isWithin, type SandboxCheck } from "../../../kernel/sandbox/index.js";
-import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
+import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage } from "../../../kernel/schemas/index.js";
 import { buildArgs, COMMAND_LIST_PROBLEM, DEFAULT_TOKAMA_HOME, PLAIN_PROBLEM } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
 import { classifyFailure, createStreamParser, type StreamParser } from "./stream.js";
@@ -77,7 +77,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
   const sandboxCheck =
     options.sandboxCheck ??
     ((edit: boolean, signal: AbortSignal, cwd: string) => checkCodexSandbox({ command, runner, ...(options.env !== undefined && { env: options.env }), edit, signal, cwd }));
-  const refused = (error: string): EndEvent => ({ type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind: "crash" });
+  const refused = (error: string, problem?: AgentCallProblem): EndEvent => ({ type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind: "crash", ...(problem !== undefined && { problem }) });
   const aborted: EndEvent = { type: "end", outcome: "aborted", usage: NO_TOKENS };
 
   return {
@@ -118,7 +118,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       }
       const problem = versionProblem(read.kind === "version" ? read.version : undefined);
       if (problem !== undefined) {
-        yield refused(read.kind === "unknown" ? `${problem} (${read.why})` : problem);
+        yield refused(read.kind === "unknown" ? `${problem} (${read.why})` : problem, read.kind === "unknown" && read.missing ? "cli_missing" : undefined);
         return;
       }
       const passKey = `${limits.edit}|${read.kind === "version" ? read.version : ""}`;
@@ -130,7 +130,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
           return;
         }
         if (!support.ok) {
-          yield refused([support.problem, support.fix, support.fix === undefined ? undefined : "Then retry the step."].filter((part) => part !== undefined).join(" "));
+          yield refused([support.problem, support.fix, support.fix === undefined ? undefined : "Then retry the step."].filter((part) => part !== undefined).join(" "), "sandbox_refused");
           return;
         }
         passed.add(passKey);
@@ -264,7 +264,7 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, reaso
   const state = parser.state();
   if (result.kind === "not-started") {
     if (result.reason === "aborted") return { type: "end", outcome: "aborted", usage: NO_TOKENS };
-    return failed(parser, `Codex CLI did not start: ${parser.scrub(result.message)}`, "crash");
+    return failed(parser, `Codex CLI did not start: ${parser.scrub(result.message)}`, "crash", undefined, result.code === "ENOENT" ? "cli_missing" : undefined);
   }
   const { durationMs } = result;
   // What the call did that its step does not allow outranks anything the agent said after it.
@@ -281,16 +281,19 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, reaso
   const exit = result.exitCode !== null ? `exit code ${result.exitCode}` : `signal ${result.signal ?? "unknown"}`;
   const lost = result.stdoutCut ? `Codex CLI ended without a result (${exit}): ${LINE_CUT_EXPLANATION}` : undefined;
   const said = state.lastError ?? lost ?? (stderr.trim() || `Codex CLI ended without a result (${exit})`);
-  return failed(parser, said, classifyFailure(said), durationMs);
+  // A line too long to read cut the output, so the result may have been in it.
+  const unreadable = lost !== undefined && state.lastError === undefined ? "output_unreadable" : undefined;
+  return failed(parser, said, classifyFailure(said), durationMs, unreadable);
 }
 
-function failed(parser: StreamParser, error: string, errorKind: AgentCallErrorKind, durationMs?: number): EndEvent {
+function failed(parser: StreamParser, error: string, errorKind: AgentCallErrorKind, durationMs?: number, problem?: AgentCallProblem): EndEvent {
   return {
     type: "end",
     outcome: "failed",
     usage: parser.state().usage,
     error: parser.scrub(error).slice(0, ERROR_CHARS),
     errorKind,
+    ...(problem !== undefined && { problem }),
     ...(durationMs !== undefined && { durationMs }),
   };
 }

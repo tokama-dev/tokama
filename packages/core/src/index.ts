@@ -12,7 +12,7 @@ export { spawnDetached, type ChildProcess, type DetachedService } from "./kernel
 export { pidAlive, readPidFile, type PidFile } from "./kernel/process/pid-file.js";
 export { readTextFile, type ReadFailure, type ReadTextOptions } from "./kernel/fs-safe/read.js";
 export { appendTextSync, replaceTextSync, type WriteFailure, type WriteFailureReason } from "./kernel/fs-safe/write.js";
-export { manualClock, sleep, systemClock, withDeadline, type Clock, type ManualClock, type TimerHandle } from "./kernel/clock/index.js";
+export { manualClock, sleep, systemClock, unrefTimer, withDeadline, type Clock, type ManualClock, type TimerHandle } from "./kernel/clock/index.js";
 // Small helpers the apps share with core.
 export { hasCode } from "./kernel/errno/index.js";
 export { parseJsonLine } from "./kernel/json-line/index.js";

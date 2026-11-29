@@ -117,7 +117,14 @@ function nameOfLine(text: string): string {
 const NAME = "[A-Za-z0-9_$<>]{1,60}(?:\\.[A-Za-z0-9_$<>]{1,60}){0,3}";
 const FRAME = new RegExp(`^ {4}at (?:(?:async |new )?(?<name>${NAME})(?: \\[as [A-Za-z0-9_$]{1,60}\\])? \\((?<named>[^()\\n]{1,300})\\)|(?<bare>[^\\s()]{1,300}))$`);
 // Where a frame may point: Tokama's own built file (after the redactor), Node's own code, or a native function.
-const NODE_PLACE = "node:[a-z_]+(?:/[a-z0-9_.-]+)*";
+// Node's own code: a public module (`node:fs`), or `node:internal/<folder>/...` under a folder Node has.
+// The words inside are fixed by these lists, so text cannot ride in a `node:` place; the file at
+// the end of an internal place is the one free part, short and in the shape of a file name.
+const NODE_MODULES =
+  "assert|async_hooks|buffer|child_process|cluster|console|constants|crypto|dgram|diagnostics_channel|dns|domain|events|fs|http|http2|https|inspector|module|net|os|path|perf_hooks|process|punycode|querystring|readline|repl|stream|string_decoder|sys|timers|tls|trace_events|tty|url|util|v8|vm|wasi|worker_threads|zlib|sqlite|sea|test|ffi";
+const NODE_INTERNAL_DIRS =
+  "abort_controller|assert|async_hooks|bootstrap|child_process|cluster|crypto|deps|dns|errors|event_target|fs|http|http2|main|modules|net|per_context|perf|process|readline|streams|test_runner|timers|tls|url|util|vm|webstreams|worker";
+const NODE_PLACE = `node:(?:(?:${NODE_MODULES})(?:/(?:promises|web|consumers|posix|win32))?|internal/(?:${NODE_INTERNAL_DIRS})(?:/[a-z0-9_.-]{1,40}){0,3})`;
 const APP_PLACE = "<app>/(?:(?:apps|packages)/[a-z0-9-]+/)?(?:(?:dist|out)/[A-Za-z0-9._/-]+|node_modules/[A-Za-z0-9@._/-]+)\\.[cm]?js";
 const OWN_PLACE = new RegExp(`^(?:${APP_PLACE}|${NODE_PLACE})(?::\\d+(?::\\d+)?)?$`);
 // A native frame names a built-in of the language; any other name before `(native)` or `(<anonymous>)` could be text.

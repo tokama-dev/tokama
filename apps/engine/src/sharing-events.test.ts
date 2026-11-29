@@ -107,6 +107,9 @@ describe("agentCallFields: why a call ended", () => {
     ["auth", "failed", { call: callOf({ end: { outcome: "failed", errorKind: "auth" } }) }],
     ["crash", "failed", { call: callOf({ end: { outcome: "failed", errorKind: "crash" } }) }],
     ["other", "failed", { call: callOf({ end: { outcome: "failed" } }) }],
+    ["sandbox_refused", "failed", { call: callOf({ end: { outcome: "failed", errorKind: "crash", problem: "sandbox_refused" } }) }],
+    ["cli_missing", "failed", { call: callOf({ end: { outcome: "failed", errorKind: "crash", problem: "cli_missing" } }) }],
+    ["output_unreadable", "failed", { call: callOf({ end: { outcome: "failed", errorKind: "crash", problem: "output_unreadable" } }) }],
     ["user_stopped", "stopped", { call: callOf({ end: { outcome: "aborted" } }), abortedBy: "user" }],
     ["engine_restart", "stopped", { call: callOf({ end: { outcome: "aborted" } }), abortedBy: "engine_restart" }],
     // Aborted with no guard and nobody to blame: the run loop calls this a crash too.
@@ -293,6 +296,28 @@ describe("itemOutcomeFields", () => {
     );
     // One second for the first question; the second was open for none, the item ended a second after it.
     expect(itemOutcomeFields(item, context())).toMatchObject({ outcome: "stopped", reason: "quota", attempts: 2, waitedOnUserMs: 2000 });
+  });
+
+  it("counts the time two questions waited at once only once", () => {
+    const step = fix(quickFix);
+    const first = decisionId();
+    const second = decisionId();
+    const choices = [{ id: "retry_step", label: "Retry step" }, { id: "stop", label: "Stop" }];
+    const item = history(
+      quickFix,
+      ...started(step),
+      () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "run_failed", failure: "quota" }),
+      () => ({ type: "decision_opened", decisionId: first as never, kind: "run_failure", stepId: step as never, choices }),
+      () => ({ type: "decision_opened", decisionId: second as never, kind: "run_failure", stepId: step as never, choices }),
+      () => ({ type: "decision_resolved", decisionId: first as never, choice: "stop" }),
+      () => ({ type: "decision_resolved", decisionId: second as never, choice: "stop" }),
+      ended("stopped"),
+    );
+    const total = (decisions: typeof item.decisions) => decisions.reduce((sum, decision) => sum + ((decision.resolved?.at ?? 0) - decision.askedAt), 0);
+    const fields = itemOutcomeFields(item, context());
+    // The two questions overlap, so the time is less than the sum of their waits.
+    expect(fields?.waitedOnUserMs).toBeLessThan(total(item.decisions));
+    expect(fields?.waitedOnUserMs).toBe(Math.max(...item.decisions.map((d) => d.resolved?.at ?? 0)) - Math.min(...item.decisions.map((d) => d.askedAt)));
   });
 
   const failure = (kind: "quota" | "rate_limit" | "auth" | "crash" | "timeout" | "silent" | "tool_silent" | "engine_restart") =>

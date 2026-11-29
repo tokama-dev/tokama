@@ -178,7 +178,7 @@ describe("redactText", () => {
 
 describe("cleanStack", () => {
   it("caps lines and characters", () => {
-    const many = Array.from({ length: 100 }, (_, i) => `    at f${i} (node:internal/x:${i}:1)`).join("\n");
+    const many = Array.from({ length: 100 }, (_, i) => `    at f${i} (node:internal/util:${i}:1)`).join("\n");
     expect(cleanStack(many, none).split("\n")).toHaveLength(MAX_STACK_LINES);
     expect(cleanStack("x".repeat(50_000), none).length).toBeLessThanOrEqual(MAX_STACK_CHARS);
   });
@@ -195,19 +195,19 @@ describe("cleanStack", () => {
   });
 
   it("drops the lines of a message that spans several, and any line that is not a frame", () => {
-    const stack = ["Error: first line of the message", "second line: Contoso-Quarterly", "  third line", "    at a (node:internal/a:1:1)", "something after the frames", "    at b (node:internal/b:2:2)"].join("\n");
-    expect(cleanStack(stack, none)).toBe("Error\n    at a (node:internal/a:1:1)\n    at b (node:internal/b:2:2)");
+    const stack = ["Error: first line of the message", "second line: Contoso-Quarterly", "  third line", "    at a (node:internal/fs:1:1)", "something after the frames", "    at b (node:internal/net:2:2)"].join("\n");
+    expect(cleanStack(stack, none)).toBe("Error\n    at a (node:internal/fs:1:1)\n    at b (node:internal/net:2:2)");
   });
 
   it("cuts the message of each cause too", () => {
-    const stack = "Error: outer Contoso\n    at a (node:x/a:1:1)\nCaused by: RangeError [ERR_OUT_OF_RANGE]: inner Contoso\n    at b (node:x/b:1:1)\nCaused by: just some text Contoso\n    at c (node:x/c:1:1)";
+    const stack = "Error: outer Contoso\n    at a (node:fs:1:1)\nCaused by: RangeError [ERR_OUT_OF_RANGE]: inner Contoso\n    at b (node:net:1:1)\nCaused by: just some text Contoso\n    at c (node:os:1:1)";
     const cleaned = cleanStack(stack, none);
     expect(cleaned).not.toContain("Contoso");
     expect(cleaned.split("\n").filter((line) => !line.startsWith(" "))).toEqual(["Error", "Caused by: RangeError", "Caused by: Error"]);
   });
 
   it("takes a first line that is not an error class as `Error`, and a bare word is not a name", () => {
-    expect(cleanStack("hunter2\n    at a (node:x/a:1:1)", none)).toBe("Error\n    at a (node:x/a:1:1)");
+    expect(cleanStack("hunter2\n    at a (node:fs:1:1)", none)).toBe("Error\n    at a (node:fs:1:1)");
     expect(cleanStack("NonError: Contoso", none)).toBe("NonError");
     expect(cleanStack("Contoso: a message", none)).toBe("Error");
   });
@@ -243,13 +243,26 @@ describe("cleanStack", () => {
     expect(cleanStack(stack, none)).toBe("Error\n    at Array.map (<anonymous>)");
   });
 
+  it("drops a frame whose node: place holds free words, and keeps the places Node has", () => {
+    const stack = [
+      "Error: x",
+      "    at a (node:northwind/refund-policy)",
+      "    at b (node:internal/northwind/refund-policy)",
+      "    at c (node:fs/northwind)",
+      "    at d (node:internal/modules/cjs/loader:1554:14)",
+      "    at e (node:fs/promises:10:2)",
+      "    at f (node:events:508:28)",
+    ].join("\n");
+    expect(cleanStack(stack, none)).toBe("Error\n    at d (node:internal/modules/cjs/loader:1554:14)\n    at e (node:fs/promises:10:2)\n    at f (node:events:508:28)");
+  });
+
   it("drops a line of a message that only looks like a frame", () => {
-    const stack = ["Error: first", "    at the CANARYOFFICE we keep the keys", "    at NorthwindBillingService.charge (<path>)", "    at a (node:internal/a:1:1)"].join("\n");
-    expect(cleanStack(stack, none)).toBe("Error\n    at a (node:internal/a:1:1)");
+    const stack = ["Error: first", "    at the CANARYOFFICE we keep the keys", "    at NorthwindBillingService.charge (<path>)", "    at a (node:internal/fs:1:1)"].join("\n");
+    expect(cleanStack(stack, none)).toBe("Error\n    at a (node:internal/fs:1:1)");
   });
 
   it("keeps a stack that starts with frames", () => {
-    expect(cleanStack("    at a (node:x/a:1:1)\nsecret message", none)).toBe("    at a (node:x/a:1:1)");
+    expect(cleanStack("    at a (node:fs:1:1)\nsecret message", none)).toBe("    at a (node:fs:1:1)");
   });
 });
 

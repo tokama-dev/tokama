@@ -8,7 +8,7 @@ import { replaceTextSync } from "../../../kernel/fs-safe/index.js";
 import { buildEnv, createProcessRunner, LINE_CUT_EXPLANATION, sweepFields, type ProcessRunner, type RunResult } from "../../../kernel/process/index.js";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
 import { checkSandboxSpec, createSandboxSupport, NESTED_BLOCKED_HINT, toolCacheDirs, usableCacheDirs, type SandboxSpec, type SandboxSupport } from "../../../kernel/sandbox/index.js";
-import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
+import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage } from "../../../kernel/schemas/index.js";
 import { buildArgs, DEFAULT_TOKAMA_HOME, userMessage, usesShell } from "./args.js";
 import { placeholderExcludeEnv } from "./git-exclude.js";
 import { hookSettings } from "./permission-hook.js";
@@ -65,7 +65,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
   const customHome = options.tokamaHome === undefined ? undefined : resolve(options.tokamaHome);
   const tokamaHomeDir = customHome ?? join(home, ".tokama");
   const closedDirs = (options.closedDirs ?? []).map((dir) => resolve(dir));
-  const refused = (error: string): EndEvent => ({ type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind: "crash" });
+  const refused = (error: string, problem?: AgentCallProblem): EndEvent => ({ type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind: "crash", ...(problem !== undefined && { problem }) });
 
   return {
     async *launch(request, signal) {
@@ -97,7 +97,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         }
         const problem = shellCallsProblem(read.kind === "version" ? read.version : undefined, read.kind === "unknown" ? read.why : undefined);
         if (problem !== undefined) {
-          yield refused(problem);
+          yield refused(problem, read.kind === "unknown" && read.missing ? "cli_missing" : undefined);
           return;
         }
         const support = await sandboxSupport.check(signal);
@@ -106,7 +106,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
           return;
         }
         if (!support.ok) {
-          yield refused([support.problem, support.fix, support.fix === undefined ? undefined : "Then retry the step."].filter((part) => part !== undefined).join(" "));
+          yield refused([support.problem, support.fix, support.fix === undefined ? undefined : "Then retry the step."].filter((part) => part !== undefined).join(" "), "sandbox_refused");
           return;
         }
         sandbox = { spec: checked.value, tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, cacheDirs: usableCacheDirs(toolCacheDirs(), pathDirs, home) };
@@ -244,14 +244,14 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, signa
   const state = parser.state();
   if (result.kind === "not-started") {
     if (result.reason === "aborted") return { type: "end", outcome: "aborted", usage: NO_TOKENS };
-    return failed(state, `Claude Code did not start: ${parser.scrub(result.message)}`, "crash");
+    return failed(state, `Claude Code did not start: ${parser.scrub(result.message)}`, "crash", undefined, result.code === "ENOENT" ? "cli_missing" : undefined);
   }
   const { durationMs } = result;
   // Commands were refused: the step did not do its work, whatever the agent said after that.
   if (state.sandboxFailure !== undefined) {
     // The helper that failed only exists on Linux, where AppArmor is the usual reason.
     const hint = state.sandboxFailure.startsWith("apply-seccomp:") ? ` ${NESTED_BLOCKED_HINT}` : "";
-    return failed(state, `Claude Code's sandbox stopped working during the step: ${parser.scrub(state.sandboxFailure)}. Fix that, then retry the step.${hint}`, "crash", durationMs);
+    return failed(state, `Claude Code's sandbox stopped working during the step: ${parser.scrub(state.sandboxFailure)}. Fix that, then retry the step.${hint}`, "crash", durationMs, "sandbox_refused");
   }
   // A result that arrived first wins over a stop or timeout that came after it.
   if (state.result !== undefined) {
@@ -264,22 +264,25 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, signa
   if (result.aborted || signal.aborted) return { type: "end", outcome: "aborted", ...ending(state), durationMs };
   if (result.timedOut) return failed(state, `timed out after ${timeoutMs} ms`, "timeout", durationMs);
   // With `failIfUnavailable` the CLI exits at startup, before any result, when the sandbox cannot start.
-  if (sandboxed && mentionsSandbox(stderr)) return failed(state, sandboxStartProblem(parser.scrub(stderr), process.platform), "crash", durationMs);
+  if (sandboxed && mentionsSandbox(stderr)) return failed(state, sandboxStartProblem(parser.scrub(stderr), process.platform), "crash", durationMs, "sandbox_refused");
   // A CLI too old for a flag Tokama passes (`--safe-mode`, `--restricted`) exits at once with this on stderr.
   if (/unknown option/i.test(stderr)) return failed(state, UPDATE_CLAUDE, "crash", durationMs);
   const exit = result.exitCode !== null ? `exit code ${result.exitCode}` : `signal ${result.signal ?? "unknown"}`;
   const lost = result.stdoutCut ? `Claude Code ended without a result (${exit}): ${LINE_CUT_EXPLANATION}` : undefined;
   const said = state.assistantError?.text || lost || stderr.trim() || `Claude Code ended without a result (${exit})`;
-  return failed(state, parser.scrub(said), classifyFailure(state, stderr), durationMs);
+  // A line too long to read cut the output, so the result may have been in it.
+  const unreadable = lost !== undefined && !state.assistantError?.text ? "output_unreadable" : undefined;
+  return failed(state, parser.scrub(said), classifyFailure(state, stderr), durationMs, unreadable);
 }
 
-function failed(state: StreamState, error: string, errorKind: AgentCallErrorKind, durationMs?: number): EndEvent {
+function failed(state: StreamState, error: string, errorKind: AgentCallErrorKind, durationMs?: number, problem?: AgentCallProblem): EndEvent {
   return {
     type: "end",
     outcome: "failed",
     ...ending(state),
     error: error.slice(0, ERROR_CHARS),
     errorKind,
+    ...(problem !== undefined && { problem }),
     ...(durationMs !== undefined && { durationMs }),
   };
 }

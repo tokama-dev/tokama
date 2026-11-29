@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { manualClock, sleep, systemClock, withDeadline } from "./index.js";
+import { manualClock, sleep, systemClock, unrefTimer, withDeadline } from "./index.js";
 
 describe("clock", () => {
   it("systemClock reads real time", () => {
@@ -15,6 +15,14 @@ describe("clock", () => {
     systemClock.clearTimeout(cleared);
     await new Promise<void>((resolve) => systemClock.setTimeout(() => resolve(), 5));
     expect(fired).toEqual([]);
+  });
+
+  it("unrefTimer lets a platform timer go and ignores a manual clock's handle", () => {
+    const handle = systemClock.setTimeout(() => {}, 60_000);
+    unrefTimer(handle);
+    expect((handle as unknown as { hasRef(): boolean }).hasRef()).toBe(false);
+    systemClock.clearTimeout(handle);
+    expect(() => unrefTimer(manualClock().setTimeout(() => {}, 1))).not.toThrow();
   });
 
   it("manualClock moves only when advanced", () => {

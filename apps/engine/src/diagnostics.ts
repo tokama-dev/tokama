@@ -26,6 +26,7 @@ import {
   REQUEST_CHANGES_ID,
   type TimerHandle,
   type UsageAction,
+  unrefTimer,
 } from "@tokama/core";
 import { cliState } from "./real/clis.js";
 import { agentCallFields, type EventContext, itemOutcomeFields, knownWorkflows } from "./sharing-events.js";
@@ -152,7 +153,11 @@ export class EngineDiagnostics {
   beginSession(facts: SessionFacts): void {
     this.sessionFacts = facts;
     if (this.clientSeen) void this.startSession("desktop");
-    else this.clientWait = this.clock.setTimeout(() => void this.startSession("none"), CLIENT_WAIT_MS);
+    else {
+      this.clientWait = this.clock.setTimeout(() => void this.startSession("none"), CLIENT_WAIT_MS);
+      // The wait must not keep the process alive.
+      unrefTimer(this.clientWait);
+    }
   }
 
   private clientReported(appVersion: string | undefined): void {
@@ -191,15 +196,18 @@ export class EngineDiagnostics {
     }
     const reason = this.runReason;
     this.runReason = "start";
-    void this.writeSessionStart(reason, "desktop", this.store.previousAppVersion);
+    void this.writeSessionStart(reason, "desktop", this.store.previousAppVersion, true);
   }
 
-  private async writeSessionStart(reason: "first_run" | "start" | "after_update" | "after_crash", client: "desktop" | "none", previousAppVersion: string | null): Promise<void> {
+  /** `renewal`: the start of a new id. If another new id comes while the facts are read, that one writes the start. */
+  private async writeSessionStart(reason: "first_run" | "start" | "after_update" | "after_crash", client: "desktop" | "none", previousAppVersion: string | null, renewal = false): Promise<void> {
     try {
       const facts = this.sessionFacts;
       if (facts === undefined) return;
       const deletions = this.deletedAll;
+      const session = this.store.sessionId;
       const [health, sandboxOk] = await Promise.all([facts.health(), facts.sandboxOk()]);
+      if (renewal &&this.store.sessionId !== session) return;
       // The user deleted everything while the facts were read: this start is from before that. A
       // new support id after the last delete begins a session that needs its start, so that one is kept.
       if (this.deletedAll !== deletions && !this.idSinceDelete) return;

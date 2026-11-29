@@ -23,6 +23,12 @@ export const AgentCallOutcomeSchema = z.enum(["completed", "failed", "aborted"])
  */
 export const AgentCallErrorKindSchema = z.enum(["quota", "rate_limit", "auth", "crash", "timeout"]);
 
+/**
+ * What a `crash` was, when the runtime can tell: the sandbox refused to run, the CLI is not
+ * installed, or the CLI's output could not be read. Only a failed call carries one.
+ */
+export const AgentCallProblemSchema = z.enum(["sandbox_refused", "cli_missing", "output_unreadable"]);
+
 /** One plan window as the CLI last reported it. */
 export const RateLimitWindowSchema = z.strictObject({
   /** The CLI's name for the window, e.g. `five_hour`, `seven_day`. */
@@ -86,6 +92,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     /** Why the call failed, in words. */
     error: z.string().min(1).optional(),
     errorKind: AgentCallErrorKindSchema.optional(),
+    /** What a `crash` was, when the runtime knows. The run loop still treats the call as a crash. */
+    problem: AgentCallProblemSchema.optional(),
     /**
      * Pids of processes the call started that were still running after the stop and the sweep
      * of leftovers. Set only when there are some; they could still change the files.
@@ -401,6 +409,7 @@ export const UsageReportSchema = z.strictObject({
 export type TokenUsage = z.output<typeof TokenUsageSchema>;
 export type AgentCallOutcome = z.output<typeof AgentCallOutcomeSchema>;
 export type AgentCallErrorKind = z.output<typeof AgentCallErrorKindSchema>;
+export type AgentCallProblem = z.output<typeof AgentCallProblemSchema>;
 export type RateLimitWindow = z.output<typeof RateLimitWindowSchema>;
 export type AgentCallEvent = z.output<typeof AgentCallEventSchema>;
 export type AgentCallUsage = z.output<typeof AgentCallUsageSchema>;

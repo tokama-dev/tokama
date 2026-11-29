@@ -32,7 +32,7 @@ export function shellCallsProblem(version: string | undefined, why = "it printed
   return `Claude Code ${SHELL_CALLS_FROM} or newer is needed to run commands inside its sandbox; this is Claude Code ${version}. Update Claude Code (for example with \`${UPDATE_COMMAND}\`), then retry the step.`;
 }
 
-export type VersionRead = { readonly kind: "version"; readonly version: string } | { readonly kind: "aborted" } | { readonly kind: "unknown"; readonly why: string };
+export type VersionRead = { readonly kind: "version"; readonly version: string } | { readonly kind: "aborted" } | { readonly kind: "unknown"; readonly why: string; /** The CLI is not installed (no such command). */ readonly missing?: true };
 
 export interface ReadVersionOptions {
   readonly command: readonly [string, ...string[]];
@@ -56,7 +56,9 @@ export async function readClaudeVersion(options: ReadVersionOptions): Promise<Ve
     ...(options.env !== undefined && { env: options.env }),
     stdout: { onLine: (line) => void (lines.length < VERSION_LINES && lines.push(line)) },
   });
-  if (result.kind === "not-started") return result.reason === "aborted" ? { kind: "aborted" } : { kind: "unknown", why: "`claude --version` did not start" };
+  if (result.kind === "not-started") {
+    return result.reason === "aborted" ? { kind: "aborted" } : { kind: "unknown", why: "`claude --version` did not start", ...(result.code === "ENOENT" && { missing: true as const }) };
+  }
   if (result.aborted || options.signal.aborted) return { kind: "aborted" };
   if (result.timedOut) return { kind: "unknown", why: `it did not answer within ${Math.round(timeoutMs / 1000)} s` };
   if (result.exitCode !== 0) return { kind: "unknown", why: `it exited with code ${result.exitCode ?? "none"}` };
