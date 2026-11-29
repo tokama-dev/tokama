@@ -197,9 +197,11 @@ export class EngineDiagnostics {
       const facts = this.sessionFacts;
       if (facts === undefined) return;
       const deletions = this.deletedAll;
+      const session = this.store.sessionId;
       const [health, sandboxOk] = await Promise.all([facts.health(), facts.sandboxOk()]);
-      // The user deleted everything while the facts were read: this start is from before that.
-      if (this.deletedAll !== deletions) return;
+      // The user deleted everything while the facts were read: this start is from before that. A
+      // new id since then begins a session that needs its start, so that one is kept.
+      if (this.deletedAll !== deletions && this.store.sessionId === session) return;
       this.store.sessionStart({
         reason,
         previousAppVersion,

@@ -216,6 +216,20 @@ describe("the start of a session", () => {
     expect(starts(diagnostics)).toEqual([]);
   });
 
+  it("is still written for a new id that came after the delete of all entries", async () => {
+    const diagnostics = await open();
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    diagnostics.beginSession(facts({ health: async () => (await slow, HEALTHY) }));
+    report(diagnostics);
+    await settle();
+    diagnostics.command({ type: "diagnostics_delete", all: true });
+    settings(diagnostics, { sharing: "share" });
+    release();
+    await settle();
+    expect(starts(diagnostics)).toEqual([expect.objectContaining({ sessionId: diagnostics.store.sessionId })]);
+  });
+
   it("is not recorded for turning sharing off, which makes no id", async () => {
     const diagnostics = await open();
     diagnostics.beginSession(facts());
