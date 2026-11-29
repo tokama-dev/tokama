@@ -8,6 +8,7 @@ import { machineReport } from "../testing/machine.js";
 import { items, ITEMS, NOW, setup } from "../testing/sample.js";
 import { atLimit, fewRuns, noReading, payPerUse, planReport, quiet } from "../testing/usage.js";
 import { Insights, type InsightsProps } from "./Insights.js";
+import { LIST_ROWS } from "./ranking-model.js";
 import { useOpenRows } from "./use-open-rows.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -138,7 +139,7 @@ describe("Insights: what uses the weekly limits", () => {
     const claude = listOf("Claude Code");
     expect(namesIn(claude)).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
     expect(valuesIn(claude)).toEqual(["~43%", "~1%", "~20%"]);
-    expect(rowsIn(claude)[0]?.textContent).toContain("33 runs · 1 item");
+    expect(rowsIn(claude)[0]?.textContent).toContain("33 runs · 12 items");
     expect(namesIn(listOf("Codex CLI"))).toEqual(["Plan and build", "Outside Tokama"]);
     expect(valuesIn(listOf("Codex CLI"))).toEqual(["~15%", "~8%"]);
     expect(namesIn(listOf("Ollama"))).toEqual(["Emergency investigator"]);
@@ -248,7 +249,10 @@ describe("Insights: what uses the weekly limits", () => {
     expect(opened()).toBe("true");
     await click($$('[aria-label="Group by"] [role="radio"]')[1] ?? null);
     expect(listOf("Claude Code").querySelector(".ins-rank")?.getAttribute("role")).toBe("table");
-    expect(namesIn(listOf("Claude Code"))).toEqual([ITEMS.verifying.title, "Tokama helpers", "Outside Tokama"]);
+    // The top 8 of the 12 items and the helpers (cut by "Show all"), then Outside Tokama.
+    expect(namesIn(listOf("Claude Code"))).toHaveLength(LIST_ROWS + 1);
+    expect(namesIn(listOf("Claude Code"))[0]).toBe(ITEMS.verifying.title);
+    expect(namesIn(listOf("Claude Code")).at(-1)).toBe("Outside Tokama");
     expect(listOf("Claude Code").querySelector(".ins-rank-head")?.textContent).toMatch(/^ItemWorkflowAgents/);
     // One row per item: its workflow with the icon, each agent once as an icon in its ring and a name, side by side, and no Model column.
     const first = rowsIn(listOf("Claude Code"))[0]!;
@@ -275,9 +279,10 @@ describe("Insights: what uses the weekly limits", () => {
     // The second workflow is not in the setup: the default icon with no tint, and the name its id gives.
     expect(icons($(".ins-models"))).toEqual([["hammer", "sky", "true", "Plan and build"], ["diagram-project", null, "true", "quick-change"]]);
     await click($$('[aria-label="Group by"] [role="radio"]')[1] ?? null);
-    expect(icons(listOf("Claude Code"))).toEqual([["hammer", "sky", "true", "Plan and build"]]);
+    // One icon per item row shown (the top 8), each with its workflow's name.
+    expect(icons(listOf("Claude Code"))).toEqual(Array(LIST_ROWS).fill(["hammer", "sky", "true", "Plan and build"]));
     render({ setup: { ...setup, templates: [] } });
-    expect(icons(listOf("Claude Code"))).toEqual([["diagram-project", null, "true", "plan-and-build"]]);
+    expect(icons(listOf("Claude Code"))).toEqual(Array(LIST_ROWS).fill(["diagram-project", null, "true", "plan-and-build"]));
   });
 
   it("colours a bar by its AI tool, with the outside row grey", () => {
@@ -430,7 +435,10 @@ describe("Insights: a plan, an API key, no reading", () => {
     expect(valuesIn(listOf("Claude Code"))).toEqual(["70%", "2%"]);
     await click($$('[role="radio"]').find((radio) => radio.textContent?.includes("Item")) ?? null);
     // Item view: the item's own part (900k tokens = 18% in the fixture), and the same helpers row.
-    expect(valuesIn(listOf("Claude Code"))).toEqual(["18%", "2%"]);
+    expect(valuesIn(listOf("Claude Code"))[0]).toBe("18%");
+    expect(valuesIn(listOf("Claude Code"))).toHaveLength(LIST_ROWS);
+    await click(listOf("Claude Code").querySelector(".ins-rank-more .btn"));
+    expect(valuesIn(listOf("Claude Code")).at(-1)).toBe("2%");
   });
 
   it("says what retries cost with an API key from the cost of every retry, also one under no cause", () => {

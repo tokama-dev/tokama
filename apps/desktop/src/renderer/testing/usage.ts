@@ -40,6 +40,27 @@ const ollama = { cliId: "ollama", windows: [], note: "Local models have no plan 
 // A row's part of Tokama's use of its tool: here 1% per 50k tokens.
 const item = (id: string, title: string, runs: number, shareTokens: number, sharePercent?: number) => ({ itemId: id, title, runs, tokens: shareTokens, tokamaPercent: shareTokens / 50_000, ...(sharePercent !== undefined && { sharePercent }) });
 
+// The items Plan and build ran on this week, most used first: as many as the steps' item counts say (12), the first one a sample item.
+const FLOW_ITEMS = [
+  { id: ITEMS.verifying.id, title: ITEMS.verifying.title, share: 8.2, codex: 2.4, runs: 6 },
+  ...[
+    ["Paginate the orders list", 6.1, 2.0],
+    ["Validate coupon codes at checkout", 5.4, 1.6],
+    ["Cache the stock lookup", 4.6, 1.4],
+    ["Rename the shipping fields", 3.9, 1.2],
+    ["Add an audit log to refunds", 3.3, 1.1],
+    ["Split the invoice job", 2.8, 1.0],
+    ["Handle empty carts", 2.3, 0.9],
+    ["Retry failed webhooks", 1.9, 0.8],
+    ["Show delivery estimates", 1.5, 0.8],
+    ["Fix the timezone in reports", 1.2, 0.7],
+    ["Add a health endpoint", 0.9, 0.6],
+  ].map(([title, share, codex], n) => ({ id: `item_5e1f0a0b-${String(n + 1).padStart(4, "0")}-4c2d-8e3f-${String(n + 1).padStart(12, "0")}`, title: title as string, share: share as number, codex: codex as number, runs: n < 4 ? 4 : n < 8 ? 3 : 2 })),
+];
+// Codex CLI reviewed the same items; Ollama triaged three.
+const flowRows = (cliId: string, agents: string[], pick: (row: (typeof FLOW_ITEMS)[number]) => number) =>
+  FLOW_ITEMS.map((row) => ({ ...item(row.id, row.title, row.runs, Math.round(pick(row) * 110_000), pick(row)), templateId: "builtin/plan-and-build", cliId, agents }));
+
 const week = {
   window: "current",
   limits: [
@@ -104,8 +125,11 @@ const week = {
     },
   ],
   items: [
-    { ...item(ITEMS.verifying.id, ITEMS.verifying.title, 6, 900_000, 8.2), templateId: "builtin/plan-and-build", cliId: "claude-code", agents: ["architect", "local-builder"] },
+    ...flowRows("claude-code", ["architect", "local-builder"], (row) => row.share),
+    ...flowRows("codex-cli", ["reviewer"], (row) => row.codex),
     { ...item(ITEMS.needsYou.id, ITEMS.needsYou.title, 2, 200_000), templateId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
+    { ...item(ITEMS.working.id, ITEMS.working.title, 3, 140_000), templateId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
+    { ...item("item_5e1f0a0b-0099-4c2d-8e3f-000000000099", "Nightly export is late", 1, 64_000), templateId: "builtin/emergency-investigator", cliId: "ollama", agents: ["local-builder"] },
   ],
   helpers: [{ cliId: "claude-code", model: "haiku", calls: 38, tokens: 120_000, tokamaPercent: 2.4, sharePercent: 1 }],
   retries: [
@@ -195,7 +219,7 @@ export const payPerUse = {
       { ...omit(week.steps[2]!, "sharePercent"), costUsd: 11.4 },
       { ...omit(week.steps[0]!, "sharePercent"), cliId: "claude-code", model: "claude-sonnet-5-5", costUsd: 2.7, costEstimated: true },
     ],
-    items: [],
+    items: flowRows("claude-code", ["architect", "local-builder"], (row) => row.share).map((row) => ({ ...omit(row, "sharePercent"), costUsd: Math.round(Number(row.sharePercent) * 0.696 * 100) / 100 })),
     helpers: [],
     retries: [],
   },
