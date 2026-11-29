@@ -194,8 +194,8 @@ describe("real mode", () => {
     await waitFor(() => started);
     const began = Date.now();
     await stop();
-    // The wait for the check is 100 ms; the rest is margin for a loaded CI runner. The old wait was 3 s.
-    expect(Date.now() - began).toBeLessThan(500);
+    // The wait for the check ends after 1 s, long before the check's own 5 s; the rest is margin for a loaded CI runner.
+    expect(Date.now() - began).toBeLessThan(2_500);
   });
 
   it("runs Quick fix: the agent edits, the repo's checks pass, and Tokama commits on the item branch", SLOW, async () => {
