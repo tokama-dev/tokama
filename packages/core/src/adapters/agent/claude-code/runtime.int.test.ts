@@ -133,7 +133,7 @@ describe("Claude Code runtime", SLOW, () => {
       sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { allowedDomains: ["registry.npmjs.org"], strictAllowlist: true } },
     });
     expect(echo.env).not.toContain("SSH_AUTH_SOCK");
-    expect(echo.env.every((name) => ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM", "EXTRA_VAR", "__CF_USER_TEXT_ENCODING"].includes(name))).toBe(true);
+    expect(echo.env.every((name) => ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM", "EXTRA_VAR", "TOKAMA_RUN_ID", "__CF_USER_TEXT_ENCODING"].includes(name))).toBe(true);
   });
 
   describe("the exclude for the sandbox's placeholders", () => {
