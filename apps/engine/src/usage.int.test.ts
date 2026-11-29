@@ -89,7 +89,10 @@ describe("usage query", () => {
     const report = reply.data;
     expect(report.clis.map((cli) => cli.cliId)).toEqual(["claude-code", "codex-cli", "ollama"]);
     expect(report.clis[1]?.windows[0]?.usedPercent).toBe(41);
-    expect(report.today?.itemCount).toBeGreaterThan(0);
+    // The sample's items of today run on Claude Code, Codex CLI and Ollama; the helper calls are Claude Code's.
+    expect(report.today.map((tool) => tool.cliId)).toEqual(["claude-code", "codex-cli", "ollama"]);
+    expect(report.today.map((tool) => tool.itemCount > 0)).toEqual([true, true, true]);
+    expect(report.today[0]?.helperCalls).toBe(2);
     expect(report.week?.items.length).toBeGreaterThan(3);
     // The sample's generated items have a title each: no two of one AI CLI share one.
     const titles = (report.week?.items ?? []).filter((item) => item.cliId === "claude-code").map((item) => item.title);
@@ -183,14 +186,14 @@ describe("usage query", () => {
 
     const first = await engineClient.query({ type: "usage" });
     if (!first.ok) throw new Error(first.error.message);
-    expect(first.data.today?.items).toEqual([expect.objectContaining({ title: "Fix the checkout timeout", agents: [{ agentId: expect.any(String), cliId: "claude-code" }] })]);
+    expect(first.data.today).toEqual([expect.objectContaining({ cliId: "claude-code", items: [expect.objectContaining({ title: "Fix the checkout timeout", agents: [expect.any(String)] })] })]);
     // The windows come from the run's own rate-limit event.
     expect(first.data.clis[0]).toMatchObject({ source: "run", windows: [{ window: "five_hour", usedPercent: 40 }] });
 
     spend(started.value.items!, started.value.items!.get(created.value.id)!, 2, clock.now());
     await waitFor(() => usageChanged(events) === 1, 5_000, "usage_changed");
     const second = await engineClient.query({ type: "usage" });
-    expect(second.ok && second.data.today?.tokens.input).toBeGreaterThan(first.data.today?.tokens.input ?? 0);
+    expect(second.ok && second.data.today[0]?.tokens.input).toBeGreaterThan(first.data.today[0]?.tokens.input ?? 0);
     expect(usageChanged(events)).toBe(1);
   });
 

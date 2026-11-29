@@ -51,8 +51,12 @@ describe("usage from the item logs", () => {
     if (!reply.ok) throw new Error(reply.error.message);
     expect(parseQueryResult("usage", reply.data).ok).toBe(true);
     // Today's calls come from the item logs, not from the call rows of the old database; a deleted item has none.
-    expect(reply.data.today?.items.map((item) => item.title)).toEqual(["Triage the login errors", "Fix the checkout timeout"]);
-    expect(reply.data.today?.itemCount).toBe(2);
+    // The triage item also ran on Codex CLI and Ollama, so it is listed under all three tools.
+    expect(reply.data.today.map((tool) => [tool.cliId, tool.itemCount, tool.items.map((item) => item.title)])).toEqual([
+      ["claude-code", 2, ["Triage the login errors", "Fix the checkout timeout"]],
+      ["codex-cli", 1, ["Triage the login errors"]],
+      ["ollama", 1, ["Triage the login errors"]],
+    ]);
 
     // The database is upgraded in place: the call rows and the project table are gone, the data that is not in the logs stays.
     const raw = new DatabaseSync(join(home, "tokama.db"), { readOnly: true });

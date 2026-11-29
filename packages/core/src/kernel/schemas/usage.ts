@@ -1,6 +1,6 @@
 // Agent call shapes: the events an agent runtime emits, the usage record stored per call, and the
 // usage report the engine serves: plan windows per AI CLI with a forecast, what used each limit in
-// a week, retries, each model's record per step and agent, and today's totals.
+// a week, retries, each model's record per step and agent, and today's usage per AI CLI.
 import { z } from "zod";
 import { AgentIdSchema, AiCliIdSchema, CallIdSchema, EpochMsSchema, ItemIdSchema, RepoIdSchema, StepIdSchema } from "./ids.js";
 
@@ -299,30 +299,42 @@ export const UsageReportSchema = z.strictObject({
   pricesAsOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   clis: z.array(CliPlanSchema).max(10),
   /**
-   * Tokama's agent calls that ended on the current local day (a call over midnight counts in full):
-   * the items with the most tokens, and the day's totals.
+   * Tokama's agent calls that ended on the current local day (a call over midnight counts in full),
+   * one entry per AI CLI that had a call today, in the order of the CLI ids; empty when nothing ran.
+   * There is no total over all CLIs: a client adds the entries up.
    */
   today: z
-    .strictObject({
-      /** Most tokens first, at most five. */
-      items: z
-        .array(
-          z.strictObject({
-            itemId: ItemIdSchema,
-            title: z.string().min(1).max(200),
-            /** Each agent once, in the order it first ran today. */
-            agents: z.array(z.strictObject({ agentId: AgentIdSchema, cliId: AiCliIdSchema })).max(20),
-            tokens,
-            /** Wall time of the item's agent calls today. */
-            durationMs: z.int().nonnegative(),
-          }),
-        )
-        .max(5),
-      itemCount: z.int().nonnegative(),
-      tokens: TokenUsageSchema,
-      durationMs: z.int().nonnegative(),
-    })
-    .optional(),
+    .array(
+      z.strictObject({
+        cliId: AiCliIdSchema,
+        /**
+         * The items with the most tokens on this CLI, at most three. An item is listed under every
+         * CLI it ran on today, with only that CLI's tokens, time and agents.
+         */
+        items: z
+          .array(
+            z.strictObject({
+              itemId: ItemIdSchema,
+              title: z.string().min(1).max(200),
+              /** The agents that ran on this CLI for the item today, each once, in the order they first ran. */
+              agents: z.array(AgentIdSchema).max(20),
+              tokens,
+              /** Wall time of the item's calls on this CLI today. */
+              durationMs: z.int().nonnegative(),
+            }),
+          )
+          .max(3),
+        /** Items with at least one call on this CLI today. */
+        itemCount: z.int().nonnegative(),
+        /** Item calls plus helper calls on this CLI. */
+        tokens: TokenUsageSchema,
+        durationMs: z.int().nonnegative(),
+        /** Helper calls on this CLI today: in the totals, in no item. */
+        helperCalls: z.int().nonnegative(),
+      }),
+    )
+    .max(10)
+    .refine((entries) => new Set(entries.map((entry) => entry.cliId)).size === entries.length, { message: "a cliId appears twice" }),
   /**
    * What used each AI CLI's limit in its weekly window (the one running now, or the one before):
    * Tokama's use by step, item, helper and retry cause. An AI CLI without a weekly window counts its

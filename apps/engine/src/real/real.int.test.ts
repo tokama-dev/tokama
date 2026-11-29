@@ -218,7 +218,7 @@ describe("real mode", () => {
     // The call's usage is in the usage report: today's items and the weekly step rows.
     const usage = await client.query({ type: "usage" });
     if (!usage.ok) throw new Error(usage.error.message);
-    expect(usage.data.today?.items).toEqual([expect.objectContaining({ itemId: id, title: "Fix the greeting typo", agents: [{ agentId: "builder", cliId: "claude-code" }] })]);
+    expect(usage.data.today).toEqual([expect.objectContaining({ cliId: "claude-code", items: [expect.objectContaining({ itemId: id, title: "Fix the greeting typo", agents: ["builder"] })] })]);
     expect(usage.data.week?.steps).toEqual([expect.objectContaining({ templateId: "builtin/quick-fix", stepName: "Fix", cliId: "claude-code", runs: 1, itemCount: 1 })]);
   });
 

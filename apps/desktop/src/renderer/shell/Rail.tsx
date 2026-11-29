@@ -8,7 +8,7 @@
 // Attention is in the rail only while something is broken, and opens a popup with the issues and
 // how to fix them. A ready update shows above the user button while the sidebar is closed. The
 // user button opens About. Needs you opens its page, Settings opens Settings.
-import type { AiCliId, Setup, UsageReport } from "@tokama/core";
+import type { AgentSummary, AiCliId, Setup, UsageReport } from "@tokama/core";
 import { type CSSProperties, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { brand } from "../brand/index.js";
 import { railTools } from "../insights/usage-model.js";
@@ -81,6 +81,7 @@ export { TIP_CLOSE_MS, TIP_OPEN_MS } from "../ui/useTip.js";
 
 /** No agent works on the tool. */
 const NONE: readonly string[] = [];
+const NO_AGENTS: readonly AgentSummary[] = [];
 
 /** "Needs you · 2", or just "Needs you" when there are none. */
 const withCount = (label: string, count: number) => (count > 0 ? `${label} · ${count}` : label);
@@ -226,6 +227,7 @@ export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, prob
               issue={issues.find((issue) => issue.cliId === cliId)}
               health={setup?.health.clis.find((entry) => entry.cliId === cliId)}
               running={running?.get(cliId) ?? NONE}
+              agents={setup?.agents ?? NO_AGENTS}
               now={now}
               onInsights={onInsights}
               onTip={onTip}

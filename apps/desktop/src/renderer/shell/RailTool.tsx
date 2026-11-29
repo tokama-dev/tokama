@@ -1,7 +1,7 @@
 // One AI tool's button in the rail: its icon inside a ring that fills to its fullest plan window, a
 // red mark near and at the limit, a breathing icon and a still blue dot while an agent works on it.
 // Hover or keyboard focus opens its usage tooltip (text only); a click opens Insights at that tool's list.
-import type { AiCliId, CliHealth, UsageReport } from "@tokama/core";
+import type { AgentSummary, AiCliId, CliHealth, UsageReport } from "@tokama/core";
 import { type CSSProperties, useEffect, useId } from "react";
 import { LEVEL_MARK, LEVEL_TONE, ringOf } from "../insights/usage-model.js";
 import { type CliIssue } from "../model.js";
@@ -23,6 +23,8 @@ export interface RailToolProps {
   readonly health: CliHealth | undefined;
   /** The agents working on this tool now. */
   readonly running: readonly string[];
+  /** The setup's agents, to name the ones in the tooltip's Today items. */
+  readonly agents: readonly AgentSummary[];
   readonly now: number;
   readonly onInsights: ((tool: AiCliId) => void) | undefined;
   /** This tool's tooltip opened (true) or closed (false). */
@@ -31,7 +33,7 @@ export interface RailToolProps {
   readonly lastOpened: AiCliId | undefined;
 }
 
-export function RailTool({ cliId, usage, issue, health, running, now, onInsights, onTip, lastOpened }: RailToolProps) {
+export function RailTool({ cliId, usage, issue, health, running, agents, now, onInsights, onTip, lastOpened }: RailToolProps) {
   const tip = useTip((shown) => onTip(cliId, shown));
   useEscapeDismiss(tip.open, tip.dismiss);
   // Another tool's tooltip opened: this one closes at once, so two never show together.
@@ -70,7 +72,7 @@ export function RailTool({ cliId, usage, issue, health, running, now, onInsights
       </Button>
       {tip.open && (
         <Tooltip id={tipId} anchor={anchor} className="tool-tip">
-          <ToolTip cliId={cliId} ring={ring} plan={plan} health={health} issue={issue} running={running} now={now} />
+          <ToolTip cliId={cliId} ring={ring} plan={plan} today={usage?.today.find((entry) => entry.cliId === cliId)} agents={agents} health={health} issue={issue} running={running} now={now} />
         </Tooltip>
       )}
     </div>
