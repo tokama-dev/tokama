@@ -3,8 +3,8 @@
 // real reconnect path. Linux needs a display (CI uses xvfb-run). Nothing outside the temp dir is
 // touched: HOME points into it in every mode, so the engine's Tokama home (items, repos.yaml) is
 // `<home>/.tokama` of this test. The app, then the engine, are stopped at the end of every test.
-import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -57,6 +57,58 @@ function trace(name: string, phase: string): void {
   } catch {
     // Tracing never fails a test.
   }
+}
+
+/** When each app's main process exited (set by `launch`); a close that waits on the pipes rather than on the exit shows here. */
+const exitedAt = new WeakMap<ChildProcess, number>();
+/** Linux: what the app's stdout and stderr pointed at while it ran (`pipe:[n]` or `socket:[n]`), read at launch because the process is gone when a close hangs. */
+const outputLinks = new WeakMap<ChildProcess, string[]>();
+
+/**
+ * Called when the app did not close in time, just before it is killed: says whether the main process
+ * exited, which processes of its group are left, and which processes still hold its stdout or
+ * stderr (the close waits for them all). Prints to `trace.log` and stderr; never throws.
+ */
+function diagnoseHungClose(name: string, app: ElectronApplication, tmp: string, closeStartedAt: number): void {
+  const lines: string[] = [];
+  try {
+    const child = app.process();
+    const exited = exitedAt.get(child);
+    lines.push(exited === undefined ? `main ${child.pid} still alive ${Date.now() - closeStartedAt} ms after the close began` : `main ${child.pid} exited ${exited - closeStartedAt} ms after the close began`);
+    // The app's group, and anything else of this test (the detached engine has `tmp` in its arguments).
+    const ps = spawnSync("ps", ["-axo", "pid=,ppid=,pgid=,command="], { encoding: "utf8", timeout: 5_000 }).stdout ?? "";
+    const pids: string[] = [];
+    lines.push("pid ppid command");
+    for (const line of ps.split("\n")) {
+      const [pid, ppid, pgid, ...words] = line.trim().split(/\s+/);
+      const command = words.join(" ");
+      if (pid === undefined || Number(pid) === process.pid || (Number(pgid) !== child.pid && !command.includes(tmp))) continue;
+      pids.push(pid);
+      if (pids.length <= 20) lines.push(`${pid} ${ppid} ${command.slice(0, 140)}`);
+    }
+    if (pids.length > 20) lines.push(`... and ${pids.length - 20} more`);
+    if (process.platform === "linux") {
+      const wanted = new Set(outputLinks.get(child) ?? []);
+      const holders: string[] = [];
+      for (const pid of readdirSync("/proc")) {
+        if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+        try {
+          if (!readdirSync(`/proc/${pid}/fd`).some((fd) => wanted.has(readlinkSync(`/proc/${pid}/fd/${fd}`)))) continue;
+          holders.push(`${pid} ${readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").slice(0, 140)}`);
+        } catch {
+          // The process ended while it was read.
+        }
+      }
+      lines.push(`holders of ${[...wanted].join(" ") || "(no link read)"}:`, ...(holders.length > 0 ? holders : ["none"]));
+    } else if (pids.length > 0) {
+      const lsof = spawnSync("lsof", ["-nP", "-a", "-p", pids.join(","), "-d", "1,2"], { encoding: "utf8", timeout: 5_000 }).stdout ?? "";
+      lines.push("lsof fd 1,2:", ...lsof.split("\n").filter((line) => line.trim() !== "").slice(0, 25).map((line) => line.slice(0, 160)));
+    }
+  } catch (error) {
+    lines.push(`diagnostic failed: ${String(error)}`);
+  }
+  for (const line of lines) trace(name, `close hang: ${line}`);
+  console.error(`${name}: close hang\n${lines.join("\n")}`);
 }
 
 /** The first paths still in a folder that could not be removed, to find what kept writing into it. */
@@ -170,8 +222,12 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
       page.setDefaultTimeout(ACTION_TIMEOUT_MS);
       await page.waitForLoadState("load");
       const restart = async (whileClosed?: () => void): Promise<Session> => {
+        const closeStartedAt = Date.now();
         const closed = await within((app?.close() ?? Promise.resolve()).catch(() => undefined).then(() => true), CLOSE_TIMEOUT_MS);
-        if (closed === undefined) app?.process().kill("SIGKILL");
+        if (closed === undefined && app !== undefined) {
+          diagnoseHungClose(name, app, tmp, closeStartedAt);
+          app.process().kill("SIGKILL");
+        }
         whileClosed?.();
         app = await launch(tmp, baseDir, output, mode, options.env);
         page = await app.firstWindow({ timeout: START_TIMEOUT_MS });
@@ -194,11 +250,13 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
       throw error;
     } finally {
       trace(name, "closing the app");
+      const closeStartedAt = Date.now();
       // A close that hangs fails the test on every OS; the process is ended only so it cannot outlive the run.
       const closed = await within((app?.close() ?? Promise.resolve()).catch(() => undefined).then(() => true), CLOSE_TIMEOUT_MS);
-      if (closed === undefined) {
+      if (closed === undefined && app !== undefined) {
         trace(name, "the app did not close; killing it");
-        app?.process().kill("SIGKILL");
+        diagnoseHungClose(name, app, tmp, closeStartedAt);
+        app.process().kill("SIGKILL");
         closeHung = true;
       }
       trace(name, "stopping the engine");
@@ -251,8 +309,21 @@ async function launch(tmp: string, baseDir: string, output: string[], mode: Engi
     env,
     timeout: START_TIMEOUT_MS,
   });
-  app.process().stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
-  app.process().stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
+  const child = app.process();
+  child.once("exit", () => exitedAt.set(child, Date.now()));
+  if (process.platform === "linux") {
+    const links: string[] = [];
+    for (const fd of [1, 2]) {
+      try {
+        links.push(readlinkSync(`/proc/${child.pid}/fd/${fd}`));
+      } catch {
+        // The process is gone already; the diagnostic then lists no holders.
+      }
+    }
+    outputLinks.set(child, links);
+  }
+  child.stdout?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
+  child.stderr?.on("data", (chunk: Buffer) => output.push(chunk.toString()));
   // Renderer errors go to the failure output, from the first one on.
   const watch = (page: Page) => {
     page.on("pageerror", (error) => output.push(`renderer error: ${error.message}\n`));
