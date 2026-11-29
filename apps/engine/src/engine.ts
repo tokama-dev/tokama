@@ -1213,7 +1213,7 @@ async function openStorage(home: string, clock: Clock, log: (message: string) =>
  */
 function openIndex(file: string, clock: Clock, log: (message: string) => void, onRebuild: () => void): ItemIndex {
   try {
-    return ItemIndex.open(file);
+    return ItemIndex.open(file, log);
   } catch (error) {
     const aside = `${file}.damaged-${clock.now()}`;
     log(`the usage database ${file} is damaged (${String(error)}); moving it to ${aside} and making a new one`);
@@ -1225,7 +1225,7 @@ function openIndex(file: string, clock: Clock, log: (message: string) => void, o
         if (!hasCode(moveError, "ENOENT")) throw moveError;
       }
     }
-    return ItemIndex.open(file);
+    return ItemIndex.open(file, log);
   }
 }
 

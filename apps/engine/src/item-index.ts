@@ -7,7 +7,7 @@
 // Extension loading stays off (the default).
 import { closeSync, constants, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { type AiCliId, keepPast, type LocalUsageMessage, localDate, type PastWindow, type PlanReading, readPast, type TokenUsage } from "@tokama/core";
+import { type AiCliId, keepPast, type LocalUsageMessage, localDate, type PastWindow, type PlanReading, PlanReadingSchema, readPast, type TokenUsage } from "@tokama/core";
 
 export const INDEX_SCHEMA_VERSION = 6;
 
@@ -48,9 +48,13 @@ const CREATE = `
 `;
 
 export class ItemIndex {
-  private constructor(private readonly db: DatabaseSync) {}
+  private constructor(
+    private readonly db: DatabaseSync,
+    private readonly log: (message: string) => void,
+  ) {}
 
-  static open(file: string): ItemIndex {
+  /** `log` hears of stored records that cannot be read. */
+  static open(file: string, log: (message: string) => void = () => {}): ItemIndex {
     // Created 0600 before SQLite opens it; SQLite gives its -wal and -shm files the same mode.
     closeSync(openSync(file, constants.O_RDWR | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o600));
     const db = new DatabaseSync(file);
@@ -74,7 +78,7 @@ export class ItemIndex {
       db.close();
       throw error;
     }
-    return new ItemIndex(db);
+    return new ItemIndex(db, log);
   }
 
   /** Where the last read of a Claude Code log ended. */
@@ -148,7 +152,12 @@ export class ItemIndex {
     const record = this.planRecord(cliId);
     // A record that holds only the past windows has no reading.
     if (record === undefined || !Array.isArray(record["windows"])) return undefined;
-    return Object.fromEntries(Object.entries(record).filter(([key]) => key !== "history")) as unknown as PlanReading;
+    const parsed = PlanReadingSchema.safeParse(record);
+    if (!parsed.success) {
+      this.log(`the stored plan sample of ${cliId} is damaged (${parsed.error.issues[0]?.message ?? "invalid"}); ignoring it`);
+      return undefined;
+    }
+    return parsed.data;
   }
 
   savePlanSample(cliId: AiCliId, reading: PlanReading): void {

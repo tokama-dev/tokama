@@ -418,14 +418,26 @@ export type PlanSource = z.output<typeof PlanSourceSchema>;
 export type PlanWindow = z.output<typeof PlanWindowSchema>;
 export type CliPlan = z.output<typeof CliPlanSchema>;
 
+/**
+ * The shape of a stored `PlanReading`. Keys it does not know are dropped, so a record written by
+ * a newer build still reads.
+ */
+export const PlanReadingSchema = z.object({
+  windows: z.array(PlanWindowSchema).max(20),
+  asOf: EpochMsSchema,
+  plan: z.string().min(1).max(64).optional(),
+  extraUsage: z.enum(["on", "off"]).optional(),
+  billing: z.literal("pay_per_use").optional(),
+});
+
 /** One reading of an AI CLI's plan windows, from whichever source gave it. */
 export interface PlanReading {
   readonly windows: readonly PlanWindow[];
   readonly asOf: number;
-  readonly plan?: string;
-  readonly extraUsage?: "on" | "off";
+  readonly plan?: string | undefined;
+  readonly extraUsage?: "on" | "off" | undefined;
   /** `pay_per_use`: the login bills per call and has no windows (an API key). */
-  readonly billing?: "pay_per_use";
+  readonly billing?: "pay_per_use" | undefined;
 }
 export type UsageReport = z.output<typeof UsageReportSchema>;
 export type UsageWindow = z.output<typeof UsageWindowSchema>;

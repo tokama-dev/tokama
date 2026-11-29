@@ -482,6 +482,7 @@ export {
   AgentCallUsageSchema,
   AiCliIdSchema,
   CheckTrialSchema,
+  PlanReadingSchema,
   HELPER_RUN_ERROR_CODES,
   HelperIdSchema,
   HelperLogLineSchema,
