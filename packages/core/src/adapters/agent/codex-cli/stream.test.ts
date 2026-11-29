@@ -84,6 +84,25 @@ describe("createStreamParser: sub-agent tasks", () => {
   it("has no task for a call that carries none (a wait)", () => {
     expect(inputOf(spawn("4", null))).toEqual({});
   });
+
+  const wait = (id: string, threads: string[]) => JSON.stringify({ type: "item.started", item: { id, type: "collab_tool_call", tool: "wait", receiver_thread_ids: threads, prompt: null, status: "in_progress" } });
+
+  it("tells waits for different sub-agents apart, whatever the order, without keeping the thread ids", () => {
+    const a = inputOf(wait("w1", ["thread-a", "thread-b"]));
+    expect(a).toEqual({ threads: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    expect(inputOf(wait("w2", ["thread-b", "thread-a"]))).toEqual(a);
+    expect(inputOf(wait("w3", ["thread-c"]))).not.toEqual(a);
+    expect(JSON.stringify(a)).not.toContain("thread-");
+  });
+
+  it("gives six waits for six different sub-agents six different repeat keys", () => {
+    const keys = Array.from({ length: 6 }, (_, i) => JSON.stringify(inputOf(wait(`w${i}`, [`thread-${i}`]))));
+    expect(new Set(keys).size).toBe(6);
+  });
+
+  it("keeps a wait with no sub-agents as one key", () => {
+    expect(inputOf(wait("w8", []))).toEqual({});
+  });
 });
 
 describe("createStreamParser: failures", () => {

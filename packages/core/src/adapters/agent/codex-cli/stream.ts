@@ -35,6 +35,8 @@ const Item = z.looseObject({
   query: text,
   /** What a sub-agent call asks of the sub-agent. */
   prompt: z.string().nullable().optional().catch(undefined),
+  /** The sub-agents a call is about: the ones a wait waits for. */
+  receiver_thread_ids: z.array(z.string()).optional().catch(undefined),
   changes: z.array(z.looseObject({ path: z.string(), kind: text })).optional().catch(undefined),
 });
 
@@ -134,9 +136,14 @@ export function createStreamParser(options: StreamOptions): StreamParser {
       case "web_search":
         return { name: "web_search", kind: "other", input: { query: scrub(item.query ?? "") } };
       // A sub-agent call. Codex cannot turn sub-agents off, so the loop guards count these calls.
-      case "collab_tool_call":
+      case "collab_tool_call": {
         // The task is part of what makes two calls the same: sub-agents with different tasks are not a loop.
-        return { name: `collab:${item.tool ?? ""}`, kind: "other", input: typeof item.prompt === "string" && item.prompt !== "" ? { task: hash(item.prompt) } : {} };
+        // A wait carries no task, so the sub-agents it waits for tell waits apart the same way.
+        const input: ToolInput = {};
+        if (typeof item.prompt === "string" && item.prompt !== "") input.task = hash(item.prompt);
+        if (item.tool === "wait" && item.receiver_thread_ids?.length) input.threads = hash([...item.receiver_thread_ids].sort().join(","));
+        return { name: `collab:${item.tool ?? ""}`, kind: "other", input };
+      }
       default:
         return undefined;
     }
