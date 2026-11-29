@@ -39,7 +39,8 @@ export function cachedChecks(checks: HealthChecks, now: () => number, maxAgeMs =
       await last?.result;
     },
     get() {
-      if (last === undefined || now() - last.at > maxAgeMs) {
+      // After `stop` no check starts: it would run with an ended signal and report a CLI as missing.
+      if (last === undefined || (now() - last.at > maxAgeMs && !stopping.signal.aborted)) {
         // Checks that throw leave every AI CLI unknown, not missing: the window then offers Check again.
         const result = checks(stopping.signal).catch((error: unknown): Omit<Health, "config"> => {
           const message = `The checks failed: ${String(error)}`.slice(0, 1000);

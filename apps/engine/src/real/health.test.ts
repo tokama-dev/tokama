@@ -30,6 +30,15 @@ describe("cachedChecks", () => {
     void cached.get();
     await cached.stop();
     expect(finished).toBe(true);
+    // A later get() answers with the last result and starts no check.
+    const later = vi.fn<HealthChecks>(async () => healthy);
+    let now = 0;
+    const stopped = cachedChecks(later, () => now, 5_000);
+    await stopped.get();
+    await stopped.stop();
+    now += 10_000;
+    await stopped.get();
+    expect(later).toHaveBeenCalledTimes(1);
     await expect(cachedChecks(checks, () => 0).stop()).resolves.toBeUndefined();
   });
 

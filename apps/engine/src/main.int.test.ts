@@ -49,7 +49,15 @@ function killEngineAfter(dir: string): void {
   });
 }
 
-const command = (dir: string, ...extra: string[]) => ({ command: process.execPath, args: [MAIN, "--dir", dir, "--home", homeOf(dir), ...extra] });
+/**
+ * The engine runs the real health checks, and a test kills it with SIGKILL while one may still run. Its temp folder is
+ * a folder of the test's own, so what a killed check leaves behind goes away with the test and not into the system's.
+ */
+function command(dir: string, ...extra: string[]) {
+  const temp = join(dirname(dir), "tmp");
+  mkdirSync(temp, { recursive: true });
+  return { command: process.execPath, args: [MAIN, "--dir", dir, "--home", homeOf(dir), ...extra], env: { ...process.env, TMPDIR: temp } };
+}
 
 async function connectStarting(dir: string): Promise<EngineClient> {
   const connected = await connect({ dir, lockPath: lockOf(dir), start: command(dir), startTimeoutMs: 15_000 });
@@ -172,7 +180,8 @@ describe("engine process", () => {
     if (lock === undefined) throw new Error("no lock");
     const token = readFileSync(tokenPathOf(lock.socketPath), "utf8");
 
-    const second = spawnSync(process.execPath, command(dir).args, { encoding: "utf8", timeout: 15_000 });
+    const started = command(dir);
+    const second = spawnSync(process.execPath, started.args, { encoding: "utf8", timeout: 15_000, env: started.env });
     expect(second.status).toBe(3);
     expect(second.stderr).toContain("already running");
     expect(readFileSync(tokenPathOf(lock.socketPath), "utf8")).toBe(token);
@@ -190,7 +199,8 @@ describe("engine process", () => {
       const run = () =>
         new Promise<{ code: number | null; child: ChildProcess }>((resolve) => {
           const index = exited.push(false) - 1;
-          const child = spawn(process.execPath, command(dir).args, { stdio: "ignore" });
+          const started = command(dir);
+          const child = spawn(process.execPath, started.args, { stdio: "ignore", env: started.env });
           cleanups.push(() => child.kill("SIGKILL"));
           child.once("exit", (code) => {
             exited[index] = true;
