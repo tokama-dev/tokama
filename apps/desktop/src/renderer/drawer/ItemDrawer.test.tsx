@@ -381,6 +381,33 @@ describe("ItemDrawer change to approve", () => {
     expect(command).toHaveBeenCalledWith({ type: "resolve_decision", itemId: waiting.id, decisionId: DIFF_DECISION, choice: "request_changes", note: "Keep the old name." });
   });
 
+  it("Esc in a typed note keeps the drawer open and the note; the next Esc closes the drawer, and an empty note closes it at once", async () => {
+    const { bridge } = withDiff({ ok: true, data: diff });
+    const onClose = await renderDrawer(bridge, waiting.id);
+    await click(button("Request changes"));
+    const note = $(".decision-note-text") as HTMLTextAreaElement;
+    const escape = () => act(async () => void document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "Keep the old name.");
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await escape();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("Send to Local builder"));
+    expect(($(".decision-note-text") as HTMLTextAreaElement).value).toBe("Keep the old name.");
+    await escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // An empty note: Esc in the field closes the drawer as before.
+    note.focus();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "");
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await escape();
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
   it("at the step's limit, the note says Tokama asks before it runs again", async () => {
     const atLimit = { ...waiting, steps: [{ ...waiting.steps[0]!, runs: 3 }] } as unknown as ItemRecord;
     const { bridge } = withDiff({ ok: true, data: diff }, [atLimit]);
@@ -1686,6 +1713,25 @@ describe("ItemDrawer full view", () => {
     cancel.focus();
     await act(async () => cancel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect($(".decision-note")).toBeNull();
+    expect(onCollapse).not.toHaveBeenCalled();
+    await key("Escape");
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a typed note on Esc: the first Esc leaves the field, the next one goes to the full view", async () => {
+    const { bridge } = bridgeFor([plan]);
+    const onCollapse = vi.fn();
+    await show(bridge, plan.id, full(onCollapse));
+    await click(button("Request changes"));
+    const note = $(".decision-note-text") as HTMLTextAreaElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "Leave the metrics line out.");
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => note.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(document.activeElement?.closest(".decision-note")).not.toBeNull();
+    expect(document.activeElement).not.toBe(note);
+    expect(($(".decision-note-text") as HTMLTextAreaElement).value).toBe("Leave the metrics line out.");
     expect(onCollapse).not.toHaveBeenCalled();
     await key("Escape");
     expect(onCollapse).toHaveBeenCalledTimes(1);

@@ -1,7 +1,8 @@
 // A decision's choice buttons, the same in the drawer and on the Needs you page: the first choice
 // is the primary one, and every button is disabled while an answer is on its way. Request changes
 // opens a note in place of the buttons: what the step's next run should change. The note is
-// optional; Escape closes it, except while you type in it. A change approval shows its two answers
+// optional; Escape closes an empty one, except while you type in it. In a note with text, Escape
+// leaves the field and keeps the text; the next Escape goes to the drawer. A change approval shows its two answers
 // only, so the drawer's own Stop stays; a card that shows Stop hides the drawer's.
 import type { Decision } from "@tokama/core";
 import { type ReactNode, useEffect, useId, useState } from "react";
@@ -69,9 +70,11 @@ export function DecisionChoices({ decision, busy, onChoose, context, agent, run,
   // The question proposes finishing with the agent's answer: Finish is its filled button, and Build anyway needs a note.
   const proposes = decision.proposes === "no_change";
 
-  // Escape closes the note before anything else handles it (the drawer, the full view).
+  // Escape closes an empty note before anything else handles it (the drawer, the full view). A note
+  // with text is never dropped by a key: the first Escape leaves the field, the next one reaches the drawer.
+  const hasText = note.trim() !== "";
   useEffect(() => {
-    if (!noting) return;
+    if (!noting || hasText) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || inTextField(event.target)) return;
       event.preventDefault();
@@ -79,7 +82,7 @@ export function DecisionChoices({ decision, busy, onChoose, context, agent, run,
     };
     document.addEventListener("keydown", onKey, { capture: true });
     return () => document.removeEventListener("keydown", onKey, { capture: true });
-  }, [noting]);
+  }, [noting, hasText]);
 
   if (noting) {
     return (
@@ -102,6 +105,12 @@ export function DecisionChoices({ decision, busy, onChoose, context, agent, run,
           required={proposes}
           aria-describedby={hintId}
           onChange={(event) => setNote(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || !hasText) return;
+            event.preventDefault();
+            // Focus moves to the note's Send button (Cancel when Send is disabled), so keyboard users keep their place.
+            event.currentTarget.form?.querySelector<HTMLButtonElement>(".btn:not(:disabled)")?.focus();
+          }}
         />
         <span id={hintId} className="decision-note-hint">
           {proposes ? TEXT.buildHint(agent) : TEXT.hint(agent, run, decision.hasDiff === true)}
