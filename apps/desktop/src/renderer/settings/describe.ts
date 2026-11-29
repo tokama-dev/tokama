@@ -58,7 +58,8 @@ export interface AgentTarget {
 
 export const isTarget = (row: AgentRow, target: AgentTarget): boolean => {
   const { id, owner } = row.broken ? row.entry : row.agent;
-  return id === target.id && (target.owner === undefined || owner.kind === target.owner) && (target.repoId === undefined || (owner.kind === "repo" && owner.repoId === target.repoId));
+  // A built-in and the personal copy that replaces it are one agent (see `keyOf`): a link made before the first change still finds it after.
+  return id === target.id && (target.owner === undefined || (owner.kind === "repo") === (target.owner === "repo")) && (target.repoId === undefined || (owner.kind === "repo" && owner.repoId === target.repoId));
 };
 
 export const rowName = (row: AgentRow): string => (row.broken ? row.entry.id : row.agent.name);

@@ -106,8 +106,13 @@ describe("isTarget", () => {
   });
 
   it("narrows by the owner, and by the repo of a repo agent", () => {
-    expect(matching({ id: "builder", owner: "builtin", repoId: undefined })).toEqual([true, false, false, false]);
     expect(matching({ id: "builder", owner: "repo", repoId: "checkout-web" })).toEqual([false, false, true, false]);
-    expect(matching({ id: "builder", owner: "personal", repoId: undefined })).toEqual([false, false, false, true]);
+    expect(matching({ id: "builder", owner: "repo", repoId: undefined })).toEqual([false, true, true, false]);
+  });
+
+  it("takes a built-in and the personal file that replaces it for one agent, and never a repo agent for either", () => {
+    // The link of a label made while the built-in ran still finds the agent after its first change wrote the personal copy.
+    expect(matching({ id: "builder", owner: "builtin", repoId: undefined })).toEqual([true, false, false, true]);
+    expect(matching({ id: "builder", owner: "personal", repoId: undefined })).toEqual([true, false, false, true]);
   });
 });
