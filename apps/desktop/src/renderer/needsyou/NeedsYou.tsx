@@ -23,8 +23,7 @@ import { type NeedsYouRow, needsYouRows } from "./rows.js";
 import { Button } from "../ui/Button.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { markOf } from "../ui/status.js";
-import { AgentChip, BackendMark } from "../ui/agent.js";
-import { cliName } from "../model.js";
+import { AgentChip, ToolMark } from "../ui/agent.js";
 import { EmptyState, Placeholder } from "../ui/EmptyState.js";
 
 const TEXT = {
@@ -232,19 +231,18 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
       <Button variant="plain" className="nr-title" data-item-id={item.id} aria-current={selected ? "true" : undefined} onClick={() => onSelect(item.id)}>
         {item.title}
       </Button>
-      <p className="nr-where">
+      <div className="nr-where">
         {row.stepLine !== undefined && <span className="mono">{row.stepLine}</span>}
         {row.agent !== undefined && (
           <AgentChip agent={row.agent} className="nr-agent" coloured>
             {row.cliId !== undefined && (
               <span className="mono nr-cli">
-                <BackendMark cliId={row.cliId} />
-                {cliName(row.cliId)}
+                <ToolMark cliId={row.cliId} />
               </span>
             )}
           </AgentChip>
         )}
-      </p>
+      </div>
       <p className="nr-question">{decision?.question ?? TEXT.noQuestion}</p>
       {decision?.setupFailed !== undefined && <SetupFailedFacts failed={decision.setupFailed} onSeeOutput={undefined} onEdit={undefined} />}
       {decision?.summaryText !== undefined && (

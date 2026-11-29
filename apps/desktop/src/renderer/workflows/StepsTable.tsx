@@ -4,7 +4,7 @@
 // rows with the labels shown (a container query). Engine text renders as text only.
 import type { AgentTarget } from "../settings/describe.js";
 import { stateWord } from "../tools.js";
-import { AgentName, BackendMark } from "../ui/agent.js";
+import { AgentName, ToolMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
 import { CodexNote, showsCodexNote } from "../ui/CodexNote.js";
 import { markOf } from "../ui/status.js";
@@ -59,9 +59,14 @@ export function StepsTable({ facts, picked, onPick, onOpenAgent }: StepsTablePro
                     {agent.tool !== undefined && agent.cliId !== undefined && (
                       <span className="tp-steps-sub" data-missing={agent.toolMissing !== undefined || undefined}>
                         {" · "}
-                        {agent.toolMissing === undefined ? <BackendMark cliId={agent.cliId} /> : <span aria-hidden="true">{`${markOf("failed").symbol} `}</span>}
-                        {agent.tool}
-                        {agent.toolMissing !== undefined && ` · ${stateWord(agent.toolMissing.state)}`}
+                        {agent.toolMissing === undefined ? (
+                          <ToolMark cliId={agent.cliId} />
+                        ) : (
+                          <>
+                            <span aria-hidden="true">{`${markOf("failed").symbol} `}</span>
+                            {`${agent.tool} · ${stateWord(agent.toolMissing.state)}`}
+                          </>
+                        )}
                       </span>
                     )}
                     {showsCodexNote(agent.cliId, agent.access?.edit === true) && (

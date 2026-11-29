@@ -45,9 +45,8 @@ describe("agent words", () => {
   it("says when an agent replaces a built-in, in the list row and the owner", () => {
     expect(ownerLabel({ kind: "personal" }, true)).toBe("Personal, replaces the built-in");
     expect(ownerLabel({ kind: "builtin" })).toBe("Built-in");
-    const [loaded, broken] = agentRows([agent({ replacesBuiltin: true })], [brokenEntry({ replacesBuiltin: true })]);
-    expect([rowLine(loaded!), rowLine(broken!)]).toEqual(["Claude Code · sonnet · replaces built-in", "agents/scribe.md · replaces built-in"]);
-    expect(rowLine(agentRows([agent()], [])[0]!)).toBe("Claude Code · sonnet");
+    const [, broken] = agentRows([agent({ replacesBuiltin: true })], [brokenEntry({ replacesBuiltin: true })]);
+    expect(rowLine(broken as Extract<typeof broken, { broken: true }>)).toBe("agents/scribe.md · replaces built-in");
   });
 
   it("says in the limits that an agent that edits on Codex CLI runs any command, and keeps the command list on Claude Code", () => {

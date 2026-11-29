@@ -6,11 +6,10 @@
 import type { CSSProperties } from "react";
 import { useEffect, useId, useRef } from "react";
 import type { AgentTarget } from "../settings/describe.js";
-import { cliName } from "../model.js";
 import { useTip } from "../ui/useTip.js";
 import { type AgentAccess, type AgentInfo, extraPower } from "./agent-info.js";
 import { Button } from "../ui/Button.js";
-import { AgentName, BackendMark } from "../ui/agent.js";
+import { AgentName, ToolMark } from "../ui/agent.js";
 import { CodexLine, showsCodexNote } from "../ui/CodexNote.js";
 import { Pill } from "../ui/Pill.js";
 import { AgentIcon } from "./AgentRing.js";
@@ -107,8 +106,7 @@ export function AgentTip({ id, anchor, info, onOpen }: { readonly id: string; re
         <div className="al-run">
           {info.model !== undefined && <span className="mono">{info.model}</span>}
           <span className="al-cli">
-            <BackendMark cliId={info.cliId} />
-            {cliName(info.cliId)}
+            <ToolMark cliId={info.cliId} tip="title" />
           </span>
         </div>
       )}

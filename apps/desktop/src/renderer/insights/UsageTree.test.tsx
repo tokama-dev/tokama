@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ITEMS, NOW, setup } from "../testing/sample.js";
 import { planReport } from "../testing/usage.js";
+import { TIP_CLOSE_MS, TIP_OPEN_MS } from "../ui/useTip.js";
 import { listsOf, type ToolList } from "./ranking-model.js";
 import { UsageTree } from "./UsageTree.js";
 
@@ -243,5 +244,45 @@ describe("UsageTree: the keyboard", () => {
       expect(focused()).toBe("Plan and build");
       expect(names()).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
     }
+  });
+});
+
+describe("UsageTree: the whole title of an item", () => {
+  const tip = () => document.querySelector('[role="tooltip"]');
+  const openItems = async () => {
+    render();
+    await click(rows()[0]);
+    await click(rows()[1]);
+  };
+
+  it("shows the full title in the shared tooltip on keyboard focus, keeps the cut, and drops the native title", async () => {
+    await openItems();
+    expect(tip()).toBeNull();
+    await focusRow(ITEMS.verifying.title);
+    expect(tip()?.textContent).toBe(ITEMS.verifying.title);
+    expect(tip()?.classList.contains("tooltip")).toBe(true);
+    const title = rows().find((row) => label(row) === ITEMS.verifying.title)!.querySelector(".ins-rank-name .btn")!;
+    expect(title.hasAttribute("title")).toBe(false);
+    expect(title.closest(".ins-rank-name")?.className).toBe("ins-rank-name");
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, TIP_CLOSE_MS + 50))));
+    expect(tip()).toBeNull();
+  });
+
+  it("shows it on hover after a short rest, and Escape closes it", async () => {
+    await openItems();
+    const row = rows().find((candidate) => label(candidate) === ITEMS.verifying.title)!;
+    await act(async () => row.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, TIP_OPEN_MS + 50))));
+    expect(tip()?.textContent).toBe(ITEMS.verifying.title);
+    await press("Escape", document.body);
+    expect(tip()).toBeNull();
+  });
+
+  it("has no tooltip on a workflow or step row", async () => {
+    await openItems();
+    await focusRow("Plan and build");
+    await focusRow("Build");
+    expect(tip()).toBeNull();
   });
 });

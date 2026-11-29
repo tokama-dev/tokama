@@ -4,8 +4,7 @@
 // plan. Nothing for an item with no recorded calls.
 import type { AiCliId, ItemUsage } from "@tokama/core";
 import { formatCost, formatTokens, limitShare } from "../insights/usage-model.js";
-import { cliName } from "../model.js";
-import { BackendMark } from "../ui/agent.js";
+import { ToolMark } from "../ui/agent.js";
 
 /** The facts to show, in order; each names its tool only when there are several. */
 export function usageFacts(usage: ItemUsage): readonly { readonly text: string; readonly cliId?: AiCliId }[] {
@@ -15,7 +14,7 @@ export function usageFacts(usage: ItemUsage): readonly { readonly text: string; 
   const parts =
     shares.length === 1 && cost.length === 0
       ? [{ text: `${limitShare(shares[0]!.sharePercent)} of weekly limit` }]
-      : shares.map((share) => ({ text: `${limitShare(share.sharePercent)} of ${cliName(share.cliId)} weekly limit`, cliId: share.cliId }));
+      : shares.map((share) => ({ text: `${limitShare(share.sharePercent)} of weekly limit`, cliId: share.cliId }));
   if (parts.length + cost.length > 0) return [...parts, ...cost];
   return usage.tokens > 0 ? [{ text: `${formatTokens(usage.tokens)} tokens` }] : [];
 }
@@ -27,7 +26,7 @@ export function UsageFact({ usage }: { readonly usage: ItemUsage | undefined }) 
       {usageFacts(usage).map((fact) => (
         <span key={fact.text} className="drawer-position mono usage-fact">
           {" · "}
-          {fact.cliId !== undefined && <BackendMark cliId={fact.cliId} />} {fact.text}
+          {fact.cliId !== undefined && <ToolMark cliId={fact.cliId} />} {fact.text}
         </span>
       ))}
     </>

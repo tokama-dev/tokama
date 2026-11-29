@@ -73,7 +73,8 @@ describe("AgentLabel", () => {
     render(codex);
     act(() => $(".al-button")!.focus());
     expect(words($(".cx-line"))).toBe("! Runs any command and can read files outside the worktree. It writes only inside the worktree and a temp folder, and its commands have no network.");
-    expect(words($(".al-run"))).toBe("gpt-5-codex Codex CLI");
+    expect(words($(".al-run"))).toBe("gpt-5-codex");
+    expect($(".al-run img")?.getAttribute("alt")).toBe("Codex CLI");
     render({ ...codex, access: { ...codex.access!, edit: false } });
     expect($(".cx-line")).toBeNull();
     render(BUILTIN);
@@ -139,7 +140,9 @@ describe("AgentLabel", () => {
     render(BUILTIN);
     act(() => $(".al-button")!.focus());
     expect(words($(".al-head"))).toBe("Builder built-in");
-    expect(words($(".al-run"))).toBe("sonnet Claude Code");
+    expect(words($(".al-run"))).toBe("sonnet");
+    expect($(".al-run img")?.getAttribute("alt")).toBe("Claude Code");
+    expect($(".al-run img")?.getAttribute("title")).toBe("Claude Code");
     expect(words($(".al-may"))).toBe("May edits files · runs: pnpm test · web: off");
     expect(words($(".al-role"))).toBe("“You make the change the plan describes, in the worktree.”");
   });
@@ -187,7 +190,7 @@ describe("AgentLabel", () => {
   it("shows only what it knows when the engine could not resolve the agent for the step", () => {
     render({ ...BUILTIN, access: undefined });
     act(() => $(".al-button")!.focus());
-    expect(words(tip())).toBe("Builder sonnet Claude Code");
+    expect(words(tip())).toBe("Builder sonnet");
   });
 
   it("renders engine text as text, never as markup", () => {

@@ -358,7 +358,8 @@ describe("New work input", () => {
     // Step, agent and tool for every step; there is no "(cloud)" word and no "Runs on" field.
     // Each tool shows its official icon before its name.
     expect($$(".np-steps .np-tool img.backend-mark").length).toBe(3);
-    expect($(".np-steps")?.textContent).toBe("Steps: Triage · Local builder · Claude Code→ Query logs · Local builder · Claude Code→ Propose a fix · Architect · Claude Code");
+    expect($(".np-steps")?.textContent).toBe("Steps: Triage · Local builder · → Query logs · Local builder · → Propose a fix · Architect · ");
+    expect($$(".np-steps .np-tool img").map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Claude Code"]);
     expect($$("label").map((label) => label.textContent)).not.toContain("Runs on");
     await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);

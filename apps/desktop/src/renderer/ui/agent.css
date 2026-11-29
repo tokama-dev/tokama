@@ -32,3 +32,15 @@
 .backend-mono {
   flex: none;
 }
+
+/* The icon of a tool beside other text; its name shows in the shared tooltip. */
+.tool-mark {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: text-bottom;
+}
+
+.tool-mark-tip {
+  padding: var(--space-4) var(--space-8);
+  white-space: nowrap;
+}

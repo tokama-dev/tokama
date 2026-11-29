@@ -10,7 +10,7 @@ import { AgentTip, useAgentTip } from "../agent/AgentLabel.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { stateWord } from "../tools.js";
-import { AgentName, BackendMark } from "../ui/agent.js";
+import { AgentName, ToolMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
 import { CodexNote, showsCodexNote } from "../ui/CodexNote.js";
 import { markOf } from "../ui/status.js";
@@ -142,12 +142,13 @@ function Who({ agent }: { readonly agent: StepAgentFacts }) {
         {agent.tool !== undefined && agent.cliId !== undefined && (
           <span className="tp-tool" data-missing={agent.toolMissing !== undefined || undefined}>
             {agent.toolMissing === undefined ? (
-              <BackendMark cliId={agent.cliId} />
+              <ToolMark cliId={agent.cliId} tip="none" />
             ) : (
-              <span aria-hidden="true">{`${markOf("failed").symbol} `}</span>
+              <>
+                <span aria-hidden="true">{`${markOf("failed").symbol} `}</span>
+                {`${agent.tool} · ${stateWord(agent.toolMissing.state)}`}
+              </>
             )}
-            {agent.tool}
-            {agent.toolMissing !== undefined && ` · ${stateWord(agent.toolMissing.state)}`}
           </span>
         )}
       </span>

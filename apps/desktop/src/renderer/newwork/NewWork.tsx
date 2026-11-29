@@ -11,7 +11,7 @@ import { useSuggestion } from "./useSuggestion.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { toolName } from "../tools.js";
 import { Button } from "../ui/Button.js";
-import { BackendMark } from "../ui/agent.js";
+import { ToolMark } from "../ui/agent.js";
 import { CodexNote } from "../ui/CodexNote.js";
 import { ToolProblemLine } from "../ui/ToolProblem.js";
 import { markOf, StatusMark } from "../ui/status.js";
@@ -400,8 +400,14 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                       <>
                         {" · "}
                         <span className="np-tool" data-missing={segment.toolMissing || undefined}>
-                          {segment.toolMissing ? <span aria-hidden="true">{markOf("failed").symbol} </span> : <BackendMark cliId={segment.cliId} />}
-                          {toolName(segment.cliId)}
+                          {segment.toolMissing ? (
+                            <>
+                              <span aria-hidden="true">{markOf("failed").symbol} </span>
+                              {toolName(segment.cliId)}
+                            </>
+                          ) : (
+                            <ToolMark cliId={segment.cliId} />
+                          )}
                         </span>
                       </>
                     )}

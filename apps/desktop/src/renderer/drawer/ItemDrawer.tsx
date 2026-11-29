@@ -48,9 +48,8 @@ import { useNow } from "../useNow.js";
 import { Button, CloseButton } from "../ui/Button.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { markOf, StatusMark } from "../ui/status.js";
-import { AgentChip, BackendMark } from "../ui/agent.js";
+import { AgentChip, ToolMark } from "../ui/agent.js";
 import { CodexNote, showsCodexNote } from "../ui/CodexNote.js";
-import { toolName } from "../tools.js";
 import { Section } from "../ui/Section.js";
 import { Tabs } from "../ui/Tabs.js";
 import { Placeholder } from "../ui/EmptyState.js";
@@ -667,8 +666,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
                   <>
                     {" "}
                     <span className="step-tool">
-                      · <BackendMark cliId={tip.cliId} />
-                      {toolName(tip.cliId)}
+                      · <ToolMark cliId={tip.cliId} />
                     </span>
                   </>
                 )}
