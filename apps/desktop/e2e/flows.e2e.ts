@@ -321,6 +321,10 @@ flow("Quick change: New work offers it for a repo with no checks; the drawer sho
   await note.getByRole("button", { name: "Request changes" }).click();
   await note.locator(".decision-note-text").fill("Leave the metrics line out.");
   expect(await note.locator(".decision-note-hint").innerText()).toBe("Goes into Local builder's next run with the current diff. Run 2 of 3.");
+  // Esc in a typed note leaves the field; the drawer stays open and the note is kept.
+  await note.locator(".decision-note-text").press("Escape");
+  expect(await drawer(page).count(), "the drawer stays open on Esc in a typed note").toBe(1);
+  expect(await note.locator(".decision-note-text").inputValue()).toBe("Leave the metrics line out.");
   await screenshot("14-quick-change-note");
   await note.getByRole("button", { name: "Send to Local builder" }).click();
   await note.waitFor({ state: "detached" });
