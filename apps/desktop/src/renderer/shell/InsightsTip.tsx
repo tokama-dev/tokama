@@ -1,14 +1,15 @@
-// The body of the Insights tooltip in the rail. Claude Code first: whether it is logged in and its
-// version, then the Plan block with a meter per limit (Claude Code's, then each other AI CLI's
-// windows or login problem), then today's items with their tokens and agent time, today's totals,
-// and a link to the AI CLIs settings. Unknown values say so; nothing is estimated here.
-import type { CliHealth, Setup, UsageReport } from "@tokama/core";
+// The body of the Insights tooltip in the rail. It lists every AI CLI the Insights page lists. One
+// CLI: whether it is logged in and its version, then the Plan block with a meter per limit. Two or
+// more: one block each, with its login, version and compact meters. Then today's items with their
+// tokens and agent time, today's totals, and a link to the AI CLIs settings. Unknown values say so;
+// nothing is estimated here.
+import type { AiCliId, CliHealth, CliPlan, Setup, UsageReport } from "@tokama/core";
 import { stepAgent } from "../drawer/describe.js";
 import { Meter } from "../insights/Meter.js";
 import { formatDuration } from "../format/duration.js";
 import { stamp } from "../format/time.js";
-import { ALERT_TEXT, alertTone, ageText, cliAlert, formatTokens, liveWindows, shareText, windowLabel, windowShort } from "../insights/usage-model.js";
-import { AI_CLIS, type CliIssue } from "../model.js";
+import { ageText, formatTokens, liveWindows, shareText, tipTools, windowLabel, windowShort } from "../insights/usage-model.js";
+import { cliName, type CliIssue } from "../model.js";
 import { Button } from "../ui/Button.js";
 import { BackendMark } from "../ui/agent.js";
 import { StatusMark } from "../ui/status.js";
@@ -18,6 +19,7 @@ const TEXT = {
   loggedOut: "logged out",
   notFound: "not found",
   statusUnknown: "login not checked yet",
+  local: "runs on this machine",
   version: "version",
   plan: "Plan",
   asOf: "as of",
@@ -36,7 +38,6 @@ const TEXT = {
   insights: "Insights",
 } as const;
 
-const CLAUDE = AI_CLIS.find((cli) => cli.id === "claude-code")!;
 /** Today's items the tooltip lists; the rest are counted. */
 const TODAY_ITEMS = 3;
 
@@ -54,72 +55,20 @@ export interface InsightsTipProps {
 }
 
 export function InsightsTip({ cause, usage, issues, health, setup, now, onSelectItem, onCliSettings }: InsightsTipProps) {
-  const claude = usage?.clis.find((plan) => plan.cliId === CLAUDE.id);
-  const windows = liveWindows(claude, now);
-  const age = claude?.asOf === undefined ? undefined : (ageText(claude.asOf, now) ?? `${TEXT.asOf} ${stamp(claude.asOf, now)}`);
-  const others = AI_CLIS.filter((cli) => cli.id !== CLAUDE.id).flatMap((cli) => {
-    const plan = usage?.clis.find((entry) => entry.cliId === cli.id);
-    const issue = issues.find((entry) => entry.cliId === cli.id);
-    const live = liveWindows(plan, now);
-    return live.length > 0 || issue !== undefined ? [{ cli, live, issue, alert: cliAlert(plan, issue, now) }] : [];
+  const tools = tipTools(usage, setup, issues);
+  const cliOf = (cliId: AiCliId) => ({
+    plan: usage?.clis.find((entry) => entry.cliId === cliId),
+    status: cliStatus(cliId, health?.find((entry) => entry.cliId === cliId), issues.find((entry) => entry.cliId === cliId)),
   });
   const today = usage?.today;
   return (
     <>
       {cause !== undefined && <p className="it-cause">{`${TEXT.insights} · ${cause}`}</p>}
-      <div className="it-block it-status">
-        <div className="it-head">
-          <BackendMark cliId={CLAUDE.id} />
-          <strong>{CLAUDE.name}</strong>
-        </div>
-        <ClaudeStatus health={health?.find((cli) => cli.cliId === CLAUDE.id)} issue={issues.find((issue) => issue.cliId === CLAUDE.id)} />
-      </div>
-
-      <section className="it-block" aria-label={TEXT.plan}>
-        <div className="it-section-head">
-          <span className="it-label">{TEXT.plan}</span>
-          {age !== undefined && <span className="it-aside">{age}</span>}
-        </div>
-        {usage === undefined ? (
-          <p className="it-note">{TEXT.loading}</p>
-        ) : windows.length > 0 ? (
-          windows.map((w, index) => (
-            <Meter key={`${index}-${w.window}`} name={windowLabel(w)} usedPercent={w.usedPercent}>
-              {[shareText(w), w.resetsAt === undefined ? undefined : `${TEXT.resets} ${stamp(w.resetsAt, now)}`].filter(Boolean).join(" · ") || undefined}
-            </Meter>
-          ))
-        ) : (
-          <p className="it-note">{claude?.note ?? TEXT.unknown}</p>
-        )}
-        {others.map(({ cli, live, issue, alert }) => (
-          <div key={cli.id} className="it-other">
-            {live.map((w, index) => (
-              <Meter
-                key={`${index}-${w.window}`}
-                name={`${cli.name} ${windowLabel(w)}`}
-                label={
-                  <>
-                    <BackendMark cliId={cli.id} /> {`${cli.name} · ${lowerFirst(windowShort(w))}`}
-                  </>
-                }
-                usedPercent={w.usedPercent}
-              >
-                {[issue === undefined ? undefined : ALERT_TEXT[issue.kind], w.resetsAt === undefined ? undefined : `${TEXT.resets} ${stamp(w.resetsAt, now)}`].filter(Boolean).join(" · ") || undefined}
-              </Meter>
-            ))}
-            {live.length === 0 && alert !== undefined && (
-              <div className="ins-window-head">
-                <span className="ins-window-name">
-                  <BackendMark cliId={cli.id} /> {cli.name}
-                </span>
-                <span className="ins-tone" data-tone={alertTone(alert)}>
-                  {ALERT_TEXT[alert]}
-                </span>
-              </div>
-            )}
-          </div>
-        ))}
-      </section>
+      {tools.length === 1 ? (
+        <OneCli cliId={tools[0]!} {...cliOf(tools[0]!)} usage={usage} now={now} />
+      ) : (
+        tools.map((cliId, index) => <CliBlock key={cliId} cliId={cliId} first={index === 0} {...cliOf(cliId)} usage={usage} now={now} />)
+      )}
 
       <section className="it-block" aria-label={TEXT.today}>
         <div className="it-section-head">
@@ -167,23 +116,103 @@ export function InsightsTip({ cause, usage, issues, health, setup, now, onSelect
   );
 }
 
-function ClaudeStatus({ health, issue }: { readonly health: CliHealth | undefined; readonly issue: CliIssue | undefined }) {
-  const version = health?.version === undefined ? undefined : `${TEXT.version} ${health.version}`;
-  if (issue !== undefined) {
-    return (
-      <span className="it-status-line">
-        <StatusMark status="failed" className="it-symbol" />{" "}
-        {[issue.kind === "logged_out" ? TEXT.loggedOut : TEXT.notFound, version].filter(Boolean).join(" · ")}
-      </span>
-    );
-  }
-  if (health === undefined || health.timedOut === true) return <span className="it-status-line">{TEXT.statusUnknown}</span>;
+interface CliState {
+  /** ✓ or ✕ before the words; none while the login is not known. */
+  readonly mark: "passed" | "failed" | undefined;
+  readonly text: string;
+  readonly version: string | undefined;
+}
+
+function cliStatus(cliId: AiCliId, health: CliHealth | undefined, issue: CliIssue | undefined): CliState {
+  // A local runtime has no login to report.
+  if (cliId === "ollama") return { mark: health?.installed === false ? "failed" : undefined, text: health?.installed === false ? TEXT.notFound : TEXT.local, version: health?.version };
+  if (issue !== undefined) return { mark: "failed", text: issue.kind === "logged_out" ? TEXT.loggedOut : TEXT.notFound, version: health?.version };
+  if (health?.installed === false) return { mark: "failed", text: TEXT.notFound, version: undefined };
+  if (health === undefined || health.timedOut === true) return { mark: undefined, text: TEXT.statusUnknown, version: undefined };
+  return { mark: "passed", text: TEXT.loggedIn, version: health.version };
+}
+
+interface CliProps {
+  readonly cliId: AiCliId;
+  readonly plan: CliPlan | undefined;
+  readonly status: CliState;
+  readonly usage: UsageReport | undefined;
+  readonly now: number;
+}
+
+/** The only AI CLI: its status block, then Plan with a three-line meter per window. */
+function OneCli({ cliId, plan, status, usage, now }: CliProps) {
+  const windows = liveWindows(plan, now);
+  const age = plan?.asOf === undefined ? undefined : (ageText(plan.asOf, now) ?? `${TEXT.asOf} ${stamp(plan.asOf, now)}`);
+  const version = status.version === undefined ? undefined : `${TEXT.version} ${status.version}`;
   return (
-    <span className="it-status-line">
-      <StatusMark status="passed" className="it-symbol" />{" "}
-      {[TEXT.loggedIn, version].filter(Boolean).join(" · ")}
-    </span>
+    <>
+      <div className="it-block it-status">
+        <div className="it-head">
+          <BackendMark cliId={cliId} />
+          <strong>{cliName(cliId)}</strong>
+        </div>
+        <span className="it-status-line">
+          {status.mark !== undefined && (
+            <>
+              <StatusMark status={status.mark} className="it-symbol" />{" "}
+            </>
+          )}
+          {[status.text, version].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+
+      <section className="it-block" aria-label={TEXT.plan}>
+        <div className="it-section-head">
+          <span className="it-label">{TEXT.plan}</span>
+          {age !== undefined && <span className="it-aside">{age}</span>}
+        </div>
+        {usage === undefined ? (
+          <p className="it-note">{TEXT.loading}</p>
+        ) : windows.length > 0 ? (
+          windows.map((w, index) => (
+            <Meter key={`${index}-${w.window}`} name={windowLabel(w)} usedPercent={w.usedPercent}>
+              {[shareText(w), w.resetsAt === undefined ? undefined : `${TEXT.resets} ${stamp(w.resetsAt, now)}`].filter(Boolean).join(" · ") || undefined}
+            </Meter>
+          ))
+        ) : (
+          <p className="it-note">{plan?.note ?? TEXT.unknown}</p>
+        )}
+      </section>
+    </>
   );
 }
 
-const lowerFirst = (text: string): string => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
+/** One of several AI CLIs: its login, version and reading age on the head line, then a compact meter per window. */
+function CliBlock({ cliId, plan, status, usage, now, first }: CliProps & { readonly first: boolean }) {
+  const name = cliName(cliId);
+  const windows = liveWindows(plan, now);
+  const age = plan?.asOf === undefined ? undefined : ageText(plan.asOf, now);
+  return (
+    <section className={first ? "it-block it-cli it-first" : "it-block it-cli"} aria-label={name}>
+      <div className="it-cli-head">
+        <span className="it-head">
+          <BackendMark cliId={cliId} />
+          <strong>{name}</strong>
+        </span>
+        <span className="it-cli-status">
+          {status.mark !== undefined && (
+            <>
+              <StatusMark status={status.mark} className="it-symbol" />{" "}
+            </>
+          )}
+          {[status.text, status.version, age].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      {windows.length > 0 ? (
+        windows.map((w, index) => (
+          <Meter key={`${index}-${w.window}`} compact name={`${name} ${windowLabel(w)}`} label={windowShort(w)} usedPercent={w.usedPercent}>
+            {w.resetsAt === undefined ? undefined : `${TEXT.resets} ${stamp(w.resetsAt, now)}`}
+          </Meter>
+        ))
+      ) : status.mark === "failed" ? null : (
+        <p className="it-note">{usage === undefined ? TEXT.loading : (plan?.note ?? TEXT.unknown)}</p>
+      )}
+    </section>
+  );
+}

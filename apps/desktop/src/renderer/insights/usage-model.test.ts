@@ -21,6 +21,7 @@ import {
   resetWhen,
   shareText,
   toolColour,
+  tipTools,
   usageTools,
   usePercent,
   windowLabel,
@@ -191,6 +192,16 @@ describe("AI tools", () => {
     expect(usageTools(quietReport, setup)).toEqual([]);
     const installed = { ...setup, health: { ...setup.health, clis: [{ cliId: "claude-code" as const, installed: true, loggedIn: true }, { cliId: "codex-cli" as const, installed: false, loggedIn: false }] } };
     expect(usageTools(quietReport, installed)).toEqual(["claude-code"]);
+  });
+
+  it("lists in the tooltip the page's tools plus any with a login problem, from the setup alone before the usage loads, and Claude Code when none", () => {
+    const quietReport = { ...planReport, clis: planReport.clis.map((cli) => ({ cliId: cli.cliId, windows: [] })), week: { ...planReport.week!, steps: [], helpers: [] } };
+    const installed = { ...setup, health: { ...setup.health, clis: [{ cliId: "claude-code" as const, installed: true, loggedIn: true }, { cliId: "codex-cli" as const, installed: false, loggedIn: false }] } };
+    expect(tipTools(planReport, setup, [])).toEqual(["claude-code", "codex-cli", "ollama"]);
+    expect(tipTools(quietReport, installed, [{ cliId: "codex-cli", kind: "logged_out" }])).toEqual(["claude-code", "codex-cli"]);
+    expect(tipTools(undefined, installed, [])).toEqual(["claude-code"]);
+    expect(tipTools(quietReport, setup, [])).toEqual(["claude-code"]);
+    expect(tipTools(quietReport, setup, [{ cliId: "codex-cli", kind: "not_installed" }])).toEqual(["codex-cli"]);
   });
 
   it("colours a tool by its place in the list, never by an amount", () => {

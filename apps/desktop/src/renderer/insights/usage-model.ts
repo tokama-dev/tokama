@@ -191,6 +191,17 @@ export function usageTools(report: UsageReport, setup: Setup | undefined): reado
   return AI_CLIS.map((cli) => cli.id).filter((id) => used.has(id));
 }
 
+/**
+ * The AI CLIs the rail tooltip lists: the page's list, plus any CLI with a login problem. Before the
+ * usage loads, those the setup finds installed. Never empty: Claude Code stands alone then.
+ */
+export function tipTools(usage: UsageReport | undefined, setup: Setup | undefined, issues: readonly CliIssue[]): readonly AiCliId[] {
+  const listed = new Set<AiCliId>(usage === undefined ? (setup?.health.clis ?? []).filter((health) => health.installed).map((health) => health.cliId) : usageTools(usage, setup));
+  for (const issue of issues) listed.add(issue.cliId);
+  const ids = AI_CLIS.map((cli) => cli.id).filter((id) => listed.has(id));
+  return ids.length > 0 ? ids : ["claude-code"];
+}
+
 /** The colour of an AI tool's bars: by the place the tool has in the list, never by the amount. Further tools stay grey. */
 const TOOL_COLOURS = ["var(--tag-sky)", "var(--tag-sand)", "var(--tag-clay)"] as const;
 export const toolColour = (cliId: AiCliId, tools: readonly AiCliId[]): string => TOOL_COLOURS[tools.indexOf(cliId)] ?? "var(--chart-other)";

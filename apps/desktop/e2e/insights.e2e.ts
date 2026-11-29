@@ -14,8 +14,8 @@ flow("shows plan usage in the Insights tooltip, then the Usage tab: forecast, li
   await tip.waitFor({ state: "visible" });
   await expect
     .poll(() => tip.locator('[role="meter"]').evaluateAll((meters) => meters.map((meter) => `${meter.getAttribute("aria-label")} ${meter.getAttribute("aria-valuetext")}`)), { message: "the tooltip's meters" })
-    .toEqual(["Session window 36%, ok", "Weekly window 82%, near limit", "Fable weekly window 47%, ok", "Codex CLI Weekly window 41%, ok"]);
-  await expect.poll(() => tip.innerText(), { message: "the share, today's items and totals" }).toMatch(/50% share of the weekly limit[\s\S]*TODAY[\s\S]*Tokens today[\s\S]*Agent time today/i);
+    .toEqual(["Claude Code Session window 36%, ok", "Claude Code Weekly window 82%, near limit", "Claude Code Fable weekly window 47%, ok", "Codex CLI Weekly window 41%, ok"]);
+  await expect.poll(() => tip.innerText(), { message: "today's items and totals" }).toMatch(/TODAY[\s\S]*Tokens today[\s\S]*Agent time today/i);
   // The pointer rests on the icon: the tooltip stays shown, with no flicker, while the data refreshes.
   const shown: boolean[] = [];
   for (let i = 0; i < 20; i++) {

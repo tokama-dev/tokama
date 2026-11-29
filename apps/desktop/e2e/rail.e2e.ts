@@ -37,6 +37,14 @@ flow("marks only what needs you: a count on Needs you, a ! for a waiting crash r
     expect(font).toBeGreaterThanOrEqual(11);
     expect(height).toBe(16);
   }
+  // Hovering Insights lists every AI CLI the Insights page lists, each with its login and plan.
+  await rail(page).getByRole("button", { name: "Insights" }).hover();
+  const usageTip = page.locator(".insights-tip");
+  await usageTip.waitFor({ state: "visible" });
+  await expect.poll(() => usageTip.locator(".it-cli").evaluateAll((blocks) => blocks.map((block) => block.getAttribute("aria-label")))).toEqual(expect.arrayContaining(["Claude Code", "Codex CLI"]));
+  await screenshot("499-insights-tip", page.locator("body"));
+  await page.mouse.move(700, 400);
+  await usageTip.waitFor({ state: "hidden" });
   // Names show in the shared tooltip, never as the system title.
   for (const name of [/^Needs you/, /^Settings/]) {
     const button = rail(page).getByRole("button", { name });

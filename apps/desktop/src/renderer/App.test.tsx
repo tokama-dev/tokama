@@ -66,9 +66,10 @@ describe("App shell", () => {
     const tip = $(".rail .insights-tip")!;
     expect(insights.getAttribute("aria-controls")).toBe(tip.id);
     expect(insights.getAttribute("aria-expanded")).toBe("false");
-    expect([...tip.querySelectorAll('[role="meter"]')].map((meter) => meter.getAttribute("aria-label"))).toEqual(["Session window", "Weekly window", "Fable weekly window", "Codex CLI Weekly window"]);
+    expect([...tip.querySelectorAll('[role="meter"]')].map((meter) => meter.getAttribute("aria-label"))).toEqual(["Claude Code Session window", "Claude Code Weekly window", "Claude Code Fable weekly window", "Codex CLI Weekly window"]);
     expect(tip.querySelector(".ins-tone")?.textContent).toBe("! near limit");
-    expect(tip.querySelector(".it-section-head .it-aside")?.textContent).toBe("as of 14:58");
+    expect([...tip.querySelectorAll(".it-cli")].map((block) => block.getAttribute("aria-label"))).toEqual(["Claude Code", "Codex CLI", "Ollama"]);
+    expect(tip.querySelectorAll(".it-cli-status")[1]?.textContent).toContain("data 34 m old");
     // Near a limit is a forecast, not something to do: only Needs you has a mark.
     expect($$(".rail .badge").map((badge) => [badge.getAttribute("data-tone"), badge.textContent])).toEqual([["warn", "1"]]);
     expect(insights.getAttribute("aria-label")).toBe("Insights");

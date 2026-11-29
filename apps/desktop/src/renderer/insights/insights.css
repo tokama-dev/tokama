@@ -592,7 +592,7 @@
   white-space: nowrap;
 }
 
-/* Rail tooltip: Claude Code's status, the Plan block, Today, today's totals and the footer. */
+/* Rail tooltip: each AI CLI's status and Plan, Today, today's totals and the footer. */
 
 .it-block {
   display: flex;
@@ -676,12 +676,27 @@
   font-size: var(--text-sm);
 }
 
-.it-other {
+/* With two or more AI CLIs: one block each; the login and version sit at the right of the name and wrap under it when short of room. */
+.it-cli {
+  gap: var(--space-6);
+}
+
+.it-first {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.it-cli-head {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding-top: var(--space-8);
-  border-top: 1px solid var(--hairline);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-8);
+}
+
+.it-cli-status {
+  margin-left: auto;
+  font-size: var(--text-md);
+  color: var(--muted);
 }
 
 .it-items {
