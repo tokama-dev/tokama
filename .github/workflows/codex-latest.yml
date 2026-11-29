@@ -1,0 +1,77 @@
+name: codex-latest
+
+# The Codex CLI contract tests (the sandbox profile Tokama builds, run through `codex sandbox`)
+# against the newest Codex release, which can change its sandbox or its settings without notice.
+# The `ci` workflow runs the same tests against the pinned version and is the check that guards
+# pull requests; this workflow is never a required check and never runs on a pull request.
+# A failure opens one issue (or comments on the open one); nothing else is blocked.
+
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-latest
+  cancel-in-progress: false
+
+jobs:
+  contract:
+    name: contract (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/linux-sandbox
+      - id: codex
+        uses: ./.github/actions/install-codex
+        with:
+          version: latest
+      - name: Codex CLI contract tests
+        env:
+          TOKAMA_REAL_CODEX: ${{ steps.codex.outputs.path }}
+        run: pnpm exec vitest run --config tooling/vitest.config.ts --project int packages/core/src/adapters/agent/codex-cli/real.int.test.ts
+
+  # One open issue at a time: the first failure opens it, later failures add a comment.
+  report:
+    name: report
+    needs: contract
+    if: ${{ always() && needs.contract.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="Codex CLI contract fails on the newest release"
+          latest=$(npm view @openai/codex version 2>/dev/null || echo unknown)
+          note="The nightly contract tests failed against @openai/codex@$latest: $RUN_URL"
+          number=$(gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json number,title --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" -R "$REPO" --body "$note"
+          else
+            gh issue create -R "$REPO" --title "$title" --label chore --label area:core --label security \
+              --body "$note
+
+          The \`codex-latest\` workflow runs \`real.int.test.ts\` of the Codex CLI adapter against the newest release every night. The pinned version still passes in the \`ci\` workflow. Find the first failing test in the run, then either fix the adapter or raise the pinned version and the minimum version."
+          fi

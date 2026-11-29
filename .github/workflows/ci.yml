@@ -132,26 +132,21 @@ jobs:
         run: pnpm typecheck
       - if: needs.plan.outputs.docs_only != 'true'
         run: pnpm lint
-      # Ubuntu restricts unprivileged user namespaces through AppArmor, which Chromium's sandbox
-      # and bubblewrap need. Lift it on the runner rather than run the app with --no-sandbox.
-      # Ubuntu 25.04 and newer also confine everything bubblewrap starts (`bwrap-userns-restrict`):
-      # replace that profile with an unconfined one for bwrap, so the sandbox support test runs
-      # the real probes against a machine set up the way the Linux sandbox page describes.
-      - name: Allow user namespaces and install the sandbox tools
-        if: runner.os == 'Linux' && needs.plan.outputs.docs_only != 'true'
-        run: |
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap socat
-          if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
-            printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n' | sudo tee /etc/apparmor.d/bwrap > /dev/null
-            sudo ln -sf /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/
-            sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || true
-            sudo apparmor_parser -r /etc/apparmor.d/bwrap
-          fi
+      # Bubblewrap and the AppArmor settings it needs (Linux only; the action does nothing on macOS).
+      - if: needs.plan.outputs.docs_only != 'true'
+        uses: ./.github/actions/linux-sandbox
+      # The pinned Codex CLI (the lowest version Tokama supports), for the contract tests of its
+      # sandbox profile: `codex sandbox` needs no login and the tests make no model call. The
+      # nightly workflow runs the same tests against the newest release.
+      - if: needs.plan.outputs.docs_only != 'true'
+        id: codex
+        uses: ./.github/actions/install-codex
+        with:
+          version: 0.172.0
       - if: needs.plan.outputs.docs_only != 'true'
         env:
           TOKAMA_REAL_BWRAP: ${{ runner.os == 'Linux' && '1' || '' }}
+          TOKAMA_REAL_CODEX: ${{ steps.codex.outputs.path }}
         run: pnpm test:all
       # The run on the real tree: on pull requests only when the plan job saw a change that can
       # break it; always on push to main, the nightly run and manual runs. test:all already runs
