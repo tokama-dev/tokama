@@ -101,6 +101,14 @@ flow("shows one icon per AI tool: a tooltip on hover and focus, a click to Insig
   await rail(page).getByRole("button", { name: "About Tokama" }).scrollIntoViewIfNeeded();
   const user = await rail(page).getByRole("button", { name: "About Tokama" }).boundingBox();
   expect((user?.y ?? 0) + (user?.height ?? 0)).toBeLessThanOrEqual(480);
+  // The tallest tooltip (Claude Code, with agents running) still ends inside the short window.
+  await tools.first().scrollIntoViewIfNeeded();
+  await tools.first().hover();
+  await tip.waitFor({ state: "visible" });
+  expect(await tip.locator(".it-running").count()).toBe(1);
+  const tipBox = await tip.boundingBox();
+  expect((tipBox?.y ?? 0) + (tipBox?.height ?? 0)).toBeLessThanOrEqual(480);
+  expect(tipBox?.y ?? -1).toBeGreaterThanOrEqual(0);
   // A click opens Insights, and the group is the current page.
   await tools.first().click();
   await page.locator(".main-header h1", { hasText: "Insights" }).waitFor();

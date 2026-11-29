@@ -54,7 +54,7 @@ export const LEVEL_TONE: Readonly<Record<Level, "pass" | Tone>> = { ok: "pass", 
 /** The word beside the percentage; ok needs none. */
 export const LEVEL_WORD: Readonly<Record<Level, string | undefined>> = { ok: undefined, high: "high", near: `${WARN} near limit`, limit: `${FAIL} at limit` };
 /** The mark a tool's ring carries at the level: "!" near the limit, "✕" at it; none below. */
-export const LEVEL_MARK: Readonly<Record<Level, string | undefined>> = { ok: undefined, high: undefined, near: WARN, limit: FAIL };
+export const LEVEL_MARK: Readonly<Record<Level, "!" | "✕" | undefined>> = { ok: undefined, high: undefined, near: "!", limit: "✕" };
 /** The level for a screen reader, after the percentage. */
 export const LEVEL_SPOKEN: Readonly<Record<Level, string>> = { ok: "ok", high: "high", near: "near limit", limit: "at limit" };
 

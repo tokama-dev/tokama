@@ -12,7 +12,7 @@ export interface BadgeProps {
   /** Amber asks you to act; red is a meter's level (an AI tool near or at its limit). */
   readonly tone: "warn" | "fail";
   /** A mark in place of the count: "!", or "✕" for a limit reached. */
-  readonly symbol?: string | undefined;
+  readonly symbol?: "!" | "✕" | undefined;
 }
 
 /** Nothing at zero; 1 to 9, then 9+. Hidden from screen readers: the button's label carries the exact count. */

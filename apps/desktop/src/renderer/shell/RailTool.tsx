@@ -27,11 +27,18 @@ export interface RailToolProps {
   readonly onInsights: (() => void) | undefined;
   /** This tool's tooltip opened (true) or closed (false). */
   readonly onTip: (cliId: AiCliId, shown: boolean) => void;
+  /** The tool whose tooltip opened last; any other tool's open tooltip closes. */
+  readonly lastOpened: AiCliId | undefined;
 }
 
-export function RailTool({ cliId, usage, issue, health, running, now, onInsights, onTip }: RailToolProps) {
+export function RailTool({ cliId, usage, issue, health, running, now, onInsights, onTip, lastOpened }: RailToolProps) {
   const tip = useTip((shown) => onTip(cliId, shown));
   useEscapeDismiss(tip.open, tip.dismiss);
+  // Another tool's tooltip opened: this one closes at once, so two never show together.
+  const { open, dismiss } = tip;
+  useEffect(() => {
+    if (open && lastOpened !== undefined && lastOpened !== cliId) dismiss();
+  }, [open, lastOpened, cliId, dismiss]);
   // A tool that leaves the rail while its tooltip shows no longer holds the usage open.
   useEffect(() => () => onTip(cliId, false), [cliId, onTip]);
   const tipId = useId();
@@ -48,7 +55,6 @@ export function RailTool({ cliId, usage, issue, health, running, now, onInsights
         variant="plain"
         className="rail-button rail-tool"
         aria-label={toolName(cliId, ring, running, plan, now)}
-        aria-describedby={tip.open ? tipId : undefined}
         style={{ anchorName: anchor } as CSSProperties}
         onClick={() => {
           tip.dismiss();

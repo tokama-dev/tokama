@@ -366,7 +366,12 @@
   box-shadow: 0 0 0 2px var(--raised);
 }
 
-/* The tool's tooltip: text only, to the right of the icon, level with its top; where there is no room below, level with its bottom. */
+/* The tool's tooltip: text only, to the right of the icon, level with its top; where there is no room below, level with its bottom; where there is room for neither, held on the window's bottom edge. */
+@position-try --tool-tip-pinned {
+  top: auto;
+  bottom: 8px;
+}
+
 .tooltip.tool-tip[popover] {
   top: anchor(top);
   bottom: auto;
@@ -375,7 +380,7 @@
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   padding: var(--space-14) var(--space-16);
-  position-try-fallbacks: flip-block;
+  position-try-fallbacks: flip-block, --tool-tip-pinned;
 }
 
 .tool-tip-body {

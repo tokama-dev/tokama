@@ -167,12 +167,14 @@ export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, prob
   const attention = issues.length + problems.length;
   const boardButton = useRef<HTMLButtonElement>(null);
   // The usage reloads while any tool's tooltip shows. Each tool opens and closes its own, and moving
-  // from one to the next closes the first after the second opens, so the rail reports only the
+  // from one to the next closes the first as the second opens, so the rail reports only the
   // change between "some tooltip shows" and "none does".
   const shownTips = useRef(new Set<AiCliId>());
   const tipHeard = useRef(onInsightsTip);
   tipHeard.current = onInsightsTip;
+  const [lastOpened, setLastOpened] = useState<AiCliId | undefined>(undefined);
   const onTip = useCallback((cliId: AiCliId, shown: boolean) => {
+    if (shown) setLastOpened(cliId);
     const tips = shownTips.current;
     const before = tips.size > 0;
     if (shown) tips.add(cliId);
@@ -227,6 +229,7 @@ export function Rail({ panelOpen, panelId, onTogglePanel, needsYou, issues, prob
               now={now}
               onInsights={onInsights}
               onTip={onTip}
+              lastOpened={lastOpened}
             />
           ))}
         </div>

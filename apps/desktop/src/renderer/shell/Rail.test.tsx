@@ -168,7 +168,8 @@ describe("Rail: the AI tools", () => {
       render({ setup: { ...setup, health } });
       focus("Claude Code");
       const tip = tipOf()!;
-      expect(button("Claude Code").getAttribute("aria-describedby")).toBe(tip.id);
+      // The button's own name already carries the limit sentence, so the tooltip is not read a second time.
+      expect(button("Claude Code").hasAttribute("aria-describedby")).toBe(false);
       expect(tip.querySelector(".it-head")?.textContent).toBe("Claude Code");
       expect(tip.querySelector(".it-status-line")?.textContent).toBe("✓ logged in · version 2.1.331");
       expect(meters(tip)).toEqual([
@@ -179,7 +180,6 @@ describe("Rail: the AI tools", () => {
       expect(tip.querySelector(".it-cause")).toBeNull();
       escape();
       expect(tipOf()).toBeNull();
-      expect(button("Claude Code").hasAttribute("aria-describedby")).toBe(false);
       // Focus coming back opens it again.
       blur("Claude Code");
       focus("Claude Code");
@@ -253,6 +253,30 @@ describe("Rail: the AI tools", () => {
       expect(tipOf()).not.toBeNull();
     });
 
+    it("names the status when the engine's check says not found, has not run yet or timed out, and for Ollama not found", () => {
+      vi.useFakeTimers();
+      const status = (name: string) => {
+        focus(name);
+        const text = tipOf()?.querySelector(".it-status-line")?.textContent;
+        blur(name);
+        wait(TIP_CLOSE_MS);
+        return text;
+      };
+      const [claude, codex] = health.clis;
+      const withClis = (clis: readonly unknown[]) => ({ setup: { ...setup, health: { ...setup.health, clis } } }) as Partial<Parameters<typeof Rail>[0]>;
+      // Not installed, and no login issue: not found.
+      render({ usage: planReport, ...withClis([{ ...claude, installed: false, loggedIn: false, version: undefined }, codex]) });
+      expect(status("Claude Code")).toBe("✕ not found");
+      // No check yet for this tool, or the check timed out: not checked.
+      render({ usage: planReport, ...withClis([codex]) });
+      expect(status("Claude Code")).toBe("login not checked yet");
+      render({ usage: planReport, ...withClis([{ ...claude, timedOut: true }, codex]) });
+      expect(status("Claude Code")).toBe("login not checked yet");
+      // Ollama has no login; not installed is the only thing to report.
+      render({ usage: planReport, ...withClis([claude, codex, { cliId: "ollama", installed: false, loggedIn: false }]) });
+      expect(status("Ollama")).toBe("✕ not found");
+    });
+
     it("asks for current numbers while any tool's tooltip shows, once per change, also when the pointer moves from one tool to the next", () => {
       vi.useFakeTimers();
       const onInsightsTip = vi.fn<(shown: boolean) => void>();
@@ -260,12 +284,10 @@ describe("Rail: the AI tools", () => {
       hover("Claude Code");
       wait(TIP_OPEN_MS);
       expect(onInsightsTip.mock.calls).toEqual([[true]]);
-      // Moving on: the next tooltip opens before the first closes, so the usage keeps loading.
+      // Moving on: the first closes as the next opens, so two never show together and the usage keeps loading.
       leaveTo("Claude Code", button("Codex CLI"));
       hover("Codex CLI");
       wait(TIP_OPEN_MS);
-      expect(container.querySelectorAll('[role="tooltip"]')).toHaveLength(2);
-      wait(TIP_CLOSE_MS);
       expect(container.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
       expect(tipOf()?.querySelector(".it-head")?.textContent).toBe("Codex CLI");
       expect(onInsightsTip.mock.calls).toEqual([[true]]);
