@@ -196,3 +196,112 @@ flow(
   },
   { env: fakeToolsEnv },
 );
+
+// Ask across several repos, on the sample engine: its repos include one that stays on this computer
+// (ledger) and one whose folder is gone (archive-api), and its items include a done 3-repo answer and
+// a running one.
+const ACROSS = "Where is the order total rounded?";
+const CUT = "Why is the customer name cut at 40 characters on the order page?";
+const SHIPPED = "Which service sets the order status to shipped?";
+
+flow("Ask across several repos: Also read in New work, its row and Reads block, and the answer card, at 900 and 760 px", async ({ page, resize, screenshot }) => {
+  const trigger = (label: string) => page.locator(".np-trigger", { hasText: label });
+  const option = (name: string) => page.locator('.np-list [role="option"]', { has: page.locator(".ellipsis", { hasText: new RegExp(`^${name}$`) }) });
+  const overflows = (selector: string) => page.locator(selector).evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+
+  await resize(900, 1100);
+  await page.locator("textarea.np-text").fill(ACROSS);
+  await trigger("Template").click();
+  await page.locator('.np-list [role="option"]', { hasText: /^Ask/ }).click();
+  await trigger("Repos").click();
+  await option("orders-api").click();
+  await page.keyboard.press("Escape");
+
+  // Empty is the normal case: one repo, as today.
+  expect(await trigger("Also read").innerText()).toContain("none");
+  await screenshot("ask-repos-1-empty");
+
+  // The list: a repo that stays on this computer and one whose folder is gone stay in it, with the reason.
+  await trigger("Also read").click();
+  expect(await page.locator(".np-popup-head").textContent()).toContain("Also read · up to 2");
+  expect(await option("ledger").locator(".np-why").innerText()).toContain("Local-only repo. Architect runs on Claude Code, so its code cannot be sent.");
+  expect(await option("archive-api").locator(".np-why").innerText()).toContain("Folder not found: ~/code/archive-api.");
+  expect(await option("archive-api").getByRole("button", { name: "Fix in Settings › Repos" }).count()).toBe(1);
+  // A click on it picks nothing (forced: the option is aria-disabled).
+  await option("ledger").click({ force: true });
+  expect(await trigger("Also read").innerText()).toContain("none");
+  await option("payments-api").click();
+  await option("inventory-service").click();
+  expect(await page.locator(".np-popup-head").textContent()).toContain("2 of 2 picked");
+  expect(await option("checkout-web").locator(".np-why").innerText()).toContain("2 picked · remove one first");
+  for (const width of [900, 760]) {
+    await resize(width, 1100);
+    expect(await overflows(".np-popup"), `the list fits at ${width}`).toBe(false);
+    await screenshot(`ask-repos-2-list-${width}`);
+  }
+  await page.keyboard.press("Escape");
+
+  // One line per repo, and nothing changes.
+  const lines = page.locator(".np-read");
+  expect(await lines.allInnerTexts()).toEqual([expect.stringContaining("orders-api"), expect.stringContaining("payments-api"), expect.stringContaining("inventory-service")]);
+  expect(await page.locator(".np-read-changes").innerText()).toBe("Changes nothing · Ask is read-only in all 3 repos");
+  for (const width of [900, 760]) {
+    await resize(width, 1100);
+    expect(await overflows(".np-form"), `the lines fit at ${width}`).toBe(false);
+    await screenshot(`ask-repos-3-lines-${width}`);
+  }
+
+  // Remove one with its ✕ and the item starts with 2 repos.
+  await page.getByRole("button", { name: "Remove inventory-service" }).click();
+  expect(await lines.count()).toBe(2);
+  await page.locator(".np-start").click();
+  const started = row(page, ACROSS);
+  await started.waitFor();
+  expect(await started.locator(".pl-also").innerText()).toContain("+ 1 more");
+  // The new item's drawer opens by itself.
+  await drawer(page).locator(".reads").waitFor();
+  expect(await drawer(page).locator(".reads-head").textContent()).toContain("Reads · 2 repos");
+
+  // The running item of 3 repos, at both widths.
+  await drawer(page).getByRole("button", { name: "Close" }).click();
+  await resize(900, 1100);
+  await openRow(page, SHIPPED);
+  const reads = drawer(page).locator(".reads");
+  await reads.waitFor();
+  expect(await row(page, SHIPPED).locator(".pl-also").innerText()).toContain("+ 2 more");
+  expect(await reads.locator(".reads-name").allInnerTexts()).toEqual(["orders-api", "payments-api", "inventory-service"]);
+  expect(await reads.locator(".reads-sent").first().innerText()).toContain("code the agent reads → Claude Code");
+  for (const width of [900, 760]) {
+    await resize(width, 1100);
+    expect(await overflows(".drawer"), `the drawer fits at ${width}`).toBe(false);
+    await screenshot(`ask-repos-4-reads-${width}`);
+  }
+
+  // The answer: facts per repo, and "Start work from this…" leaves Repo empty.
+  await drawer(page).getByRole("button", { name: "Close" }).click();
+  await resize(900, 1100);
+  await segment(page, "Done").click();
+  await page.locator(".range").selectOption("30d");
+  await openRow(page, CUT);
+  const card = drawer(page).locator(".result-card");
+  await card.waitFor();
+  const fact = (label: string) => card.locator(".rc-row", { has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }) });
+  expect(await fact("Read").locator(".rc-detail").allInnerTexts()).toEqual([
+    expect.stringContaining("orders-api main · a1b2c3d · main repo"),
+    expect.stringContaining("payments-api main · b2c3d4e · also read"),
+    expect.stringContaining("inventory-service develop · c3d4e5f · also read"),
+  ]);
+  // Each evidence line leads with its repo, in words; the count says how many repos the lines come from.
+  expect(await card.locator(".sn-where .sn-repo").allInnerTexts()).toEqual(["payments-api", "payments-api", "orders-api"]);
+  expect(await card.locator(".sn-where").first().innerText()).toBe("payments-api · db/schema.sql:42");
+  expect(await card.locator(".sn-label-end").innerText()).toBe("from 2 of the 3 repos read");
+  expect(await fact("Changed").innerText()).toContain("Nothing: read-only in all 3 repos");
+  expect(await fact("Sent out").locator(".rc-detail").allInnerTexts()).toEqual(["orders-api · opened at least 6 files", "payments-api · opened at least 3 files", "inventory-service · in the agent's folder, no file opened"]);
+  for (const width of [900, 760]) {
+    await resize(width, 1300);
+    expect(await overflows(".drawer"), `the answer card fits at ${width}`).toBe(false);
+    await screenshot(`ask-repos-5-answer-${width}`);
+  }
+  await card.getByRole("button", { name: "Start work from this…" }).click();
+  expect(await trigger("Repos").innerText()).toContain("Choose…");
+});

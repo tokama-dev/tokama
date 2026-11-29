@@ -882,6 +882,12 @@
   min-width: 4ch;
 }
 
+/* "+ 2 more" after the main repo: it stays whole, the repo name gives way first. */
+.pl-also {
+  flex: none;
+  margin-left: calc(-1 * var(--space-4));
+}
+
 .pl-for,
 .pl-sep,
 .pl-meta .agent-name {

@@ -6,6 +6,7 @@
 // ("– Quick fix has no review step"). Pure functions, tested without React.
 import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { checkAttempts, checksOf, failureLine } from "../../shared/item-facts.js";
+import { openedText, shortCommit } from "../../shared/item-reads.js";
 import { answeredNoChange, readTag, saidOf } from "../../shared/item-said.js";
 import { type FindingsView, followUp, leadingFindings } from "../../shared/said-summary.js";
 import { changeText, RISK_MARKS, riskWords, touchesText } from "../../shared/risk-words.js";
@@ -31,10 +32,12 @@ export const MARKS = {
 } as const;
 
 export interface ResultRow {
-  readonly key: "checked" | "reviewed" | "changed" | "sent" | "risk" | "ran";
+  readonly key: "read" | "checked" | "reviewed" | "changed" | "sent" | "risk" | "ran";
   readonly label: string;
   readonly mark?: Mark;
   readonly text: string;
+  /** One line per repo, under the text: the repos read, and what was opened in each. */
+  readonly repoLines?: readonly string[];
   /** A second line in mono: the commands that ran, the tool and model that reviewed. */
   readonly detail?: string;
   /** Risk reasons past the two the row names, shown behind "+N more". */
@@ -204,7 +207,19 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
   // Open PR pushed the branch: that left the machine too, even when gh then failed. An item from before the push was recorded has only its pull request.
   if (item.finish?.pushed === true || item.finish?.pullRequest !== undefined) parts.push(`The branch to ${item.finish.pushTarget ?? "the remote"}`);
   if (parts.length === 0) return { key: "sent", label, text: "Nothing: local only" };
-  return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · ") };
+  // An item that read several repos says what was opened in each: a repo in the agent's folder is never "nothing sent".
+  const repoLines = item.reads?.map((read) => `${read.repoId} · ${openedText(read)}`);
+  return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · "), ...(repoLines !== undefined && { repoLines }) };
+}
+
+/** The repos an item read, with the branch and commit of each; undefined for an item of one repo. */
+function readRow(item: ItemRecord): ResultRow | undefined {
+  if (item.reads === undefined) return undefined;
+  const repoLines = item.reads.map((read) => {
+    const at = read.branch === undefined ? "" : ` ${read.branch}${read.commit === undefined ? "" : ` · ${shortCommit(read.commit)}`}`;
+    return `${read.repoId}${at} · ${read.role === "main" ? "main repo" : "also read"}`;
+  });
+  return { key: "read", label: "Read", text: "", repoLines };
 }
 
 /**
@@ -244,7 +259,7 @@ function noChangeRows(item: ItemRecord): ResultRow[] {
 function changedRow(item: ItemRecord, described: boolean): ResultRow | undefined {
   const label = "Changed";
   if (item.state !== "done") return undefined;
-  if (item.kind === "investigation") return described ? { key: "changed", label, text: "Nothing: read-only" } : undefined;
+  if (item.kind === "investigation") return described ? { key: "changed", label, text: item.reads === undefined ? "Nothing: read-only" : `Nothing: read-only in all ${item.reads.length} repos` } : undefined;
   const { change } = item;
   if (change === undefined) return undefined;
   // No file and no way to count: the diff could not be read, which is not the same as nothing changed.
@@ -279,6 +294,6 @@ export function resultView(item: ItemRecord, setup: Setup | undefined): ResultVi
     failure,
     // What an item that did not finish says is what its agent wrote, not the first lines of its output.
     words: failure !== undefined && !(words?.kind === "said") ? undefined : words,
-    rows: [checkedRow(item, described), reviewedRow(item, setup, described), changedRow(item, described), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),
+    rows: [readRow(item), checkedRow(item, described), reviewedRow(item, setup, described), changedRow(item, described), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),
   };
 }

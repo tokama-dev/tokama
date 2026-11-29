@@ -6,7 +6,7 @@
 // click does; the badge next to it has its own tooltip and does not select the row. Engine text
 // (titles, questions, names) is rendered as React text only.
 import type { FinishAction, ItemRecord, Setup } from "@tokama/core";
-import type { ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useId } from "react";
 import { AgentBadge } from "../agent/AgentBadge.js";
 import { agentInfo } from "../agent/agent-info.js";
 import { formatDuration } from "../format/duration.js";
@@ -20,7 +20,10 @@ import { useFocusFollow } from "./useFocusFollow.js";
 import { Button } from "../ui/Button.js";
 import { AgentName } from "../ui/agent.js";
 import { Facts } from "../ui/Facts.js";
+import { Tooltip } from "../ui/Tooltip.js";
+import { useHostTip } from "../ui/useTip.js";
 import { factsOf } from "../../shared/item-facts.js";
+import { moreRepos } from "../../shared/item-reads.js";
 import { noChangeLine, saidOf, saidTag } from "../../shared/item-said.js";
 
 const TEXT = {
@@ -106,6 +109,27 @@ function StepTime({ since }: { readonly since: number }) {
   return <span className="pl-for">{formatDuration(now - since, "coarse")}</span>;
 }
 
+/** "+ 2 more" after the main repo of an item that reads others; the tooltip names them while the pointer is on the row or the keyboard focus is in it. */
+function MoreRepos({ item }: { readonly item: ItemRecord }) {
+  const more = moreRepos(item);
+  const { ref, open } = useHostTip(more !== undefined);
+  const anchor = `--more-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
+  if (more === undefined) return null;
+  return (
+    <>
+      <span ref={ref} className="pl-also" style={{ anchorName: anchor } as CSSProperties}>
+        {more.text}
+        <span className="visually-hidden">: {more.names}</span>
+      </span>
+      {open && (
+        <Tooltip id={`${anchor.slice(2)}-tip`} anchor={anchor} decorative>
+          {more.names}
+        </Tooltip>
+      )}
+    </>
+  );
+}
+
 function Row({ item, setup, now, selected, onSelect, onFinish, onDiscard, onOpenAgent }: RowProps) {
   const mark = rowMark(item);
   const line = rowLine(item, setup?.agents ?? []);
@@ -141,6 +165,7 @@ function Row({ item, setup, now, selected, onSelect, onFinish, onDiscard, onOpen
               <>
                 {separator}
                 <span className="pl-repos ellipsis mono">{item.repoIds.join(", ")}</span>
+                <MoreRepos item={item} />
               </>
             )}
             {noChange !== undefined && (

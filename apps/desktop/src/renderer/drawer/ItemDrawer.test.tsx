@@ -1354,6 +1354,93 @@ describe("item drawer: the result card of an ended item", () => {
       expect(button("Discard…")).toBeUndefined();
     });
 
+    describe("that read several repos", () => {
+      const reads = [
+        { repoId: "orders-api", folder: "orders-api", role: "main", branch: "main", commit: "4f1c2aa0000000000000000000000000000000aa", opened: 14 },
+        { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: "9be07d3000000000000000000000000000000000", opened: 9 },
+        { repoId: "<b>inventory</b>", folder: "inventory-service", role: "also", branch: "develop", commit: "21a5c0e000000000000000000000000000000000" },
+      ];
+      const many = { ...answer, reads } as unknown as ItemRecord;
+      const running = { ...many, state: "running", outcome: undefined, finish: undefined, steps: [{ ...many.steps[0]!, state: "running", attempts: undefined }] } as unknown as ItemRecord;
+
+      it("shows the Reads block with a line per repo while it runs, and the card's Read and Sent out rows after it", async () => {
+        await renderDrawer(fakeBridge([running]).bridge, running.id);
+        expect(text(".reads-head")).toBe("Reads · 3 repos" + "read-only · nothing is written");
+        expect($$(".reads-item").map((el) => el.textContent)).toEqual([
+          "orders-apimain repomain · 4f1c2aa↗ code the agent reads → Claude Code",
+          "payments-apialso readmain · 9be07d3↗ code the agent reads → Claude Code",
+          "<b>inventory</b>also readdevelop · 21a5c0e↗ code the agent reads → Claude Code",
+        ]);
+        expect($(".reads b")).toBeNull();
+        expect($(".result-card")).toBeNull();
+        await act(async () => root.render(<ItemDrawer bridge={fakeBridge([many]).bridge} itemId={many.id} setup={setup} onClose={vi.fn()} />));
+        expect($(".reads")).toBeNull();
+        expect(rows()).toEqual(expect.arrayContaining([["Changed", "Nothing: read-only in all 3 repos"]]));
+        expect($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Read")?.querySelectorAll(".rc-detail")).toHaveLength(3);
+        expect($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Sent out")?.textContent).toContain("<b>inventory</b> · not known");
+        expect($(".rc-row b")).toBeNull();
+      });
+
+      it("leads each evidence line with its repo in grey, counts the repos with lines, and names a repo read with none; a line that names no repo read stays as written", async () => {
+        const evidence = [
+          { where: "payments-api/db/schema.sql:42", what: "customer_name is VARCHAR(40)" },
+          { where: "orders-api/src/orders/render.ts:57", what: "the page prints the name it got" },
+          { where: "billing-web/src/form.tsx:12", what: "the form allows 120 characters" },
+          { what: "no place given" },
+        ];
+        const step = many.steps[0]!;
+        const lastAttempt = step.attempts!.at(-1)!;
+        const found = {
+          ...many,
+          reads: reads.map((read) => (read.repoId === "orders-api" || read.repoId === "payments-api" ? read : { ...read, repoId: "inventory-service", opened: 2 })),
+          steps: [{ ...step, attempts: [{ ...lastAttempt, said: { ...lastAttempt.said, findings: { evidence, moreEvidence: 0, next: "Widen the column." } } }] }],
+        } as unknown as ItemRecord;
+        await renderDrawer(fakeBridge([found]).bridge, found.id);
+        expect($$(".sn-row").map((el) => el.textContent)).toEqual([
+          "payments-api · db/schema.sql:42customer_name is VARCHAR(40)",
+          "orders-api · src/orders/render.ts:57the page prints the name it got",
+          "billing-web/src/form.tsx:12the form allows 120 characters",
+          "no place given",
+        ]);
+        expect($$(".sn-where .sn-repo").map((el) => el.textContent)).toEqual(["payments-api", "orders-api"]);
+        expect(text(".sn-label-end")).toBe("from 2 of the 3 repos read");
+        expect($$(".sn-more").map((el) => el.textContent)).toEqual(["inventory-service: read, no evidence from it."]);
+      });
+
+      it("says at least, and names no repo read with none, when the record dropped evidence lines", async () => {
+        const evidence = ["a", "b", "c", "d", "e"].map((name) => ({ where: `orders-api/src/${name}.ts:1`, what: "x" }));
+        const step = many.steps[0]!;
+        const lastAttempt = step.attempts!.at(-1)!;
+        const found = { ...many, steps: [{ ...step, attempts: [{ ...lastAttempt, said: { ...lastAttempt.said, findings: { evidence, moreEvidence: 1, next: "Widen the column." } } }] }] } as unknown as ItemRecord;
+        await renderDrawer(fakeBridge([found]).bridge, found.id);
+        expect(text(".sn-label-end")).toBe("from at least 1 of the 3 repos read");
+        expect($$(".sn-more").map((el) => el.textContent)).toEqual(["+1 more in the write-up"]);
+      });
+
+      it("tags nothing and counts nothing for an item of one repo", async () => {
+        const step = many.steps[0]!;
+        const lastAttempt = step.attempts!.at(-1)!;
+        const one = { ...many, reads: undefined, steps: [{ ...step, attempts: [{ ...lastAttempt, said: { ...lastAttempt.said, findings: { evidence: [{ where: "src/a.ts:1", what: "x" }], moreEvidence: 0 } } }] }] } as unknown as ItemRecord;
+        await renderDrawer(fakeBridge([one]).bridge, one.id);
+        expect($$(".sn-row").map((el) => el.textContent)).toEqual(["src/a.ts:1x"]);
+        expect($(".sn-repo")).toBeNull();
+        expect($(".sn-label-end")).toBeNull();
+      });
+
+      it("leaves Repo empty when it starts work from the answer", async () => {
+        const onStartFrom = vi.fn();
+        await act(async () => root.render(<ItemDrawer bridge={fakeBridge([many]).bridge} itemId={many.id} setup={setup} onClose={vi.fn()} onRead={vi.fn()} onStartFrom={onStartFrom} />));
+        await click(button("Start work from this…"));
+        expect(onStartFrom).toHaveBeenCalledWith({ noRepo: true, text: expect.stringContaining("The answer: About half a day") });
+      });
+
+      it("shows no Reads block for an item of one repo", async () => {
+        const one = { ...running, reads: undefined } as unknown as ItemRecord;
+        await renderDrawer(fakeBridge([one]).bridge, one.id);
+        expect($(".reads")).toBeNull();
+      });
+    });
+
     it("an item of another template has no such link", async () => {
       const other = { ...answer, templateId: "builtin/review-only" } as ItemRecord;
       await act(async () => root.render(<ItemDrawer bridge={fakeBridge([other]).bridge} itemId={other.id} setup={setup} onClose={vi.fn()} onRead={vi.fn()} onStartFrom={vi.fn()} />));

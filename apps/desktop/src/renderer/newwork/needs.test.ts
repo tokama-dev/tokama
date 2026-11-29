@@ -1,0 +1,147 @@
+import type { AgentSummary, RepoSummary } from "@tokama/core";
+import { describe, expect, it } from "vitest";
+import { MAX_READS, namedIn, readChoices, readerOf, readFacts, readsAllowed, wayOut } from "./needs.js";
+
+const agents = [
+  { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud" },
+  { id: "local-builder", name: "Local builder", cliId: "claude-code", model: "qwen", runsOn: "local" },
+  { id: "reviewer", name: "Reviewer", cliId: "codex-cli", model: "gpt-5-codex", runsOn: "cloud" },
+] as unknown as AgentSummary[];
+const askWith = (agentId: string) => ({ steps: [{ name: "Answer", stage: "working", agentId, data: "repo-and-diff" }] }) as never;
+const repos = [
+  { id: "orders-api", baseBranch: "main", checks: [] },
+  { id: "payments-api", baseBranch: "main", checks: [] },
+  { id: "inventory-service", baseBranch: "develop", checks: [] },
+  { id: "ledger-core", baseBranch: "main", checks: [], localOnly: true },
+  { id: "old-reports", baseBranch: "main", checks: [], path: "~/src/old-reports", folder: "missing" },
+] as unknown as RepoSummary[];
+const cloud = readerOf(askWith("architect"), agents);
+
+describe("readsAllowed", () => {
+  it("is true for the built-in Ask only", () => {
+    const template = (id: string) => ({ id }) as never;
+    expect(readsAllowed(template("builtin/ask"))).toBe(true);
+    expect(readsAllowed(template("builtin/plan-and-build"))).toBe(false);
+    expect(readsAllowed(template("orders-api/ask"))).toBe(false);
+    expect(readsAllowed(undefined)).toBe(false);
+  });
+});
+
+describe("readerOf", () => {
+  it("names the agent, its CLI, and whether it runs in the cloud", () => {
+    expect(cloud).toEqual({ name: "Architect", backend: "Claude Code", cloud: true, claudeCode: true });
+    expect(readerOf(askWith("local-builder"), agents)).toMatchObject({ cloud: false, claudeCode: true });
+    expect(readerOf(askWith("reviewer"), agents)).toMatchObject({ cloud: true, claudeCode: false });
+  });
+
+  it("is undefined for a template with no agent step", () => {
+    expect(readerOf({ steps: [{ name: "Run checks", stage: "verifying", data: "none" }] } as never, agents)).toBeUndefined();
+    expect(readerOf(undefined, agents)).toBeUndefined();
+  });
+});
+
+describe("readChoices", () => {
+  it("lists every repo but the main one, in the setup's order", () => {
+    expect(readChoices(repos, "orders-api", [], cloud).map((choice) => choice.id)).toEqual(["payments-api", "inventory-service", "ledger-core", "old-reports"]);
+  });
+
+  it("keeps a local-only repo with a cloud agent and a repo whose folder is gone, each with its reason", () => {
+    const [, , ledger, old] = readChoices(repos, "orders-api", [], cloud);
+    expect(ledger?.blocked).toMatchObject({ kind: "local_only", note: "Local-only repo. Architect runs on Claude Code, so its code cannot be sent." });
+    expect(ledger?.blocked?.mark).toMatchObject({ symbol: "✕", word: "refused" });
+    expect(old?.blocked).toMatchObject({ kind: "missing", note: "Folder not found: ~/src/old-reports.", settings: true });
+    expect(old?.blocked?.mark.symbol).toBe("!");
+  });
+
+  it("lets a local-only repo be picked when the agent runs on this computer", () => {
+    const local = readerOf(askWith("local-builder"), agents);
+    expect(readChoices(repos, "orders-api", [], local).find((choice) => choice.id === "ledger-core")?.blocked).toBeUndefined();
+  });
+
+  it(`stops at ${MAX_READS} picks: the others say to remove one first, and a picked repo can always be removed`, () => {
+    const choices = readChoices(repos, "orders-api", ["payments-api", "inventory-service"], cloud);
+    expect(choices.map((choice) => [choice.id, choice.picked, choice.blocked?.note])).toEqual([
+      ["payments-api", true, undefined],
+      ["inventory-service", true, undefined],
+      ["ledger-core", false, "Local-only repo. Architect runs on Claude Code, so its code cannot be sent."],
+      ["old-reports", false, "Folder not found: ~/src/old-reports."],
+    ]);
+    const third = readChoices([...repos, { id: "billing-web", baseBranch: "main", checks: [] } as unknown as RepoSummary], "orders-api", ["payments-api", "inventory-service"], cloud).at(-1);
+    expect(third?.blocked?.note).toBe("2 picked · remove one first");
+  });
+});
+
+describe("readFacts", () => {
+  it("is undefined while nothing is picked or there is no main repo", () => {
+    expect(readFacts(repos, "orders-api", [], cloud, "Ask")).toBeUndefined();
+    expect(readFacts(repos, undefined, ["payments-api"], cloud, "Ask")).toBeUndefined();
+  });
+
+  it("has a line per repo, the main repo first, with what is sent where, and says nothing changes", () => {
+    const facts = readFacts(repos, "orders-api", ["payments-api", "inventory-service"], cloud, "Ask")!;
+    expect(facts.lines.map((line) => [line.id, line.part, line.sent, line.problem])).toEqual([
+      ["orders-api", "main repo", "code the agent reads → Claude Code", undefined],
+      ["payments-api", "also read", "code the agent reads → Claude Code", undefined],
+      ["inventory-service", "also read", "code the agent reads → Claude Code", undefined],
+    ]);
+    expect(facts.changes).toBe("nothing · Ask is read-only in all 3 repos");
+    expect(facts.reason).toBeUndefined();
+    expect(facts.removable).toEqual([]);
+  });
+
+  it("says a local agent keeps the code on this computer", () => {
+    const facts = readFacts(repos, "orders-api", ["ledger-core"], readerOf(askWith("local-builder"), agents), "Ask")!;
+    expect(facts.lines[1]?.sent).toBe("code the agent reads stays on this computer");
+    expect(facts.reason).toBeUndefined();
+  });
+
+  it("refuses a repo whose folder is gone, and a local-only repo with a cloud agent, and offers to remove them", () => {
+    const facts = readFacts(repos, "orders-api", ["old-reports", "ledger-core"], cloud, "Ask")!;
+    expect(facts.lines[1]?.problem).toMatchObject({ kind: "missing", text: "Folder not found: ~/src/old-reports.", settings: true });
+    expect(facts.lines[2]?.problem).toMatchObject({ kind: "local_only", text: "Local-only: its code may not go to Claude Code" });
+    expect(facts.removable).toEqual(["old-reports", "ledger-core"]);
+    expect(facts.reason).toBe("Fix or remove old-reports and ledger-core to start.");
+  });
+
+  it("refuses a repo that left the setup", () => {
+    const facts = readFacts(repos, "orders-api", ["gone-repo"], cloud, "Ask")!;
+    expect(facts.lines[1]?.problem?.text).toBe("No longer set up.");
+    expect(facts.removable).toEqual(["gone-repo"]);
+  });
+
+  it("refuses the main repo when it is local-only on a cloud agent, with no repo to remove", () => {
+    const facts = readFacts(repos, "ledger-core", ["payments-api"], cloud, "Ask")!;
+    expect(facts.removable).toEqual([]);
+    expect(facts.reason).toBe("ledger-core: Local-only: its code may not go to Claude Code");
+  });
+
+  it("refuses an agent that is not on Claude Code, whatever the repos", () => {
+    const facts = readFacts(repos, "orders-api", ["payments-api"], readerOf(askWith("reviewer"), agents), "Ask")!;
+    expect(facts.reason).toBe("Ask reads other repos only on Claude Code for now: Reviewer runs on Codex CLI.");
+    expect(wayOut(facts, undefined, "Ask")).toBeUndefined();
+  });
+});
+
+describe("wayOut", () => {
+  it("offers Settings for a missing folder and counts the repos left", () => {
+    const facts = readFacts(repos, "orders-api", ["old-reports"], cloud, "Ask")!;
+    expect(wayOut(facts, cloud, "Ask")).toEqual({ text: "Remove old-reports, or set its new folder in", settings: true, remaining: 1 });
+  });
+
+  it("says why a cloud agent cannot read a local-only repo, and that a local agent can", () => {
+    const facts = readFacts(repos, "orders-api", ["payments-api", "ledger-core"], cloud, "Ask")!;
+    expect(wayOut(facts, cloud, "Ask")).toEqual({ text: "Architect runs on Claude Code, in the cloud. Remove ledger-core, or give Ask an agent that runs on this computer.", settings: false, remaining: 2 });
+  });
+
+  it("has nothing to remove when every repo can be read", () => {
+    expect(wayOut(readFacts(repos, "orders-api", ["payments-api"], cloud, "Ask")!, cloud, "Ask")).toBeUndefined();
+  });
+});
+
+describe("namedIn", () => {
+  it("finds the repos a message names, as whole ids", () => {
+    expect(namedIn("inventory-service cannot be read now: its folder is missing.", ["payments-api", "inventory-service"])).toEqual(["inventory-service"]);
+    expect(namedIn("payments-api-v2 cannot be read", ["payments-api"])).toEqual([]);
+    expect(namedIn("No repo payments-api.", ["payments-api"])).toEqual(["payments-api"]);
+  });
+});

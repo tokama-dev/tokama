@@ -4,6 +4,7 @@
 // table, each next to its words.
 import type { PlacedNote } from "@tokama/core";
 import { type ReactNode, useId } from "react";
+import { type EvidenceSpread, type ItemRead, spreadOf } from "../../shared/item-reads.js";
 import { type FindingsView, type ReviewView, approvedWithMustLine } from "../../shared/said-summary.js";
 import { Button } from "../ui/Button.js";
 import { ChevronIcon } from "../ui/icons.js";
@@ -13,6 +14,9 @@ const TEXT = {
   mustFix: "Must fix",
   evidence: "Evidence",
   evidenceNote: "where · what it shows",
+  evidenceNoteRepos: "repo · where · what it shows",
+  fromRepos: (found: number, read: number, atLeast: boolean) => `from ${atLeast ? "at least " : ""}${found} of the ${read} repos read`,
+  quiet: (repo: string) => `${repo}: read, no evidence from it.`,
   nextStep: "Next step",
   noNext: "No next step given.",
   more: (count: number) => `+${count} more in the notes`,
@@ -27,12 +31,24 @@ const TEXT = {
 export const verdictMark = (view: Pick<ReviewView, "tone">) => (view.tone === "changes" ? markOf("failed", "Changes needed") : markOf("passed", "Approved"));
 
 /** Places and what is wrong or shown there: the place in the mono font, the words beside it. */
-export function NoteRows({ rows, className }: { readonly rows: readonly PlacedNote[]; readonly className?: string }) {
+export function NoteRows({ rows, className, placed }: { readonly rows: readonly PlacedNote[]; readonly className?: string; /** Where each row sits when the item read several repos: the repo's name leads the place, in grey. A row with none is drawn as written. */ readonly placed?: EvidenceSpread["placed"] | undefined }) {
   return (
     <ul className={["sn-rows", className].filter(Boolean).join(" ")}>
       {rows.map((row, index) => (
         <li className="sn-row" key={index}>
-          {row.where !== undefined && <code className="sn-where mono">{row.where}</code>}
+          {row.where !== undefined && (
+            <code className="sn-where mono">
+              {placed?.[index] === undefined ? (
+                row.where
+              ) : (
+                <>
+                  <span className="sn-repo">{placed[index].repoId}</span>
+                  {" · "}
+                  {placed[index].rest}
+                </>
+              )}
+            </code>
+          )}
           <span className="sn-what" data-alone={row.where === undefined || undefined}>
             {row.what}
           </span>
@@ -99,9 +115,10 @@ export function ReviewSummary({ view, agent, headline, next, notes, notesFacts, 
 }
 
 /** Evidence and the next step of an answer or an investigation, under its one line. */
-export function FindingsParts({ view }: { readonly view: FindingsView }) {
+export function FindingsParts({ view, reads }: { readonly view: FindingsView; /** The repos an item read, when it read several: evidence lines lead with their repo. */ readonly reads?: readonly ItemRead[] | undefined }) {
   const evidenceId = useId();
   const nextId = useId();
+  const spread = reads === undefined ? undefined : spreadOf(view.evidence.map((row) => row.where), reads, view.more);
   return (
     <div className="sn-findings">
       {view.evidence.length > 0 && (
@@ -109,9 +126,15 @@ export function FindingsParts({ view }: { readonly view: FindingsView }) {
           <h4 className="sn-label" id={evidenceId}>
             <span>{TEXT.evidence}</span>
             <span>{`· ${view.count}`}</span>
-            <span className="sn-label-note">{TEXT.evidenceNote}</span>
+            <span className="sn-label-note">{spread === undefined ? TEXT.evidenceNote : TEXT.evidenceNoteRepos}</span>
+            {spread !== undefined && <span className="sn-label-note sn-label-end">{TEXT.fromRepos(spread.found, reads?.length ?? 0, view.more > 0)}</span>}
           </h4>
-          <NoteRows rows={view.evidence} />
+          <NoteRows rows={view.evidence} placed={spread?.placed} />
+          {spread?.quiet.map((name) => (
+            <p key={name} className="sn-more">
+              {TEXT.quiet(name)}
+            </p>
+          ))}
           {view.more > 0 && <p className="sn-more">{TEXT.moreEvidence(view.more)}</p>}
         </section>
       )}

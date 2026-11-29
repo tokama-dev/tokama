@@ -31,6 +31,32 @@ const render = (items: ItemRecord[], name = "Done") =>
   act(async () => root.render(<ItemList groups={[{ key: "done", name, items }]} setup={setup} now={NOW} selectedItemId={undefined} onSelect={() => undefined} />));
 const third = (row = 0) => container.querySelectorAll(".pl-row")[row]?.querySelector(".pl-said");
 
+describe("the repos on a row", () => {
+  const reads = [
+    { repoId: "orders-api", folder: "orders-api", role: "main" },
+    { repoId: "payments-api", folder: "payments-api", role: "also" },
+    { repoId: "inventory-service", folder: "inventory-service", role: "also" },
+  ];
+  const meta = () => container.querySelector(".pl-meta");
+
+  it("names the main repo and counts the others, with their names for the screen reader and the tooltip", async () => {
+    await render([{ ...ITEMS.done, repoIds: ["orders-api"], reads } as unknown as ItemRecord]);
+    expect(container.querySelector(".pl-repos")?.textContent).toBe("orders-api");
+    expect(container.querySelector(".pl-also")?.textContent).toBe("+ 2 more: Also reads payments-api and inventory-service");
+    expect(container.querySelector(".pl-also .visually-hidden")).not.toBeNull();
+    expect(container.querySelector(".tooltip")).toBeNull();
+    const row = container.querySelector(".pl-row")!;
+    await act(async () => void row.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    expect(container.querySelector('.tooltip[role="tooltip"]')?.textContent).toBe("Also reads payments-api and inventory-service");
+  });
+
+  it("says nothing more for an item of one repo", async () => {
+    await render([{ ...ITEMS.done, repoIds: ["orders-api"] } as unknown as ItemRecord]);
+    expect(container.querySelector(".pl-also")).toBeNull();
+    expect(meta()?.textContent).not.toContain("more");
+  });
+});
+
 describe("a done row's third line", () => {
   it("is the headline the agent wrote, with no tag when it wrote no points", async () => {
     await render([withSaid(said("Fixed the null check in cart totals."))]);

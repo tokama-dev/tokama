@@ -731,6 +731,75 @@
   color: var(--muted);
 }
 
+/* Reads: the repos a running item reads, one line each with where and what is sent. */
+
+.reads {
+  margin: 0 0 var(--space-12);
+  padding: var(--space-12) var(--space-14);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.reads-head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin: 0 0 var(--space-8);
+  font-weight: 400;
+  font-size: var(--text-xs);
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.reads-ro {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--text-md);
+}
+
+.reads-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reads-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-8) 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.reads-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-12);
+}
+
+.reads-part,
+.reads-at,
+.reads-mark,
+.reads-note {
+  color: var(--muted);
+}
+
+.reads-sent {
+  color: var(--text-2);
+}
+
+.reads-note {
+  margin: 0;
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-md);
+}
+
 /* Finish: a done item's one Finish button with its branch, what a refusal says, and how it ended */
 
 .finish {

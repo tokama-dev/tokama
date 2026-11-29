@@ -2,15 +2,22 @@
 // to the search field on open; Up and Down move through the matches, Enter picks (a multi-select
 // stays open and toggles), Escape closes and returns focus to the button. Option labels come
 // from the engine and render as React text only.
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../ui/Button.js";
-import { markOf } from "../ui/status.js";
+import { type Mark, markOf } from "../ui/status.js";
 
 export interface PickerOption {
   readonly id: string;
   readonly label: string;
   /** A short word after the label, such as "suggested". */
   readonly tag?: string | undefined;
+  /** The option cannot be picked now: it stays in the list, greyed, with its reason. */
+  readonly blocked?: {
+    readonly mark: Mark;
+    readonly note: string;
+    /** A link inside the reason, such as "Fix in Settings › Repos". */
+    readonly link?: { readonly label: string; readonly onClick: () => void };
+  };
 }
 
 export interface PickerGroup {
@@ -28,16 +35,25 @@ export interface PickerProps {
   readonly selected: ReadonlySet<string>;
   readonly multi: boolean;
   readonly onPick: (id: string) => void;
+  /** The button is off; the screen next to it says why in words. */
+  readonly disabled?: boolean;
+  /** A title and a count above the search field ("Also read · up to 2", "2 of 2 picked"), and a line under the list. */
+  readonly title?: string;
+  readonly status?: string;
+  readonly footer?: string;
+  /** The button, for a screen that moves the focus to it. */
+  readonly triggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
 const NO_MATCH = "No match";
 
-export function Picker({ label, summary, searchLabel, groups, selected, multi, onPick }: PickerProps) {
+export function Picker({ label, summary, searchLabel, groups, selected, multi, onPick, disabled = false, title, status, footer, triggerRef }: PickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const ownTrigger = useRef<HTMLButtonElement>(null);
+  const trigger = triggerRef ?? ownTrigger;
   const search = useRef<HTMLInputElement>(null);
   const listId = useId();
 
@@ -73,6 +89,8 @@ export function Picker({ label, summary, searchLabel, groups, selected, multi, o
   }, [open, index, query]);
 
   const pick = (id: string) => {
+    // A blocked option is a reason, not a choice.
+    if (flat.find((option) => option.id === id)?.blocked !== undefined) return;
     onPick(id);
     if (!multi) close(true);
   };
@@ -89,7 +107,9 @@ export function Picker({ label, summary, searchLabel, groups, selected, multi, o
     else if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       const option = flat[index];
-      if (option) pick(option.id);
+      // Focus stays in the search box, so Enter is the keyboard's way to a blocked option's link.
+      if (option?.blocked?.link !== undefined) option.blocked.link.onClick();
+      else if (option) pick(option.id);
     }
   };
 
@@ -106,6 +126,7 @@ export function Picker({ label, summary, searchLabel, groups, selected, multi, o
         variant="plain"
         ref={trigger}
         className="np-trigger"
+        disabled={disabled}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => (open ? close(true) : show())}
@@ -121,7 +142,13 @@ export function Picker({ label, summary, searchLabel, groups, selected, multi, o
         <span aria-hidden="true">▾</span>
       </Button>
       {open && (
-        <div className="np-popup">
+        <div className="np-popup" data-wide={title !== undefined || undefined}>
+          {title !== undefined && (
+            <p className="np-popup-head">
+              <span>{title}</span>
+              {status !== undefined && <span role="status">{status}</span>}
+            </p>
+          )}
           <input
             ref={search}
             type="text"
@@ -154,16 +181,39 @@ export function Picker({ label, summary, searchLabel, groups, selected, multi, o
                     id={optionId(option.id)}
                     role="option"
                     aria-selected={selected.has(option.id)}
+                    aria-disabled={option.blocked !== undefined || undefined}
                     className="np-option"
+                    data-blocked={option.blocked !== undefined || undefined}
                     data-active={flat[index]?.id === option.id || undefined}
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => pick(option.id)}
                   >
-                    <span className="np-check" aria-hidden="true">
-                      {selected.has(option.id) ? markOf("passed").symbol : ""}
+                    <span className="np-check" aria-hidden="true" data-tone={option.blocked?.mark.tone}>
+                      {option.blocked !== undefined ? option.blocked.mark.symbol : selected.has(option.id) ? markOf("passed").symbol : ""}
                     </span>
                     <span className="ellipsis">{option.label}</span>
                     {option.tag !== undefined && <span className="np-tag">{option.tag}</span>}
+                    {option.blocked !== undefined && (
+                      <span className="np-why">
+                        <span className="visually-hidden">{option.blocked.mark.word}: </span>
+                        {option.blocked.note}
+                        {option.blocked.link !== undefined && (
+                          <>
+                            {" "}
+                            <Button
+                              variant="link"
+                              inline
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                option.blocked?.link?.onClick();
+                              }}
+                            >
+                              {option.blocked.link.label}
+                            </Button>
+                          </>
+                        )}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -174,6 +224,7 @@ export function Picker({ label, summary, searchLabel, groups, selected, multi, o
               {NO_MATCH}
             </p>
           )}
+          {footer !== undefined && <p className="np-popup-foot">{footer}</p>}
         </div>
       )}
     </div>
