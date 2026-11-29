@@ -21,6 +21,7 @@ import {
 } from "../../kernel/schemas/index.js";
 import type { Agent, Repo } from "../config/index.js";
 import { EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
+import { builtinWorkflowVersion } from "../workflows/index.js";
 import { createWorktree } from "../worktrees/index.js";
 import { FINDINGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
 import { type AgentCallFact, createRunLoop, parseVerdict, type RunLoop, type RunLoopDeps } from "./index.js";
@@ -2611,6 +2612,30 @@ describe("run loop: agent calls that ended", () => {
     expect(fact).toMatchObject({ itemId: id, stepId: "build", attempt: 1, agent: { id: "builder" }, workflow: { id: "quick-fix" }, call: { end: { outcome: "completed" }, toolCalls: 1 } });
     expect(fact.call.firstEventAt).toEqual(expect.any(Number));
     expect(fact).not.toHaveProperty("abortedBy");
+  });
+
+  it("records the built-in workflow's shipped version at start and tells it with each call; a workflow that does not ship has none", SLOW, async () => {
+    const { loop, facts } = watched(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(item(id).workflowVersion).toBe(builtinWorkflowVersion("quick-fix"));
+    expect(item(id).workflowVersion).toMatch(/^[0-9a-f]{8}$/);
+    expect(facts[0]?.fact.workflowVersion).toBe(item(id).workflowVersion);
+
+    const other = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED], { id: "not-shipped", ref: "orders-api/not-shipped" }));
+    expect(item(other).workflowVersion).toBeUndefined();
+    const custom = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED], { source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/quick-fix.yaml" } }));
+    expect(item(custom).workflowVersion).toBeUndefined();
+  });
+
+  it.each(["sandbox_refused", "cli_missing", "output_unreadable"] as const)("a crash the runtime names (%s) is kept on the attempt; one it does not name, and a quota failure, carry none", SLOW, async (problem) => {
+    const named = await start(engine(fakeRuntime([crashes("crash", "It did not run", problem)])), workflow([{ id: "build" }]));
+    expect(item(named).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "crash", problem });
+    const plain = await start(engine(fakeRuntime([crashes("crash")])), workflow([{ id: "build" }]));
+    expect(item(plain).steps[0]?.attempts[0]).toMatchObject({ failure: "crash" });
+    expect(item(plain).steps[0]?.attempts[0]).not.toHaveProperty("problem");
+    const quota = await start(engine(fakeRuntime([crashes("quota", "limit", problem)])), workflow([{ id: "build" }]));
+    expect(item(quota).steps[0]?.attempts[0]).toMatchObject({ failure: "quota" });
+    expect(item(quota).steps[0]?.attempts[0]).not.toHaveProperty("problem");
   });
 
   it("tells each attempt of a step once", SLOW, async () => {

@@ -37,6 +37,7 @@ import {
   type AttemptRecord,
   type ChangeSummary,
   type CommandErrorCode,
+  type AgentCallProblem,
   type CoveredPath,
   type DecisionChoice,
   type DecisionKind,
@@ -67,6 +68,7 @@ import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallR
 import { protectedSet, readChange, sharedGitSettings, summarizeChange, type ProtectedSet } from "../integrity/index.js";
 import { countedAttempts, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, runsInCloud, type StepResults } from "../prompting/index.js";
+import { builtinWorkflowVersion } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
 import {
   checkReadCopy,
@@ -114,6 +116,8 @@ export interface AgentCallFact {
   readonly itemId: ItemId;
   /** The item's own copy of the workflow. */
   readonly workflow: WorkflowRecord;
+  /** The built-in workflow's version the item started with; absent for other workflows and for items logged before it was recorded. */
+  readonly workflowVersion?: string | undefined;
   readonly stepId: StepId;
   /** Numbers every attempt of the step, from 1. */
   readonly attempt: number;
@@ -478,21 +482,22 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     stepId: StepId,
     attempt: number,
     result: "passed" | "failed" | "run_failed" | "stopped",
-    extra: { failure?: RunFailure; detail?: string; tree?: string; said?: Said | undefined } = {},
+    extra: { failure?: RunFailure; problem?: AgentCallProblem | undefined; detail?: string; tree?: string; said?: Said | undefined } = {},
   ): ItemEventBody => ({
     type: "attempt_ended",
     stepId,
     attempt,
     result,
     ...(extra.failure !== undefined && { failure: extra.failure }),
+    ...(extra.problem !== undefined && { problem: extra.problem }),
     ...(extra.detail !== undefined && { detail: detail(extra.detail) }),
     ...(extra.tree !== undefined && { tree: extra.tree }),
     ...(extra.said !== undefined && { said: extra.said }),
   });
 
   /** The attempt's run failed: it does not count, and the engineer chooses Retry step / Stop. */
-  const runFailed = (item: StoredItem, stepId: StepId, attempt: number, failure: Exclude<RunFailure, "engine_restart">, text: string): Next => {
-    append(item.id, [attemptEnded(stepId, attempt, "run_failed", { failure, detail: text }), decision("run_failure", stepId, [RETRY, STOP], text)]);
+  const runFailed = (item: StoredItem, stepId: StepId, attempt: number, failure: Exclude<RunFailure, "engine_restart">, text: string, problem?: AgentCallProblem): Next => {
+    append(item.id, [attemptEnded(stepId, attempt, "run_failed", { failure, problem: failure === "crash" ? problem : undefined, detail: text }), decision("run_failure", stepId, [RETRY, STOP], text)]);
     return WAIT;
   };
 
@@ -1194,7 +1199,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!recorded.ok) deps.log?.(`item ${item.id}: the usage of step ${stepId} attempt ${attempt} was not recorded: ${recorded.error.message}`);
     // Before the abort return below: a stopped call is told too, with who stopped it.
     try {
-      deps.onAgentCall?.({ itemId: item.id, workflow: ctx.workflow, stepId, attempt, agent, call, ...(signal.aborted && { abortedBy: closing ? ("engine_restart" as const) : ("user" as const) }) });
+      deps.onAgentCall?.({ itemId: item.id, workflow: ctx.workflow, workflowVersion: item.workflowVersion, stepId, attempt, agent, call, ...(signal.aborted && { abortedBy: closing ? ("engine_restart" as const) : ("user" as const) }) });
     } catch (error) {
       deps.log?.(`item ${item.id}: the agent call of step ${stepId} attempt ${attempt} was not reported: ${String(error)}`);
     }
@@ -1225,7 +1230,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (call.guard.stop === "tool_silent") return runFailed(item, stepId, attempt, "tool_silent", `${agent.name}'s command ran for ${minutes(guard.toolSilentMs)} with no output.`);
     if (call.guard.stop === "timeout" || end.errorKind === "timeout") return runFailed(item, stepId, attempt, "timeout", `The agent call ran for ${minutes(guard.timeoutMs)} (the limit).`);
     const guardStopped = call.guard.stop !== null;
-    if (end.outcome === "failed" && !guardStopped) return runFailed(item, stepId, attempt, end.errorKind ?? "crash", end.error ?? "The agent call failed.");
+    if (end.outcome === "failed" && !guardStopped) return runFailed(item, stepId, attempt, end.errorKind ?? "crash", end.error ?? "The agent call failed.", end.problem);
     if (end.outcome === "aborted" && !guardStopped) return runFailed(item, stepId, attempt, "crash", "The agent call ended without finishing.");
     return afterAgent({ ...ctx, item: current }, stepId, attempt, signal, reviewed);
   };
@@ -1822,7 +1827,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         if (!folders.ok) return failure("invalid_request", folders.error);
         for (const read of reads) if (deps.repo(read.repoId) === undefined) return failure("read_repo_unknown", `No repo ${read.repoId}.`);
       }
-      const created = store.create({ workflow: input.workflow, title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
+      const workflowVersion = input.workflow.source.kind === "builtin" ? builtinWorkflowVersion(input.workflow.id) : undefined;
+      const created = store.create({ workflow: input.workflow, ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
       if (!created.ok) return failure("invalid_request", created.error.message);
       void drive(created.value.id, { kind: "begin" });
       return ok(created.value.id);

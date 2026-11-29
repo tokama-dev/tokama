@@ -47,9 +47,9 @@ export async function knownWorkflows(): Promise<KnownWorkflow[]> {
   );
 }
 
-const workflowOf = (workflow: WorkflowRecord, context: EventContext) =>
+const workflowOf = (workflow: WorkflowRecord, version: string | undefined, context: EventContext) =>
   workflowEventRef(
-    { ref: workflow.ref, builtin: workflow.source.kind === "builtin", id: workflow.id, steps: workflow.steps.map((step) => ({ id: step.id, agentId: step.agentId })) },
+    { ref: workflow.ref, builtin: workflow.source.kind === "builtin", id: workflow.id, version, steps: workflow.steps.map((step) => ({ id: step.id, agentId: step.agentId })) },
     context.known,
     context.workflowCode,
   );
@@ -70,7 +70,7 @@ export function agentCallFields(fact: AgentCallFact, context: EventContext): Age
       ? { outcome: "failed", errorKind: "crash" }
       : { outcome: end.outcome, guardStop: guard.stop, errorKind: end.errorKind, problem: end.problem, abortedBy: fact.abortedBy },
   );
-  const workflowEvent = workflowOf(workflow, context);
+  const workflowEvent = workflowOf(workflow, fact.workflowVersion, context);
   return {
     item: context.itemCode(fact.itemId),
     itemKind: kindOf(workflow),
@@ -125,7 +125,7 @@ function endReason(item: StoredItem, workflow: WorkflowRecord, latest: Attempt |
   if (outcome === undefined || outcome === "done" || outcome === "no_action_needed") return null;
   const lastDecision = item.decisions.at(-1);
   if (lastDecision?.setupFailed !== undefined && (latest === undefined || latest.attempt.startedAt <= lastDecision.askedAt)) return "setup_failed";
-  if (latest?.attempt.result === "run_failed" && latest.attempt.failure !== undefined) return runFailureReason(latest.attempt.failure);
+  if (latest?.attempt.result === "run_failed" && latest.attempt.failure !== undefined) return runFailureReason(latest.attempt.failure, latest.attempt.problem);
   if (latest?.attempt.result === "stopped") return "user_stopped";
   if (latest?.attempt.result === "failed" && workflow.steps.find((step) => step.id === latest.step.id)?.doneWhen === "checks pass") return "checks_failed";
   return outcome === "stopped" ? "user_stopped" : "other";
@@ -137,7 +137,7 @@ export function itemOutcomeFields(item: StoredItem, context: EventContext): Item
   const parsed = parseWorkflowRecord(item.workflow.record);
   if (outcome === undefined || !parsed.ok) return undefined;
   const workflow = parsed.value;
-  const workflowEvent = workflowOf(workflow, context);
+  const workflowEvent = workflowOf(workflow, item.workflowVersion, context);
   const attempts: Attempt[] = item.steps.flatMap((step) => step.attempts.map((attempt) => ({ step, attempt })));
   const latest = attempts.reduce<Attempt | undefined>((best, next) => (best === undefined || next.attempt.startedAt >= best.attempt.startedAt ? next : best), undefined);
   const position = workflow.steps.findIndex((step) => step.id === latest?.step.id);

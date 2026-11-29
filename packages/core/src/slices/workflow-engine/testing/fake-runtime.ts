@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
-import type { AgentCallErrorKind, AgentCallEvent } from "../../../kernel/schemas/index.js";
+import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem } from "../../../kernel/schemas/index.js";
 
 export const FAKE_PID = 4242;
 const NO_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -53,9 +53,9 @@ export const edits = (files: Readonly<Record<string, string>>, text = "Done."): 
 
 export const says = (text: string): Behavior => edits({}, text);
 
-export const crashes = (errorKind: AgentCallErrorKind, error = `the call failed (${errorKind})`): Behavior =>
+export const crashes = (errorKind: AgentCallErrorKind, error = `the call failed (${errorKind})`, problem?: AgentCallProblem): Behavior =>
   async function* () {
-    yield { type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind };
+    yield { type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind, ...(problem !== undefined && { problem }) };
   };
 
 /** Edits the files once, then repeats the same command until a guard (or a stop) ends the call. */

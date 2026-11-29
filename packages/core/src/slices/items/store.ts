@@ -41,6 +41,8 @@ export interface ItemStoreOptions {
 export interface CreateItem {
   /** The validated workflow; the item keeps a copy, its ref and its step ids. */
   readonly workflow: WorkflowRecord;
+  /** The version (8 hex) of the shipped file of a built-in workflow, as of now. */
+  readonly workflowVersion?: string;
   readonly title: string;
   readonly text: string;
   readonly repoIds: readonly RepoId[];
@@ -126,6 +128,7 @@ export class ItemStore {
       type: "item_created",
       workflowRef: input.workflow.ref,
       workflow: workflowSnapshot(input.workflow),
+      ...(input.workflowVersion !== undefined && { workflowVersion: input.workflowVersion }),
       title: input.title,
       text: input.text,
       repoIds: [...input.repoIds],

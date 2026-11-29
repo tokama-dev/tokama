@@ -57,6 +57,7 @@ export function applyEvent(item: StoredItem | undefined, event: ItemEvent): Resu
       hostId: event.hostId,
       workflowRef: event.workflowRef,
       workflow: event.workflow,
+      ...(event.workflowVersion !== undefined && { workflowVersion: event.workflowVersion }),
       title: event.title,
       text: event.text,
       repoIds: event.repoIds,
@@ -184,9 +185,11 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       const running = runningAttempt(must(step), event.attempt);
       if (running === undefined) return fail(`attempt ${event.attempt} of ${event.stepId} is not running`);
       if ((event.result === "run_failed") !== (event.failure !== undefined)) return fail("failure is given exactly when result is run_failed");
+      if (event.problem !== undefined && event.failure !== "crash") return fail("problem is given only with failure crash");
       running.endedAt = event.at;
       running.result = event.result;
       if (event.failure !== undefined) running.failure = event.failure;
+      if (event.problem !== undefined) running.problem = event.problem;
       if (event.detail !== undefined) running.detail = event.detail;
       if (event.transcriptSaved !== undefined) running.transcriptSaved = event.transcriptSaved;
       if (event.transcriptBytes !== undefined) running.transcriptBytes = event.transcriptBytes;

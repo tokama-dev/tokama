@@ -3,7 +3,7 @@
 // wrote it and the UTC time (epoch ms). Records hold no absolute paths and no user names: repos
 // are referenced by id, files by a path relative to the item's or the repo's folder.
 import { z } from "zod";
-import { AgentCallUsageSchema } from "./usage.js";
+import { AgentCallProblemSchema, AgentCallUsageSchema } from "./usage.js";
 import {
   DecisionIdSchema,
   EpochMsSchema,
@@ -56,6 +56,7 @@ const SHA256 = z.string().regex(/^[0-9a-f]{64}$/, "must be a lowercase hex SHA-2
 /** A git object id: SHA-1 or SHA-256, lowercase hex. */
 const GIT_ID = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "must be a git object id");
 const attempt = z.int().min(1);
+const WORKFLOW_VERSION = z.string().regex(/^[0-9a-f]{8}$/, "must be 8 hex characters");
 
 export const DecisionChoiceSchema = z.strictObject({ id: z.string().min(1).max(64), label: z.string().min(1).max(64) });
 
@@ -84,6 +85,8 @@ const ItemCreatedSchema = z.strictObject({
   type: z.literal("item_created"),
   workflowRef: WorkflowRefSchema,
   workflow: WorkflowSnapshotSchema,
+  /** For a workflow that ships with Tokama: the version of its file (8 hex) the item started with; absent for other workflows and in logs from before it was recorded. */
+  workflowVersion: WORKFLOW_VERSION.optional(),
   title: z.string().min(1).max(200),
   /** What the engineer asked for: the description or the pasted alert. */
   text: z.string().max(4000),
@@ -161,6 +164,8 @@ const AttemptEndedSchema = z.strictObject({
   result: AttemptResultSchema,
   /** Present when result is `run_failed`. */
   failure: RunFailureSchema.optional(),
+  /** What a `crash` was, when the runtime knew; only with failure `crash`. */
+  problem: AgentCallProblemSchema.optional(),
   detail: z.string().min(1).max(500).optional(),
   /** On a passed `checks pass` attempt: the tree the checks ran on, the one the item commits. */
   tree: GIT_ID.optional(),
@@ -345,6 +350,7 @@ export const AttemptRecordSchema = z.strictObject({
   endedAt: EpochMsSchema.optional(),
   result: AttemptResultSchema.optional(),
   failure: RunFailureSchema.optional(),
+  problem: AgentCallProblemSchema.optional(),
   detail: z.string().optional(),
   tree: GIT_ID.optional(),
   transcriptSaved: z.boolean().optional(),
@@ -419,6 +425,7 @@ export const StoredItemSchema = z.strictObject({
   hostId: HostIdSchema,
   workflowRef: WorkflowRefSchema,
   workflow: WorkflowSnapshotSchema,
+  workflowVersion: WORKFLOW_VERSION.optional(),
   title: z.string(),
   text: z.string(),
   repoIds: z.array(RepoIdSchema),
