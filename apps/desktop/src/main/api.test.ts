@@ -82,6 +82,21 @@ describe("engineApi.command", () => {
     expect(command).not.toHaveBeenCalled();
   });
 
+  it("runs delete all inside the sender's delete, and any other delete or command outside it", async () => {
+    const { client, command } = fakeClient();
+    let wrapped = 0;
+    const api = engineApi(() => client, "/home/ada", (work) => {
+      wrapped++;
+      return work();
+    });
+    await api.command({ type: "diagnostics_delete", all: true });
+    expect(wrapped).toBe(1);
+    expect(command).toHaveBeenCalledWith({ type: "diagnostics_delete", all: true });
+    await api.command({ type: "diagnostics_delete", ids: ["diag_0b9f3c1e-6a2d-4f7b-9c1a-2e3d4f5a6b7c"] });
+    await api.command({ type: "stop_item", itemId: ITEM_ID });
+    expect(wrapped).toBe(1);
+  });
+
   it("answers not_connected when there is no client", async () => {
     expect(await engineApi(() => undefined).command({ type: "stop_item", itemId: ITEM_ID })).toMatchObject({ ok: false, error: { code: "not_connected" } });
   });

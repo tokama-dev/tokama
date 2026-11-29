@@ -35,7 +35,12 @@ const ownedBySender = (change: { readonly sharing?: unknown; readonly forget?: u
   change.sharing !== undefined || change.forget !== undefined || change.forgetDone !== undefined || change.resetSupportId !== undefined || change.includeEarlier !== undefined;
 
 /** `client` returns the connected client, or undefined when there is none. */
-export function engineApi(client: () => EngineClient | undefined, home: string = homedir()): EngineApi {
+export function engineApi(
+  client: () => EngineClient | undefined,
+  home: string = homedir(),
+  /** Wraps a "delete all entries" command, so the usage sender can drop a batch it already listed. */
+  deleting: <T>(work: () => Promise<T>) => Promise<T> = (work) => work(),
+): EngineApi {
   const own = mainQuery(client);
   return {
     query: async (input) => {
@@ -59,7 +64,8 @@ export function engineApi(client: () => EngineClient | undefined, home: string =
       if (command.value.type === "diagnostics_mark_sent" || (command.value.type === "diagnostics_settings" && ownedBySender(command.value))) {
         return { ok: false, error: { code: BRIDGE_ERROR_CODES.invalidRequest, message: "the app changes the sharing answer and marks sent entries itself" } };
       }
-      return (await client()?.command(withFullPath(command.value, home))) ?? notConnected();
+      const send = async () => (await client()?.command(withFullPath(command.value, home))) ?? notConnected();
+      return command.value.type === "diagnostics_delete" && command.value.all === true ? deleting(send) : send();
     },
   };
 }

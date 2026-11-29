@@ -24,6 +24,8 @@ export interface PostJsonOptions {
   /** The whole exchange, reply included, ends after this. */
   readonly timeoutMs: number;
   readonly clock?: Clock;
+  /** When it aborts, the request is cancelled, or never sent if it has not gone out yet; the result is a network failure. */
+  readonly signal?: AbortSignal;
   /** Default: the global fetch. Tests pass their own. */
   readonly fetch?: typeof fetch;
   /**
@@ -72,8 +74,12 @@ export async function postGzipJson(options: PostJsonOptions): Promise<Result<Pos
     timedOut = true;
     controller.abort();
   }, options.timeoutMs);
+  const cancel = () => controller.abort();
+  options.signal?.addEventListener("abort", cancel, { once: true });
   try {
     const body = await gzip(raw);
+    // The body takes a moment to compress; a cancel in that time must stop the request before it goes out.
+    options.signal?.throwIfAborted();
     const response = await (options.fetch ?? fetch)(options.url, {
       method: "POST",
       headers: { "content-type": "application/json", "content-encoding": "gzip" },
@@ -96,6 +102,7 @@ export async function postGzipJson(options: PostJsonOptions): Promise<Result<Pos
     const code = causeCode(error);
     return err(code === undefined ? { kind: "network" } : { kind: "network", code });
   } finally {
+    options.signal?.removeEventListener("abort", cancel);
     clock.clearTimeout(timer);
   }
 }

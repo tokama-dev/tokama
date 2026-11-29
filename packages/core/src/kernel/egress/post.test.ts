@@ -124,6 +124,18 @@ describe("postGzipJson", () => {
     expect(await pending).toEqual({ ok: false, error: { kind: "timeout" } });
   });
 
+  it("cancels a request on its signal, and never sends one whose signal already aborted", async () => {
+    const { url, received } = await serve(() => undefined);
+    const cancel = new AbortController();
+    const pending = post(url, { signal: cancel.signal });
+    await expect.poll(() => received.length).toBe(1);
+    cancel.abort();
+    expect(await pending).toEqual({ ok: false, error: { kind: "network" } });
+    const before = received.length;
+    expect(await post(url, { signal: AbortSignal.abort() })).toEqual({ ok: false, error: { kind: "network" } });
+    expect(received).toHaveLength(before);
+  });
+
   it("names the network failure when nothing answers", async () => {
     const { url } = await serve(() => ({ status: 201 }));
     server?.closeAllConnections();

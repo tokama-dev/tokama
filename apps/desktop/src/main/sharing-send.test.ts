@@ -817,6 +817,163 @@ describe("status", () => {
   });
 });
 
+describe("a delete while a batch is listed but not posted", () => {
+  /** The client holds the next listing of unsent entries until `release`; the list itself is read first, so the batch is in hand. */
+  function holdListing(state: ReturnType<typeof setup>["state"], fake: ReturnType<typeof setup>["fake"]) {
+    const gate = { release: () => undefined as void, listed: false };
+    state.client = {
+      ...fake.client,
+      query: async (query: { type: string; unsent?: true }) => {
+        const reply = await fake.client.query(query as never);
+        if (query.type === "diagnostics_list" && query.unsent === true) {
+          gate.listed = true;
+          await new Promise<void>((done) => (gate.release = done));
+        }
+        return reply;
+      },
+    } as unknown as EngineClient;
+    return gate;
+  }
+
+  /** A sender that shares, with two entries and a send due, whose listing of the first send is held. */
+  async function listed() {
+    const context = setup();
+    await share(context.sender);
+    record(2);
+    context.sender.connected();
+    const gate = holdListing(context.state, context.fake);
+    await advance(FIRST_SEND_MS);
+    expect(gate.listed).toBe(true);
+    return { ...context, gate };
+  }
+
+  it("posts nothing after delete all", async () => {
+    const { sender, events, state, fake, gate } = await listed();
+    const deleted = sender.deleting(async () => fake.client.command({ type: "diagnostics_delete", ids: store.list().entries.map((entry) => entry.id) }));
+    state.client = fake.client;
+    gate.release();
+    await deleted;
+    await advance(SEND_INTERVAL_MS * 2);
+    expect(events()).toHaveLength(0);
+    expect(store.list().entries).toHaveLength(0);
+  });
+
+  it("posts nothing after Turn off and delete, and the answer still changes", async () => {
+    const { sender, events, state, fake, gate } = await listed();
+    const off = sender.setAnswer("dont_share", { forget: true });
+    state.client = fake.client;
+    gate.release();
+    expect(await off).toMatchObject({ ok: true });
+    await advance(SEND_INTERVAL_MS * 2);
+    expect(events()).toHaveLength(0);
+    expect(store.settings().sharing.answer).toBe("dont_share");
+    expect(store.list().entries).toHaveLength(0);
+  });
+
+  it("posts nothing after the support id is reset", async () => {
+    const { sender, events, state, fake, gate } = await listed();
+    const reset = sender.resetSupportId();
+    state.client = fake.client;
+    gate.release();
+    expect(await reset).toEqual({ ok: true });
+    expect(events()).toHaveLength(0);
+  });
+
+  it("does not count the dropped batch as a failure", async () => {
+    const { sender, state, fake, gate } = await listed();
+    const deleted = sender.deleting(async () => undefined);
+    state.client = fake.client;
+    gate.release();
+    await deleted;
+    expect(sender.status()).toEqual({ sending: false });
+  });
+
+  it("sends again after the delete, so entries recorded later still go", async () => {
+    const { sender, events, state, fake, gate } = await listed();
+    const deleted = sender.deleting(async () => fake.client.command({ type: "diagnostics_delete", ids: store.list().entries.map((entry) => entry.id) }));
+    state.client = fake.client;
+    gate.release();
+    await deleted;
+    record(1);
+    await advance(SEND_INTERVAL_MS);
+    expect(events()).toHaveLength(1);
+  });
+
+  it("posts nothing when the delete comes while the pass is in its forget step", async () => {
+    const { sender, events, state, fake } = setup();
+    // Connected before the entries, so the forget step and the send are due together.
+    sender.connected();
+    await share(sender);
+    record(2);
+    let release: () => void = () => undefined;
+    let held = false;
+    state.client = {
+      ...fake.client,
+      query: async (query: { type: string }) => {
+        if (query.type === "diagnostics_settings" && !held) {
+          held = true;
+          await new Promise<void>((done) => (release = done));
+        }
+        return fake.client.query(query as never);
+      },
+    } as unknown as EngineClient;
+    await advance(FIRST_SEND_MS);
+    expect(held).toBe(true);
+    const deleted = sender.deleting(async () => fake.client.command({ type: "diagnostics_delete", ids: store.list().entries.map((entry) => entry.id) }));
+    state.client = fake.client;
+    release();
+    await deleted;
+    await advance(SEND_INTERVAL_MS * 2);
+    expect(events()).toHaveLength(0);
+    expect(store.list().entries).toHaveLength(0);
+  });
+
+  it("lets a request that is already out finish when turning off with a forget request, and forgets after it", async () => {
+    const { sender, state, events, forgets, posts } = setup();
+    await share(sender);
+    record(2);
+    sender.connected();
+    let signal: AbortSignal | undefined;
+    let release: () => void = () => undefined;
+    state.reply = async (options) => {
+      if (options.expect === "ok") return ok<PostReply | null>(null);
+      signal = options.signal;
+      await new Promise<void>((done) => (release = done));
+      return ok<PostReply | null>({ id: "r_1", accepted: 2, dropped: 0 });
+    };
+    await advance(FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    const off = sender.setAnswer("dont_share", { forget: true });
+    await settle();
+    expect(signal?.aborted).toBe(false);
+    expect(forgets()).toHaveLength(0);
+    release();
+    expect(await off).toEqual({ ok: true, forget: "done" });
+    expect(posts.map((call) => call.url)).toEqual([TELEMETRY_URLS.events.href, TELEMETRY_URLS.forget.href]);
+    expect(Object.values(store.list().marks).map((mark) => mark.state)).toEqual(["sent", "sent"]);
+  });
+
+  it("cancels a request that has not been answered", async () => {
+    const { sender, state, events } = setup();
+    await share(sender);
+    record(1);
+    sender.connected();
+    let signal: AbortSignal | undefined;
+    state.reply = (options) => {
+      signal = options.signal;
+      return new Promise<PostResult>((done) => options.signal?.addEventListener("abort", () => done(err<PostFailure>({ kind: "network" }))));
+    };
+    await advance(FIRST_SEND_MS);
+    expect(events()).toHaveLength(1);
+    const deleted = sender.deleting(async () => undefined);
+    await deleted;
+    expect(signal?.aborted).toBe(true);
+    // No backoff, no refusal mark: the cancelled request is not the receiver's failure.
+    expect(sender.status()).toEqual({ sending: false });
+    expect(Object.keys(store.list().marks)).toHaveLength(0);
+  });
+});
+
 describe("stop", () => {
   it("ends the timers and waits for a batch in flight", async () => {
     const { sender, state, events } = setup();
