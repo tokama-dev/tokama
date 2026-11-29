@@ -79,7 +79,9 @@ describe("Settings > Agents", () => {
     expect($$(".agent-row .ag-ring")).toHaveLength(4);
     expect($(".agent-row .backend-mono")).toBeNull();
     expect(fake.query).toHaveBeenCalledWith({ type: "agents_list" });
-    expect($(".agents img, .agents svg image")).toBeNull();
+    expect($(".agents img:not(.backend-mark), .agents svg image")).toBeNull();
+    // The list rows carry no tool icon: that is the AI tool field's.
+    expect($(".agent-list-pane img, .agents-list img")).toBeNull();
   });
 
   it("shows an agent's record per model under Model, only for an agent with enough runs, and asks for usage only while Agents is open", async () => {

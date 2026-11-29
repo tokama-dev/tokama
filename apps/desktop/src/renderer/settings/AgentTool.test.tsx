@@ -90,10 +90,14 @@ describe("Settings > Agents: AI tool and model", () => {
     await open({ agents: list(agent("builder", "Builder")) });
     expect(fields().slice(0, 2)).toEqual(["AI tool", "Model"]);
     expect(fields()).not.toContain("Runs on");
-    expect(toolField().textContent).toBe("CCClaude Code▾");
+    // A tool is its official icon and its name, in the button and in each row; the agent has no tool mark.
+    expect(toolField().textContent).toBe("Claude Code▾");
+    expect(toolField().querySelector("img.backend-mark")).not.toBeNull();
+    expect($(".agent-row img")).toBeNull();
     expect($(".agent-tool-state")?.textContent).toContain("2.1.332 · ready");
     await click(toolField());
-    expect(options().map((option) => option.textContent)).toEqual(["✓CCClaude Code2.1.332 · ready", "CXCodex CLI0.172.0 · ready"]);
+    expect(options().map((option) => option.textContent)).toEqual(["✓Claude Code2.1.332 · ready", "Codex CLI0.172.0 · ready"]);
+    expect(options().every((option) => option.querySelector("img.backend-mark") !== null)).toBe(true);
   });
 
   it("lists the models of the tool, marks its default, and keeps a model the file names that the tool does not list", async () => {
@@ -109,7 +113,7 @@ describe("Settings > Agents: AI tool and model", () => {
     expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "builder", cliId: "codex-cli", model: "gpt-5-codex" });
     expect($(".agent-saved")?.textContent).toContain("Saved as your own copy. The built-in Builder is unchanged. Model set to gpt-5-codex, the default of Codex CLI.");
     // What was saved shows at once, with no wait for the agents to be read again, and no Save button.
-    expect(toolField().textContent).toBe("CXCodex CLI▾");
+    expect(toolField().textContent).toBe("Codex CLI▾");
     expect($$("button").filter((el) => el.textContent === "Save")).toEqual([]);
   });
 
@@ -131,7 +135,7 @@ describe("Settings > Agents: AI tool and model", () => {
     await click(toolField());
     await pickOption("Codex CLI");
     expect($(".agent-save-failed")?.textContent).toContain("Could not save: EACCES: permission denied");
-    expect(toolField().textContent).toBe("CCClaude Code▾");
+    expect(toolField().textContent).toBe("Claude Code▾");
     await click($(".agent-save-failed button"));
     expect(fake.command).toHaveBeenCalledTimes(2);
     expect($(".agent-save-failed")).toBeNull();

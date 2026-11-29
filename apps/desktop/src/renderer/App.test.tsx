@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionState, ToolsPathInfo, TokamaBridge } from "../shared/bridge.js";
 import { DEFAULT_DESKTOP_STATE } from "../shared/desktop-state.js";
 import { App } from "./App.js";
+import { BACKEND_IDS, backendOf } from "./brand/backends/index.js";
 import { brand } from "./brand/index.js";
 import { TIP_OPEN_MS } from "./shell/Rail.js";
 import { board, CONNECTED, fakeBridge } from "./testing/bridge.js";
@@ -227,7 +228,7 @@ describe("App shell", () => {
     expect($(".tool-tip")).toBeNull();
     expect($(".rail-tools")?.getAttribute("aria-current")).toBe("page");
     expect($('.rail button[aria-label="Board"]')?.hasAttribute("aria-current")).toBe(false);
-    expect($$(".ins-limit-tool").map((tool) => tool.textContent)).toEqual(["CCClaude CodeMAX", "CXCodex CLIPLUS", "OLOllama"]);
+    expect($$(".ins-limit-tool").map((tool) => tool.textContent)).toEqual(["Claude CodeMAX", "Codex CLIPLUS", "OLOllama"]);
     await click($('.rail button[aria-label="Board"]')!);
     expect(text(".main-header h1")).toBe("All work");
   });
@@ -438,6 +439,8 @@ describe("App engine health under New work", () => {
   });
 });
 
+const ownIcons = BACKEND_IDS.map((id) => backendOf(id).iconUrl);
+
 describe("App engine failure", () => {
   const failed: ConnectionState = {
     status: "failed",
@@ -456,8 +459,9 @@ describe("App engine failure", () => {
     expect(board.textContent).toContain(failed.reason);
     expect(board.textContent).toContain(failed.logPath);
     expect(board.querySelector("pre")?.textContent).toBe("Error: Cannot find module\n  at main.js:1");
-    // Tools are names and neutral monograms: the only image is the app's own mark.
-    expect($$("img")).toHaveLength(1);
+    expect($$("img:not(.backend-mark)")).toHaveLength(1);
+    // The rail's Insights button shows the Claude Code mark; it is not in the board area.
+    for (const mark of $$("img.backend-mark")) expect(ownIcons).toContain(mark.getAttribute("src"));
   });
 
   it("leaves out the log block when the tail is empty", async () => {

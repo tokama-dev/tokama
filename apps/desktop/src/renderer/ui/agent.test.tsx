@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { backendOf } from "../brand/backends/index.js";
 import { AgentChip, AgentName, agentHue, BackendMark } from "./agent.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,33 +43,59 @@ describe("AgentName", () => {
 });
 
 describe("BackendMark", () => {
-  it("is the tool's neutral monogram, named for assistive tech and as a hover title when it stands alone", () => {
-    act(() => root.render(<BackendMark cliId="codex-cli" named />));
-    expect(container.querySelector("img, svg")).toBeNull();
-    const mono = container.querySelector(".backend-mono")!;
-    expect(mono.textContent).toBe("CX");
-    expect(mono.getAttribute("role")).toBe("img");
-    expect(mono.getAttribute("aria-label")).toBe("Codex CLI");
-    expect(mono.getAttribute("title")).toBe("Codex CLI");
+  it("shows the tool's icon with its name for assistive tech when named", () => {
+    act(() => root.render(<BackendMark cliId="claude-code" named />));
+    const img = container.querySelector("img.backend-mark")!;
+    expect(img.getAttribute("alt")).toBe("Claude Code");
+    expect(img.getAttribute("src")).toBe(backendOf("claude-code").iconUrl);
+    expect(img.getAttribute("width")).toBe("12");
   });
 
-  it("hides from assistive tech, with no title, where the name is printed beside it", () => {
+  it("hides the icon from assistive tech when the name stands next to it", () => {
     act(() => root.render(<BackendMark cliId="claude-code" />));
-    const mono = container.querySelector(".backend-mono")!;
-    expect(mono.textContent).toBe("CC");
-    expect(mono.getAttribute("aria-hidden")).toBe("true");
-    expect(mono.hasAttribute("title")).toBe(false);
+    expect(container.querySelector("img.backend-mark")?.getAttribute("alt")).toBe("");
   });
 
-  it("keeps its name but drops the title when asked, for a mark inside something with its own tooltip", () => {
-    act(() => root.render(<BackendMark cliId="ollama" named hoverName={false} />));
+  it("draws an icon with wide clear space in a larger box that does not grow the row", () => {
+    act(() => root.render(<BackendMark cliId="codex-cli" size={16} />));
+    const img = container.querySelector<HTMLImageElement>("img.backend-mark")!;
+    expect(img.getAttribute("width")).toBe("24");
+    expect(img.style.getPropertyValue("--bm-pad")).toBe("-4px");
+  });
+
+  it("falls back to the monogram, named for assistive tech, for a tool without an icon", () => {
+    act(() => root.render(<BackendMark cliId="ollama" named />));
+    expect(container.querySelector("img")).toBeNull();
     const mono = container.querySelector(".backend-mono")!;
+    expect(mono.textContent).toBe("OL");
+    expect(mono.getAttribute("role")).toBe("img");
     expect(mono.getAttribute("aria-label")).toBe("Ollama");
-    expect(mono.hasAttribute("title")).toBe(false);
+    act(() => root.render(<BackendMark cliId="ollama" />));
+    expect(container.querySelector(".backend-mono")?.getAttribute("aria-hidden")).toBe("true");
+  });
+});
+
+describe("BackendMark hover name", () => {
+  it("titles an icon that stands alone with the tool's name, and a monogram too", () => {
+    act(() => root.render(<BackendMark cliId="claude-code" named />));
+    expect(container.querySelector("img.backend-mark")?.getAttribute("title")).toBe("Claude Code");
+    act(() => root.render(<BackendMark cliId="ollama" named />));
+    expect(container.querySelector(".backend-mono")?.getAttribute("title")).toBe("Ollama");
+  });
+
+  it("adds no title where the name is printed beside the icon", () => {
+    act(() => root.render(<BackendMark cliId="claude-code" />));
+    expect(container.querySelector("img.backend-mark")?.hasAttribute("title")).toBe(false);
   });
 });
 
 describe("AgentChip", () => {
+  it("draws no tool mark of its own: an agent is its name", () => {
+    act(() => root.render(<AgentChip agent={{ name: "Architect", hue: 1 }} />));
+    expect(container.querySelector("img, .backend-mono")).toBeNull();
+    expect(container.querySelector(".agent-chip")?.textContent).toBe("Architect");
+  });
+
   it("shows the name, grey unless coloured, and what the screen adds, with the screen's class", () => {
     act(() =>
       root.render(
@@ -84,12 +111,6 @@ describe("AgentChip", () => {
     expect(chip.textContent).toBe("ArchitectCC");
     act(() => root.render(<AgentChip agent={{ name: "Architect", hue: 1 }} coloured />));
     expect(container.querySelector(".agent-name")?.getAttribute("data-agent")).toBe("1");
-  });
-
-  it("draws no tool mark of its own: an agent is its name", () => {
-    act(() => root.render(<AgentChip agent={{ name: "Architect", hue: 1 }} />));
-    expect(container.querySelector(".backend-mono")).toBeNull();
-    expect(container.querySelector(".agent-chip")?.textContent).toBe("Architect");
   });
 
   it("cuts a long name with an ellipsis when asked", () => {

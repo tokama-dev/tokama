@@ -3,7 +3,7 @@
 // ones and Tokama itself stay neutral). The colour only ever tints the name's text. An agent is its own
 // icon and its name; the AI tool it runs on is a separate thing, marked by a neutral monogram.
 import type { AiCliId } from "@tokama/core";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { backendOf } from "../brand/backends/index.js";
 
 /** 1, 2 or 3 for the first three agents; "neutral" for later ones, unknown ones and Tokama. */
@@ -32,19 +32,27 @@ export function AgentName({ name, hue, coloured = false }: AgentNameProps) {
 }
 
 /**
- * The neutral two-letter monogram of an AI tool (CC, CX, OL). It marks the tool only, never an agent.
+ * The icon of an AI tool: its official icon, or its neutral monogram when it has none (Ollama). It marks
+ * the tool only, never an agent.
  * `named` gives the mark the tool's name for assistive tech and as a hover title, because the mark then
  * stands alone; leave it off when the name stands next to it. `hoverName` false keeps the accessible name
  * but drops the title, for a mark inside something that opens its own tooltip.
+ * `size` is in px and stays below the app's own mark (22px in the rail).
  */
 export function BackendMark({ cliId, named = false, hoverName = named, size = 12 }: { readonly cliId: AiCliId; readonly named?: boolean; readonly hoverName?: boolean; readonly size?: 12 | 16 | 20 }) {
-  const { name, monogram } = backendOf(cliId);
+  const { name, monogram, iconUrl, iconScale } = backendOf(cliId);
+  if (iconUrl !== undefined) {
+    // A file with wide clear space is drawn in a larger box and pulled back with a negative margin, so the row keeps its height.
+    const box = Math.round(size * iconScale);
+    const style = box === size ? undefined : ({ "--bm-pad": `${(size - box) / 2}px` } as CSSProperties);
+    return <img className="backend-mark" src={iconUrl} alt={named ? name : ""} title={hoverName ? name : undefined} width={box} height={box} style={style} />;
+  }
   return named ? (
-    <span className="backend-mono mono" data-size={size} role="img" aria-label={name} title={hoverName ? name : undefined}>
+    <span className="backend-mono mono" role="img" aria-label={name} title={hoverName ? name : undefined}>
       {monogram}
     </span>
   ) : (
-    <span className="backend-mono mono" data-size={size} aria-hidden="true">
+    <span className="backend-mono mono" aria-hidden="true">
       {monogram}
     </span>
   );

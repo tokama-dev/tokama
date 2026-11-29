@@ -127,7 +127,8 @@
   overflow-wrap: anywhere;
 }
 
-.gs-detail .backend-mono {
+.gs-detail .backend-mark {
+  vertical-align: -2px;
   margin-right: var(--space-6);
 }
 

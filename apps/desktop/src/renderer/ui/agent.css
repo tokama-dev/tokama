@@ -22,35 +22,13 @@
   min-width: 0;
 }
 
-/* A tool's neutral monogram (ui/agent.tsx): two letters in a small plate. It marks the tool, never an agent. */
-.backend-mono {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
+/* A tool's icon (ui/agent.tsx) sets its own size; this only keeps it from shrinking and sits it on the text. */
+.backend-mark {
   flex: none;
-  min-width: 22px;
-  height: 16px;
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-sm);
-  background: var(--input);
-  border: 1px solid var(--hairline);
-  color: var(--text-2);
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.3px;
-  line-height: 1;
   vertical-align: text-bottom;
+  margin: var(--bm-pad, 0);
 }
 
-.backend-mono[data-size="12"] {
-  min-width: 18px;
-  height: 13px;
-  font-size: 8.5px;
-}
-
-.backend-mono[data-size="20"] {
-  min-width: 26px;
-  height: 20px;
-  font-size: 11px;
+.backend-mono {
+  flex: none;
 }

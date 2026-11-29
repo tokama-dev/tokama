@@ -335,9 +335,9 @@ describe("Insights: retries", () => {
     expect(text(".ins-sentence")).toBe("Retries took about 14% of the Claude Code weekly limit, 13% of what Tokama used there.");
     const rows = $$('.ins-retry [role="row"]:not(.ins-rank-head)').map((row) => [...row.querySelectorAll('[role="cell"]')].map((cell) => cell.textContent));
     expect(rows).toEqual([
-      ["pnpm test orders-api", "Plan and build · Build", "Local builder", "9 in 5 items", "CC~8%"],
-      ["pnpm e2e checkout-web", "Plan and build · Build", "Local builder", "4 in 2 items", "CC~4%"],
-      ["Reviewer asked for changes", "Plan and build · Build", "Local builder", "3 in 3 items", "CC~2%"],
+      ["pnpm test orders-api", "Plan and build · Build", "Local builder", "9 in 5 items", "~8%"],
+      ["pnpm e2e checkout-web", "Plan and build · Build", "Local builder", "4 in 2 items", "~4%"],
+      ["Reviewer asked for changes", "Plan and build · Build", "Local builder", "3 in 3 items", "~2%"],
     ]);
   });
 
@@ -352,10 +352,10 @@ describe("Insights: same step, different model", () => {
     render();
     const rows = $$('.ins-models [role="row"]:not(.ins-rank-head):not(.ins-model-title)').map((row) => [...row.querySelectorAll('[role="cell"]')].map((cell) => cell.textContent));
     expect(rows).toEqual([
-      ["CCsonnet", "46", "78% 36 of 46", "1.3", "~0.9%", "11 m"],
-      ["CCopus", "12", "92% 11 of 12", "1.1", "~2.2%", "14 m"],
-      ["CCsonnet", "31", "87% 27 of 31", "1.2", "~0.4%", "5 m"],
-      ["CChaiku", "9", "67% 6 of 9", "1.6", "~0.2%", "6 m"],
+      ["sonnet", "46", "78% 36 of 46", "1.3", "~0.9%", "11 m"],
+      ["opus", "12", "92% 11 of 12", "1.1", "~2.2%", "14 m"],
+      ["sonnet", "31", "87% 27 of 31", "1.2", "~0.4%", "5 m"],
+      ["haiku", "9", "67% 6 of 9", "1.6", "~0.2%", "6 m"],
     ]);
     expect(text(".ins-models")).toContain("Limit per run");
     expect(container.textContent).toContain("this is your history, not a test");
