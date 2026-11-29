@@ -447,7 +447,8 @@ jobs:
           # 4 macOS files, the .deb, the .rpm, latest-linux.yml, its signature and the merged sums.
           [ "$(find dist -mindepth 1 | wc -l)" -eq 9 ]
           # --verify-tag: the workflow never creates or moves a tag. The draft is the owner's to publish.
-          # The cask's two release-time lines, from the sums file the checks above just passed. The workflow holds no
+          gh release create "v$VERSION" --repo "$REPO" --draft --verify-tag --title "Tokama $VERSION" --notes-file notes/notes.md dist/*
+          # The cask's two release-time lines, from the sums file the checks above passed. The workflow holds no
           # write access to the tap; the owner updates Casks/tokama.rb after publishing the draft.
           dmg_sha256=$(awk -v f="Tokama-$VERSION-arm64.dmg" '$2 == f { print $1 }' dist/SHA256SUMS.txt)
           [ "${#dmg_sha256}" -eq 64 ]
@@ -459,4 +460,3 @@ jobs:
             echo "sha256 \"$dmg_sha256\""
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          gh release create "v$VERSION" --repo "$REPO" --draft --verify-tag --title "Tokama $VERSION" --notes-file notes/notes.md dist/*
