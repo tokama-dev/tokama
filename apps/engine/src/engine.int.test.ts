@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type ClientEvent, connect, type EngineClient, requestShutdown, stopEngine } from "@tokama/client";
 import { API_VERSION, err, manualClock, MAX_MESSAGE_BYTES, probeSocket, readEngineLock } from "@tokama/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -341,6 +341,57 @@ describe("engine service", () => {
     expect(await raw.next()).toMatchObject({ kind: "connection_error", code: "unauthorized" });
     await raw.closed;
     await handshaken(handle);
+  });
+
+  describe("self-check", () => {
+    /** A file that stands in for the engine's executable, and an engine that watches it on a clock the test moves. */
+    async function watching() {
+      const dir = tempEngineDir(cleanups);
+      const executable = join(dirname(dir), "tokama-engine");
+      writeFileSync(executable, "x");
+      const clock = manualClock(0);
+      const started = await startEngine({ dir, clock, selfCheck: { paths: [executable, join(dirname(dir), "never-made")], intervalMs: 20_000 } });
+      if (!started.ok) throw new Error(started.error.message);
+      cleanups.push(() => started.value.close());
+      return { handle: started.value, executable, clock };
+    }
+
+    it("shuts down cleanly when the executable is removed, at the second check, and leaves no lock, socket or token", async () => {
+      const { handle, executable, clock } = await watching();
+      const { socketPath, tokenPath, lockPath } = handle.endpoint;
+      expect(existsSync(lockPath)).toBe(true);
+      rmSync(executable);
+      clock.advance(20_000);
+      expect(existsSync(lockPath)).toBe(true);
+      clock.advance(20_000);
+      await handle.closed;
+      expect([socketPath, tokenPath, lockPath].filter((path) => existsSync(path))).toEqual([]);
+    });
+
+    it("keeps running when everything exists, and when the executable is missing for one check only", async () => {
+      const { handle, executable, clock } = await watching();
+      clock.advance(10 * 60_000);
+      rmSync(executable);
+      clock.advance(20_000);
+      writeFileSync(executable, "x");
+      clock.advance(10 * 60_000);
+      expect(existsSync(handle.endpoint.lockPath)).toBe(true);
+      await handshaken(handle);
+    });
+
+    it("shuts down when its home folder is removed, and does not make the home again", async () => {
+      const root = mkdtempSync(join(tmpdir(), "tk-home-"));
+      cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+      const home = join(root, "home");
+      mkdirSync(home, { mode: 0o700 });
+      const started = await startEngine({ dir: join(root, "run"), home, selfCheck: { paths: [home], intervalMs: 30 } });
+      if (!started.ok) throw new Error(started.error.message);
+      cleanups.push(() => started.value.close());
+      rmSync(home, { recursive: true, force: true });
+      await started.value.closed;
+      expect(existsSync(home)).toBe(false);
+      expect(existsSync(started.value.endpoint.socketPath)).toBe(false);
+    });
   });
 
   it("listens first and publishes its lock after: the socket the lock names accepts from the moment the lock exists", async () => {

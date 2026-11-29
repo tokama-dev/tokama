@@ -157,6 +157,7 @@ import { sampleMachineReport } from "./sample/machine.js";
 import { sampleHelperCalls, sampleHistory, sampleLogTotals, sampleOtherPlans, samplePlanSources, sampleUsageItems, sampleUsageRows } from "./sample/usage.js";
 import { ClaudeLogs, logReader } from "./claude-logs.js";
 import { type PlanSources, planSources, UsageService, usageItemsOf, usageRowsOf } from "./usage.js";
+import { type SelfCheckOptions, watchPaths } from "./self-check.js";
 import { MemoryItemStore } from "./store.js";
 import { workflowDetail, workflowEntries, type WorkflowFiles } from "./workflows.js";
 
@@ -227,6 +228,8 @@ export interface EngineOptions {
   readonly helloTimeoutMs?: number;
   /** How long shutdown waits for in-flight requests and open connections. Default 5 s. */
   readonly shutdownTimeoutMs?: number;
+  /** Shut down when one of these paths that exists at start is gone for two checks in a row, e.g. the app was uninstalled. Default: no check. */
+  readonly selfCheck?: SelfCheckOptions;
   readonly log?: (message: string) => void;
 }
 
@@ -1081,9 +1084,11 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   let resolveClosed = () => {};
   const closed = new Promise<void>((resolve) => (resolveClosed = resolve));
 
+  let stopSelfCheck = () => {};
   const shutdown = async () => {
     if (shuttingDown) return closed;
     shuttingDown = true;
+    stopSelfCheck();
     stopTicking?.();
     pushActivity = () => {};
     activity.close();
@@ -1119,6 +1124,16 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
 
   if (options.signal?.aborted) void shutdown();
   else options.signal?.addEventListener("abort", () => void shutdown(), { once: true });
+  if (options.selfCheck !== undefined && !shuttingDown) {
+    stopSelfCheck = watchPaths({
+      ...options.selfCheck,
+      clock,
+      onGone: (path) => {
+        log(`stopping: ${path} is gone`);
+        void shutdown();
+      },
+    });
+  }
 
   // Recovery can take seconds (a grace period per leftover tree). It runs once the socket answers,
   // so an engine starting meanwhile sees this one as live rather than its lock as stale.

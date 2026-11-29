@@ -544,9 +544,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const attemptDir = (stepId: StepId, attempt: number) => `attempts/${stepId}-${attempt}`;
   const itemPath = (itemId: ItemId, rel: string) => join(store.itemDir(itemId), ...rel.split("/"));
 
+  /** Makes the folder `rel` below the item's folder. Never the item's folder or anything above it: when the home was removed, nothing makes it again. */
+  const makeItemSubdir = (itemId: ItemId, rel: string): void => {
+    if (existsSync(store.itemDir(itemId))) mkdirSync(itemPath(itemId, rel), { recursive: true, mode: 0o700 });
+  };
+
   const writeItemFile = (itemId: ItemId, rel: string, text: string): void => {
     const path = itemPath(itemId, rel);
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    makeItemSubdir(itemId, dirname(rel));
     const written = replaceTextSync(path, text, 0o600);
     if (!written.ok) throw new Error(written.error.message);
   };
@@ -1107,7 +1112,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // messages as written, and one line per tool call.
     const dir = attemptDir(stepId, attempt);
     const transcriptPath = itemPath(item.id, `${dir}/transcript.txt`);
-    mkdirSync(dirname(transcriptPath), { recursive: true, mode: 0o700 });
+    makeItemSubdir(item.id, dir);
     const created = replaceTextSync(transcriptPath, "");
     let transcriptOk = created.ok;
     if (!created.ok) deps.log?.(`item ${item.id}: the transcript of step ${stepId} attempt ${attempt} was not saved: ${created.error.message}`);
@@ -1340,7 +1345,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // Ignored files go first, then setup installs them again from the protected lockfile.
     const cleaned = await git.cleanIgnored(worktree.path);
     if (!cleaned.ok) return fail(`Cannot remove ignored files before the checks: ${cleaned.error.message}`);
-    mkdirSync(itemPath(item.id, dir), { recursive: true, mode: 0o700 });
+    makeItemSubdir(item.id, dir);
     const setupCommand = setupOf(ctx);
     if (setupCommand !== undefined) {
       // Only git settings, hooks and the files under .tokama are checked here. A change to the lockfile, package.json or the setup script is judged after setup, when the tree is staged.

@@ -62,8 +62,10 @@ function makeFixture(files: Record<string, string>, { engine = false } = {}): st
   symlinkSync(realpathSync(join(REPO, "node_modules/@types/node")), join(root, "node_modules/@types/node"), "dir");
   const references = [{ path: "packages/core" }];
   if (engine) {
-    references.push({ path: "apps/engine" });
-    for (const rel of ["apps/engine/package.json", "apps/engine/tsconfig.json", "apps/engine/tsconfig.test.json"]) copyFromRepo(root, rel);
+    // The engine's tsconfig also references the client, so the fixture holds an empty one.
+    references.push({ path: "packages/client" }, { path: "apps/engine" });
+    for (const rel of ["packages/client/tsconfig.json", "packages/client/package.json", "apps/engine/package.json", "apps/engine/tsconfig.json", "apps/engine/tsconfig.test.json"]) copyFromRepo(root, rel);
+    write(root, "packages/client/src/index.ts", "export {};\n");
     mkdirSync(join(root, "apps/engine/node_modules/@tokama"), { recursive: true });
     symlinkSync("../../../../packages/core", join(root, "apps/engine/node_modules/@tokama/core"), "dir");
     // pnpm puts real files next to the links, e.g. .bin when a dependency has a bin.
@@ -405,7 +407,7 @@ describe("removal-test script", () => {
     async () => {
       // Control: the dependent does not use the adapter, so the adapter is removable.
       const removable = await runChecked(makeFixture({ ...sampleAdapter, "packages/core/src/index.ts": 'export const packageName = "@tokama/core";\nexport * from "./composition.js";\n', "packages/core/src/composition.ts": 'export { sampleName } from "./adapters/agent/sample/index.js";\n' }, { engine: true }));
-      expect(removable.output).toContain("checking packages/core, apps/engine");
+      expect(removable.output).toContain("checking packages/core, packages/client, apps/engine");
       expect(removable.output).toContain("ok    agent/sample");
       expect(removable.code).toBe(0);
 
