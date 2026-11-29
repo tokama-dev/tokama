@@ -6,7 +6,7 @@ import type { AiCliId, CliPlan, Setup, TemplateSummary, UsageReport } from "@tok
 import { formatDuration } from "../format/duration.js";
 import { clock, sameDay, stamp, weekday } from "../format/time.js";
 import { AI_CLIS, cliName, type CliIssue } from "../model.js";
-import { markOf, type Tone as StatusTone } from "../ui/status.js";
+import { BADGE_SYMBOLS, type BadgeSymbol, markOf, type Tone as StatusTone } from "../ui/status.js";
 
 /** A window at or above this share of its limit is high, then near it. */
 export const HIGH = 60;
@@ -54,7 +54,7 @@ export const LEVEL_TONE: Readonly<Record<Level, "pass" | Tone>> = { ok: "pass", 
 /** The word beside the percentage; ok needs none. */
 export const LEVEL_WORD: Readonly<Record<Level, string | undefined>> = { ok: undefined, high: "high", near: `${WARN} near limit`, limit: `${FAIL} at limit` };
 /** The mark a tool's ring carries at the level: "!" near the limit, "✕" at it; none below. */
-export const LEVEL_MARK: Readonly<Record<Level, "!" | "✕" | undefined>> = { ok: undefined, high: undefined, near: "!", limit: "✕" };
+export const LEVEL_MARK: Readonly<Record<Level, BadgeSymbol | undefined>> = { ok: undefined, high: undefined, near: BADGE_SYMBOLS.warning, limit: BADGE_SYMBOLS.failed };
 /** The level for a screen reader, after the percentage. */
 export const LEVEL_SPOKEN: Readonly<Record<Level, string>> = { ok: "ok", high: "high", near: "near limit", limit: "at limit" };
 

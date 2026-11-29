@@ -4,6 +4,7 @@
 // StatusCounts: a row of symbol-and-count badges, such as a sidebar row's "⏸ 2 ✕ 1", with their
 // words for screen readers and in a tooltip.
 import { type CSSProperties, useId } from "react";
+import type { BadgeSymbol } from "./status.js";
 import { Tooltip } from "./Tooltip.js";
 import { useHostTip } from "./useTip.js";
 
@@ -12,7 +13,7 @@ export interface BadgeProps {
   /** Amber asks you to act; red is a meter's level (an AI tool near or at its limit). */
   readonly tone: "warn" | "fail";
   /** A mark in place of the count: "!", or "✕" for a limit reached. */
-  readonly symbol?: "!" | "✕" | undefined;
+  readonly symbol?: BadgeSymbol | undefined;
 }
 
 /** Nothing at zero; 1 to 9, then 9+. Hidden from screen readers: the button's label carries the exact count. */

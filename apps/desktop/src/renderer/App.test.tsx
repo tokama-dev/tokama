@@ -72,7 +72,7 @@ describe("App shell", () => {
     expect($(".tool-tip")).toBeNull();
     await act(async () => $$(".rail-tool")[1]!.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
     const tip = $(".tool-tip")!;
-    expect($$(".rail-tool")[1]!.getAttribute("aria-describedby")).toBe(tip.id);
+    expect($$(".rail-tool")[1]!.hasAttribute("aria-describedby")).toBe(false);
     expect([...tip.querySelectorAll('[role="meter"]')].map((meter) => meter.getAttribute("aria-label"))).toEqual(["Weekly window"]);
     expect(tip.querySelector(".it-aside")?.textContent).toBe("data 34 m old");
     expect($$(".rail .badge").map((badge) => [badge.getAttribute("data-tone"), badge.textContent])).toEqual([
