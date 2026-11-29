@@ -29,9 +29,10 @@ describe("sample usage", () => {
     const rows = sampleUsageRows(setup, [], NOW);
     const today = summarizeUsage({ rows, helperCalls: sampleHelperCalls(NOW), now: NOW, clis: [] }).today;
     expect(today.map((tool) => [tool.cliId, tool.helperCalls])).toEqual([["claude-code", 2], ["codex-cli", 0], ["ollama", 0]]);
-    const [claude, codex] = today;
-    const shared = claude!.items.filter((item) => codex!.items.some((other) => other.itemId === item.itemId));
-    expect(shared.length).toBeGreaterThan(0);
+    // An item with calls today on both tools, found in the calls, not in the tools' top-3 lists.
+    const toolsOf = new Map<string, Set<string>>();
+    for (const { itemId, call } of rows) if (localDate(call.endedAt) === localDate(NOW)) toolsOf.set(itemId, (toolsOf.get(itemId) ?? new Set()).add(call.cliId));
+    expect([...toolsOf.values()].some((tools) => tools.has("claude-code") && tools.has("codex-cli"))).toBe(true);
   });
 
   describe("the items", () => {

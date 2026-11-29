@@ -66,6 +66,8 @@ describe("summarizeUsage", () => {
       row(ITEM_A, call({ endedAt: at(0, 11), agentId: agent("builder") })),
       // The same item on the second CLI, with another agent.
       row(ITEM_A, call({ endedAt: at(0, 12), agentId: agent("reviewer"), cliId: "codex-cli", tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 } })),
+      // An agent whose tool changed during the day: `architect` ran on Claude Code, then on Codex CLI.
+      row(ITEM_A, call({ endedAt: at(0, 13), cliId: "codex-cli", tokens: { input: 5, output: 5, cacheRead: 0, cacheWrite: 0 } })),
       // Just before midnight: yesterday, not today.
       row(ITEM_A, call({ endedAt: new Date(2025, 9, 19, 23, 59).getTime(), tokens: MILLION })),
     ];
@@ -83,11 +85,11 @@ describe("summarizeUsage", () => {
         cliId: "codex-cli",
         items: [
           { itemId: ITEM_B, title: "Slow query", agents: ["reviewer"], tokens: 1_000_000, durationMs: 60_000 },
-          { itemId: ITEM_A, title: "Add order export", agents: ["reviewer"], tokens: 30, durationMs: 60_000 },
+          { itemId: ITEM_A, title: "Add order export", agents: ["reviewer", "architect"], tokens: 40, durationMs: 120_000 },
         ],
         itemCount: 2,
-        tokens: { input: 1_000_010, output: 20, cacheRead: 0, cacheWrite: 0 },
-        durationMs: 120_000,
+        tokens: { input: 1_000_015, output: 25, cacheRead: 0, cacheWrite: 0 },
+        durationMs: 180_000,
         helperCalls: 0,
       },
     ]);
