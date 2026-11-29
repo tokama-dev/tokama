@@ -230,11 +230,12 @@ function createWindow(store: DesktopStore, reporter: Reporter): BrowserWindow {
   trackWindow(window, store);
   window.on("unresponsive", () => reporter.report({ type: "warning", source: "renderer", code: "renderer_unresponsive" }));
   if (background) {
-    // A background test run never takes focus and shows nothing: the window is on screen but fully transparent and
-    // click-through, and never active. A window that was never ordered in seems to get no frames on the macOS
+    // A background test run never takes focus and shows nothing: the window is on screen but almost fully transparent
+    // and click-through, and never active. Not exactly 0: a fully transparent window may count as hidden to the
+    // occlusion tracking, which stops its animations. A window that was never ordered in seems to get no frames on the macOS
     // runner at times: animations and screenshots stalled for seconds. Maximizing or full-screening would show
     // it for real, so they are left out.
-    window.setOpacity(0);
+    window.setOpacity(0.01);
     window.setIgnoreMouseEvents(true);
     window.once("ready-to-show", () => window.showInactive());
   } else {

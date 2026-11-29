@@ -286,6 +286,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
       page = await app.firstWindow({ timeout: START_TIMEOUT_MS });
       page.setDefaultTimeout(ACTION_TIMEOUT_MS);
       await page.waitForLoadState("load");
+      await traceVisibility(name, app, page);
       const restart = async (whileClosed?: () => void): Promise<Session> => {
         // A close that hangs fails the test here too: no silent fallback.
         const closeFailure = app === undefined ? undefined : await closeApp(app, name, tmp);
@@ -295,6 +296,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
         page = await app.firstWindow({ timeout: START_TIMEOUT_MS });
         page.setDefaultTimeout(ACTION_TIMEOUT_MS);
         await page.waitForLoadState("load");
+        await traceVisibility(name, app, page);
         const next = sessionOf(app, page, engineDir, tmp, restart);
         await connected(next);
         return next;
@@ -330,6 +332,17 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
     // Reached only when the flow passed: a failed one has thrown already.
     if (closeFailure !== undefined) throw new Error(closeFailure);
   });
+}
+
+/** Records once per launched app whether the window counts as visible, in the main process and in the page, so the CI log shows an occluded window. */
+async function traceVisibility(name: string, app: ElectronApplication, page: Page): Promise<void> {
+  try {
+    const shown = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible());
+    const seen = await page.evaluate(() => ({ visibilityState: document.visibilityState, hidden: document.hidden }));
+    trace(name, `window isVisible=${String(shown)} visibilityState=${seen.visibilityState} hidden=${String(seen.hidden)}`);
+  } catch (error) {
+    trace(name, `visibility check failed: ${String(error).split("\n")[0]}`);
+  }
 }
 
 async function launch(tmp: string, baseDir: string, output: string[], mode: EngineMode, extraEnv: FlowOptions["env"]): Promise<ElectronApplication> {
