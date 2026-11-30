@@ -85,7 +85,7 @@ describe("WorkflowsPage", () => {
     expect($$(".tp-loop-label").map((el) => el.textContent)).toEqual(["checks fail · retry, up to 3", "changes asked · back to Build, up to 3"]);
     expect($$(".tp-steps-row").map((row) => $$cells(row))).toEqual([
       ["1Plan", "AgentArchitect · ", "Done whenyou approve", "Sendsrepo + diff", "If it failsask you"],
-      ["2Build", "AgentLocal builder · ", "Done whenchecks pass", "Sendsnothing", "If it failsretry, up to 3"],
+      ["2Build", "AgentLocal builder · ", "Done whenchecks pass", "Sendslocal", "If it failsretry, up to 3"],
       ["3Review", "AgentReviewer · ", "Done whenit approves", "Sendsrepo + diff", "If it failsback to Build, up to 3"],
     ]);
     // The Steps table shows the tool as its icon alone, a tab stop named by the tool; no tool name is written beside it.
