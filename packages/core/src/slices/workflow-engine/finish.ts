@@ -226,7 +226,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
     if (changed.length === 0) return undefined;
     const settings = await sharedGitSettings(git, repo.path);
     return {
-      detail: "The repo's git config or hooks changed since the item started. Tokama merges or pushes only with the ones it started with, or with changes you say you made.",
+      detail: "The repo's git config or hooks changed since the item started (a step's install can do this, for example husky). Tokama merges or pushes only with the ones it started with, or with changes you say you made.",
       reason: "steering_changed",
       changes: describeGitChanges(changed, baseline.settings, settings.ok ? settings.value : undefined),
       gitDigest: digestOf(now),

@@ -63,13 +63,6 @@ const WORKFLOW_VERSION = z.string().regex(/^[0-9a-f]{8}$/, "must be 8 hex charac
 
 export const DecisionChoiceSchema = z.strictObject({ id: z.string().min(1).max(64), label: z.string().min(1).max(64) });
 
-/** One protected path as a tree holds it; a null blob is a deletion. Approving covers exactly this. */
-export const CoveredPathSchema = z.strictObject({
-  path: z.string().min(1).max(500),
-  mode: z.string().regex(/^[0-7]{6}$/, "must be a git file mode"),
-  blob: GIT_ID.nullable(),
-});
-
 /** The workflow as the item started with it; later edits to the file do not change the item. */
 export const WorkflowSnapshotSchema = z.strictObject({
   /** SHA-256 of the record's canonical JSON (keys sorted). */
@@ -131,9 +124,9 @@ const ReadCopyRemovedSchema = z.strictObject({ type: z.literal("read_copy_remove
 /** What an item that ended stopped or failed left in its worktree: commits ahead of the base commit, and files not committed. Follows the item's end. */
 const WorktreeKeptSchema = z.strictObject({ type: z.literal("worktree_kept"), commits: z.int().nonnegative(), files: z.int().nonnegative() });
 /**
- * The item's protected baseline, taken once after setup passed at Start: SHA-256 over the files
- * that steer Tokama (git config entries, hooks, attributes, HEAD, `.tokama/`). Any later
- * difference stops the item. Recorded once per worktree; never replaced.
+ * The item's protected baseline, taken once after setup passed at Start: SHA-256 over git's own
+ * files (config entries, hooks, info files, HEAD). Finish compares the shared ones with it.
+ * Recorded once per worktree; never replaced.
  */
 const BaselineRecordedSchema = z.strictObject({ type: z.literal("baseline_recorded"), repoId: RepoIdSchema, protectedDigest: SHA256 });
 /** The item enters a step: the next one, the same one again, or an earlier one (`back`). */
@@ -215,8 +208,6 @@ const DecisionOpenedSchema = z.strictObject({
   stepId: StepIdSchema.optional(),
   choices: z.array(DecisionChoiceSchema).min(1).max(5),
   detail: z.string().min(1).max(500).optional(),
-  /** For a `tamper` question about paths: the exact content an approval covers. */
-  covers: z.array(CoveredPathSchema).min(1).max(200).optional(),
   /**
    * For a question about a whole tree (it changed after the checks, or was not reviewed), or a
    * step you approve: that tree.
@@ -432,7 +423,6 @@ export const StoredDecisionSchema = z.strictObject({
   askedAt: EpochMsSchema,
   choices: z.array(DecisionChoiceSchema),
   detail: z.string().optional(),
-  covers: z.array(CoveredPathSchema).optional(),
   tree: GIT_ID.optional(),
   change: ChangeSummarySchema.optional(),
   proposes: z.literal("no_change").optional(),
@@ -521,7 +511,6 @@ export const StoredItemSchema = z.strictObject({
 
 export type ReadRef = z.output<typeof ReadRefSchema>;
 export type DecisionChoice = z.output<typeof DecisionChoiceSchema>;
-export type CoveredPath = z.output<typeof CoveredPathSchema>;
 export type WorkflowSnapshot = z.output<typeof WorkflowSnapshotSchema>;
 export type ItemEventBody = z.output<typeof ItemEventBodySchema>;
 export type ItemEvent = z.output<typeof ItemEventSchema>;

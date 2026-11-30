@@ -2,7 +2,7 @@
 // and every refusal), Open PR (a push to a temp bare remote, with a stub gh), Discard, and a
 // restart while an action runs. No real remote or pull request is ever touched: origin names a
 // GitHub URL that the repo's own `insteadOf` sends to the bare repo, and gh is a shell script.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,7 +14,7 @@ import { protectedSet, sharedGitSettings } from "../integrity/index.js";
 import { ItemStore } from "../items/index.js";
 import { commitItem, createWorktree, originPushUrl, pushItem, stageItem, worktreePath } from "../worktrees/index.js";
 import { createFinisher, type FinishDeps } from "./finish.js";
-import { digestOf, steeringEntries } from "./protect.js";
+import { digestOf, steeringEntries, type SteeringEntry } from "./protect.js";
 
 const SLOW = { timeout: 30_000 };
 const HOST = "host_0190a000-0000-7000-8000-000000000001" as HostId;
@@ -114,7 +114,7 @@ beforeEach(async () => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** A done item whose agent wrote `files` in its worktree, committed by Tokama as the run loop does. */
-async function doneItem(files: Record<string, string> = { "greeting.txt": "hello world\n" }, workflow = WORKFLOW): Promise<StoredItem> {
+async function doneItem(files: Record<string, string> = { "greeting.txt": "hello world\n" }, workflow = WORKFLOW, olderEntries: SteeringEntry[] = []): Promise<StoredItem> {
   const created = store.create({ workflow, title: "Fix the greeting typo", text: "Fix the greeting", repoIds: [repo.id] });
   if (!created.ok) throw new Error(created.error.message);
   const id = created.value.id;
@@ -129,11 +129,12 @@ async function doneItem(files: Record<string, string> = { "greeting.txt": "hello
   const pushUrl = await originPushUrl(git, repo.path);
   const { branch, folder, baseCommit } = worktree.value;
   // The steering baseline, as the run loop writes it at Start.
-  const set = await protectedSet(git, { repoPath: repo.path, worktreePath: path, worktreeFolder: repo.worktreeFolder, baseCommit: worktree.value.baseCommit, branch: worktree.value.branch });
+  const set = await protectedSet(git, { worktreePath: path, branch: worktree.value.branch });
   if (!set.ok) throw new Error(set.error.message);
   const hashes = await set.value.hash();
   if (!hashes.ok) throw new Error(hashes.error.message);
-  const entries = steeringEntries(hashes.value, worktree.value.branch);
+  // An older engine also hashed the worktree's pattern files and `.tokama/`; its baselines hold those entries.
+  const entries = [...steeringEntries(hashes.value, worktree.value.branch), ...olderEntries].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   writeFileSync(join(store.itemDir(id), "baseline.json"), `${JSON.stringify(entries)}\n`);
   const settings = await sharedGitSettings(git, repo.path);
   if (settings.ok) writeFileSync(join(store.itemDir(id), "baseline-git.json"), `${JSON.stringify(settings.value)}\n`);
@@ -262,6 +263,17 @@ describe("Merge", () => {
     expect(await plain(repo.path, "rev-parse", "main")).toBe(item.worktrees[0]!.baseCommit);
   });
 
+  it("merges an item whose baseline an older engine wrote with worktree and .tokama entries", SLOW, async () => {
+    const older = [
+      { area: "worktree", path: ".gitattributes", category: "git", hash: "sha256:aa", key: "worktree:.gitattributes" },
+      { area: "repo", path: ".tokama/agents/builder.md", category: "tokama", hash: "sha256:bb", key: "repo:.tokama/agents/builder.md" },
+    ] as SteeringEntry[];
+    const item = await doneItem(undefined, WORKFLOW, older);
+    const done = await run(item, "merge");
+    expect(done.finish?.failed).toBeUndefined();
+    expect(done.finish?.merged).toBeDefined();
+  });
+
   it("refuses a merge or a push when the repo's git config or hooks changed after Start; Discard still runs", SLOW, async () => {
     const item = await doneItem();
     writeFileSync(join(repo.path, ".git", "hooks", "post-merge"), "#!/bin/sh\necho hi\n");
@@ -316,6 +328,19 @@ describe("Merge", () => {
     expect((await run(item, "merge")).finish?.failed?.detail).toMatch(/no readable record of the repo's git config and hooks/);
     rmSync(file);
     expect((await run(store.get(item.id)!, "merge")).finish?.failed?.detail).toMatch(/no readable record/);
+  });
+
+  it("refuses a merge when a file the git config includes was removed after Start, and no merge happens", SLOW, async () => {
+    const included = join(repo.path, ".git", "extra.inc");
+    writeFileSync(included, "[alias]\n\tst = status\n");
+    appendFileSync(join(repo.path, ".git", "config"), `[include]\n\tpath = ${included}\n`);
+    const item = await doneItem();
+    rmSync(included);
+    const merge = await run(item, "merge");
+    expect(merge.finish?.failed?.detail).toMatch(/Cannot read the repo's git config and hooks/);
+    expect(merge.finish?.failed?.reason).toBeUndefined();
+    expect(merge.finish?.merged).toBeUndefined();
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(item.worktrees[0]!.baseCommit);
   });
 
   it("does not walk the checkout: a deep ignored folder does not block a merge", SLOW, async () => {

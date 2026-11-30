@@ -565,12 +565,24 @@ describe("run loop: done_when", () => {
     expect(await plain(repo.path, "rev-parse", `${item(id).outcome?.commits?.[0]?.commit}^{tree}`)).toBe(approvedTree);
   });
 
-  it("you approve: a package file change asks about it before the approval", SLOW, async () => {
-    const loop = engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })]));
+  it("you approve: a test file, a lockfile, a CI file and a .tokama file change reach the approval with no other question", SLOW, async () => {
+    writeFileSync(join(repo.path, "app.test.ts"), "test('app', () => {});\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "a test");
+    const loop = engine(fakeRuntime([edits({ ...FIXED, "app.test.ts": "test('app', () => { /* changed */ });\n", "package-lock.json": "{}\n", ".github/workflows/ci.yml": "on: push\n", ".tokama/x.yml": "x\n" })]));
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve" }]));
-    expect(openDecision(id)).toMatchObject({ kind: "tamper", stepId: "change" });
-    await answer(loop, id, "approve", "tamper");
     expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "change" });
+    expect(item(id).decisions.map((d) => d.kind)).toEqual(["plan_approval"]);
+    expect(openDecision(id)?.change?.files).toBe(5);
+    const tree = openDecision(id)!.tree!;
+    expect(readFileSync(join(store.itemDir(id), `protected-${tree.slice(0, 12)}.txt`), "utf8").trim().split("\n").map((line) => line.split(" ")[1]).sort()).toEqual([
+      ".github/workflows/ci.yml",
+      ".tokama/x.yml",
+      "app.test.ts",
+      "package-lock.json",
+    ]);
+    await answer(loop, id, "approve");
+    expect(item(id).state).toBe("done");
   });
 
   it("reviewer approves: changes go back to build with the reviewer's words; build's attempt numbers continue; approve finishes", SLOW, async () => {
@@ -956,47 +968,23 @@ describe("run loop: start, safety and control", () => {
     expect(readFileSync(join(worktreeDir(id), "node_modules", ".bin", "runner"), "utf8")).toBe("grep -q fixed app.txt\n");
   });
 
-  it("tamper: a package file change asks with the paths; Approve runs the checks and finishes", SLOW, async () => {
-    const loop = engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })]));
+  it("protected files: a package, test config, lockfile, CI, .gitattributes and .tokama change run the checks and finish with no question", SLOW, async () => {
+    const edited = { ...FIXED, "package.json": "{}\n", "vitest.config.ts": "export default {};\n", "package-lock.json": "{}\n", ".github/workflows/ci.yml": "on: push\n", ".gitattributes": "*.txt -diff\n", ".tokama/x.yml": "x\n" };
+    const loop = engine(fakeRuntime([edits(edited)]));
     const id = await start(loop, workflow([BUILD_CHECKED]));
-    expect(openDecision(id)).toMatchObject({
-      kind: "tamper",
-      stepId: "build",
-      detail: expect.stringContaining("added package.json (package)"),
-      covers: [{ path: "package.json", mode: "100644", blob: expect.stringMatching(/^[0-9a-f]{40}$/) }],
-    });
-    // The attempt waits open; no check ran yet.
-    expect(item(id).steps[0]?.attempts[0]?.endedAt).toBeUndefined();
-    expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
-    await answer(loop, id, "approve");
     expect(item(id).state).toBe("done");
+    expect(item(id).decisions).toEqual([]);
+    expect(item(id).steps[0]?.attempts[0]?.checks.map((c) => c.passed)).toEqual([true]);
+    const tree = item(id).steps[0]!.attempts[0]!.tree!;
+    expect(readFileSync(join(store.itemDir(id), `protected-${tree.slice(0, 12)}.txt`), "utf8").trim().split("\n").map((line) => line.split(" ")[1]).sort()).toEqual([
+      ".gitattributes",
+      ".github/workflows/ci.yml",
+      ".tokama/x.yml",
+      "package-lock.json",
+      "package.json",
+      "vitest.config.ts",
+    ]);
     expect(await plain(repo.path, "show", `${item(id).outcome?.commits?.[0]?.commit}:package.json`)).toBe("{}");
-  });
-
-  it("tamper: the time the question waits does not use the budget", SLOW, async () => {
-    const loop = engine(fakeRuntime([edits({ ...WRONG, "package.json": "{}\n" }), edits(FIXED)]));
-    const id = await start(loop, workflow([BUILD_CHECKED], { budget: { timeMinutes: 1 } }));
-    expect(openDecision(id)?.kind).toBe("tamper");
-    clockOffset += 3_600_000;
-    await answer(loop, id, "approve");
-    // The checks failed on attempt 1; attempt 2 ran instead of a budget question.
-    expect(item(id).decisions.map((d) => d.kind)).toEqual(["tamper"]);
-    expect(item(id).state).toBe("done");
-  });
-
-  it("tamper: Stop on the question ends the item as stopped", SLOW, async () => {
-    const loop = engine(fakeRuntime([edits({ ...FIXED, "vitest.config.ts": "export default {};\n" })]));
-    const id = await start(loop, workflow([BUILD_CHECKED]));
-    await answer(loop, id, "stop");
-    expect(item(id)).toMatchObject({ state: "stopped", steps: [{ attempts: [{ result: "stopped" }] }] });
-  });
-
-  it("tamper: a .gitattributes change always stops the item, without running the checks", SLOW, async () => {
-    const loop = engine(fakeRuntime([edits({ ...FIXED, ".gitattributes": "*.txt filter=x\n" })]));
-    const id = await start(loop, workflow([BUILD_CHECKED]));
-    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("worktree:.gitattributes (git)") } });
-    expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
-    expect(openDecisions(item(id))).toEqual([]);
   });
 
   it("stop mid-step kills the call, records the attempt as stopped, and keeps the worktree", SLOW, async () => {
@@ -1056,27 +1044,6 @@ describe("run loop: start, safety and control", () => {
 });
 
 describe("run loop: restart", () => {
-  it("after a restart during a tamper question, the run failure wins and Retry step runs the step again", SLOW, async () => {
-    const first = engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })]));
-    const id = await start(first, workflow([BUILD_CHECKED]));
-    expect(openDecision(id)?.kind).toBe("tamper");
-
-    // A new engine on the same log: recovery ends the open attempt and asks Retry step / Stop.
-    store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store;
-    const second = engine(fakeRuntime([edits(FIXED)]));
-    const tamper = openDecisions(store.get(id)!).find((d) => d.kind === "tamper")!;
-    // Held until recovery is done, then answered.
-    expect((await second.resolveDecision(id, tamper.id, "approve")).ok).toBe(true);
-    await second.settled(id);
-    expect(openDecision(id)?.kind).toBe("run_failure");
-    await answer(second, id, "retry_step");
-    expect(item(id).steps[0]?.attempts.map((a) => [a.result, a.failure])).toEqual([
-      ["run_failed", "engine_restart"],
-      ["passed", undefined],
-    ]);
-    expect(item(id).state).toBe("done");
-  });
-
   it("picks up an item that was starting when the engine stopped", SLOW, async () => {
     const created = store.create({ workflow: workflow([BUILD_CHECKED]), title: "Fix it", text: "Fix it", repoIds: [repo.id] });
     if (!created.ok) throw new Error(created.error.message);
@@ -1091,55 +1058,63 @@ describe("run loop: protection", () => {
   const TAMPER_FILES = { "package.json": '{"scripts":{"test":"exit 0"}}\n', ".tokama/workflows/evil.yaml": "x\n", ".gitattributes": "*.txt -diff\n" };
   const commitOf = (id: ItemId) => item(id).outcome?.commits?.[0]?.commit;
 
-  it("a call that times out after changing Tokama's files stops the item; nothing is committed", SLOW, async () => {
+  it("a call that times out after changing protected files asks about the timeout only; nothing is committed", SLOW, async () => {
     const loop = engine(fakeRuntime([editsThenHangs(TAMPER_FILES), edits(FIXED)]), { guard: { turnCap: 150, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 300 } });
     const id = await start(loop, workflow([BUILD_CHECKED]));
-    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("worktree:.tokama/workflows/evil.yaml (tokama)") } });
+    expect(item(id).state).not.toBe("failed");
+    expect(item(id).decisions.map((d) => d.kind)).toEqual(["run_failure"]);
     expect(commitOf(id)).toBeUndefined();
   });
 
-  it("a call that crashes after changing package.json: Retry step asks about it before any check runs", SLOW, async () => {
+  it("a call that crashes after changing package.json: Retry step runs the checks with no question about it", SLOW, async () => {
     const loop = engine(fakeRuntime([editsThenCrashes({ "package.json": "{}\n" }), edits(FIXED)]));
     const id = await start(loop, workflow([BUILD_CHECKED]));
     await answer(loop, id, "retry_step", "run_failure");
-    expect(openDecision(id)).toMatchObject({ kind: "tamper", covers: [{ path: "package.json" }] });
-    expect(item(id).steps[0]?.attempts[1]?.checks).toEqual([]);
-  });
-
-  it("a check that writes Tokama's files stops the item, even when it fails and the step would retry", SLOW, async () => {
-    const evilCheck = "mkdir -p .tokama/workflows; echo x > .tokama/workflows/evil.yaml; echo '{}' > package.json; exit 3\n";
-    const runtime = fakeRuntime([edits({ "check.sh": evilCheck }), edits(FIXED)]);
-    const id = await start(engine(runtime), workflow([BUILD_CHECKED]));
-    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining(".tokama/workflows/evil.yaml") } });
-    expect(runtime.calls).toHaveLength(1);
-    // Stopped right after the checks, in the same attempt: no retry started.
-    expect(item(id).steps[0]?.attempts).toHaveLength(1);
-    expect(commitOf(id)).toBeUndefined();
-  });
-
-  it("files the setup command writes are judged in the staged tree before the checks", SLOW, async () => {
-    const setup = `${readFileSync(join(repo.path, "setup.sh"), "utf8")}echo 'export default {}' > vitest.config.ts; echo '{}' > package.json\n`;
-    const id = await start(engine(fakeRuntime([edits({ ...FIXED, "setup.sh": setup })])), workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
-    expect(openDecision(id)?.kind).toBe("tamper");
-    expect(openDecision(id)?.covers?.map((c) => c.path).sort()).toEqual(["package.json", "vitest.config.ts"]);
-    expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
-  });
-
-  it("an approval covers exactly the content it showed; a later change to the same path asks again", SLOW, async () => {
-    const loop = engine(fakeRuntime([edits({ ...WRONG, "package.json": "{}\n" }), edits({ ...FIXED, "package.json": '{"a":1}\n' })]));
-    const id = await start(loop, workflow([BUILD_CHECKED]));
-    await answer(loop, id, "approve");
-    // Attempt 1 ran its checks and failed; attempt 2 changed package.json again.
-    expect(item(id).steps[0]?.attempts).toHaveLength(2);
-    expect(openDecision(id)).toMatchObject({ kind: "tamper", covers: [{ path: "package.json" }] });
-    await answer(loop, id, "approve");
+    expect(item(id).decisions.map((d) => d.kind)).toEqual(["run_failure"]);
     expect(item(id).state).toBe("done");
   });
 
-  it("a change to the main repo's git config during the item stops it", SLOW, async () => {
+  it("a check that writes protected files does not stop the item; a failing one still retries the step", SLOW, async () => {
+    const evilCheck = "mkdir -p .tokama/workflows; echo x > .tokama/workflows/evil.yaml; echo '{}' > package.json; exit 3\n";
+    const runtime = fakeRuntime([edits({ "check.sh": evilCheck }), edits(FIXED)]);
+    const id = await start(engine(runtime), workflow([BUILD_CHECKED]));
+    expect(runtime.calls.length).toBeGreaterThan(1);
+    expect(item(id).steps[0]?.attempts.length).toBeGreaterThan(1);
+    expect(story(id)).not.toContain("steer Tokama");
+  });
+
+  it("files the setup command writes are listed from the staged tree, and the checks run", SLOW, async () => {
+    const setup = `${readFileSync(join(repo.path, "setup.sh"), "utf8")}echo 'export default {}' > vitest.config.ts; echo '{}' > package.json\n`;
+    const id = await start(engine(fakeRuntime([edits({ ...FIXED, "setup.sh": setup })])), workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
+    expect(item(id).state).toBe("done");
+    expect(item(id).decisions).toEqual([]);
+    const tree = item(id).steps[0]!.attempts[0]!.tree!;
+    expect(readFileSync(join(store.itemDir(id), `protected-${tree.slice(0, 12)}.txt`), "utf8")).toContain("vitest.config.ts (test-config)");
+  });
+
+  it("a change to the main repo's git config during the item does not stop it", SLOW, async () => {
     const loop = engine(fakeRuntime([after(() => appendFileSync(join(repo.path, ".git", "config"), "[core]\n\thooksPath = hooks\n"), edits(FIXED))]));
     const id = await start(loop, workflow([BUILD_CHECKED]));
-    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
+    expect(item(id)).toMatchObject({ state: "done" });
+    expect(commitOf(id)).toBeDefined();
+  });
+
+  it("a hook added to the main repo during the item does not stop it", SLOW, async () => {
+    const hook = () => writeFileSync(join(repo.path, ".git", "hooks", "post-merge"), "#!/bin/sh\ntrue\n");
+    const id = await start(engine(fakeRuntime([after(hook, edits(FIXED))])), workflow([BUILD_CHECKED]));
+    expect(item(id)).toMatchObject({ state: "done" });
+  });
+
+  it("a worktree .git file pointed at another repo stops the item before it stages, reads or commits there", SLOW, async () => {
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    const redirect: Behavior = async function* (call) {
+      writeFileSync(join(call.request.cwd, ".git"), `gitdir: ${elsewhere}\n`);
+      yield* edits(FIXED)(call);
+    };
+    const id = await start(engine(fakeRuntime([redirect])), workflow([BUILD_CHECKED]));
+    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("the worktree's .git file no longer points to this repo") } });
+    expect(commitOf(id)).toBeUndefined();
   });
 
   describe("a step that moves a branch or tag of other work", () => {
@@ -1315,42 +1290,42 @@ describe("run loop: protection", () => {
       expect(item(id).state).toBe("done");
     });
 
+    /** The item finished; Merge is refused once with the change listed, and "I made these changes" lets it through. */
+    const refusedAtFinish = async (loop: RunLoop, id: ItemId, what: string) => {
+      expect(item(id).state).toBe("done");
+      expect((await loop.finishItem(id, "merge")).ok).toBe(true);
+      await loop.settled(id);
+      expect(item(id).finish?.failed).toMatchObject({ action: "merge", reason: "steering_changed", changes: [{ what: expect.stringContaining(what) }] });
+      expect((await loop.acceptGitChanges(id)).ok).toBe(true);
+      expect((await loop.finishItem(id, "merge")).ok).toBe(true);
+      await loop.settled(id);
+      expect(item(id).finish?.merged).toBeDefined();
+    };
+
     it.each([
       ["a local path", "/srv/evil.git"],
       ["a transport helper", "ext::sh -c touch% pwned"],
       ["a file:// URL", "file:///srv/evil.git"],
-    ])("an agent setting the remote url to %s stops the item", SLOW, async (_kind, url) => {
+    ])("an agent setting the remote url to %s does not stop the item; Merge asks", SLOW, async (_kind, url) => {
       await plain(repo.path, "remote", "add", "origin", "https://example.invalid/orders-api.git");
       const setUrl = () => plain(repo.path, "remote", "set-url", "origin", url);
-      const id = await start(engine(fakeRuntime([after(setUrl, edits(FIXED))])), workflow([BUILD_CHECKED]));
-      expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
-      expect(commitOf(id)).toBeUndefined();
+      const loop = engine(fakeRuntime([after(setUrl, edits(FIXED))]));
+      await refusedAtFinish(loop, await start(loop, workflow([BUILD_CHECKED])), "remote.origin.url");
     });
 
-    it("an agent setting remote.origin.uploadpack stops the item", SLOW, async () => {
+    it("an agent setting remote.origin.uploadpack does not stop the item; Merge asks", SLOW, async () => {
       await plain(repo.path, "remote", "add", "origin", "https://example.invalid/orders-api.git");
       const uploadpack = () => plain(repo.path, "config", "remote.origin.uploadpack", "touch pwned");
-      const id = await start(engine(fakeRuntime([after(uploadpack, edits(FIXED))])), workflow([BUILD_CHECKED]));
-      expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
-      expect(commitOf(id)).toBeUndefined();
+      const loop = engine(fakeRuntime([after(uploadpack, edits(FIXED))]));
+      await refusedAtFinish(loop, await start(loop, workflow([BUILD_CHECKED])), "remote.origin.uploadpack");
     });
 
-    it("an agent editing a file the git config includes stops the item", SLOW, async () => {
+    it("an agent editing a file the git config includes does not stop the item; Merge asks", SLOW, async () => {
       const included = join(root, "shared.config");
       writeFileSync(included, "[core]\n\tpager = less\n");
       appendFileSync(sharedConfig(), `[include]\n\tpath = ${included}\n`);
-      const id = await start(engine(fakeRuntime([after(() => appendFileSync(included, "\tfsmonitor = touch pwned\n"), edits(FIXED))])), workflow([BUILD_CHECKED]));
-      expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
-      expect(commitOf(id)).toBeUndefined();
-    });
-
-    it("an included file that goes missing fails closed", SLOW, async () => {
-      const included = join(root, "shared.config");
-      writeFileSync(included, "[core]\n\tpager = less\n");
-      appendFileSync(sharedConfig(), `[include]\n\tpath = ${included}\n`);
-      const id = await start(engine(fakeRuntime([after(() => unlinkSync(included), edits(FIXED))])), workflow([BUILD_CHECKED]));
-      expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("could not be read") } });
-      expect(commitOf(id)).toBeUndefined();
+      const loop = engine(fakeRuntime([after(() => appendFileSync(included, "\tfsmonitor = touch pwned\n"), edits(FIXED))]));
+      await refusedAtFinish(loop, await start(loop, workflow([BUILD_CHECKED])), "config");
     });
 
     it.each([
@@ -1358,20 +1333,20 @@ describe("run loop: protection", () => {
       ["core.fsmonitor", "[core]\n\tfsmonitor = touch pwned\n"],
       ["filter.x.clean", '[filter "x"]\n\tclean = touch pwned\n'],
       ["include.path", "[include]\n\tpath = ../evil.config\n"],
-    ])("an agent setting %s after setup stops the item", SLOW, async (_key, content) => {
-      await huskySetup();
-      // The file the include names exists: a missing one fails closed (its own test).
+    ])("an agent setting %s after setup does not stop the item; Merge asks", SLOW, async (key, content) => {
+      // Setup runs again before the checks and would set core.hooksPath a second time, which git refuses: that key is tested without setup.
+      const withSetup = key !== "core.hooksPath" && key !== "include.path";
+      if (withSetup) await huskySetup();
+      // The file the include names exists: a missing one is a Finish refusal of its own.
       writeFileSync(join(repo.path, "evil.config"), "[core]\n\tpager = less\n");
       const loop = engine(fakeRuntime([after(() => appendFileSync(sharedConfig(), content), edits(FIXED))]));
-      const id = await start(loop, workflow([BUILD_CHECKED], { setup: "sh setup.sh" }));
-      expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
-      expect(commitOf(id)).toBeUndefined();
+      await refusedAtFinish(loop, await start(loop, workflow([BUILD_CHECKED], withSetup ? { setup: "sh setup.sh" } : {})), key.toLowerCase());
     });
 
-    it("a hooks file change still stops the item", SLOW, async () => {
+    it("a hooks file added during the item does not stop it; Merge asks", SLOW, async () => {
       const hook = () => writeFileSync(join(repo.path, ".git", "hooks", "pre-commit"), "#!/bin/sh\ntouch pwned\n");
-      const id = await start(engine(fakeRuntime([after(hook, edits(FIXED))])), workflow([BUILD_CHECKED]));
-      expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("added git:hooks/pre-commit (git)") } });
+      const loop = engine(fakeRuntime([after(hook, edits(FIXED))]));
+      await refusedAtFinish(loop, await start(loop, workflow([BUILD_CHECKED])), "hook pre-commit added");
     });
 
     it("after a restart, the recorded baseline is used, never a new one", SLOW, async () => {
@@ -1385,8 +1360,8 @@ describe("run loop: protection", () => {
       const second = engine(fakeRuntime([]));
       await second.ready;
       await answer(second, id, "approve");
-      expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("modified git:config (git)") } });
       expect(item(id).worktrees[0]!.protectedDigest).toBe(digest);
+      await refusedAtFinish(second, id, "core.fsmonitor");
       expect(story(id).filter((line) => line === "baseline_recorded")).toHaveLength(1);
     });
   });
@@ -1571,24 +1546,6 @@ describe("run loop: review fixes", () => {
     expect(item(id)).toMatchObject({ state: "done", outcome: { commits: [{ commit }] } });
   });
 
-  for (const order of [["run_failure", "tamper"], ["tamper", "run_failure"]] as const) {
-    it(`a tamper question and a run failure across two restarts, answered ${order.join(" then ")}, do not get stuck`, SLOW, async () => {
-      const id = await start(engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" })])), workflow([BUILD_CHECKED]));
-      expect(openDecision(id)?.kind).toBe("tamper");
-      const restart = async () => {
-        store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store;
-        const loop = engine(fakeRuntime([edits(FIXED)]));
-        await loop.ready;
-        return loop;
-      };
-      const choiceFor = { run_failure: "retry_step", tamper: "approve" } as const;
-      let loop = await restart();
-      await answer(loop, id, choiceFor[order[0]], order[0]);
-      loop = await restart();
-      await answer(loop, id, choiceFor[order[1]], order[1]);
-      expect(item(id).state).toBe("done");
-    });
-  }
 });
 
 describe("run loop: item diff", () => {
@@ -1707,7 +1664,7 @@ describe("run loop: item diff", () => {
     await hanging.settled(started.value);
   });
 
-  it("a stopped item with its worktree left: what is in the worktree now; refused once the files that steer git there changed", SLOW, async () => {
+  it("a stopped item with its worktree left: what is in the worktree now; refused once its .git file points elsewhere", SLOW, async () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));
     const loop = engine(fakeRuntime([hangs(() => running())]));
@@ -1731,6 +1688,8 @@ describe("run loop: item diff", () => {
     expect(await plain(worktreeDir(id), "diff", "--cached", "--name-only")).toBe("");
 
     writeFileSync(join(worktreeDir(id), ".gitattributes"), "*.txt filter=x\n");
+    expect((await loop.itemDiff(id)).ok).toBe(true);
+    writeFileSync(join(worktreeDir(id), ".git"), `gitdir: ${join(root, "elsewhere")}\n`);
     expect(await loop.itemDiff(id)).toMatchObject({ ok: false, error: { code: "invalid_state", message: expect.stringContaining("so Tokama does not read it") } });
 
     rmSync(worktreeDir(id), { recursive: true, force: true });
@@ -1879,11 +1838,9 @@ describe("run loop: what the step's agent says", () => {
     ]);
   });
 
-  it("a step that carries on after a tamper question reads the reply from its file: the attempt still records the headline", SLOW, async () => {
+  it("a step that changes a protected file still records the headline of its reply", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "package.json": "{}\n" }, "Done.\nHEADLINE: Fixed app.txt.")]));
     const id = await start(loop, workflow([BUILD_CHECKED]));
-    expect(openDecision(id)?.kind).toBe("tamper");
-    await answer(loop, id, "approve");
     expect(logged(id)).toEqual([["build#1", "passed", "Fixed app.txt."]]);
   });
 
@@ -2584,13 +2541,26 @@ describe("the repo's setup command", () => {
     expect(item(id).steps[0]!.attempts[0]!.setup).toBeUndefined();
   });
 
-  it("a change to the files that steer Tokama stops the item before the setup before the checks runs", SLOW, async () => {
+  it("a moved .git pointer stops the item before the setup before the checks runs", SLOW, async () => {
+    const counter = await countingSetup([]);
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere);
+    const redirect: Behavior = async function* (call) {
+      writeFileSync(join(call.request.cwd, ".git"), `gitdir: ${elsewhere}\n`);
+      yield* edits(FIXED)(call);
+    };
+    const id = await start(engine(fakeRuntime([redirect])), workflow([BUILD_CHECKED]));
+    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining(".git file no longer points to this repo") } });
+    // Only the run at Start happened.
+    expect(runsOf(counter)).toBe(1);
+  });
+
+  it("a hook added during the item does not stop it before the setup before the checks runs", SLOW, async () => {
     const counter = await countingSetup([]);
     const hook = () => writeFileSync(join(repo.path, ".git", "hooks", "pre-commit"), "#!/bin/sh\ntouch pwned\n");
     const id = await start(engine(fakeRuntime([after(hook, edits(FIXED))])), workflow([BUILD_CHECKED]));
-    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("added git:hooks/pre-commit (git)") } });
-    // Only the run at Start happened.
-    expect(runsOf(counter)).toBe(1);
+    expect(item(id).state).toBe("done");
+    expect(runsOf(counter)).toBe(2);
   });
 
   // On Linux a killed Claude Code call leaves empty read-only files at its sandbox's placeholder paths; staging sweeps them, with a setup command in the run too.
