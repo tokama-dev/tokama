@@ -196,6 +196,9 @@ export interface ListQuery {
   readonly limit: number;
 }
 
+/** A stopped item that still has files on disk, as the engine's on_disk group lists it. */
+const keptOnDisk = (item: ItemRecord): boolean => item.state === "stopped" && item.onDisk !== undefined;
+
 /** The engine's board answer over these items: the open ones, and the finished ones counted by day, workflow and repos. */
 export function board(all: readonly ItemRecord[]): { items: ItemRecord[]; counts: BoardCount[] } {
   const counts = new Map<string, BoardCount>();
@@ -204,8 +207,8 @@ export function board(all: readonly ItemRecord[]): { items: ItemRecord[]; counts
     if (bucket !== "done" && bucket !== "failed" && bucket !== "stopped") continue;
     const day = localDay(item.createdAt);
     const key = JSON.stringify([day, item.workflowId, item.repoIds]);
-    const row = counts.get(key) ?? { day, workflowId: item.workflowId, repoIds: item.repoIds, done: 0, failed: 0, stopped: 0 };
-    counts.set(key, { ...row, [bucket]: row[bucket] + 1 });
+    const row = counts.get(key) ?? { day, workflowId: item.workflowId, repoIds: item.repoIds, done: 0, failed: 0, stopped: 0, stoppedOnDisk: 0 };
+    counts.set(key, { ...row, [bucket]: row[bucket] + 1, stoppedOnDisk: row.stoppedOnDisk + (keptOnDisk(item) ? 1 : 0) });
   }
   return { items: all.filter(isOpen), counts: [...counts.values()] };
 }
@@ -216,7 +219,7 @@ export function itemList(all: readonly ItemRecord[], query: ListQuery) {
   const text = (query.q ?? "").trim().toLowerCase();
   const finished = query.group === "done" || query.group === "failed" || query.group === "stopped";
   const matching = all
-    .filter((item) => groupOf(item) === query.group)
+    .filter((item) => (query.group === "on_disk" ? keptOnDisk(item) : groupOf(item) === query.group))
     .filter((item) => !finished || query.since === undefined || localDay(item.createdAt) >= query.since)
     .filter((item) => !finished || query.endedAfter === undefined || (item.outcome?.at ?? -1) >= query.endedAfter)
     .filter((item) => query.repo === undefined || (item.repoIds as readonly string[]).includes(query.repo))

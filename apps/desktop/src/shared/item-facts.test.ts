@@ -1,6 +1,6 @@
 import type { ItemRecord } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { checkAttempts, checksOf, checksWords, doneFacts, factsOf, failedFacts, failureLine, finishedLine } from "./item-facts.js";
+import { checkAttempts, checksOf, checksWords, doneFacts, factsOf, failedFacts, failureLine, finishedLine, onDiskFacts, stoppedAtWords } from "./item-facts.js";
 
 const check = (command: string, passed = true) => ({ command, passed, exitCode: passed ? 0 : 1 });
 const attempt = (n: number, checks: ReturnType<typeof check>[], fields: Record<string, unknown> = {}) => ({ attempt: n, result: checks.every((c) => c.passed) ? "passed" : "failed", checks, ...fields });
@@ -161,5 +161,39 @@ describe("factsOf", () => {
     expect(factsOf(item({ state: "failed", steps: [step("Build", "failed", { detail: "x" })] })).map((fact) => fact.text)).toEqual(["x", "stopped at Build, step 1 of 1"]);
     expect(factsOf(item({ state: "running" }))).toEqual([]);
     expect(factsOf(item({ state: "stopped" }))).toEqual([]);
+  });
+});
+
+describe("onDiskFacts", () => {
+  const texts = (onDisk: object | undefined) => onDiskFacts({ onDisk } as never).map((fact) => fact.text);
+
+  it("says the commits and files not committed, then the worktree with its branch", () => {
+    expect(texts({ worktree: { branch: "tokama/00000021", commits: 1, uncommittedFiles: 3 }, readCopies: [] })).toEqual(["1 commit · 3 files not committed", "worktree kept · tokama/00000021"]);
+    expect(texts({ worktree: { branch: "tokama/00000021", commits: 2, uncommittedFiles: 0 }, readCopies: [] })).toEqual(["2 commits", "worktree kept · tokama/00000021"]);
+    expect(texts({ worktree: { branch: "tokama/00000021", commits: 0, uncommittedFiles: 1 }, readCopies: [] })).toEqual(["1 file not committed", "worktree kept · tokama/00000021"]);
+  });
+
+  it("says no changes for a worktree that was read and is clean, and nothing of changes when they could not be read", () => {
+    expect(texts({ worktree: { branch: "tokama/00000020", commits: 0, uncommittedFiles: 0 }, readCopies: [] })).toEqual(["no changes", "worktree kept · tokama/00000020"]);
+    expect(texts({ worktree: { branch: "tokama/00000020" }, readCopies: [] })).toEqual(["worktree kept · tokama/00000020"]);
+  });
+
+  it("says only the read copies kept when there is no worktree, one or many, and adds them after the worktree", () => {
+    const copy = (repoId: string) => ({ repoId, reason: "changed", files: 2 });
+    expect(texts({ readCopies: [copy("payments-api")] })).toEqual(["1 read copy kept"]);
+    expect(texts({ readCopies: [copy("payments-api"), copy("ledger")] })).toEqual(["2 read copies kept"]);
+    expect(texts({ worktree: { branch: "tokama/00000020", commits: 0, uncommittedFiles: 0 }, readCopies: [copy("payments-api")] })).toEqual(["no changes", "worktree kept · tokama/00000020", "1 read copy kept"]);
+  });
+
+  it("says nothing when nothing is left", () => {
+    expect(texts(undefined)).toEqual([]);
+    expect(texts({ readCopies: [] })).toEqual([]);
+  });
+});
+
+describe("stoppedAtWords", () => {
+  it("names the step the item stopped in, and nothing for an item with no step", () => {
+    expect(stoppedAtWords(item({ state: "stopped", steps: [step("Plan", "passed"), step("Build", "stopped"), step("Verify", "pending")] }))).toBe("stopped at Build, step 2 of 3");
+    expect(stoppedAtWords(item({ state: "stopped" }))).toBeUndefined();
   });
 });

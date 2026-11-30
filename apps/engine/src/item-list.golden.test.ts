@@ -14,10 +14,11 @@ describe("the work list over the fixture items", () => {
   const actual = answers(
     items,
     (query, names) => listPage(items, query, names),
-    // The golden rows have no stopped count; with no stopped item it is always 0.
+    // The golden rows have no stopped counts; with no stopped item they are always 0.
     (firstDay, budget) =>
-      boardCounts(items, firstDay, budget).map(({ stopped, ...row }) => {
+      boardCounts(items, firstDay, budget).map(({ stopped, stoppedOnDisk, ...row }) => {
         expect(stopped).toBe(0);
+        expect(stoppedOnDisk).toBe(0);
         return row;
       }) as never,
   );

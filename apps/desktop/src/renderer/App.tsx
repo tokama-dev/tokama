@@ -285,6 +285,12 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     void bridge.saveLayout({ lastView: views.view, lastFilter: views.filter, collapsedSections }).catch(() => undefined);
   }, [bridge, setup, views.view, views.filter, views.collapsed]);
   const save = (patch: Parameters<TokamaBridge["saveLayout"]>[0]) => void bridge.saveLayout(patch).catch(() => undefined);
+  // Whether the group "Stopped · still on disk" is closed to its one line; remembered.
+  const [stoppedClosed, setStoppedClosed] = useState(initial.stoppedClosed === true);
+  const closeStopped = (closed: boolean) => {
+    setStoppedClosed(closed);
+    save({ stoppedClosed: closed });
+  };
 
   // Get started. The checklist takes the place of the empty board until the first item starts (or
   // at once for a user who has work already), and comes back only from Help.
@@ -683,6 +689,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           onFinish={finishFromRow}
           onDiscard={discardFromRow}
           onOpenAgent={openAgent}
+          stoppedClosed={stoppedClosed}
+          onStoppedClosed={closeStopped}
           composer={composerNode}
           checklist={checklistNode === undefined ? undefined : { node: setupDone ? <div className="gs-above">{checklistNode}</div> : checklistNode, where: setupDone ? "above" : "instead" }}
           doneLine={showLine ? <SetupDoneLine workflow={setup?.workflows.find((workflow) => workflow.id === firstOpen?.workflowId)?.name} onClose={() => saveStarted({ ...started, lineClosed: true })} /> : undefined}

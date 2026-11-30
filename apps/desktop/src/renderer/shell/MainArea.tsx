@@ -3,14 +3,16 @@
 // the pipeline list or the workflow's kanban. When the engine is not available, its failure
 // details take the place of the list; a failed load shows its reason and a Retry action there.
 import type { BoardCount, FinishAction, ItemRecord, Setup } from "@tokama/core";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
+import type { OnDiskControl } from "../list/ItemList.js";
 import { WorkArea } from "../list/WorkArea.js";
-import { ALL_WORK, finishedIn, inView, summaryOf } from "../model.js";
+import { ALL_WORK, finishedIn, inView, stoppedOnDiskIn, summaryOf } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
 import type { Layout, ViewState } from "../useViewState.js";
 import { ConnectionFailure, EngineChip, startingWords, UpdatingEngine } from "./ConnectionStatus.js";
 import { NoWork } from "./EmptyStates.js";
+import { OnDiskLink } from "./OnDiskLink.js";
 import { RepoIcon } from "../ui/icons.js";
 import { WorkflowIcon } from "./WorkflowIcon.js";
 import { Button } from "../ui/Button.js";
@@ -56,6 +58,9 @@ export interface MainAreaProps {
   readonly onDiscard?: (itemId: string) => void;
   /** An agent tooltip's "Open in Settings →". */
   readonly onOpenAgent?: (agent: AgentTarget) => void;
+  /** The Active tab's group of stopped items still on disk is closed to one line; remembered by the app. */
+  readonly stoppedClosed?: boolean;
+  readonly onStoppedClosed?: (closed: boolean) => void;
   /** Pinned below the board: the New work input. */
   readonly composer?: ReactNode;
   /**
@@ -73,6 +78,22 @@ export function MainArea(props: MainAreaProps) {
   const workflow = view.kind === "workflow" ? setup?.workflows.find((candidate) => candidate.id === view.id) : undefined;
   // Before the first item the board has no work to name or count: the checklist is the page.
   const firstRun = props.checklist?.where === "instead";
+  // Stopped items of this view that still have files on disk, whatever the tab or the range.
+  const kept = stoppedOnDiskIn(props.counts.filter((row) => inView(row, view)));
+  // The header's words asked for the group's name to take the focus; the group says when it did.
+  const [focusAsked, setFocusAsked] = useState(false);
+  useEffect(() => {
+    if (kept === 0) setFocusAsked(false);
+  }, [kept]);
+  const closed = props.stoppedClosed === true;
+  const onDisk: OnDiskControl = { closed, onToggle: () => props.onStoppedClosed?.(!closed), focus: focusAsked, onFocused: () => setFocusAsked(false) };
+  // The Active tab in the list layout, with the group open and its name focused.
+  const showKept = () => {
+    views.setFilter({ status: "active" });
+    if (views.layout !== "list") views.setLayout("list");
+    if (closed) props.onStoppedClosed?.(false);
+    setFocusAsked(true);
+  };
   return (
     <main className="main">
       <header className="main-header">
@@ -97,11 +118,21 @@ export function MainArea(props: MainAreaProps) {
           </nav>
         )}
         <EngineChip state={props.connection} restartable={props.onRestartEngine !== undefined} />
-        {setup !== undefined && !firstRun && <span className="summary mono">{summaryOf(props.items.filter((item) => inView(item, view)), props.counts.filter((row) => inView(row, view)), props.now)}</span>}
+        {setup !== undefined && !firstRun && (
+          <span className="summary mono">
+            {summaryOf(props.items.filter((item) => inView(item, view)), props.counts.filter((row) => inView(row, view)), props.now)}
+            {kept > 0 && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <OnDiskLink count={kept} onShow={showKept} />
+              </>
+            )}
+          </span>
+        )}
         {workflow !== undefined && <LayoutSwitch layout={views.layout} onChange={views.setLayout} />}
       </header>
       <section className="board" aria-label={TEXT.board}>
-        <Body {...props} workflow={workflow} />
+        <Body {...props} workflow={workflow} onDisk={onDisk} />
       </section>
       {props.composer}
     </main>
@@ -120,7 +151,7 @@ function LayoutSwitch({ layout, onChange }: { readonly layout: Layout; readonly 
   );
 }
 
-function Body(props: MainAreaProps & { readonly workflow: Setup["workflows"][number] | undefined }) {
+function Body(props: MainAreaProps & { readonly workflow: Setup["workflows"][number] | undefined; readonly onDisk: OnDiskControl }) {
   const { connection, loadError, onRetry, onRetryConnection, setup, items, counts, now, views, selectedItemId, onSelectItem, workflow } = props;
   if (connection.status === "failed") {
     return (
@@ -170,6 +201,7 @@ function Body(props: MainAreaProps & { readonly workflow: Setup["workflows"][num
             onFinish={props.onFinish}
             onDiscard={props.onDiscard}
             onOpenAgent={props.onOpenAgent}
+            onDisk={props.onDisk}
           />
         </>
       )}

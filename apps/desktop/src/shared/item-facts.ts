@@ -139,6 +139,31 @@ export function stoppedLine(item: FactItem): string {
   return at === undefined ? "Stopped." : `Stopped at ${at}`;
 }
 
+/** Where an item stopped, for a row: "stopped at Build, step 2 of 3"; undefined when it has no step. */
+export function stoppedAtWords(item: FactItem): string | undefined {
+  const { at } = failureOf(item);
+  return at === undefined ? undefined : `stopped at ${at}`;
+}
+
+const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * What a stopped item still has on disk, as the facts of its row: the commits and the files not
+ * committed as read when it ended, the worktree with its branch, and the read copies kept. An item
+ * that kept only read copies says only that. Empty when nothing is left.
+ */
+export function onDiskFacts(item: Pick<ItemRecord, "onDisk">): Fact[] {
+  const { worktree, readCopies } = item.onDisk ?? { worktree: undefined, readCopies: [] };
+  const copies = readCopies.length === 0 ? [] : [{ text: `${plural(readCopies.length, "read copy", "read copies")} kept` }];
+  if (worktree === undefined) return copies;
+  const read = [worktree.commits, worktree.uncommittedFiles].some((count) => count !== undefined);
+  const changes = [
+    worktree.commits === undefined || worktree.commits === 0 ? undefined : plural(worktree.commits, "commit", "commits"),
+    worktree.uncommittedFiles === undefined || worktree.uncommittedFiles === 0 ? undefined : `${plural(worktree.uncommittedFiles, "file", "files")} not committed`,
+  ].filter((part) => part !== undefined);
+  return [...(read ? [{ text: changes.length === 0 ? "no changes" : changes.join(" · ") }] : []), { text: `worktree kept · ${worktree.branch}` }, ...copies];
+}
+
 /** A failed item in one sentence of words, for a banner: "Stopped at Build, step 2 of 3: pnpm test failed 3 times". */
 export function failureLine(item: FactItem): string {
   const { at, cause } = failureOf(item);

@@ -3,6 +3,7 @@
 // workflow, a search, and pages newest start first, keyed on (start time, id) so a page boundary
 // inside one millisecond loses no row. `boardCounts` counts the done, failed and stopped items for the
 // board query, which serves only the open items in full. Both read the whole array on each call.
+// The `on_disk` group lists the stopped items that still have files, whatever their age.
 import {
   type BoardCount,
   type ItemId,
@@ -31,6 +32,9 @@ export function groupOf(state: ItemState): ListGroup {
       return "running";
   }
 }
+
+/** Whether the item is stopped and still has a worktree, a branch or a kept read copy. */
+export const keptOnDisk = (item: Pick<ItemRecord, "state" | "onDisk">): boolean => item.state === "stopped" && item.onDisk !== undefined;
 
 export interface ListQuery {
   readonly group: ListGroup;
@@ -94,17 +98,19 @@ export function listPage(items: readonly ItemRecord[], query: ListQuery, names: 
   const text = searchText(query.q);
   const matching = items.filter(
     (item) =>
-      groupOf(item.state) === query.group &&
+      (query.group === "on_disk" ? keptOnDisk(item) : groupOf(item.state) === query.group) &&
       !(finished && query.since !== undefined && localDate(item.createdAt) < query.since) &&
       !(finished && query.endedAfter !== undefined && (item.outcome?.at ?? -1) < query.endedAfter) &&
       (query.repo === undefined || (item.repoIds as readonly string[]).includes(query.repo)) &&
       (query.workflow === undefined || item.workflowId === query.workflow) &&
       (text === "" || matchesSearch(item, text, names)),
   );
-  matching.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  // Rows come newest first by start time; the on-disk group shows the time each item stopped, so it sorts by that.
+  const keyOf = (item: ItemRecord): number => (query.group === "on_disk" ? (item.outcome?.at ?? item.createdAt) : item.createdAt);
+  matching.sort((a, b) => keyOf(b) - keyOf(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
   const cursor = CURSOR.exec(query.before ?? "");
-  const rest = cursor === null ? matching : matching.filter((item) => item.createdAt < Number(cursor[1]) || (item.createdAt === Number(cursor[1]) && item.id < cursor[2]!));
+  const rest = cursor === null ? matching : matching.filter((item) => keyOf(item) < Number(cursor[1]) || (keyOf(item) === Number(cursor[1]) && item.id < cursor[2]!));
   const more = rest.length > query.limit;
   const shown = rest.slice(0, query.limit);
   const last = shown.at(-1);
@@ -121,7 +127,7 @@ export function listPage(items: readonly ItemRecord[], query: ListQuery, names: 
   }
   return {
     ids: shown.map((item) => item.id),
-    nextCursor: more && last !== undefined ? `${last.createdAt}:${last.id}` : null,
+    nextCursor: more && last !== undefined ? `${keyOf(last)}:${last.id}` : null,
     total: matching.length,
     days,
   };
@@ -144,10 +150,11 @@ export function boardCounts(items: readonly ItemRecord[], firstDay: string, budg
     const key = `${day ?? ""}\t${item.workflowId}\t${item.repoIds.join("\n")}`;
     let row = rows.get(key);
     if (row === undefined) {
-      row = { day, workflowId: item.workflowId, repoIds: [...item.repoIds], done: 0, failed: 0, stopped: 0 };
+      row = { day, workflowId: item.workflowId, repoIds: [...item.repoIds], done: 0, failed: 0, stopped: 0, stoppedOnDisk: 0 };
       rows.set(key, row);
     }
     row[group]++;
+    if (keptOnDisk(item)) row.stoppedOnDisk++;
   }
   // Newest day first, the null day last, then by workflow and repos.
   const all = [...rows.values()].sort(
@@ -190,6 +197,7 @@ function capCounts(rows: BoardCount[], budget: CountsBudget): BoardCount[] {
         total.done += row.done;
         total.failed += row.failed;
         total.stopped += row.stopped;
+        total.stoppedOnDisk += row.stoppedOnDisk;
       }
     }
     const capped = [...shown, ...folded.values()];

@@ -16,6 +16,7 @@ import {
   flagOf,
   cardStatus,
   groupItems,
+  stoppedOnDiskIn,
   hiddenByRange,
   inRange,
   inView,
@@ -166,10 +167,12 @@ describe("groupItems", () => {
   const groups = (status: Parameters<typeof groupItems>[1]["status"], range: Parameters<typeof groupItems>[1]["range"] = "today") =>
     groupItems(items, { status, range }, NOW).map((group) => [group.name, titles(group.items)]);
 
-  it("shows Needs you and Running for Active, running items before queued ones", () => {
+  it("shows Needs you and Running for Active, running items before queued ones, and last the engine's group of stopped items still on disk", () => {
     expect(groups("active")).toEqual([
       ["Needs you", ["Orders API returns 500 after deploy"]],
       ["Running", ["Checkout p95 latency spike", "Fix rounding in invoice totals", "Stock sync drops <b>items</b>", "Add retry with backoff"]],
+      // The board holds no stopped item; the list fills this group from the engine.
+      ["Stopped · still on disk", []],
     ]);
   });
 
@@ -186,7 +189,20 @@ describe("groupItems", () => {
   });
 
   it("keeps empty groups, so the list can say so", () => {
-    expect(groupItems([], DEFAULT_FILTER, NOW).map((group) => group.items.length)).toEqual([0, 0]);
+    expect(groupItems([], DEFAULT_FILTER, NOW).map((group) => group.items.length)).toEqual([0, 0, 0]);
+  });
+
+  it("leaves the group of stopped items still on disk out of every tab but Active", () => {
+    expect((["needs", "done", "failed", "all"] as const).flatMap((status) => groups(status).map(([name]) => name))).not.toContain("Stopped · still on disk");
+  });
+});
+
+describe("stoppedOnDiskIn", () => {
+  const row = (stoppedOnDisk: number) => ({ day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 0, failed: 0, stopped: 5, stoppedOnDisk }) as unknown as Parameters<typeof stoppedOnDiskIn>[0][number];
+
+  it("adds the stopped items with files over every row, whatever the day, and counts none for no rows", () => {
+    expect(stoppedOnDiskIn([row(1), row(2), row(0)])).toBe(3);
+    expect(stoppedOnDiskIn([])).toBe(0);
   });
 });
 

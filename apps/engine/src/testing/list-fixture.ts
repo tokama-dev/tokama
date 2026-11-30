@@ -88,7 +88,7 @@ const WALKS: { query: Omit<ListQuery, "limit" | "before">; limit: number }[] = [
 ];
 
 const FIRST_DAYS = ["2026-11-20", "2026-12-31", "2000-01-01"];
-const BUDGETS: (CountsBudget | undefined)[] = [undefined, { rows: 5, bytes: Infinity }, { rows: 1, bytes: Infinity }, { rows: Infinity, bytes: 2000 }, { rows: Infinity, bytes: 0 }];
+const BUDGETS: (CountsBudget | undefined)[] = [undefined, { rows: 5, bytes: Infinity }, { rows: 1, bytes: Infinity }, { rows: Infinity, bytes: 2300 }, { rows: Infinity, bytes: 0 }];
 
 export interface Golden {
   /** Each first-page request with its answer: positions in `fixtureItems()`, the total, the days. */

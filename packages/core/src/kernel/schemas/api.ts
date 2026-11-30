@@ -28,7 +28,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 25;
+export const API_VERSION = 26;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -181,8 +181,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
 /** One attempt of one step: the step by index, as the item record lists steps. */
 const attemptKey = { itemId: ItemIdSchema, stepIndex: z.int().nonnegative().max(1000), attempt: z.int().min(1).max(10_000) };
 
-/** The groups of the work list: needs you, running (running and queued), done, failed, and stopped by the engineer. */
-export const ListGroupSchema = z.enum(["needs", "running", "done", "failed", "stopped"]);
+/**
+ * The groups of the work list: needs you, running (running and queued), done, failed, and stopped
+ * by the engineer. `on_disk` lists the stopped items that still have a worktree, a branch or a
+ * kept read copy, however old.
+ */
+export const ListGroupSchema = z.enum(["needs", "running", "done", "failed", "stopped", "on_disk"]);
 /** A local calendar day, `YYYY-MM-DD`. */
 export const LocalDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** Where a page of the work list ended: the last row's start time and id. Opaque to clients. */
@@ -206,6 +210,8 @@ export const BoardCountSchema = z.strictObject({
   done: z.int().nonnegative(),
   failed: z.int().nonnegative(),
   stopped: z.int().nonnegative(),
+  /** Of the stopped items, those that still have a worktree, a branch or a kept read copy. */
+  stoppedOnDisk: z.int().nonnegative(),
 });
 
 export const QuerySchema = z.discriminatedUnion("type", [
@@ -216,9 +222,9 @@ export const QuerySchema = z.discriminatedUnion("type", [
   /**
    * One page of one group of the work list, newest start first, scoped like the sidebar view
    * (`repo` or `workflow`). `since` (a local day) limits done and failed items to those started
-   * on or after it; live groups ignore it. `endedAfter` (epoch ms) limits done and failed items to
+   * on or after it; live groups and `on_disk` ignore it. `endedAfter` (epoch ms) limits done and failed items to
    * those that ended at or after it, whenever they started; an item with no end time is left out,
-   * and live groups ignore it. `q` matches the title, a repo id, the workflow's name,
+   * and live groups and `on_disk` ignore it. `q` matches the title, a repo id, the workflow's name,
    * and the id or name of any step's agent, ignoring case. `before` is the `nextCursor` of the
    * page before.
    */
