@@ -287,14 +287,17 @@ export async function protectedSet(git: Git, input: ProtectedSetInput): Promise<
   // Hashed by the entries git reads from them, not their bytes.
   const configs = new Set(["config", "config.worktree", ...(worktreeGitDir === "" ? [] : [`${worktreeGitPrefix}config.worktree`])]);
 
-  // Read now, before an agent can redirect it: git trusts whatever the pointer names.
+  // The pointer as it is when the set is made: a set made at Start sees the real one, a set made
+  // later (a diff request, an engine restart) sees whatever an agent left, so only the later
+  // comparison of the hashes against the recorded baseline reports that. In either case git's
+  // `status` below never enters a nested repo, so a redirected pointer cannot run its filters.
   const pointerPath = join(input.worktreePath, ".git");
   const basePointer = await hashPath(pointerPath);
 
   async function hash(): Promise<Result<ProtectedHashes, IntegrityError>> {
     // Before any git call in the worktree: a redirected pointer makes git read another git dir,
-    // with its own config and nested repos. The change is reported (the pointer's hash differs);
-    // git then runs only where the pointer is not read.
+    // with its own config. The change is reported (the pointer's hash differs); git then runs
+    // only where the pointer is not read.
     const intact = (await hashPath(pointerPath)) === basePointer;
     let changed: string[] = [];
     if (intact) {

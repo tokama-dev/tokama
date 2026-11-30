@@ -66,7 +66,10 @@ export async function stageItem(git: Git, worktreePath: string): Promise<Result<
   // `status` would then enter it and run its own filter drivers.
   const status = await git.status(worktreePath);
   if (!status.ok) return gitFailure(status.error);
-  const embedded = status.value.filter((entry) => entry.index === "?" && entry.path.endsWith("/")).map((entry) => entry.path);
+  // Untracked ones (shown as a folder), and ones already in the index: `add -A` enters those.
+  const staged = await git.nestedRepos(worktreePath);
+  if (!staged.ok) return gitFailure(staged.error);
+  const embedded = [...status.value.filter((entry) => entry.index === "?" && entry.path.endsWith("/")).map((entry) => entry.path), ...staged.value];
   if (embedded.length > 0) {
     return err({ reason: "embedded-repo", message: `the worktree has a repo inside it (${embedded.join(", ")}): remove it or ignore it` });
   }

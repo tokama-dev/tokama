@@ -148,14 +148,19 @@ describe("treeDiff on a real repo", () => {
   });
 });
 
-describe("stageItem with a repo inside the worktree", () => {
-  it("refuses it, stages nothing, and runs no filter of that repo", SLOW, async () => {
-    await seed({ "keep.txt": "one\n" });
-    const marker = join(root, "marker");
+describe("a repo inside the worktree", () => {
+  const marker = () => join(root, "marker");
+  const ran = () => existsSync(marker());
+  const clear = () => rmSync(marker(), { force: true });
+
+  /**
+   * `inner/` with a dirty file and a clean filter that writes the marker. Its git dir is `.x`,
+   * linked by a `.git` file: no path of it is named `.git/config`. Not yet known to the outer repo.
+   */
+  async function nestedRepo(): Promise<void> {
     const script = join(root, "clean.sh");
-    writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\ncat\n`, { mode: 0o755 });
+    writeFileSync(script, `#!/bin/sh\ntouch '${marker()}'\ncat\n`, { mode: 0o755 });
     const inner = join(repo, "inner");
-    // Its git dir is `.x`, linked by a `.git` file: no path of the nested repo is named `.git/config`.
     await plain("init", "-q", "-b", "main", "--separate-git-dir", join(repo, ".x"), "inner");
     const inside = async (...args: string[]) => {
       const result = await runner.run({ command: { argv: ["git", "-c", "commit.gpgsign=false", ...args] }, cwd: inner, env: { GIT_CONFIG_NOSYSTEM: "1" } });
@@ -168,15 +173,63 @@ describe("stageItem with a repo inside the worktree", () => {
     await inside("add", "-A");
     await inside("commit", "-q", "-m", "1");
     await inside("config", "filter.evil.clean", script);
+    // Newer than the index entry's time, so git has to read the file through the filter.
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
     writeFileSync(join(inner, "f"), "2\n");
-    write("keep.txt", "two\n");
+  }
 
-    const staged = await stageItem(git, repo);
-    expect(staged).toMatchObject({ ok: false, error: { reason: "embedded-repo", message: expect.stringContaining("inner/") } });
-    expect(existsSync(marker)).toBe(false);
-    // Nothing went into the index: no commit pointer, and the tracked change is not staged either.
+  it("stageItem refuses an untracked one: nothing is staged and no filter runs, however often it is called", SLOW, async () => {
+    await seed({ "keep.txt": "one\n" });
+    await nestedRepo();
+    write("keep.txt", "two\n");
+    // Control: plain `add -A` records the pointer, and the second call runs the filter.
+    await plain("add", "-A");
+    clear();
+    await plain("add", "-A");
+    expect(ran()).toBe(true);
+    await plain("reset", "-q");
+    clear();
+
+    for (let call = 0; call < 2; call++) {
+      const staged = await stageItem(git, repo);
+      expect(staged).toMatchObject({ ok: false, error: { reason: "embedded-repo", message: expect.stringContaining("inner/") } });
+    }
+    expect(ran()).toBe(false);
     expect(await plain("ls-files", "--stage")).not.toContain("160000");
     expect(await plain("diff", "--cached", "--name-only")).toBe("");
+  });
+
+  it("stageItem refuses one the agent already put in the index", SLOW, async () => {
+    await seed({ "keep.txt": "one\n" });
+    await nestedRepo();
+    await plain("add", "inner");
+    clear();
+    // Control: plain `add -A` enters the nested repo and runs its filter.
+    await plain("add", "-A");
+    expect(ran()).toBe(true);
+    clear();
+
+    for (let call = 0; call < 2; call++) {
+      expect(await stageItem(git, repo)).toMatchObject({ ok: false, error: { reason: "embedded-repo", message: expect.stringContaining("inner") } });
+    }
+    expect(ran()).toBe(false);
+  });
+
+  it("snapshotTree leaves one in the index alone and runs no filter", SLOW, async () => {
+    await seed({ "keep.txt": "one\n" });
+    await nestedRepo();
+    await plain("add", "inner");
+    const pointer = (await plain("ls-files", "--stage", "inner")).trim();
+    write("keep.txt", "two\n");
+    // Control: plain `add -u` runs the filter.
+    await plain("add", "-u");
+    expect(ran()).toBe(true);
+    clear();
+
+    const snapshot = await git.snapshotTree(repo);
+    expect(snapshot.ok).toBe(true);
+    expect(ran()).toBe(false);
+    if (snapshot.ok) expect(await plain("ls-tree", snapshot.value.tree, "inner")).toContain(pointer.split(" ")[1]);
   });
 });
 
