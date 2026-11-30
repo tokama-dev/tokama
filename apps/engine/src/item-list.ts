@@ -1,7 +1,7 @@
 // The work list, as pure functions over the engine's item records, in real and sample mode alike.
 // `listPage` answers the item_list query: one group, a range of local days, the sidebar's repo or
 // workflow, a search, and pages newest start first, keyed on (start time, id) so a page boundary
-// inside one millisecond loses no row. `boardCounts` counts the done and failed items for the
+// inside one millisecond loses no row. `boardCounts` counts the done, failed and stopped items for the
 // board query, which serves only the open items in full. Both read the whole array on each call.
 import {
   type BoardCount,
