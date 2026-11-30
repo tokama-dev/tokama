@@ -160,6 +160,18 @@ describe("parsePsOutput", () => {
       expect(await linuxProgramName(7, "node-MainThread", fake)).toBe("node");
     });
 
+    it("cuts a relative path from exe or cmdline to its base name", async () => {
+      expect(await linuxProgramName(7, "x", proc({ "/proc/7/cmdline": "./bin/tool\0-x\0" }))).toBe("tool");
+      expect(await linuxProgramName(7, "x", proc({ "/proc/7/cmdline": "node_modules/.bin/vite\0" }))).toBe("vite");
+      expect(await linuxProgramName(7, "x", proc({}, { "/proc/7/exe": "./node_modules/.bin/vite" }))).toBe("vite");
+    });
+
+    it("cuts a title without NUL at its first space", async () => {
+      const fake = proc({ "/proc/7/cmdline": "postgres: user db 1.2.3.4 idle" });
+      expect(await linuxProgramName(7, "postgres", fake)).toBe("postgres:");
+      expect(await linuxProgramName(7, "x", proc({ "/proc/7/cmdline": "/usr/lib/postgresql/bin/postgres -D data" }))).toBe("postgres");
+    });
+
     it("falls back to comm when /proc is not readable or cmdline is empty", async () => {
       expect(await linuxProgramName(7, "node-MainThread", proc({}))).toBe("node-MainThread");
       expect(await linuxProgramName(8, "kworker/0:1", proc({ "/proc/8/cmdline": "" }))).toBe("kworker/0:1");

@@ -141,7 +141,10 @@ export interface ProcFiles {
   readFile(path: string): Promise<string>;
 }
 
-const realProc: ProcFiles = { readlink, readFile: (path) => readFile(path, "latin1") };
+const realProc: ProcFiles = { readlink, readFile: (path) => readFile(path, "utf8") };
+
+/** The text after the last "/" of a path (absolute or relative), cleaned like any program name. */
+const fileName = (path: string) => programName(path.slice(path.lastIndexOf("/") + 1), "linux");
 
 /**
  * The program name of a Linux process. `comm` is the name of the main thread, which a runtime can
@@ -151,12 +154,13 @@ const realProc: ProcFiles = { readlink, readFile: (path) => readFile(path, "lati
  */
 export async function linuxProgramName(pid: number, comm: string | undefined, proc: ProcFiles = realProc): Promise<string | undefined> {
   const fromExe = await proc.readlink(`/proc/${pid}/exe`).then(
-    (target) => programName(target.replace(/ \(deleted\)$/, ""), "linux"),
+    (target) => fileName(target.replace(/ \(deleted\)$/, "")),
     () => undefined,
   );
   if (fromExe !== undefined) return fromExe;
   const fromCmdline = await proc.readFile(`/proc/${pid}/cmdline`).then(
-    (text) => programName(text.split("\0")[0], "linux"),
+    // Arguments are NUL-separated; a process that rewrote its title (`postgres: user db idle`) has no NUL.
+    (text) => fileName(text.includes("\0") ? text.slice(0, text.indexOf("\0")) : text.split(" ")[0] ?? ""),
     () => undefined,
   );
   return fromCmdline ?? programName(comm, "linux");
