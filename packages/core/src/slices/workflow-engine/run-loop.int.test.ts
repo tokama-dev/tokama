@@ -2445,6 +2445,51 @@ describe("the repo's setup command", () => {
     expect(item(id).steps[0]!.attempts).toHaveLength(1);
   });
 
+  it("a rerun of setup in the same attempt writes its own log and leaves the output of the run before it", SLOW, async () => {
+    // Each failing run prints its own number.
+    await countingSetup([2, 3], "lockfile is out of date", 'echo "failing run $n"; ');
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    const first = item(id).steps[0]!.attempts[0]!.setup;
+    expect(first?.outputFile).toBe("attempts/build-1/setup.log");
+    await answer(loop, id, "rerun_setup");
+    const second = item(id).steps[0]!.attempts[0]!.setup;
+    expect(second?.outputFile).toBe("attempts/build-1/setup-2.log");
+    const dir = join(tokamaHome, "items", id, "attempts", "build-1");
+    expect(readFileSync(join(dir, "setup.log"), "utf8")).toContain("failing run 2");
+    expect(readFileSync(join(dir, "setup-2.log"), "utf8")).toContain("failing run 3");
+    // The setup file the engine API hands out is the newest run's.
+    const file = await loop.attemptFile(id as never, 0, 1, "setup");
+    expect(file.ok && file.value.path).toBe(join(dir, "setup-2.log"));
+    // The next rerun passes: the card's log is the newest one.
+    await answer(loop, id, "rerun_setup");
+    expect(item(id).steps[0]!.attempts[0]!.setup).toMatchObject({ passed: true, outputFile: "attempts/build-1/setup-3.log" });
+  });
+
+  it("Send the output to the agent after a rerun sends the newest run's output, not the first run's", SLOW, async () => {
+    await countingSetup([2, 3], "lockfile is out of date", 'echo "failing run $n"; ');
+    const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    await answer(loop, id, "rerun_setup");
+    await answer(loop, id, "send_to_agent");
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).toContain("failing run 3");
+    expect(prompt).not.toContain("failing run 2");
+  });
+
+  it("Run setup again before the first step writes its own log too", SLOW, async () => {
+    await countingSetup([1, 2], "lockfile is out of date", 'echo "failing run $n"; ');
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(openDecision(id)?.detail).toContain("Its output is in the item's setup.log.");
+    await answer(loop, id, "retry_step");
+    expect(openDecision(id)?.detail).toContain("Its output is in the item's setup-2.log.");
+    const dir = join(tokamaHome, "items", id);
+    expect(readFileSync(join(dir, "setup.log"), "utf8")).toContain("failing run 1");
+    expect(readFileSync(join(dir, "setup-2.log"), "utf8")).toContain("failing run 2");
+  });
+
   it("Send the output to the agent ends the attempt as a counted failure and hands the output to the next attempt", SLOW, async () => {
     await countingSetup([2]);
     const runtime = fakeRuntime([edits(FIXED), edits(FIXED)]);

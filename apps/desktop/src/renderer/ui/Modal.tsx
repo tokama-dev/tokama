@@ -20,7 +20,12 @@ export function Modal({ labelledBy, label, onClose, className, children }: Modal
   useLayoutEffect(() => {
     const element = dialog.current;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (element !== null && !element.open) element.showModal();
+    if (element !== null && !element.open) {
+      element.showModal();
+      // showModal() puts focus on the first control, after React's own autoFocus ran on the closed dialog:
+      // an element marked data-autofocus takes it from there.
+      element.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    }
     return () => {
       if (element?.open) element.close();
       if (opener?.isConnected) opener.focus();

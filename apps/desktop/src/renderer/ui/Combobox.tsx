@@ -172,6 +172,7 @@ export function Combobox({ id, labelledBy, describedBy, value, valueLabel, value
         aria-labelledby={`${labelledBy} ${valueId}`}
         aria-describedby={describedBy}
         autoFocus={autoFocus}
+        data-autofocus={autoFocus ? "" : undefined}
         disabled={disabled}
         onClick={() => (open ? close(true) : show())}
         onKeyDown={(event) => {
