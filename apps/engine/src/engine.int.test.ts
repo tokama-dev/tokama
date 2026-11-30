@@ -184,6 +184,8 @@ describe("engine service", () => {
     const sum = (key: "done" | "failed" | "stopped") => board.data.counts.reduce((total, row) => total + row[key], 0);
     expect(sum("done") + sum("failed") + sum("stopped")).toBe(4970);
     expect(sum("failed")).toBe(994);
+    // Stopped items are their own count, not done.
+    expect(sum("stopped")).toBeGreaterThan(0);
     // One row per day of the last 31, and one for everything older, per workflow and set of repos.
     expect(board.data.counts.length).toBeLessThanOrEqual(32 * 4);
     expect(new Set(board.data.counts.map((row) => row.day)).size).toBe(32);

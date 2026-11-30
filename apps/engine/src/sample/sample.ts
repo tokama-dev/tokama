@@ -189,7 +189,7 @@ export class SampleEngine {
     }
     delete finish.failed;
     delete finish.detail;
-    let cardLine: string;
+    let cardLine: string | undefined;
     if (action === "merge") {
       const commit = randomUUID().replaceAll("-", "").padEnd(40, "0").slice(0, 40);
       Object.assign(finish, { merged: { baseBranch: base, commit }, worktreeRemoved: true });
@@ -200,9 +200,10 @@ export class SampleEngine {
       cardLine = `PR opened · ${url.replace(/^https:\/\//, "")}`;
     } else {
       finish.worktreeRemoved = true;
-      cardLine = "discarded";
+      // Only the sample items with a diff have a commit; discarding the others loses nothing, so their line stays.
+      if (itemId === ITEM_IDS.finished || itemId === ITEM_IDS.failed) cardLine = "discarded";
     }
-    this.store.put({ ...item, finish, cardLine });
+    this.store.put({ ...item, finish, ...(cardLine !== undefined && { cardLine }) });
     return ok(null);
   }
 

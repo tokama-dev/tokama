@@ -247,6 +247,21 @@ describe("parseHeadlineOfTail", () => {
     expect(withoutHeadlineBlock("HEADLINE:")).toBe("HEADLINE:");
   });
 
+  it("serves the headline and points of a reply that is only the block, so the reply is not empty", () => {
+    expect(withoutHeadlineBlock("HEADLINE: Fixed the rounding.\nPOINT: total.ts:12\nREAD: no")).toBe("Fixed the rounding.\n\n- total.ts:12");
+    expect(withoutHeadlineBlock("HEADLINE: Fixed the rounding.")).toBe("Fixed the rounding.");
+  });
+
+  it("finds the block where the card finds it, past the MUST lines of a reviewer step", () => {
+    const musts = Array.from({ length: 31 }, (_, n) => `MUST: fix thing ${n + 1}`);
+    const reply = ["Looks wrong.", "HEADLINE: Changes needed.", "POINT: 31 problems.", ...musts, "VERDICT: CHANGES"].join("\n");
+    expect(parseHeadline(reply, false, "review")?.headline).toBe("Changes needed.");
+    const served = withoutHeadlineBlock(reply, false, "review");
+    expect(served).not.toContain("HEADLINE:");
+    expect(served).not.toContain("POINT:");
+    expect(served.startsWith("Looks wrong.")).toBe(true);
+  });
+
   it("gives nothing for a tail without a block: the first lines of a tail are not the start of the reply", () => {
     expect(parseHeadlineOfTail("middle of the reply\nmore of it", 400_000)).toBeUndefined();
     expect(parseHeadlineOfTail("", 400_000)).toBeUndefined();

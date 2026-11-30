@@ -171,14 +171,25 @@ export function parseHeadline(text: string, planAsked = false, asked?: "review" 
 /**
  * The reply without its headline block, for the engineer to read: the lines from the last `HEADLINE:`
  * line on that are block text (`HEADLINE:`, `POINT:`, and `READ:` or `NO_CHANGE:` with their answer)
- * are the card's headline and points, not part of the reply. A reply with no such headline comes back as it is.
+ * are the card's headline and points, not part of the reply. A reply with no such headline comes back as it is,
+ * and a reply that is only the block comes back as its headline and points. `planAsked` and `asked` are the
+ * step's, as for `parseHeadline`, so the block is found where the card finds it.
  */
-export function withoutHeadlineBlock(text: string): string {
+export function withoutHeadlineBlock(text: string, planAsked = false, asked?: "review" | "findings"): string {
   const lines = text.split(/\r?\n/);
-  const window = lines.flatMap((line, index) => (line.trim() === "" ? [] : [index])).slice(-BLOCK_WINDOW);
-  const head = window.findLast((index) => labelOf(lines[index]!)?.label === "HEADLINE");
+  const { head } = findHeadline(lines, extraLineIndices(lines, planAsked, asked));
   if (head === undefined || labelOf(lines[head]!)!.value === "") return text;
-  return lines.filter((line, index) => index < head || labelOf(line)?.block !== true).join("\n").trimEnd();
+  const rest = lines.filter((line, index) => index < head || labelOf(line)?.block !== true).join("\n").trimEnd();
+  if (rest.trim() !== "") return rest;
+  // The reply is only the block: its headline and points are what the agent said, so they are what is served.
+  const parsed = parseHeadline(text, planAsked, asked);
+  return parsed === undefined ? text : [parsed.headline, ...parsed.points.map((point) => `- ${point}`)].join("\n\n");
+}
+
+/** The last `HEADLINE:` line among the last 30 non-empty lines that are not `skip`ped, with those lines. */
+function findHeadline(lines: readonly string[], skip: readonly number[]): { readonly head: number | undefined; readonly window: number[] } {
+  const window = lines.flatMap((line, index) => (line.trim() === "" || skip.includes(index) ? [] : [index])).slice(-BLOCK_WINDOW);
+  return { head: window.findLast((index) => labelOf(lines[index]!)?.label === "HEADLINE"), window };
 }
 
 /**
@@ -204,8 +215,7 @@ function parse(text: string, planAsked: boolean, asked: "review" | "findings" | 
   const findings = parseFindings(extras);
   const planUnread = planAsked && planLines.length === 0 && planLabelsUnread(lines);
   // The plan, review and findings lines do not count toward the window the headline is looked for in.
-  const window = lines.flatMap((line, index) => (line.trim() === "" || planLines.includes(index) ? [] : [index])).slice(-BLOCK_WINDOW);
-  const head = window.findLast((index) => labelOf(lines[index]!)?.label === "HEADLINE");
+  const { head, window } = findHeadline(lines, planLines);
   const headline = head === undefined ? "" : labelOf(lines[head]!)!.value;
   const after = head === undefined || headline === "" ? [] : window.filter((index) => index > head).map((index) => labelOf(lines[index]!));
   // Whatever is block text from the headline on is not part of the reply, and neither are the plan lines.
