@@ -49,6 +49,7 @@ import { editorPlatformFor, resolveEditorProgram, systemEditorFiles } from "./ed
 import { notesDir, pathExists, whatsNewService } from "./whats-new.js";
 import { fitBounds, trackWindow } from "./window-state.js";
 import { backgroundModeEnabled, DOCS_URL, devServerUrl, e2eEnabled, guardedHandler, isAppUrl, isDevToolsUrl, notificationSettingsUrl, sampleEngineEnabled, secureWebPreferences, telemetryEnabled, telemetryUrls, websiteHref } from "./policy.js";
+import { quitOnSignals } from "./quit-signals.js";
 import { sharingSender } from "./sharing-send.js";
 import type { UpdateState } from "../shared/update.js";
 
@@ -636,16 +637,19 @@ void app.whenReady().then(async () => {
     install: (options) => installUpdate?.(options) ?? Promise.resolve({ ok: false, reason: "not_ready" }),
     quit: () => app.quit(),
     teardown: () => {
+      // First, so that a kill that comes during the rest of the teardown does not look like a crash.
+      marker.clear();
       stopSchedule();
       // Quitting is leaving: the next start measures the time away from here.
       away.left();
       store.flush();
-      marker.clear();
       void sharing.stop();
       void watch.close();
     },
   });
   app.on("before-quit", (event) => onBeforeQuit(event));
+  // After ready on purpose: Electron installs its own signal handler during start-up, and this one must replace it.
+  quitOnSignals(process, () => app.quit());
   Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(process.platform, { openGetStarted: () => tellWindow(CHANNELS.openGetStarted), openDocs: () => void shell.openExternal(DOCS_URL) })));
   createWindow(store, reporter);
   showMain =() => showMainWindow({ windows: () => BrowserWindow.getAllWindows(), create: () => createWindow(store, reporter), show: showWindow });
