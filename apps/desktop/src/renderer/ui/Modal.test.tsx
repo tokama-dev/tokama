@@ -39,6 +39,28 @@ describe("Modal", () => {
     expect(onPage).not.toHaveBeenCalled();
   });
 
+  it("moves focus to the element marked data-autofocus after showModal(), which puts it on the first control", () => {
+    // The real dialog focuses its first control when it opens; happy-dom does not, so this stands in for it.
+    const showModal = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      showModal.call(this);
+      this.querySelector("button")?.focus();
+    };
+    try {
+      act(() =>
+        root.render(
+          <Modal label="x" onClose={() => undefined}>
+            <button type="button">Close</button>
+            <input data-autofocus="" />
+          </Modal>,
+        ),
+      );
+      expect(document.activeElement).toBe(container.querySelector("input"));
+    } finally {
+      HTMLDialogElement.prototype.showModal = showModal;
+    }
+  });
+
   it("gives focus back to what had it when it goes", () => {
     const opener = document.createElement("button");
     document.body.append(opener);

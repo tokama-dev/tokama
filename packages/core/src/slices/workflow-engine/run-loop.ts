@@ -613,6 +613,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const attemptDir = (stepId: StepId, attempt: number) => `attempts/${stepId}-${attempt}`;
   const itemPath = (itemId: ItemId, rel: string) => join(store.itemDir(itemId), ...rel.split("/"));
 
+  /**
+   * The log for the next setup run in `dir` (an attempt's folder; empty for the item's own, before the first step):
+   * `setup.log`, then `setup-2.log` and so on, so a rerun leaves the output of the run before it.
+   */
+  const nextSetupLog = (itemId: ItemId, dir: string): string => {
+    const named = (run: number) => `${dir === "" ? "" : `${dir}/`}${run === 1 ? "setup" : `setup-${run}`}.log`;
+    let run = 1;
+    while (existsSync(itemPath(itemId, named(run)))) run++;
+    return named(run);
+  };
+
   /** Makes the folder `rel` below the item's folder. Never the item's folder or anything above it: when the home was removed, nothing makes it again. */
   const makeItemSubdir = (itemId: ItemId, rel: string): void => {
     if (existsSync(store.itemDir(itemId))) mkdirSync(itemPath(itemId, rel), { recursive: true, mode: 0o700 });
@@ -1015,7 +1026,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     const setupCommand = setupOf(current);
     if (setupCommand !== undefined) {
-      const setup = await runOne(deps.runner, setupCommand, worktree.path, signal, itemPath(item.id, "setup.log"));
+      const setupLog = nextSetupLog(item.id, "");
+      const setup = await runOne(deps.runner, setupCommand, worktree.path, signal, itemPath(item.id, setupLog));
       if (signal.aborted) return WAIT;
       if (recorded) {
         const after = await intact(current, worktree);
@@ -1026,7 +1038,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (setupSweep !== undefined) return askRunFailure(item, setupSweep);
       if (setup.outcome !== "passed") {
         // Before any step ran: no attempt exists, so only Run setup again (which begins again) and Stop are offered.
-        const text = `Setup failed before ${workflow.steps[0]!.name} started. ${commandFailure(setup)} Its output is in the item's setup.log.`;
+        const text = `Setup failed before ${workflow.steps[0]!.name} started. ${commandFailure(setup)} Its output is in the item's ${setupLog}.`;
         append(item.id, [decision("run_failure", undefined, [choice(RETRY.id, "Run setup again"), STOP], text, { setupFailed: setupFailureOf(setup, "start", 0) })]);
         return WAIT;
       }
@@ -1546,10 +1558,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const before = await intact(ctx, worktree);
       if (before !== undefined) return stop(before);
       reportActivity(item, stepId, attempt, "tokama", commandActivity(setupCommand));
-      const setup = await runOne(runner, setupCommand, worktree.path, signal, itemPath(item.id, `${dir}/setup.log`)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
+      const setupLog = nextSetupLog(item.id, dir);
+      const setup = await runOne(runner, setupCommand, worktree.path, signal, itemPath(item.id, setupLog)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
       if (signal.aborted) return stop(WAIT);
       // Kept apart from the checks: it shows as the setup line of the attempt and counts as no check.
-      append(item.id, [{ type: "check_result", stepId, attempt, command: setupCommand, exitCode: setup.exitCode, passed: setup.outcome === "passed", outputFile: `${dir}/setup.log`, durationMs: Math.max(0, Math.round(setup.durationMs)), setup: true }]);
+      append(item.id, [{ type: "check_result", stepId, attempt, command: setupCommand, exitCode: setup.exitCode, passed: setup.outcome === "passed", outputFile: setupLog, durationMs: Math.max(0, Math.round(setup.durationMs)), setup: true }]);
       const gate = await intact(ctx, worktree);
       if (gate !== undefined) return stop(gate);
       const setupRefs = await refsMoved(item, stepId, attempt);
@@ -1879,7 +1892,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const failed = asked.setupFailed;
     // The end of the log only (it can be large, and may hold invalid UTF-8): read the tail, take the
     // terminal codes out, hide our folders, then secrets, and only then cut to the feedback size.
-    const tail = await readTextTail(itemPath(item.id, `${attemptDir(stepId, attempt)}/setup.log`), { maxBytes: SETUP_FEEDBACK_READ_BYTES, maxLines: 5000, countLinesUpTo: 0 });
+    const tail = await readTextTail(itemPath(item.id, open.attempt.setup?.outputFile ?? `${attemptDir(stepId, attempt)}/setup.log`), { maxBytes: SETUP_FEEDBACK_READ_BYTES, maxLines: 5000, countLinesUpTo: 0 });
     const output = tail.ok ? terminalText(tail.value.text) : "(the setup's output could not be read)";
     const head = scrubTokens(scrub(`$ ${failed.command} (${failed.exitCode === undefined ? failed.ended.replaceAll("_", " ") : `exit ${failed.exitCode}`})`));
     const body = scrubTokens(scrub(output)).slice(-Math.max(0, FEEDBACK_MAX_BYTES - head.length - 1));
@@ -2183,7 +2196,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const files = filesOf(item.id, step.id, record.attempt);
       const outputFile = typeof file === "number" ? record.checks[file - 1]?.outputFile : undefined;
       const path =
-        file === "transcript" ? files.path("transcript.txt") : file === "setup" ? files.path("setup.log") : outputFile !== undefined ? files.itemPath(outputFile) : files.path(`check-${file}.log`);
+        file === "transcript" ? files.path("transcript.txt") : file === "setup" ? (record.setup?.outputFile === undefined ? files.path("setup.log") : files.itemPath(record.setup.outputFile)) : outputFile !== undefined ? files.itemPath(outputFile) : files.path(`check-${file}.log`);
       if (!existsSync(path)) {
         return failure("not_found", file === "transcript" ? `Attempt ${record.attempt} has no saved transcript.` : file === "setup" ? `Attempt ${record.attempt} has no saved setup output.` : `Check ${file} of attempt ${record.attempt} has no saved output.`);
       }

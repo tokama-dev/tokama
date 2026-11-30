@@ -181,6 +181,21 @@ describe("ItemDrawer sections", () => {
     expect(text('[role="tabpanel"]')).not.toContain("comes later");
   });
 
+  it("scrolls the drawer to the tab strip when a tab is picked, so the panel is not left below the card", async () => {
+    await renderDrawer(fakeBridge([task]).bridge, task.id);
+    const scrolled: Array<[string, unknown]> = [];
+    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = function (this: Element, options: unknown) {
+      scrolled.push([this.textContent ?? "", options]);
+    };
+    try {
+      await showTab("Log");
+      expect(scrolled).toEqual([["Log", { block: "start" }]]);
+      expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Log");
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it("shows a task with Steps, Output, Checks and Log, and no Diff while no decision carries one", async () => {
     await renderDrawer(fakeBridge([task]).bridge, task.id);
     expect($$('[role="tab"]').map((tab) => tab.textContent)).toEqual(["Steps", "Output", "Checks", "Log"]);
@@ -2741,7 +2756,12 @@ describe("a setup that failed before the checks", () => {
     expect($$('[role="tab"]').find((el) => el.textContent === "Checks")?.getAttribute("aria-selected")).toBe("true");
     await click(button("Edit the setup command…"));
     expect(document.querySelector("dialog.modal h2")?.textContent).toBe("Edit repo");
-    expect((document.querySelector("dialog.modal textarea.rd-setup") as HTMLTextAreaElement | null)?.value).toBe("pnpm install --frozen-lockfile");
+    const field = document.querySelector("dialog.modal textarea.rd-setup") as HTMLTextAreaElement | null;
+    expect(field?.value).toBe("pnpm install --frozen-lockfile");
+    // The cursor starts in the setup command, the field the link is about: the dialog focuses the field marked for it
+    // after it opens (a real dialog moves focus to its first control by itself, which happy-dom does not).
+    expect(field?.hasAttribute("data-autofocus")).toBe(true);
+    expect(document.activeElement).toBe(field);
   });
 
   it("leaves out Edit the setup command when the command that failed is not the repo's, as when the workflow's own setup replaced it", async () => {

@@ -341,7 +341,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const showFlag = (kind: FlagKind, toggle = false) => {
     // Only a list that shows the picked flag as pressed turns the cut off by picking it again.
     setFlag((current) => (toggle && current === kind ? undefined : kind));
-    setTab("Diff");
+    pickTab("Diff");
     document.getElementById(tabId("Diff"))?.focus();
   };
   // A step you approve shows what its agent wrote, from the latest attempt, for each new question.
@@ -365,8 +365,37 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     if (hasEnded(item) && item.steps.some((step) => shownAttempt(step) !== undefined)) setTab("Output");
   }, [item, itemId]);
   const output = useStepOutput(bridge, itemId, approval?.stepIndex ?? 0, undefined, approval?.id);
-  const showTab = (to: Tab) => () => {
+  // A tab the engineer picks scrolls the drawer to its strip: in the 420 px drawer the card above it fills the screen,
+  // and the panel would stay below the fold. The full view shows the panel already.
+  const [picked, setPicked] = useState<{ readonly tab: Tab; readonly seq: number } | undefined>(undefined);
+  const pickTab = (to: Tab) => {
     setTab(to);
+    setPicked((last) => ({ tab: to, seq: (last?.seq ?? 0) + 1 }));
+  };
+  // Only a new pick scrolls, not the drawer turning into the full view. The panel of Checks, Log, Output and Diff
+  // loads after the pick and has little height until then, so the strip cannot reach the top yet: the scroll
+  // repeats while the panel grows, until the engineer scrolls, clicks or types, or a few seconds pass.
+  useEffect(() => {
+    if (picked === undefined || full) return;
+    const scroll = () => document.getElementById(tabId(picked.tab))?.scrollIntoView?.({ block: "start" });
+    scroll();
+    const panel = document.getElementById(panelId(picked.tab));
+    const drawerEl = drawer.current;
+    if (panel === null || drawerEl === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(scroll);
+    observer.observe(panel);
+    const settle = setTimeout(() => observer.disconnect(), 3000);
+    const events = ["wheel", "touchmove", "pointerdown", "keydown"] as const;
+    const stop = () => observer.disconnect();
+    for (const name of events) drawerEl.addEventListener(name, stop, { passive: true });
+    return () => {
+      clearTimeout(settle);
+      observer.disconnect();
+      for (const name of events) drawerEl.removeEventListener(name, stop);
+    };
+  }, [picked]);
+  const showTab = (to: Tab) => () => {
+    pickTab(to);
     document.getElementById(tabId(to))?.focus();
   };
   // A stopped step's "See the notes": the Output tab, scrolled to that step's section.
@@ -376,12 +405,15 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const showStopped = (to: "Output" | "Log", stepIndex: number) => {
     if (to === "Output") setNotesOf((last) => ({ stepIndex, seq: (last?.seq ?? 0) + 1 }));
     else setLogOf((last) => ({ stepIndex, seq: (last?.seq ?? 0) + 1 }));
-    showTab(to)();
+    // The tab's own line scrolls into view, so the strip does not.
+    setTab(to);
+    document.getElementById(tabId(to))?.focus();
   };
   const stoppedDecision = item?.state === "needs_you" && item.decision?.stopped !== undefined ? { ...item.decision, stopped: item.decision.stopped } : undefined;
   // A failed setup's "Edit the setup command…" opens Edit repo on the item's repo, unless it is a sample repo or the
   // command that failed is not the repo's (a workflow's own setup replaces it, and Edit repo cannot change that).
-  const [editingSetup, setEditingSetup] = useState(false);
+  // Which link opened it: only "Edit the setup command…" starts with the cursor in the setup command.
+  const [editingSetup, setEditingSetup] = useState<"setup" | "checks" | undefined>(undefined);
   const failedSetup = item?.decision?.setupFailed;
   const editableRepo = failedSetup === undefined ? undefined : setup?.repos.find((repo) => repo.id === item?.repoIds[0] && repo.sample !== true && repo.setup === failedSetup.command);
   // "Add checks in Settings › Repos" opens the same dialog on the item's repo; a sample repo has none to edit.
@@ -501,9 +533,9 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onRead={onRead}
           onShowDiff={showTab("Diff")}
           onShowChecks={item.decision?.setupFailed?.when === "checks" ? showTab("Checks") : undefined}
-          onEditSetup={editableRepo === undefined ? undefined : () => setEditingSetup(true)}
+          onEditSetup={editableRepo === undefined ? undefined : () => setEditingSetup("setup")}
           onShowChecksTab={showTab("Checks")}
-          onAddChecks={checkedRepo === undefined ? undefined : () => setEditingSetup(true)}
+          onAddChecks={checkedRepo === undefined ? undefined : () => setEditingSetup("checks")}
           onShowFlag={showFlag}
           selectedFlag={cutKind}
           onChoose={resolve}
@@ -549,7 +581,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
             <Reader bridge={bridge} item={item} setup={setup} stepIndex={expanded.reader.stepIndex} onShowAll={expanded.onShowAll} onOpenAgent={onOpenAgent} />
           ) : (
             <>
-              <Tabs className="drawer-tabs" tabs={tabs} selected={shown} onSelect={setTab} label={TEXT.views} idOf={tabId} panelIdOf={panelId} />
+              <Tabs className="drawer-tabs" tabs={tabs} selected={shown} onSelect={pickTab} label={TEXT.views} idOf={tabId} panelIdOf={panelId} />
               <div className="drawer-panel" role="tabpanel" id={panelId(shown)} aria-labelledby={tabId(shown)} data-tab={shown}>
                 {shown === "Steps" ? (
                   <Steps bridge={bridge} item={item} setup={setup} onOpenAgent={onOpenAgent} unfold={stoppedDecision?.stepIndex} />
@@ -602,7 +634,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           )}
         </>
       )}
-      {editingSetup && checkedRepo !== undefined && <RepoDialog bridge={bridge} repo={checkedRepo} onClose={() => setEditingSetup(false)} />}
+      {editingSetup !== undefined && checkedRepo !== undefined && <RepoDialog bridge={bridge} repo={checkedRepo} focusSetup={editingSetup === "setup"} onClose={() => setEditingSetup(undefined)} />}
     </section>
   );
 }

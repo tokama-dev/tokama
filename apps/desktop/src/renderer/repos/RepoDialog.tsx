@@ -99,6 +99,8 @@ export type RepoDialogProps = {
   readonly onPickAnother?: () => void;
   /** From the line that says no AI CLI is ready: closes this dialog and opens the Get started list. */
   readonly onOpenGetStarted?: () => void;
+  /** Edit: the cursor starts in the setup command instead of the base branch (from a failed setup's "Edit the setup command…"). */
+  readonly focusSetup?: boolean;
 } & (
   | { /** The folder the picker returned: adds a repo. */ readonly path: string; readonly repo?: undefined }
   | { /** The repo to change: edits it. */ readonly repo: RepoSummary; readonly path?: undefined }
@@ -121,7 +123,7 @@ function size(bytes: number): string {
 
 const plural = (count: number, word: string) => `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 
-export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother, onOpenGetStarted }: RepoDialogProps) {
+export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother, onOpenGetStarted, focusSetup = false }: RepoDialogProps) {
   const titleId = useId();
   const editing = repo !== undefined;
   const [loaded, setLoaded] = useState<Loaded | undefined>(undefined);
@@ -363,7 +365,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
             <span className="rd-dim">{TEXT.readOnly}</span>
           </span>
         ) : (
-          <input {...props} className="mono" value={id} placeholder="orders-api" onChange={(event) => setId(event.target.value)} autoFocus spellCheck={false} autoComplete="off" />
+          <input {...props} className="mono" value={id} placeholder="orders-api" onChange={(event) => setId(event.target.value)} autoFocus data-autofocus="" spellCheck={false} autoComplete="off" />
         )
       }
     </Field>
@@ -385,7 +387,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
           freeText={{ label: TEXT.useBranch }}
           footer={branchFooter}
           mono
-          autoFocus={editing}
+          autoFocus={editing && !focusSetup}
           onChange={setBaseBranch}
         />
       )}
@@ -414,6 +416,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
           {...props}
           className="mono rd-setup"
           rows={1}
+          data-autofocus={editing && focusSetup ? "" : undefined}
           value={setup}
           placeholder={TEXT.setupPlaceholder}
           aria-invalid={setupBroken || undefined}
