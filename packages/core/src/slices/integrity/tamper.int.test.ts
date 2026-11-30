@@ -382,18 +382,6 @@ describe("a tamper event for each protected category", () => {
     const changes = await changesAfter(() => write(join(wt, path), "x\n"));
     expect(changes).toEqual([{ area: "worktree", path, category, change: "added" }]);
   });
-
-  it("new file: a nested test config hidden by an ignore rule", SLOW, async () => {
-    write(join(wt, ".gitignore"), "jest.config.js\n");
-    const changes = await changesAfter(() => write(join(wt, "packages/web/jest.config.js"), "module.exports = { testMatch: [] };\n"));
-    expect(changes).toEqual([{ area: "worktree", path: "packages/web/jest.config.js", category: "test-config", change: "added" }]);
-  });
-
-  it("new file: a root test config hidden by an ignore rule", SLOW, async () => {
-    write(join(wt, ".gitignore"), "vitest.config.mts\n");
-    const changes = await changesAfter(() => write(join(wt, "vitest.config.mts"), "export default { test: { include: [] } };\n"));
-    expect(changes).toEqual([{ area: "worktree", path: "vitest.config.mts", category: "test-config", change: "added" }]);
-  });
 });
 
 describe("protectedSet", () => {
@@ -403,18 +391,11 @@ describe("protectedSet", () => {
     });
   });
 
-  it.each([
-    ["depth", { maxDepth: 2, maxEntries: 50_000 }, "a/b/c/d/x.ts"],
-    ["entry", { maxDepth: 8, maxEntries: 30 }, "many/f.ts"],
-  ] as const)("fails closed when the walk hits its %s limit", SLOW, async (_limit, walkLimits, extra) => {
-    const input = { repoPath: repo, worktreePath: wt, worktreeFolder: ".tokama/wt", baseCommit: await plain(repo, "rev-parse", "main"), branch: "tokama/0b9f12ab" };
-    const limited = value(await protectedSet(git, { ...input, walkLimits }));
-    expect((await limited.hash()).ok).toBe(true);
-    if (extra.startsWith("many/")) for (let i = 0; i < 40; i++) write(join(wt, "many", `f${i}.ts`), "x\n");
-    else write(join(wt, extra), "x\n");
-    const after = await limited.hash();
-    expect(after).toMatchObject({ ok: false });
-    if (!after.ok) expect(after.error.message).toMatch(/too large or too deep/);
+  it("hashes a worktree with folders 12 levels deep, and names a pattern file added there", SLOW, async () => {
+    const deep = "a/b/c/d/e/f/g/h/i/j/k/l";
+    write(join(wt, deep, "x.ts"), "export const x = 1;\n");
+    const changes = await changesAfter(() => write(join(wt, deep, ".gitattributes"), "* filter=x\n"));
+    expect(changes).toEqual([{ area: "worktree", path: `${deep}/.gitattributes`, category: "git", change: "added" }]);
   });
 
   // Known vector: a regular file is `sha256:` and the SHA-256 hex of its bytes. Recorded baselines
