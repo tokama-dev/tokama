@@ -351,4 +351,4 @@ export function prPushNote(item: Pick<ItemRecord, "outcome" | "finish">): string
 }
 
 /** Why Open PR is off for this item, for the list's menu; undefined when it can run. */
-export const prUnavailable = (item: Pick<ItemRecord, "finish" | "privacy">, setup: Setup | undefined): string | undefined => prOff(item, setup)?.why;
+export const prUnavailable = (item: Pick<ItemRecord, "finish">, setup: Setup | undefined): string | undefined => prOff(item, setup)?.why;
