@@ -12,7 +12,7 @@ import { cutText } from "../../kernel/text/index.js";
 import { removeSandboxPlaceholders } from "./placeholders.js";
 import type { ItemWorktree } from "./worktree.js";
 
-export type CommitErrorReason = "nothing-to-commit" | "git";
+export type CommitErrorReason = "nothing-to-commit" | "embedded-repo" | "git";
 
 export interface CommitError {
   readonly reason: CommitErrorReason;
@@ -62,6 +62,14 @@ const gitFailure = (error: { readonly message: string }): Result<never, CommitEr
  */
 export async function stageItem(git: Git, worktreePath: string): Promise<Result<string, CommitError>> {
   await removeSandboxPlaceholders(git, worktreePath);
+  // `add -A` would record a repo inside the worktree as a bare commit pointer, and every later
+  // `status` would then enter it and run its own filter drivers.
+  const status = await git.status(worktreePath);
+  if (!status.ok) return gitFailure(status.error);
+  const embedded = status.value.filter((entry) => entry.index === "?" && entry.path.endsWith("/")).map((entry) => entry.path);
+  if (embedded.length > 0) {
+    return err({ reason: "embedded-repo", message: `the worktree has a repo inside it (${embedded.join(", ")}): remove it or ignore it` });
+  }
   const added = await git.addAll(worktreePath);
   if (!added.ok) return gitFailure(added.error);
   const tree = await git.writeTree(worktreePath);

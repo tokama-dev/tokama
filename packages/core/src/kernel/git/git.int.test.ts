@@ -324,6 +324,44 @@ describe("repo config, hooks and attributes never run code", () => {
     );
   });
 
+  it("status and the worktree diff run no clean filter of a nested repo with a changed file", SLOW, async () => {
+    const inner = join(repo, "inner");
+    mkdirSync(inner);
+    await plain(inner, "init", "-q", "-b", "main");
+    await plain(inner, "config", "user.name", "Test");
+    await plain(inner, "config", "user.email", "test@example.com");
+    write(join(inner, ".gitattributes"), "* filter=evil\n");
+    write(join(inner, "f"), "1\n");
+    await plain(inner, "add", "-A");
+    await plain(inner, "commit", "-q", "-m", "1");
+    await plain(inner, "config", "filter.evil.clean", trap("nested-clean"));
+    await plain(repo, "add", "inner");
+    await plain(repo, "commit", "-q", "-m", "gitlink");
+    write(join(inner, "f"), "2\n");
+    // The nested repo sits in the tracked tree, so the engineer's own checkout is the only place a recursion is wanted.
+    await provesBlocked(
+      "nested-clean",
+      () => plainMayFail(repo, "status", "--porcelain"),
+      async () => {
+        expect(value(await git.status(repo))).toEqual([]);
+      },
+    );
+    await provesBlocked(
+      "nested-clean",
+      () => plainMayFail(repo, "diff"),
+      async () => {
+        value(await git.diff(repo));
+      },
+    );
+  });
+
+  it("an untracked nested repo is one status entry that ends in a slash", SLOW, async () => {
+    const inner = join(repo, "inner");
+    mkdirSync(inner);
+    await plain(inner, "init", "-q", "-b", "main");
+    expect(value(await git.status(repo)).map((entry) => entry.path)).toContain("inner/");
+  });
+
   it("worktree calls use the config the worktree sees (includeIf gitdir)", SLOW, async () => {
     write(join(repo, ".gitattributes"), "* filter=evil\n");
     await plain(repo, "add", "-A");
@@ -959,7 +997,7 @@ describe("API on a real repo", () => {
     const status = await git.status(repo);
     expect(status).toMatchObject({
       ok: false,
-      error: { reason: "failed", args: ["status", "--porcelain", "-z", "--untracked-files=all"] },
+      error: { reason: "failed", args: ["status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=all"] },
     });
   });
 

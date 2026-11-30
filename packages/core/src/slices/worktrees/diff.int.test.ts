@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -145,6 +145,38 @@ describe("treeDiff on a real repo", () => {
   it("refuses ids that git would read as options", SLOW, async () => {
     const base = await seed({ "a.txt": "a\n" });
     expect(await treeDiff(git, repo, base, "--output=x")).toMatchObject({ ok: false });
+  });
+});
+
+describe("stageItem with a repo inside the worktree", () => {
+  it("refuses it, stages nothing, and runs no filter of that repo", SLOW, async () => {
+    await seed({ "keep.txt": "one\n" });
+    const marker = join(root, "marker");
+    const script = join(root, "clean.sh");
+    writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\ncat\n`, { mode: 0o755 });
+    const inner = join(repo, "inner");
+    // Its git dir is `.x`, linked by a `.git` file: no path of the nested repo is named `.git/config`.
+    await plain("init", "-q", "-b", "main", "--separate-git-dir", join(repo, ".x"), "inner");
+    const inside = async (...args: string[]) => {
+      const result = await runner.run({ command: { argv: ["git", "-c", "commit.gpgsign=false", ...args] }, cwd: inner, env: { GIT_CONFIG_NOSYSTEM: "1" } });
+      if (result.kind !== "finished" || result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
+    };
+    await inside("config", "user.name", "Test");
+    await inside("config", "user.email", "test@example.com");
+    writeFileSync(join(inner, ".gitattributes"), "* filter=evil\n");
+    writeFileSync(join(inner, "f"), "1\n");
+    await inside("add", "-A");
+    await inside("commit", "-q", "-m", "1");
+    await inside("config", "filter.evil.clean", script);
+    writeFileSync(join(inner, "f"), "2\n");
+    write("keep.txt", "two\n");
+
+    const staged = await stageItem(git, repo);
+    expect(staged).toMatchObject({ ok: false, error: { reason: "embedded-repo", message: expect.stringContaining("inner/") } });
+    expect(existsSync(marker)).toBe(false);
+    // Nothing went into the index: no commit pointer, and the tracked change is not staged either.
+    expect(await plain("ls-files", "--stage")).not.toContain("160000");
+    expect(await plain("diff", "--cached", "--name-only")).toBe("");
   });
 });
 

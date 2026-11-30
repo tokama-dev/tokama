@@ -74,7 +74,7 @@ export async function mergeItem(
     const on = head.value === undefined ? "a detached HEAD" : shortRef(head.value);
     return refuse("other_branch", `Your checkout is on ${on}, not ${base}. Switch it to ${base}, then merge again. Tokama does not switch branches for you.`);
   }
-  const status = await git.status(repo.path);
+  const status = await git.status(repo.path, { withSubmodules: true });
   if (!status.ok) return fail(`Cannot read your checkout's changes: ${status.error.message}`);
   const changed = status.value.filter((entry) => entry.index !== "?" && entry.index !== "!").map((entry) => entry.path);
   if (changed.length > 0) {

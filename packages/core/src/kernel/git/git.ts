@@ -45,6 +45,9 @@ export const DIFF_SAFE: readonly string[] = ["--no-ext-diff", "--no-textconv", "
  */
 const WITH_SUBMODULES = "--ignore-submodules=none";
 
+/** On `status` of an agent's worktree: git runs no `status` inside a nested repo (see GIT_ENV). */
+const NO_SUBMODULES = "--ignore-submodules=all";
+
 /**
  * Rename detection on, whatever the repo config says, in git's own file order (no orderFile) and
  * over the whole tree (no diff.relative), so every diff form lists the same files in the same order.
@@ -72,8 +75,9 @@ export const NO_LAZY_FETCH_GIT_VERSION = { major: 2, minor: 44 } as const;
  * (git 2.44 or newer; older git is refused on a partial clone, and NO_TRANSPORT backs this up).
  *
  * Known gap (#25): a repo nested in the worktree (an embedded repo or submodule) has its own config.
- * git runs `status` inside it as a child process, which gets the settings above but not that
- * repo's filter overrides, so a filter configured there can run.
+ * git runs `status` (or a worktree `diff`) inside it as a child process, which gets the settings
+ * above but not that repo's filter overrides, so a filter configured there can run. The calls
+ * that read an agent's worktree pass `--ignore-submodules` so that git never does.
  *
  * No optional locks: `status` polled while an agent works would otherwise refresh the index and
  * take its lock, and an agent's own git call could then fail on index.lock.
@@ -194,8 +198,14 @@ export interface SnapshotSkips {
 const SNAPSHOT_LISTED = DIFF_LIMITS.skipped;
 
 export interface Git {
-  /** `status --porcelain -z --untracked-files=all`. */
-  status(repo: string): Promise<GitResult<StatusEntry[]>>;
+  /**
+   * `status --porcelain -z --untracked-files=all`. Nested repos are not entered: git would run
+   * `status` inside them as a child process, with that repo's own filter drivers, outside any
+   * sandbox. An untracked nested repo is one entry whose path ends in "/".
+   * `withSubmodules` also lists a nested repo's changed pointer and dirty state: only for a
+   * checkout that is the engineer's own, never an agent's worktree.
+   */
+  status(repo: string, options?: { readonly withSubmodules?: boolean }): Promise<GitResult<StatusEntry[]>>;
   /** `for-each-ref refs/heads`: the local branch names, without `refs/heads/` (so a tag named `main` does not turn `main` into `heads/main`). */
   branches(repo: string): Promise<GitResult<string[]>>;
   /** `for-each-ref refs/heads refs/tags`: full ref name to the object id it points at (an annotated tag's own object), or "<id> -> <ref>" for a ref that is a link to another. */
@@ -527,7 +537,8 @@ export function createGit(options: GitOptions): Git {
   const trimmed = (out: string) => out.trim();
 
   return {
-    status: (repo) => map(git(repo, ["status", "--porcelain", "-z", "--untracked-files=all"]), parseStatus),
+    status: (repo, statusOptions = {}) =>
+      map(git(repo, ["status", "--porcelain", "-z", "--untracked-files=all", ...(statusOptions.withSubmodules === true ? [] : [NO_SUBMODULES])]), parseStatus),
     branches: (repo) =>
       map(git(repo, ["for-each-ref", "--format=%(refname)", "refs/heads"]), (out) =>
         out
@@ -593,7 +604,8 @@ export function createGit(options: GitOptions): Git {
       const args = ["diff", "--no-renames", ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
       return refuseOption(args, from, to) ?? git(repo, args);
     },
-    diff: (repo, diffOptions = {}) => git(repo, ["diff", ...(diffOptions.cached === true ? ["--cached"] : []), ...DIFF_SAFE]),
+    // Uncached: `dirty` still shows a changed nested-repo pointer, but git runs no `status` inside the nested repo.
+    diff: (repo, diffOptions = {}) => git(repo, ["diff", ...(diffOptions.cached === true ? ["--cached"] : ["--ignore-submodules=dirty"]), ...DIFF_SAFE]),
     async cleanIgnored(repo) {
       const args = ["clean", "-ffdX"];
       const where = await git(repo, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]);
@@ -757,7 +769,7 @@ export function createGit(options: GitOptions): Git {
       if (refused !== undefined) return refused;
       if (removeOptions.force !== true) {
         // git's own clean check runs `status` in the worktree with the main repo's overrides.
-        const statusArgs = ["status", "--porcelain", "-z", "--untracked-files=all"];
+        const statusArgs = ["status", "--porcelain", "-z", "--untracked-files=all", NO_SUBMODULES];
         const status = await git(path, statusArgs);
         if (!status.ok) return status;
         if (status.value !== "") {

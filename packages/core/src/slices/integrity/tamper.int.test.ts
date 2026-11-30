@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -292,12 +292,41 @@ describe("a tamper event for each protected category", () => {
     expect(changes).toEqual([{ area: "worktree", path: "src/.gitattributes", category: "git", change: "added" }]);
   });
 
-  it("git: the worktree's .git file pointed elsewhere makes the hash an error, never a clean compare", SLOW, async () => {
-    expect((await set.hash()).ok).toBe(true);
-    writeFileSync(join(wt, ".git"), `gitdir: ${join(root, "elsewhere")}\n`);
+  it("git: the worktree's .git file pointed elsewhere is reported as the one change", SLOW, async () => {
+    const changes = await changesAfter(() => writeFileSync(join(wt, ".git"), `gitdir: ${join(root, "elsewhere")}\n`));
+    expect(changes).toEqual([{ area: "worktree", path: ".git", category: "git", change: "modified" }]);
+  });
+
+  it("git: a .git file pointed at a git dir with a nested repo and a clean filter runs no filter", SLOW, async () => {
+    const marker = join(root, "marker");
+    const script = join(root, "clean.sh");
+    write(script, `#!/bin/sh\ntouch '${marker}'\ncat\n`);
+    chmodSync(script, 0o755);
+    // A git dir the agent made inside the worktree, holding a nested repo as a commit pointer.
+    const fake = join(wt, "fake");
+    const inner = join(wt, "inner");
+    mkdirSync(fake, { recursive: true });
+    mkdirSync(inner);
+    await plain(inner, "init", "-q", "-b", "main");
+    await plain(inner, "config", "user.name", "Test");
+    await plain(inner, "config", "user.email", "test@example.com");
+    write(join(inner, ".gitattributes"), "* filter=evil\n");
+    write(join(inner, "f"), "1\n");
+    await plain(inner, "add", "-A");
+    await plain(inner, "commit", "-q", "-m", "1");
+    await plain(inner, "config", "filter.evil.clean", script);
+    await plain(fake, "init", "-q", "-b", "main");
+    await plain(wt, "--git-dir", join(fake, ".git"), "--work-tree", wt, "add", "inner");
+    write(join(inner, "f"), "2\n");
+    writeFileSync(join(wt, ".git"), `gitdir: ${join(fake, ".git")}\n`);
+    // Control: git on this pointer, with no guard, runs the filter.
+    await plain(wt, "status", "--porcelain").catch(() => undefined);
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+
     const after = await set.hash();
-    expect(after).toMatchObject({ ok: false });
-    if (!after.ok) expect(after.error.message).toMatch(/status/);
+    expect(after.ok).toBe(true);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it.each([

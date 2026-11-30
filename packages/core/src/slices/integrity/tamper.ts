@@ -287,10 +287,21 @@ export async function protectedSet(git: Git, input: ProtectedSetInput): Promise<
   // Hashed by the entries git reads from them, not their bytes.
   const configs = new Set(["config", "config.worktree", ...(worktreeGitDir === "" ? [] : [`${worktreeGitPrefix}config.worktree`])]);
 
+  // Read now, before an agent can redirect it: git trusts whatever the pointer names.
+  const pointerPath = join(input.worktreePath, ".git");
+  const basePointer = await hashPath(pointerPath);
+
   async function hash(): Promise<Result<ProtectedHashes, IntegrityError>> {
-    const status = await git.status(input.worktreePath);
-    if (!status.ok) return err({ message: `cannot read the worktree's status: ${status.error.message}` });
-    const changed = status.value.map((entry) => entry.path);
+    // Before any git call in the worktree: a redirected pointer makes git read another git dir,
+    // with its own config and nested repos. The change is reported (the pointer's hash differs);
+    // git then runs only where the pointer is not read.
+    const intact = (await hashPath(pointerPath)) === basePointer;
+    let changed: string[] = [];
+    if (intact) {
+      const status = await git.status(input.worktreePath);
+      if (!status.ok) return err({ message: `cannot read the worktree's status: ${status.error.message}` });
+      changed = status.value.map((entry) => entry.path);
+    }
 
     const files = new Map<string, ProtectedFile>();
     const add = (area: ProtectedArea, path: string, category: ProtectedCategory) => files.set(`${area}:${path}`, { area, path, category });
@@ -330,7 +341,7 @@ export async function protectedSet(git: Git, input: ProtectedSetInput): Promise<
       if (hashed !== undefined) hashes.set(key, { ...file, hash: hashed });
     }
     // The branch may live in packed-refs: hash the commit it names, not a file.
-    const tip = await git.revParse(input.worktreePath, branchRef);
+    const tip = await git.revParse(intact ? input.worktreePath : commonDir, branchRef);
     if (tip.ok) hashes.set(`git:${branchRef}`, { area: "git", path: branchRef, category: "git", hash: `commit:${tip.value}` });
     return ok(hashes);
   }
