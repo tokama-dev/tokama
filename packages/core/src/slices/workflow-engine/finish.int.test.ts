@@ -122,7 +122,7 @@ async function doneItem(files: Record<string, string> = { "greeting.txt": "hello
   if (!worktree.ok) throw new Error(worktree.error.message);
   const path = worktreePath(repo.path, worktree.value);
   for (const [file, text] of Object.entries(files)) writeFileSync(join(path, file), text);
-  const tree = await stageItem(git, path);
+  const tree = await stageItem(git, path, worktree.value.baseCommit);
   if (!tree.ok) throw new Error(tree.error.message);
   const commit = await commitItem(git, path, worktree.value, { id, title: "Fix the greeting typo", text: "Fix the greeting typo", tree: tree.value });
   if (!commit.ok) throw new Error(commit.error.message);

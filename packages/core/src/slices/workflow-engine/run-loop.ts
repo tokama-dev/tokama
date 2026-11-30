@@ -876,7 +876,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!hashes.ok) return err(hashes.error.message);
     const entries = steeringEntries(hashes.value, worktree.branch);
     writeItemFile(itemId, BASELINE_FILE, `${JSON.stringify(entries)}\n`);
-    // The paths git's index flags hide from `add` at Start (a sparse checkout, say): staging allows those while no file is there.
+    // The paths git's index flags hide from `add` at Start (a sparse checkout, say): staging keeps those as the base commit has them while no file is there.
     const flagged = await git.indexBits(worktree.path);
     if (!flagged.ok) return err(flagged.error.message);
     writeItemFile(itemId, INDEX_BITS_FILE, `${JSON.stringify(flagged.value)}\n`);
@@ -895,7 +895,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!Array.isArray(flagged) || !flagged.every((path) => typeof path === "string")) {
       return err({ reason: "index-bits", message: "the item has no readable record of the index flags it started with, and a retry cannot make one: stop this item and start it again" });
     }
-    return stageItem(git, worktree.path, new Set(flagged as string[]));
+    return stageItem(git, worktree.path, worktree.baseCommit, new Set(flagged as string[]));
   };
 
   /**
@@ -1783,7 +1783,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const tip = await git.revParse(worktree.path, `refs/heads/${worktree.branch}`);
     if (!tip.ok) return fail(`Cannot read the item branch: ${tip.error.message}`);
     if (tip.value !== worktree.baseCommit) {
-      if (await isOurCommit(worktree, tip.value, tree)) return done(tip.value);
+      if (await isOurCommit(worktree, tip.value, tree)) {
+        // A crash can have come before `commitItem` reset the worktree's index to the commit.
+        await git.resetIndex(worktree.path);
+        return done(tip.value);
+      }
       return { kind: "end", outcome: "failed", detail: `Stopped: the item branch ${worktree.branch} moved off its base commit.` };
     }
     const commit = await refLedger.around(ctx.repo.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: item.title, text: item.text, tree }));

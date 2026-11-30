@@ -194,6 +194,9 @@ export interface SnapshotSkips {
   readonly count: number;
 }
 
+/** What `stageTree` returns: the tree, or the new nested repos that kept it from staging. */
+export type StagedTree = { readonly kind: "staged"; readonly tree: string } | { readonly kind: "embedded"; readonly paths: readonly string[] };
+
 /** Skipped files named one by one in `SnapshotSkips.listed`: as many as the diff reply can name. */
 const SNAPSHOT_LISTED = DIFF_LIMITS.skipped;
 
@@ -268,6 +271,22 @@ export interface Git {
   cleanIgnored(repo: string): Promise<GitResult<void>>;
   /** `write-tree`: the tree id of the index. */
   writeTree(repo: string): Promise<GitResult<string>>;
+  /**
+   * `reset -q`: the index takes the content of HEAD; no file and no ref changes. A path flagged
+   * skip-worktree stays flagged, so a sparse checkout stays sparse.
+   */
+  resetIndex(repo: string): Promise<GitResult<void>>;
+  /**
+   * The tree that `add -A` gives for the files on disk now, built in a new index file in a temp
+   * folder that is removed afterwards: the index of `repo` is never read or written. The new index
+   * starts from the tree of `baseCommit`, and its entries hold no file stat data, so `add` hashes
+   * every file again and no stat match (same size, same second, a forged or edited index) can keep
+   * old content. `skipWorktree` names tracked paths with no file on disk, such as the files outside a
+   * sparse checkout: they stay in the tree as `baseCommit` has them, instead of counting as deleted.
+   * A nested repo already in `baseCommit` stays as it is, as in `addAll`. A new nested repo is not
+   * staged: its paths come back as `embedded` (each ends with "/").
+   */
+  stageTree(repo: string, baseCommit: string, skipWorktree: readonly string[]): Promise<GitResult<StagedTree>>;
   /**
    * The tree `add -A` then `write-tree` would give, uncommitted and untracked files included,
    * built in a copy of the index in a temp folder: the repo's own index is never written. An
@@ -430,6 +449,7 @@ export function createGit(options: GitOptions): Git {
     extraConfig: readonly string[],
     maxBytes: number,
     extraEnv: Readonly<Record<string, string>> = {},
+    stdin?: string,
   ): Promise<GitResult<{ text: string; cut: boolean }>> {
     const dir = await mkdtemp(join(tmpdir(), "tokama-git-"));
     try {
@@ -440,6 +460,7 @@ export function createGit(options: GitOptions): Git {
         command: { argv: [gitPath, "--no-pager", ...safe(GIT_SAFE_CONFIG), ...safe(args[0] === "push" ? [] : [NO_TRANSPORT]), ...safe(extraConfig), ...args] },
         cwd: repo,
         env: { ...GIT_ENV, ...(args[0] === "push" ? {} : NO_TRANSPORT_ENV), ...extraEnv },
+        ...(stdin !== undefined && { stdin }),
         timeoutMs,
         stdout: { file: stdoutFile },
         stderr: {
@@ -533,14 +554,20 @@ export function createGit(options: GitOptions): Git {
     });
   }
 
-  async function git(repo: string, args: readonly string[], extraEnv: Readonly<Record<string, string>> = {}): Promise<GitResult<string>> {
-    return map(gitCapped(repo, args, Infinity, extraEnv), (out) => out.text);
+  async function git(repo: string, args: readonly string[], extraEnv: Readonly<Record<string, string>> = {}, stdin?: string): Promise<GitResult<string>> {
+    return map(gitCapped(repo, args, Infinity, extraEnv, stdin), (out) => out.text);
   }
 
-  async function gitCapped(repo: string, args: readonly string[], maxBytes: number, extraEnv: Readonly<Record<string, string>> = {}): Promise<GitResult<{ text: string; cut: boolean }>> {
+  async function gitCapped(
+    repo: string,
+    args: readonly string[],
+    maxBytes: number,
+    extraEnv: Readonly<Record<string, string>> = {},
+    stdin?: string,
+  ): Promise<GitResult<{ text: string; cut: boolean }>> {
     const overrides = await filterOverrides(repo, args);
     if (!overrides.ok) return overrides;
-    const result = await capped(repo, args, overrides.value.config, maxBytes, extraEnv);
+    const result = await capped(repo, args, overrides.value.config, maxBytes, extraEnv, stdin);
     const { required } = overrides.value;
     const refusedRequired =
       !result.ok &&
@@ -691,6 +718,43 @@ export function createGit(options: GitOptions): Git {
       return map(git(repo, args), none);
     },
     writeTree: (repo) => map(git(repo, ["write-tree"]), trimmed),
+    resetIndex: (repo) => map(git(repo, ["reset", "-q"]), none),
+    async stageTree(repo, baseCommit, skipWorktree) {
+      const readArgs = ["read-tree", `${baseCommit}^{tree}`];
+      const refused = refuseOption(readArgs, baseCommit);
+      if (refused !== undefined) return refused;
+      const dir = await mkdtemp(join(tmpdir(), "tokama-stage-"));
+      try {
+        const env = { GIT_INDEX_FILE: join(dir, "index") };
+        // The folder is named on the command line and sparse checkout is off, as in `addAll`.
+        const inTree = ["--work-tree", repo, "-c", "core.sparseCheckout=false"];
+        const read = await git(repo, readArgs, env);
+        if (!read.ok) return read;
+        if (skipWorktree.length > 0) {
+          // `update-index` fails on a path the tree does not have (a file that was staged and flagged at Start, then removed).
+          const tracked = await git(repo, ["ls-files", "-z"], env);
+          if (!tracked.ok) return tracked;
+          const known = new Set(tracked.value.split("\0"));
+          const marking = skipWorktree.filter((path) => known.has(path));
+          // On stdin, not argv: a sparse repo can have more paths than a command line holds.
+          const marked =
+            marking.length === 0 ? ok("") : await git(repo, ["update-index", "--skip-worktree", "-z", "--stdin"], env, marking.map((path) => `${path}\0`).join(""));
+          if (!marked.ok) return marked;
+        }
+        // A new repo inside the worktree shows as an untracked folder ("name/"); `add -A` would record it as a bare pointer and enter it.
+        const untracked = await git(repo, [...inTree, "ls-files", "--others", "--exclude-standard", "-z"], env);
+        if (!untracked.ok) return untracked;
+        const embedded = untracked.value.split("\0").filter((path) => path.endsWith("/"));
+        if (embedded.length > 0) return ok({ kind: "embedded", paths: embedded });
+        const links = await gitlinks(repo, env);
+        if (!links.ok) return links;
+        const added = await git(repo, [...inTree, "add", "-A", ...leaveGitlinks(links.value)], env);
+        if (!added.ok) return added;
+        return await map(git(repo, ["write-tree"], env), (out): StagedTree => ({ kind: "staged", tree: out.trim() }));
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
     async snapshotTree(repo, limits = SNAPSHOT_LIMITS) {
       const index = await git(repo, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       if (!index.ok) return index;

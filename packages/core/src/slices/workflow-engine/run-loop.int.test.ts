@@ -1383,10 +1383,10 @@ describe("run loop: protection", () => {
       expect(readFileSync(join(tokamaHome, "items", id, "index-bits.json"), "utf8")).toBe("[]\n");
     });
 
-    it("an agent marking a changed file skip-worktree stops staging with a question that names the file", SLOW, async () => {
+    it("an agent marking a changed file skip-worktree does not keep the change out of the commit", SLOW, async () => {
       const id = await start(engine(fakeRuntime([marksThenEdits])), workflow([BUILD_CHECKED]));
-      expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringMatching(/Cannot stage the changes: .*index flags.*app\.txt/) });
-      expect(item(id).state).not.toBe("done");
+      expect(openDecision(id)).toBeUndefined();
+      expect(await plain(repo.path, "show", `${item(id).outcome?.commits?.[0]?.commit}:app.txt`)).toBe("fixed");
     });
   });
 
