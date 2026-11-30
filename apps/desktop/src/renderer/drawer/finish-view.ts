@@ -58,6 +58,8 @@ export type FinishView =
       readonly failure?: string;
       /** After Discard: the read copies that are still there, and why. */
       readonly left?: string;
+      /** While a copy is still there: Discard… again for it (the repo may be set up now, or the copy writable). */
+      readonly retry?: { readonly main: FinishButton; readonly question: Rich; readonly running?: string };
     }
   | {
       /** A stopped or failed item: what is still on disk, with Discard… for all of it. */
@@ -173,6 +175,15 @@ function leftoverView(item: Pick<ItemRecord, "outcome" | "finish" | "onDisk" | "
       removable: false,
       ...(left.length > 0 && {
         left: left.length === 1 ? `1 read copy of ${left[0]} is still there: the repo is not set up, or the copy could not be removed.` : `${left.length} read copies are still there, of ${left.join(", ")}: a repo is not set up, or a copy could not be removed.`,
+        retry: {
+          main: { label: "Discard…", action: "discard", tone: "danger", disabled: finish.running !== undefined },
+          question: [
+            `Removes the read ${left.length === 1 ? "copy" : "copies"} of `,
+            ...left.flatMap((repoId, index) => (index === 0 ? [{ code: repoId }] : [index === left.length - 1 ? " and " : ", ", { code: repoId }])),
+            " that the last Discard left, and the item's folder. The item and its log stay. This can't be undone.",
+          ],
+          ...(finish.running === "discard" && { running: `Removing the read ${left.length === 1 ? "copy" : "copies"}…` }),
+        },
       }),
     };
   }

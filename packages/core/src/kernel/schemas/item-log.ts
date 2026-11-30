@@ -126,6 +126,8 @@ const ReadCopyAddedSchema = z.strictObject({ type: z.literal("read_copy_added"),
  */
 export const KEPT_READ_REASONS = ["changed", "unreadable"] as const;
 const ReadCopyKeptSchema = z.strictObject({ type: z.literal("read_copy_kept"), repoId: RepoIdSchema, reason: z.enum(KEPT_READ_REASONS), files: z.int().nonnegative().optional() });
+/** A read copy that was kept (or left by Discard) is gone now: a later engine start removed it. */
+const ReadCopyRemovedSchema = z.strictObject({ type: z.literal("read_copy_removed"), repoId: RepoIdSchema });
 /** What an item that ended stopped or failed left in its worktree: commits ahead of the base commit, and files not committed. Follows the item's end. */
 const WorktreeKeptSchema = z.strictObject({ type: z.literal("worktree_kept"), commits: z.int().nonnegative(), files: z.int().nonnegative() });
 /**
@@ -301,6 +303,7 @@ export const ItemEventBodySchema = z.discriminatedUnion("type", [
   WorktreeAddedSchema,
   ReadCopyAddedSchema,
   ReadCopyKeptSchema,
+  ReadCopyRemovedSchema,
   WorktreeKeptSchema,
   BaselineRecordedSchema,
   StepStartedSchema,
@@ -339,6 +342,7 @@ export const ItemEventSchema = z.discriminatedUnion("type", [
   WorktreeAddedSchema.extend(envelope),
   ReadCopyAddedSchema.extend(envelope),
   ReadCopyKeptSchema.extend(envelope),
+  ReadCopyRemovedSchema.extend(envelope),
   WorktreeKeptSchema.extend(envelope),
   BaselineRecordedSchema.extend(envelope),
   StepStartedSchema.extend(envelope),

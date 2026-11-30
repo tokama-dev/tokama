@@ -75,7 +75,7 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
   const [confirming, setConfirming] = useState(askDiscard !== undefined);
   const keep = useRef<HTMLButtonElement>(null);
   const view = finishView(item, setup);
-  const running = view?.kind === "offer" || view?.kind === "on_disk" ? view.running : undefined;
+  const running = view?.kind === "offer" || view?.kind === "on_disk" ? view.running : view?.kind === "ended" ? view.retry?.running : undefined;
   // The question closes and focus goes back to Discard…, wherever the button is (here or in the full view's header).
   const closeQuestion = () => {
     setConfirming(false);
@@ -109,11 +109,11 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
   if (view === undefined) return null;
   const branch = view.kind === "offer" ? view.branch : (item.outcome?.commits?.[0]?.branch ?? "the item branch");
   // Only while there is something to discard and nothing runs.
-  const confirm = confirming && running === undefined && (view.kind === "offer" || view.kind === "on_disk" || view.removable) && (
+  const confirm = confirming && running === undefined && (view.kind === "offer" || view.kind === "on_disk" || view.removable || view.retry !== undefined) && (
     <div className="finish-confirm" role="group" aria-label={TEXT.discardQuestion}>
       <p className="finish-confirm-title">{TEXT.discardQuestion}</p>
       <p className="finish-text">
-        <Text parts={view.kind === "on_disk" ? view.question : TEXT.discardWhat(branch, (item.outcome?.commits?.length ?? 0) > 0)} />
+        <Text parts={view.kind === "on_disk" ? view.question : view.kind === "ended" && view.retry !== undefined ? view.retry.question : TEXT.discardWhat(branch, (item.outcome?.commits?.length ?? 0) > 0)} />
       </p>
       <div className="choices">
         <Button
@@ -223,6 +223,17 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
               {view.left}
             </p>
           )}
+          {view.retry?.running !== undefined && (
+            <p className="finish-running" role="status">
+              <StatusMark status="running" />{" "}
+              {view.retry.running}
+            </p>
+          )}
+          {view.retry !== undefined && buttonElsewhere !== true && view.retry.running === undefined && !confirming && (
+            <Button variant="danger" {...ASK_ATTRIBUTE} disabled={busy || view.retry.main.disabled === true} onClick={() => setConfirming(true)}>
+              {view.retry.main.label}
+            </Button>
+          )}
           {view.removable && !confirming && (
             <Button variant="link" disabled={busy} onClick={() => setConfirming(true)}>
               {TEXT.removeWorktree}
@@ -278,6 +289,13 @@ export function FinishButton({ item, setup, busy, onFinish, onAcceptChanges, onA
     return (
       <Button variant="danger" {...ASK_ATTRIBUTE} disabled={busy || view.running !== undefined} onClick={onAskDiscard}>
         {view.main.label}
+      </Button>
+    );
+  }
+  if (view?.kind === "ended" && view.retry !== undefined) {
+    return (
+      <Button variant="danger" {...ASK_ATTRIBUTE} disabled={busy || view.retry.main.disabled === true} onClick={onAskDiscard}>
+        {view.retry.main.label}
       </Button>
     );
   }

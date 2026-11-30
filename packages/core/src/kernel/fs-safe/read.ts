@@ -1,8 +1,18 @@
-import { constants, type promises } from "node:fs";
+import { constants, lstatSync, type promises } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { err, ok, type Result } from "../result/index.js";
 import { errnoCode } from "../errno/index.js";
+
+/** Whether anything is at the path, a dangling link included (the link itself is looked at, never followed). */
+export function isThere(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export type ReadFailureReason =
   | "not_found"

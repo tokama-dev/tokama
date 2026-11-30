@@ -86,8 +86,8 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
   if (next.deleted) return fail("nothing may follow a tombstone");
   // A call that a stop ended reports its usage after the item ended; finish actions follow a done item.
   const finishEvent = FINISH_EVENTS.has(event.type);
-  if (next.outcome !== undefined && event.type !== "tombstone" && event.type !== "usage_recorded" && event.type !== "read_copy_kept" && event.type !== "worktree_kept" && !finishEvent) return fail(`the item has ended; ${event.type} is not allowed`);
-  if ((event.type === "read_copy_kept" || event.type === "worktree_kept") && next.outcome === undefined) return fail(`${event.type} is allowed only once the item has ended`);
+  if (next.outcome !== undefined && event.type !== "tombstone" && event.type !== "usage_recorded" && event.type !== "read_copy_kept" && event.type !== "read_copy_removed" && event.type !== "worktree_kept" && !finishEvent) return fail(`the item has ended; ${event.type} is not allowed`);
+  if ((event.type === "read_copy_kept" || event.type === "read_copy_removed" || event.type === "worktree_kept") && next.outcome === undefined) return fail(`${event.type} is allowed only once the item has ended`);
   if (finishEvent && next.outcome?.kind !== "done" && !(DISCARDABLE.has(next.outcome?.kind ?? "") && isDiscard(event))) return fail(`${event.type} is allowed only once the item is done`);
 
   next.lastSeq = event.seq;
@@ -123,6 +123,19 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (next.finish?.worktreeRemoved === true) return fail("the item was discarded already");
       const kept = { repoId: event.repoId, reason: event.reason, ...(event.files !== undefined && { files: event.files }) };
       next.keptReads = [...(next.keptReads ?? []).filter((read) => read.repoId !== event.repoId), kept];
+      break;
+    }
+
+    case "read_copy_removed": {
+      if (next.reads?.some((read) => read.repoId === event.repoId) !== true) return fail(`the item does not read ${event.repoId}`);
+      const kept = (next.keptReads ?? []).filter((read) => read.repoId !== event.repoId);
+      if (kept.length > 0) next.keptReads = kept;
+      else delete next.keptReads;
+      if (next.finish?.readCopiesLeft !== undefined) {
+        const left = next.finish.readCopiesLeft.filter((id) => id !== event.repoId);
+        if (left.length > 0) next.finish.readCopiesLeft = left;
+        else delete next.finish.readCopiesLeft;
+      }
       break;
     }
 
@@ -303,7 +316,8 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (next.worktrees.length === 0) return fail("the item has no worktree");
       const finish = next.finish ?? { worktreeRemoved: false };
       if (finish.running !== undefined) return fail(`${finish.running} is still running`);
-      if (finish.worktreeRemoved) return fail("the worktree is gone");
+      // A Discard may run again while a read copy it left is still there.
+      if (finish.worktreeRemoved && !(event.action === "discard" && (finish.readCopiesLeft?.length ?? 0) > 0)) return fail("the worktree is gone");
       if (event.action !== "discard") {
         if ((next.outcome?.commits?.length ?? 0) === 0) return fail("the item has no commit");
         if (finish.merged !== undefined || finish.pullRequest !== undefined) return fail("the branch is merged or has a pull request");
@@ -336,8 +350,9 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       } else if (event.type === "pr_opened") {
         finish.pullRequest = { url: event.url, at: event.at };
       } else if (event.type === "discarded") {
+        // A second Discard (for a copy the first left) adds to the first one's count.
+        finish.readCopiesRemoved = (finish.worktreeRemoved ? (finish.readCopiesRemoved ?? 0) : 0) + event.readCopiesRemoved;
         finish.worktreeRemoved = true;
-        finish.readCopiesRemoved = event.readCopiesRemoved;
         if (event.readCopiesLeft !== undefined) finish.readCopiesLeft = event.readCopiesLeft;
         else delete finish.readCopiesLeft;
         // A copy Discard left is still kept; the rest is gone, and so is the worktree.

@@ -10,6 +10,7 @@ export {
   discardWorktree,
   findItemWorktree,
   itemBranch,
+  pointsHome,
   removeWorktree,
   shortItemId,
   worktreePath,

@@ -581,6 +581,27 @@ describe("finish events", () => {
     expect(left.finish?.readCopiesLeft).toEqual(["payments-api"]);
   });
 
+  it("read_copy_removed drops the repo from the kept copies and from the ones Discard left; a second Discard adds to the count", () => {
+    const [first, second, added] = readingLog();
+    const payments = "payments-api" as never;
+    const ended: ItemEventBody[] = [first!, second!, added!, { type: "item_ended", outcome: "stopped" }, { type: "read_copy_kept", repoId: payments, reason: "changed", files: 2 }];
+    const left: ItemEventBody[] = [...ended, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 1, readCopiesLeft: [payments] }];
+    const gone = fold([...left, { type: "read_copy_removed", repoId: payments }]);
+    expect(gone.keptReads).toBeUndefined();
+    expect(gone.finish?.readCopiesLeft).toBeUndefined();
+    expect(gone.finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    // Before any Discard, a kept copy that was removed is not kept any more.
+    expect(fold([...ended, { type: "read_copy_removed", repoId: payments }]).keptReads).toBeUndefined();
+    // Discard runs again while a copy is left, and its count adds to the first one's.
+    const again = fold([...left, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 1 }]);
+    expect(again.finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 2 });
+    expect(again.finish?.readCopiesLeft).toBeUndefined();
+    expect(foldError([...left, { type: "read_copy_removed", repoId: "inventory-service" as never }])).toMatch(/does not read inventory-service/);
+    expect(foldError([first!, second!, added!, { type: "read_copy_removed", repoId: payments }])).toMatch(/only once the item has ended/);
+    // With no copy left, a third Discard is refused as before.
+    expect(foldError([...left, { type: "read_copy_removed", repoId: payments }, start("discard")])).toMatch(/worktree is gone/);
+  });
+
   it("read_copy_kept and worktree_kept follow the end of an item, not before, and not for a repo it does not read", () => {
     const [first, second, added] = readingLog();
     expect(foldError([first!, second!, added!, { type: "read_copy_kept", repoId: "payments-api" as never, reason: "changed" }])).toMatch(/only once the item has ended/);
@@ -692,7 +713,7 @@ describe("folding a whole log on one working copy", () => {
     fold(merged);
     const reading = readingLog();
     fold(reading);
-    const keptLog: ItemEventBody[] = [...reading, { type: "item_ended", outcome: "stopped" }, { type: "read_copy_kept", repoId: "payments-api" as never, reason: "changed", files: 1 }, { type: "worktree_kept", commits: 0, files: 0 }];
+    const keptLog: ItemEventBody[] = [...reading, { type: "item_ended", outcome: "stopped" }, { type: "read_copy_kept", repoId: "payments-api" as never, reason: "changed", files: 1 }, { type: "worktree_kept", commits: 0, files: 0 }, { type: "read_copy_removed", repoId: "payments-api" as never }];
     fold(keptLog);
     const used = new Set([...opened, ...merged, ...keptLog].map((body) => body.type));
     const all = ItemEventSchema.options.map((option) => option.shape.type.value);

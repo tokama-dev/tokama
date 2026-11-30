@@ -3,7 +3,8 @@
 // worktree). The copy is made at the commit fixed at Start; nothing is fetched and no uncommitted
 // work is in it. Nothing in a copy may change: `checkReadCopy` compares it with the commit, and
 // the agent's sandbox never lets a command write there. A copy is removed by its exact path and
-// only while git lists it as detached, so an item's `tokama/*` worktree is never touched.
+// only while git lists it as detached (a confirmed Discard also takes one the agent put on a
+// branch), so an item's `tokama/*` worktree is never touched by the engine's own cleanup.
 import { lstat, readdir, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { hasCode } from "../../kernel/errno/index.js";
@@ -91,9 +92,10 @@ export async function changedFileCount(git: Git, copy: ReadCopy): Promise<number
 
 /**
  * Removes the copy, changes included: git's own entry for it, found by its exact path and only
- * while detached, then its folder. A copy that is already gone is done.
+ * while detached, then its folder. With `onBranch` (a Discard the engineer confirmed) the entry
+ * of a copy the agent switched to a branch goes too. A copy that is already gone is done.
  */
-export async function removeReadCopy(git: Git, copy: Pick<ReadCopy, "repoPath" | "path">): Promise<Result<void, WorktreeError>> {
+export async function removeReadCopy(git: Git, copy: Pick<ReadCopy, "repoPath" | "path">, options: { readonly onBranch?: boolean } = {}): Promise<Result<void, WorktreeError>> {
   if (!RepoIdSchema.safeParse(basename(copy.path)).success) return refuse("remove", `not a read copy folder: ${basename(copy.path)}`);
   // A link at the path is never followed: it could lead to a worktree that is not this copy.
   try {
@@ -106,7 +108,7 @@ export async function removeReadCopy(git: Git, copy: Pick<ReadCopy, "repoPath" |
   // The folder above the copy may be reached through links (a temp folder); the copy itself may not.
   const target = join(await real(dirname(copy.path)), basename(copy.path));
   const entries = [];
-  for (const entry of listed.value) if (entry.branch === undefined && (await real(entry.path)) === target) entries.push(entry);
+  for (const entry of listed.value) if ((entry.branch === undefined || options.onBranch === true) && (await real(entry.path)) === target) entries.push(entry);
   return removeEntries(git, copy.repoPath, entries, true);
 }
 

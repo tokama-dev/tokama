@@ -8,10 +8,9 @@
 // recorded as running (the engine stopped during it) records it as interrupted; every action can
 // simply run again. Actions on one repo run one at a time, since a merge moves the engineer's
 // checkout. Details never hold this machine's paths or a remote's user info.
-import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { readTextFile, replaceTextSync } from "../../kernel/fs-safe/index.js";
+import { isThere, readTextFile, replaceTextSync } from "../../kernel/fs-safe/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
@@ -171,7 +170,9 @@ export function createFinisher(deps: FinishDeps): Finisher {
     if (item.worktrees[0] === undefined) return fail("invalid_state", "The item has no worktree.");
     const finish = item.finish;
     if (finish?.running !== undefined) return fail("invalid_state", `${LABEL[finish.running]} is still running.`);
-    if (finish?.worktreeRemoved === true) return fail("invalid_state", "The item's worktree and branch are gone already.");
+    // A read copy a Discard left is still on disk: Discard may run again for it.
+    const copiesLeft = action === "discard" && (finish?.readCopiesLeft?.length ?? 0) > 0;
+    if (finish?.worktreeRemoved === true && !copiesLeft) return fail("invalid_state", "The item's worktree and branch are gone already.");
     if (action !== "discard") {
       if ((item.outcome?.commits?.length ?? 0) === 0) return fail("invalid_state", "The item made no commit, so there is nothing to merge or push.");
       if (finish?.merged !== undefined) return fail("invalid_state", "The item is merged already.");
@@ -307,14 +308,19 @@ export function createFinisher(deps: FinishDeps): Finisher {
           const other = deps.repo(read.repoId);
           if (other === undefined) {
             deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: the repo is not set up`);
-            if (existsSync(readCopyPath(folder, read.repoId))) left.push(read.repoId);
+            if (isThere(readCopyPath(folder, read.repoId))) left.push(read.repoId);
             continue;
           }
           const path = readCopyPath(folder, read.repoId);
-          const existed = existsSync(path);
-          const removedCopy = await removeReadCopy(git, { repoPath: other.path, path });
+          const existed = isThere(path);
+          // The engineer confirmed: a copy the agent switched to a branch goes too.
+          const removedCopy = await removeReadCopy(git, { repoPath: other.path, path }, { onBranch: true });
           if (!removedCopy.ok) {
             deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: ${cutText(removedCopy.error.message, 200)}`);
+            left.push(read.repoId);
+          } else if (isThere(path)) {
+            // Counted as removed only when it is gone: git may have had no entry for the folder.
+            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: its folder is still there`);
             left.push(read.repoId);
           } else if (existed) removed += 1;
         }

@@ -16,7 +16,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "no
 import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
-import { appendTextSync, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
+import { appendTextSync, isThere, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import type { AgentRuntime, ToolLimits } from "../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
@@ -79,6 +79,7 @@ import {
   findItemWorktree,
   itemBranch,
   originPushUrl,
+  pointsHome,
   readCopyPath,
   removeItemFolder,
   removeReadCopy,
@@ -716,15 +717,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const releasing = new Map<ItemId, Promise<void>>();
 
   /** Whether anything is at the path, a link included. */
-  const isThere = (path: string): boolean => {
-    try {
-      lstatSync(path);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
   /**
    * After an item ended: removes its read-only copies, then its folder once the item's own
    * worktree is gone too. A copy that changed is evidence: it stays, and so does the folder,
@@ -769,6 +761,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           kept = true;
           // A removal that raced with Discard's own may fail on a copy that is gone: nothing was kept then.
           if (isThere(copy.path)) deps.log?.(`item ${itemId}: the read-only copy of ${read.repoId} was not removed: ${detail(removed.error.message)}`);
+        } else if (!isThere(copy.path)) {
+          // A copy the screen said was still there (kept, or left by Discard) is gone: say so once.
+          const now = store.get(itemId);
+          if (now?.keptReads?.some((entry) => entry.repoId === read.repoId) === true || now?.finish?.readCopiesLeft?.includes(read.repoId) === true) append(itemId, [{ type: "read_copy_removed", repoId: read.repoId }]);
         }
       }
       await finisher.settled(itemId);
@@ -796,9 +792,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const repo = deps.repo(item.repoIds[0]!);
       const worktree = repo === undefined ? undefined : worktreeOf({ item, repo });
       if (repo === undefined || worktree === undefined || !existsSync(worktree.path)) return;
+      if (worktree.protectedDigest === undefined) return;
+      // The set and its hash run git in the worktree: only when `.git` is still the pointer git
+      // wrote. An agent may have redirected it to a repo whose config runs commands (a filter).
+      // Nothing is recorded then, and the next start looks at the file again, which costs no git.
+      if (!(await pointsHome(git, repo.path, worktree.path))) {
+        deps.log?.(`item ${itemId}: what the worktree holds was not read: its .git file does not point to this repo`);
+        return;
+      }
       const set = await protectedSet(git, { repoPath: repo.path, worktreePath: worktree.path, worktreeFolder: repo.worktreeFolder, baseCommit: worktree.baseCommit, branch: worktree.branch });
       const hashes = set.ok ? await set.value.hash() : undefined;
-      if (worktree.protectedDigest === undefined || hashes === undefined || !hashes.ok || digestOf(steeringEntries(hashes.value, worktree.branch)) !== worktree.protectedDigest) return;
+      if (hashes === undefined || !hashes.ok || digestOf(steeringEntries(hashes.value, worktree.branch)) !== worktree.protectedDigest) return;
       const tip = await git.revParse(repo.path, `refs/heads/${worktree.branch}`);
       const commits = tip.ok ? await git.revListCount(repo.path, worktree.baseCommit, tip.value) : undefined;
       const status = await git.status(worktree.path);

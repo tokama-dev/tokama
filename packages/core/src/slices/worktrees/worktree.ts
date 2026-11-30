@@ -5,7 +5,7 @@
 // can run again after a partial run: a missing entry is done, a missing folder is pruned.
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, realpath } from "node:fs/promises";
-import { join, posix, sep } from "node:path";
+import { dirname, join, posix, resolve, sep } from "node:path";
 import type { Git, GitError, WorktreeEntry } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
@@ -87,6 +87,29 @@ export async function excludeFolder(git: Git, repo: WorktreeRepo): Promise<Resul
 
 /** The real path, or the path itself when it does not exist. */
 export const real = (path: string) => realpath(path).catch(() => path);
+
+/**
+ * Whether the worktree's `.git` file is still the pointer git wrote for it: it names a folder
+ * directly under the repo's `worktrees/`, and that folder names this worktree's `.git` back.
+ * Reads files only and runs no git in the worktree: an agent that pointed `.git` at another
+ * repo would make git run that repo's config (a filter, say) on the next command there.
+ */
+export async function pointsHome(git: Git, repoPath: string, worktreePath: string): Promise<boolean> {
+  try {
+    const dirs = await git.gitDirs(repoPath);
+    if (!dirs.ok) return false;
+    const dotGit = join(worktreePath, ".git");
+    if (!(await lstat(dotGit)).isFile()) return false;
+    const named = /^gitdir: (.+)\n?$/.exec(await readFile(dotGit, "utf8"))?.[1];
+    if (named === undefined) return false;
+    const admin = await real(resolve(worktreePath, named));
+    if (dirname(admin) !== join(await real(dirs.value.commonDir), "worktrees")) return false;
+    const back = (await readFile(join(admin, "gitdir"), "utf8")).trim();
+    return (await real(back)) === join(await real(worktreePath), ".git");
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Walks the worktree folder from the repo's real path, one part at a time. A part that is a link

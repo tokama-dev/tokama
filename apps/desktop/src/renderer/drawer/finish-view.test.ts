@@ -92,6 +92,18 @@ describe("finishView: a stopped or failed item", () => {
     expect(discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never, "inventory-service" as never] }).left).toBe("2 read copies are still there, of payments-api, inventory-service: a repo is not set up, or a copy could not be removed.");
   });
 
+  it("offers Discard again while a copy is left, and not once nothing is", () => {
+    const AT_TIME = AT;
+    const discarded = (finish: Partial<NonNullable<ItemRecord["finish"]>>) => ended(finishView(stopped(undefined, { finish: { worktreeRemoved: true, at: AT_TIME, ...finish } }), setup));
+    expect(discarded({ readCopiesRemoved: 1 }).retry).toBeUndefined();
+    const one = discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never] });
+    expect(one.retry?.main).toEqual({ label: "Discard…", action: "discard", tone: "danger", disabled: false });
+    expect(flat(one.retry!.question)).toBe("Removes the read copy of payments-api that the last Discard left, and the item's folder. The item and its log stay. This can't be undone.");
+    const two = discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never, "inventory-service" as never], running: "discard" });
+    expect(flat(two.retry!.question)).toContain("Removes the read copies of payments-api and inventory-service");
+    expect(two.retry).toMatchObject({ main: { disabled: true }, running: "Removing the read copies…" });
+  });
+
   it("offers nothing when nothing is on disk", () => {
     expect(finishView(stopped(undefined), setup)).toBeUndefined();
   });

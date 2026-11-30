@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
-import { checkReadCopy, createReadCopy, createWorktree, readCopyPath, removeItemFolder, removeReadCopy, worktreePath, type ReadCopy, type WorktreeRepo } from "./index.js";
+import { checkReadCopy, createReadCopy, createWorktree, pointsHome, readCopyPath, removeItemFolder, removeReadCopy, worktreePath, type ReadCopy, type WorktreeRepo } from "./index.js";
 
 const SLOW = { timeout: 30_000 };
 const ITEM = "item_019a1b2c-3d4e-7f00-8a9b-00000b9f12ab" as ItemId;
@@ -191,12 +191,48 @@ describe("removeReadCopy", () => {
     expect((await removeItemFolder(folder)).removed).toBe(false);
   });
 
+  it("removes a copy the agent switched to a branch only when asked to, and leaves no git entry for it", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    await plain(copy.path, "checkout", "-q", "-b", "x");
+    value(await removeReadCopy(git, copy));
+    expect(existsSync(copy.path)).toBe(true);
+    value(await removeReadCopy(git, copy, { onBranch: true }));
+    expect(existsSync(copy.path)).toBe(false);
+    expect(await plain(payments, "worktree", "list", "--porcelain")).not.toContain(copy.path);
+  });
+
   it("never removes an item's own worktree, which is on a branch", SLOW, async () => {
     const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
     const path = worktreePath(orders.path, main);
     value(await removeReadCopy(git, { repoPath: orders.path, path }));
     expect(existsSync(path)).toBe(true);
     expect(await plain(orders.path, "rev-parse", "--abbrev-ref", "tokama/0b9f12ab")).toBe("tokama/0b9f12ab");
+  });
+});
+
+describe("pointsHome", () => {
+  it("is true for the pointer git wrote, and false for a redirected, missing or folder .git", SLOW, async () => {
+    const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+    const path = worktreePath(orders.path, main);
+    expect(await pointsHome(git, orders.path, path)).toBe(true);
+    const own = readFileSync(join(path, ".git"), "utf8");
+    // Another repo's git dir, and a worktree entry of that repo that names some other worktree.
+    await plain(payments, "worktree", "add", "-q", "--detach", join(root, "elsewhere"));
+    const foreign = readFileSync(join(root, "elsewhere", ".git"), "utf8");
+    writeFileSync(join(path, ".git"), foreign);
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+    writeFileSync(join(path, ".git"), `gitdir: ${join(payments, ".git")}\n`);
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+    writeFileSync(join(path, ".git"), "nonsense\n");
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+    rmSync(join(path, ".git"));
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+    mkdirSync(join(path, ".git"));
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+    rmSync(join(path, ".git"), { recursive: true });
+    writeFileSync(join(path, ".git"), own);
+    expect(await pointsHome(git, orders.path, path)).toBe(true);
   });
 });
 
