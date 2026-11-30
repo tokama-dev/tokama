@@ -1076,7 +1076,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const gate = await intact(ctx, worktree);
     if (gate !== undefined) return gate;
     const staged = await stage(ctx.item.id, worktree);
-    if (!staged.ok) return askRunFailure(ctx.item, `Cannot stage the changes for the review:${staged.error.message}`);
+    if (!staged.ok) return askRunFailure(ctx.item, `Cannot stage the changes for the review: ${staged.error.message}`);
     const recorded = lastTree(ctx.item)?.tree;
     if (recorded === undefined) {
       return (await recordTree(ctx, worktree, staged.value, (text) => askRunFailure(ctx.item, text))) ?? staged.value;
@@ -1451,7 +1451,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (unread !== undefined) return unread;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
     if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
-    const found =deps.agent(ctx.repo, step.agentId, ctx.workflow);
+    const found = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const agent = found !== undefined && "name" in found ? found.name : step.agentId;
     // The failed output goes to the agent only where the step's data rule lets check output leave.
     const handsOver = found !== undefined && "name" in found && mayHandOverCheckOutput(runsInCloud(found.cliId), step.data, deps.localOnly === true);
