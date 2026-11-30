@@ -116,12 +116,28 @@ export async function stageItem(
   return ok(staged.value.tree);
 }
 
-/** Commits `tree` (from `stageItem`) on the item branch, parent the base commit; returns the commit id. */
+/**
+ * Puts the worktree's own index at its HEAD, which `stageItem` left at the base commit, so `status`
+ * there lists only what is not in the commit. A failure (a leftover `index.lock`, say) is reported
+ * to `log` and returned: the index then still shows the item's change reversed as staged. The
+ * finisher resets again before it removes the worktree, so this does not lose work.
+ */
+export async function resetWorktreeIndex(git: Git, worktreePath: string, log?: (text: string) => void): Promise<boolean> {
+  const reset = await git.resetIndex(worktreePath);
+  if (!reset.ok) log?.(`the worktree's index was not reset to the commit: ${reset.error.message}`);
+  return reset.ok;
+}
+
+/**
+ * Commits `tree` (from `stageItem`) on the item branch, parent the base commit; returns the commit
+ * id. A failed reset of the worktree's index afterwards does not fail the commit: it goes to `log`.
+ */
 export async function commitItem(
   git: Git,
   worktreePath: string,
   worktree: Pick<ItemWorktree, "branch" | "baseCommit">,
   item: { readonly id: ItemId; readonly title: string; readonly text: string; readonly tree: string },
+  log?: (text: string) => void,
 ): Promise<Result<string, CommitError>> {
   const baseTree = await git.revParse(worktreePath, `${worktree.baseCommit}^{tree}`);
   if (!baseTree.ok) return gitFailure(baseTree.error);
@@ -132,7 +148,6 @@ export async function commitItem(
   const moved = await git.updateRef(worktreePath, `refs/heads/${worktree.branch}`, commit.value, worktree.baseCommit);
   if (!moved.ok) return gitFailure(moved.error);
   // Staging leaves the worktree's own index at the base commit, so `status` there would list the whole change as staged.
-  // If this fails, the index stays as it was, and removing the worktree later refuses because `status` lists changes: the worktree is kept.
-  await git.resetIndex(worktreePath);
+  await resetWorktreeIndex(git, worktreePath, log);
   return ok(commit.value);
 }

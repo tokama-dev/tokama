@@ -13,6 +13,7 @@ import {
   findItemWorktree,
   type ItemWorktree,
   removeWorktree,
+  resetWorktreeIndex,
   shortItemId,
   stageItem,
   worktreePath,
@@ -439,32 +440,52 @@ describe("stageItem stages into a new index built from the base tree", () => {
   });
 
   describe("line endings", () => {
-    /** A repo whose file `crlf.txt` has CRLF line endings; `.gitattributes` is committed after the file, or before it with `attributesFirst` (git then stores the file with LF). */
+    /**
+     * A repo whose file `crlf.txt` has CRLF line endings on disk. The attributes are committed
+     * after the file, which is stored as a CRLF blob (made with no filters, so no timing or
+     * attribute can turn it into LF), or before it with `attributesFirst` (git then stores LF).
+     */
     async function worktreeWithCrlf(attributes?: string, attributesFirst = false) {
       const commitAttributes = async () => {
         if (attributes === undefined) return;
         writeFileSync(join(repo.path, ".gitattributes"), attributes);
-        await plain(repo.path, "add", "-A");
+        await plain(repo.path, "add", ".gitattributes");
         await plain(repo.path, "commit", "-q", "-m", "attributes");
       };
       if (attributesFirst) await commitAttributes();
       writeFileSync(join(repo.path, "crlf.txt"), "a\r\nb\r\n");
-      await plain(repo.path, "add", "-A");
+      if (attributesFirst) {
+        await plain(repo.path, "add", "crlf.txt");
+      } else {
+        const blob = await plain(repo.path, "hash-object", "-w", "--no-filters", "crlf.txt");
+        await plain(repo.path, "update-index", "--add", "--cacheinfo", `100644,${blob},crlf.txt`);
+      }
       await plain(repo.path, "commit", "-q", "-m", "crlf");
       if (!attributesFirst) await commitAttributes();
       const worktree = value(await createWorktree(git, repo, ITEM_A));
       return { path: worktreePath(repo.path, worktree), base: worktree.baseCommit };
     }
 
-    for (const [name, attributes, attributesFirst] of [
-      ["CRLF in the repo, no attributes", undefined, false],
-      ["CRLF in the repo, text=auto", "* text=auto\n", false],
-      ["CRLF in the repo, text", "* text\n", false],
-      ["LF in the repo, text eol=crlf", "* text eol=crlf\n", true],
+    for (const [name, attributes, attributesFirst, untouchedStaysAsBase] of [
+      ["CRLF blob, no attributes", undefined, false, true],
+      ["CRLF blob, text=auto", "* text=auto\n", false, true],
+      ["LF blob, text eol=crlf", "* text eol=crlf\n", true, true],
+      // The known gap: git itself lists these files as modified; a fresh index has no stat data to say otherwise.
+      ["CRLF blob, text", "* text\n", false, false],
+      ["CRLF blob, text eol=lf", "* text eol=lf\n", false, false],
     ] as const) {
-      it(`stages a CRLF file as git's own add does, and a file nobody touched as the base has it (${name})`, SLOW, async () => {
+      it(`stages an edited CRLF file as git's own add does; a file nobody touched ${untouchedStaysAsBase ? "stays as the base has it" : "stages as changed"} (${name})`, SLOW, async () => {
         const { path, base } = await worktreeWithCrlf(attributes, attributesFirst);
-        expect(value(await stageItem(git, path, base))).toBe(await plain(path, "rev-parse", `${base}^{tree}`));
+        // The fixture holds what it says: the CRLF blob has 6 bytes, the LF one 4.
+        expect(await plain(path, "cat-file", "-s", `${base}:crlf.txt`)).toBe(attributesFirst ? "4" : "6");
+        const untouched = value(await stageItem(git, path, base));
+        const baseTree = await plain(path, "rev-parse", `${base}^{tree}`);
+        if (untouchedStaysAsBase) {
+          expect(untouched).toBe(baseTree);
+        } else {
+          expect(untouched).not.toBe(baseTree);
+          expect(await plain(path, "diff-tree", "--name-only", "-r", baseTree, untouched)).toBe("crlf.txt");
+        }
         writeFileSync(join(path, "crlf.txt"), "a\r\nc\r\n");
         const tree = value(await stageItem(git, path, base));
         // The reference: git's own `add` of a file whose stat data changed.
@@ -472,6 +493,16 @@ describe("stageItem stages into a new index built from the base tree", () => {
         expect(tree).toBe(await plain(path, "write-tree"));
       });
     }
+  });
+
+  it("stages the whole tree when the repo config sets a split index with no index checksum", SLOW, async () => {
+    await plain(repo.path, "config", "core.splitIndex", "true");
+    await plain(repo.path, "config", "index.skipHash", "true");
+    const worktree = value(await createWorktree(git, repo, ITEM_A));
+    const path = worktreePath(repo.path, worktree);
+    writeFileSync(join(path, "b.txt"), "new\n");
+    const tree = value(await stageItem(git, path, worktree.baseCommit));
+    expect(await plain(path, "ls-tree", "-r", "--name-only", tree)).toBe("a.txt\nb.txt");
   });
 });
 
@@ -502,6 +533,24 @@ describe("commitItem", () => {
     expect(await plain(repo.path, "show", "tokama/0b9f12ab:a.txt")).toBe("the agent's fix");
     expect(await plain(repo.path, "show", "--name-only", "--format=", "tokama/0b9f12ab")).toBe("a.txt");
     expect(await plain(repo.path, "rev-parse", "tokama/0b9f12ab^")).toBe(worktree.baseCommit);
+  });
+
+  it("says so when the reset of the worktree's index fails (a leftover index.lock), and the next reset repairs it", SLOW, async () => {
+    const worktree = value(await createWorktree(git, repo, ITEM_A));
+    const path = worktreePath(repo.path, worktree);
+    writeFileSync(join(path, "a.txt"), "two\n");
+    const tree = value(await stageItem(git, path, worktree.baseCommit));
+    const lock = await plain(path, "rev-parse", "--path-format=absolute", "--git-path", "index.lock");
+    writeFileSync(lock, "");
+    const logged: string[] = [];
+    const commit = value(await commitItem(git, path, worktree, { id: ITEM_A, title: "Fix", text: "Fix", tree }, (text) => logged.push(text)));
+    expect(await plain(repo.path, "rev-parse", "tokama/0b9f12ab")).toBe(commit);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/index was not reset.*index\.lock/s);
+    expect(await plain(path, "status", "--porcelain")).not.toBe("");
+    unlinkSync(lock);
+    expect(await resetWorktreeIndex(git, path)).toBe(true);
+    expect(await plain(path, "status", "--porcelain")).toBe("");
   });
 
   it("refuses to commit when the branch moved since the item started", SLOW, async () => {

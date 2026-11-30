@@ -725,7 +725,9 @@ export function createGit(options: GitOptions): Git {
       if (refused !== undefined) return refused;
       const dir = await mkdtemp(join(tmpdir(), "tokama-stage-"));
       try {
-        const env = { GIT_INDEX_FILE: join(dir, "index") };
+        // No split index: with `core.splitIndex` and `index.skipHash` both set, git 2.54 loses every entry when it writes the new index a second time, and the tree comes out empty.
+        // Set in the environment so all calls on the new index get it, `gitlinks` too.
+        const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.splitIndex", GIT_CONFIG_VALUE_0: "false" };
         // The folder is named on the command line and sparse checkout is off, as in `addAll`.
         const inTree = ["--work-tree", repo, "-c", "core.sparseCheckout=false"];
         const read = await git(repo, readArgs, env);

@@ -86,6 +86,7 @@ import {
   originPushUrl,
   pointsHome,
   readCopyPath,
+  resetWorktreeIndex,
   removeItemFolder,
   removeReadCopy,
   buildDiff,
@@ -1785,12 +1786,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (tip.value !== worktree.baseCommit) {
       if (await isOurCommit(worktree, tip.value, tree)) {
         // A crash can have come before `commitItem` reset the worktree's index to the commit.
-        await git.resetIndex(worktree.path);
+        await resetWorktreeIndex(git, worktree.path, (text) => deps.log?.(`item ${item.id}: ${text}`));
         return done(tip.value);
       }
       return { kind: "end", outcome: "failed", detail: `Stopped: the item branch ${worktree.branch} moved off its base commit.` };
     }
-    const commit = await refLedger.around(ctx.repo.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: item.title, text: item.text, tree }));
+    const commit = await refLedger.around(ctx.repo.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: item.title, text: item.text, tree }, (text) => deps.log?.(`item ${item.id}: ${text}`)));
     if (!commit.ok && commit.error.reason === "nothing-to-commit") {
       append(item.id, [{ type: "item_ended", outcome: "done", detail: "The item made no changes, so there is nothing to commit.", change: { files: 0 } }]);
       return WAIT;

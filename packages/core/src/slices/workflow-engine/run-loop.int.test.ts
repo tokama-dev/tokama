@@ -48,12 +48,13 @@ const clock: Clock = { ...systemClock, now: () => Date.now() + clockOffset };
 const table: ProcessTable = { list: async () => [], bootTime: () => BOOT, signalGroup: () => undefined };
 
 /** Plain git for fixtures and assertions, never through the wrapper. */
-async function plain(cwd: string, ...args: string[]): Promise<string> {
+async function plainWith(env: Record<string, string>, cwd: string, ...args: string[]): Promise<string> {
   const out: string[] = [];
-  const result = await runner.run({ command: { argv: ["git", ...args] }, cwd, env: { GIT_CONFIG_NOSYSTEM: "1" }, stdout: { onLine: (line) => out.push(line) } });
+  const result = await runner.run({ command: { argv: ["git", ...args] }, cwd, env: { GIT_CONFIG_NOSYSTEM: "1", ...env }, stdout: { onLine: (line) => out.push(line) } });
   if (result.kind !== "finished" || result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
   return out.join("\n");
 }
+const plain = (cwd: string, ...args: string[]) => plainWith({}, cwd, ...args);
 
 const agent = (id: string, edit = true): Agent => ({
   id: id as AgentId,
@@ -1561,13 +1562,19 @@ describe("run loop: review fixes", () => {
     const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve" }]));
     // The crash window: Tokama's commit is on the branch, and the log does not have it.
     const wt = worktreeDir(id);
-    await plain(wt, "add", "-A");
-    const tree = await plain(wt, "write-tree");
     const base = item(id).worktrees[0]!.baseCommit!;
+    // The tree comes from a temp index, as `stageItem` builds it: the worktree's own index stays at the base commit.
+    const temp = { GIT_INDEX_FILE: join(tokamaHome, "crash-index") };
+    await plainWith(temp, wt, "read-tree", base);
+    await plainWith(temp, wt, "add", "-A");
+    const tree = await plainWith(temp, wt, "write-tree");
     const commit = await plain(wt, "commit-tree", tree, "-p", base, "-m", "tokama: Fix the app");
     await plain(wt, "update-ref", `refs/heads/${item(id).worktrees[0]!.branch}`, commit, base);
+    expect(await plain(wt, "status", "--porcelain")).not.toBe("");
     await answer(loop, id, "approve");
     expect(item(id)).toMatchObject({ state: "done", outcome: { commits: [{ commit }] } });
+    // The recovery put the worktree's index at the commit: nothing is listed as staged.
+    expect(await plain(wt, "status", "--porcelain")).toBe("");
   });
 
 });

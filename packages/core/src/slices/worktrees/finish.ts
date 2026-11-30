@@ -15,7 +15,8 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import type { FinishRefusal, ItemId } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { overSsh, recordableRemote } from "./remote.js";
-import { removeWorktree, type ItemWorktree, type WorktreeRepo } from "./worktree.js";
+import { resetWorktreeIndex } from "./commit.js";
+import { removeWorktree, worktreePath, type ItemWorktree, type WorktreeRepo } from "./worktree.js";
 
 /** Why a merge did not happen; `reason` when it is a case the engineer fixes in the checkout. */
 export interface MergeError {
@@ -151,6 +152,9 @@ async function untrackedInTheWay(git: Git, repoPath: string, from: string, to: s
  * is true only when both are gone, so Discard stays on offer for whatever is left.
  */
 async function cleanUp(git: Git, repo: WorktreeRepo, worktree: ItemWorktree, commit: string, merged: string): Promise<Result<MergeResult, MergeError>> {
+  // The commit made after the checks resets the worktree's index, but that reset can fail (a leftover `index.lock`): try again before the clean check.
+  // It changes the index only: a file that a check wrote still makes the removal refuse.
+  await resetWorktreeIndex(git, worktreePath(repo.path, worktree));
   const removed = await removeWorktree(git, repo.path, worktree);
   if (!removed.ok) {
     return ok({ commit: merged, worktreeRemoved: false, detail: "The worktree was kept: it has files that are not in the commit, or a nested repo. Discard it once you no longer need them." });
