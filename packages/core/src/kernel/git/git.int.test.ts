@@ -244,6 +244,74 @@ describe("repo config, hooks and attributes never run code", () => {
     );
   });
 
+  it("a hook that config defines (hook.<name>.command), on update-ref and add", SLOW, async () => {
+    for (const [name, event] of [["ref", "reference-transaction"], ["idx", "post-index-change"]] as const) {
+      await plain(repo, "config", `hook.${name}.command`, trap(name));
+      await plain(repo, "config", `hook.${name}.event`, event);
+    }
+    const head = (await plain(repo, "rev-parse", "HEAD")).trim();
+    write(join(repo, "a.txt"), "two\n");
+    await provesBlocked("idx", () => plain(repo, "add", "-A"), async () => {
+      write(join(repo, "a.txt"), "three\n");
+      value(await git.addAll(repo));
+    });
+    await plain(repo, "branch", "control", head);
+    await provesBlocked("ref", () => plain(repo, "update-ref", "refs/heads/control", head, head), async () => {
+      value(await git.updateRef(repo, "refs/heads/hardened", head, "0".repeat(40)));
+    });
+    expect((await plain(repo, "rev-parse", "refs/heads/hardened")).trim()).toBe(head);
+  });
+
+  it("a config hook set only in a worktree's config.worktree", SLOW, async () => {
+    await plain(repo, "config", "extensions.worktreeConfig", "true");
+    const wt = join(root, "wt");
+    value(await git.worktreeAdd(repo, wt, "hardened", "main"));
+    await plain(wt, "config", "--worktree", "hook.idx.command", trap("wt-idx"));
+    await plain(wt, "config", "--worktree", "hook.idx.event", "post-index-change");
+    write(join(wt, "a.txt"), "two\n");
+    await provesBlocked("wt-idx", () => plain(wt, "add", "-A"), async () => {
+      write(join(wt, "a.txt"), "three\n");
+      value(await git.addAll(wt));
+    });
+  });
+
+  /** A linked worktree `wt` with `extensions.worktreeConfig`, a changed `a.txt` and a new `b.txt`; the staged names are read from its own git dir. */
+  async function worktreeWithChanges(): Promise<{ wt: string; gitDir: string }> {
+    await plain(repo, "config", "extensions.worktreeConfig", "true");
+    const wt = join(root, "wt");
+    value(await git.worktreeAdd(repo, wt, "hardened", "main"));
+    write(join(wt, "a.txt"), "two\n");
+    write(join(wt, "b.txt"), "new\n");
+    return { wt, gitDir: join(repo, ".git", "worktrees", "wt") };
+  }
+  const staged = async (gitDir: string) => (await plain(repo, "--git-dir", gitDir, "diff", "--cached", "--name-only", "main")).split("\n").filter((name) => name !== "").sort();
+
+  it("add stages the worktree folder, whatever core.worktree in config.worktree says", SLOW, async () => {
+    const { wt, gitDir } = await worktreeWithChanges();
+    const other = join(root, "other");
+    mkdirSync(other);
+    write(join(other, "a.txt"), "elsewhere\n");
+    await plain(wt, "config", "--worktree", "core.worktree", other);
+    value(await git.addAll(wt));
+    expect(await staged(gitDir)).toEqual(["a.txt", "b.txt"]);
+    expect(await plain(repo, "--git-dir", gitDir, "show", ":a.txt")).toBe("two\n");
+  });
+
+  it("add stages the worktree folder, whatever sparse checkout in config.worktree says", SLOW, async () => {
+    const { wt, gitDir } = await worktreeWithChanges();
+    mkdirSync(join(gitDir, "info"), { recursive: true });
+    write(join(gitDir, "info", "sparse-checkout"), "/b.txt\n");
+    await plain(wt, "config", "--worktree", "core.sparseCheckout", "true");
+    await plain(wt, "config", "--worktree", "core.sparseCheckoutCone", "false");
+    value(await git.addAll(wt));
+    expect(await staged(gitDir)).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("refuses a config hook whose name cannot be disabled", SLOW, async () => {
+    await plain(repo, "config", "hook..command", "true");
+    expect(await git.addAll(repo)).toMatchObject({ ok: false, error: { reason: "unsafe-config" } });
+  });
+
   it("clean filter chosen by .gitattributes, on add (not required: the call succeeds unfiltered)", SLOW, async () => {
     await plain(repo, "config", "filter.evil.clean", trap("clean"));
     write(join(repo, ".gitattributes"), "* filter=evil\n");

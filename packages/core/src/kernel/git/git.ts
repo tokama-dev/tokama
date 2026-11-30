@@ -471,7 +471,7 @@ export function createGit(options: GitOptions): Git {
     repo: string,
     args: readonly string[],
   ): Promise<GitResult<{ config: string[]; required: string[] }>> {
-    const listed = await raw(repo, ["config", "-z", "--show-scope", "--name-only", "--get-regexp", "^(filter|merge)\\."]);
+    const listed = await raw(repo, ["config", "-z", "--show-scope", "--name-only", "--get-regexp", "^(filter|merge|hook)\\."]);
     if (!listed.ok) {
       // Exit 1: no filter configured.
       if (listed.error.reason === "failed" && listed.error.exitCode === 1) return ok({ config: [], required: [] });
@@ -480,11 +480,21 @@ export function createGit(options: GitOptions): Git {
     const fields = listed.value.split("\0");
     const drivers = new Set<string>();
     const mergeDrivers = new Set<string>();
+    const hooks = new Set<string>();
     const required = new Set<string>();
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const scope = fields[i] ?? "";
       const name = fields[i + 1] ?? "";
       const dot = name.lastIndexOf(".");
+      if (name.startsWith("hook.")) {
+        // A hook that config defines (git 2.54) runs whatever `core.hooksPath` says, from any scope.
+        const hook = name.slice("hook.".length, dot);
+        if (dot <= "hook.".length || hook.includes("=") || hook.includes("\n")) {
+          return err({ reason: "unsafe-config", args, exitCode: null, message: `config hook name cannot be disabled safely: ${JSON.stringify(hook)}` });
+        }
+        hooks.add(hook);
+        continue;
+      }
       const merge = name.startsWith("merge.");
       // Two-part merge keys (merge.ff, merge.conflictstyle) are settings, not drivers.
       if (merge && (dot === "merge".length || name.slice(dot + 1) !== "driver")) continue;
@@ -507,6 +517,8 @@ export function createGit(options: GitOptions): Git {
       config: [
         ...[...drivers].flatMap((driver) => FILTER_KEYS.map((key) => `filter.${driver}.${key}=`)),
         ...[...mergeDrivers].map((driver) => `merge.${driver}.driver=`),
+        // Not `command=`: git then aborts the ref update instead of skipping the hook.
+        ...[...hooks].flatMap((hook) => [`hook.${hook}.enabled=false`, `hook.${hook}.event=`]),
       ],
       required: [...drivers].filter((driver) => required.has(driver)),
     });
@@ -608,7 +620,8 @@ export function createGit(options: GitOptions): Git {
     async addAll(repo) {
       const links = await gitlinks(repo);
       if (!links.ok) return links;
-      return map(git(repo, ["add", "-A", ...leaveGitlinks(links.value)]), none);
+      // The folder is named on the command line, so a `core.worktree` or sparse-checkout setting in the worktree's own config cannot change what is staged.
+      return map(git(repo, ["--work-tree", repo, "-c", "core.sparseCheckout=false", "add", "-A", ...leaveGitlinks(links.value)]), none);
     },
     diffCachedNumstat: (repo) =>
       map(git(repo, ["diff", "--cached", "--numstat", "-z", "--no-renames", ...DIFF_SAFE]), parseNumstat),
