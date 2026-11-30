@@ -320,6 +320,22 @@ describe("stageItem and git's index flags", () => {
     expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
   });
 
+  it("prints a remedy that works: one command per flag, with the files; run as printed, staging then succeeds", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "update-index", "--skip-worktree", "test/lib.test.txt");
+    await plain(path, "update-index", "--assume-unchanged", "src/lib.txt");
+    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
+    const refused = await stageItem(git, path);
+    if (refused.ok) throw new Error("expected a refusal");
+    const printed = /In the worktree run: (.*?)\. (?:Do the same|Then choose Retry step)/.exec(refused.error.message)?.[1];
+    expect(printed).toBeDefined();
+    expect(refused.error.message).toContain("Retry step");
+    for (const command of printed!.split("; ")) await plain(path, ...command.split(" ").slice(1));
+    const tree = value(await stageItem(git, path));
+    expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("gutted");
+    expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
+  });
+
   it("refuses a changed file marked assume-unchanged, and names it", SLOW, async () => {
     const path = await worktreeWithFolders();
     await plain(path, "update-index", "--assume-unchanged", "test/lib.test.txt");

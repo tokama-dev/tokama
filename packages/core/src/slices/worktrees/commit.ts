@@ -7,6 +7,7 @@
 // item's full request, and a `Tokama-Item: <id>` trailer as the last paragraph.
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
+import { hasCode } from "../../kernel/errno/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
@@ -69,12 +70,32 @@ const NAMED_MAX = 5;
 async function hiddenPaths(git: Git, worktreePath: string, flaggedAtStart: ReadonlySet<string>): Promise<Result<string[], CommitError>> {
   const flagged = await git.indexBits(worktreePath);
   if (!flagged.ok) return gitFailure(flagged.error);
+  // A sparse checkout flags whole folders' worth of files: one `lstat` of an absent folder answers for every path below it.
+  const folders = new Map<string, boolean>();
+  const onDisk = async (path: string): Promise<boolean> => {
+    // A name that is not UTF-8 reads back as U+FFFD, and `lstat` of that name finds nothing: it is unknown, so it counts as there.
+    if (path.includes("�")) return true;
+    const parts = path.split("/");
+    for (let end = 1; end < parts.length; end++) {
+      const folder = parts.slice(0, end).join("/");
+      let there = folders.get(folder);
+      if (there === undefined) {
+        there = await lstat(join(worktreePath, folder)).then(() => true, (cause: unknown) => !(hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR")));
+        folders.set(folder, there);
+      }
+      if (!there) return false;
+    }
+    return lstat(join(worktreePath, ...parts)).then(() => true, () => false);
+  };
   const hidden: string[] = [];
   for (const path of flagged.value) {
-    if (!flaggedAtStart.has(path) || (await lstat(join(worktreePath, ...path.split("/"))).then(() => true, () => false))) hidden.push(path);
+    if (!flaggedAtStart.has(path) || (await onDisk(path))) hidden.push(path);
   }
   return ok(hidden);
 }
+
+/** A word for a shell: left bare when it has only safe characters, else in single quotes. */
+const shellWord = (text: string) => (/^[\w./@%+=:,-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 /**
  * Stages every change in the worktree; returns the tree id to commit once the checks pass. On
@@ -87,11 +108,16 @@ export async function stageItem(git: Git, worktreePath: string, flaggedAtStart: 
   const hidden = await hiddenPaths(git, worktreePath, flaggedAtStart);
   if (!hidden.ok) return hidden;
   if (hidden.value.length > 0) {
-    const named = hidden.value.slice(0, NAMED_MAX).join(", ");
-    const more = hidden.value.length > NAMED_MAX ? ` and ${hidden.value.length - NAMED_MAX} more` : "";
+    const shown = hidden.value.slice(0, NAMED_MAX);
+    const named = shown.join(", ");
+    const files = shown.map(shellWord).join(" ");
+    const left = hidden.value.length - shown.length;
+    const more = left > 0 ? ` and ${left} more` : "";
+    // `update-index` applies only one of the two flag options in a call, so each flag has its own command.
+    const rest = left > 0 ? ` Do the same for the ${left} other file${left === 1 ? "" : "s"}.` : "";
     return err({
       reason: "index-bits",
-      message: `git's index flags (skip-worktree, assume-unchanged, sparse checkout) would keep changes of ${named}${more} out of the commit: clear them (git update-index --no-skip-worktree --no-assume-unchanged, or git sparse-checkout disable), then check again`,
+      message: `git's index flags (skip-worktree, assume-unchanged, sparse checkout) would keep changes of ${named}${more} out of the commit. In the worktree run: git update-index --no-skip-worktree -- ${files}; git update-index --no-assume-unchanged -- ${files}.${rest} Then choose Retry step.`,
     });
   }
   // `add -A` would record a new repo inside the worktree (git lists it as an untracked folder) as a

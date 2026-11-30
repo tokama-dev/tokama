@@ -893,7 +893,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const parsed = read.ok ? parseJsonLine(read.value.trim()) : undefined;
     const flagged = parsed?.ok === true ? parsed.value : undefined;
     if (!Array.isArray(flagged) || !flagged.every((path) => typeof path === "string")) {
-      return err({ reason: "index-bits", message: "the item has no readable record of the index flags it started with" });
+      return err({ reason: "index-bits", message: "the item has no readable record of the index flags it started with, and a retry cannot make one: stop this item and start it again" });
     }
     return stageItem(git, worktree.path, new Set(flagged as string[]));
   };
