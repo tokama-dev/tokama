@@ -27,6 +27,6 @@ Out of scope:
 
 ## What to expect
 
-One person maintains Tokama, so there is no fixed response time. I read every report, usually reply within a few days, and tell you whether I can reproduce the problem. I fix confirmed problems as soon as I can and keep you updated. Please give me time to ship a fix before you publish details. I name reporters in the release notes unless you ask me not to.
+One person maintains Tokama, so there is no fixed response time. I fix confirmed problems as soon as I can. Please give me time to ship a fix before you publish details.
 
 There is no bounty program.
