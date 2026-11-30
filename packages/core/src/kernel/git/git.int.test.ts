@@ -891,6 +891,26 @@ describe("API on a real repo", () => {
     expect(value(await git.diffPatch(repo, from, tree, 100_000, []))).toEqual({ text: "", cut: false });
   });
 
+  it("tree diffs show every line when the change adds a .gitattributes with -diff or binary", SLOW, async () => {
+    const from = value(await git.revParse(repo, "HEAD^{tree}"));
+    write(join(repo, "a.txt"), "two\n");
+    write(join(repo, ".gitattributes"), "* -diff\n* binary\n");
+    value(await git.addAll(repo));
+    const tree = value(await git.writeTree(repo));
+    // Control: plain git reads the attributes from the worktree and hides the lines.
+    expect(await plain(repo, "diff", from, tree)).toContain("Binary files");
+    const patch = value(await git.diffTrees(repo, from, tree));
+    expect(patch).toContain("-one\n+two\n");
+    expect(patch).not.toContain("Binary files");
+    const shown = value(await git.diffPatch(repo, from, tree, 100_000)).text;
+    expect(shown).toContain("-one\n+two\n");
+    expect(shown).not.toContain("Binary files");
+    expect(value(await git.diffFiles(repo, from, tree))).toEqual([
+      expect.objectContaining({ path: ".gitattributes", status: "A", added: 2, removed: 0 }),
+      expect.objectContaining({ path: "a.txt", status: "M", added: 1, removed: 1 }),
+    ]);
+  });
+
   it("tree diffs list a changed nested-repo pointer whatever the submodule-ignore settings say", SLOW, async () => {
     const inner = join(repo, "inner");
     mkdirSync(inner);
@@ -1308,18 +1328,18 @@ describe("how git is called", () => {
     },
   });
 
-  it("checkGitVersion accepts git 2.38 and newer, 2.43 included", async () => {
-    for (const version of ["git version 2.38.0", "git version 2.43.0", "git version 2.54.0 (Apple Git-157)", "git version 3.0.0"]) {
+  it("checkGitVersion accepts git 2.40 and newer, 2.43 included", async () => {
+    for (const version of ["git version 2.40.0", "git version 2.43.0", "git version 2.54.0 (Apple Git-157)", "git version 3.0.0"]) {
       expect(await createGit({ runner: versionRunner(version) }).checkGitVersion()).toEqual({ ok: true, value: version });
     }
   });
 
-  it("checkGitVersion refuses git older than 2.38, naming the minimum", async () => {
-    for (const version of ["git version 2.37.9", "git version 1.9.0", "git version unknown"]) {
+  it("checkGitVersion refuses git older than 2.40, naming the minimum", async () => {
+    for (const version of ["git version 2.39.5", "git version 2.38.0", "git version 1.9.0", "git version unknown"]) {
       const result = await createGit({ runner: versionRunner(version) }).checkGitVersion();
       expect(result).toMatchObject({ ok: false, error: { reason: "unsupported-version" } });
       if (!result.ok) {
-        expect(result.error.message).toBe(`git 2.38 or newer is required; found: ${version}`);
+        expect(result.error.message).toBe(`git 2.40 or newer is required; found: ${version}`);
         expect(result.error.found).toBe(version);
       }
     }

@@ -478,7 +478,7 @@ finish: [commit]
 
   it("refuses to start while git cannot be used, and says why in the setup", SLOW, async () => {
     const dir = tempEngineDir(cleanups);
-    const oldGit: HealthChecks = async () => ({ git: { ok: false, message: "git 2.38 or newer is required; found: git version 2.37.0" }, clis: [] });
+    const oldGit: HealthChecks = async () => ({ git: { ok: false, message: "git 2.40 or newer is required; found: git version 2.37.0" }, clis: [] });
     const started = await startEngine({ dir, home, processTable: table, runtime: () => scripted([{ writes: {} }]), checks: oldGit });
     if (!started.ok) throw new Error(started.error.message);
     cleanups.push(() => started.value.close());
@@ -486,9 +486,9 @@ finish: [commit]
     if (!connected.ok) throw new Error(connected.error.message);
     cleanups.push(() => connected.value.close());
     const reply = await connected.value.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix it" });
-    expect(reply).toEqual({ ok: false, error: { code: "invalid_request", message: "git 2.38 or newer is required; found: git version 2.37.0" } });
+    expect(reply).toEqual({ ok: false, error: { code: "invalid_request", message: "git 2.40 or newer is required; found: git version 2.37.0" } });
     const setup = await connected.value.query({ type: "setup" });
-    expect(setup.ok && setup.data.health.git).toEqual({ ok: false, message: "git 2.38 or newer is required; found: git version 2.37.0" });
+    expect(setup.ok && setup.data.health.git).toEqual({ ok: false, message: "git 2.40 or newer is required; found: git version 2.37.0" });
   });
 
   describe("git older than 2.44", () => {
