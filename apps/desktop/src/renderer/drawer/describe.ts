@@ -14,7 +14,7 @@ export const KIND: Record<ItemKind, { readonly symbol: string; readonly word: st
   task: { symbol: "▣", word: "Task" },
 };
 
-export const PRIVACY: Record<Privacy, string> = { local_only: "local only", local_and_cloud: "local + cloud" };
+export const PRIVACY: Record<Privacy, string> = { local_only: "no cloud AI", local_and_cloud: "local + cloud" };
 
 /**
  * "Run 2 of 3": the run Request changes would start, as the engine counts it; at the limit, that

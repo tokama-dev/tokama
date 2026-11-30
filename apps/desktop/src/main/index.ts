@@ -475,8 +475,6 @@ void app.whenReady().then(async () => {
     client: () => engineClient(),
     urls: telemetry.urls,
     enabled: telemetry.enabled,
-    // Tokama has no app-wide local-only switch (it is per workflow, repo or run, and about cloud AI); when one exists, it plugs in here.
-    localOnly: () => false,
     log: (message) => console.warn(message),
   });
   const watch = startWatch(() => {

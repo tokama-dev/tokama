@@ -1229,10 +1229,10 @@ describe("Finish: review fixes", () => {
 
   it("a command the row sent and the engine refused opens the item with the engine's words", async () => {
     const fake = await showDone([finishable]);
-    fake.replyWith(async () => ({ ok: false, error: { code: "invalid_request", message: "Local-only mode is on: nothing leaves this machine, so Tokama does not push." } }));
+    fake.replyWith(async () => ({ ok: false, error: { code: "invalid_request", message: "The item has a pull request already." } }));
     await openMenu();
     await act(async () => menuItems().find((el) => el.textContent?.startsWith("Open PR"))!.click());
-    expect(text(".drawer-notice")).toContain("Local-only mode is on");
+    expect(text(".drawer-notice")).toContain("The item has a pull request already.");
     expect($(".drawer h2")?.textContent).toBe(finishable.title);
   });
 

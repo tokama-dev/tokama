@@ -108,9 +108,8 @@ export const prName = (url: string): string => `PR #${/\/pull\/(\d+)$/.exec(url)
 const FAIL = markOf("failed").symbol;
 const withTime = (text: string, at: number | undefined): string => (at === undefined ? text : `${text} · ${clock(at)}`);
 
-/** Why Open PR is off: a local-only item, nowhere to push, or gh missing or logged out. */
-function prOff(item: Pick<ItemRecord, "finish" | "privacy">, setup: Setup | undefined): { readonly why: string; readonly status: Rich; readonly recheck: boolean } | undefined {
-  if (item.privacy === "local_only") return { why: "This item is local only: its workflow lets nothing leave this machine.", status: [`${FAIL} local only`], recheck: false };
+/** Why Open PR is off: nowhere to push, or gh missing or logged out. */
+function prOff(item: Pick<ItemRecord, "finish">, setup: Setup | undefined): { readonly why: string; readonly status: Rich; readonly recheck: boolean } | undefined {
   if (item.finish?.pushTarget === undefined) {
     return { why: "The repo had no GitHub remote named origin when the item started.", status: [`${FAIL} no origin · add one with `, { code: "git remote add origin …" }, " for the next item"], recheck: false };
   }
@@ -352,4 +351,4 @@ export function prPushNote(item: Pick<ItemRecord, "outcome" | "finish">): string
 }
 
 /** Why Open PR is off for this item, for the list's menu; undefined when it can run. */
-export const prUnavailable = (item: Pick<ItemRecord, "finish" | "privacy">, setup: Setup | undefined): string | undefined => prOff(item, setup)?.why;
+export const prUnavailable = (item: Pick<ItemRecord, "finish">, setup: Setup | undefined): string | undefined => prOff(item, setup)?.why;

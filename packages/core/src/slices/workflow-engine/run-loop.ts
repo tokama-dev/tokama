@@ -404,7 +404,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     ...(deps.log !== undefined && { log: deps.log }),
     ...(deps.ghCommand !== undefined && { ghCommand: deps.ghCommand }),
     ...(deps.sshAuthSock !== undefined && { sshAuthSock: deps.sshAuthSock }),
-    ...(deps.localOnly !== undefined && { localOnly: deps.localOnly }),
   });
 
   // Events may sync later: their words never hold this machine's paths. Error messages from git,

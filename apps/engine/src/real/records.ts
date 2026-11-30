@@ -111,7 +111,7 @@ export function stageOf(step: Pick<WorkflowStepDef, "doneWhen">): Stage {
   return step.doneWhen === "reviewer approves" || step.doneWhen === "you approve" ? "review" : "working";
 }
 
-/** "local only" when no step may send anything off the machine. */
+/** "local_only" (shown as "no cloud AI") when no step may send anything off the machine. */
 export const privacyOf = (steps: readonly Pick<WorkflowStepDef, "data">[]): ItemRecord["privacy"] =>
   steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud";
 

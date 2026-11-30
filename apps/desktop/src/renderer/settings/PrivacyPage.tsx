@@ -24,7 +24,7 @@ const TEXT = {
   heading: "Privacy",
   intro: "What Tokama sends from this computer, and where it goes.",
   localOnlyTitle: "Local-only mode",
-  localOnly: "When on: no code and no results go to a cloud AI tool, and Tokama does not push. Steps and helpers need an AI that runs on this computer.",
+  localOnly: "When on: no code and no results go to a cloud AI tool. Steps and helpers need an AI that runs on this computer.",
   localOnlyOff: "Off",
   localOnlyWhy: "Cannot be turned on in this version: no local AI can run steps yet.",
   goesTo: "Goes to",
