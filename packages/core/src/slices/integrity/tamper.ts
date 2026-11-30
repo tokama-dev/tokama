@@ -200,7 +200,7 @@ async function hashConfig(git: Git, path: string, name: string): Promise<Result<
 }
 
 /** Every non-directory under `dir`, as paths relative to `root`; symlinked folders are not entered. */
-async function walk(root: string, dir: string, skip: string | undefined): Promise<string[]> {
+async function walk(root: string, dir: string): Promise<string[]> {
   let entries: Dirent[];
   try {
     entries = await readdir(join(root, dir), { withFileTypes: true });
@@ -210,8 +210,7 @@ async function walk(root: string, dir: string, skip: string | undefined): Promis
   const files: string[] = [];
   for (const entry of entries) {
     const path = dir === "" ? entry.name : `${dir}/${entry.name}`;
-    if (path === skip) continue;
-    if (entry.isDirectory()) files.push(...(await walk(root, path, skip)));
+    if (entry.isDirectory()) files.push(...(await walk(root, path)));
     else files.push(path);
   }
   return files;
@@ -246,7 +245,7 @@ export async function protectedSet(git: Git, input: ProtectedSetInput): Promise<
     const add = (area: ProtectedArea, path: string, category: ProtectedCategory) => files.set(`${area}:${path}`, { area, path, category });
 
     for (const path of SHARED_GIT_FILES) add("git", path, "git");
-    for (const dir of SHARED_GIT_DIRS) for (const path of await walk(commonDir, dir, undefined)) add("git", path, "git");
+    for (const dir of SHARED_GIT_DIRS) for (const path of await walk(commonDir, dir)) add("git", path, "git");
     if (worktreeGitDir !== "") add("git", `${worktreeGitPrefix}config.worktree`, "git");
     add("git", `${worktreeGitPrefix}HEAD`, "git");
     add("worktree", ".git", "git");
@@ -282,7 +281,7 @@ export async function sharedGitHashes(git: Git, repoPath: string): Promise<Resul
   if (!dirs.ok) return err({ message: `cannot find the repo's git dir: ${dirs.error.message}` });
   const { commonDir } = dirs.value;
   const paths = [...SHARED_GIT_FILES];
-  for (const dir of SHARED_GIT_DIRS) paths.push(...(await walk(commonDir, dir, undefined)));
+  for (const dir of SHARED_GIT_DIRS) paths.push(...(await walk(commonDir, dir)));
   const hashes = new Map<string, ProtectedFile & { hash: string }>();
   for (const path of paths) {
     const full = join(commonDir, ...path.split("/"));
@@ -331,7 +330,7 @@ export async function sharedGitSettings(
   }
   const hooks: Record<string, string> = {};
   for (const dir of SHARED_GIT_DIRS) {
-    for (const path of await walk(commonDir, dir, undefined)) {
+    for (const path of await walk(commonDir, dir)) {
       const read = await readTextFile(join(commonDir, ...path.split("/")), { maxBytes: 256 * 1024 });
       hooks[path] = read.ok ? read.value.slice(0, textMax) : "(not readable as text)";
     }

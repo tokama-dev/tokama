@@ -285,7 +285,7 @@ const BASELINE_FILE = "baseline.json";
 type Next =
   | { readonly kind: "begin" }
   | { readonly kind: "attempt"; readonly stepId: StepId }
-  /** Go on with the open attempt of a checks step after the engineer answered a question about its tree. */
+  /** Run setup and the checks of the open attempt of a step again, with no agent call. */
   | { readonly kind: "after_agent"; readonly stepId: StepId; readonly attempt: number }
   | { readonly kind: "pass"; readonly stepId: StepId }
   /** The step sends the work back to the step its rule names: a new round there. */
@@ -854,7 +854,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /**
    * Stops the item when the worktree's `.git` file no longer points to this repo, or the item
    * branch moved off its base commit. Git config and hooks may change during the item: Finish
-   * lists those changes. The pointer is read before any git call runs in the worktree.
+   * lists those changes. The pointer is read before the loop stages, reads or commits in the worktree.
    */
   const intact = async (ctx: Context, worktree: Worktree, options: { branchMayMove?: boolean } = {}): Promise<Next | undefined> => {
     const stop = (text: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${text}` });
@@ -1774,10 +1774,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       case "plan_approval":
         if (asked.stepId === undefined || asked.stepId !== item.currentStepId) return carryOn();
         return chosen === APPROVE.id ? { kind: "pass", stepId: asked.stepId } : { kind: "attempt", stepId: asked.stepId };
-      case "tamper": {
-        const open = openAttempt(item);
-        return open !== undefined && open.step.id === asked.stepId ? { kind: "after_agent", stepId: open.step.id, attempt: open.attempt.attempt } : carryOn();
-      }
+      case "tamper":
+        return carryOn();
       case "after_failure":
         // Run one more round: the step that asked sends the work back once more.
         return chosen === ONE_MORE_ROUND.id && asked.stepId !== undefined && asked.stepId === item.currentStepId ? { kind: "back", stepId: asked.stepId } : carryOn();

@@ -42,7 +42,7 @@ const QUESTIONS: Readonly<Record<DecisionKind, string>> = {
   after_failure: "The step failed. Retry it, or end the item?",
   run_failure: "The run failed. Retry the step, or stop?",
   budget: "The item used its time budget. Continue?",
-  tamper: "The change is not the one that was checked. How do you want to go on?",
+  tamper: "Files changed after they were checked or approved. How do you want to go on?",
 };
 
 /** Step names that read as a command, so "Build it this way?" makes sense; any other name is asked as "Go on to <name> this way?". */

@@ -2,7 +2,7 @@
 // and every refusal), Open PR (a push to a temp bare remote, with a stub gh), Discard, and a
 // restart while an action runs. No real remote or pull request is ever touched: origin names a
 // GitHub URL that the repo's own `insteadOf` sends to the bare repo, and gh is a shell script.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -328,6 +328,19 @@ describe("Merge", () => {
     expect((await run(item, "merge")).finish?.failed?.detail).toMatch(/no readable record of the repo's git config and hooks/);
     rmSync(file);
     expect((await run(store.get(item.id)!, "merge")).finish?.failed?.detail).toMatch(/no readable record/);
+  });
+
+  it("refuses a merge when a file the git config includes was removed after Start, and no merge happens", SLOW, async () => {
+    const included = join(repo.path, ".git", "extra.inc");
+    writeFileSync(included, "[alias]\n\tst = status\n");
+    appendFileSync(join(repo.path, ".git", "config"), `[include]\n\tpath = ${included}\n`);
+    const item = await doneItem();
+    rmSync(included);
+    const merge = await run(item, "merge");
+    expect(merge.finish?.failed?.detail).toMatch(/Cannot read the repo's git config and hooks/);
+    expect(merge.finish?.failed?.reason).toBeUndefined();
+    expect(merge.finish?.merged).toBeUndefined();
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(item.worktrees[0]!.baseCommit);
   });
 
   it("does not walk the checkout: a deep ignored folder does not block a merge", SLOW, async () => {

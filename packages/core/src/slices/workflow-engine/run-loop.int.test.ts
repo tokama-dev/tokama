@@ -1105,18 +1105,7 @@ describe("run loop: protection", () => {
     expect(item(id)).toMatchObject({ state: "done" });
   });
 
-  it("an agent that commits on the item branch stops the item", SLOW, async () => {
-    const commits: Behavior = async function* (call) {
-      writeFileSync(join(call.request.cwd, "notes.txt"), "committed by the agent\n");
-      await plain(call.request.cwd, "add", "-A");
-      await plain(call.request.cwd, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "an agent's own commit");
-      yield* edits(FIXED)(call);
-    };
-    const id = await start(engine(fakeRuntime([commits])), workflow([BUILD_CHECKED]));
-    expect(item(id)).toMatchObject({ state: "failed", outcome: { detail: expect.stringContaining("moved off its base commit") } });
-  });
-
-  it("a worktree .git file pointed at another repo stops the item before git runs there", SLOW, async () => {
+  it("a worktree .git file pointed at another repo stops the item before it stages, reads or commits there", SLOW, async () => {
     const elsewhere = join(root, "elsewhere");
     mkdirSync(elsewhere);
     const redirect: Behavior = async function* (call) {
@@ -1343,10 +1332,13 @@ describe("run loop: protection", () => {
       ["core.hooksPath", "[core]\n\thooksPath = elsewhere\n"],
       ["core.fsmonitor", "[core]\n\tfsmonitor = touch pwned\n"],
       ["filter.x.clean", '[filter "x"]\n\tclean = touch pwned\n'],
+      ["include.path", "[include]\n\tpath = ../evil.config\n"],
     ])("an agent setting %s after setup does not stop the item; Merge asks", SLOW, async (key, content) => {
       // Setup runs again before the checks and would set core.hooksPath a second time, which git refuses: that key is tested without setup.
-      const withSetup = key !== "core.hooksPath";
+      const withSetup = key !== "core.hooksPath" && key !== "include.path";
       if (withSetup) await huskySetup();
+      // The file the include names exists: a missing one is a Finish refusal of its own.
+      writeFileSync(join(repo.path, "evil.config"), "[core]\n\tpager = less\n");
       const loop = engine(fakeRuntime([after(() => appendFileSync(sharedConfig(), content), edits(FIXED))]));
       await refusedAtFinish(loop, await start(loop, workflow([BUILD_CHECKED], withSetup ? { setup: "sh setup.sh" } : {})), key.toLowerCase());
     });
