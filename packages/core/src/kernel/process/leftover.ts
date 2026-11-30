@@ -6,6 +6,7 @@
 // signalled: agents such as Claude Code start each shell command in its own group, so signalling
 // the root's group alone would leave those running, reparented to pid 1.
 import { execFile } from "node:child_process";
+import { readFile, readlink } from "node:fs/promises";
 import { uptime } from "node:os";
 import { sleep, systemClock, type Clock } from "../clock/index.js";
 import { cutText } from "../text/cut.js";
@@ -134,6 +135,33 @@ export function programName(comm: string | undefined, platform: NodeJS.Platform 
   return clean === "" ? undefined : clean;
 }
 
+/** What the Linux name read needs from /proc: the target of a link and the content of a file. Fake in tests. */
+export interface ProcFiles {
+  readlink(path: string): Promise<string>;
+  readFile(path: string): Promise<string>;
+}
+
+const realProc: ProcFiles = { readlink, readFile: (path) => readFile(path, "latin1") };
+
+/**
+ * The program name of a Linux process. `comm` is the name of the main thread, which a runtime can
+ * change (recent Node shows `node-MainThread`), so the executable's file name comes first: the
+ * /proc/<pid>/exe link, then the first word of /proc/<pid>/cmdline (readable when the link is
+ * not, as for another user's process). `comm` stays the fallback, as for a kernel thread.
+ */
+export async function linuxProgramName(pid: number, comm: string | undefined, proc: ProcFiles = realProc): Promise<string | undefined> {
+  const fromExe = await proc.readlink(`/proc/${pid}/exe`).then(
+    (target) => programName(target.replace(/ \(deleted\)$/, ""), "linux"),
+    () => undefined,
+  );
+  if (fromExe !== undefined) return fromExe;
+  const fromCmdline = await proc.readFile(`/proc/${pid}/cmdline`).then(
+    (text) => programName(text.split("\0")[0], "linux"),
+    () => undefined,
+  );
+  return fromCmdline ?? programName(comm, "linux");
+}
+
 /** Epoch ms of a ps lstart printed with `TZ=UTC LC_ALL=C`; undefined when it is not one. */
 export function parseLstart(text: string): number | undefined {
   const match = LSTART_PARTS.exec(text.trim());
@@ -159,17 +187,27 @@ export function parsePsOutput(output: string): ProcessInfo[] {
   return processes;
 }
 
+/** The processes with the name that `linuxProgramName` finds in place of the thread name `ps` printed. */
+async function withExecutableNames(processes: ProcessInfo[]): Promise<ProcessInfo[]> {
+  return Promise.all(
+    processes.map(async ({ name: comm, ...rest }) => {
+      const name = await linuxProgramName(rest.pid, comm);
+      return { ...rest, ...(name !== undefined && { name }) };
+    }),
+  );
+}
+
 /** macOS and Linux. */
 export const posixProcessTable: ProcessTable = {
   list() {
-    return new Promise((resolve, reject) => {
+    return new Promise<ProcessInfo[]>((resolve, reject) => {
       execFile(
         "ps",
         ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "lstart=", "-o", "comm="],
         { env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC" }, timeout: 10_000, maxBuffer: 32 * 1024 * 1024 },
         (error, stdout) => (error ? reject(error) : resolve(parsePsOutput(stdout))),
       );
-    });
+    }).then((processes) => (process.platform === "linux" ? withExecutableNames(processes) : processes));
   },
   bootTime: () => Date.now() - Math.round(uptime() * 1000),
   signalGroup: (pgid, signal) => posixTree.signalTree(pgid, signal),

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { manualClock } from "../clock/index.js";
-import { killLeftoverTree, parsePsOutput, posixProcessTable, programName, type ProcessInfo, type ProcessTable } from "./leftover.js";
+import { killLeftoverTree, linuxProgramName, parsePsOutput, posixProcessTable, programName, type ProcFiles, type ProcessInfo, type ProcessTable } from "./leftover.js";
 import type { TreeSignal } from "./runner.js";
 
 const BOOT = Date.UTC(2026, 10, 23, 8, 0, 0);
@@ -137,6 +137,38 @@ describe("parsePsOutput", () => {
     expect(programName("bin/sleep", "darwin")).toBe("sleep");
     expect(programName("bin/sleep", "linux")).toBe("bin/sleep");
     expect(programName("kworker/0:1", "linux")).toBe("kworker/0:1");
+  });
+
+  describe("linuxProgramName, with a fake /proc", () => {
+    const proc = (files: Record<string, string>, links: Record<string, string> = {}): ProcFiles => ({
+      readlink: (path) => (path in links ? Promise.resolve(links[path]!) : Promise.reject(new Error("EACCES"))),
+      readFile: (path) => (path in files ? Promise.resolve(files[path]!) : Promise.reject(new Error("ENOENT"))),
+    });
+
+    it("takes the executable's base name over the thread name", async () => {
+      const fake = proc({}, { "/proc/7/exe": "/usr/local/bin/node" });
+      expect(await linuxProgramName(7, "node-MainThread", fake)).toBe("node");
+    });
+
+    it("drops the suffix of a replaced executable", async () => {
+      const fake = proc({}, { "/proc/7/exe": "/tmp/tool (deleted)" });
+      expect(await linuxProgramName(7, "tool", fake)).toBe("tool");
+    });
+
+    it("falls back to the first word of cmdline, never its arguments", async () => {
+      const fake = proc({ "/proc/7/cmdline": "/opt/node/bin/node\0-e\0secret=1\0" });
+      expect(await linuxProgramName(7, "node-MainThread", fake)).toBe("node");
+    });
+
+    it("falls back to comm when /proc is not readable or cmdline is empty", async () => {
+      expect(await linuxProgramName(7, "node-MainThread", proc({}))).toBe("node-MainThread");
+      expect(await linuxProgramName(8, "kworker/0:1", proc({ "/proc/8/cmdline": "" }))).toBe("kworker/0:1");
+    });
+
+    it("keeps the cleaning of non-printable characters", async () => {
+      const fake = proc({}, { "/proc/7/exe": "/bin/ba\u001b[31md" });
+      expect(await linuxProgramName(7, undefined, fake)).toBe("ba[31md");
+    });
   });
 
   it("cleans the name: control characters go, 32 characters at most, and none when nothing printable is left", () => {
