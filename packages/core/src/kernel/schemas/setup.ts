@@ -61,8 +61,8 @@ export const AgentAccessSchema = z.strictObject({
   /** The first line of the agent's role text, cut to fit. */
   role: z.string().min(1).max(200).optional(),
   edit: z.boolean(),
-  /** Shell commands it may run, as command-policy rules. */
-  commands: z.array(z.string().min(1).max(200)).max(50),
+  /** Runs shell commands with the person's own access. */
+  shell: z.boolean(),
   web: z.boolean(),
 });
 

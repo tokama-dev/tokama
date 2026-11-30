@@ -130,7 +130,7 @@ flow(
 );
 
 flow(
-  "shows a repo without checks the way to Quick change, and an AI CLI that is too old with its update command",
+  "shows a repo without checks the way to Quick change, and an older AI CLI as ready",
   async ({ page, tmp, screenshot }) => {
     await list(page).waitFor();
     await expect.poll(() => words(page), { message: "everything but the first run is done", timeout: CHECK_TIMEOUT_MS }).toEqual(["Ready", "Ready", "Added", "To do"]);
@@ -144,14 +144,11 @@ flow(
     await expect.poll(() => page.locator(".np-trigger", { hasText: "Workflow" }).innerText()).toContain("Quick change");
     await page.keyboard.press("Escape");
 
-    // An older Claude Code: the row says so, with the update command to copy, and New work is off.
+    // An older Claude Code is still ready: Tokama sets no minimum version for it.
     setClaude(tmp, "old");
-    await expect.poll(() => words(page).then((all) => all[0]), { message: "too old", timeout: CHECK_TIMEOUT_MS }).toBe("Too old");
-    expect(await row(page, "ai-cli").locator(".command-copy-text").innerText()).toBe("claude update");
-    expect(await row(page, "ai-cli").innerText()).toContain("Claude Code 2.1.290 is too old. Tokama needs 2.1.315 or newer.");
-    await screenshot("20-gs-6-too-old", row(page, "ai-cli"));
-    // A review needs no commands, so work is not stopped for an old CLI: only the row says so.
+    await expect.poll(() => words(page).then((all) => all[0]), { message: "an older Claude Code is ready", timeout: CHECK_TIMEOUT_MS }).toBe("Ready");
     expect(await page.locator(".new-work").getAttribute("aria-disabled")).toBeNull();
+    await screenshot("20-gs-6-older-claude", row(page, "ai-cli"));
 
     // Logged out stops all work, and the sidebar says why.
     setClaude(tmp, "logged-out");
@@ -224,7 +221,8 @@ flow(
     await page.locator(".np-start:not([disabled])").waitFor();
     expect(await page.locator(".np-tool-problem").count()).toBe(0);
     expect(await page.locator(".np-steps .np-tool .tool-mark").getAttribute("aria-label")).toBe("Codex CLI");
-    expect(await page.locator(".np-steps .cx-bang").count()).toBe(1);
+    expect(await page.locator(".np-steps .cx-bang").count()).toBe(0);
+    expect(await page.locator(".np-steps").innerText()).toContain("edits · runs commands");
     await screenshot("20-gs-9-newwork-codex");
 
     // The workflow page marks the same step: the "!" in its box and in its Steps row, the tool as icon and name.
@@ -234,11 +232,11 @@ flow(
     await page.getByRole("list", { name: "Workflow files" }).getByRole("button", { name: /Quick fix.*valid.*built-in/ }).click();
     const flowBox = page.locator(".tp-node[data-kind=step]", { hasText: "Builder" });
     await flowBox.waitFor();
-    expect(await flowBox.locator(".cx-bang").count()).toBe(1);
+    expect(await flowBox.locator(".cx-bang").count()).toBe(0);
     expect(await flowBox.locator(".tp-tool img.backend-mark").count()).toBe(1);
     expect(await flowBox.locator(".tp-tool img.backend-mark").getAttribute("alt")).toBe("Codex CLI");
     expect(await flowBox.innerText()).not.toContain("Codex CLI");
-    expect(await page.locator(".tp-steps-row", { hasText: "Builder" }).locator(".cx-bang").count()).toBe(1);
+    expect(await page.locator(".tp-steps-row", { hasText: "Builder" }).locator(".cx-bang").count()).toBe(0);
     await screenshot("20-gs-10-workflow-codex");
   },
   "real",

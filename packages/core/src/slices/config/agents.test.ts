@@ -50,27 +50,62 @@ const ids = (agents: readonly { id: string }[]) => agents.map((agent) => agent.i
 
 describe("loadAgents", () => {
   it("loads an agent file into a record", async () => {
-    writeAgent(personal(), "reviewer", agentFile({ commands: '["pnpm test:*", "git diff"]', web: "true", icon: "eye" }, "\nReview the diff.\nBe strict.\n"));
+    writeAgent(personal(), "reviewer", agentFile({ shell: "false", web: "true", icon: "eye" }, "\nReview the diff.\nBe strict.\n"));
     const agents = value(await loadAgents({ tokamaHome: home }));
     expect(agents.find((agent) => agent.id === "reviewer")).toEqual({
       id: "reviewer",
       name: "Reviewer",
       cliId: "claude-code",
       model: "sonnet",
-      limits: { edit: false, commands: ["pnpm test:*", "git diff"], web: true },
+      limits: { edit: false, shell: false, web: true },
       icon: "eye",
       role: "Review the diff.\nBe strict.",
       owner: { kind: "personal" },
     });
   });
 
+  it("gives an agent file without shell and web both on, and takes each as written", async () => {
+    const limitsOf = async (fields: Record<string, string>) => {
+      writeAgent(personal(), "reviewer", agentFile(fields));
+      return value(await loadAgents({ tokamaHome: home })).find((agent) => agent.id === "reviewer")?.limits;
+    };
+    expect(await limitsOf({})).toEqual({ edit: false, shell: true, web: true });
+    expect(await limitsOf({ tools: "edit" })).toEqual({ edit: true, shell: true, web: true });
+    expect(await limitsOf({ shell: "false" })).toEqual({ edit: false, shell: false, web: true });
+    expect(await limitsOf({ shell: "true", web: "false" })).toEqual({ edit: false, shell: true, web: false });
+    expect(await limitsOf({ shell: "false", web: "false", tools: "edit" })).toEqual({ edit: true, shell: false, web: false });
+  });
+
+  it("refuses a shell or web value that is not true or false", async () => {
+    writeAgent(personal(), "reviewer", agentFile({ shell: "sometimes" }));
+    expect(messages(await loadAgents({ tokamaHome: home }))).toEqual(["agents/reviewer.md line 7: shell must be true or false"]);
+  });
+
+  it("refuses the old commands line with one clear sentence, at the line of that line", async () => {
+    writeAgent(personal(), "reviewer", agentFile({ commands: '["pnpm test:*", "git diff"]', web: "true" }));
+    expect(messages(await loadAgents({ tokamaHome: home }))).toEqual(["agents/reviewer.md line 7: `commands:` is no longer read. Use `shell: true` or `shell: false`."]);
+    // The empty list of the old default is refused too: the file has to say what it means.
+    writeAgent(personal(), "reviewer", agentFile({ commands: "[]" }));
+    expect(messages(await loadAgents({ tokamaHome: home }))).toEqual(["agents/reviewer.md line 7: `commands:` is no longer read. Use `shell: true` or `shell: false`."]);
+    // A block list under the key, and a file with CRLF line breaks, name the same line.
+    writeAgent(personal(), "reviewer", "---\nformat: 1\nname: Reviewer\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\ncommands:\n  - pnpm test:*\n---\nRole.\n");
+    expect(messages(await loadAgents({ tokamaHome: home }))).toEqual(["agents/reviewer.md line 7: `commands:` is no longer read. Use `shell: true` or `shell: false`."]);
+    writeAgent(personal(), "reviewer", agentFile({ commands: "[]" }).replaceAll("\n", "\r\n"));
+    expect(messages(await loadAgents({ tokamaHome: home }))).toEqual(["agents/reviewer.md line 7: `commands:` is no longer read. Use `shell: true` or `shell: false`."]);
+  });
+
+  it("does not mistake a key that only starts with commands, or the word in the role, for the old line", async () => {
+    writeAgent(personal(), "reviewer", agentFile({ shell: "true" }, "commands: run these\n"));
+    expect(value(await loadAgents({ tokamaHome: home })).find((agent) => agent.id === "reviewer")?.limits.shell).toBe(true);
+  });
+
   it("has the built-in Architect, Builder, Helper and Reviewer when no folder exists", async () => {
     const agents = value(await loadAgents({ tokamaHome: join(root, "missing"), repo: { ...repo(), path: join(root, "gone") } }));
     expect(agents.map((agent) => [agent.id, agent.name, agent.cliId, agent.model, agent.limits, agent.owner])).toEqual([
-      ["architect", "Architect", "claude-code", "opus", { edit: false, commands: [], web: false }, { kind: "builtin" }],
-      ["builder", "Builder", "claude-code", "sonnet", { edit: true, commands: [], web: false }, { kind: "builtin" }],
-      ["helper", "Helper", "claude-code", "haiku", { edit: false, commands: [], web: false }, { kind: "builtin" }],
-      ["reviewer", "Reviewer", "claude-code", "opus", { edit: false, commands: [], web: false }, { kind: "builtin" }],
+      ["architect", "Architect", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }],
+      ["builder", "Builder", "claude-code", "sonnet", { edit: true, shell: true, web: true }, { kind: "builtin" }],
+      ["helper", "Helper", "claude-code", "haiku", { edit: false, shell: false, web: false }, { kind: "builtin" }],
+      ["reviewer", "Reviewer", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }],
     ]);
     expect(agents[1]!.role).toContain("worktree");
     expect(agents[0]!.role).toContain("Do not write or change any file");
@@ -149,13 +184,13 @@ describe("loadAgents", () => {
 
   it("reports every problem in every file, each at its line", async () => {
     writeAgent(personal(), "a", agentFile({ format: "2", model: "", modle: "sonnet" }));
-    writeAgent(shared(), "b", agentFile({ web: "yes", commands: '["pnpm test", ":*"]' }));
+    writeAgent(shared(), "b", agentFile({ web: "yes", shell: "maybe" }));
     expect(messages(await loadAgents({ tokamaHome: home, repo: repo() }))).toEqual([
       "agents/a.md line 2: format 2 isn't supported. Use 1.",
       "agents/a.md line 2: model is missing",
       "agents/a.md line 6: 'modle' isn't a known field. Did you mean model?",
       "orders-api/.tokama/agents/b.md line 7: web must be true or false",
-      "orders-api/.tokama/agents/b.md line 8: commands item 2 has no command words",
+      "orders-api/.tokama/agents/b.md line 8: shell must be true or false",
     ]);
   });
 

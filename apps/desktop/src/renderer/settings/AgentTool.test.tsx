@@ -40,6 +40,8 @@ const cli = (cliId: string, name: string, over: object = {}) => ({
   promptVia: "stdin",
   roleArgs: [],
   envNames: [],
+  ownSetup: true,
+  ownSetupPaths: [cliId === "codex-cli" ? "~/.codex/config.toml" : "~/.claude/"],
   models: cliId === "codex-cli" ? [{ id: "gpt-5-codex" }, { id: "gpt-5" }, { id: "gpt-5-mini", label: "GPT-5 mini" }] : [{ id: "opus" }, { id: "sonnet" }, { id: "haiku" }],
   defaultModel: cliId === "codex-cli" ? "gpt-5-codex" : "sonnet",
   usedBy: [],
@@ -55,7 +57,7 @@ const agent = (id: string, name: string, over: object = {}) => ({
   cliId: "claude-code",
   model: "sonnet",
   runsOn: "cloud",
-  limits: { edit: true, commands: [], web: false },
+  limits: { edit: true, shell: true, web: true },
   role: "Do it.",
   roleCut: false,
   replacesBuiltin: false,
@@ -143,18 +145,15 @@ describe("Settings > Agents: AI tool and model", () => {
     expect($(".agent-save-failed")).toBeNull();
   });
 
-  it("keeps a tool that cannot run the agent in the list, off, with the reason, and never sends it", async () => {
-    const fake = await open({ agents: list(agent("builder", "Builder", { limits: { edit: true, commands: ["pnpm test"], web: false } })) });
+  it("offers Codex CLI to an agent with the shell on or off, as the agent file says", async () => {
+    await open({ agents: list(agent("builder", "Builder", { limits: { edit: true, shell: false, web: false } })) });
     await click(toolField());
     const codex = options().find((option) => option.textContent?.includes("Codex CLI"))!;
-    expect(codex.getAttribute("aria-disabled")).toBe("true");
-    expect(codex.textContent).toContain("can’t limit commands to a list");
-    await click(codex);
-    expect(fake.command).not.toHaveBeenCalled();
+    expect(codex.getAttribute("aria-disabled")).not.toBe("true");
   });
 
   it("keeps Helper on Claude Code, with the reason", async () => {
-    await open({ agents: list(agent("helper", "Helper", { limits: { edit: false, commands: [], web: false }, model: "haiku" })) });
+    await open({ agents: list(agent("helper", "Helper", { limits: { edit: false, shell: true, web: false }, model: "haiku" })) });
     await click(toolField());
     const codex = options().find((option) => option.textContent?.includes("Codex CLI"))!;
     expect(codex.getAttribute("aria-disabled")).toBe("true");
@@ -170,7 +169,7 @@ describe("Settings > Agents: AI tool and model", () => {
   });
 
   it("says a missing tool in words with how to fix it, and changes nothing by itself", async () => {
-    const fake = await open({ agents: list(agent("architect", "Architect", { limits: { edit: false, commands: [], web: false } })), clis: clisOf(cli("claude-code", "Claude Code", { state: "not_installed", version: undefined }), CODEX) });
+    const fake = await open({ agents: list(agent("architect", "Architect", { limits: { edit: false, shell: true, web: false } })), clis: clisOf(cli("claude-code", "Claude Code", { state: "not_installed", version: undefined }), CODEX) });
     expect($(".agent-tool-state")?.textContent).toBe("✕ Claude Code is not installed. Steps that Architect runs can’t start.");
     expect($(".agent-fix a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
     expect($(".agent-row-line")?.textContent?.replace(/\s+/g, " ")).toContain("✕ · sonnet");
@@ -184,14 +183,22 @@ describe("Settings > Agents: AI tool and model", () => {
     expect($(".agent-fix code")?.textContent).toBe("codex login");
   });
 
-  it("carries the amber mark on an agent that edits on Codex CLI, in the list and beside the tool", async () => {
-    await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5-codex" }), agent("reviewer", "Reviewer", { cliId: "codex-cli", model: "gpt-5", limits: { edit: false, commands: [], web: false } })) });
-    expect($$(".agent-row-line .cx-mark")).toHaveLength(1);
-    expect($(".agent-row-line .cx-mark")?.closest(".agent-row")?.textContent).toContain("Builder");
-    expect($$(".agent-tool-row button.cx-bang")).toHaveLength(1);
-    expect($(".agent-notes")?.textContent).toContain("On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network.");
-    await click($$(".agent-row").find((row) => row.textContent?.includes("Reviewer")));
+  it("says Files, Shell and Web from the agent file, and carries no note for an agent that edits on Codex CLI", async () => {
+    await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5-codex" }), agent("reviewer", "Reviewer", { cliId: "codex-cli", model: "gpt-5", limits: { edit: false, shell: false, web: false } })) });
+    expect($(".agent-row-line .cx-mark")).toBeNull();
+    // The list says what is off: Reviewer has no shell and no web, and on Codex CLI that earns the warning mark.
+    const lineOf = (name: string) => $$(".agent-row").find((row) => row.textContent?.includes(name))!.querySelector(".agent-row-line")!;
+    expect([...lineOf("Reviewer").querySelectorAll(".pill")].map((el) => el.textContent)).toEqual(["no shell", "no web"]);
+    expect(lineOf("Reviewer").querySelector(".agent-row-warn")?.getAttribute("aria-label")).toBe("Codex CLI can't turn its shell off. This agent will run with shell on.");
+    expect(lineOf("Builder").querySelector(".pill")).toBeNull();
+    expect(lineOf("Builder").querySelector(".agent-row-warn")).toBeNull();
     expect($(".agent-tool-row .cx-bang")).toBeNull();
+    const fields = () => $$(".agent-field").map((field) => field.textContent ?? "");
+    expect(fields().find((text) => text.startsWith("Shell"))).toBe("Shell✓OnRuns any command, with your access to files, tools and the network. From the file: shell: true");
+    await click($$(".agent-row").find((row) => row.textContent?.includes("Reviewer")));
+    expect(fields().find((text) => text.startsWith("Files"))).toContain("Read-only");
+    expect(fields().find((text) => text.startsWith("Shell"))).toContain("–OffRuns no commands. From the file: shell: false");
+    expect(fields().find((text) => text.startsWith("Web"))).toContain("–OffNo web lookups. From the file: web: false");
   });
 
   it("turns both lists off for an agent a repo shares, and names the file to change", async () => {

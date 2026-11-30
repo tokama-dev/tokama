@@ -30,7 +30,7 @@ describe("ai_clis query", () => {
     expect(claude?.supported && claude.permissionArgs).toContain("--permission-mode=dontAsk");
     expect(claude?.supported && claude.usedBy).toEqual(expect.arrayContaining(["Architect"]));
     expect(codex).toMatchObject({ supported: true, cliId: "codex-cli", command: "codex", promptVia: "stdin" });
-    expect(codex?.supported && codex.permissionArgs).toContain('permissions.tokama.network.enabled=false');
+    expect(codex?.supported && codex.permissionArgs).toContain("permissions.tokama.network.enabled=true");
     expect(JSON.stringify(reply.data)).not.toContain("sk-sentinel-never-shown");
     expect(claude?.supported && claude.envNames).not.toContain("TOKAMA_TEST_API_KEY");
   });

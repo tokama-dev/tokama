@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { findOnPath } from "./which.js";
+import { findCli, findOnPath } from "./which.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -51,5 +51,65 @@ describe("findOnPath", () => {
     expect(findOnPath("claude", {})).toBeUndefined();
     expect(findOnPath("", { PATH: dir })).toBeUndefined();
     expect(findOnPath("../claude", { PATH: dir })).toBeUndefined();
+  });
+
+  describe("with skipWrappers", () => {
+    const wrapped = (marker: string): string => {
+      const dir = folder({});
+      writeFileSync(join(dir, "claude"), `#!/bin/bash\n${marker}\n# the rest\n`);
+      chmodSync(join(dir, "claude"), 0o755);
+      return dir;
+    };
+
+    it("passes over a script that marks itself as an agent wrapper, for the next match", () => {
+      const wrapper = wrapped("# Superset agent-wrapper v5");
+      const real = folder({ claude: 0o755 });
+      expect(findOnPath("claude", { PATH: `${wrapper}:${real}` })).toBe(join(wrapper, "claude"));
+      expect(findOnPath("claude", { PATH: `${wrapper}:${real}` }, { skipWrappers: true })).toBe(join(real, "claude"));
+    });
+
+    it("finds nothing when only wrappers are on the PATH", () => {
+      expect(findOnPath("claude", { PATH: wrapped("# Paradev agent-wrapper v6") }, { skipWrappers: true })).toBeUndefined();
+    });
+
+    it("keeps a script that does not carry the mark, and a binary", () => {
+      const script = wrapped("# a launcher");
+      const binary = folder({});
+      writeFileSync(join(binary, "claude"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 1, 2]));
+      chmodSync(join(binary, "claude"), 0o755);
+      expect(findOnPath("claude", { PATH: script }, { skipWrappers: true })).toBe(join(script, "claude"));
+      expect(findOnPath("claude", { PATH: binary }, { skipWrappers: true })).toBe(join(binary, "claude"));
+    });
+
+    it("does not take a mark further down the file for the wrapper's own", () => {
+      const dir = folder({});
+      writeFileSync(join(dir, "claude"), "#!/bin/sh\n# one\n# two\n# agent-wrapper in the fourth line\n");
+      chmodSync(join(dir, "claude"), 0o755);
+      expect(findOnPath("claude", { PATH: dir }, { skipWrappers: true })).toBe(join(dir, "claude"));
+    });
+  });
+});
+
+describe("findCli", () => {
+  const wrapper = (): string => {
+    const dir = folder({});
+    writeFileSync(join(dir, "claude"), "#!/bin/sh\n# Superset agent-wrapper v5\n");
+    chmodSync(join(dir, "claude"), 0o755);
+    return dir;
+  };
+
+  it("gives the first match that is not a wrapper", () => {
+    const real = folder({ claude: 0o755 });
+    expect(findCli("claude", { PATH: `${wrapper()}:${real}` })).toEqual({ file: join(real, "claude") });
+  });
+
+  it("gives the bare name when nothing is on the PATH, so the start fails as a missing CLI", () => {
+    expect(findCli("claude", { PATH: folder({}) })).toEqual({ file: "claude" });
+  });
+
+  it("gives a problem, not the bare name, when every match is a wrapper", () => {
+    const dir = wrapper();
+    const found = findCli("claude", { PATH: dir });
+    expect(found).toEqual({ problem: expect.stringContaining(`Every \`claude\` on the PATH is an agent wrapper script (the first is ${join(dir, "claude")})`) });
   });
 });

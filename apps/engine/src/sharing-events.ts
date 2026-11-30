@@ -81,8 +81,8 @@ export function agentCallFields(fact: AgentCallFact, context: EventContext): Age
     model: modelLabel(agent.cliId, agent.model),
     runsOn: runsInCloud(agent.cliId) ? "cloud" : "local",
     dataRule: step.data,
-    // Every call is given a sandbox; an AI tool that cannot run it refuses the call, and that is a failed call, not an unsandboxed one.
-    sandbox: "on",
+    // Claude Code's commands run with no sandbox; Codex CLI's run in its own workspace sandbox.
+    sandbox: agent.cliId === "codex-cli" ? "on" : "off",
     result: callResult(reason),
     reason,
     // The runtimes do not report an exit code.

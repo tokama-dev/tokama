@@ -1,20 +1,28 @@
-import { type Agent, aiCliAdapters, type AgentId, type CliHealth, loadBuiltins } from "@tokama/core";
+import { type Agent, type AgentId, type CliHealth, loadBuiltins } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { resolveAgent, roleLine, workflowSummary, toolProblems } from "./config.js";
+import { resolveAgent, roleLine, shellOffWarning, workflowSummary, toolProblems } from "./config.js";
 
-describe("resolveAgent: limits the CLI cannot run", () => {
-  const agent = (cliId: Agent["cliId"], commands: string[]): Agent => ({ id: "worker" as AgentId, name: "Worker", cliId, model: "m", limits: { edit: true, commands, web: false }, role: "", owner: { kind: "personal" } });
-  const resolve = (found: Agent) => resolveAgent({ agents: [found], broken: [], problems: [] }, found.id, aiCliAdapters);
+describe("resolveAgent", () => {
+  const agent = (cliId: Agent["cliId"], shell: boolean): Agent => ({ id: "worker" as AgentId, name: "Worker", cliId, model: "m", limits: { edit: true, shell, web: false }, role: "", owner: { kind: "personal" } });
+  const resolve = (found: Agent) => resolveAgent({ agents: [found], broken: [], problems: [] }, found.id);
 
-  it("refuses an agent with a list of commands on Codex CLI, with the reason, before any step starts", () => {
-    expect(resolve(agent("codex-cli", ["npm test:*"]))).toEqual({ problem: expect.stringMatching(/^Codex CLI can't limit commands to a list/) });
+  it("runs an agent with or without a shell on Codex CLI and on Claude Code", () => {
+    for (const cliId of ["codex-cli", "claude-code"] as const) {
+      for (const shell of [true, false]) {
+        const found = agent(cliId, shell);
+        expect(resolve(found)).toBe(found);
+      }
+    }
   });
 
-  it("runs the same agent without commands on Codex CLI, and one with commands on Claude Code", () => {
-    const plain = agent("codex-cli", []);
-    expect(resolve(plain)).toBe(plain);
-    const claude = agent("claude-code", ["npm test:*"]);
-    expect(resolve(claude)).toBe(claude);
+  it("warns for an agent with the shell off on Codex CLI, which runs it with the shell on, and never for the others", () => {
+    expect(shellOffWarning(agent("codex-cli", false))).toBe("Codex CLI can't turn its shell off. This agent will run with shell on.");
+    expect(shellOffWarning(agent("codex-cli", true))).toBeUndefined();
+    expect(shellOffWarning(agent("claude-code", false))).toBeUndefined();
+  });
+
+  it("refuses a local model, whatever its limits", () => {
+    expect(resolve(agent("ollama", false))).toEqual({ problem: expect.stringContaining("does not run local models yet") });
   });
 });
 
@@ -29,7 +37,7 @@ describe("workflowSummary", () => {
 });
 
 describe("the tool of each step", () => {
-  const worker = (cliId: Agent["cliId"], commands: string[] = []): Agent => ({ id: "builder" as AgentId, name: "Builder", cliId, model: "m", limits: { edit: true, commands, web: false }, role: "Build it.", owner: { kind: "personal" } });
+  const worker = (cliId: Agent["cliId"], shell = true): Agent => ({ id: "builder" as AgentId, name: "Builder", cliId, model: "m", limits: { edit: true, shell, web: false }, role: "Build it.", owner: { kind: "personal" } });
   const loaded = (agent: Agent) => ({ agents: [agent], broken: [], problems: [] });
   const claude: CliHealth = { cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.331" };
   const codex: CliHealth = { cliId: "codex-cli", installed: true, loggedIn: true, version: "0.172.0" };
@@ -49,13 +57,23 @@ describe("the tool of each step", () => {
     }
   });
 
-  it("names the tool of an agent that cannot run, where agentAccess is left out", async () => {
+  it("shows the shell switch of the agent in the step's access, on either CLI", async () => {
     const workflow = await builtin();
-    // A command list is refused on Codex CLI: no agentAccess, but the tool is still named.
-    const summary = workflowSummary(workflow, loaded(worker("codex-cli", ["npm test:*"])), [], [codex]);
-    const step = summary.steps.find((entry) => entry.agentId === "builder");
+    for (const [cliId, health] of [["codex-cli", codex], ["claude-code", claude]] as const) {
+      for (const shell of [true, false]) {
+        const step = workflowSummary(workflow, loaded(worker(cliId, shell)), [], [health]).steps.find((entry) => entry.agentId === "builder");
+        // Codex CLI cannot turn its shell off: the step line says what the step gets.
+        expect(step?.agentAccess).toMatchObject({ edit: true, shell: shell || cliId === "codex-cli", web: false });
+        expect(step?.agentAccess).not.toHaveProperty("commands");
+      }
+    }
+  });
+
+  it("leaves access and tool out for an agent on a local model", async () => {
+    const workflow = await builtin();
+    const step = workflowSummary(workflow, loaded(worker("ollama")), [], [claude]).steps.find((entry) => entry.agentId === "builder");
     expect(step).not.toHaveProperty("agentAccess");
-    expect(step?.agentTool).toEqual({ cliId: "codex-cli", state: "ready" });
+    expect(step).not.toHaveProperty("agentTool");
   });
 
   it("carries the engine's sentence when the tool is not ready", async () => {

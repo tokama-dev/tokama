@@ -298,6 +298,8 @@ export const AttemptSummarySchema = z.strictObject({
   why: AttemptWhySchema.optional(),
   /** What the attempt changed since the attempt before; present on an attempt of a step that edits, when Tokama could read it. */
   delta: AttemptDeltaSchema.optional(),
+  /** On a step that may not edit: how many files its commands wrote that Tokama put back as they were; absent when none. */
+  discarded: z.int().positive().optional(),
   checks: z.array(z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() })).max(20),
   /** The setup that ran before this attempt's checks (the latest run); never counted among `checks`. */
   setup: z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() }).optional(),

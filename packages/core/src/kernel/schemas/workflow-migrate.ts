@@ -20,7 +20,19 @@ export type WorkflowRecordStep = (record: Readonly<Record<string, unknown>>) => 
  * The steps by the version they upgrade from: `{ 1: v1ToV2 }`. Every change to WorkflowRecord bumps
  * WORKFLOW_SCHEMA_VERSION and adds one tested step here.
  */
-export const WORKFLOW_RECORD_STEPS: Readonly<Record<number, WorkflowRecordStep>> = { 1: v1ToV2 };
+export const WORKFLOW_RECORD_STEPS: Readonly<Record<number, WorkflowRecordStep>> = { 1: v1ToV2, 2: v2ToV3 };
+
+/** Version 3 dropped the `commands` lists of the steps and of `uses`: they were always empty. */
+function v2ToV3(record: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const { uses, steps } = record;
+  const dropCommands = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+    const rest = { ...(value as Record<string, unknown>) };
+    delete rest["commands"];
+    return rest;
+  };
+  return { ...record, ...(uses === undefined ? {} : { uses: dropCommands(uses) }), ...(Array.isArray(steps) ? { steps: steps.map(dropCommands) } : {}) };
+}
 
 /** Version 2 renamed the finish word `update-tickets` to `outside-changes`. */
 function v1ToV2(record: Readonly<Record<string, unknown>>): Record<string, unknown> {

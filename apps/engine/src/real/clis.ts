@@ -4,7 +4,7 @@ import { type Agent, type AgentTool, type AiCliAdapter, type AiCliId, aiCliAdapt
 /** The CLIs Tokama names even when this build has no adapter for them: the AI CLIs page lists them as not supported. */
 export const KNOWN = {
   "claude-code": { name: "Claude Code", description: "Coding agent CLI from Anthropic. Reads code, edits files, runs commands." },
-  "codex-cli": { name: "Codex CLI", description: "Coding agent CLI from OpenAI. Reads code, edits files, runs commands inside its own sandbox." },
+  "codex-cli": { name: "Codex CLI", description: "Coding agent CLI from OpenAI. Reads code, edits files, runs commands inside its own workspace sandbox." },
 } as const satisfies Partial<Record<AiCliId, { readonly name: string; readonly description: string }>>;
 
 /**
@@ -32,7 +32,7 @@ export function defaultCli(clis: readonly CliHealth[], list: readonly AiCliAdapt
  * Whether a CLI can run an agent now and, when it cannot, why in plain words: the health check's
  * own message when it has one. It counts an installed, logged-in CLI as ready whatever its
  * version (`needs_fix` too): a helper runs no commands, so it needs none of what a newer version
- * adds. A step that runs commands asks `toolProblem` instead.
+ * adds. A step asks `toolProblem` instead.
  */
 export function cliReadiness(cliId: AiCliId, clis: readonly CliHealth[], list: readonly AiCliAdapter[] = aiCliAdapters): CliStatus {
   const name = cliName(cliId, list);
@@ -50,12 +50,10 @@ export function cliReadiness(cliId: AiCliId, clis: readonly CliHealth[], list: r
  * time: a slow CLI is not a missing one, so Start goes on and the step fails by itself if it must).
  * The sentence names the agent and the tool so a screen can show it as it is.
  */
-export function toolProblem(agentName: string, cliId: AiCliId, health: CliHealth | undefined, list: readonly AiCliAdapter[] = aiCliAdapters, hasCommands = true): string | undefined {
+export function toolProblem(agentName: string, cliId: AiCliId, health: CliHealth | undefined, list: readonly AiCliAdapter[] = aiCliAdapters): string | undefined {
   const adapter = list.find((candidate) => candidate.id === cliId);
   const name = cliName(cliId, list);
   const state = cliState(health);
-  // A CLI whose health problem stops only calls with a command list (Claude Code) still runs the other steps.
-  if (state === "needs_fix" && !hasCommands && adapter?.healthProblemStopsOnlyCommands === true) return undefined;
   switch (state) {
     case "ready":
     case "not_checked":
@@ -79,10 +77,10 @@ export function toolProblem(agentName: string, cliId: AiCliId, health: CliHealth
 }
 
 /** The tool of an agent's steps and how far it can run now; undefined for a CLI this build has no adapter for. */
-export function agentTool(agent: Pick<Agent, "name" | "cliId"> & { readonly limits?: Pick<Agent["limits"], "commands"> }, clis: readonly CliHealth[], list: readonly AiCliAdapter[] = aiCliAdapters): AgentTool | undefined {
+export function agentTool(agent: Pick<Agent, "name" | "cliId">, clis: readonly CliHealth[], list: readonly AiCliAdapter[] = aiCliAdapters): AgentTool | undefined {
   if (!list.some((adapter) => adapter.id === agent.cliId)) return undefined;
   const health = clis.find((entry) => entry.cliId === agent.cliId);
-  const problem = toolProblem(agent.name, agent.cliId, health, list, agent.limits === undefined || agent.limits.commands.length > 0);
+  const problem = toolProblem(agent.name, agent.cliId, health, list);
   return { cliId: agent.cliId, state: cliState(health), ...(problem === undefined ? {} : { problem: problem.slice(0, 1000) }) };
 }
 

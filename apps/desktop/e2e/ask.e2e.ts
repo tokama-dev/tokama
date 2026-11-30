@@ -77,7 +77,7 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
   const { store } = ItemStore.open({ home: tokamaHome, hostId: hostId.value });
   const runner = createProcessRunner();
   const config = { id: "orders-api" as RepoId, path: repo, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: [] };
-  const agent: Agent = { id: "architect" as never, name: "Architect", cliId: "claude-code", model: "opus", limits: { edit: true, commands: [], web: false }, role: "Architect.", owner: { kind: "builtin" } };
+  const agent: Agent = { id: "architect" as never, name: "Architect", cliId: "claude-code", model: "opus", limits: { edit: true, shell: true, web: true }, role: "Architect.", owner: { kind: "builtin" } };
   const loads = await loadBuiltins(new Map([["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }]]));
   const ask = loads.find((load) => load.ok && load.workflow.id === "ask");
   if (!ask?.ok) throw new Error("the built-in Ask workflow does not load");
@@ -109,9 +109,9 @@ flow(
     await segment(page, "Done").click();
     await page.locator(".range").selectOption("30d");
 
-    // Nothing was committed: the answered item's worktree and branch are gone; the one that wrote a file keeps its worktree, and main has not moved.
-    expect(git(repoPath, "worktree", "list").split("\n").filter((entry) => entry.includes(".tokama/wt"))).toHaveLength(1);
-    expect(git(repoPath, "branch", "--list", "tokama/*").split("\n").filter(Boolean)).toHaveLength(1);
+    // Nothing was committed: both items' worktrees and branches are gone (the one that wrote a file had it put back), and main has not moved.
+    expect(git(repoPath, "worktree", "list").split("\n").filter((entry) => entry.includes(".tokama/wt"))).toHaveLength(0);
+    expect(git(repoPath, "branch", "--list", "tokama/*").split("\n").filter(Boolean)).toHaveLength(0);
     expect(git(repoPath, "log", "--format=%s", "main")).toBe("seed");
 
     const line = row(page, ANSWERED);
@@ -138,10 +138,12 @@ flow(
     expect(await drawer(page).getByRole("button", { name: "Discard…" }).count()).toBe(0);
     await screenshot("ask-3-result-card");
 
-    // The answer that wrote a file anyway: nothing committed, its worktree stays, and Discard… is the only way out.
+    // The answer that wrote a file anyway: Tokama put the file back, nothing is kept, and the card says so.
     await drawer(page).getByRole("button", { name: "Close" }).click();
     await openRow(page, STRAY);
-    await drawer(page).locator(".finish").getByRole("button", { name: "Discard…" }).waitFor();
+    await drawer(page).locator(".result-card").waitFor();
+    expect(await drawer(page).locator(".result-card").innerText()).toContain("Nothing kept. Answer changed 1 file; discarded");
+    expect(await drawer(page).getByRole("button", { name: "Discard…" }).count()).toBe(0);
     // Its agent wrote no evidence or next step: the card is what it always was, with no rows.
     expect(await drawer(page).locator(".result-card .rc-headline").innerText()).toContain("About half a day");
     expect(await drawer(page).locator(".result-card .sn-findings").count()).toBe(0);
@@ -186,7 +188,7 @@ flow(
 
     // Nothing starts by itself.
     expect(await page.locator(".pl-row").count()).toBeGreaterThan(0);
-    expect(git(repoPath, "branch", "--list", "tokama/*").split("\n").filter(Boolean)).toHaveLength(1);
+    expect(git(repoPath, "branch", "--list", "tokama/*").split("\n").filter(Boolean)).toHaveLength(0);
   },
   "real",
   async (home, tmp) => {

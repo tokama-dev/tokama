@@ -43,9 +43,9 @@ flow("shows the agent and the step in words on a row, and opens the agent toolti
   await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("qwen3-coder:30b");
   expect(await tip.locator(".al-run img").getAttribute("alt")).toBe("Claude Code");
   await expect.poll(() => tip.locator(".al-role").innerText()).toBe("“You change orders-api and keep its migrations reversible.”");
-  // Extra commands and web access of a repo agent: amber, with the icon and the words.
+  // The shell and web access of a repo agent: amber, with the icon and the words.
   const amber = tip.locator(".al-can[data-extra]");
-  expect((await amber.allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual(["runs: pnpm test, pnpm db:migrate, docker compose up", "web: on"]);
+  expect((await amber.allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual(["runs commands", "web"]);
   for (const part of await amber.all()) {
     expect(await part.evaluate((el) => getComputedStyle(el).color)).toBe(AMBER);
     expect(await part.locator("svg").count()).toBe(1);
@@ -264,7 +264,7 @@ flow("marks an agent by its own icon and name in the drawer, and a tool by its o
   expect(await drawer(page).locator(".step-where").nth(1).innerText()).toContain("Orders builder");
   await screenshot("12-agent-row-icon");
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
   await page.getByRole("button", { name: "AI CLIs" }).click();
   const codex = page.locator(".ai-clis-list .ai-cli-row", { hasText: "Codex" });
   // The row prints the tool's name, so its official icon carries no name of its own; a broken file would have no width.

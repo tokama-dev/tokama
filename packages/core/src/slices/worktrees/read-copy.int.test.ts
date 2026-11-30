@@ -88,6 +88,15 @@ describe("createReadCopy", () => {
     expect(value(await checkReadCopy(git, copy))).toBe("unchanged");
   });
 
+  it("gives the copy a push URL that cannot be pushed to, and leaves the repo's own push URL alone", SLOW, async () => {
+    await plain(payments, "remote", "add", "origin", "https://example.com/payments-api.git");
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    expect(await plain(copy.path, "config", "--worktree", "--get", "remote.origin.pushurl")).not.toBe("");
+    expect(await plain(payments, "remote", "get-url", "--push", "origin")).toBe("https://example.com/payments-api.git");
+    expect(value(await checkReadCopy(git, copy))).toBe("unchanged");
+  });
+
   it("keeps an unchanged copy, makes a deleted one again, and refuses a changed one", SLOW, async () => {
     const { copy } = await setup();
     value(await createReadCopy(git, copy, { fresh: true }));

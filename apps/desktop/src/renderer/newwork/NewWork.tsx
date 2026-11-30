@@ -5,14 +5,13 @@
 import type { ItemRecord, Setup } from "@tokama/core";
 import { type FormEvent, type KeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
-import { agentLines, ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, stepSegments, toolProblems, toolsMissing, usesOf, wayOut } from "./needs.js";
+import { ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, runsCommands, stepSegments, toolProblems, toolsMissing, usesOf, wayOut } from "./needs.js";
 import { Picker } from "./Picker.js";
 import { useSuggestion } from "./useSuggestion.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { toolName } from "../tools.js";
 import { Button } from "../ui/Button.js";
 import { ToolMark } from "../ui/agent.js";
-import { CodexNote } from "../ui/CodexNote.js";
 import { ToolProblemLine } from "../ui/ToolProblem.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { Pill } from "../ui/Pill.js";
@@ -54,6 +53,7 @@ const TEXT = {
   uses: "uses",
   steps: "Steps",
   runs: "Runs on your machine",
+  runsAsYou: "Runs as you: commands use your access to files, tools and the network, like the AI CLI itself.",
   warning: "Warning",
   start: "Start",
   starting: "Starting…",
@@ -288,7 +288,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const keptReads = !mayRead && readIds.length > 0;
   const uses = shown ? usesOf(shown, setup.connections) : [];
   const commands = shown ? commandsOf(shown, setup.repos, chosenRepos) : [];
-  const agents = shown ? agentLines(shown) : [];
+  const runsAsYou = shown !== undefined && runsCommands(shown);
 
   return (
     <div className="np">
@@ -390,11 +390,6 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                 <span className="visually-hidden">{TEXT.steps}: </span>
                 {stepSegments(shown, setup.agents).map((segment, index) => (
                   <span key={index} className="np-step">
-                    {index > 0 && (
-                      <span className="np-arrow" aria-hidden="true">
-                        →{" "}
-                      </span>
-                    )}
                     <span className="mono">{segment.step}</span> · <span>{segment.agent}</span>
                     {segment.cliId !== undefined && (
                       <>
@@ -411,12 +406,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                         </span>
                       </>
                     )}
-                    {segment.codexEdit && (
-                      <>
-                        {" "}
-                        <CodexNote agent={segment.agentName} />
-                      </>
-                    )}
+                    {segment.may !== undefined && <> · {segment.may}</>}
                   </span>
                 ))}
               </div>
@@ -434,11 +424,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                 ))}
               </p>
             )}
-            {agents.map((line) => (
-              <p key={line} className="np-agent mono">
-                {line}
-              </p>
-            ))}
+            {runsAsYou && <p className="np-runs-as">{TEXT.runsAsYou}</p>}
             {shown?.warnings.map((warning) => (
               <p key={warning} className="np-warning">
                 <span className="symbol" aria-hidden="true">

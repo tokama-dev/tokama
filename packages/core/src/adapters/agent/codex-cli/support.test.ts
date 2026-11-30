@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { connect } from "node:net";
 import { describe, expect, it } from "vitest";
 import type { ProcessRunner, RunRequest, RunResult } from "../../../kernel/process/index.js";
 import { BWRAP_BLOCKED_HINT } from "../../../kernel/sandbox/index.js";
@@ -23,75 +22,52 @@ function sandboxRunner(answer: (command: string[]) => Answer) {
   return { runner, requests };
 }
 
-const WORKING = (command: string[]): Answer => {
-  if (command[0] === "cat" && command[1]?.endsWith("ok.txt")) return { exitCode: 0, out: "ok" };
-  return { exitCode: 1, out: "Operation not permitted" };
-};
+const WORKING = (command: string[]): Answer => (command[0] === "echo" ? { exitCode: 0, out: command.slice(1).join(" ") } : { exitCode: 1, out: "unexpected command" });
 const check = (runner: ProcessRunner, extra: Partial<Parameters<typeof checkCodexSandbox>[0]> = {}) =>
-  checkCodexSandbox({ command: ["codex"], runner, edit: true, signal: new AbortController().signal, platform: "darwin", ...extra });
+  checkCodexSandbox({ command: ["codex"], runner, shell: true, signal: new AbortController().signal, platform: "darwin", ...extra });
+const argvOf = (request: RunRequest | undefined): readonly string[] => (request !== undefined && "argv" in request.command ? request.command.argv : []);
 
 describe("checkCodexSandbox", () => {
-  it("passes a sandbox that runs a command and refuses the decoy secret and the write", async () => {
+  it("passes a sandbox that runs one command and prints its marker, for the profile with a shell and without", async () => {
     const { runner } = sandboxRunner(WORKING);
     expect(await check(runner)).toEqual({ ok: true });
-    expect(await check(runner, { edit: false })).toEqual({ ok: true });
+    expect(await check(runner, { shell: false })).toEqual({ ok: true });
   });
 
-  it("runs the sandbox with the same profile a call gets, in a decoy home, never in the real one, and cleans up", async () => {
+  it("runs exactly one sandboxed command, with the profile of the step, in a decoy home, never in the real one, and cleans up", async () => {
     const { runner, requests } = sandboxRunner(WORKING);
     await check(runner);
-    expect(requests).toHaveLength(5);
-    const first = requests[0];
-    const argv = first !== undefined && "argv" in first.command ? first.command.argv : [];
+    expect(requests).toHaveLength(1);
+    const argv = argvOf(requests[0]);
     expect(argv.slice(0, 5)).toEqual(["codex", "--no-daemon", "sandbox", "--disable", "daemon_auto_start"]);
-    expect(argv).toContain("default_permissions=\"tokama\"");
-    expect(argv).toContain("-P");
-    const env = first?.env ?? {};
+    expect(argv).toContain('permissions.tokama.extends=":workspace"');
+    expect(argv).toContain("permissions.tokama.network.enabled=true");
+    expect(argv.slice(argv.indexOf("-P"), argv.indexOf("-P") + 2)).toEqual(["-P", "tokama"]);
+    expect(argv.slice(argv.indexOf("--") + 1)).toEqual(["echo", "tokama-sandbox-ok"]);
+    const env = requests[0]?.env ?? {};
     expect(env["HOME"]).toMatch(/tokama-codex-probe-[^/]+\/home$/);
     expect(env["CODEX_HOME"]).toMatch(/tokama-codex-probe-[^/]+\/codex-home$/);
-    expect(env["TMPDIR"]).toMatch(/tokama-codex-probe-[^/]+\/tmp$/);
     expect(existsSync(env["HOME"] ?? "/")).toBe(false);
   });
 
-  it("fails when no command runs: not found, a non-zero exit, or no output", async () => {
+  it("checks the read-only profile for a step without a shell", async () => {
+    const { runner, requests } = sandboxRunner(WORKING);
+    await check(runner, { shell: false });
+    const argv = argvOf(requests[0]);
+    expect(argv).toContain('permissions.tokama.extends=":read-only"');
+    expect(argv).toContain("permissions.tokama.network.enabled=false");
+  });
+
+  it("fails when no command runs: not found, a non-zero exit, or no marker", async () => {
     expect(await check(sandboxRunner(() => "not-started").runner)).toMatchObject({ ok: false, problem: expect.stringContaining("does not run a command on this machine") });
     expect(await check(sandboxRunner(() => ({ exitCode: 1, out: "bwrap: No permissions to create new namespace" })).runner)).toMatchObject({ ok: false, problem: expect.stringContaining("No permissions to create new namespace") });
     expect(await check(sandboxRunner(() => ({ exitCode: 0, out: "" })).runner)).toMatchObject({ ok: false });
   });
 
-  it("fails closed when the sandbox lets a command read a closed folder, or write where it may not", async () => {
-    const leaks = sandboxRunner((command) => (command[1]?.endsWith("decoy") ? { exitCode: 0, out: "TOKAMA-DECOY-SECRET" } : WORKING(command)));
-    expect(await check(leaks.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("read a file in a folder Tokama closes") });
-    const writes = sandboxRunner((command) => (command[0] === "sh" ? { exitCode: 0 } : WORKING(command)));
-    expect(await check(writes.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("write outside the working folder") });
-    expect(await check(writes.runner, { edit: false })).toMatchObject({ ok: false, problem: expect.stringContaining("write in a read-only step") });
-  });
-
-  it("fails closed when the sandbox lets a command read an environment file of the working folder", async () => {
-    const leaks = sandboxRunner((command) => (command[0] === "sh" && command[2]?.includes(".env") ? { exitCode: 0, out: "TOKAMA-DECOY-ENV" } : WORKING(command)));
-    expect(await check(leaks.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("read an environment file") });
-  });
-
-  it("fails closed when a command can open a network connection to a listener on this machine, and passes when it cannot", async () => {
-    // A runner whose sandbox lets the `bash` command through: it really connects to the port in the command.
-    const open: ProcessRunner = {
-      run: async (request) => {
-        const argv: readonly string[] = "argv" in request.command ? request.command.argv : [];
-        const command = argv.slice(argv.indexOf("--") + 1);
-        const port = /\/dev\/tcp\/127\.0\.0\.1\/(\d+)/.exec(command[2] ?? "")?.[1];
-        if (command[0] === "bash" && port !== undefined) {
-          await new Promise<void>((resolve) => {
-            const socket = connect(Number(port), "127.0.0.1");
-            socket.on("error", () => resolve());
-            socket.on("connect", () => (socket.destroy(), resolve()));
-          });
-          return { kind: "finished", pid: 2, exitCode: 0, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 };
-        }
-        return sandboxRunner(WORKING).runner.run(request);
-      },
-    };
-    expect(await check(open)).toMatchObject({ ok: false, problem: expect.stringContaining("network connection") });
-    expect(await check(sandboxRunner(WORKING).runner)).toEqual({ ok: true });
+  it("no longer probes secrets, environment files, writes or the network: a sandbox that runs the command passes", async () => {
+    const { runner, requests } = sandboxRunner((command) => (command[0] === "echo" ? WORKING(command) : { exitCode: 0, out: "TOKAMA-DECOY-SECRET" }));
+    expect(await check(runner)).toEqual({ ok: true });
+    expect(requests).toHaveLength(1);
   });
 
   it("never throws: a runner that rejects or a temp folder that cannot be made is a failed check", async () => {
@@ -102,12 +78,12 @@ describe("checkCodexSandbox", () => {
   it("starts the CLI in the folder it is given, as the call does", async () => {
     const { runner, requests } = sandboxRunner(WORKING);
     await check(runner, { cwd: "/repos/orders-api" });
-    expect(requests.map((request) => request.cwd)).toEqual(Array(5).fill("/repos/orders-api"));
+    expect(requests.map((request) => request.cwd)).toEqual(["/repos/orders-api"]);
   });
 
   it("does not take a command that did not finish for a refusal", async () => {
-    const slow = sandboxRunner((command) => (command[1]?.endsWith("decoy") ? { exitCode: null } : WORKING(command)));
-    expect(await check(slow.runner)).toMatchObject({ ok: false, problem: expect.stringContaining("did not finish the check in time") });
+    const slow = sandboxRunner(() => ({ exitCode: null }));
+    expect(await check(slow.runner)).toEqual({ ok: false, problem: "Codex CLI's sandbox did not finish the check in time." });
   });
 
   it("names the Linux fix, and only on Linux", async () => {

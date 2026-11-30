@@ -527,6 +527,7 @@ export {
   type TryChecksResult,
   type ResetAgentResult,
   type SetAgentToolResult,
+  type SetAiCliOwnSetupResult,
 } from "./kernel/schemas/index.js";
 // Workflow files for the Workflows page: the validator, for the engine service's sample
 // workflows, and the records the page shows.

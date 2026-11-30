@@ -22,8 +22,6 @@ import {
 const sourceOf = (owner: AgentOwner, id: string): string =>
   owner.kind === "builtin" ? `builtin/${id}.md` : owner.kind === "personal" ? `agents/${id}.md` : `${owner.repoId}/.tokama/agents/${id}.md`;
 
-const MAX_COMMANDS = 100;
-const MAX_COMMAND_CHARS = 500;
 const MAX_PROBLEMS = 50;
 const MAX_PROBLEM_CHARS = 1000;
 
@@ -45,7 +43,7 @@ function detail(agent: Agent): AgentDetail {
     ...(agent.drivenBy === undefined ? {} : { drivenBy: agent.drivenBy }),
     model: agent.model,
     runsOn: agent.cliId === "ollama" ? "local" : "cloud",
-    limits: { edit: agent.limits.edit, commands: limited(agent.limits.commands, MAX_COMMANDS, MAX_COMMAND_CHARS), web: agent.limits.web },
+    limits: { edit: agent.limits.edit, shell: agent.limits.shell, web: agent.limits.web },
     ...(agent.icon === undefined ? {} : { icon: agent.icon }),
     role: roleCut ? agent.role.slice(0, MAX_ROLE_CHARS) : agent.role,
     roleCut,

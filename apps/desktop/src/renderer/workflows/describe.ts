@@ -125,7 +125,7 @@ export function stepFacts(workflow: Pick<WorkflowView, "steps">, agents: readonl
       model: access?.model ?? listed?.model,
       icon: listed?.icon,
       runsOn: listed?.runsOn,
-      access: access && { owner: access.owner, repoId: access.repoId, role: access.role, edit: access.edit, commands: access.commands, web: access.web },
+      access: access && { owner: access.owner, repoId: access.repoId, role: access.role, edit: access.edit, shell: access.shell, web: access.web },
       known: listed !== undefined || access !== undefined,
       toolMissing: missing,
       target: { id: step.agentId, owner: access?.owner, repoId: access?.repoId },
@@ -143,31 +143,16 @@ export function stepFacts(workflow: Pick<WorkflowView, "steps">, agents: readonl
   });
 }
 
-/**
- * The commands the workflow's agents may run, each once, in step order; undefined when the engine
- * resolved no agent (it does not say, so the page says nothing). A workflow lists no commands of
- * its own: they come from its agents' command rules.
- */
-export function commandsOf(facts: readonly StepFacts[]): string[] | undefined {
-  const known = facts.filter((step) => step.agent.access !== undefined);
-  if (known.length === 0) return undefined;
-  return [...new Set(known.flatMap((step) => step.agent.access?.commands ?? []))];
-}
-
 /** What a workflow does to code, in two words: the same notes the New work list shows by item kind. */
 export const READ_ONLY_NOTE = "read-only";
 export const CHANGES_CODE_NOTE = "changes code";
 
 /**
  * "changes code" when Start picks the repo to edit, "read-only" when it picks one to read; the
- * engine works only in the picked repo. An agent that may run commands can write files, so then no
- * promise is made (undefined), nor when the engine does not say. The engine says whether any step's agent may, from the agent files:
- * the same fact New work uses.
+ * engine works only in the picked repo. "read-only" means the workflow commits nothing: its agents
+ * may still run commands, and what a command writes is put back after the step.
  */
-export function accessNote(workflow: Pick<WorkflowView, "uses">, agentsRunCommands: boolean | undefined): string | undefined {
-  if (workflow.uses.repos.picked === "edit") return CHANGES_CODE_NOTE;
-  return agentsRunCommands === false ? READ_ONLY_NOTE : undefined;
-}
+export const accessNote = (workflow: Pick<WorkflowView, "uses">): string => (workflow.uses.repos.picked === "edit" ? CHANGES_CODE_NOTE : READ_ONLY_NOTE);
 
 export interface UseLine {
   readonly name: string;

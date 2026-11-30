@@ -201,7 +201,9 @@ export async function createWorktree(git: Git, repo: WorktreeRepo, itemId: ItemI
     baseCommit: base.value,
   };
   const path = worktreePath(repo.path, worktree);
-  const added = await git.worktreeAdd(repo.path, path, branch, worktree.baseCommit);
+  const created = await git.worktreeAdd(repo.path, path, branch, worktree.baseCommit);
+  // A plain `git push` in the worktree fails; Tokama's own push runs from the repo's folder. Another way to push (for example `git -C` on the main checkout) is not stopped.
+  const added = created.ok ? await git.blockPush(repo.path, path) : created;
   if (!added.ok) {
     // Undo what this call made: the branch did not exist before it, so only a worktree on that
     // branch is ours. Another worktree registered at the path is left alone.

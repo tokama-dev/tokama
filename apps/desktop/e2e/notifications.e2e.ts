@@ -30,7 +30,7 @@ const recorded = (app: ElectronApplication): Promise<Recorded[]> =>
 const sounds = (app: ElectronApplication): Promise<Played[]> => app.evaluate(() => [...((globalThis as Hooked).__tokamaSounds ?? [])]);
 
 const openPage = async (page: Page) => {
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
   await page.locator(".settings-entry", { hasText: "Notifications" }).click();
   await page.getByRole("radiogroup").first().waitFor();
 };

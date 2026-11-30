@@ -3,6 +3,7 @@
 import type { AgentSummary, AiCliId, AttemptSummary, ConnectionSummary, ItemKind, ItemRecord, ItemState, Privacy, StepRecord, StepState, Setup } from "@tokama/core";
 import { type Mark, markOf } from "../ui/status.js";
 import { type AgentHue, agentHue } from "../ui/agent.js";
+import { discardedWords } from "./attempt-view.js";
 
 
 // Item and step states share their names with the status table.
@@ -48,7 +49,8 @@ export function attemptLine(attempt: AttemptSummary): { readonly mark: Mark; rea
         : attempt.checks.length > 0 && attempt.result === "passed"
           ? `${attempt.checks.length} ${attempt.checks.length === 1 ? "check command" : "check commands"} passed`
           : undefined;
-  return { mark, text: [`attempt ${attempt.attempt}`, mark.word, ...(why === undefined ? [] : [why])].join(" · ") };
+  const discarded = attempt.discarded === undefined ? [] : [discardedWords(attempt.discarded)];
+  return { mark, text: [`attempt ${attempt.attempt}`, mark.word, ...(why === undefined ? [] : [why]), ...discarded].join(" · ") };
 }
 
 /** How the item ended, with its commit: "commit 3f2a9c1 on tokama/0b9f3c1e". */

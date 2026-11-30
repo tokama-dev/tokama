@@ -2,11 +2,11 @@
 // taken from the file. A row is a button that lights its box in the flow; the agent's name is a link
 // to the agent in Settings. Under 560 px of the pane's width the same markup turns into stacked
 // rows with the labels shown (a container query). Engine text renders as text only.
+import { mayWords } from "../agent/agent-info.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { stateWord } from "../tools.js";
 import { AgentName, ToolMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
-import { CodexNote, showsCodexNote } from "../ui/CodexNote.js";
 import { markOf } from "../ui/status.js";
 import { ToolProblemLine } from "../ui/ToolProblem.js";
 import type { StepFacts } from "./describe.js";
@@ -69,14 +69,7 @@ export function StepsTable({ facts, picked, onPick, onOpenAgent }: StepsTablePro
                         )}
                       </span>
                     )}
-                    {showsCodexNote(agent.cliId, agent.access?.edit === true) && (
-                      <>
-                        {" "}
-                        <span className="tp-steps-note">
-                          <CodexNote agent={agent.name} />
-                        </span>
-                      </>
-                    )}
+                    {agent.access !== undefined && <span className="tp-steps-may">{` · ${mayWords(agent.access)}`}</span>}
                   </>
                 ) : (
                   <span className="tp-bad">{`${markOf("failed").symbol} ${agent.id}`}</span>

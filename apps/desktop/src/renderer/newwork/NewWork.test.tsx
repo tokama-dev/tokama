@@ -239,13 +239,13 @@ describe("New work input", () => {
     });
   });
 
-  it("shows no read-only tag on a workflow whose step agent may run commands", async () => {
-    const access = { name: "Local runner", owner: "personal", edit: false, commands: ["node"], web: false };
+  it("keeps the read-only tag on a workflow whose step agent runs commands: read-only means it commits nothing", async () => {
+    const access = { name: "Local runner", owner: "personal", edit: false, shell: true, web: false };
     const runner = { id: "builtin/runner", name: "Runner", icon: "terminal", color: "slate", kind: "investigation", start: { needs: ["text", "repo"], askBeforeCloud: false }, warnings: [], connections: [], steps: [{ name: "Run", stage: "working", agentId: "local-runner", data: "none", agentAccess: access }] };
     await mount({ setup: { ...setup, workflows: [runner, ...setup.workflows] } as unknown as Setup });
     await focusInput();
     await click(trigger("Workflow"));
-    expect(options()[0]).toBe("Runner");
+    expect(options()[0]).toBe("Runnerread-only");
     expect(options()).toContain("Review coderead-only");
   });
 
@@ -358,7 +358,9 @@ describe("New work input", () => {
     // Step, agent and tool for every step; there is no "(cloud)" word and no "Runs on" field.
     // Each tool shows its official icon before its name.
     expect($$(".np-steps .np-tool img.backend-mark").length).toBe(3);
-    expect($(".np-steps")?.textContent).toBe("Steps: Triage · Local builder · → Query logs · Local builder · → Propose a fix · Architect · ");
+    // This setup resolved no agents, so no step says what it may do and there is no "Runs as you" line.
+    expect($(".np-steps")?.textContent).toBe("Steps: Triage · Local builder · Query logs · Local builder · Propose a fix · Architect · ");
+    expect($(".np-runs-as")).toBeNull();
     expect($$(".np-steps .np-tool img").map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Claude Code"]);
     expect($$("label").map((label) => label.textContent)).not.toContain("Runs on");
     await click(trigger("Workflow"));
@@ -374,7 +376,7 @@ describe("New work input", () => {
           t.id === "builtin/plan-and-build"
             ? {
                 ...t,
-                steps: t.steps.map((s) => (s.agentId === undefined ? s : { ...s, agentAccess: { name: ({ architect: "Architect", "local-builder": "Local builder", reviewer: "Reviewer" } as Record<string, string>)[s.agentId] ?? s.agentId, owner: "builtin", cliId: "claude-code", edit: s.agentId === "local-builder", commands: [], web: false }, agentTool: { cliId: "claude-code", state, ...(problem !== undefined && { problem }) } })),
+                steps: t.steps.map((s) => (s.agentId === undefined ? s : { ...s, agentAccess: { name: ({ architect: "Architect", "local-builder": "Local builder", reviewer: "Reviewer" } as Record<string, string>)[s.agentId] ?? s.agentId, owner: "builtin", cliId: "claude-code", edit: s.agentId === "local-builder", shell: true, web: false }, agentTool: { cliId: "claude-code", state, ...(problem !== undefined && { problem }) } })),
               }
             : t,
         ),
@@ -515,12 +517,12 @@ describe("New work input", () => {
     expect(commands()).toEqual(["pnpm install", "pnpm test"]);
   });
 
-  it("shows a step whose agent comes from the repo, with what it may do, before Start", async () => {
+  it("shows each step with what its agent may do, before Start, as the agent file says", async () => {
     const shared = {
       ...setup,
       workflows: setup.workflows.map((t) =>
         t.id === "builtin/quick-fix"
-          ? { ...t, id: "orders-api/quick-fix", steps: t.steps.map((step, i) => (i === 0 ? { ...step, agentAccess: { name: "Repo builder", owner: "repo", edit: true, commands: ["curl"], web: true } } : step)) }
+          ? { ...t, id: "orders-api/quick-fix", steps: t.steps.map((step, i) => (i === 0 ? { ...step, agentAccess: { name: "Repo builder", owner: "repo", edit: true, shell: false, web: true } } : step)) }
           : t,
       ),
     } as Setup;
@@ -528,8 +530,8 @@ describe("New work input", () => {
     await focusInput();
     await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
-    expect($$(".np-agent").map((el) => el.textContent)).toEqual(["Fix · Repo builder (from repo orders-api) · edits files · runs curl · uses the web"]);
     expect($(".np-steps")?.textContent).toContain("Fix · Repo builder");
+    expect($(".np-steps")?.textContent).toContain("edits · no commands · web");
     // A repo's workflow lists only its own repo.
     await click(trigger("Repos"));
     expect(options()).toEqual(["orders-api"]);

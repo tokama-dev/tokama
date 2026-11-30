@@ -55,7 +55,7 @@ describe("the built-in Helper agent", () => {
   it("holds the same CLI and model as the first target", async () => {
     const agents = await loadAgents({ tokamaHome: home });
     const builtin = agents.agents.find((agent) => agent.id === "helper");
-    expect(builtin).toMatchObject({ cliId: HELPER_TARGETS[0]!.cliId, model: HELPER_TARGETS[0]!.model, owner: { kind: "builtin" }, role: "", limits: { edit: false, commands: [], web: false } });
+    expect(builtin).toMatchObject({ cliId: HELPER_TARGETS[0]!.cliId, model: HELPER_TARGETS[0]!.model, owner: { kind: "builtin" }, role: "", limits: { edit: false, shell: false, web: false } });
   });
 
   it("runs on the first ready target and shows its CLI and model", async () => {

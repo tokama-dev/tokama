@@ -15,12 +15,12 @@ flow("lists the built-in and personal agents, and a file that does not load with
   writeFileSync(join(agents, "scribe.md"), agentFile("Scribe", "claude-code"));
   writeFileSync(join(agents, "triager.md"), agentFile("Triager", "claud-code"));
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
   await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Agents" }).click();
   const rows = page.locator(".agents-list .agent-row");
   await rows.first().waitFor();
   expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Architect", "Builder", "Helper", "Reviewer", "Scribe", "✕ brokentriager"]);
-  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· opus", "· sonnet", "· haiku", "· opus", "· sonnet", "agents/triager.md"]);
+  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· opus", "· sonnet", "· haiku no shell no web", "· opus", "· sonnet", "agents/triager.md"]);
   expect(await rows.locator(".agent-row-line img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(Array(5).fill("Claude Code"));
 
   const detail = page.locator(".agent-detail");
@@ -48,10 +48,10 @@ flow("lists the built-in and personal agents, and a file that does not load with
 });
 
 flow(
-  "changes the AI tool of a built-in agent to Codex CLI in its own file, shows the !, and Reset removes the file",
+  "changes the AI tool of a built-in agent to Codex CLI in its own file, shows no !, and Reset removes the file",
   async ({ page, home, screenshot }) => {
     const file = join(home, ".tokama", "agents", "builder.md");
-    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
     await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Agents" }).click();
     const rows = page.locator(".agents-list .agent-row");
     await rows.first().waitFor();
@@ -81,13 +81,10 @@ flow(
     const text = readFileSync(file, "utf8");
     expect(text).toContain("runs_on: codex-cli");
     expect(text).toContain("model: gpt-5-codex");
-    // Builder edits, so the amber "!" follows the tool, and its tooltip opens on a click.
-    await detail.locator(".cx-bang").waitFor();
-    await detail.locator(".cx-bang").click();
-    await page.getByRole("tooltip").getByText("Codex CLI can’t limit commands to a list").waitFor();
+    // Builder edits on Codex CLI, and no "!" follows the tool: its Shell and Web rows say what it may do.
+    expect(await detail.locator(".cx-bang").count()).toBe(0);
+    expect(await detail.locator(".agent-field", { hasText: "Shell" }).innerText()).toMatch(/✓\s*On/);
     await screenshot("10-agents-codex-note");
-    await page.keyboard.press("Escape");
-    await page.getByRole("tooltip").waitFor({ state: "detached" });
     await expect.poll(() => builder.locator(".agent-row-line img").getAttribute("alt")).toBe("Codex CLI");
     await expect.poll(() => builder.locator(".agent-row-line").innerText()).toContain("· gpt-5-codex");
 

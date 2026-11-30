@@ -6,7 +6,6 @@
 // - Every call takes an AbortSignal and returns promptly once it fires.
 // - Everything returned is plain JSON data.
 import type { Result } from "../result/index.js";
-import type { SandboxSpec } from "../sandbox/index.js";
 import type { AgentCallEvent } from "../schemas/index.js";
 
 export * from "./ai-cli.js";
@@ -25,16 +24,17 @@ export interface ToolLimits {
   /** Edit files, only inside the call's working directory. */
   readonly edit: boolean;
   /**
-   * Shell commands the agent may run, as command-policy rules (`npm test:*`). Empty: no shell.
-   * A runtime may also allow commands its CLI judges read-only once the shell is on.
+   * Run shell commands with the person's own access, as the CLI itself does. Git commits, pushes
+   * and pull requests stay with Tokama where the CLI can refuse them. A step that may not edit
+   * still has a shell: what it writes is discarded.
    */
-  readonly commands: readonly string[];
+  readonly shell: boolean;
   /** Web search and fetch. */
   readonly web: boolean;
 }
 
 /** Read only: no edits, no shell, no web. */
-export const READ_ONLY: ToolLimits = { edit: false, commands: [], web: false };
+export const READ_ONLY: ToolLimits = { edit: false, shell: false, web: false };
 
 export interface AgentCallRequest {
   readonly model: string;
@@ -53,8 +53,6 @@ export interface AgentCallRequest {
    * answer in one fixed shape.
    */
   readonly plain?: boolean;
-  /** Required when `limits.commands` is not empty: a runtime refuses a call that runs commands without one. */
-  readonly sandbox?: SandboxSpec;
 }
 
 /** Drives one AI CLI (Claude Code, Codex CLI, ...) headless. */

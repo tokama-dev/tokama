@@ -6,13 +6,12 @@ import type { AiCliAdapter } from "../../kernel/ports/index.js";
 import { BUILTIN_AGENT_FILES, loadAgents } from "./agents.js";
 import { type AgentEditOptions, resetAgent, setAgentTool, withTool } from "./agents-edit.js";
 
-const COMMANDS = "COMMANDS: Codex CLI can't limit commands to a list.";
 const PLAIN = "PLAIN: Helpers can't run on Codex CLI yet.";
 
-// What each CLI says it cannot run, as the real adapters do: Codex CLI refuses a command list and a plain call.
+// What each CLI says it cannot run, as the real adapters do: Codex CLI refuses a plain call (a helper).
 const adapters: AgentEditOptions["adapters"] = [
   { id: "claude-code", name: "Claude Code" },
-  { id: "codex-cli", name: "Codex CLI", limitsProblem: (limits, call) => (limits.commands.length > 0 ? COMMANDS : call?.plain === true ? PLAIN : undefined) } satisfies Pick<AiCliAdapter, "id" | "name" | "limitsProblem">,
+  { id: "codex-cli", name: "Codex CLI", plainProblem: PLAIN } satisfies Pick<AiCliAdapter, "id" | "name" | "plainProblem">,
 ];
 
 let root: string;
@@ -87,7 +86,7 @@ describe("setAgentTool", () => {
     expect(mode(agentFile("builder"))).toBe(0o600);
     expect(mode(join(home, "agents"))).toBe(0o700);
     const loaded = await loadAgents({ tokamaHome: home });
-    expect(loaded.agents.find((agent) => agent.id === "builder")).toMatchObject({ cliId: "codex-cli", model: "gpt-6.2-sol", owner: { kind: "personal" }, limits: { edit: true, commands: [], web: false } });
+    expect(loaded.agents.find((agent) => agent.id === "builder")).toMatchObject({ cliId: "codex-cli", model: "gpt-6.2-sol", owner: { kind: "personal" }, limits: { edit: true, shell: true, web: true } });
   });
 
   it("changes only the runs_on and model lines of a personal file: its other keys, comments and role stay byte for byte", async () => {
@@ -181,16 +180,20 @@ describe("setAgentTool", () => {
     expect(readFileSync(join(behind, "reviewer.md"), "utf8")).toBe(PERSONAL);
   });
 
-  it("refuses a command list on Codex CLI, and Helper on Codex CLI, with the CLI's own words, and writes nothing", async () => {
-    writeAgent("builder", PERSONAL.replace("web: true", 'commands: ["pnpm test:*"]'));
-    const before = readFileSync(agentFile("builder"), "utf8");
-    expect(await set("builder", "codex-cli", "m")).toEqual({ ok: false, error: { code: "invalid_request", message: COMMANDS } });
+  it("refuses Helper on Codex CLI with the CLI's own words, and writes nothing", async () => {
     expect(await set("helper", "codex-cli", "m")).toEqual({ ok: false, error: { code: "invalid_request", message: PLAIN } });
-    expect(readFileSync(agentFile("builder"), "utf8")).toBe(before);
     expect(existsSync(agentFile("helper"))).toBe(false);
-    // The same agents stay changeable on Claude Code.
-    expect((await set("builder", "claude-code", "opus")).ok).toBe(true);
+    // Any other agent takes Codex CLI, whatever its shell and web say; Helper stays changeable on Claude Code.
+    writeAgent("builder", PERSONAL.replace("web: true", "web: false\nshell: false"));
+    expect((await set("builder", "codex-cli", "m")).ok).toBe(true);
     expect((await set("helper", "claude-code", "sonnet")).ok).toBe(true);
+  });
+
+  it("keeps the shell and web lines of a personal file when the CLI changes", async () => {
+    writeAgent("builder", PERSONAL.replace("web: true", "web: false\nshell: false"));
+    expect((await set("builder", "codex-cli", "gpt-6.2-sol")).ok).toBe(true);
+    expect(readFileSync(agentFile("builder"), "utf8")).toBe(PERSONAL.replace("web: true", "web: false\nshell: false").replace("runs_on: claude-code", "runs_on: codex-cli").replace('model: "sonnet"', "model: gpt-6.2-sol"));
+    expect((await loadAgents({ tokamaHome: home })).agents.find((agent) => agent.id === "builder")?.limits).toEqual({ edit: true, shell: false, web: false });
   });
 
   it("refuses an agent that runs a local model, and one with driven_by, and says to change the file", async () => {

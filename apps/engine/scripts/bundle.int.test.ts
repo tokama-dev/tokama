@@ -25,10 +25,9 @@ function runHook(rules: unknown, input: unknown) {
 const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
 
 describe("engine bundle", () => {
-  it("passes its own check and keeps the two file URLs next to the bundle", () => {
+  it("passes its own check and keeps the URL of the package file next to the bundle", () => {
     expect(() => checkBundle(bundle)).not.toThrow();
     const main = readFileSync(join(bundle, "main.js"), "utf8");
-    expect(main).toContain('new URL("./hook.js", import.meta.url)');
     expect(main).toContain('new URL("../package.json", import.meta.url)');
   });
 
@@ -76,7 +75,7 @@ describe("checkBundle", () => {
     expect(() => checkBundle(copyOf("required", { ...good(), "hook.js": 'var x = __require("zod");\n' }))).toThrow(/"zod"/);
   });
 
-  it("rejects a main file that lost the URL of the hook", () => {
-    expect(() => checkBundle(copyOf("nourl", { ...good(), "main.js": "export {};\n" }))).toThrow(/hook\.js/);
+  it("rejects a main file that lost the URL of the package file", () => {
+    expect(() => checkBundle(copyOf("nourl", { ...good(), "main.js": "export {};\n" }))).toThrow(/package\.json/);
   });
 });

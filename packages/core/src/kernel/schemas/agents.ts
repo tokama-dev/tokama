@@ -28,7 +28,7 @@ export const AgentDetailSchema = z.strictObject({
   runsOn: z.enum(["local", "cloud"]),
   limits: z.strictObject({
     edit: z.boolean(),
-    commands: z.array(z.string().min(1).max(500)).max(100),
+    shell: z.boolean(),
     web: z.boolean(),
   }),
   icon: IconNameSchema.optional(),

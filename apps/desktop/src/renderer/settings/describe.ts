@@ -13,15 +13,41 @@ export function summaryLine(agent: AgentDetail): string {
 /** "Claude Code", or "Ollama, driven by Claude Code". */
 export const runsOnName = (agent: AgentDetail): string => (agent.drivenBy === undefined ? cliName(agent.cliId) : `${cliName(agent.cliId)}, driven by ${cliName(agent.drivenBy)}`);
 
-export const limitsTitle = (agent: AgentDetail): string => (agent.limits.edit ? "Edits in the worktree" : "Read-only");
+/** What an agent has switched off, for the list row: "no shell" and/or "no web"; nothing when both are on. */
+export const offChips = (agent: Pick<AgentDetail, "limits">): string[] => [...(agent.limits.shell ? [] : ["no shell"]), ...(agent.limits.web ? [] : ["no web"])];
 
-/** What the limits allow beyond the title, one sentence each. */
-export function limitsNotes(agent: AgentDetail): string[] {
-  const { commands, web, edit } = agent.limits;
+/** Codex CLI cannot turn its shell off: an agent that asks for it runs with the shell on, and the row says so. */
+export const CODEX_SHELL_WARNING = "Codex CLI can't turn its shell off. This agent will run with shell on.";
+export const codexShellOff = (agent: Pick<AgentDetail, "cliId" | "limits">): boolean => agent.cliId === "codex-cli" && !agent.limits.shell;
+
+/** One of the three rows of an agent's limits: what the file says, what that means, and the line of the file it comes from. */
+export interface LimitRow {
+  readonly label: string;
+  readonly value: string;
+  /** For Shell and Web: whether it is on. The screen puts a status symbol before the value, so it is never colour alone. */
+  readonly on?: boolean;
+  readonly help: string;
+  readonly source: string;
+}
+
+/** Files, Shell and Web, in the words of the agent file. */
+export function limitRows(agent: AgentDetail): LimitRow[] {
+  const { edit, shell, web } = agent.limits;
   return [
-    edit ? "Can edit files inside the item's worktree only. Never the base checkout." : "Reads files. Cannot edit or write anywhere.",
-    agent.cliId === "codex-cli" ? "On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network." : commands.length > 0 ? `May run: ${commands.join(", ")}` : "Runs no shell commands of its own.",
-    web ? "May search and fetch from the web." : "No web access.",
+    {
+      label: "Files",
+      value: edit ? "May edit" : "Read-only",
+      help: edit ? "Changes files in the item's worktree." : "No edit tool. Files a command writes are thrown away after the step.",
+      source: edit ? "tools: edit" : "tools: read-only",
+    },
+    {
+      label: "Shell",
+      value: shell ? "On" : "Off",
+      on: shell,
+      help: shell ? "Runs any command, with your access to files, tools and the network." : "Runs no commands.",
+      source: `shell: ${shell}`,
+    },
+    { label: "Web", value: web ? "On" : "Off", on: web, help: web ? "May search the web and open pages." : "No web lookups.", source: `web: ${web}` },
   ];
 }
 

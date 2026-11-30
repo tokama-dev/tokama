@@ -629,6 +629,183 @@ describe("API on a real repo", () => {
     expect(await plain(repo, "log", "-1", "--format=%s")).toBe("--message that looks like an option\n");
   });
 
+  it("restoreTree removes added files, brings edited and deleted ones back, and leaves ignored files and the repo's index alone", SLOW, async () => {
+    write(join(repo, ".gitignore"), "ignored.txt\ncache/\n");
+    write(join(repo, "keep.txt"), "keep\n");
+    write(join(repo, "gone.txt"), "gone\n");
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "more");
+    const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+    // The worktree as an earlier step left it, not yet committed: this is the tree to go back to.
+    write(join(repo, "a.txt"), "edited by an earlier step\n");
+    const wanted = value(await git.stageTree(repo, base, []));
+    if (wanted.kind !== "staged") throw new Error("expected a staged tree");
+    // What a step that may not edit did with its shell.
+    write(join(repo, "a.txt"), "changed by the step\n");
+    rmSync(join(repo, "gone.txt"));
+    mkdirSync(join(repo, "made", "deep"), { recursive: true });
+    write(join(repo, "made", "deep", "new.txt"), "new\n");
+    write(join(repo, "ignored.txt"), "cache file\n");
+    mkdirSync(join(repo, "cache"));
+    write(join(repo, "cache", "x"), "x\n");
+    const indexBefore = await plain(repo, "ls-files", "-s");
+    const now = value(await git.stageTree(repo, base, []));
+    if (now.kind !== "staged") throw new Error("expected a staged tree");
+    expect(now.tree).not.toBe(wanted.tree);
+
+    value(await git.restoreTree(repo, now.tree, wanted.tree));
+
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("edited by an earlier step\n");
+    expect(readFileSync(join(repo, "gone.txt"), "utf8")).toBe("gone\n");
+    expect(existsSync(join(repo, "made", "deep", "new.txt"))).toBe(false);
+    expect(readFileSync(join(repo, "ignored.txt"), "utf8")).toBe("cache file\n");
+    expect(existsSync(join(repo, "cache", "x"))).toBe(true);
+    const after = value(await git.stageTree(repo, base, []));
+    expect(after).toEqual(wanted);
+    expect(await plain(repo, "ls-files", "-s")).toBe(indexBefore);
+  });
+
+  it("blockPush makes a push from the worktree fail, with a push URL of the repo's own config too, and leaves the repo's own push and the fetch URL alone", SLOW, async () => {
+    const bare = join(root, "origin.git");
+    mkdirSync(bare);
+    await plain(bare, "init", "-q", "--bare");
+    await plain(repo, "remote", "add", "origin", bare);
+    // A repo with its own push URL: a plain per-worktree push URL would only be added to it.
+    await plain(repo, "config", "remote.origin.pushurl", `${bare}/`);
+    const worktree = join(root, "wt");
+    value(await git.worktreeAdd(repo, worktree, "item", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+
+    let blocked = true;
+    try {
+      await plain(worktree, "push", "origin", "item");
+      blocked = false;
+    } catch {
+      // Expected: the push has no usable URL.
+    }
+    expect(blocked).toBe(true);
+    expect((await plain(bare, "branch", "--list")).trim()).toBe("");
+    expect(await plain(worktree, "remote", "get-url", "origin")).toBe(`${bare}\n`);
+
+    // The repo's own folder pushes as before: Tokama's Finish push runs there.
+    await plain(repo, "push", "origin", "item");
+    expect((await plain(bare, "branch", "--list")).trim()).toBe("item");
+    expect(await plain(repo, "config", "--get-all", "remote.origin.pushurl")).toBe(`${bare}/\n`);
+  });
+
+  it("blockPush also blocks a repo whose push URL is its fetch URL", SLOW, async () => {
+    const bare = join(root, "origin2.git");
+    mkdirSync(bare);
+    await plain(bare, "init", "-q", "--bare");
+    await plain(repo, "remote", "add", "origin", bare);
+    await plain(repo, "config", "remote.origin.pushurl", bare);
+    const worktree = join(root, "wt3");
+    value(await git.worktreeAdd(repo, worktree, "item3", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+    await expect(plain(worktree, "push", "origin", "item3")).rejects.toThrow();
+    expect((await plain(bare, "branch", "--list")).trim()).toBe("");
+  });
+
+  it("blockPush also stops `git push <url>` with an explicit URL of every kind, a remote whose name has a dot, and leaves a fetch from a URL working", SLOW, async () => {
+    const bare = join(root, "origin3.git");
+    mkdirSync(bare);
+    await plain(bare, "init", "-q", "--bare");
+    await plain(repo, "remote", "add", "origin", bare);
+    await plain(repo, "remote", "add", "my.fork", bare);
+    const worktree = join(root, "wt4");
+    value(await git.worktreeAdd(repo, worktree, "item4", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+
+    // A path, a `file` URL and a dotted remote name: each is a push to a real bare repo that would arrive.
+    for (const target of [bare, `file://${bare}`, "my.fork", "origin"]) await expect(plain(worktree, "push", target, "item4"), target).rejects.toThrow();
+    expect((await plain(bare, "branch", "--list")).trim()).toBe("");
+    // Without the block the same pushes go through.
+    await plain(repo, "push", `file://${bare}`, "item4");
+    expect((await plain(bare, "branch", "--list")).trim()).toBe("item4");
+    // A fetch by URL and by remote name still works in the worktree.
+    await plain(worktree, "fetch", `file://${bare}`, "item4");
+    await plain(worktree, "fetch", "my.fork");
+    expect(await plain(worktree, "remote", "get-url", "my.fork")).toBe(`${bare}\n`);
+  });
+
+  it("blockPush leaves a bare clone with worktrees as it was: git works in every worktree, and the extension is not set", SLOW, async () => {
+    const origin = join(root, "origin4.git");
+    mkdirSync(origin);
+    await plain(origin, "init", "-q", "--bare", "-b", "main");
+    await plain(repo, "remote", "add", "origin", origin);
+    await plain(repo, "push", "origin", "HEAD:refs/heads/main");
+    // The layout: a bare clone at `.bare`, its worktrees beside it.
+    const layout = join(root, "orders-api");
+    mkdirSync(layout);
+    await plain(layout, "clone", "-q", "--bare", origin, ".bare");
+    const mainTree = join(layout, "main");
+    await plain(join(layout, ".bare"), "worktree", "add", "-q", mainTree, "main");
+    const other = join(layout, "feature");
+    await plain(join(layout, ".bare"), "worktree", "add", "-q", "-b", "feature", other);
+    expect((await plain(mainTree, "config", "--local", "--get", "core.bare")).trim()).toBe("true");
+    // The layout works before Tokama touches it.
+    for (const folder of [mainTree, other]) expect((await plain(folder, "status", "--short")).trim(), folder).toBe("");
+
+    const worktree = join(root, "wt-bare");
+    value(await git.worktreeAdd(mainTree, worktree, "item-bare", "HEAD"));
+    value(await git.blockPush(mainTree, worktree));
+    for (const folder of [mainTree, other, worktree]) {
+      expect((await plain(folder, "status", "--short")).trim(), folder).toBe("");
+      expect((await plain(folder, "rev-parse", "--is-inside-work-tree")).trim(), folder).toBe("true");
+    }
+    expect((await plain(mainTree, "config", "--get-all", "extensions.worktreeConfig").catch(() => "unset")).trim()).toBe("unset");
+  });
+
+  it("blockPush leaves a submodule checkout as it was: the top level of a worktree stays the worktree, and the extension is not set", SLOW, async () => {
+    const sub = join(root, "payments-lib");
+    mkdirSync(sub);
+    await plain(sub, "init", "-q", "-b", "main");
+    await plain(sub, "config", "user.name", "Test");
+    await plain(sub, "config", "user.email", "test@example.com");
+    write(join(sub, "lib.txt"), "lib\n");
+    await plain(sub, "add", "-A");
+    await plain(sub, "commit", "-q", "-m", "lib");
+    await plain(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "libs/payments");
+    await plain(repo, "commit", "-q", "-m", "add the submodule");
+    const checkout = join(repo, "libs", "payments");
+    expect((await plain(checkout, "config", "--local", "--get", "core.worktree")).trim()).not.toBe("");
+
+    const worktree = join(root, "wt-sub");
+    value(await git.worktreeAdd(checkout, worktree, "item-sub", "HEAD"));
+    value(await git.blockPush(checkout, worktree));
+
+    expect(realpathSync((await plain(worktree, "rev-parse", "--show-toplevel")).trim())).toBe(realpathSync(worktree));
+    expect((await plain(worktree, "status", "--short")).trim()).toBe("");
+    expect((await plain(checkout, "config", "--local", "--get-all", "extensions.worktreeConfig").catch(() => "unset")).trim()).toBe("unset");
+  });
+
+  it("blockPush stops `git push <url>` from the worktree of a repo that has no remote", SLOW, async () => {
+    const bare = join(root, "origin5.git");
+    mkdirSync(bare);
+    await plain(bare, "init", "-q", "--bare");
+    const worktree = join(root, "wt2");
+    value(await git.worktreeAdd(repo, worktree, "item2", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+    await expect(plain(worktree, "push", `file://${bare}`, "item2")).rejects.toThrow("tokama-no-push");
+    expect((await plain(bare, "branch", "--list")).trim()).toBe("");
+  });
+
+  it("blockPush also stops a push to a remote's own URL typed out, such as an ssh alias that no prefix covers", SLOW, async () => {
+    const alias = "gh-work:org/orders-api.git";
+    await plain(repo, "remote", "add", "work", alias);
+    const worktree = join(root, "wt5");
+    value(await git.worktreeAdd(repo, worktree, "item5", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+    // The block's own error, not an ssh error for a host that does not exist.
+    await expect(plain(worktree, "push", alias, "item5")).rejects.toThrow("tokama-no-push");
+    await expect(plain(worktree, "push", "work", "item5")).rejects.toThrow("tokama-no-push");
+    expect(await plain(worktree, "remote", "get-url", "work")).toBe(`${alias}\n`);
+  });
+
+  it("restoreTree refuses a tree name that is an option", SLOW, async () => {
+    expect((await git.restoreTree(repo, "HEAD^{tree}", "--help")).ok).toBe(false);
+  });
+
   it("snapshotTree stages changed and untracked files in a temp index; the repo's index stays as it was", SLOW, async () => {
     write(join(repo, ".gitignore"), "ignored.txt\n");
     write(join(repo, "a.txt"), "two\n");

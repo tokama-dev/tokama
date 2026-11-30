@@ -34,7 +34,6 @@ const LINKS = {
   about: { label: "About › Updates", to: "about" },
   insights: { label: "Insights › Usage", to: "insights" },
   diagnostics: { label: "Settings › Diagnostics", to: "diagnostics" },
-  workflows: { label: "Settings › Workflows", to: "workflows" },
   aiClis: { label: "Settings › AI CLIs", to: "ai-clis" },
   repos: { label: "Settings › Repos", to: "repos" },
 } as const satisfies Record<string, Link>;
@@ -84,7 +83,7 @@ export function stateOf(row: Exclude<RowId, "diagnostics">, inputs: { readonly u
     case "plan_limits":
       return { mark: ON, word: "On", link: LINKS.insights };
     case "agent_web":
-      return { word: "Off unless a workflow turns it on", link: LINKS.workflows };
+      return { mark: WARN, word: "Not limited by Tokama" };
     case "login_ai":
       return { mark: ON, word: "On", link: LINKS.aiClis };
     case "login_git":
@@ -92,7 +91,7 @@ export function stateOf(row: Exclude<RowId, "diagnostics">, inputs: { readonly u
     case "push_pr":
       return { word: "Shown on Finish" };
     case "agent_commands":
-      return { mark: markOf("on", "Limited"), word: "Limited", note: "Package registries only" };
+      return { mark: WARN, word: "Not limited by Tokama" };
     case "repo_commands":
       return { mark: WARN, word: "Not limited yet", link: LINKS.repos };
   }

@@ -32,8 +32,9 @@ flow("shows workflows with their flow, steps and problems in Settings", async ({
   await flowGroup.getByRole("button", { name: /Local builder/ }).focus();
   const tip = page.getByRole("tooltip");
   await tip.waitFor();
-  expect(await tip.textContent()).toContain("edits files");
-  expect(await tip.textContent()).toContain("runs: pnpm test");
+  expect(await tip.textContent()).toContain("edits");
+  expect(await tip.textContent()).toContain("runs commands");
+  expect(await tip.textContent()).toContain("no web");
   expect(await tip.textContent()).toContain("Open in Settings →");
   await screenshot("6a-workflows-tooltip");
   await page.keyboard.press("Escape");
@@ -154,14 +155,14 @@ flow(
 );
 
 flow(
-  "cuts a long agent name to one line inside its step box, and says what the agents may run",
+  "cuts a long agent name to one line inside its step box, and says what the agents may do",
   async ({ page, tmp, home }) => {
     const repo = join(tmp, "billing-api");
     mkdirSync(join(repo, ".tokama", "workflows"), { recursive: true });
     mkdirSync(join(home, ".tokama", "agents"), { recursive: true });
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
     const name = "Security reviewer bot for the orders service and its billing";
-    writeFileSync(join(home, ".tokama", "agents", "long-bot.md"), `---\nformat: 1\nname: ${name}\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\ncommands: [node]\n---\nReview the change.\n`);
+    writeFileSync(join(home, ".tokama", "agents", "long-bot.md"), `---\nformat: 1\nname: ${name}\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\nshell: true\n---\nReview the change.\n`);
     writeFileSync(join(repo, ".tokama", "workflows", "long-name.yaml"), "format: 1\nname: Long name\nuses:\n  repos: read\nstart:\n  needs: [text, repo]\nsteps:\n  - id: review\n    name: Review\n    agent: long-bot\n    instructions: Review the change.\n    data: repo-and-diff\n  - id: sum\n    name: Summarise\n    agent: long-bot\n    instructions: Summarise the review.\n    data: repo-and-diff\nfinish: [findings]\n");
     writeFileSync(join(home, ".tokama", "repos.yaml"), `format: 1\nrepos:\n  - id: billing-api\n    path: ${realpathSync(repo)}\n    base_branch: main\n    checks: []\n`);
 
@@ -185,8 +186,10 @@ flow(
     expect(await tip.textContent()).toContain(name);
     expect(await tip.textContent()).toContain("sonnet");
     expect(await detail.getByRole("group", { name: /Start → Review → Summarise → Finish/ }).count()).toBe(1);
-    // What the agent may run is listed under Can use.
-    expect(await detail.locator('section[aria-label="Can use"]').textContent()).toContain("Commandsnode");
+    // The tooltip says in three words what the agent may do; Can use lists no commands any more.
+    expect(await tip.textContent()).toContain("reads");
+    expect(await tip.textContent()).toContain("runs commands");
+    expect(await detail.locator('section[aria-label="Can use"]').textContent()).not.toContain("Commands");
   },
   "real",
 );

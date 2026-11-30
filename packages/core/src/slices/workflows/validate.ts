@@ -147,7 +147,7 @@ function issueProblems(issue: Issue, prefix: Path, data: unknown, lineOf: (path:
         line: lineOf(path, key),
         message:
           key === "commands" && path.at(-1) === "uses"
-            ? `${capitalize(ownerOf(path, subject))} lists commands, which Tokama does not read, so they would never reach an agent. Remove it; the commands an agent may run are set in its agent file.`
+            ? `${capitalize(ownerOf(path, subject))} lists commands, which Tokama does not read, so they would never reach an agent. Remove it; whether an agent may run commands is set in its agent file (\`shell:\`).`
             : `${capitalize(ownerOf(path, subject))} has an unknown field ${quote(key)}.${didYouMean(key, known)}`,
       }));
     }
@@ -306,7 +306,6 @@ async function buildRecord(file: WorkflowFile, ctx: ValidateContext, report: Rep
     uses: {
       repos: { ...(picked ? { picked } : {}), named },
       connections: [...scope.workflowConnections].map(([connectionId, access]) => ({ connectionId: connectionId as ConnectionId, access })),
-      commands: [],
     },
     start: { needs, askBeforeCloud: file.start?.ask_before_cloud ?? false, notify: file.start?.notify ?? false },
     steps,
@@ -410,7 +409,6 @@ async function buildStep(step: StepFile, i: number, scope: StepScope): Promise<W
     // Cloud steps see only what they declare; local steps see every earlier step by default.
     sees: step.sees ?? (cloud ? [] : (stepIds.slice(0, i) as StepId[])),
     connections: stepConnections.map(([connectionId, access]) => ({ connectionId: connectionId as ConnectionId, access })),
-    commands: [],
   };
   if (checks !== undefined) def.checks = checks;
   if (doneWhen === "reviewer approves") {

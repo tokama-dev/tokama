@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { AgentCallRequest, ToolLimits } from "../../../kernel/ports/index.js";
-import { argGroups, buildArgs, userMessage, usesShell } from "./args.js";
+import { argGroups, buildArgs, userMessage, type ClaudeArgsOptions } from "./args.js";
+
+const FULL: ToolLimits = { edit: true, shell: true, web: true };
+const NONE: ToolLimits = { edit: false, shell: false, web: false };
 
 const request = (limits?: ToolLimits, extra: Partial<AgentCallRequest> = {}): AgentCallRequest => ({
   model: "claude-haiku-5-5",
@@ -10,8 +13,8 @@ const request = (limits?: ToolLimits, extra: Partial<AgentCallRequest> = {}): Ag
   ...extra,
 });
 
-function args(req: AgentCallRequest): string[] {
-  const result = buildArgs(req);
+function args(req: AgentCallRequest, options?: ClaudeArgsOptions): string[] {
+  const result = buildArgs(req, options);
   if (!result.ok) throw new Error(result.error);
   return result.value;
 }
@@ -26,61 +29,141 @@ function list(argv: string[], flag: string): string[] {
 
 const value = (argv: string[], flag: string) => argv.find((word) => word.startsWith(`${flag}=`))?.slice(flag.length + 1);
 
-describe("Claude Code args", () => {
-  it("runs headless with stream-json in and out, the model, and no settings files", () => {
-    const argv = args(request());
+const GIT_RULES = ["Bash(git commit:*)", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)"];
+
+describe("Claude Code args, agent step", () => {
+  it("runs headless with stream-json in and out, the model, and dontAsk", () => {
+    const argv = args(request(FULL));
     expect(argv.slice(0, 4)).toEqual(["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose"]);
     expect(value(argv, "--model")).toBe("claude-haiku-5-5");
     expect(value(argv, "--permission-mode")).toBe("dontAsk");
+  });
+
+  it("runs as the person would: no restricted mode, no tool list, no strict MCP, no safe mode", () => {
+    for (const limits of [FULL, { edit: false, shell: true, web: false }, { edit: true, shell: true, web: true }]) {
+      const argv = args(request(limits, { role: "You build." }), { ownSetup: true, closedDirs: ["/run/tokama"] });
+      expect(argv).not.toContain("--restricted");
+      expect(argv).not.toContain("--strict-mcp-config");
+      // Only with the person's own setup off does the call leave MCP servers out.
+      expect(args(request(limits), { ownSetup: false })).not.toContain("--restricted");
+      expect(argv).not.toContain("--safe-mode");
+      expect(argv.some((word) => word.startsWith("--tools"))).toBe(false);
+    }
+  });
+
+  it("passes no settings of its own: the commands run without a sandbox, the deny rules are the guard", () => {
+    for (const limits of [FULL, NONE, { edit: false, shell: true, web: false }]) {
+      for (const ownSetup of [true, false]) expect(args(request(limits), { ownSetup }).some((word) => word.startsWith("--settings"))).toBe(false);
+    }
+  });
+
+  it("allows the shell, edits in the working directory and the web when the limits say so", () => {
+    expect(list(args(request(FULL)), "--allowedTools")).toEqual(["Bash", "Edit(./**)", "WebFetch", "WebSearch"]);
+    expect(list(args(request({ edit: true, shell: true, web: false })), "--allowedTools")).toEqual(["Bash", "Edit(./**)"]);
+    expect(list(args(request({ edit: false, shell: true, web: false })), "--allowedTools")).toEqual(["Bash"]);
+    expect(list(args(request({ edit: false, shell: true, web: true })), "--allowedTools")).toEqual(["Bash", "WebFetch", "WebSearch"]);
+  });
+
+  it("denies the four commands that end an item's work when the shell is on", () => {
+    const denied = list(args(request(FULL)), "--disallowedTools");
+    for (const rule of GIT_RULES) expect(denied).toContain(rule);
+    expect(denied).not.toContain("Bash");
+  });
+
+  it("denies Tokama's folder and each closed folder for Read and Edit, absolute ones with the double slash", () => {
+    const denied = list(args(request(FULL), { tokamaHome: "/home/northwind-dev/.tokama", closedDirs: ["/run/user/1000/tokama", "/srv/orders-api-data"] }), "--disallowedTools");
+    for (const dir of ["//home/northwind-dev/.tokama", "//run/user/1000/tokama", "//srv/orders-api-data"]) {
+      expect(denied).toContain(`Read(${dir}/**)`);
+      expect(denied).toContain(`Edit(${dir}/**)`);
+    }
+    const byDefault = list(args(request(FULL)), "--disallowedTools");
+    expect(byDefault).toContain("Read(~/.tokama/**)");
+    expect(byDefault).toContain("Edit(~/.tokama/**)");
+  });
+
+  it("denies EnterWorktree on every agent step", () => {
+    for (const limits of [FULL, { edit: false, shell: true, web: false }]) expect(list(args(request(limits)), "--disallowedTools")).toContain("EnterWorktree");
+  });
+
+  it("denies the file-writing tools by name when the step may not edit, and not when it may", () => {
+    const readOnly = list(args(request({ edit: false, shell: true, web: true })), "--disallowedTools");
+    for (const tool of ["Edit", "Write", "NotebookEdit"]) expect(readOnly).toContain(tool);
+    expect(readOnly).not.toContain("Edit(./**)");
+    const editing = list(args(request(FULL)), "--disallowedTools");
+    for (const tool of ["Edit", "Write", "NotebookEdit"]) expect(editing).not.toContain(tool);
+  });
+
+  it("with the shell off, uses the restricted launch: no Bash in the tool list, no git rules, no MCP servers", () => {
+    const argv = args(request({ edit: true, shell: false, web: true }), { ownSetup: false });
     expect(argv).toContain("--restricted");
     expect(argv).toContain("--strict-mcp-config");
+    expect(value(argv, "--tools")).toBe("Read,Glob,Grep,Edit,Write,WebFetch,WebSearch");
+    expect(list(argv, "--allowedTools")).toEqual(["Edit(./**)", "WebFetch", "WebSearch"]);
+    const denied = list(argv, "--disallowedTools");
+    expect(denied).toEqual(["Read(~/.tokama/**)", "Edit(~/.tokama/**)"]);
+    for (const rule of GIT_RULES) expect(denied).not.toContain(rule);
+    expect(argv.some((word) => word.startsWith("--setting-sources"))).toBe(false);
   });
 
-  it("starts in safe mode, without the person's CLAUDE.md, hooks and skills, only for a plain call, and the flag ends the deny list", () => {
-    expect(args(request())).not.toContain("--safe-mode");
-    const argv = args(request(undefined, { plain: true }));
-    expect(argv).toContain("--safe-mode");
-    expect(list(argv, "--disallowedTools")).toEqual(["Read(~/.tokama/**)", "Edit(~/.tokama/**)", "WebFetch", "WebSearch"]);
+  it("with the shell off, a read-only step without web gets three read tools and the web denied, and its own folders closed", () => {
+    const argv = args(request({ edit: false, shell: false, web: false }), { tokamaHome: "/home/northwind-dev/.tokama", closedDirs: ["/run/tokama"] });
+    expect(value(argv, "--tools")).toBe("Read,Glob,Grep");
+    expect(argv).not.toContain("--allowedTools");
+    expect(list(argv, "--disallowedTools")).toEqual(["Read(//home/northwind-dev/.tokama/**)", "Edit(//home/northwind-dev/.tokama/**)", "Read(//run/tokama/**)", "Edit(//run/tokama/**)", "WebFetch", "WebSearch"]);
+    expect(value(argv, "--permission-mode")).toBe("dontAsk");
   });
 
-  it("refuses a plain call that may run commands, because safe mode turns the command-policy hook off", () => {
-    const result = buildArgs(request({ edit: false, commands: ["npm test:*"], web: false }, { plain: true }));
-    expect(result).toEqual({ ok: false, error: "a plain call cannot be allowed to run commands" });
-    expect(buildArgs(request({ edit: false, commands: [], web: false }, { plain: true })).ok).toBe(true);
-    expect(buildArgs(request({ edit: false, commands: ["npm test:*"], web: false })).ok).toBe(true);
+  it("denies WebFetch and WebSearch when the web is off, and not when it is on", () => {
+    const off = list(args(request({ edit: true, shell: true, web: false })), "--disallowedTools");
+    expect(off).toContain("WebFetch");
+    expect(off).toContain("WebSearch");
+    const on = list(args(request(FULL)), "--disallowedTools");
+    expect(on).not.toContain("WebFetch");
+    expect(on).not.toContain("WebSearch");
   });
 
-  it("denies the file tools an absolute Tokama folder with the double slash, which a single slash would turn project-relative", () => {
-    const result = buildArgs(request(), undefined, "/home/northwind-dev/.tokama");
-    if (!result.ok) throw new Error(result.error);
-    expect(list(result.value, "--disallowedTools")).toEqual(["Read(//home/northwind-dev/.tokama/**)", "Edit(//home/northwind-dev/.tokama/**)", "WebFetch", "WebSearch"]);
-  });
-
-  it("is read only by default: read tools, no allow rules, web and Tokama's data denied", () => {
+  it("is read only, with no shell, by default: the restricted launch", () => {
     const argv = args(request());
+    expect(argv).toContain("--restricted");
     expect(value(argv, "--tools")).toBe("Read,Glob,Grep");
     expect(argv).not.toContain("--allowedTools");
     expect(list(argv, "--disallowedTools")).toEqual(["Read(~/.tokama/**)", "Edit(~/.tokama/**)", "WebFetch", "WebSearch"]);
   });
 
-  it("allows edits inside the working directory only", () => {
-    const argv = args(request({ edit: true, commands: [], web: false }));
-    expect(value(argv, "--tools")).toBe("Read,Glob,Grep,Edit,Write");
-    expect(list(argv, "--allowedTools")).toEqual(["Edit(./**)"]);
+  it("a plain call is the shell-off launch plus safe mode, and nothing else", () => {
+    for (const limits of [NONE, { edit: true, shell: false, web: true }]) {
+      const shellOff = args(request(limits));
+      expect(args(request(limits, { plain: true }))).toEqual([...shellOff, "--safe-mode"]);
+    }
   });
 
-  it("maps command-policy rules to Bash rules and adds Bash only when a rule exists", () => {
-    const argv = args(request({ edit: false, commands: ["npm test:*", "  git   diff ", "", ":*"], web: false }));
-    expect(value(argv, "--tools")).toBe("Read,Glob,Grep,Bash");
-    expect(list(argv, "--allowedTools")).toEqual(["Bash(npm test:*)", "Bash(git diff:*)"]);
-    expect(value(args(request({ edit: false, commands: ["", ":*"], web: false })), "--tools")).toBe("Read,Glob,Grep");
+  it("limits the settings to the repo's own only when the person's own setup is off", () => {
+    expect(args(request(FULL))).not.toContain("--setting-sources=project,local");
+    expect(args(request(FULL), { ownSetup: true })).not.toContain("--setting-sources=project,local");
+    expect(args(request(FULL), { ownSetup: false })).toContain("--setting-sources=project,local");
+    expect(args(request(FULL), { ownSetup: false }).some((word) => word.startsWith("--setting-sources") && word !== "--setting-sources=project,local")).toBe(false);
+    // MCP servers of the person's own setup stay out too; with the setup on, the CLI reads its usual MCP files.
+    expect(args(request(FULL), { ownSetup: false })).toContain("--strict-mcp-config");
+    expect(args(request(FULL))).not.toContain("--strict-mcp-config");
+    expect(args(request(FULL), { ownSetup: true })).not.toContain("--strict-mcp-config");
+    // The repo's own .mcp.json is passed when it exists, so only the person's servers go.
+    expect(args(request(FULL), { ownSetup: false }).some((word) => word.startsWith("--mcp-config"))).toBe(false);
+    const withRepo = args(request(FULL), { ownSetup: false, repoMcpConfig: "/work/repo/.mcp.json" });
+    expect(withRepo).toContain("--strict-mcp-config");
+    expect(withRepo).toContain("--mcp-config=/work/repo/.mcp.json");
   });
 
-  it("allows web tools only when the step does", () => {
-    const argv = args(request({ edit: false, commands: [], web: true }));
-    expect(value(argv, "--tools")).toBe("Read,Glob,Grep,WebFetch,WebSearch");
-    expect(list(argv, "--allowedTools")).toEqual(["WebFetch", "WebSearch"]);
-    expect(list(argv, "--disallowedTools")).toEqual(["Read(~/.tokama/**)", "Edit(~/.tokama/**)"]);
+  it("with the shell off and the person's own setup off, adds safe mode: `--restricted` skips the settings files but not CLAUDE.md, skills or plugins", () => {
+    for (const limits of [NONE, { edit: true, shell: false, web: true }]) {
+      const on = args(request(limits), { ownSetup: true });
+      const off = args(request(limits), { ownSetup: false });
+      expect(on).not.toContain("--safe-mode");
+      expect(args(request(limits))).not.toContain("--safe-mode");
+      expect(off).toEqual([...on, "--safe-mode"]);
+      expect(off.at(-1)).toBe("--safe-mode");
+    }
+    // With the shell on, the setting sources do that job and safe mode stays off.
+    expect(args(request(FULL), { ownSetup: false })).not.toContain("--safe-mode");
   });
 
   it("appends the role to the system prompt as one value, even when it starts with a dash", () => {
@@ -89,35 +172,68 @@ describe("Claude Code args", () => {
     expect(args(request()).some((word) => word.startsWith("--append-system-prompt"))).toBe(false);
   });
 
-  it("passes the hook settings file when given, and says when the shell is on", () => {
-    const shell = request({ edit: false, commands: ["npm test:*"], web: false });
-    const result = buildArgs(shell, "/tmp/call/settings.json");
-    expect(result.ok && value(result.value, "--settings")).toBe("/tmp/call/settings.json");
-    expect(args(shell).some((word) => word.startsWith("--settings"))).toBe(false);
-    expect(usesShell(shell)).toBe(true);
-    expect(usesShell(request())).toBe(false);
-    expect(usesShell(request({ edit: true, commands: ["", ":*"], web: true }))).toBe(false);
-  });
-
-  it("never passes a flag that skips permission checks", () => {
-    const all = { edit: true, commands: ["npm test:*"], web: true };
-    for (const argv of [args(request()), args(request(all, { role: "x" }))]) {
-      for (const word of argv) {
-        expect(word).not.toMatch(/^--(dangerously-skip-permissions|allow-dangerously-skip-permissions)/);
-        expect(word).not.toMatch(/bypassPermissions/);
+  it("never passes a flag or mode that skips permission checks, for any limits and any option", () => {
+    for (const limits of [FULL, NONE]) {
+      for (const plain of [false, true]) {
+        const req = request(plain && limits.shell ? NONE : limits, { role: "x", plain });
+        for (const argv of [args(req), args(req, { ownSetup: false, closedDirs: ["/run/tokama"] })]) {
+          for (const word of argv) {
+            expect(word).not.toMatch(/dangerously-skip-permissions/);
+            expect(word).not.toMatch(/bypassPermissions/);
+            expect(word).not.toMatch(/^--permission-mode=(?!dontAsk$)/);
+          }
+        }
       }
     }
   });
 
-  it("refuses rules and models that could be read as flags or break a permission rule", () => {
-    const refused = (req: AgentCallRequest) => expect(buildArgs(req).ok).toBe(false);
-    refused(request({ edit: false, commands: ["--dangerously-skip-permissions"], web: false }));
-    refused(request({ edit: false, commands: ["npm test) Edit(*"], web: false }));
-    refused(request({ edit: false, commands: ["git log --format=%h,%s"], web: false }));
-    refused(request(undefined, { model: "--dangerously-skip-permissions" }));
-    refused(request(undefined, { model: "" }));
+  it("refuses a model that could be read as a flag, or an empty one", () => {
+    expect(buildArgs(request(undefined, { model: "--dangerously-skip-permissions" })).ok).toBe(false);
+    expect(buildArgs(request(undefined, { model: "" })).ok).toBe(false);
+  });
+});
+
+describe("Claude Code args, plain call", () => {
+  it("keeps the restricted launch: three read tools, no MCP servers, safe mode, Tokama's data and the web denied", () => {
+    const argv = args(request(undefined, { plain: true }));
+    expect(argv).toContain("--restricted");
+    expect(argv).toContain("--strict-mcp-config");
+    expect(argv).toContain("--safe-mode");
+    expect(value(argv, "--permission-mode")).toBe("dontAsk");
+    expect(value(argv, "--tools")).toBe("Read,Glob,Grep");
+    expect(argv).not.toContain("--allowedTools");
+    expect(list(argv, "--disallowedTools")).toEqual(["Read(~/.tokama/**)", "Edit(~/.tokama/**)", "WebFetch", "WebSearch"]);
+    expect(argv.some((word) => word.startsWith("--settings"))).toBe(false);
   });
 
+  it("is the same argv whatever the own-setup option says", () => {
+    const req = request(undefined, { plain: true });
+    expect(args(req, { ownSetup: false })).toEqual(args(req));
+    expect(args(req, { ownSetup: false }).some((word) => word.startsWith("--setting-sources"))).toBe(false);
+  });
+
+  it("adds edit and web tools only when the limits say so, and the flag ends the deny list", () => {
+    const argv = args(request({ edit: true, shell: false, web: true }, { plain: true }));
+    expect(value(argv, "--tools")).toBe("Read,Glob,Grep,Edit,Write,WebFetch,WebSearch");
+    expect(list(argv, "--allowedTools")).toEqual(["Edit(./**)", "WebFetch", "WebSearch"]);
+    expect(list(argv, "--disallowedTools")).toEqual(["Read(~/.tokama/**)", "Edit(~/.tokama/**)"]);
+    expect(argv.at(-1)).toBe("--safe-mode");
+  });
+
+  it("denies an absolute Tokama folder with the double slash, which a single slash would turn project-relative", () => {
+    const argv = args(request(undefined, { plain: true }), { tokamaHome: "/home/northwind-dev/.tokama" });
+    expect(list(argv, "--disallowedTools")).toEqual(["Read(//home/northwind-dev/.tokama/**)", "Edit(//home/northwind-dev/.tokama/**)", "WebFetch", "WebSearch"]);
+  });
+
+  it("refuses a plain call that may run commands, because safe mode turns hooks off", () => {
+    const result = buildArgs(request({ edit: false, shell: true, web: false }, { plain: true }));
+    expect(result).toEqual({ ok: false, error: "a plain call cannot be allowed to run commands" });
+    expect(buildArgs(request({ edit: false, shell: false, web: false }, { plain: true })).ok).toBe(true);
+    expect(buildArgs(request({ edit: false, shell: true, web: false })).ok).toBe(true);
+  });
+});
+
+describe("userMessage", () => {
   it("sends the prompt as one stream-json user message line", () => {
     const line = userMessage("fix the bug\nplease");
     expect(line.endsWith("\n")).toBe(true);
@@ -128,15 +244,17 @@ describe("Claude Code args", () => {
 
 describe("argGroups", () => {
   it("flattens in group order into the argv buildArgs returns, for every kind of limits", () => {
-    for (const limits of [{ edit: false, commands: [], web: false }, { edit: true, commands: ["git diff"], web: true }]) {
+    for (const limits of [NONE, FULL]) {
       const req = request(limits, { role: "Be brief." });
-      const groups = argGroups(req, "/tmp/s.json");
-      const whole = buildArgs(req, "/tmp/s.json");
+      const options = { ownSetup: false };
+      const groups = argGroups(req, options);
+      const whole = buildArgs(req, options);
       if (!groups.ok || !whole.ok) throw new Error("expected both to build");
       const { headless, model, permission, instructions } = groups.value;
       expect([...headless, ...model, ...permission, ...instructions]).toEqual(whole.value);
       expect(instructions).toEqual(["--append-system-prompt=Be brief."]);
-      expect(permission).toContain("--settings=/tmp/s.json");
+      // With a shell, the call limits the settings itself; without one the restricted launch already ignores them.
+      expect(permission.includes("--setting-sources=project,local")).toBe(limits.shell);
     }
   });
 

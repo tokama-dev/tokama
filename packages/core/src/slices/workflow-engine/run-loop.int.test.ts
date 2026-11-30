@@ -62,7 +62,7 @@ const agent = (id: string, edit = true): Agent => ({
   cliId: "ollama",
   drivenBy: "claude-code",
   model: "qwen3-coder",
-  limits: { edit, commands: [], web: false },
+  limits: { edit, shell: true, web: false },
   role: `You are ${id}.`,
   owner: { kind: "builtin" },
 });
@@ -71,12 +71,12 @@ const AGENTS: Record<string, Agent> = { builder: agent("builder"), reviewer: age
 type StepInput = { id: string } & Record<string, unknown>;
 function workflow(steps: readonly StepInput[], extra: Record<string, unknown> = {}): WorkflowRecord {
   return WorkflowRecordSchema.parse({
-    schemaVersion: 2,
+    schemaVersion: 3,
     ref: "orders-api/quick-fix",
     id: "quick-fix",
     source: { kind: "builtin" },
     name: "Quick fix",
-    uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+    uses: { repos: { picked: "edit", named: [] }, connections: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
     finish: ["commit"],
     ...extra,
@@ -90,7 +90,6 @@ function workflow(steps: readonly StepInput[], extra: Record<string, unknown> = 
       data: "none",
       sees: [],
       connections: [],
-      commands: [],
       ...step,
     })),
   });
@@ -248,12 +247,9 @@ describe("run loop: done_when", () => {
     expect(runtime.calls[0]?.request).toMatchObject({ cwd: worktreeDir(id), model: "qwen3-coder", timeoutMs: 60_000 });
     expect(runtime.calls[0]?.request.prompt).toContain("Fix the app");
     expect(runtime.calls[0]?.request.role).toContain("You are builder.");
-    // Its commands write only the worktree and reach only the package registries.
-    expect(runtime.calls[0]?.request.sandbox).toEqual({
-      writableRoot: worktreeDir(id),
-      readOnlyRoots: [],
-      network: { allow: expect.arrayContaining(["registry.npmjs.org"]), unlisted: "deny" },
-    });
+    // The call carries the agent's own limits and no sandbox of Tokama's: the CLI's permissions do that work.
+    expect(runtime.calls[0]?.request.limits).toEqual({ edit: true, shell: true, web: false });
+    expect(runtime.calls[0]?.request).not.toHaveProperty("sandbox");
   });
 
   it("reports what the item does now: the agent's actions, then Tokama running each command, and nothing once each ends", SLOW, async () => {
@@ -692,7 +688,7 @@ describe("run loop: done_when", () => {
     expect(item(id).steps[1]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "crash" });
     await answer(loop, id, "retry_step");
     expect(item(id).state).toBe("done");
-    expect(parseVerdict("verdict: approve")).toBeUndefined();
+    expect(parseVerdict("verdict: approve")).toBe("approve");
     expect(parseVerdict("VERDICT: approve\nThanks")).toBeUndefined();
     expect(parseVerdict("ok\nVERDICT: changes  \n\n")).toBe("changes");
   });
@@ -1446,7 +1442,7 @@ describe("run loop: protection", () => {
         { id: "build", agentId: "cloud-builder", data: "repo-and-diff", maxAttempts: 2 },
         { id: "review", agentId: "reviewer", sees: ["logs"], doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2 },
       ],
-      { uses: { repos: { picked: "edit", named: [] }, connections: uses, commands: [] } },
+      { uses: { repos: { picked: "edit", named: [] }, connections: uses } },
     );
     const id = await start(loop, tpl);
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringContaining("results from connections") });
@@ -1841,7 +1837,7 @@ describe("run loop: what the step's agent says", () => {
 
   it("must-read: the last step of a workflow that ends with findings or a document", SLOW, async () => {
     const loop = engine(fakeRuntime([says("Looked.\nHEADLINE: The index is missing."), says("The write-up.\nHEADLINE: Cause found.")]));
-    const id = await start(loop, workflow([{ id: "scope" }, { id: "report" }], { finish: ["findings"], uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } }));
+    const id = await start(loop, workflow([{ id: "scope" }, { id: "report" }], { finish: ["findings"], uses: { repos: { picked: "read", named: [] }, connections: [] } }));
     expect(said(id, 0)).not.toHaveProperty("readMinutes");
     expect(said(id, 1)).toMatchObject({ headline: "Cause found.", readMinutes: 1 });
   });
@@ -1942,8 +1938,211 @@ describe("run loop: what the step's agent says", () => {
 
 });
 
+describe("run loop: what a step that may not edit wrote is put back", () => {
+  const attemptFile = (id: ItemId, attempt: string, name: string) => join(tokamaHome, "items", id, "attempts", attempt, name);
+  const ended = (id: ItemId, stepId: string) => log(id).find((event) => event.type === "attempt_ended" && event.stepId === stepId);
+  /** The state of the working folder a later call starts from, read at the start of that call. */
+  const startState = (seen: { cwd?: string; files?: Record<string, string | undefined> }, names: readonly string[], next: Behavior): Behavior =>
+    async function* (call) {
+      seen.cwd = call.request.cwd;
+      seen.files = Object.fromEntries(names.map((name) => [name, existsSync(join(call.request.cwd, name)) ? readFileSync(join(call.request.cwd, name), "utf8") : undefined]));
+      yield* next(call);
+    };
+
+  it("a read-only step of a reading workflow: the file it wrote is gone, listed, counted on the attempt, and not in any commit", SLOW, async () => {
+    const before = await plain(repo.path, "rev-parse", "main");
+    const READ = { uses: { repos: { picked: "read", named: [] }, connections: [] }, finish: ["findings"] };
+    const id = await start(engine(fakeRuntime([edits({ "notes.txt": "wrote\n" }, "Done.\nHEADLINE: Wrote a note.")])), workflow([{ id: "answer" }], READ));
+    expect(item(id).state).toBe("done");
+    expect(readFileSync(attemptFile(id, "answer-1", "discarded.txt"), "utf8")).toBe("notes.txt\n");
+    expect(ended(id, "answer")).toMatchObject({ result: "passed", discarded: 1 });
+    expect(item(id).steps[0]?.attempts[0]?.discarded).toBe(1);
+    expect(item(id).outcome?.commits).toBeUndefined();
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(before);
+  });
+
+  it("a reviewer's file is gone after the review, and the commit holds the builder's work only", SLOW, async () => {
+    const runtime = fakeRuntime([edits(FIXED), edits({ "scratch.txt": "review notes\n" }, "Looks good.\nVERDICT: approve")]);
+    const id = await start(engine(runtime), workflow([QUIET_CHECKED, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
+    expect(item(id).state).toBe("done");
+    expect(item(id).steps[1]?.attempts[0]).toMatchObject({ result: "passed", discarded: 1 });
+    expect(item(id).steps[0]?.attempts[0]).not.toHaveProperty("discarded");
+    expect(readFileSync(attemptFile(id, "review-1", "discarded.txt"), "utf8")).toBe("scratch.txt\n");
+    expect(existsSync(attemptFile(id, "build-1", "discarded.txt"))).toBe(false);
+    const commit = item(id).outcome?.commits?.[0]?.commit;
+    expect(await plain(repo.path, "show", "--name-only", "--format=", commit!)).toBe("app.txt");
+    expect(await plain(repo.path, "ls-tree", "--name-only", commit!)).not.toContain("scratch.txt");
+  });
+
+  it("a stopped step that may not edit has its file put back too", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const writesThenHangs: Behavior = async function* (call) {
+      writeFileSync(join(call.request.cwd, "scratch.txt"), "half a build\n");
+      yield* hangs(() => running())(call);
+    };
+    const READ = { uses: { repos: { picked: "read", named: [] }, connections: [] }, finish: ["findings"] };
+    const loop = engine(fakeRuntime([writesThenHangs]));
+    const started = await loop.startItem({ workflow: workflow([{ id: "answer" }], READ), repoId: repo.id, text: "Look" });
+    if (!started.ok) throw new Error(started.error.message);
+    await underWay;
+    expect((await loop.stopItem(started.value)).ok).toBe(true);
+    expect(item(started.value).state).toBe("stopped");
+    expect(existsSync(join(worktreeDir(started.value), "scratch.txt"))).toBe(false);
+    expect(readFileSync(attemptFile(started.value, "answer-1", "discarded.txt"), "utf8")).toBe("scratch.txt\n");
+  });
+
+  it("a plan step's file is gone before the build step starts, and the commit holds the build step's file only", SLOW, async () => {
+    const seen: { cwd?: string; files?: Record<string, string | undefined> } = {};
+    const runtime = fakeRuntime([edits({ "plan.md": "the plan\n" }, "Plan.\nHEADLINE: A plan."), startState(seen, ["plan.md", "app.txt"], edits(FIXED))]);
+    const loop = engine(runtime);
+    const id = await start(loop, workflow([{ id: "plan", agentId: "reviewer", doneWhen: "you approve" }, { id: "build" }]));
+    expect(openDecision(id)?.kind).toBe("plan_approval");
+    expect(existsSync(join(worktreeDir(id), "plan.md"))).toBe(false);
+    await answer(loop, id, "approve");
+    expect(item(id).state).toBe("done");
+    // The build step started from the tree before the plan, not one with the plan's file in it.
+    expect(seen.files).toEqual({ "plan.md": undefined, "app.txt": "broken\n" });
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ discarded: 1 });
+    expect(item(id).steps[1]?.attempts[0]).not.toHaveProperty("discarded");
+    const commit = item(id).outcome?.commits?.[0]?.commit;
+    expect(await plain(repo.path, "show", "--name-only", "--format=", commit!)).toBe("app.txt");
+  });
+
+  describe("a read-only step that is stopped by the branch guard, then retried", () => {
+    const PLAN = [{ id: "plan", agentId: "reviewer", doneWhen: "you approve" }, { id: "build" }] as const;
+    /** The plan step's first call: it writes a file that no branch needs and makes a branch, which stops the attempt. */
+    const leavesAFileAndABranch: Behavior = async function* (call) {
+      writeFileSync(join(call.request.cwd, "leftover.txt"), "test output\n");
+      await plain(repo.path, "branch", "side");
+      yield* says("Plan.\nHEADLINE: A plan.")(call);
+    };
+
+    it("the file is put back before the stop, so the retry and the step after it do not start from it, and the commit does not hold it", SLOW, async () => {
+      const seen: { cwd?: string; files?: Record<string, string | undefined> } = {};
+      const runtime = fakeRuntime([leavesAFileAndABranch, edits({}, "Plan.\nHEADLINE: A plan."), startState(seen, ["leftover.txt", "app.txt"], edits(FIXED))]);
+      const loop = engine(runtime);
+      const id = await start(loop, workflow([...PLAN]));
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringContaining("Branch side was created") });
+      // Already put back, while the decision waits.
+      expect(existsSync(join(worktreeDir(id), "leftover.txt"))).toBe(false);
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", discarded: 1 });
+      expect(readFileSync(attemptFile(id, "plan-1", "discarded.txt"), "utf8")).toBe("leftover.txt\n");
+      await plain(repo.path, "branch", "-D", "side");
+      await answer(loop, id, "retry_step");
+      expect(openDecision(id)?.kind).toBe("plan_approval");
+      await answer(loop, id, "approve");
+      expect(item(id).state).toBe("done");
+      expect(seen.files).toEqual({ "leftover.txt": undefined, "app.txt": "broken\n" });
+      const commit = item(id).outcome?.commits?.[0]?.commit;
+      expect(await plain(repo.path, "show", "--name-only", "--format=", commit!)).toBe("app.txt");
+    });
+
+    it("a file that an attempt left behind when the engine died is put back when the step starts again", SLOW, async () => {
+      const seen: { cwd?: string; files?: Record<string, string | undefined> } = {};
+      const runtime = fakeRuntime([leavesAFileAndABranch, startState(seen, ["leftover.txt"], edits({}, "Plan.\nHEADLINE: A plan.")), edits(FIXED)]);
+      const loop = engine(runtime);
+      const id = await start(loop, workflow([...PLAN]));
+      expect(openDecision(id)?.kind).toBe("run_failure");
+      // As a killed engine leaves it: the attempt never marked its start tree as put back, and the file is in the worktree.
+      const marker = attemptFile(id, "plan-1", "before-tree.txt");
+      const [tree] = readFileSync(marker, "utf8").split("\n");
+      expect(readFileSync(marker, "utf8")).toBe(`${tree}\ndone\n`);
+      writeFileSync(marker, `${tree}\n`);
+      writeFileSync(join(worktreeDir(id), "leftover.txt"), "left by the killed call\n");
+      await plain(repo.path, "branch", "-D", "side");
+      await answer(loop, id, "retry_step");
+      expect(seen.files).toEqual({ "leftover.txt": undefined });
+      expect(existsSync(join(worktreeDir(id), "leftover.txt"))).toBe(false);
+      await answer(loop, id, "approve");
+      expect(item(id).state).toBe("done");
+      const commit = item(id).outcome?.commits?.[0]?.commit;
+      expect(await plain(repo.path, "show", "--name-only", "--format=", commit!)).toBe("app.txt");
+    });
+
+    it("a file left behind two attempts ago is put back when the attempt between them failed before it could", SLOW, async () => {
+      const seen: { cwd?: string; files?: Record<string, string | undefined> } = {};
+      const runtime = fakeRuntime([leavesAFileAndABranch, startState(seen, ["leftover.txt"], edits({}, "Plan.\nHEADLINE: A plan.")), edits(FIXED)]);
+      let noRuntime = false;
+      const loop = engine(runtime, { runtime: () => (noRuntime ? undefined : runtime) });
+      const id = await start(loop, workflow([...PLAN]));
+      expect(openDecision(id)?.kind).toBe("run_failure");
+      const marker = attemptFile(id, "plan-1", "before-tree.txt");
+      const [tree] = readFileSync(marker, "utf8").split("\n");
+      writeFileSync(marker, `${tree}\n`);
+      writeFileSync(join(worktreeDir(id), "leftover.txt"), "left by the killed call\n");
+      await plain(repo.path, "branch", "-D", "side");
+      // The second attempt fails before it reaches the restore, so it writes no start tree of its own.
+      noRuntime = true;
+      await answer(loop, id, "retry_step");
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringContaining("No runtime") });
+      expect(existsSync(attemptFile(id, "plan-2", "before-tree.txt"))).toBe(false);
+      noRuntime = false;
+      await answer(loop, id, "retry_step");
+      expect(seen.files).toEqual({ "leftover.txt": undefined });
+      expect(existsSync(join(worktreeDir(id), "leftover.txt"))).toBe(false);
+    });
+  });
+
+  it("an edited tracked file and a deleted tracked file come back, a new folder goes, and an ignored cache file stays", SLOW, async () => {
+    const seen: { cwd?: string; files?: Record<string, string | undefined> } = {};
+    const messes: Behavior = async function* (call) {
+      const { cwd } = call.request;
+      writeFileSync(join(cwd, "app.txt"), "changed by the step\n");
+      unlinkSync(join(cwd, "check.sh"));
+      mkdirSync(join(cwd, "scratch", "deep"), { recursive: true });
+      writeFileSync(join(cwd, "scratch", "deep", "out.txt"), "x\n");
+      mkdirSync(join(cwd, "node_modules"), { recursive: true });
+      writeFileSync(join(cwd, "node_modules", "cache.bin"), "cache\n");
+      yield* says("Looked around.")(call);
+    };
+    const runtime = fakeRuntime([messes, startState(seen, ["app.txt", "check.sh", "scratch/deep/out.txt", "node_modules/cache.bin"], edits(FIXED))]);
+    const id = await start(engine(runtime), workflow([{ id: "look", agentId: "reviewer" }, { id: "build" }]));
+    expect(item(id).state).toBe("done");
+    expect(seen.files).toEqual({ "app.txt": "broken\n", "check.sh": "pwd\ngrep -q fixed app.txt || exit 3\necho ran > check-output.txt\n", "scratch/deep/out.txt": undefined, "node_modules/cache.bin": "cache\n" });
+    // Three paths differ: the edited file, the deleted file and the new one; the folders and the ignored file are not counted.
+    expect(readFileSync(attemptFile(id, "look-1", "discarded.txt"), "utf8").split("\n").filter((line) => line !== "").sort()).toEqual(["app.txt", "check.sh", "scratch/deep/out.txt"]);
+    expect(ended(id, "look")).toMatchObject({ discarded: 3 });
+    const commit = item(id).outcome?.commits?.[0]?.commit;
+    expect(await plain(repo.path, "show", "--name-only", "--format=", commit!)).toBe("app.txt");
+    expect(await plain(repo.path, "show", `${commit}:check.sh`)).toContain("check-output.txt");
+  });
+
+  it("a read-only step that wrote nothing leaves no list and no count", SLOW, async () => {
+    const id = await start(engine(fakeRuntime([says("Looks fine."), edits(FIXED)])), workflow([{ id: "look", agentId: "reviewer" }, { id: "build" }]));
+    expect(item(id).state).toBe("done");
+    expect(item(id).steps[0]?.attempts[0]).not.toHaveProperty("discarded");
+    expect(ended(id, "look")).not.toHaveProperty("discarded");
+    expect(existsSync(attemptFile(id, "look-1", "discarded.txt"))).toBe(false);
+  });
+
+  it("an ignored file alone is not a difference: no restore, no list", SLOW, async () => {
+    const id = await start(engine(fakeRuntime([edits({ "node_modules/cache.bin": "cache\n" }, "Looked."), edits(FIXED)])), workflow([{ id: "look", agentId: "reviewer" }, { id: "build" }]));
+    expect(item(id).state).toBe("done");
+    expect(item(id).steps[0]?.attempts[0]).not.toHaveProperty("discarded");
+    expect(existsSync(attemptFile(id, "look-1", "discarded.txt"))).toBe(false);
+  });
+
+  it("puts back what a read-only step wrote even when its call crashed afterwards", SLOW, async () => {
+    const id = await start(engine(fakeRuntime([editsThenCrashes({ "half.txt": "x\n" })])), workflow([{ id: "look", agentId: "reviewer" }, { id: "build" }]));
+    // The run failure asks the person; the half-written file is already gone from the worktree.
+    expect(openDecision(id)?.kind).toBe("run_failure");
+    expect(existsSync(join(worktreeDir(id), "half.txt"))).toBe(false);
+    expect(readFileSync(attemptFile(id, "look-1", "discarded.txt"), "utf8")).toBe("half.txt\n");
+    expect(ended(id, "look")).toMatchObject({ result: "run_failed", discarded: 1 });
+  });
+
+  it("a step that may edit keeps what it wrote, with no list and no count", SLOW, async () => {
+    const id = await start(engine(fakeRuntime([edits({ ...FIXED, "extra.txt": "kept\n" })])), workflow([{ id: "build" }]));
+    expect(item(id).steps[0]?.attempts[0]).not.toHaveProperty("discarded");
+    expect(existsSync(attemptFile(id, "build-1", "discarded.txt"))).toBe(false);
+    const commit = item(id).outcome?.commits?.[0]?.commit;
+    expect((await plain(repo.path, "show", "--name-only", "--format=", commit!)).split("\n").sort()).toEqual(["app.txt", "extra.txt"]);
+  });
+});
+
 describe("run loop: a workflow that reads its repo and commits nothing", () => {
-  const READ = { uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] }, finish: ["findings"] };
+  const READ = { uses: { repos: { picked: "read", named: [] }, connections: [] }, finish: ["findings"] };
   const ask = () => workflow([{ id: "answer" }], READ);
   const mainTip = () => plain(repo.path, "rev-parse", "main");
   const said = (id: ItemId) => item(id).steps[0]?.attempts[0]?.said;
@@ -1985,27 +2184,30 @@ describe("run loop: a workflow that reads its repo and commits nothing", () => {
     expect(story(id)).not.toContain("decision_opened");
   });
 
-  it("a file the agent wrote anyway is never committed, and the worktree stays", SLOW, async () => {
+  it("a file the agent wrote anyway is put back and never committed: the item ends as a plain answer and the worktree goes", SLOW, async () => {
     const before = await mainTip();
     const id = await start(engine(fakeRuntime([edits({ "notes.txt": "wrote\n" }, "Done.\nHEADLINE: Wrote a note.")])), ask());
     const done = item(id);
     expect(done.state).toBe("done");
-    expect(done.outcome).toMatchObject({ kind: "done", detail: "1 file changed in the worktree; this workflow commits nothing." });
+    expect(done.outcome).toMatchObject({ kind: "done", detail: "Nothing changed: the output is the result." });
     expect(done.outcome?.commits).toBeUndefined();
-    expect(story(id)).not.toContain("finish_started");
-    expect(existsSync(join(worktreeDir(id), "notes.txt"))).toBe(true);
-    expect(await plain(repo.path, "rev-parse", done.worktrees[0]!.branch)).toBe(before);
+    expect(done.steps[0]?.attempts[0]?.discarded).toBe(1);
+    expect(done.finish?.worktreeRemoved).toBe(true);
+    expect(existsSync(worktreeDir(id))).toBe(false);
+    expect(await mainTip()).toBe(before);
   });
 
   it("follows the picked repo: a workflow that names another repo with edit access gets no edit tools and commits nothing", SLOW, async () => {
-    const named = workflow([{ id: "build" }], { uses: { repos: { picked: "read", named: [{ repoId: "billing-api", access: "edit" }] }, connections: [], commands: [] }, finish: ["commit"] });
+    const named = workflow([{ id: "build" }], { uses: { repos: { picked: "read", named: [{ repoId: "billing-api", access: "edit" }] }, connections: [] }, finish: ["commit"] });
     const runtime = fakeRuntime([edits(FIXED)]);
     const before = await mainTip();
     const id = await start(engine(runtime), named);
     expect(runtime.calls[0]?.request.limits?.edit).toBe(false);
-    expect(item(id).outcome).toMatchObject({ kind: "done", detail: "1 file changed in the worktree; this workflow commits nothing." });
+    // The agent's write is put back, so there is nothing to keep and nothing to commit.
+    expect(item(id).outcome).toMatchObject({ kind: "done", detail: "Nothing changed: the output is the result." });
     expect(item(id).outcome?.commits).toBeUndefined();
-    expect(await plain(repo.path, "rev-parse", item(id).worktrees[0]!.branch)).toBe(before);
+    expect(item(id).steps[0]?.attempts[0]?.discarded).toBe(1);
+    expect(await mainTip()).toBe(before);
   });
 
   it("an agent that commits on the item branch stops the item; the worktree and the branch stay", SLOW, async () => {
@@ -2249,7 +2451,7 @@ describe("run loop: a step you approve says no change is needed", () => {
         { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } },
       ]);
     const FINDINGS_WORKFLOW = (steps: readonly StepInput[] = [{ id: "investigate" }], finish = ["findings"]) =>
-      workflow(steps, { finish, uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } });
+      workflow(steps, { finish, uses: { repos: { picked: "read", named: [] }, connections: [] } });
     const withReviewer = (builder: AgentRuntime, reviewer: AgentRuntime, messages: string[] = []) => engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder), ...lines(messages) });
 
     it("a reviewer is asked for MUST lines above the verdict line, and no other step is", SLOW, async () => {

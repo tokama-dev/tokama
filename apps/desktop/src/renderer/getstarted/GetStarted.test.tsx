@@ -48,7 +48,7 @@ describe("GetStarted", () => {
     expect(text(".gs-title")).toBe("Get started");
     expect(text(".gs-count")).toBe("1 of 4 done");
     expect($$(".gs-row").map((el) => el.getAttribute("data-row"))).toEqual(["ai-cli", "git", "repo", "quick-fix"]);
-    expect(text(".gs-note")).toContain("Agents stay in their own worktree.");
+    expect(text(".gs-note")).toContain("Agents work in their own worktree, with your access.");
   });
 
   it("gives every row its glyph and its word, so colour is never the only signal", () => {
@@ -156,9 +156,9 @@ describe("GetStarted", () => {
     expect($$("a").map((a) => a.textContent)).toEqual(["install Codex CLI ↗", "Install Claude Code ↗"]);
   });
 
-  it("shows the engine's words about a sandbox problem as plain text: no markup, no link, no Copy", () => {
-    const message = "Install them (Ubuntu: `sudo apt-get install bubblewrap socat`). <b>x</b>";
-    show({ health: { ...READY, clis: [{ cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.332", message }] }, mac: false });
+  it("shows the engine's words about an unreadable version as plain text: no markup, no link, no Copy", () => {
+    const message = "Tokama could not read the Claude Code version. <b>x</b>";
+    show({ health: { ...READY, clis: [{ cliId: "claude-code", installed: true, loggedIn: true, message }] }, mac: false });
     const aiRow = row("ai-cli");
     expect(aiRow.querySelector(".gs-engine-text")?.textContent).toBe(message);
     expect(aiRow.querySelector(".gs-engine-text b")).toBeNull();
@@ -166,15 +166,20 @@ describe("GetStarted", () => {
     expect(aiRow.querySelector(".gs-word")?.textContent).toBe("Needs a fix");
   });
 
-  it("links the sandbox help page in the engine's words, and nothing else in them", () => {
-    const page = "https://tokama.dev/docs/linux-sandbox";
-    const message = `Steps that run commands need bubblewrap, which is installed but blocked. Ubuntu's AppArmor can stop bubblewrap from creating a user namespace. How to allow it: ${page} Then check again. <b>x</b> https://evil.example/`;
-    show({ health: { ...READY, clis: [{ cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.332", message }] }, mac: false });
-    const links = [...row("ai-cli").querySelectorAll(".gs-engine-text a")];
-    expect(links.map((a) => a.getAttribute("href"))).toEqual([page]);
-    expect(isWebsiteUrl(page)).toBe(true);
-    expect(row("ai-cli").querySelector(".gs-engine-text b")).toBeNull();
-    expect(row("ai-cli").querySelector(".gs-engine-text")?.textContent).toBe(message.replace(page, `${page} ↗`));
+  it("does not block the AI CLI row for a CLI with a message and a readable version", () => {
+    show({ health: { ...READY, clis: [{ cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.332", message: "Anything the engine says." }] }, mac: false });
+    expect(row("ai-cli").querySelector(".gs-word")?.textContent).toBe("Ready");
+    expect(row("ai-cli").querySelector(".gs-engine-text")).toBeNull();
+  });
+
+  it("says the safety text: own worktree and branch, commands with your access, nothing merged or pushed without you, one diff", () => {
+    show({});
+    const note = text(".gs-note");
+    expect(note).toContain("Agents work in their own worktree, with your access.");
+    expect(note).toContain("It runs commands with your access, like Claude Code or Codex CLI itself");
+    expect(note).toContain("Nothing is committed to your branch, merged or pushed without you.");
+    expect(note).toContain("you review one diff");
+    expect(note).not.toMatch(/secret|sandbox|cannot read/i);
   });
 
   it("names the repo's checks as code, and a first run in a quote", () => {
@@ -184,12 +189,12 @@ describe("GetStarted", () => {
     expect(text(".gs-intro")).toBe("Everything is set up. If a step breaks later, its row shows the fix.");
   });
 
-  it("opens Settings > Workflows from the safety note, and the repo dialog from add a check", async () => {
+  it("opens Settings > Privacy from the safety note, and the repo dialog from add a check", async () => {
     const quickFix = { id: "builtin/quick-fix", name: "Quick fix", steps: [{ name: "Run checks", checks: { from: "repo" } }] };
     const quickChange = { id: "builtin/quick-change", name: "Quick change", steps: [{ name: "Fix" }] };
     const on = show({ repos: [{ ...REPO, checks: [] } as unknown as RepoSummary], workflows: [quickFix, quickChange] as never });
     await click($(".gs-note button"));
-    expect(on.onAct).toHaveBeenCalledWith("open-workflows");
+    expect(on.onAct).toHaveBeenCalledWith("open-privacy");
     await click($(".gs-detail .btn-link"));
     expect(on.onAct).toHaveBeenLastCalledWith("edit-repo");
     expect(row("quick-fix").querySelector(".gs-action")?.textContent).toBe("Start a Quick change");

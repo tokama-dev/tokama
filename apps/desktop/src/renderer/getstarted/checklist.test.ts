@@ -1,8 +1,8 @@
 import { aiCliAdapters, type CliHealth, type Health, HELPER_NO_CLI, MIN_GIT_VERSION, type RepoSummary, type WorkflowSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { isWebsiteUrl } from "../../main/policy.js";
-import { aiCliBlock, aiCliState, atLeast, type Checklist, checklist, type ChecklistInput, numberIn, QUICK_FIX_ID, type Row } from "./checklist.js";
-import { CLAUDE_CODE_MIN, COMMANDS, GIT_MIN, LINKS, SAMPLE_TASK, TITLES } from "./words.js";
+import { aiCliBlock, aiCliState, type Checklist, checklist, type ChecklistInput, numberIn, QUICK_FIX_ID, type Row } from "./checklist.js";
+import { COMMANDS, GIT_MIN, LINKS, SAMPLE_TASK, TITLES } from "./words.js";
 
 const claudeCode = () => {
   const adapter = aiCliAdapters.find((candidate) => candidate.id === "claude-code");
@@ -45,14 +45,12 @@ const rowOf = (list: Checklist, id: Row["id"]) => list.rows.find((entry) => entr
 const textOf = (row: Row) => row.detail.map((part) => (typeof part === "string" ? part : "strong" in part ? part.strong : "code" in part ? part.code : "quote" in part ? part.quote : "link" in part ? part.link.text : "act" in part ? part.act.text : "")).join("");
 
 describe("the pinned numbers", () => {
-  it("match the engine's: git minimum and the Claude Code minimum", () => {
+  it("match the engine's: the git minimum", () => {
     expect(GIT_MIN).toBe(`${MIN_GIT_VERSION.major}.${MIN_GIT_VERSION.minor}`);
-    expect(CLAUDE_CODE_MIN).toBe(claudeCode().minimumVersion);
   });
 
-  it("the commands to sign in and to update are the engine's", () => {
+  it("the command to sign in is the engine's", () => {
     expect(COMMANDS.login).toBe(claudeCode().loginCommand);
-    expect(COMMANDS.update).toBe(claudeCode().updateCommand);
   });
 
   it("only link to pages the main process may open", () => {
@@ -65,10 +63,6 @@ describe("the pinned numbers", () => {
 });
 
 describe("version helpers", () => {
-  it("compares dotted numbers part by part", () => {
-    expect([atLeast("2.1.315", "2.1.315"), atLeast("2.1.332", "2.1.315"), atLeast("2.1.290", "2.1.315"), atLeast("2.10.0", "2.9.9"), atLeast("2.38", "2.38.0"), atLeast("2.37.1", "2.38")]).toEqual([true, true, false, true, true, false]);
-  });
-
   it("finds the number in what a tool printed", () => {
     expect([numberIn("2.1.332"), numberIn("git version 2.47.1 (Apple Git-154)"), numberIn("git version unknown"), numberIn(undefined)]).toEqual(["2.1.332", "2.47.1", undefined, undefined]);
   });
@@ -81,10 +75,6 @@ describe("step 1: the AI CLI", () => {
     const row = first({});
     expect([row.mark.symbol, row.word, row.done]).toEqual(["✓", "Ready", true]);
     expect(textOf(row)).toBe("Claude Code 2.1.332 is installed and logged in.");
-  });
-
-  it("is ready at exactly the oldest version", () => {
-    expect(first({ health: health({ cli: claude({ version: "2.1.315" }) }) }).done).toBe(true);
   });
 
   it("is not installed: says so, links to the install page and has no command", () => {
@@ -106,28 +96,21 @@ describe("step 1: the AI CLI", () => {
     expect(textOf(first({ health: health({ cli: claude({ loggedIn: false, version: undefined }) }) }))).toMatch(/^Claude Code is installed but not logged in/);
   });
 
-  it("is too old: names both numbers and gives the update command", () => {
-    const row = first({ health: health({ cli: claude({ version: "2.1.290", message: "Claude Code 2.1.290 is older than 2.1.315. Steps that run commands will fail until you update it (for example with `claude update`)." }) }) });
-    expect([row.mark.symbol, row.word, row.command]).toEqual(["✕", "Too old", "claude update"]);
-    expect(textOf(row)).toBe("Claude Code 2.1.290 is too old. Tokama needs 2.1.315 or newer. Run this in a terminal:");
+  it("is ready for a logged-in, new enough Claude Code whatever message the engine sent: no sandbox problem blocks it", () => {
+    const row = first({ health: health({ cli: claude({ message: "Steps that run commands need bubblewrap and socat, and bwrap is missing or not working." }) }), mac: false });
+    expect([row.mark.symbol, row.word, row.done]).toEqual(["✓", "Ready", true]);
+    expect(textOf(row)).toBe("Claude Code 2.1.332 is installed and logged in.");
     expect(row.engineText).toBeUndefined();
   });
 
-  it("needs a fix when the sandbox cannot run: the engine's words as plain text, no command, no link", () => {
-    const message = "Steps that run commands need bubblewrap and socat for Claude Code's sandbox, and bwrap is missing or not working. Install them (Ubuntu: `sudo apt-get install bubblewrap socat`).";
-    const row = first({ health: health({ cli: claude({ message }) }), mac: false });
-    expect([row.mark.symbol, row.word, row.done]).toEqual(["✕", "Needs a fix", false]);
-    expect(textOf(row)).toBe("Claude Code 2.1.332 is installed and logged in, but its sandbox cannot run on this computer.");
+  it("needs a fix when the version cannot be read: the engine's words as plain text, no command, no link", () => {
+    const message = "Tokama could not read the Claude Code version, so steps will not run.";
+    const row = first({ health: health({ cli: claude({ version: undefined, message }) }) });
+    expect([row.word, row.done]).toEqual(["Needs a fix", false]);
+    expect(textOf(row)).toBe("Claude Code is installed and logged in, but Tokama cannot run it yet.");
     expect(row.engineText).toBe(message);
     expect(row.command).toBeUndefined();
     expect(row.action).toBeUndefined();
-    expect(row.detail.some((part) => typeof part === "object" && "link" in part)).toBe(false);
-  });
-
-  it("needs a fix, in other words, when the version cannot be read", () => {
-    const row = first({ health: health({ cli: claude({ version: undefined, message: "Tokama could not read the Claude Code version, so steps that run commands will not run." }) }) });
-    expect(row.word).toBe("Needs a fix");
-    expect(textOf(row)).toBe("Claude Code is installed and logged in, but Tokama cannot run it yet.");
   });
 
   it("is checking while Check again runs", () => {
@@ -158,8 +141,7 @@ describe("step 1: the AI CLI", () => {
     expect(aiCliBlock(health())).toBeUndefined();
     expect(aiCliBlock(health({ cli: claude({ installed: false, loggedIn: false }) }))).toBe("Not installed");
     expect(aiCliBlock(health({ cli: claude({ loggedIn: false }) }))).toBe("Logged out");
-    // Too old, or a sandbox that cannot run: work that runs no commands (a review) still runs, so only the row says so.
-    expect(aiCliBlock(health({ cli: claude({ version: "2.1.1" }) }))).toBeUndefined();
+    // A CLI the engine has words about: only its row says so.
     expect(aiCliBlock(health({ cli: claude({ message: "x" }) }))).toBeUndefined();
     // Not known yet: the engine answers a start for itself.
     expect(aiCliBlock(health({ cli: claude({ timedOut: true }) }))).toBeUndefined();

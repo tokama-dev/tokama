@@ -203,6 +203,8 @@ const AttemptEndedSchema = z.strictObject({
   opened: OpenedSchema.optional(),
   /** A line of the agent's output was too long to read and was skipped; set when it happened at least once in the attempt's call. */
   outputCut: z.literal(true).optional(),
+  /** On a step that may not edit: how many files its commands wrote that Tokama put back as they were. */
+  discarded: z.int().positive().optional(),
 });
 const StepEndedSchema = z.strictObject({ type: z.literal("step_ended"), stepId: StepIdSchema, result: StepResultSchema });
 /** The event's `at` is when the engine asked. */
@@ -401,6 +403,7 @@ export const AttemptRecordSchema = z.strictObject({
   said: SaidSchema.optional(),
   opened: OpenedSchema.optional(),
   outputCut: z.literal(true).optional(),
+  discarded: z.int().positive().optional(),
   processes: z.array(ProcessRecordSchema),
   checks: z.array(CheckRecordSchema),
   /** The latest setup run before the checks; kept apart so counts, risk and repeats read only real checks. */

@@ -65,22 +65,22 @@ const agent = (cliId: "ollama" | "claude-code"): Agent => ({
   cliId,
   ...(cliId === "ollama" ? { drivenBy: "claude-code" as const } : {}),
   model: "m",
-  limits: { edit: false, commands: [], web: false },
+  limits: { edit: false, shell: false, web: false },
   role: "You are Architect.",
   owner: { kind: "builtin" },
 }) as Agent;
 
 const ask = (picked: "read" | "edit" = "read", data: "none" | "repo-and-diff" = "none"): WorkflowRecord =>
   WorkflowRecordSchema.parse({
-    schemaVersion: 2,
+    schemaVersion: 3,
     ref: picked === "read" ? "builtin/ask" : "builtin/quick-fix",
     id: picked === "read" ? "ask" : "quick-fix",
     source: { kind: "builtin" },
     name: picked === "read" ? "Ask" : "Quick fix",
-    uses: { repos: { picked, named: [] }, connections: [], commands: [] },
+    uses: { repos: { picked, named: [] }, connections: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
     finish: picked === "read" ? ["findings"] : ["commit"],
-    steps: [{ id: "answer", name: "Answer", agentId: "architect", instructions: { text: "Answer the question." }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data, sees: [], connections: [], commands: [] }],
+    steps: [{ id: "answer", name: "Answer", agentId: "architect", instructions: { text: "Answer the question." }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data, sees: [], connections: [] }],
   });
 
 function engine(runtime: FakeRuntime, cli: "ollama" | "claude-code" = "ollama", overrides: Partial<RunLoopDeps> = {}): RunLoop {
@@ -175,8 +175,7 @@ describe("an Ask item that reads other repos", () => {
     expect(seen.schema).toBe("name varchar(40)\n");
     const call = runtime.calls[0]!.request;
     expect(call.cwd).toBe(seen.cwd);
-    expect(call.sandbox?.writableRoot).toBe(call.cwd);
-    expect(call.sandbox?.readOnlyRoots).toEqual(expect.arrayContaining(["orders-api", "payments-api", "inventory-service"].map((name) => join(call.cwd, name))));
+    expect(call).not.toHaveProperty("sandbox");
     expect(call.prompt).toContain("- orders-api/ (the repo this question was asked in; start here)\n- payments-api/\n- inventory-service/\n");
     expect(call.limits?.edit).toBe(false);
 
@@ -214,15 +213,6 @@ describe("an Ask item that reads other repos", () => {
     expect(readFileSync(join(repos.get("payments-api")!.path, "db", "schema.sql"), "utf8")).toBe("name varchar(40)\n");
   });
 
-  it("makes the item's own worktree read-only for commands too, so no repo can be written", SLOW, async () => {
-    const runtime = fakeRuntime([says("ok")]);
-    const loop = engine(runtime);
-    const id = await start(loop, [await readRef("payments-api")]);
-    const { cwd, sandbox } = runtime.calls[0]!.request;
-    expect(sandbox?.readOnlyRoots).toContain(join(cwd, "orders-api"));
-    expect(item(id).outcome?.kind).toBe("done");
-  });
-
   it("removes the copies an ended item still has when the engine starts again", SLOW, async () => {
     const read = await readRef("payments-api");
     const runtime = fakeRuntime([says("fine")]);
@@ -256,9 +246,22 @@ describe("an Ask item that reads other repos", () => {
   // A done item whose own worktree is still there, with a changed copy made again by hand.
   async function changedCopyOfDoneItem(logs: string[]) {
     const read = await readRef("payments-api");
-    const loop = engine(fakeRuntime([edits({ "orders-api/src/order.ts": "export const name = 2;\n" })]), "ollama", { log: (line) => logs.push(line) });
+    // What a step that may not edit wrote is put back, and an item with nothing changed has its worktree
+    // removed. A file the engineer adds while the item ends keeps the worktree, as it is added here.
+    let added = false;
+    const engineerAdds: Git = {
+      ...git,
+      async diffFiles(repo, from, to) {
+        const found = await git.diffFiles(repo, from, to);
+        if (added || !found.ok) return found;
+        added = true;
+        writeFileSync(join(repo, "engineer-note.txt"), "mine\n");
+        return { ...found, value: [...found.value, { status: "A", path: "engineer-note.txt", added: 1, removed: 0 }] };
+      },
+    };
+    const loop = engine(fakeRuntime([says("fine")]), "ollama", { log: (line) => logs.push(line), git: engineerAdds });
     const id = await start(loop, [read]);
-    expect(item(id).outcome?.kind).toBe("done");
+    expect(item(id).outcome).toMatchObject({ kind: "done", detail: expect.stringContaining("1 file changed") });
     const folder = itemFolder(id);
     const copy = { repoPath: repos.get("payments-api")!.path, path: readCopyPath(folder, "payments-api"), commit: read.commit };
     expect((await createReadCopy(git, copy, { fresh: true })).ok).toBe(true);
@@ -530,7 +533,7 @@ describe("an Ask item that reads other repos", () => {
     const id = await start(loop, []);
     const call = runtime.calls[0]!.request;
     expect(call.cwd).toBe(join(repos.get("orders-api")!.path, ...item(id).worktrees[0]!.dir.split("/")));
-    expect(call.sandbox?.readOnlyRoots).toEqual([]);
+    expect(call).not.toHaveProperty("sandbox");
     expect(call.prompt).not.toContain("working folder");
     expect(item(id)).not.toHaveProperty("reads");
     expect(item(id).worktrees[0]).not.toHaveProperty("baseBranch");

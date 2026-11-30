@@ -71,10 +71,10 @@ describe("validateWorkflow: a valid workflow", () => {
   it("fills the defaults and reads instruction files", async () => {
     const workflow = await record(BASE);
     expect(workflow).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: 3,
       ref: "orders-api/sample",
       id: "sample",
-      uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+      uses: { repos: { picked: "edit", named: [] }, connections: [] },
       start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
       finish: ["commit"],
     });
@@ -90,7 +90,6 @@ describe("validateWorkflow: a valid workflow", () => {
       data: "repo-and-diff",
       sees: [],
       connections: [],
-      commands: [],
     });
     expect(workflow.steps[1]).toMatchObject({
       instructions: { text: "Review the diff." },
@@ -628,7 +627,7 @@ ${cloud}finish: [commit]
 });
 
 describe("uses.commands", () => {
-  const AGENT_FILE = "Remove it; the commands an agent may run are set in its agent file.";
+  const AGENT_FILE = "Remove it; whether an agent may run commands is set in its agent file (`shell:`).";
 
   it("refuses a workflow that lists commands, with the line of the field", async () => {
     expect(await problems(edit("  repos: edit\n", "  repos: edit\n  commands: [gh, az boards]\n"))).toEqual([
@@ -642,9 +641,10 @@ describe("uses.commands", () => {
     ]);
   });
 
-  it("gives every step an empty command list", async () => {
-    expect((await record(BASE)).uses.commands).toEqual([]);
-    expect((await record(BASE)).steps.map((step) => step.commands)).toEqual([[], []]);
+  it("gives the record and its steps no command list: the agent file decides", async () => {
+    const built = await record(BASE);
+    expect(built.uses).not.toHaveProperty("commands");
+    for (const step of built.steps) expect(step).not.toHaveProperty("commands");
   });
 });
 

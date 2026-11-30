@@ -76,8 +76,8 @@
   color: var(--fail);
 }
 
-.agent-row-line .cx-mark {
-  vertical-align: middle;
+.agent-row-warn {
+  color: var(--warn);
 }
 
 .agent-row-flag,
@@ -111,8 +111,7 @@
 }
 
 .agents-problems ul,
-.agent-problems,
-.agent-notes {
+.agent-problems {
   margin: 0;
   padding-left: var(--space-18);
 }
@@ -245,8 +244,8 @@
   white-space: normal;
 }
 
-.agent-notes {
-  margin-top: var(--space-4);
+.agent-help {
+  margin: var(--space-4) 0 0;
   font-size: var(--text-base);
   color: var(--muted);
 }

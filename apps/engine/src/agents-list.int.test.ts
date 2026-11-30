@@ -80,7 +80,7 @@ describe("agents_list", () => {
       ["triager", "Triager", { kind: "repo", repoId: "ledger-api" }, "ledger-api/.tokama/agents/triager.md"],
     ]);
     expect(agents.find((agent) => agent.id === "reviewer")).toMatchObject({ replacesBuiltin: true, cliId: "ollama", drivenBy: "claude-code", runsOn: "local", model: "qwen3-coder:30b" });
-    expect(agents.find((agent) => agent.id === "scribe")).toMatchObject({ role: "Write <b>docs</b>.", limits: { edit: true, commands: [], web: false } });
+    expect(agents.find((agent) => agent.id === "scribe")).toMatchObject({ role: "Write <b>docs</b>.", limits: { edit: true, shell: true, web: true } });
     expect(broken).toEqual([
       {
         id: "broken",
@@ -111,17 +111,21 @@ describe("agents_list", () => {
     expect(JSON.stringify(data)).not.toContain(root);
   });
 
-  it("keeps the reply valid for a file with 150 commands and 80 problems, and says how many were left out", async () => {
+  it("lists the shell and web switches of a file, and a file that still has a commands list as broken", async () => {
     const { home, client } = await setUp();
-    const commands = Array.from({ length: 150 }, (_, i) => `  - tool${i} run`).join("\n");
-    write(join(home, "agents"), "many.md", agentFile("Many", { tools: "edit" }).replace("tools: edit\n", `tools: edit\ncommands:\n${commands}\n`));
+    write(join(home, "agents"), "quiet.md", agentFile("Quiet").replace("tools: read-only\n", "tools: read-only\nshell: false\nweb: false\n"));
+    write(join(home, "agents"), "old.md", agentFile("Old", { tools: "edit" }).replace("tools: edit\n", "tools: edit\ncommands:\n  - pnpm test\n"));
+    const data = await list(client);
+    expect(data.agents.find((agent) => agent.id === "quiet")?.limits).toEqual({ edit: false, shell: false, web: false });
+    expect(data.agents.find((agent) => agent.id === "old")).toBeUndefined();
+    expect(data.broken.find((entry) => entry.id === "old")?.problems.join(" ")).toContain("`commands:` is no longer read. Use `shell: true` or `shell: false`.");
+  });
+
+  it("keeps the reply valid for a file with 80 problems, and says how many were left out", async () => {
+    const { home, client } = await setUp();
     const unknown = Array.from({ length: 80 }, (_, i) => `field${i}: 1`).join("\n");
     write(join(home, "agents"), "noisy.md", agentFile("Noisy").replace("tools: read-only\n", `tools: read-only\n${unknown}\n`));
     const data = await list(client);
-    const many = data.agents.find((agent) => agent.id === "many");
-    expect(many?.limits.commands).toHaveLength(100);
-    expect(many?.limits.commands.at(-2)).toBe("tool98 run");
-    expect(many?.limits.commands.at(-1)).toBe("+51 more");
     const noisy = data.broken.find((entry) => entry.id === "noisy");
     expect(noisy?.problems).toHaveLength(50);
     expect(noisy?.problems.at(-1)).toMatch(/^\+\d+ more$/);

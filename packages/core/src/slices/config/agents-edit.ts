@@ -27,7 +27,7 @@ export interface AgentEditOptions {
   /** Tokama's home folder (`~/.tokama`). */
   readonly tokamaHome: string;
   /** The AI CLIs this build can run, for the CLI to pick and what each cannot run. */
-  readonly adapters: readonly Pick<AiCliAdapter, "id" | "name" | "limitsProblem">[];
+  readonly adapters: readonly Pick<AiCliAdapter, "id" | "name" | "plainProblem">[];
 }
 
 export interface SetAgentToolInput {
@@ -137,8 +137,8 @@ export async function setAgentTool(options: AgentEditOptions, input: SetAgentToo
   if (!found.ok) return found;
   const { agent } = found.value;
   if (agent.cliId === "ollama" || agent.drivenBy !== undefined) return invalid(`The agent ${id} runs a local model (ollama). Change its file by hand: ${sourceOf(id)}.`);
-  const limits = adapter.limitsProblem?.(agent.limits, { plain: id === "helper" });
-  if (limits !== undefined) return invalid(limits);
+  const plain = id === "helper" ? adapter.plainProblem : undefined;
+  if (plain !== undefined) return invalid(plain);
 
   const text = withTool(found.value.text, input.cliId, model);
   if (text === undefined) return invalid(`${sourceOf(id)} has no plain "runs_on: ..." and "model: ..." lines, so Tokama can't change it. Change the file by hand.`);
@@ -164,7 +164,7 @@ export async function setAgentTool(options: AgentEditOptions, input: SetAgentToo
 
 /** Everything of the two agents but the CLI and the model. */
 function sameAgent(a: Agent, b: Agent): boolean {
-  return a.name === b.name && a.role === b.role && a.icon === b.icon && a.drivenBy === b.drivenBy && a.limits.edit === b.limits.edit && a.limits.web === b.limits.web && JSON.stringify(a.limits.commands) === JSON.stringify(b.limits.commands);
+  return a.name === b.name && a.role === b.role && a.icon === b.icon && a.drivenBy === b.drivenBy && a.limits.edit === b.limits.edit && a.limits.web === b.limits.web && a.limits.shell === b.limits.shell;
 }
 
 /** Deletes the personal file of a built-in agent, so the built-in is used again. */

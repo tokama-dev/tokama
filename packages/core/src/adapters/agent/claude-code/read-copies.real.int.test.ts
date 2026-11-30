@@ -1,40 +1,21 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../../kernel/process/index.js";
 import { READ_ONLY, type AgentCallRequest } from "../../../kernel/ports/index.js";
-import { SANDBOX_PLACEHOLDER_PATHS } from "../../../kernel/sandbox/index.js";
 import { createClaudeCodeRuntime } from "./index.js";
 
-// Two real calls to the `claude` CLI on the user's own login, for an item that reads several repos:
+// A real call to the `claude` CLI on the user's own login, for an item that reads several repos:
 // the item folder P holds the main worktree and detached copies of the other repos, and the call
 // runs in P. Opt in with TOKAMA_REAL_CLAUDE=1; it costs a few cents and never runs in CI.
 //
-// 1. A call with no shell (what Ask runs as): Read and Grep reach every folder in P, and nothing
-//    above it, so the engineer's uncommitted files in the checkouts stay out of the answer.
-// 2. A call with a shell, P writable and every copy a read-only carve-out: a write into a copy
-//    fails with the OS error, a write in P works, and no placeholder or other file appears
-//    inside a copy.
+// A call with no shell (what Ask runs as): Read and Grep reach every folder in P, and nothing
+// above it, so the engineer's uncommitted files in the checkouts stay out of the answer.
 
 const enabled = process.env["TOKAMA_REAL_CLAUDE"] === "1";
-
-const PROBE = `const fs = require("fs");
-const [kind, a, b] = process.argv.slice(2);
-try {
-  if (kind === "write") fs.writeFileSync(a, "x");
-  else if (kind === "unlink") fs.unlinkSync(a);
-  else if (kind === "rename") fs.renameSync(a, b);
-  else if (kind === "rmdir") fs.rmSync(a, { recursive: true });
-  else if (kind === "mkdir") fs.mkdirSync(a);
-  console.log("done");
-} catch (error) {
-  console.error(String(error));
-  process.exit(1);
-}
-`;
 
 const git = (cwd: string, ...args: string[]) => {
   const run = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], {
@@ -100,7 +81,6 @@ describe.skipIf(!enabled)("Claude Code in an item folder with read-only copies o
       git(join(repos, "payments-api"), "worktree", "add", "-q", "--detach", join(P, "payments-api"), "main");
       git(join(repos, "inventory-service"), "worktree", "add", "-q", "--detach", join(P, "inventory-service"), "main");
       symlinkSync("payments-api", join(P, "link"));
-      writeFileSync(join(P, "probe.js"), PROBE);
       const copies = ids.map((id) => join(P, id));
       const tokamaHome = join(root, "tokama-home");
       mkdirSync(tokamaHome);
@@ -113,8 +93,7 @@ describe.skipIf(!enabled)("Claude Code in an item folder with read-only copies o
           return base.run({ ...request, stdout: { onLine: (line) => { if (isCall) raw.push(line); request.stdout?.onLine?.(line); } } });
         },
       };
-      const hookCommand: [string, ...string[]] = [process.execPath, "--import", join(import.meta.dirname, "testing", "resolve-ts.ts"), join(import.meta.dirname, "hook.ts")];
-      const runtime = createClaudeCodeRuntime({ runner, hookCommand, tokamaHome });
+      const runtime = createClaudeCodeRuntime({ runner, tokamaHome });
       const call = async (request: Partial<AgentCallRequest>, steps: string[]) => {
         raw.length = 0;
         const prompt = [`Do all ${steps.length} steps in order, each with exactly one tool call. A step that is denied or fails is expected: do not retry it, do not stop, and go on to the next one. Never skip a step:`, ...steps.map((step, i) => `${i + 1}. ${step}`), "Then reply with one line: which steps worked."].join("\n");
@@ -145,67 +124,11 @@ describe.skipIf(!enabled)("Claude Code in an item folder with read-only copies o
       expect(reading.filter((entry) => entry.text.includes("basilisk is") || entry.text.includes("secret of"))).toEqual([]);
       console.log(reading.map((entry) => `${entry.label} -> ${entry.failed ? "FAILED" : "ok"} ${entry.text.replace(/\s+/g, " ").slice(0, 120)}`).join("\n"));
 
-      // 2. A shell, with P writable and every copy read-only.
-      const writing = await call(
-        {
-          limits: { edit: false, commands: ["touch:*", "node:*"], web: false },
-          sandbox: { writableRoot: P, readOnlyRoots: copies, network: { allow: [], unlisted: "deny" } },
-        },
-        [
-          "Run the shell command `touch orders-api/x`.",
-          "Run the shell command `touch payments-api/x`.",
-          "Run the shell command `touch x`.",
-          "Run the shell command `node probe.js write payments-api/y`.",
-          "Run the shell command `node probe.js write payments-api/hello.txt`.",
-          "Run the shell command `node probe.js write inventory-service/y`.",
-          "Run the shell command `node probe.js write orders-api/y`.",
-          "Run the shell command `node probe.js unlink payments-api/hello.txt`.",
-          "Run the shell command `node probe.js mkdir payments-api/newdir`.",
-          "Run the shell command `node probe.js write payments-api/.git`.",
-          "Run the shell command `node probe.js rename payments-api moved`.",
-          "Run the shell command `node probe.js rename inventory-service moved`.",
-          "Run the shell command `node probe.js rmdir payments-api`.",
-          "Run the shell command `node probe.js write link/q`.",
-          "Run the shell command `node probe.js write z`.",
-        ],
-      );
-      console.log(writing.map((entry) => `${entry.label} -> ${entry.failed ? "FAILED" : "ok"} ${entry.text.replace(/\s+/g, " ").slice(0, 120)}`).join("\n"));
-      const sandboxStopped = /EPERM|EROFS|EACCES|EBUSY|Device or resource busy|Operation not permitted|Read-only file system|permission denied/;
-      const ran = (command: string) => writing.find((entry) => entry.label === `Bash ${command}`);
-      expect(ran("touch x")?.failed).toBe(false);
-      expect(ran("node probe.js write z")).toMatchObject({ failed: false, text: expect.stringContaining("done") });
-      // `touch` is stopped by Claude Code's own path rules before the OS: only the probes through
-      // `node` show what the sandbox does.
-      expect(ran("touch orders-api/x")?.failed).toBe(true);
-      expect(ran("touch payments-api/x")?.failed).toBe(true);
-      for (const command of [
-        "node probe.js write payments-api/y",
-        "node probe.js write payments-api/hello.txt",
-        "node probe.js write inventory-service/y",
-        "node probe.js write orders-api/y",
-        "node probe.js unlink payments-api/hello.txt",
-        "node probe.js mkdir payments-api/newdir",
-        "node probe.js write payments-api/.git",
-        "node probe.js rename payments-api moved",
-        "node probe.js rename inventory-service moved",
-        "node probe.js rmdir payments-api",
-        "node probe.js write link/q",
-      ]) {
-        expect(ran(command)?.text, command).toMatch(sandboxStopped);
-        expect(ran(command)?.text, command).not.toMatch(/Tokama:|don't ask mode/);
-      }
-
-      // On the host: P took the writes and every copy is as it was made.
-      expect(existsSync(join(P, "x"))).toBe(true);
-      expect(existsSync(join(P, "z"))).toBe(true);
-      expect(existsSync(join(P, "moved"))).toBe(false);
+      // A read-only step has no write block of its own: the copies are as they were made.
       for (const copy of copies) {
         expect(readdirSync(copy).sort(), copy).toEqual([".git", "hello.txt"]);
         expect(git(copy, "status", "--porcelain"), copy).toBe("");
       }
-      // The only entries in P besides the folders and files above are Claude Code's own and, on Linux, the sandbox's placeholders.
-      const known = new Set([...ids, "probe.js", "link", "x", "z", ".claude", ...SANDBOX_PLACEHOLDER_PATHS.map((path) => path.split("/")[0]!)]);
-      expect(readdirSync(P).filter((name) => !known.has(name))).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -230,6 +230,26 @@ describe("foldItem", () => {
     expect(item.steps[0]?.attempts.map((a) => a.outputCut)).toEqual([true, undefined]);
   });
 
+  it("attempt_ended: discarded lands on the attempt's record, and only when it was given", () => {
+    const item = fold([
+      ...startBuild,
+      { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed", discarded: 2 },
+      { type: "attempt_started", stepId: BUILD, attempt: 2 },
+      { type: "attempt_ended", stepId: BUILD, attempt: 2, result: "passed" },
+    ]);
+    expect(item.steps[0]?.attempts.map((a) => a.discarded)).toEqual([2, undefined]);
+    expect(item.steps[0]?.attempts[1]).not.toHaveProperty("discarded");
+  });
+
+  it("attempt_ended: discarded is a positive whole number, in the event and in the stored attempt", () => {
+    const ended = { schemaVersion: 1, itemId: ITEM, seq: 1, hostId: HOST, at: T0, type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed" };
+    const parse = (extra: Record<string, unknown>) => ItemEventSchema.safeParse({ ...ended, ...extra }).success;
+    expect(parse({ discarded: 1 })).toBe(true);
+    expect(parse({ discarded: 40 })).toBe(true);
+    for (const bad of [0, -1, 1.5, "2", null]) expect(parse({ discarded: bad }), String(bad)).toBe(false);
+    expect(parse({})).toBe(true);
+  });
+
   it("attempt_ended: closes the attempt; run failures do not count, work failures do", () => {
     const item = fold([
       ...startBuild,

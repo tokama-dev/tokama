@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -8,8 +7,7 @@ import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
 import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
-import { COMMAND_LIST_PROBLEM } from "./args.js";
-import { createCodexCliRuntime, type CodexCliOptions } from "./runtime.js";
+import { createCodexCliRuntime, OWN_CONFIG_NOTE, type CodexCliOptions } from "./runtime.js";
 import { UPDATE_COMMAND } from "./version.js";
 
 // Runs the adapter against testing/fake-codex.ts through the real process runner and the real
@@ -46,8 +44,10 @@ afterEach(() => {
 });
 
 const request = (prompt: string, extra: Partial<AgentCallRequest> = {}): AgentCallRequest => ({ model: "gpt-6.2-sol", prompt, cwd: dir, timeoutMs: 60_000, ...extra });
-const editing = (prompt: string, extra: Partial<AgentCallRequest> = {}): AgentCallRequest =>
-  request(prompt, { limits: { edit: true, commands: [], web: false }, sandbox: { writableRoot: dir, readOnlyRoots: [], network: { allow: [], unlisted: "deny" } }, ...extra });
+const editing = (prompt: string, extra: Partial<AgentCallRequest> = {}): AgentCallRequest => request(prompt, { limits: { edit: true, shell: true, web: false }, ...extra });
+/** The argv and environment names the fake CLI saw. */
+const seenBy = (events: AgentCallEvent[]) => JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { argv: string[]; cwd: string; env: string[] };
+const filesystemOf = (argv: string[]) => argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
 
 async function collect(stream: AsyncIterable<AgentCallEvent>): Promise<AgentCallEvent[]> {
   const events: AgentCallEvent[] = [];
@@ -122,93 +122,87 @@ describe("createCodexCliRuntime: calls", () => {
     expect(endOf(await run(limited, request("read-only")))).not.toHaveProperty("outputCut");
   });
 
-  it("runs an editing call, and starts the CLI in the working folder with its own temp folder, removed afterwards", SLOW, async () => {
-    // The call makes its temp folder in the system temp folder, which tests running at the same time also use.
-    // Pointing it at a folder of this test alone keeps their folders out of the listing.
-    const own = join(dir, "tmp");
-    mkdirSync(own);
-    const outer = process.env["TMPDIR"];
-    process.env["TMPDIR"] = own;
-    let events: AgentCallEvent[];
-    try {
-      events = await run(runtime({ CODEX_HOME: "/codex-home" }), editing("echo", { role: "Be careful." }));
-    } finally {
-      if (outer === undefined) delete process.env["TMPDIR"];
-      else process.env["TMPDIR"] = outer;
-    }
-    const said = events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("");
-    const seen = JSON.parse(said) as { argv: string[]; cwd: string; env: string[]; tmpdir: string };
+  it("runs an editing call and starts the CLI in the working folder with the person's own setup", SLOW, async () => {
+    const events = await run(runtime({ CODEX_HOME: "/codex-home" }), editing("echo", { role: "Be careful." }));
+    const seen = seenBy(events);
     expect(endOf(events).outcome).toBe("completed");
+    expect(seen.cwd).toMatch(new RegExp(`${dir.split("/").at(-1) ?? ""}$`));
     expect(seen.argv).toContain("--no-daemon");
-    expect(seen.argv).toContain("--ignore-user-config");
+    expect(seen.argv).not.toContain("--ignore-user-config");
     expect(seen.argv.at(-1)).toBe("-");
     expect(seen.argv.some((word) => word.startsWith("developer_instructions="))).toBe(true);
-    expect(seen.env).toEqual(expect.arrayContaining(["CODEX_HOME", "PATH", "TMPDIR"]));
+    expect(seen.argv).toContain('permissions.tokama.extends=":workspace"');
+    expect(seen.argv).toContain("permissions.tokama.network.enabled=true");
+    expect(seen.env).toEqual(expect.arrayContaining(["CODEX_HOME", "PATH"]));
     expect(seen.env).not.toContain("OPENAI_API_KEY");
-    expect(seen.tmpdir.startsWith(join(realpathSync(own), "tokama-codex-"))).toBe(true);
-    expect(seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem="))).toContain(`"${seen.tmpdir}"="write"`);
-    expect(existsSync(seen.tmpdir)).toBe(false);
-    expect(readdirSync(own)).toEqual([]);
   });
 
-  it("closes Codex's own folder to commands, besides the folders it is given", SLOW, async () => {
-    const events = await run(runtime({ CODEX_HOME: "/elsewhere/codex-home" }, { closedDirs: ["/run/engine"] }), request("echo"));
-    const seen = JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { argv: string[] };
-    const filesystem = seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
-    expect(filesystem).toContain('"/elsewhere/codex-home"="none"');
-    expect(filesystem).toContain('"/run/engine"="none"');
+  it("gives each call a temp folder of its own as TMPDIR, and deletes it after the call", SLOW, async () => {
+    const seenTmp = async () => (JSON.parse((await run(runtime(), editing("echo"))).flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { tmpdir: string | null }).tmpdir;
+    const first = await seenTmp();
+    const second = await seenTmp();
+    for (const folder of [first, second]) expect(folder).toMatch(/tokama-codex-/);
+    expect(first).not.toBe(second);
+    for (const folder of [first, second]) expect(existsSync(folder ?? "")).toBe(false);
   });
 
-  it("closes the environment files of the repo a linked worktree belongs to, and of no repo for a plain folder", SLOW, async () => {
-    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
-    const repo = join(dir, "repo");
-    mkdirSync(repo);
-    git(repo, "init", "-q", "-b", "main");
-    git(repo, "commit", "-q", "--allow-empty", "-m", "seed");
-    const worktree = join(repo, ".tokama", "wt", "item");
-    git(repo, "worktree", "add", "-q", "-b", "item", worktree);
-    const filesystemOf = async (cwd: string) => {
-      const events = await run(runtime(), request("echo", { cwd }));
-      const seen = JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { argv: string[] };
-      return seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
-    };
-    const real = realpathSync(repo);
-    expect(await filesystemOf(worktree)).toContain(`"${real}/**/.env.*"="none"`);
-    expect(await filesystemOf(repo)).toContain(`"${real}/**/*.env"="none"`);
-    expect(await filesystemOf(dir)).not.toContain(`"${real}/`);
+  it("closes Tokama's folder and the folders it is given to commands, and no other", SLOW, async () => {
+    const events = await run(runtime({ CODEX_HOME: "/elsewhere/codex-home" }, { tokamaHome: "/srv/northwind/.tokama", closedDirs: ["/run/engine"] }), request("echo"));
+    expect(filesystemOf(seenBy(events).argv)).toBe('permissions.tokama.filesystem={"/srv/northwind/.tokama"="none","/run/engine"="none",":slash_tmp"="read"}');
   });
 
-  it("closes the environment files of every repo the engine knows, read at each call", SLOW, async () => {
-    let repos = ["/repos/orders-api"];
-    const rt = runtime(undefined, { repoRoots: () => repos });
-    const filesystem = async () => {
-      const events = await run(rt, request("echo"));
-      const seen = JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { argv: string[] };
-      return seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
-    };
-    expect(await filesystem()).toContain('"/repos/orders-api/**/.env.*"="none"');
-    repos = ["/repos/orders-api", "/repos/billing"];
-    expect(await filesystem()).toContain('"/repos/billing/**/*.env"="none"');
-  });
-
-  it("leaves out, and logs, another repo whose path has a glob character, instead of failing every call", SLOW, async () => {
-    const logged: string[] = [];
-    const rt = runtime(undefined, { repoRoots: () => ["/repos/[client]/api", "/repos/billing"], log: (message) => logged.push(message) });
-    const events = await run(rt, request("echo"));
-    expect(endOf(events).outcome).toBe("completed");
-    const seen = JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { argv: string[] };
-    const filesystem = seen.argv.find((word) => word.startsWith("permissions.tokama.filesystem=")) ?? "";
-    expect(filesystem).toContain('"/repos/billing/**/*.env"="none"');
-    expect(filesystem).not.toContain("[client]");
-    expect(logged).toEqual([expect.stringContaining("/repos/[client]/api")]);
-  });
-
-  it("refuses a call in a repo whose own path has a glob character, with the reason", SLOW, async () => {
-    const odd = join(dir, "repo[1]");
-    mkdirSync(odd);
-    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: odd });
-    const end = endOf(await run(runtime(), request("echo", { cwd: odd })));
+  it("refuses a call whose closed folder has a glob character, with the reason", SLOW, async () => {
+    const end = endOf(await run(runtime(undefined, { closedDirs: ["/run/engine[1]"] }), request("echo")));
     expect(end).toMatchObject({ outcome: "failed", error: expect.stringContaining("glob character") });
+  });
+
+  describe("the person's own setup", () => {
+    it("is on by default and when on: the CLI loads the person's config", SLOW, async () => {
+      for (const options of [{}, { ownSetup: () => true }]) {
+        expect(seenBy(await run(runtime(undefined, options), request("echo"))).argv).not.toContain("--ignore-user-config");
+      }
+    });
+
+    it("is read at each call, and off adds --ignore-user-config", SLOW, async () => {
+      let own = true;
+      const rt = runtime(undefined, { ownSetup: () => own });
+      expect(seenBy(await run(rt, request("echo"))).argv).not.toContain("--ignore-user-config");
+      own = false;
+      expect(seenBy(await run(rt, request("echo"))).argv).toContain("--ignore-user-config");
+    });
+
+    it("adds the note to a crash error that names the config or the model, while on", SLOW, async () => {
+      const end = endOf(await run(runtime(), request("crash-model")));
+      expect(end).toMatchObject({ outcome: "failed", errorKind: "crash", error: `Error: model gpt-6.2-sol is not available on this account ${OWN_CONFIG_NOTE}` });
+      expect(OWN_CONFIG_NOTE).toBe("Codex CLI loads your own config (~/.codex/config.toml).");
+    });
+
+    it("does not add the note when the setup is off", SLOW, async () => {
+      const end = endOf(await run(runtime(undefined, { ownSetup: () => false }), request("crash-model")));
+      expect(end).toMatchObject({ outcome: "failed", errorKind: "crash", error: "Error: model gpt-6.2-sol is not available on this account" });
+    });
+
+    it("does not add the note to a crash that names neither", SLOW, async () => {
+      const end = endOf(await run(runtime(), request("crash")));
+      expect(end).toMatchObject({ outcome: "failed", error: "Error: something broke" });
+    });
+
+    it("shows Codex's own line for an unknown config field while on, and the update text while off", SLOW, async () => {
+      const on = endOf(await run(runtime(), request("unknown-config")));
+      expect(on).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("Error loading config.toml: unknown configuration field `permissions`") });
+      expect(on.error).toContain(OWN_CONFIG_NOTE);
+      expect(on.error).not.toContain(UPDATE_COMMAND);
+      const off = endOf(await run(runtime(undefined, { ownSetup: () => false }), request("unknown-config")));
+      expect(off).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining(UPDATE_COMMAND) });
+      expect(off.error).not.toContain(OWN_CONFIG_NOTE);
+    });
+
+    it("tells the person to update Codex CLI for an unknown option, whatever the setup", SLOW, async () => {
+      for (const own of [true, false]) {
+        const end = endOf(await run(runtime(undefined, { ownSetup: () => own }), request("unknown-option")));
+        expect(end).toMatchObject({ outcome: "failed", errorKind: "crash", error: `Update Codex CLI (for example with \`${UPDATE_COMMAND}\`), then try again.` });
+      }
+    });
   });
 
   it("refuses a call that must answer from its prompt alone (a helper), before any check", SLOW, async () => {
@@ -225,11 +219,6 @@ describe("createCodexCliRuntime: calls", () => {
     expect(endOf(await run(runtime(), request("crash")))).toMatchObject({ outcome: "failed", errorKind: "crash", error: "Error: something broke" });
   });
 
-  it("tells a Codex that is too old for a setting to update", SLOW, async () => {
-    const end = endOf(await run(runtime(), request("unknown-config")));
-    expect(end).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining(UPDATE_COMMAND) });
-  });
-
   it("stops and fails a call whose stream has an error event before the turn started", SLOW, async () => {
     const started = Date.now();
     const end = endOf(await run(runtime(), request("error-before-turn")));
@@ -243,20 +232,43 @@ describe("createCodexCliRuntime: calls", () => {
 
   it("stops and fails a call that searched the web in a step with web search off", SLOW, async () => {
     expect(endOf(await run(runtime(), request("web-search")))).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("web search turned off") });
-    expect(endOf(await run(runtime(), request("web-search", { limits: { edit: false, commands: [], web: true } }))).outcome).toBe("completed");
+    expect(endOf(await run(runtime(), request("web-search", { limits: { edit: false, shell: true, web: true } }))).outcome).toBe("completed");
+  });
+});
+
+describe("createCodexCliRuntime: the executable", () => {
+  // A script named `codex` in a folder of the PATH, with `second` as its second line (the wrapper mark, or not).
+  const script = (folder: string, second: string) => {
+    mkdirSync(folder);
+    const file = join(folder, "codex");
+    const name = folder.split("/").at(-1) ?? "";
+    writeFileSync(
+      file,
+      `#!/bin/sh\n${second}\nfor word in "$@"; do if [ "$word" = "--version" ]; then echo "codex-cli 0.172.0"; exit 0; fi; done\ncat >/dev/null\necho '{"type":"thread.started","thread_id":"t"}'\necho '{"type":"turn.started"}'\necho '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"from ${name}"}}'\necho '{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0}}'\n`,
+    );
+    chmodSync(file, 0o755);
+  };
+  const bare = (path: string) => createCodexCliRuntime({ env: { PATH: path }, sandboxCheck: READY, runner: createProcessRunner({ killGraceMs: 200, drainMs: 500 }) });
+
+  it("starts the first `codex` on the PATH that is not an agent wrapper script", SLOW, async () => {
+    script(join(dir, "wrapper-bin"), "# Superset agent-wrapper v5");
+    script(join(dir, "real-bin"), "# the CLI");
+    const events = await run(bare(`${join(dir, "wrapper-bin")}:${join(dir, "real-bin")}`), request("x"));
+    expect(endOf(events)).toMatchObject({ outcome: "completed" });
+    expect(JSON.stringify(events)).toContain("from real-bin");
+  });
+
+  it("refuses the call when every `codex` on the PATH is an agent wrapper script, and runs nothing", SLOW, async () => {
+    script(join(dir, "wrapper-bin"), "# Superset agent-wrapper v5");
+    const events = await run(bare(join(dir, "wrapper-bin")), request("x"));
+    expect(events.map((event) => event.type)).toEqual(["end"]);
+    expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringMatching(/Every `codex` on the PATH is an agent wrapper script.*Put the real codex on the PATH/) });
   });
 });
 
 describe("createCodexCliRuntime: refusals", () => {
-  it("refuses a call without a timeout, and a list of commands", SLOW, async () => {
+  it("refuses a call without a timeout", SLOW, async () => {
     expect(endOf(await run(runtime(), { model: "m", prompt: "read-only", cwd: dir }))).toMatchObject({ outcome: "failed", error: "a Codex CLI call needs timeoutMs" });
-    expect(endOf(await run(runtime(), request("read-only", { limits: { edit: false, commands: ["npm test:*"], web: false } })))).toMatchObject({ outcome: "failed", error: COMMAND_LIST_PROBLEM });
-  });
-
-  it("refuses a call that edits without a sandbox, or with a writable folder other than its own", SLOW, async () => {
-    expect(endOf(await run(runtime(), request("read-only", { limits: { edit: true, commands: [], web: false } })))).toMatchObject({ outcome: "failed", error: expect.stringContaining("will not let Codex CLI edit files") });
-    const elsewhere = editing("read-only", { sandbox: { writableRoot: tmpdir(), readOnlyRoots: [], network: { allow: [], unlisted: "deny" } } });
-    expect(endOf(await run(runtime(), elsewhere))).toMatchObject({ outcome: "failed", error: expect.stringContaining("writable folder must be the folder the call runs in") });
   });
 
   it("names a Codex CLI that is not installed", SLOW, async () => {
@@ -281,11 +293,26 @@ describe("createCodexCliRuntime: refusals", () => {
     expect(endOf(await run(rt, request("read-only")))).toMatchObject({ outcome: "failed", problem: "sandbox_refused", error: "Codex CLI's sandbox does not run a command on this machine. Allow it: https://tokama.dev/docs/linux-sandbox Then retry the step." });
     ok = true;
     expect(endOf(await run(rt, request("read-only"))).outcome).toBe("completed");
-    // A pass is kept for the same profile and version; the other profile is checked on its own.
+    // A pass is kept for the same version, for every step: there is one profile to check.
     expect(endOf(await run(rt, request("read-only"))).outcome).toBe("completed");
-    expect(calls).toBe(2);
     expect(endOf(await run(rt, editing("read-only"))).outcome).toBe("completed");
-    expect(calls).toBe(3);
+    expect(calls).toBe(2);
+  });
+
+  it("checks the profile with a shell for every step, whatever its limits say", SLOW, async () => {
+    const shells: boolean[] = [];
+    const rt = runtime(undefined, { sandboxCheck: async (shell) => (shells.push(shell), { ok: true }) });
+    await run(rt, request("read-only"));
+    expect(shells).toEqual([true]);
+  });
+
+  it("runs a step with the shell off as one with it on, and checks the profile with a shell", SLOW, async () => {
+    const shells: boolean[] = [];
+    const rt = runtime(undefined, { sandboxCheck: async (shell) => (shells.push(shell), { ok: true }) });
+    const events = await run(rt, request("echo", { limits: { edit: true, shell: false, web: false } }));
+    expect(endOf(events).outcome).toBe("completed");
+    expect(seenBy(events).argv).toContain('permissions.tokama.extends=":workspace"');
+    expect(shells).toEqual([true]);
   });
 
   it("ends a call whose sandbox check throws with a failed end event, not a throw", SLOW, async () => {
@@ -295,7 +322,7 @@ describe("createCodexCliRuntime: refusals", () => {
 
   it("gives the check the folder the call runs in", SLOW, async () => {
     const seen: string[] = [];
-    await run(runtime(undefined, { sandboxCheck: async (_edit, _signal, cwd) => (seen.push(cwd), { ok: true }) }), request("read-only"));
+    await run(runtime(undefined, { sandboxCheck: async (_shell, _signal, cwd) => (seen.push(cwd), { ok: true }) }), request("read-only"));
     expect(seen).toEqual([dir]);
   });
 

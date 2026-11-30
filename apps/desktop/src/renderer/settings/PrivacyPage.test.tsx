@@ -8,7 +8,7 @@ import type { UpdateState } from "../../shared/update.js";
 import { CONNECTED, fakeBridge, type Reply } from "../testing/bridge.js";
 import { NOW, setup as sampleSetup } from "../testing/sample.js";
 import { PrivacyPage } from "./PrivacyPage.js";
-import { GROUPS, REGISTRY_HOSTS } from "./privacyFacts.js";
+import { GROUPS } from "./privacyFacts.js";
 import type { Target } from "./privacyState.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -122,17 +122,31 @@ describe("PrivacyPage", () => {
   it("links a state to the page that owns it", async () => {
     const page = render();
     await page.show();
-    for (const label of ["About › Updates", "Settings › Diagnostics", "Insights › Usage", "Settings › Workflows", "Settings › AI CLIs", "Settings › Repos"]) await click(button(label));
-    expect(page.opened).toEqual(["about", "diagnostics", "insights", "workflows", "ai-clis", "repos"]);
+    for (const label of ["About › Updates", "Settings › Diagnostics", "Insights › Usage", "Settings › AI CLIs", "Settings › Repos"]) await click(button(label));
+    expect(page.opened).toEqual(["about", "diagnostics", "insights", "ai-clis", "repos"]);
   });
 
-  it("lists two registries and opens the rest on a click", async () => {
+  it("says that commands and web lookups of an agent reach any address, with the user's access, and names no registry", async () => {
     const page = render();
     await page.show();
-    const row = () => $$(".pv-row").find((el) => el.querySelector(".pv-name")?.textContent === "Commands an agent runs")!;
-    expect(row().querySelectorAll(".pv-host")).toHaveLength(2);
-    await click(button(`and ${REGISTRY_HOSTS.length - 2} more`));
-    expect([...row().querySelectorAll(".pv-host")].map((el) => el.textContent)).toEqual([...REGISTRY_HOSTS]);
+    const row = (name: string) => $$(".pv-row").find((el) => el.querySelector(".pv-name")?.textContent === name)!;
+    const commands = row("Commands an agent runs");
+    expect(commands.querySelector(".pv-goes")?.textContent).toContain("Any address, with your access.");
+    expect(commands.querySelector(".pv-sent")?.textContent).toContain("Tokama does not limit it and does not record it.");
+    expect(commands.querySelector(".pv-state")?.textContent).toContain("! Not limited by Tokama");
+    expect(commands.querySelectorAll(".pv-host")).toHaveLength(0);
+    const web = row("Web lookups by an agent");
+    expect(web.querySelector(".pv-when")?.textContent).toContain("web: false");
+    expect(web.querySelector(".pv-goes")?.textContent).toContain("any page the agent opens");
+    expect(web.querySelector(".pv-state")?.textContent).toContain("! Not limited by Tokama");
+    expect(commands.textContent).not.toMatch(/registr/i);
+    expect(web.textContent).not.toMatch(/registr/i);
+  });
+
+  it("says what an agent can read, under what is never sent", async () => {
+    const page = render();
+    await page.show();
+    expect($(".pv-agent-read")?.textContent).toBe("What an agent can read. An agent runs with your access. It can read any file you can read, not only the repo. Tokama does not promise that it cannot. Claude's file tools and plain commands are refused in Tokama's own folder, ~/.tokama. A script can get around that. Tokama itself merges, pushes and opens pull requests only when you click. Agents' plain commit, push and pull-request commands are refused, and pushes from an item's folder fail. A script that works around this is not stopped yet.");
   });
 
   describe("usage and diagnostics", () => {

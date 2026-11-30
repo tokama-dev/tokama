@@ -55,19 +55,6 @@ describe("workflowDetail", () => {
     expect(parseQueryResult("workflow_detail", detail).ok).toBe(true);
   });
 
-  it("says whether a step's agent may run commands, only when the caller can tell", async () => {
-    const key = { origin: "orders-api", file: ".tokama/workflows/plan-and-build.yaml" };
-    expect(workflowDetail(await files(), key)).not.toHaveProperty("agentsRunCommands");
-    for (const answer of [true, false]) {
-      const detail = workflowDetail({ ...(await files()), agentsRunCommands: () => answer }, key);
-      expect(detail?.agentsRunCommands).toBe(answer);
-      expect(parseQueryResult("workflow_detail", detail).ok).toBe(true);
-    }
-    // A file that does not load has no workflow to ask about.
-    const broken = workflowDetail({ ...(await files()), agentsRunCommands: () => true }, { origin: "checkout-web", file: ".tokama/workflows/flaky-test-fix.yaml" });
-    expect(broken).not.toHaveProperty("agentsRunCommands");
-  });
-
   it("gives each step what its agent may do, only when the caller can tell", async () => {
     const key = { origin: "orders-api", file: ".tokama/workflows/plan-and-build.yaml" };
     const plain = workflowDetail(await files(), key);
@@ -75,7 +62,7 @@ describe("workflowDetail", () => {
     const detail = workflowDetail({ ...(await files()), agentAccess: (_workflow, agentId) => sampleAgentAccess(agentId) }, key);
     const steps = detail?.workflow?.steps ?? [];
     expect(steps.map((step) => step.agentAccess?.name)).toEqual(["Architect", "Local builder", "Reviewer"]);
-    expect(steps[1]?.agentAccess).toMatchObject({ edit: true, commands: ["pnpm test"] });
+    expect(steps[1]?.agentAccess).toMatchObject({ edit: true, shell: true });
     expect(parseQueryResult("workflow_detail", detail).ok).toBe(true);
     // An agent that cannot run has no access to show.
     const none = workflowDetail({ ...(await files()), agentAccess: () => undefined }, key);

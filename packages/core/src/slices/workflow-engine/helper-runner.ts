@@ -4,8 +4,8 @@
 //
 // The call runs in a folder of Tokama's own, `scratchDir`, that must hold nothing, with read-only
 // limits whatever the agent file says, and `plain`, so the person's own instruction files, hooks and
-// skills cannot change the one answer it must give. The request has no sandbox: with no commands the CLI is given
-// no shell, and its file tools are confined to the working folder.
+// skills cannot change the one answer it must give. With no shell in its limits the CLI is given none,
+// and its file tools are confined to the working folder.
 //
 // `prepare` makes every refusal, before a run exists; `run` then gathers, asks and reads the
 // answer. A bad answer gets one more try with a note of what was wrong; both tries are recorded.

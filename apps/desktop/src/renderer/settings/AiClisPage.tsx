@@ -1,18 +1,18 @@
-// Settings > AI CLIs, read-only: each AI CLI Tokama knows, whether it is found and logged in, and
-// what Tokama runs for it (arguments, how instructions are passed, environment variable names).
-// A list with a filter on the left, the selected CLI on the right. Engine text is rendered as React
-// text only, never as HTML.
+// Settings > AI CLIs: each AI CLI Tokama knows, whether it is found and logged in, what its agents
+// may do (permission rows read from the call itself), the switch for the person's own setup, and
+// the exact call behind "Show the command". A list with a filter on the left, the selected CLI on
+// the right. Engine text is rendered as React text only, never as HTML.
 import type { AiCli, AiCliId, Setup } from "@tokama/core";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
-import { argLine, stateWords } from "./aiClisText.js";
+import { argLine, OWN_SETUP_BLOCK, OWN_SETUP_OFF, PERMISSION_VARIANTS, permissionRows, stateLine, stateWords } from "./aiClisText.js";
 import { useAiClis } from "./useAiClis.js";
 import { INSTALL_LINKS } from "../tools.js";
 import { BackendMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
-import { CodexNote } from "../ui/CodexNote.js";
 import { ExternalLink } from "../ui/ExternalLink.js";
 import { StatusMark } from "../ui/status.js";
+import { Switch } from "../ui/Switch.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { Placeholder } from "../ui/EmptyState.js";
 import { LinkedText } from "../ui/LinkedText.js";
@@ -30,6 +30,18 @@ const TEXT = {
   login: "How to log in",
   label: "Label",
   launch: "Launch",
+  launchHint: "The exact call Tokama starts, as text.",
+  showCommand: "Show the command",
+  hideCommand: "Hide the command",
+  permissions: "Permissions",
+  permissionsHint: "For a step that edits, runs commands and uses the web.",
+  ownSetup: "Your own setup",
+  inRepo: "in the repo: ",
+  state: "State",
+  useOwn: (name: string) => `Use your own ${name} setup`,
+  setupFailed: "Could not save that.",
+  note: "Tokama starts your AI CLI the way you would in that folder: with your settings, and with your access.",
+  noteMore: "Tokama itself never commits to your branch, merges, pushes or opens a pull request without you. On Claude Code it also denies the plain commands git commit, git push, gh pr create and gh pr merge; a script can get around a deny rule, as it can when you run the CLI yourself. On every tool Tokama's own folder and the engine's socket folder stay closed. It never uses a skip-all-permissions flag.",
   command: "Command",
   commandHint: "Executable Tokama runs.",
   foundAt: "Found at",
@@ -39,7 +51,7 @@ const TEXT = {
   model: "Model arg",
   modelHint: "{model} is replaced with the agent's model.",
   permission: "Permission args",
-  permissionHint: "Shown for a read-only step; a step that edits, runs commands or uses the web adds tools and rules. Tokama never adds a skip-all-permissions flag.",
+  permissionHint: "The permissions above as the CLI reads them. Tokama never adds a skip-all-permissions flag.",
   instructions: "Instructions passed as",
   instructionsHint: "How the step's instructions reach the CLI.",
   promptVia: { stdin: "Step prompt: stdin", argument: "Step prompt: argument" },
@@ -96,7 +108,16 @@ export function AiClisPage({ bridge, connection, setup }: AiClisPageProps) {
         )}
         {state.status === "loaded" && shown.length === 0 && <Placeholder>{TEXT.noMatch}</Placeholder>}
       </div>
-      <div className="ai-cli-detail">{selected === undefined ? null : <Detail cli={selected} checking={state.status === "loaded" && state.checking} onCheck={reload} />}</div>
+      <div className="ai-cli-detail">
+        {selected === undefined ? null : (
+          <>
+            <p className="ai-clis-note">
+              <b>{TEXT.note}</b> {TEXT.noteMore}
+            </p>
+            <Detail bridge={bridge} cli={selected} checking={state.status === "loaded" && state.checking} onCheck={reload} />
+          </>
+        )}
+      </div>
     </section>
   );
 }
@@ -120,7 +141,7 @@ function Row({ label, hint, children, inline = false }: { readonly label: string
   );
 }
 
-function Detail({ cli, checking, onCheck }: { readonly cli: AiCli; readonly checking: boolean; readonly onCheck: () => void }) {
+function Detail({ bridge, cli, checking, onCheck }: { readonly bridge: TokamaBridge; readonly cli: AiCli; readonly checking: boolean; readonly onCheck: () => void }) {
   const words = stateWords(cli);
   return (
     <article aria-label={cli.name}>
@@ -156,23 +177,21 @@ function Detail({ cli, checking, onCheck }: { readonly cli: AiCli; readonly chec
           {cli.supported && cli.state !== "not_logged_in" && cli.message !== undefined && <p className="ai-cli-login"><LinkedText text={cli.message} /></p>}
         </div>
       </header>
-      {cli.supported ? <Settings cli={cli} /> : <p className="ai-cli-unsupported">{TEXT.unsupported}</p>}
+      {cli.supported ? <Settings bridge={bridge} cli={cli} /> : <p className="ai-cli-unsupported">{TEXT.unsupported}</p>}
     </article>
   );
 }
 
-/** What each tool can do here, one line each: ✓ works, ! works with a difference the engineer should know, – not yet. */
-type Can = { readonly mark: "passed" | "warning" | "unknown"; readonly text: string };
+/** What each tool can do here, one line each: ✓ works, – not yet. */
+type Can = { readonly mark: "passed" | "unknown"; readonly text: string };
 const IN_TOKAMA: Readonly<Partial<Record<AiCliId, readonly Can[]>>> = {
   "claude-code": [
-    { mark: "passed", text: "Runs workflow steps: read-only and edit." },
-    { mark: "passed", text: "Holds an agent to its list of commands." },
-    { mark: "passed", text: "Runs helpers: Suggest with AI in Add repo." },
+    { mark: "passed", text: "Runs steps: reads, edits, runs commands, web" },
+    { mark: "passed", text: "Runs helpers (plain call: no tools, none of your setup)" },
   ],
   "codex-cli": [
-    { mark: "passed", text: "Runs workflow steps: read-only and edit." },
-    { mark: "warning", text: "An edit step runs any command and can read files outside the worktree, and its commands have no network." },
-    { mark: "unknown", text: "Not yet: agents with a list of commands, helpers (Suggest with AI), plan limits in Insights." },
+    { mark: "passed", text: "Runs steps: reads, edits, runs commands, web" },
+    { mark: "unknown", text: "Not yet: helpers (Suggest with AI), plan limits in Insights" },
   ],
 };
 
@@ -187,7 +206,7 @@ function InTokama({ cliId }: { readonly cliId: AiCliId }) {
       <ul className="ai-cli-can-list" aria-label={TEXT.inTokama}>
         {lines.map((line) => (
           <li key={line.text}>
-            <span className="ai-cli-can-mark">{line.mark === "warning" ? <CodexNote agent="an agent" /> : <StatusMark status={line.mark} />}</span>
+            <span className="ai-cli-can-mark"><StatusMark status={line.mark} /></span>
             <span>{line.text}</span>
           </li>
         ))}
@@ -196,41 +215,129 @@ function InTokama({ cliId }: { readonly cliId: AiCliId }) {
   );
 }
 
-function Settings({ cli }: { readonly cli: Extract<AiCli, { supported: true }> }) {
+function OwnSetupSwitch({ bridge, cli }: { readonly bridge: TokamaBridge; readonly cli: Extract<AiCli, { supported: true }> }) {
+  // What was just saved, until the list is read again and carries it.
+  const [saved, setSaved] = useState<boolean | undefined>(undefined);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState<string | undefined>(undefined);
+  useEffect(() => setSaved(undefined), [cli.ownSetup]);
+  const on = saved ?? cli.ownSetup;
+  const flip = async () => {
+    setPending(true);
+    setFailed(undefined);
+    const reply = await bridge.command({ type: "set_ai_cli_own_setup", cliId: cli.cliId, ownSetup: !on }).catch((error: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(error) } }));
+    setPending(false);
+    if (reply.ok) setSaved(!on);
+    else setFailed(reply.error.message);
+  };
+  return (
+    <div className="ai-cli-setup">
+      <Switch label={TEXT.useOwn(cli.name)} on={on} pending={pending} onFlip={() => void flip()} />
+      {!on && <p className="ai-cli-setup-off">{OWN_SETUP_OFF}</p>}
+      {failed !== undefined && (
+        <p className="ai-cli-setup-failed" role="alert">
+          <StatusMark status="failed" /> {TEXT.setupFailed} {failed}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Permissions({ bridge, cli }: { readonly bridge: TokamaBridge; readonly cli: Extract<AiCli, { supported: true }> }) {
+  const variants = PERMISSION_VARIANTS[cli.cliId];
+  return (
+    <>
+      <h3 className="ai-cli-section">{TEXT.permissions}</h3>
+      <p className="ai-cli-perm-hint">{TEXT.permissionsHint}</p>
+      <dl className="ai-cli-perm" aria-label={TEXT.permissions}>
+        {permissionRows(cli).map((row) => (
+          <div key={row.key} className="ai-cli-perm-row">
+            <dt>{row.label}</dt>
+            <dd>
+              {row.mono !== undefined && (
+                <>
+                  <code className="mono">{row.mono}</code>{" "}
+                </>
+              )}
+              {row.text}
+              {row.key === "setup" && <OwnSetupSwitch bridge={bridge} cli={cli} />}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {variants !== undefined && <p className="ai-cli-perm-hint">{variants}</p>}
+    </>
+  );
+}
+
+function OwnSetup({ cli }: { readonly cli: Extract<AiCli, { supported: true }> }) {
+  const block = OWN_SETUP_BLOCK[cli.cliId];
+  if (block === undefined) return null;
+  return (
+    <div className="ai-cli-row-field ai-cli-own">
+      <div className="ai-cli-row-label">
+        <h3>{TEXT.ownSetup}</h3>
+      </div>
+      <p className="ai-cli-value mono">{[...cli.ownSetupPaths, ...block.repo.map((path) => `${TEXT.inRepo}${path}`)].join(" · ")}</p>
+      {block.notes.map((note) => (
+        <p key={note} className="ai-cli-own-note">
+          {note}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function Settings({ bridge, cli }: { readonly bridge: TokamaBridge; readonly cli: Extract<AiCli, { supported: true }> }) {
+  const [showCommand, setShowCommand] = useState(false);
   return (
     <>
       <InTokama cliId={cli.cliId} />
+      <OwnSetup cli={cli} />
       <Row label={TEXT.label}>
         <p className="ai-cli-value">{cli.name}</p>
       </Row>
-      <h3 className="ai-cli-section">{TEXT.launch}</h3>
-      <Row
-        label={TEXT.command}
-        hint={
-          <>
-            {TEXT.commandHint} {cli.path === undefined ? TEXT.notFound : <>{TEXT.foundAt} <code className="mono">{cli.path}</code>.</>}
-          </>
-        }
-      >
-        <p className="ai-cli-value mono">{cli.command}</p>
+      <Permissions bridge={bridge} cli={cli} />
+      <Row label={TEXT.state}>
+        <p className="ai-cli-value">{stateLine(cli.state)}</p>
       </Row>
-      <Row label={TEXT.headless} hint={TEXT.headlessHint}>
-        <p className="ai-cli-value mono">{argLine(cli.headlessArgs)}</p>
-      </Row>
-      <Row label={TEXT.model} hint={TEXT.modelHint}>
-        <p className="ai-cli-value mono">{argLine(cli.modelArgs)}</p>
-      </Row>
-      <Row label={TEXT.permission} hint={TEXT.permissionHint}>
-        <p className="ai-cli-value mono">{argLine(cli.permissionArgs)}</p>
-      </Row>
-      <Row label={TEXT.instructions} hint={TEXT.instructionsHint} inline>
-        <div className="ai-cli-value ai-cli-instructions">
-          <p>{TEXT.promptVia[cli.promptVia]}</p>
-          <p>
-            {TEXT.roleVia} <span className="mono">{argLine(cli.roleArgs)}</span>
-          </p>
-        </div>
-      </Row>
+      <Button variant="link" className="ai-cli-show" aria-expanded={showCommand} onClick={() => setShowCommand(!showCommand)}>
+        <span aria-hidden="true">{showCommand ? "▾" : "▸"} </span>
+        {showCommand ? TEXT.hideCommand : TEXT.showCommand}
+      </Button>
+      {showCommand && (
+        <>
+          <h3 className="ai-cli-section">{TEXT.launch}</h3>
+          <p className="ai-cli-perm-hint">{TEXT.launchHint}</p>
+          <Row
+            label={TEXT.command}
+            hint={
+              <>
+                {TEXT.commandHint} {cli.path === undefined ? TEXT.notFound : <>{TEXT.foundAt} <code className="mono">{cli.path}</code>.</>}
+              </>
+            }
+          >
+            <p className="ai-cli-value mono">{cli.command}</p>
+          </Row>
+          <Row label={TEXT.headless} hint={TEXT.headlessHint}>
+            <p className="ai-cli-value mono">{argLine(cli.headlessArgs)}</p>
+          </Row>
+          <Row label={TEXT.model} hint={TEXT.modelHint}>
+            <p className="ai-cli-value mono">{argLine(cli.modelArgs)}</p>
+          </Row>
+          <Row label={TEXT.permission} hint={TEXT.permissionHint}>
+            <p className="ai-cli-value mono">{argLine(cli.permissionArgs)}</p>
+          </Row>
+          <Row label={TEXT.instructions} hint={TEXT.instructionsHint} inline>
+            <div className="ai-cli-value ai-cli-instructions">
+              <p>{TEXT.promptVia[cli.promptVia]}</p>
+              <p>
+                {TEXT.roleVia} <span className="mono">{argLine(cli.roleArgs)}</span>
+              </p>
+            </div>
+          </Row>
+        </>
+      )}
       <h3 className="ai-cli-section">{TEXT.environment}</h3>
       <Row label={TEXT.env} hint={TEXT.envHint}>
         <ul className="ai-cli-env mono" aria-label={TEXT.env}>

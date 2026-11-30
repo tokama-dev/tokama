@@ -13,7 +13,7 @@ import { changeText, RISK_MARKS, riskWords, touchesText } from "../../shared/ris
 import { agentInfo } from "../agent/agent-info.js";
 import { backendOf } from "../brand/backends/index.js";
 import { type Mark, markOf } from "../ui/status.js";
-import { bytesText } from "./attempt-view.js";
+import { bytesText, discardedLine } from "./attempt-view.js";
 import { stepAgent, workflowName } from "./describe.js";
 
 /**
@@ -279,13 +279,18 @@ function noChangeRows(item: ItemRecord): ResultRow[] {
 function changedRow(item: ItemRecord, described: boolean): ResultRow | undefined {
   const label = "Changed";
   if (item.state !== "done") return undefined;
-  if (item.kind === "investigation") return described ? { key: "changed", label, text: item.reads === undefined ? "Nothing: read-only" : `Nothing: read-only in all ${item.reads.length} repos` } : undefined;
+  // Files a step that may not edit wrote, which Tokama put back: said by step, whatever the item changed.
+  const discarded = item.steps.flatMap((step) => discardedLine(step) ?? []);
+  if (item.kind === "investigation") {
+    if (discarded.length > 0) return { key: "changed", label, text: `Nothing kept. ${discarded.join("; ")}` };
+    return described ? { key: "changed", label, text: item.reads === undefined ? "Nothing: read-only" : `Nothing: read-only in all ${item.reads.length} repos` } : undefined;
+  }
   const { change } = item;
   if (change === undefined) return undefined;
   // No file and no way to count: the diff could not be read, which is not the same as nothing changed.
-  if (change.files === 0) return { key: "changed", label, text: change.unreadable === undefined ? "No files changed" : "Tokama could not count the change" };
+  if (change.files === 0) return { key: "changed", label, text: [change.unreadable === undefined ? "No files changed" : "Tokama could not count the change", ...discarded].join(" · ") };
   const parts = change.unreadable === "binary_only" ? ["binary, no line counts"] : change.unreadable === "too_large" ? ["too many files to count lines"] : touchesText(change);
-  return { key: "changed", label, text: [changeText(change), ...parts].join(" · ") };
+  return { key: "changed", label, text: [changeText(change), ...parts, ...discarded].join(" · ") };
 }
 
 /** How far to trust the change: low, or high or not rated with their reasons. An item that changed nothing has no row. */

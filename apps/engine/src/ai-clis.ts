@@ -2,7 +2,7 @@
 // The arguments and environment names come from the adapter's own description of a call, and the
 // state from the same health checks as the setup. Environment variable names only, never values.
 // Each supported CLI also lists the models an agent can pick on it.
-import { type AgentSummary, type AiCli, type AiCliAdapter, aiCliAdapters, type AiCliModelList, type AiClisResult, type CliHealth, findOnPath, type ProcessRunner } from "@tokama/core";
+import { type AgentSummary, type AiCli, type AiCliAdapter, type AiCliId, aiCliAdapters, type AiCliModelList, type AiClisResult, type CliHealth, findOnPath, type ProcessRunner } from "@tokama/core";
 import { cliState, KNOWN } from "./real/clis.js";
 
 /** The schema's limit on names listed under one CLI. */
@@ -21,6 +21,8 @@ export interface AiClisInput {
   /** Where the CLI is looked up: the PATH of this environment, as the runner reduces it. */
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly models: ModelsOf;
+  /** The person's switch "Use my own setup" for a CLI. */
+  readonly ownSetup: (cliId: AiCliId) => boolean;
 }
 
 /**
@@ -70,6 +72,8 @@ async function supportedRow(adapter: AiCliAdapter, input: AiClisInput): Promise<
     roleArgs: [...launch.roleArgs],
     envNames: [...launch.envNames],
     ...("problem" in models ? { models: [], modelsProblem: models.problem.slice(0, 500) } : { models: models.models.map((model) => ({ ...model })), defaultModel: models.defaultModel }),
+    ownSetup: input.ownSetup(adapter.id),
+    ownSetupPaths: [...(adapter.ownSetupPaths ?? [])],
     usedBy: input.agents.filter((agent) => agent.cliId === adapter.id).map((agent) => agent.name).slice(0, MAX_USED_BY),
   };
 }

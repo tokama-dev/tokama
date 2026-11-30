@@ -43,20 +43,34 @@ const CLAUDE = {
   command: "claude",
   headlessArgs: ["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose"],
   modelArgs: ["--model={model}"],
-  permissionArgs: ["--restricted", "--permission-mode=dontAsk", "--tools=Read,Glob,Grep", "--allowedTools", "Bash(git diff:*)"],
+  permissionArgs: ["--permission-mode=dontAsk", "--allowedTools", "Bash", "Edit(./**)", "WebFetch", "WebSearch", "--disallowedTools", "Bash(git commit:*)", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)", "Read(~/.tokama/**)", "Edit(~/.tokama/**)", "EnterWorktree"],
   promptVia: "stdin",
   roleArgs: ["--append-system-prompt={role}"],
   envNames: ["PATH", "HOME", "USER"],
+  ownSetup: true,
+  ownSetupPaths: ["~/.claude/"],
   usedBy: ["Architect", "Builder <b>x</b>"],
+} as const;
+const CODEX = {
+  ...CLAUDE,
+  cliId: "codex-cli",
+  name: "Codex CLI",
+  description: "Coding agent CLI from OpenAI.",
+  version: "0.172.0",
+  command: "codex",
+  loginCommand: "codex login",
+  permissionArgs: ["-c", 'approval_policy="never"', "-c", 'default_permissions="tokama"', "-c", 'permissions.tokama.extends=":workspace"', "-c", 'permissions.tokama.filesystem={"~/.tokama"="none"}', "-c", "permissions.tokama.network.enabled=true", "-c", 'web_search="live"'],
+  ownSetupPaths: ["~/.codex/config.toml"],
+  usedBy: [],
 } as const;
 const OTHERS = [
   { supported: false, cliId: "codex-cli", name: "Codex CLI", description: "Coding agent CLI from OpenAI." },
 ] as const;
 const answer = (claude: object = CLAUDE) => ({ clis: [claude, ...OTHERS] }) as unknown as AiClisResult;
 
-const withClis = (reply: (n: number) => Reply = () => ({ ok: true, data: answer() })) => {
+const withClis = (reply: (n: number) => Reply = () => ({ ok: true, data: answer() }), commandReply?: (command: { type: string }) => Reply) => {
   let calls = 0;
-  const fake = fakeBridge(CONNECTED, { reply: (query) => (query.type === "ai_clis" ? reply(++calls) : query.type === "setup" ? { ok: true, data: structuredClone(setup) } : undefined) });
+  const fake = fakeBridge(CONNECTED, { reply: (query) => (query.type === "ai_clis" ? reply(++calls) : query.type === "setup" ? { ok: true, data: structuredClone(setup) } : undefined), ...(commandReply !== undefined && { commandReply }) });
   return { ...fake, calls: () => calls, forget: () => void (calls = 0) };
 };
 const open = async (fake: { bridge: TokamaBridge; forget?: () => void }) => {
@@ -78,29 +92,112 @@ describe("Settings > AI CLIs", () => {
     expect(rowNames()).toEqual(["Claude Code", "Codex CLI"]);
   });
 
-  it("shows status, version, path, arguments, how instructions are passed, and environment names", async () => {
+  it("shows status, version and state, and hides the call until Show the command", async () => {
     await open(withClis());
     expect($(".ai-cli-head-text h2")?.textContent).toBe("Claude Code");
     expect($(".ai-cli-status")?.textContent).toContain("● Logged in");
     expect($(".ai-cli-status")?.textContent).toContain("2.1.331");
+    expect(detail()).toContain("Installed · Logged in");
+    expect($$(".ai-cli-env li").map((el) => el.textContent)).toEqual(["PATH", "HOME", "USER"]);
+    expect(detail()).toContain("Architect · Builder <b>x</b>");
+    expect($(".ai-cli-detail article b")).toBeNull();
+    // The raw call is closed by default.
+    for (const word of ["Found at", "Non-interactive args", "Model arg", "Permission args", "Step prompt: stdin", "--allowedTools"]) expect(detail()).not.toContain(word);
+    const toggle = () => $$(".ai-cli-show")[0]!;
+    expect(toggle().textContent).toContain("Show the command");
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    await click(toggle());
+    expect(toggle().textContent).toContain("Hide the command");
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(detail()).toContain("The exact call Tokama starts, as text.");
     expect(detail()).toContain("Found at /opt/homebrew/bin/claude.");
     expect(detail()).toContain("-p --input-format=stream-json --output-format=stream-json --verbose");
     expect(detail()).toContain("--model={model}");
-    expect(detail()).toContain('--restricted --permission-mode=dontAsk --tools=Read,Glob,Grep --allowedTools "Bash(git diff:*)"');
+    expect(detail()).toContain('--permission-mode=dontAsk --allowedTools Bash "Edit(./**)" WebFetch WebSearch --disallowedTools "Bash(git commit:*)"');
     expect(detail()).toContain("Tokama never adds a skip-all-permissions flag.");
     expect(detail()).toContain("Step prompt: stdin");
     expect(detail()).toContain("Agent role: argument --append-system-prompt={role}");
-    expect($$(".ai-cli-env li").map((el) => el.textContent)).toEqual(["PATH", "HOME", "USER"]);
-    expect(detail()).toContain("Architect · Builder <b>x</b>");
-    expect($(".ai-cli-detail b")).toBeNull();
+    await click(toggle());
+    expect(detail()).not.toContain("Non-interactive args");
   });
 
-  it("offers no edit controls and no Restore default", async () => {
+  it("says once, above the tools, how Tokama starts the CLI and what it never does", async () => {
     await open(withClis());
-    expect($$(".ai-clis input").map((el) => el.getAttribute("aria-label"))).toEqual(["Filter CLIs"]);
-    expect($$(".ai-cli-detail input, .ai-cli-detail textarea, .ai-cli-detail select, .ai-cli-detail [role='switch'], .ai-cli-detail [role='radio']")).toEqual([]);
-    expect($$(".ai-cli-detail button").map((el) => el.textContent)).toEqual(["Check again"]);
-    expect(detail()).not.toContain("Restore");
+    expect($$(".ai-clis-note")).toHaveLength(1);
+    expect($(".ai-clis-note")?.textContent).toContain("Tokama starts your AI CLI the way you would in that folder: with your settings, and with your access.");
+    expect($(".ai-clis-note")?.textContent).toContain("never commits to your branch, merges, pushes or opens a pull request without you");
+    expect($(".ai-clis-note")?.textContent).toContain("It never uses a skip-all-permissions flag.");
+  });
+
+  it("lists the permission rows of Claude Code, read from its argument list", async () => {
+    await open(withClis());
+    const rows = $$(".ai-cli-perm-row").map((el) => [el.querySelector("dt")?.textContent, el.querySelector("dd")?.textContent]);
+    expect(rows.map(([label]) => label)).toEqual(["Shell", "Edit", "Web", "Denied", "Closed", "Your setup"]);
+    expect(Object.fromEntries(rows)["Shell"]).toBe("Any command");
+    expect(Object.fromEntries(rows)["Denied"]).toContain("git commit, git push, gh pr create, gh pr merge and moving to another worktree.");
+    expect(Object.fromEntries(rows)["Closed"]).toContain("~/.tokama and the engine's socket folder: no reading or editing");
+    expect(Object.fromEntries(rows)["Your setup"]).toContain("~/.claude/ Uses your own Claude Code settings, CLAUDE.md, hooks, skills and MCP servers");
+    expect(detail()).toContain("Shell off: Claude Code runs restricted, with files in the work folder only and no shell.");
+    expect(detail()).toContain("Runs steps: reads, edits, runs commands, web");
+    expect(detail()).toContain("Runs helpers (plain call: no tools, none of your setup)");
+    expect(detail()).toContain("~/.claude/ · in the repo: .claude/ · in the repo: CLAUDE.md");
+    expect(detail()).not.toContain("Holds an agent to its list of commands");
+  });
+
+  describe("the switch Your setup", () => {
+    const switchEl = () => $(".ai-cli-detail [role='switch']") as HTMLButtonElement;
+    const sent = (fake: { bridge: TokamaBridge }) => (fake.bridge.command as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((call) => call[0]);
+
+    it("is on by default, with the word On, and saves at once when pressed", async () => {
+      const fake = withClis();
+      await open(fake);
+      expect(switchEl().getAttribute("aria-checked")).toBe("true");
+      expect(switchEl().textContent).toContain("On");
+      expect(switchEl().getAttribute("aria-labelledby")).toBeTruthy();
+      expect(detail()).toContain("Use your own Claude Code setup");
+      expect(detail()).not.toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      await click(switchEl());
+      expect(sent(fake)).toEqual([{ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false }]);
+    });
+
+    it("shows Off with the line for it once saved, and turns on again", async () => {
+      const fake = withClis(undefined, () => ({ ok: true, data: {} }));
+      await open(fake);
+      await click(switchEl());
+      expect(switchEl().getAttribute("aria-checked")).toBe("false");
+      expect(switchEl().textContent).toContain("Off");
+      expect(detail()).toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      await click(switchEl());
+      expect(sent(fake)).toEqual([
+        { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false },
+        { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true },
+      ]);
+      expect(switchEl().getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("keeps the state and shows the error when saving fails", async () => {
+      const fake = withClis(undefined, () => ({ ok: false, error: { code: "internal", message: "disk full" } }));
+      await open(fake);
+      await click(switchEl());
+      expect(switchEl().getAttribute("aria-checked")).toBe("true");
+      expect($(".ai-cli-setup-failed")?.getAttribute("role")).toBe("alert");
+      expect($(".ai-cli-setup-failed")?.textContent).toContain("Could not save that. disk full");
+    });
+
+    it("reflects what the engine says after a reload, per CLI", async () => {
+      let off = false;
+      const fake = withClis(() => ({ ok: true, data: { clis: [{ ...CLAUDE, ownSetup: !off }, CODEX] } as unknown as AiClisResult }));
+      await open(fake);
+      expect(switchEl().getAttribute("aria-checked")).toBe("true");
+      off = true;
+      await fake.pushEvent({ type: "setup_changed" });
+      expect(switchEl().getAttribute("aria-checked")).toBe("false");
+      expect(detail()).toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      // The other CLI keeps its own switch, still on.
+      await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
+      expect(switchEl().getAttribute("aria-checked")).toBe("true");
+      expect(detail()).toContain("Use your own Codex CLI setup");
+    });
   });
 
   it("lists Codex as not supported yet, with a symbol and a word", async () => {
@@ -112,6 +209,7 @@ describe("Settings > AI CLIs", () => {
     expect(detail()).toContain("Tokama cannot run this CLI yet.");
     expect($$(".ai-cli-row-field")).toEqual([]);
     expect($$(".ai-cli-detail button")).toEqual([]);
+    expect($$(".ai-cli-detail [role='switch']")).toEqual([]);
   });
 
   it("says how to log in when Claude Code is not logged in, and when it is not found", async () => {
@@ -126,18 +224,29 @@ describe("Settings > AI CLIs", () => {
     await open(withClis(() => ({ ok: true, data: answer({ ...withoutPath, state: "not_installed", message: "Claude Code is not installed, or `claude` is not on the PATH." }) })));
     expect($(".ai-cli-status")?.textContent).toContain("✕ Not found");
     expect($(".ai-cli-login")?.textContent).toContain("is not installed");
+    await click($(".ai-cli-show"));
     expect(detail()).toContain("Not found on the PATH Tokama passes to it.");
   });
 
-  it("says what each tool can do in Tokama, with the ! for Codex CLI's commands, and where to install a missing tool", async () => {
-    const CODEX = { ...CLAUDE, supported: true, cliId: "codex-cli", name: "Codex CLI", version: "0.172.0", command: "codex", loginCommand: "codex login", usedBy: [] };
+  it("lists the permission rows of Codex CLI, read from its argument list, with its own notes and no warning", async () => {
     await open(withClis(() => ({ ok: true, data: { clis: [CLAUDE, CODEX] } as unknown as AiClisResult })));
-    const lines = () => $$(".ai-cli-can-list li").map((li) => li.textContent);
-    expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "✓Holds an agent to its list of commands.", "✓Runs helpers: Suggest with AI in Add repo."]);
-    expect($(".ai-cli-can .cx-bang")).toBeNull();
     await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
-    expect(lines()).toEqual(["✓Runs workflow steps: read-only and edit.", "!An edit step runs any command and can read files outside the worktree, and its commands have no network.", "–Not yet: agents with a list of commands, helpers (Suggest with AI), plan limits in Insights."]);
-    expect($$(".ai-cli-can .cx-bang")).toHaveLength(1);
+    const rows = Object.fromEntries($$(".ai-cli-perm-row").map((el) => [el.querySelector("dt")?.textContent, el.querySelector("dd")?.textContent]));
+    expect(Object.keys(rows)).toEqual(["Sandbox", "Shell", "Edit", "Web", "Denied", "Closed", "Your setup"]);
+    expect(rows["Sandbox"]).toBe("Codex CLI's workspace sandbox: commands write in the worktree and the temp folder, nowhere else");
+    expect(rows["Shell"]).toBe("Any command, inside the sandbox");
+    expect(rows["Web"]).toBe("On: network and live web search");
+    expect(rows["Denied"]).toBe("None. Codex CLI has no deny rules; Tokama itself does not push or open a pull request without you.");
+    expect(rows["Closed"]).toBe("~/.tokama and the engine's socket folder");
+    expect(rows["Your setup"]).toContain("~/.codex/config.toml Uses your own Codex CLI settings, AGENTS.md, hooks, skills and MCP servers");
+    expect(detail()).toContain("Your Codex config decides which server gets the prompt.");
+    expect(detail()).toContain("Codex CLI cannot install packages into your home caches (for example ~/.npm); Tokama's setup step does the installs.");
+    expect(detail()).toContain("Codex CLI cannot turn the shell off yet.");
+    expect($(".ai-cli-can .cx-bang")).toBeNull();
+    expect($$(".ai-cli-can-list li").map((li) => li.textContent)).toEqual(["✓Runs steps: reads, edits, runs commands, web", "–Not yet: helpers (Suggest with AI), plan limits in Insights"]);
+  });
+
+  it("says where to install a missing tool", async () => {
     // A tool that is not installed links to its install page.
     const missing: Record<string, unknown> = { ...CODEX, state: "not_installed", message: "Codex CLI is not installed." };
     delete missing["path"];
@@ -149,17 +258,17 @@ describe("Settings > AI CLIs", () => {
   });
 
   it("shows the message of a ready CLI next to Logged in, and no login line", async () => {
-    const message = "Claude Code 2.1.294 is older than 2.1.295. Steps that run commands will fail until you update it (for example with `claude update`).";
+    const message = "Codex CLI 0.169.0 is older than 0.172.0. Update it (for example with `npm install -g @openai/codex@latest`).";
     await open(withClis(() => ({ ok: true, data: answer({ ...CLAUDE, state: "ready", message }) })));
     expect($(".ai-cli-status")?.textContent).toContain("● Logged in");
     expect($$(".ai-cli-login").map((el) => el.textContent)).toEqual([message]);
   });
 
-  it("links the sandbox help page in a CLI's message", async () => {
-    const page = "https://tokama.dev/docs/linux-sandbox";
-    const message = `Ubuntu's AppArmor can stop bubblewrap from creating a user namespace. How to allow it: ${page} Then check again.`;
-    await open(withClis(() => ({ ok: true, data: answer({ ...CLAUDE, state: "ready", message }) })));
-    expect($$(".ai-cli-login a").map((a) => a.getAttribute("href"))).toEqual([page]);
+  it("has no sandbox state: a CLI is Installed and Logged in, or says what is wrong", async () => {
+    await open(withClis());
+    expect($(".ai-cli-head")?.textContent).not.toMatch(/sandbox/i);
+    expect($(".ai-cli-head")?.textContent).not.toContain("Needs a fix");
+    expect(detail()).toContain("Installed · Logged in");
   });
 
   it("checks again: keeps the answer on screen, then shows the new one", async () => {

@@ -32,9 +32,9 @@ Read this before you run a workflow.
 
 - Tokama does its work in git worktrees, so your main checkout stays untouched while a task runs.
 - It checks the shell commands an agent wants to run against rules, and it asks you before changes that leave your machine, such as a push or a pull request.
-- The commands an agent runs are inside the AI CLI's own sandbox. They can write the item's worktree, the repo's shared git data (objects, branches and index, so `git commit` works, but not its hooks or config), a few package caches and the temp folder, and they can reach only package registries. Well-known secret files such as `~/.ssh` are closed to them. A step whose sandbox cannot start fails; it never runs without it. The sandbox limits hosts by name only, so a registry can still carry data out.
-- The sandbox covers commands only. An agent with web turned on can also open any website with its web tools, and the file tools are limited by Tokama's rules, not by the sandbox.
-- Checks and setup commands that Tokama runs itself (for example `pnpm test`) are not sandboxed yet. They run as you and can do anything your user can do.
+- An agent with a shell runs with your access: it can read what you can read and use the network. Claude Code runs with deny rules, not a sandbox: they refuse its file tools and plain commands (such as `cat`) in `~/.tokama`, and `git commit`, `git push`, `gh pr create` and `gh pr merge`; a script can get around them. Codex CLI runs in its own workspace sandbox, which closes Tokama's folders and limits writes to the item's worktree and the temp folder. A worktree also has its push address blocked, so a plain `git push` there fails. Tokama itself merges, pushes and opens pull requests only when you click; a script that works around these refusals is not stopped yet.
+- Your own setup: with "Use my own setup" off, Tokama's agents skip your own settings, hooks and MCP servers and use the repo's own. With the shell on, Claude Code still loads your own `CLAUDE.md`. An agent with the shell off skips every `CLAUDE.md`, the repo's too.
+- Checks and setup commands that Tokama runs itself (for example `pnpm test`) are not sandboxed. They run as you and can do anything your user can do.
 
 Check and setup commands and their output can go to a cloud agent whose step sends the repo and diff. When a setup fails before a step's checks, Tokama stops and asks you; it hands the setup output to the step's agent only when you choose "Send the output", and only where the step's data rule lets check output go there.
 

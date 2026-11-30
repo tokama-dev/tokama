@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import * as composition from "./composition.js";
 import { createRunLoop, ItemStore, loadHostId, parseWorkflowRecord, posixProcessTable, systemClock, type RepoId, type RunLoopDeps } from "./index.js";
 import { createGit } from "./kernel/git/index.js";
-import type { AgentRuntime } from "./kernel/ports/index.js";
+import type { AgentRuntime, AiCliAdapter } from "./kernel/ports/index.js";
 import { createProcessRunner, type ProcessRunner } from "./kernel/process/index.js";
 
 // One item through the run loop with the real `claude` CLI on the user's own login: a haiku agent
@@ -16,10 +16,9 @@ import { createProcessRunner, type ProcessRunner } from "./kernel/process/index.
 // removal test deletes the Claude Code adapter.
 
 const enabled = process.env["TOKAMA_REAL_CLAUDE"] === "1";
-const factories: Record<string, unknown> = { ...composition };
-const createRuntime = factories["createClaudeCodeRuntime"] as ((options: { runner: ProcessRunner }) => AgentRuntime) | undefined;
+const adapter = (composition as Record<string, unknown>)["claudeCodeAdapter"] as AiCliAdapter | undefined;
 
-describe.skipIf(!enabled || createRuntime === undefined)("run loop against the real Claude Code CLI", () => {
+describe.skipIf(!enabled || adapter?.createRuntime === undefined)("run loop against the real Claude Code CLI", () => {
   it("fixes a file with haiku, passes the check, and commits on the item branch", { timeout: 300_000 }, async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-real-run-loop-")));
     const path = join(root, "orders-api");
@@ -46,17 +45,17 @@ describe.skipIf(!enabled || createRuntime === undefined)("run loop against the r
         name: "Builder",
         cliId: "claude-code",
         model: "haiku",
-        limits: { edit: true, commands: [], web: false },
+        limits: { edit: true, shell: true, web: false },
         role: "You fix small problems in this repository.",
         owner: { kind: "builtin" },
       };
       const workflow = parseWorkflowRecord({
-        schemaVersion: 2,
+        schemaVersion: 3,
         ref: "builtin/quick-fix",
         id: "quick-fix",
         source: { kind: "builtin" },
         name: "Quick fix",
-        uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+        uses: { repos: { picked: "edit", named: [] }, connections: [] },
         start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
         finish: ["commit"],
         steps: [
@@ -72,7 +71,6 @@ describe.skipIf(!enabled || createRuntime === undefined)("run loop against the r
             data: "repo-and-diff",
             sees: [],
             connections: [],
-            commands: [],
           },
         ],
       });
@@ -105,7 +103,7 @@ describe.skipIf(!enabled || createRuntime === undefined)("run loop against the r
         processes: posixProcessTable,
         repo: (id) => (id === repo.id ? repo : undefined),
         agent: () => agent,
-        runtime: () => createRuntime!({ runner: counting }),
+        runtime: (): AgentRuntime => adapter!.createRuntime!({ runner: counting, tokamaHome: home, closedDirs: [] }),
         guard: { turnCap: 30, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 180_000 },
       });
       const started = await loop.startItem({ workflow: workflow.value, repoId: repo.id, text: "greeting.txt has a typo: it must say exactly `hello world`." });

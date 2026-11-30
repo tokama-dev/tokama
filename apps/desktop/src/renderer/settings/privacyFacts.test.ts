@@ -1,12 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PACKAGE_REGISTRY_HOSTS } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { TELEMETRY_URLS } from "../../main/event-batches.js";
 import { SEND_INTERVAL_MS } from "../../main/sharing-send.js";
 import { CHECK_EVERY_MS, FIRST_CHECK_MS } from "../../main/update/schedule.js";
 import { CHROME } from "../privacy/words.js";
-import { DIAGNOSTICS_HOST, FULL_LIST, GROUPS, NEVER_SENT, PLAN_REQUEST_EVERY_MS, REGISTRY_HOSTS, SHARING_SEND_EVERY_MS, span, UPDATE_EVERY_MS, UPDATE_FEED_HOST, UPDATE_FIRST_CHECK_MS } from "./privacyFacts.js";
+import { DIAGNOSTICS_HOST, FULL_LIST, GROUPS, NEVER_SENT, PLAN_REQUEST_EVERY_MS, SHARING_SEND_EVERY_MS, span, UPDATE_EVERY_MS, UPDATE_FEED_HOST, UPDATE_FIRST_CHECK_MS } from "./privacyFacts.js";
 
 // The facts on the Privacy page are repeated in the window, which cannot import the code that does
 // the sending. Each one is held equal to that code here, so a change of the code fails this file.
@@ -38,10 +37,6 @@ describe("the facts equal the code", () => {
     const usage = readFileSync(join(desktop, "..", "engine", "src", "usage.ts"), "utf8");
     expect(/^const REQUEST_EVERY_MS = (.+);$/m.exec(usage)?.[1]).toBe("5 * 60_000");
     expect(PLAN_REQUEST_EVERY_MS).toBe(5 * 60_000);
-  });
-
-  it("lists exactly the package registries a command may reach", () => {
-    expect([...REGISTRY_HOSTS]).toEqual([...PACKAGE_REGISTRY_HOSTS]);
   });
 
   it("opens the privacy notice on the website's own address", () => {

@@ -60,13 +60,11 @@ export const WorkflowStepDefSchema = z.strictObject({
   sees: z.array(StepIdSchema).max(20),
   /** The workflow connections this step may use. */
   connections: z.array(ConnectionUseSchema).max(20),
-  /** Always empty: a workflow that lists commands is refused. Kept so stored records still load. */
-  commands: z.array(z.string().min(1).max(200)).max(50),
   icon: IconNameSchema.optional(),
   color: TagColorSchema.optional(),
 });
 
-export const WORKFLOW_SCHEMA_VERSION = 2;
+export const WORKFLOW_SCHEMA_VERSION = 3;
 
 export const WorkflowRecordSchema = z.strictObject({
   schemaVersion: z.literal(WORKFLOW_SCHEMA_VERSION),
@@ -88,8 +86,6 @@ export const WorkflowRecordSchema = z.strictObject({
       named: z.array(z.strictObject({ repoId: RepoIdSchema, access: RepoAccessSchema })).max(20),
     }),
     connections: z.array(ConnectionUseSchema).max(20),
-    /** Always empty: a workflow that lists commands is refused. Kept so stored records still load. */
-    commands: z.array(z.string().min(1).max(200)).max(50),
   }),
   start: z.strictObject({
     needs: z.array(StartNeedSchema).max(3),

@@ -1,6 +1,6 @@
 import type { AgentSummary, RepoSummary, WorkflowSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { MAX_READS, namedIn, readChoices, readerOf, readFacts, readsAllowed, toolProblems, wayOut } from "./needs.js";
+import { MAX_READS, namedIn, noteOf, readChoices, readerOf, readFacts, readsAllowed, runsCommands, stepSegments, toolProblems, wayOut } from "./needs.js";
 
 const agents = [
   { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud" },
@@ -146,12 +146,50 @@ describe("namedIn", () => {
   });
 });
 
-const step = (agentId: string, access: { owner: string; repoId?: string; name: string }, state = "not_installed") => ({
+const step = (agentId: string, access: { owner: string; repoId?: string; name: string; shell?: boolean }, state = "not_installed") => ({
   agentId,
-  agentAccess: { cliId: "claude-code", edit: false, commands: [], web: false, ...access },
+  agentAccess: { cliId: "claude-code", edit: false, shell: true, web: false, ...access },
   agentTool: { cliId: "claude-code", state },
 });
 const workflowOf = (...steps: object[]) => ({ steps }) as unknown as Pick<WorkflowSummary, "steps">;
+
+describe("stepSegments", () => {
+  const segmentsOf = (...accesses: object[]) =>
+    stepSegments(
+      { steps: accesses.map((access, index) => ({ name: `Step ${index + 1}`, stage: "working", agentId: "builder", data: "none", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code", ...access } })) } as unknown as WorkflowSummary,
+      [],
+    ).map((segment) => segment.may);
+
+  it("says what each step may do in three fixed words", () => {
+    expect(segmentsOf({ edit: true, shell: true, web: true }, { edit: false, shell: true, web: true }, { edit: true, shell: true, web: false })).toEqual([
+      "edits · runs commands · web",
+      "reads · runs commands · web",
+      "edits · runs commands · no web",
+    ]);
+  });
+
+  it("says no commands and no web when the agent file turns them off", () => {
+    expect(segmentsOf({ edit: false, shell: false, web: false })).toEqual(["reads · no commands · no web"]);
+  });
+
+  it("says nothing for a step Tokama runs itself or an agent the engine did not resolve", () => {
+    const own = { steps: [{ name: "Run checks", stage: "verifying", data: "none" }, { name: "Fix", stage: "working", agentId: "gone", data: "none" }] } as unknown as WorkflowSummary;
+    expect(stepSegments(own, []).map((segment) => segment.may)).toEqual([undefined, undefined]);
+  });
+});
+
+describe("runsCommands and noteOf", () => {
+  it("says Runs as you only when a step's agent has the shell", () => {
+    expect(runsCommands(workflowOf(step("a", { owner: "builtin", name: "A", shell: true })))).toBe(true);
+    expect(runsCommands(workflowOf(step("a", { owner: "builtin", name: "A", shell: false })))).toBe(false);
+    expect(runsCommands(workflowOf({ name: "Run checks" }))).toBe(false);
+  });
+
+  it("calls a task 'changes code' and an investigation 'read-only', whatever its agents may run", () => {
+    expect(noteOf({ kind: "task" })).toBe("changes code");
+    expect(noteOf({ kind: "investigation" })).toBe("read-only");
+  });
+});
 
 describe("toolProblems", () => {
   it("names each agent as Settings finds it, so a repo agent that shares an id with a built-in one is not mixed up", () => {

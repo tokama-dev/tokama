@@ -126,15 +126,15 @@ function git(cwd: string, ...args: string[]): string {
 
 const workflow = (file: string) =>
   parseWorkflowRecord({
-    schemaVersion: 2,
+    schemaVersion: 3,
     ref: "builtin/quick-fix",
     id: "quick-fix",
     source: { kind: "builtin" },
     name: "Quick fix",
-    uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+    uses: { repos: { picked: "edit", named: [] }, connections: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
     steps: [
-      { id: "fix", name: "Fix", agentId: "builder", instructions: { text: `Edit ${file}.` }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "repo-and-diff", sees: [], connections: [], commands: [] },
+      { id: "fix", name: "Fix", agentId: "builder", instructions: { text: `Edit ${file}.` }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "repo-and-diff", sees: [], connections: [] },
     ],
     finish: ["commit"],
   });
@@ -176,7 +176,7 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
   const { store } = ItemStore.open({ home: tokamaHome, hostId: hostId.value });
   const runner = createProcessRunner();
   const config = { id: "orders-api" as RepoId, path: repo, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: [] };
-  const agent: Agent = { id: "builder" as never, name: "Builder", cliId: "claude-code", model: "haiku", limits: { edit: true, commands: [], web: false }, role: "Builder.", owner: { kind: "builtin" } };
+  const agent: Agent = { id: "builder" as never, name: "Builder", cliId: "claude-code", model: "haiku", limits: { edit: true, shell: true, web: true }, role: "Builder.", owner: { kind: "builtin" } };
   const loop = createRunLoop({
     store,
     git: createGit({ runner }),
