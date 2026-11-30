@@ -1537,7 +1537,8 @@
 }
 
 /* The end of an attempt's story: what Tokama stopped that the agent's call left running. */
-.lg-line[data-kind="stopped"] .lg-text {
+.lg-line[data-kind="stopped"] .lg-text,
+.lg-line[data-kind="note"] .lg-text {
   color: var(--muted);
   font-size: var(--text-sm);
 }

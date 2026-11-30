@@ -48,6 +48,13 @@ function run(prompt: string): void {
       text(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), settings: settings() }));
       success();
       return;
+    // A line of 30 000 characters before the result: a test sets the line limit between that and the result lines.
+    case "long-line":
+      init();
+      process.stdout.write(`${"x".repeat(30_000)}\n`);
+      text("done");
+      success();
+      return;
     case "crash":
       init();
       process.stderr.write("Error: something broke\n");

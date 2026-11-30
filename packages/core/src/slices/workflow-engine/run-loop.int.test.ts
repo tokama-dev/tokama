@@ -28,7 +28,7 @@ import { type AgentCallFact, createRunLoop, parseVerdict, type RunLoop, type Run
 import { mayHandOverCheckOutput } from "./run-loop.js";
 import * as RULES from "./testing/rules-text.js";
 import { VERDICT_RULE } from "./verdict.js";
-import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenHangs, editsThenLeavesRunning, editsThenStoppedProcesses, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
+import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenCutLine, editsThenHangs, editsThenLeavesRunning, editsThenStoppedProcesses, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
 
 const SLOW = { timeout: 60_000 };
 const HOST = HostIdSchema.parse("host_0190a000-0000-7000-8000-000000000001");
@@ -2893,6 +2893,26 @@ describe("run loop: processes a step left running", () => {
       const id = await start(engine(fakeRuntime([left])), workflow([BUILD_CHECKED]));
       expect(story(id)).toContain("attempt_ended build#1 run_failed crash");
       expect(item(id).steps[0]?.attempts[0]?.stopped).toEqual([expect.objectContaining({ during: "agent", count: 1, names: ["node"] })]);
+    });
+  });
+
+  describe("a line of the agent's output was cut", () => {
+    it("records outputCut on the attempt that ended after a call that reported it", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([editsThenCutLine(FIXED)])), workflow([BUILD_CHECKED]));
+      expect(item(id).state).toBe("done");
+      expect(log(id).filter((event) => event.type === "attempt_ended")).toEqual([expect.objectContaining({ result: "passed", outputCut: true })]);
+      expect(item(id).steps[0]?.attempts[0]?.outputCut).toBe(true);
+    });
+
+    it("records it on an attempt whose run failed too, and leaves a normal run without it", SLOW, async () => {
+      const left: Behavior = async function* ({ request }) {
+        writeFileSync(join(request.cwd, "app.txt"), "fixed\n");
+        yield { type: "end", outcome: "failed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, error: "the CLI crashed", errorKind: "crash", outputCut: true };
+      };
+      const failed = await start(engine(fakeRuntime([left])), workflow([BUILD_CHECKED]));
+      expect(item(failed).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", outputCut: true });
+      const normal = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
+      expect(item(normal).steps[0]?.attempts[0]).not.toHaveProperty("outputCut");
     });
   });
 

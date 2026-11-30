@@ -109,6 +109,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     sessionId: z.string().min(1).optional(),
     /** Wall time from start to exit. */
     durationMs: z.int().nonnegative().optional(),
+    /** A line of the CLI's output was over the line limit and was skipped, though the call still ended with a result. */
+    outputCut: z.literal(true).optional(),
   }),
 ]);
 

@@ -111,6 +111,17 @@ describe("createCodexCliRuntime: calls", () => {
     expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", problem: "output_unreadable", error: expect.stringContaining("longer than Tokama reads") });
   });
 
+  it("marks the end outputCut when a line was cut but the call still ended with a result", SLOW, async () => {
+    const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 5000 }) });
+    expect(endOf(await run(limited, request("long-line")))).toMatchObject({ outcome: "completed", outputCut: true });
+    expect(endOf(await run(runtime(), request("long-line")))).not.toHaveProperty("outputCut");
+  });
+
+  it("does not mark outputCut when the cut line was the result: the failure says so", SLOW, async () => {
+    const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 20 }) });
+    expect(endOf(await run(limited, request("read-only")))).not.toHaveProperty("outputCut");
+  });
+
   it("runs an editing call, and starts the CLI in the working folder with its own temp folder, removed afterwards", SLOW, async () => {
     // The call makes its temp folder in the system temp folder, which tests running at the same time also use.
     // Pointing it at a folder of this test alone keeps their folders out of the listing.

@@ -225,6 +225,8 @@ export const AttemptSummarySchema = z.strictObject({
   transcriptBytes: z.int().nonnegative().optional(),
   /** What the step's agent said, once its attempt ended; absent when the agent said nothing and on attempts recorded before this existed. */
   said: SaidSchema.optional(),
+  /** A line of the agent's output was too long for Tokama to read and was skipped; absent when none was. */
+  outputCut: z.literal(true).optional(),
   checks: z.array(z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() })).max(20),
   /** The setup that ran before this attempt's checks (the latest run); never counted among `checks`. */
   setup: z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() }).optional(),

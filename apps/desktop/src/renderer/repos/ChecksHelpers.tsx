@@ -11,6 +11,7 @@ import { useNow } from "../useNow.js";
 import { Button, CloseButton } from "../ui/Button.js";
 import { CopyButton, toClipboard } from "../ui/CopyButton.js";
 import { ChevronIcon, CopyIcon, PencilIcon, PlayIcon, StopIcon, SuggestIcon } from "../ui/icons.js";
+import { OutputText } from "../ui/OutputText.js";
 import { StatusMark } from "../ui/status.js";
 import { breaksRule, type CheckLine, checksNotRun, couldNotStartText, failedWithoutSetup, lineOf, RULE_TEXT, SETUP_RULE_TEXT, sendsOf, setupFailed, setupLineOf, summaryOf, targetOf, trialTitle } from "./checks-model.js";
 import type { ChecksHelpers, SuggestState } from "./useChecksHelpers.js";
@@ -622,7 +623,7 @@ function TrialLine({ check, line, planned, note }: { readonly check: { readonly 
             <span className="ch-dim">{TEXT.outputHead}</span>
             <CopyButton variant="quiet" size="sm" copy={toClipboard(check.outputTail)} icon={<CopyIcon />} ariaLabel={`Copy the output of ${check.command}`} />
           </div>
-          <pre className="mono ch-output-text">{check.outputTail}</pre>
+          <OutputText className="mono ch-output-text" text={check.outputTail} />
         </div>
       )}
     </li>

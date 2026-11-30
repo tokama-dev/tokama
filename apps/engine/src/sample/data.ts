@@ -786,7 +786,7 @@ function rawItems(now: number): RawItem[] {
         ...step,
         attempts: [1, 2, 3].map((attempt) =>
           index === 0
-            ? { attempt, result: "passed", checks: [], ...(attempt === 3 && { stopped: [{ during: "agent", count: 2, names: ["java", "node"], at: ago(now, 124) }] }) }
+            ? { attempt, result: "passed", checks: [], ...(attempt === 3 && { stopped: [{ during: "agent", count: 2, names: ["java", "node"], at: ago(now, 124) }], outputCut: true }) }
             : {
                 attempt,
                 result: "failed",

@@ -245,6 +245,7 @@ const AttemptBody = memo(function AttemptBody({ bridge, itemId, index, attempt, 
     if (running && atEnd.current && element !== null) element.scrollTop = element.scrollHeight;
   }, [reply, running]);
   const transcript = reply.kind === "loaded" ? reply.data.transcript : null;
+  const lines = transcript === null ? [] : transcriptLines(transcript.text, attempt.outputCut === true);
   const stopped = agentStoppedLine(attempt);
   if (reply.kind === "loading") return <Placeholder>{TEXT.loading}</Placeholder>;
   if (reply.kind !== "loaded") {
@@ -276,10 +277,10 @@ const AttemptBody = memo(function AttemptBody({ bridge, itemId, index, attempt, 
       >
         {transcript === null && !running ? (
           <p className="lg-none">{TEXT.notSaved}</p>
-        ) : transcript === null || transcript.text === "" ? (
+        ) : lines.length === 0 ? (
           <p className="lg-none">{TEXT.noLines}</p>
         ) : (
-          transcriptLines(transcript.text).map((entry, at) =>
+          lines.map((entry, at) =>
             entry.kind === "gap" ? (
               <div key={at} className="lg-gap" />
             ) : (

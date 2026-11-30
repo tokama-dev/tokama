@@ -454,10 +454,20 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
   };
 
+  /** Attempts whose agent call skipped a line of output, until their end is recorded. */
+  const cutAttempts = new Set<string>();
+  const cutKey = (itemId: ItemId, stepId: StepId, attempt: number) => `${itemId}/${stepId}/${attempt}`;
+
+  /** An ended attempt whose call skipped a line of output says so. */
+  const withOutputCut = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
+    if (event.type !== "attempt_ended") return event;
+    return cutAttempts.delete(cutKey(itemId, event.stepId, event.attempt)) ? { ...event, outputCut: true } : event;
+  };
+
   const append = (itemId: ItemId, events: readonly ItemEventBody[]): StoredItem => {
     const appended = store.append(
       itemId,
-      events.map((event) => withOpened(itemId, withTranscript(itemId, event))),
+      events.map((event) => withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event)))),
     );
     if (!appended.ok) throw new Error(`cannot record ${events.map((e) => e.type).join(", ")}: ${appended.error.message}`);
     return appended.value;
@@ -1265,6 +1275,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     } catch (error) {
       deps.log?.(`item ${item.id}: the agent call of step ${stepId} attempt ${attempt} was not reported: ${String(error)}`);
     }
+    // Whatever way the attempt ends from here (a stop included), its record says that a line was skipped.
+    if (call.end.outputCut === true) cutAttempts.add(cutKey(item.id, stepId, attempt));
     writeItemFile(item.id, `${dir}/agent.txt`, lastText);
     // What the agent opened in each repo: the Log tab lists it, and the attempt's end counts it.
     if (several) writeItemFile(item.id, `${dir}/${OPENED_FILE}`, openedLines.map((line) => `${line}\n`).join(""));

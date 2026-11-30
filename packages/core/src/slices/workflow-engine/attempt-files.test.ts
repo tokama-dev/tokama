@@ -31,7 +31,7 @@ describe("attemptChecks", () => {
     expect(await attemptChecks(ended, files(), PLANNED)).toEqual({
       attempt: 1,
       checks: [
-        { command: "pnpm test", state: "failed", exitCode: 1, durationMs: 1500, summary: "2 failing", output: { text: "FAIL one\n2 failing\n", truncated: false, totalBytes: 30, totalLines: 3 } },
+        { command: "pnpm test", state: "failed", exitCode: 1, durationMs: 1500, summary: "2 failing", output: { text: "FAIL one\n2 failing\n", truncated: false, cutLines: 0, totalBytes: 30, totalLines: 3 } },
         { command: "pnpm lint", state: "passed", exitCode: 0, durationMs: null, summary: "", output: null },
       ],
     });
@@ -70,7 +70,7 @@ describe("attemptChecks", () => {
     const inLint = attempt({ checks: [{ command: "pnpm test", exitCode: 0, passed: true, at: 5 }] });
     expect((await attemptChecks(inLint, files(), PLANNED)).checks).toEqual([
       expect.objectContaining({ command: "pnpm test", state: "passed" }),
-      { command: "pnpm lint", state: "running", exitCode: null, durationMs: null, summary: "linting 3 of 9", output: { text: "linting 3 of 9", truncated: false, totalBytes: 15, totalLines: 1 } },
+      { command: "pnpm lint", state: "running", exitCode: null, durationMs: null, summary: "linting 3 of 9", output: { text: "linting 3 of 9", truncated: false, cutLines: 0, totalBytes: 15, totalLines: 1 } },
       { command: "pnpm build", state: "waiting", exitCode: null, durationMs: null, summary: "", output: null },
     ]);
   });
@@ -98,11 +98,81 @@ describe("attemptLog", () => {
     save("agent.txt", "Done.");
     expect(await attemptLog(attempt({ endedAt: 9, result: "passed" }), files())).toEqual({
       attempt: 1,
-      transcript: { text: "I'll fix it.\n\n→ Edit src/a.ts\n\nDone.", truncated: false, totalBytes: 38, totalLines: 5 },
+      transcript: { text: "I'll fix it.\n\n→ Edit src/a.ts\n\nDone.", truncated: false, cutLines: 0, totalBytes: 38, totalLines: 5 },
       final: { text: "Done.", truncated: false },
     });
     // The final message is there once the agent's call ended, while the checks still run.
     expect((await attemptLog(attempt(), files())).final).toEqual({ text: "Done.", truncated: false });
+  });
+
+  describe("a line longer than the byte cap", () => {
+    const NOTE = (size: string) => `[One line here is ${size} long, more than Tokama shows. Its last 2,000 characters follow. Open the file for all of it.]`;
+    const CAP = 64 * 1024;
+    const tail = async () => (await attemptLog(attempt(), files())).transcript!;
+
+    it("shows a note and the line's last 2,000 characters when it is the last line", async () => {
+      save("transcript.txt", `before\n${"a".repeat(CAP * 2)}${"b".repeat(2000)}`);
+      const shown = await tail();
+      expect(shown.cutLines).toBe(1);
+      expect(shown.truncated).toBe(true);
+      expect(shown.text).toBe(`${NOTE("130 KB")}\n${"b".repeat(2000)}`);
+    });
+
+    it("keeps the lines after it, in order, when it is in the middle", async () => {
+      save("transcript.txt", `first\n${"a".repeat(CAP * 2)}z\nafter 1\nafter 2\n`);
+      const shown = await tail();
+      expect(shown.cutLines).toBe(1);
+      expect(shown.text.split("\n")).toEqual([NOTE("128 KB"), `${"a".repeat(1999)}z`, "after 1", "after 2"]);
+    });
+
+    it("shows only the last of two long lines; the earlier one is out of the window", async () => {
+      save("transcript.txt", `${"x".repeat(CAP + 10)}\n${"y".repeat(CAP + 20)}`);
+      const shown = await tail();
+      expect(shown.cutLines).toBe(1);
+      expect(shown.text.split("\n")).toEqual([NOTE("64 KB"), "y".repeat(2000)]);
+    });
+
+    it("cuts the end on a character boundary when the characters are several bytes long", async () => {
+      save("transcript.txt", `${"é".repeat(CAP)}\nend`);
+      const shown = await tail();
+      expect(shown.cutLines).toBe(1);
+      const [, quote, last] = shown.text.split("\n");
+      expect(quote).toBe("é".repeat(2000));
+      expect(last).toBe("end");
+    });
+
+    it("counts 0 for a line that the byte cap cuts but that is shorter than the cap", async () => {
+      save("transcript.txt", `${"a\n".repeat(CAP)}`);
+      const shown = await tail();
+      expect(shown.cutLines).toBe(0);
+      expect(shown.truncated).toBe(true);
+    });
+
+    it("drops the note when more lines follow it than the line cap holds", async () => {
+      save("transcript.txt", `${"a".repeat(CAP * 2)}\n${"l\n".repeat(401)}`);
+      const shown = await tail();
+      expect(shown.cutLines).toBe(0);
+      expect(shown.text).not.toContain("One line here");
+    });
+
+    it("makes room for the note and the end by dropping the oldest lines after it, within both caps", async () => {
+      save("transcript.txt", `${"a".repeat(CAP * 2)}\n${`${"m".repeat(203)}\n`.repeat(316)}`);
+      const shown = await tail();
+      expect(shown.cutLines).toBe(1);
+      const lines = shown.text.split("\n");
+      expect(lines.length).toBeLessThanOrEqual(400);
+      expect(Buffer.byteLength(shown.text)).toBeLessThanOrEqual(CAP);
+      expect(lines[0]).toBe(NOTE("128 KB"));
+      expect(lines.at(-1)).toBe("m".repeat(203));
+    });
+
+    it("does the same for a check's output", async () => {
+      save("check-1.log", `${"q".repeat(40_000)}\nlast`);
+      const ended = attempt({ endedAt: 9, result: "failed", checks: [{ command: "pnpm test", exitCode: 1, passed: false, outputFile: "attempts/build-1/check-1.log", at: 5 }] });
+      const output = (await attemptChecks(ended, files(), ["pnpm test"])).checks[0]!.output!;
+      expect(output.cutLines).toBe(1);
+      expect(output.text.split("\n")).toEqual([NOTE("39 KB"), "q".repeat(2000), "last"]);
+    });
   });
 
   it("says a transcript that was not saved is missing, without failing", async () => {

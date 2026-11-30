@@ -140,13 +140,14 @@ export function stepFacts(step: Pick<StepRecord, "attempts" | "runs" | "maxAttem
 }
 
 /** An attempt's line: "14:16 · 1 m 22 s · 12 KB". */
-export function attemptFacts(attempt: Pick<AttemptSummary, "startedAt" | "durationMs" | "result" | "transcriptSaved" | "transcriptBytes">, now: number): LineFacts {
+export function attemptFacts(attempt: Pick<AttemptSummary, "startedAt" | "durationMs" | "result" | "transcriptSaved" | "transcriptBytes" | "outputCut">, now: number): LineFacts {
   const ms = attemptMs(attempt, now);
   const size = sizeFact(attempt.transcriptSaved === false ? undefined : attempt.transcriptBytes);
   return joinFacts([
     ...(attempt.startedAt === undefined ? [] : [{ text: clock(attempt.startedAt) }]),
     ...(ms === undefined ? [] : [{ text: formatDuration(ms), spoken: spokenDuration(ms) }]),
     ...(size === undefined ? [] : [size]),
+    ...(attempt.outputCut === true ? [{ text: "a line was skipped" }] : []),
   ]);
 }
 
@@ -180,11 +181,19 @@ export function capNote(tail: { readonly text: string; readonly totalBytes: numb
   return tail.totalLines === null ? `${lead} ${count(shown)} lines · ${sizeText(tail.totalBytes)}` : `${lead} ${count(shown)} of ${count(tail.totalLines)} lines · ${sizeText(tail.totalBytes)}`;
 }
 
-/** A transcript line: a tool call (`→ Read src/x.ts`), the agent's words, or a gap between messages. */
-export type TranscriptLine = { readonly kind: "tool" | "text"; readonly text: string } | { readonly kind: "gap" };
+/** The Log tab's last line of an attempt whose agent output had a line too long to read. */
+export const SKIPPED_LINE_NOTE = "A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped. A tool result or a message may be missing above.";
 
-export function transcriptLines(text: string): TranscriptLine[] {
-  return linesOf(text).map((line) => (line.startsWith("→ ") ? { kind: "tool", text: line.slice(2) } : line.trim() === "" ? { kind: "gap" } : { kind: "text", text: line }));
+/**
+ * A transcript line: a tool call (`→ Read src/x.ts`), the agent's words, a gap between messages,
+ * or Tokama's own note that a line of the agent's output was skipped.
+ */
+export type TranscriptLine = { readonly kind: "tool" | "text" | "note"; readonly text: string } | { readonly kind: "gap" };
+
+/** The lines of a transcript; a `skipped` attempt ends with the note, built from the attempt's record and never read from the text. */
+export function transcriptLines(text: string, skipped = false): TranscriptLine[] {
+  const lines = linesOf(text).map((line): TranscriptLine => (line.startsWith("→ ") ? { kind: "tool", text: line.slice(2) } : line.trim() === "" ? { kind: "gap" } : { kind: "text", text: line }));
+  return skipped ? [...lines, { kind: "note", text: SKIPPED_LINE_NOTE }] : lines;
 }
 
 export type ReplyState<T> =

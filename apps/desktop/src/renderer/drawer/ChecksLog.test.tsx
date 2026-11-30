@@ -570,3 +570,64 @@ describe("what Tokama stopped that a step left running", () => {
     expect($$(".ck-check")[1]!.querySelector(":scope > .sec > .ck-stopped")).not.toBeNull();
   });
 });
+
+/** `threeSteps` whose Build had a line of the agent's output skipped in its last attempt. */
+const skippedItem = {
+  ...threeSteps,
+  id: "item_1a2b3c4d-0023-4a1b-8c1d-000000000023",
+  steps: threeSteps.steps.map((step) => (step.name !== "Build" ? step : { ...step, attempts: step.attempts!.map((attempt) => (attempt.attempt === 3 ? { ...attempt, outputCut: true } : attempt)) })),
+} as unknown as ItemRecord;
+
+const SHOWN_NOTE = "[One line here is 9.2 MB long, more than Tokama shows. Its last 2,000 characters follow. Open the file for all of it.]";
+const CUT_OUTPUT = `RUN v2.1.4\n${SHOWN_NOTE}\n…"numFailedTests":1,"success":false}\n<b>ELIFECYCLE</b> Test failed.\n[One line here is big]`;
+const CUT_CHECKS: Record<number, unknown> = {
+  1: {
+    attempt: 1,
+    checks: [{ command: "pnpm test", state: "failed", exitCode: 1, durationMs: 72_000, summary: "Test failed.", output: { text: CUT_OUTPUT, truncated: true, cutLines: 1, totalBytes: 9_646_899, totalLines: 5 } }],
+  },
+};
+
+describe("a line of output that was cut", () => {
+  it("Log tab: the closed attempt says a line was skipped, and only that one", async () => {
+    await open(fakeBridge([skippedItem], { logs: STOPPED_LOGS }).bridge, skippedItem, "Log");
+    await click(lines(".lg")[1]);
+    const facts = $$(".lg-attempts .sec-facts").map((line) => line.textContent ?? "");
+    expect(facts.map((line) => line.endsWith("a line was skipped"))).toEqual([false, false, true]);
+  });
+
+  it("Log tab: the open attempt ends its transcript with one grey line of words, before the final message", async () => {
+    await open(fakeBridge([skippedItem], { logs: STOPPED_LOGS }).bridge, skippedItem, "Log");
+    await click(lines(".lg")[1]);
+    const entries = [...$$(".lg-box")[0]!.querySelectorAll(".lg-body > *")];
+    expect(entries.map((entry) => entry.className)).toEqual(["lg-line", "lg-line", "lg-line", "lg-final"]);
+    expect(entries[2]?.getAttribute("data-kind")).toBe("note");
+    expect(entries[2]?.textContent).toBe("A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped. A tool result or a message may be missing above.");
+  });
+
+  it("Log tab: an attempt without the field has no such line, whatever its transcript says", async () => {
+    const said = { 3: { attempt: 3, transcript: { text: "A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped.", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 1 }, final: null } };
+    await open(fakeBridge([threeSteps], { logs: said }).bridge, threeSteps, "Log");
+    await click(lines(".lg")[1]);
+    expect($(".lg-line[data-kind='note']")).toBeNull();
+    expect($(".lg-line[data-kind='text']")).not.toBeNull();
+  });
+
+  it("Checks tab: the head counts the cut line; a bracket line of Tokama is muted, any other stays plain, and all of it is text", async () => {
+    const item = { ...built, steps: [{ ...built.steps[0]!, attempts: [{ ...built.steps[0]!.attempts![0]!, result: "failed" }] }] } as unknown as ItemRecord;
+    // The only attempt is the newest, so it starts open.
+    await open(fakeBridge([item], { checks: CUT_CHECKS }).bridge, item, "Checks");
+    const failed = $(".ck-check[data-state='failed']")!;
+    expect(failed.querySelector(".ck-cap")?.textContent).toBe("Last 5 of 5 lines · 9.2 MB · 1 line cut");
+    const pre = failed.querySelector(".ck-lines")!;
+    expect(pre.textContent).toBe(CUT_OUTPUT);
+    expect([...pre.querySelectorAll(".out-note")].map((line) => line.textContent)).toEqual([SHOWN_NOTE]);
+    expect(pre.querySelector("b")).toBeNull();
+  });
+
+  it("Checks tab: no count in the head when no line was cut", async () => {
+    await open(fakeBridge([built]).bridge, built, "Checks");
+    await click(lines(".ck")[0]);
+    expect($(".ck-check[data-state='failed'] .ck-cap")?.textContent).toBe("Last 3 of 1,312 lines · 96 KB");
+    expect($(".out-note")).toBeNull();
+  });
+});

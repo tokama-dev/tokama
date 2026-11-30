@@ -68,6 +68,15 @@ const dbFailure = (failing: number) =>
     `${RED}${failing} failing${RESET} · ${412 - failing} passed`,
   ].join("\n");
 
+/** One line of a test reporter's JSON, longer than a check's output cap (16 KiB). */
+const LONG_JSON_LINE = `{"rows":[${Array.from({ length: 1800 }, (_, i) => `{"id":${i},"state":"open"}`).join(",")}]}`;
+
+/** The output with `LONG_JSON_LINE` before its last four lines (the summary). */
+const withLongLine = (output: string) => {
+  const lines = output.split("\n");
+  return [...lines.slice(0, -4), LONG_JSON_LINE, ...lines.slice(-4)].join("\n");
+};
+
 const LINT_OK = "> orders-api@4.2.0 lint\n> eslint .\n\nNo problems found.\n";
 
 /** Each attempt's checks, by item and step index, oldest attempt first. */
@@ -83,7 +92,7 @@ export const sampleChecks: Readonly<Record<string, Readonly<Record<number, reado
         { command: "pnpm lint", passed: true, exitCode: 0, durationMs: 14_000, output: LINT_OK },
       ],
       [
-        { command: "pnpm test", passed: false, exitCode: 1, durationMs: 117_000, output: dbFailure(4), stopped: { count: 1, names: ["java"] } },
+        { command: "pnpm test", passed: false, exitCode: 1, durationMs: 117_000, output: withLongLine(dbFailure(4)), stopped: { count: 1, names: ["java"] } },
         { command: "pnpm lint", passed: true, exitCode: 0, durationMs: 13_000, output: LINT_OK },
       ],
     ],
@@ -145,7 +154,16 @@ function tailOf(raw: string, maxLines: number, maxBytes: number) {
   if (all.at(-1) === "") all.pop();
   let lines = all.slice(-maxLines);
   while (lines.length > 0 && Buffer.byteLength(lines.join("\n")) > maxBytes) lines = lines.slice(1);
-  return { text: terminalText(lines.join("\n")), truncated: lines.length < all.length, totalBytes: Buffer.byteLength(raw), totalLines: all.length };
+  let cutLines = 0;
+  // The line the byte cap lands in, when it is longer than the cap: a note line and its end, as the real engine shows it.
+  const before = all.length - lines.length - 1;
+  if (lines.length < maxLines && before >= 0 && Buffer.byteLength(all[before]!) > maxBytes) {
+    const size = Buffer.byteLength(all[before]!);
+    lines = [`[One line here is ${Math.round(size / 1024)} KB long, more than Tokama shows. Its last 2,000 characters follow. Open the file for all of it.]`, all[before]!.slice(-2000), ...lines];
+    cutLines = 1;
+    while (lines.length > 2 && Buffer.byteLength(lines.join("\n")) > maxBytes) lines.splice(2, 1);
+  }
+  return { text: terminalText(lines.join("\n")), truncated: cutLines > 0 || lines.length < all.length, cutLines, totalBytes: Buffer.byteLength(raw), totalLines: all.length };
 }
 
 const checkLine = (check: SampleCheck) => {

@@ -1,0 +1,4 @@
+/* Tokama's own note about a cut line, inside a command's output. */
+.out-note {
+  color: var(--muted);
+}

@@ -203,6 +203,8 @@ const AttemptEndedSchema = z.strictObject({
   said: SaidSchema.optional(),
   /** On an item that reads several repos: how many different files the agent opened in each (its Read, Grep and Glob calls). */
   opened: OpenedSchema.optional(),
+  /** A line of the agent's output was too long to read and was skipped; set when it happened at least once in the attempt's call. */
+  outputCut: z.literal(true).optional(),
 });
 const StepEndedSchema = z.strictObject({ type: z.literal("step_ended"), stepId: StepIdSchema, result: StepResultSchema });
 /** The event's `at` is when the engine asked. */
@@ -399,6 +401,7 @@ export const AttemptRecordSchema = z.strictObject({
   transcriptBytes: z.int().nonnegative().optional(),
   said: SaidSchema.optional(),
   opened: OpenedSchema.optional(),
+  outputCut: z.literal(true).optional(),
   processes: z.array(ProcessRecordSchema),
   checks: z.array(CheckRecordSchema),
   /** The latest setup run before the checks; kept apart so counts, risk and repeats read only real checks. */

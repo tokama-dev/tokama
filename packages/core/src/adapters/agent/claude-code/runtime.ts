@@ -240,7 +240,13 @@ type EndEvent = Extract<AgentCallEvent, { type: "end" }>;
 
 const UPDATE_CLAUDE = `Update Claude Code (for example with \`${UPDATE_COMMAND}\`), then try again.`;
 
+/** The call's end, marked when a line of its output was cut and the end does not already say so (the no-result failure does). */
 function endEvent(result: RunResult, parser: StreamParser, stderr: string, signal: AbortSignal, timeoutMs: number, sandboxed: boolean, cwd: string): EndEvent {
+  const end = endOf(result, parser, stderr, signal, timeoutMs, sandboxed, cwd);
+  return result.kind === "finished" && result.stdoutCut && !end.error?.includes(LINE_CUT_EXPLANATION) ? { ...end, outputCut: true } : end;
+}
+
+function endOf(result: RunResult, parser: StreamParser, stderr: string, signal: AbortSignal, timeoutMs: number, sandboxed: boolean, cwd: string): EndEvent {
   const state = parser.state();
   if (result.kind === "not-started") {
     if (result.reason === "aborted") return { type: "end", outcome: "aborted", usage: NO_TOKENS };
