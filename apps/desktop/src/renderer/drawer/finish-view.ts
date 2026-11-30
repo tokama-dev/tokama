@@ -54,6 +54,8 @@ export type FinishView =
       readonly detail: Rich;
       /** The worktree is still there (after a PR, or kept after a merge): Remove worktree asks first. */
       readonly removable: boolean;
+      /** After a merge: "Open in your editor ↗" opens the repo's checkout; this says so, in a few words. */
+      readonly checkout?: string;
       /** The last failure, e.g. a Remove worktree that did not finish. */
       readonly failure?: string;
       /** After Discard: the read copies that are still there, and why. */
@@ -239,6 +241,7 @@ export function finishView(
         title: withTime(`Merged into ${finish.merged.baseBranch} · ${finish.merged.commit.slice(0, 7)}`, finish.at),
         detail: [finish.worktreeRemoved ? "Worktree and branch removed" : (finish.detail ?? "The worktree is kept.")],
         removable,
+        checkout: finish.worktreeRemoved ? "opens your checkout; the worktree is gone" : "opens your checkout",
         ...failed,
       };
     }

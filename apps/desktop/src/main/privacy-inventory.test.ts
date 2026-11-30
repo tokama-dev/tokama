@@ -118,6 +118,8 @@ const SPAWNED: readonly { readonly path: string; readonly shows: RegExp; readonl
 const STARTS_PROCESSES: Record<string, RowId | string> = {
   "packages/core/src/kernel/process/runner.ts": "the runner every start goes through",
   "packages/core/src/kernel/process/detached.ts": "starts the engine on this computer",
+  "apps/desktop/src/main/editor/platform.ts": "asks xdg-mime, a local lookup, for the system's text editor on Linux",
+  "packages/core/src/kernel/process/launch.ts":"starts the user's editor on a file; it reads no network",
   "packages/core/src/kernel/process/leftover.ts": "reads the process table (ps)",
   "packages/core/src/kernel/process/orphans.ts": "reads the process table (ps) to find what a call left running",
   "packages/core/src/kernel/process/login-path.ts": "reads the login shell's PATH",

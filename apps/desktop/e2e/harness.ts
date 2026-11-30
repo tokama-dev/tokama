@@ -350,6 +350,9 @@ async function launch(tmp: string, baseDir: string, output: string[], mode: Engi
   for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value;
   // Never inherited from the developer's shell: a test asks for it.
   delete env["TOKAMA_E2E_UPDATE"];
+  // The developer's own editor must never open from a test; a flow that needs one sets these itself.
+  delete env["VISUAL"];
+  delete env["EDITOR"];
   env["TOKAMA_ENGINE_DIR"] = baseDir;
   // No Dock icon, no focus: the app stays in the background while the developer works.
   env["TOKAMA_E2E"] = "1";

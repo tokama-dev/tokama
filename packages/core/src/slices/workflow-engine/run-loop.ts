@@ -219,6 +219,11 @@ export interface RunLoop {
   attemptFile(itemId: ItemId, stepIndex: number, attempt: number, file: AttemptFile): Promise<Result<{ path: string }, CommandError>>;
   /** The full path of a read copy kept for an ended item, for the desktop's Open the folder only. */
   readCopyPath(itemId: ItemId, repoId: RepoId): Promise<Result<{ path: string }, CommandError>>;
+  /**
+   * The folder that holds the files of an item's change, for the desktop's Open in your editor
+   * only: the repo's own checkout once the item is merged, else the item's worktree while it is on disk.
+   */
+  itemTreePath(itemId: ItemId): Promise<Result<{ path: string; where: "worktree" | "checkout" }, CommandError>>;
   /** Kills the running agent or check, keeps the worktree, and ends the item as stopped. */
   stopItem(itemId: ItemId): Promise<Result<null, CommandError>>;
   /**
@@ -2289,6 +2294,20 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const path = readCopyPath(join(repo.path, ...posix.dirname(main.dir).split("/")), repoId);
       if (!existsSync(path)) return failure("not_found", `The read copy of ${repoId} is not there.`);
       return ok({ path });
+    },
+
+    async itemTreePath(itemId) {
+      await ready;
+      if (closing) return closed();
+      const item = store.get(itemId);
+      if (item === undefined || item.deleted) return failure("not_found", `No item ${itemId}.`);
+      const repo = item.repoIds[0] === undefined ? undefined : deps.repo(item.repoIds[0]);
+      if (repo === undefined) return failure("not_found", `Item ${itemId} has no repo set up on this machine.`);
+      // A merged change is in the repo's own checkout; the worktree is usually gone by then.
+      if (item.finish?.merged !== undefined) return existsSync(repo.path) ? ok({ path: repo.path, where: "checkout" as const }) : failure("not_found", `The folder of repo ${repo.id} is not there.`);
+      const worktree = worktreeOf({ item, repo });
+      if (worktree === undefined || !existsSync(worktree.path)) return failure("not_found", "The worktree of this item is not there any more.");
+      return ok({ path: worktree.path, where: "worktree" as const });
     },
 
     async finishItem(itemId, action) {

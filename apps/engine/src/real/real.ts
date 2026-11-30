@@ -19,6 +19,7 @@ import {
   type AttemptFile,
   type AttemptFileResult,
   type ReadCopyPathResult,
+  type ItemTreePathResult,
   type AttemptLogResult,
   BUILTIN_HELPERS,
   type CheckTrialDeps,
@@ -348,6 +349,11 @@ export class RealEngine {
   /** The full path of a read copy kept for an ended item, for the desktop's Open the folder. */
   async readCopyPath(itemId: ItemId, repoId: RepoId): Promise<Result<ReadCopyPathResult, CommandError>> {
     return this.loop.readCopyPath(itemId, repoId);
+  }
+
+  /** The folder of an item's files (worktree, or the checkout after a merge), for the desktop's Open in your editor. */
+  async itemTreePath(itemId: ItemId): Promise<Result<ItemTreePathResult, CommandError>> {
+    return this.loop.itemTreePath(itemId);
   }
 
   /** The full path of a saved file of a step's attempt, for the desktop's Open the file. */

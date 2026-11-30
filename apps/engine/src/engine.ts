@@ -69,6 +69,7 @@ import {
   type AttemptChecksResult,
   type AttemptFileResult,
   type ReadCopyPathResult,
+  type ItemTreePathResult,
   type AttemptLogResult,
   type ClientMessage,
   type CheckTrialResult,
@@ -751,6 +752,9 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       } else if (message.query.type === "read_copy_path") {
         const found = await real.readCopyPath(message.query.itemId, message.query.repoId);
         return found.ok ? { ok: true, data: found.value satisfies ReadCopyPathResult } : { ok: false, error: found.error };
+      } else if (message.query.type === "item_tree_path") {
+        const found = await real.itemTreePath(message.query.itemId);
+        return found.ok ? { ok: true, data: found.value satisfies ItemTreePathResult } : { ok: false, error: found.error };
       }
     }
     if (message.kind === "command") {
@@ -848,6 +852,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         return { ok: false, error: { code: "not_found", message: sample === undefined ? "this engine serves no items" : "The sample items have no saved files to open." } };
       case "read_copy_path":
         return { ok: false, error: { code: "not_found", message: sample === undefined ? "this engine serves no items" : "The sample items have no folders to open." } };
+      case "item_tree_path":
+        return { ok: false, error: { code: "not_found", message: sample === undefined ? "this engine serves no items" : "The sample items have no files on this computer to open." } };
       case "suggest_workflow":
         return { ok: true, data: { workflowId: sample?.suggestWorkflow(query.text) ?? null } satisfies SuggestWorkflowResult };
       case "suggest_repo": {

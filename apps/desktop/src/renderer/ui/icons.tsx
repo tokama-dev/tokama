@@ -8,6 +8,7 @@ import {
   ChartColumn,
   ChartLine,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleArrowDown,
   CircleX,
@@ -83,6 +84,8 @@ export const WarningIcon = lucide(TriangleExclamationPoint, 18);
 export const SearchIcon = lucide(Search, 13);
 /** › : points right; a section's arrow, turned down by CSS while it is open. */
 export const ChevronIcon = lucide(ChevronRight, 14);
+/** ⌄ : the arrow beside a link that opens a choice. */
+export const ChevronDownIcon = lucide(ChevronDown, 14);
 
 // The three icons below are the ones a sidebar chip (ui/Chip.tsx) shows; chip icons are 13 px.
 export const CheckIcon = lucide(Check, 13);

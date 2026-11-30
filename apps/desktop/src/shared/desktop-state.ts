@@ -86,6 +86,17 @@ export interface GetStartedState {
   readonly firstItemId?: string;
 }
 
+/**
+ * The editor "Open in your editor" uses, as the user chose it: the one named by `$VISUAL` or
+ * `$EDITOR`, what the system opens the file type with, one of the editors Tokama knows (by its
+ * id in the main process's list), or an app the user picked with Choose an app.
+ */
+export type EditorChoice =
+  | { readonly kind: "env" }
+  | { readonly kind: "system" }
+  | { readonly kind: "found"; readonly id: string }
+  | { readonly kind: "custom"; readonly path: string };
+
 export interface DesktopState {
   readonly window: {
     /** The window's normal (not maximized) bounds; absent until the window has been placed once. */
@@ -108,6 +119,8 @@ export interface DesktopState {
   readonly helperConsent?: readonly AiCliId[];
   /** The repo folder chosen last in the Add repo picker. */
   readonly lastRepoFolder?: string;
+  /** The editor chosen in the "Open in your editor" picker; the main process owns it. Absent: none chosen yet. */
+  readonly editor?: EditorChoice;
   readonly notifications: NotificationSettings;
   /** True once a banner has told the user where to change how Tokama notifies them; the main process sets it. */
   readonly notificationHintShown: boolean;
@@ -235,6 +248,19 @@ function awayState(value: unknown): AwayState | undefined {
   return { seenUntil, ...(time(leftAt) ? { leftAt } : {}), due: value["due"] === true, ...(time(backAt) ? { backAt } : {}) };
 }
 
+/** The ids of the editors Tokama knows are short lowercase words. */
+export const EDITOR_ID = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** The editor choice in `value`; undefined unless it is one of the four kinds with a valid detail. */
+export function editorChoice(value: unknown): EditorChoice | undefined {
+  if (!isRecord(value)) return undefined;
+  const { kind, id, path } = value;
+  if (kind === "env" || kind === "system") return { kind };
+  if (kind === "found" && typeof id === "string" && EDITOR_ID.test(id)) return { kind, id };
+  if (kind === "custom" && typeof path === "string" && path !== "" && path.length <= MAX_TEXT && !path.includes("\0")) return { kind, path };
+  return undefined;
+}
+
 /** The state in `input` (a parsed file or a renderer message), with every invalid field replaced by its default. */
 export function parseDesktopState(input: unknown): DesktopState {
   const root = isRecord(input) ? input : {};
@@ -247,6 +273,7 @@ export function parseDesktopState(input: unknown): DesktopState {
   const lastRun = root["lastRunVersion"];
   const due = whatsNewDue(root["whatsNewDue"]);
   const away = awayState(root["away"]);
+  const editor = editorChoice(root["editor"]);
   const tool = oneOf(USAGE_TOOLS, root["usageTool"]);
   const consent: unknown = root["helperConsent"];
   const agreed = Array.isArray(consent) ? USAGE_TOOLS.filter((name) => consent.includes(name)) : [];
@@ -264,6 +291,7 @@ export function parseDesktopState(input: unknown): DesktopState {
     notifications: notifications(root["notifications"]),
     notificationHintShown: hintShown(root),
     ...(typeof folder === "string" && folder !== "" && folder.length <= MAX_TEXT ? { lastRepoFolder: folder } : {}),
+    ...(editor === undefined ? {} : { editor }),
     askAfterCrash: root["askAfterCrash"] !== false,
     ...(isVersion(lastRun) ? { lastRunVersion: lastRun } : {}),
     ...(due === undefined ? {} : { whatsNewDue: due }),

@@ -8,6 +8,8 @@ export { buildEnv, ENV_ALLOWLIST } from "./kernel/process/env.js";
 // The PATH of the user's login shell, for a client that starts the engine from the Finder.
 export { resolveToolsPath, type ToolsPath, type ToolsPathSource } from "./kernel/process/login-path.js";
 export { spawnDetached, type ChildProcess, type DetachedService } from "./kernel/process/detached.js";
+// Starts the user's editor and reports whether it started, for the desktop's Open in your editor.
+export { launchDetached, type Launch } from "./kernel/process/launch.js";
 // Pid files, the pid-alive check and atomic file replacement, for the engine service and the desktop app.
 export { pidAlive, readPidFile, type PidFile } from "./kernel/process/pid-file.js";
 export { readTextFile, type ReadFailure, type ReadTextOptions } from "./kernel/fs-safe/read.js";
@@ -479,6 +481,7 @@ export {
   type AttemptFile,
   type AttemptFileResult,
   type ReadCopyPathResult,
+  type ItemTreePathResult,
   type AttemptLogResult,
   type CheckState,
   type DiffFile,

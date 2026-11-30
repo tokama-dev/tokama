@@ -63,6 +63,15 @@ describe("engineApi.query", () => {
     expect(query).toHaveBeenCalledWith(ask);
   });
 
+  it("refuses the query for the folder of an item's files from the window too", async () => {
+    const { client, query } = fakeClient();
+    const ask = { type: "item_tree_path", itemId: ITEM_ID };
+    expect(await engineApi(() => client).query(ask)).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("item_tree_path") } });
+    expect(query).not.toHaveBeenCalled();
+    await mainQuery(() => client)(ask);
+    expect(query).toHaveBeenCalledWith(ask);
+  });
+
   it("answers not_connected when there is no client", async () => {
     await expect(engineApi(() => undefined).query({ type: "setup" })).resolves.toEqual({
       ok: false,

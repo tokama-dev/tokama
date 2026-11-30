@@ -4,7 +4,7 @@
 // Each action is a change outside the worktree that the engine runs on this click; its result
 // comes back as item updates. Engine and repo text (paths, branches, URLs, git's words) is text only.
 import type { FinishAction, FlagKind, ItemRecord, Setup } from "@tokama/core";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { FlagsLine } from "./FlagsBlock.js";
 import { baseBranchOf, finishView, type FinishRow, prPushNote, prUnavailable, type Rich } from "./finish-view.js";
 import { Button } from "../ui/Button.js";
@@ -56,6 +56,8 @@ export interface FinishProps {
   readonly onShowFlag?: ((flag: FlagKind) => void) | undefined;
   /** "Review the diff" beside the flags: the Diff tab. */
   readonly onShowDiff?: (() => void) | undefined;
+  /** "Open in your editor ↗" for the repo's checkout, shown after a merge. */
+  readonly editorLink?: ReactNode;
 }
 
 /** Marks the button that opens the Discard question, so closing the question can give focus back to it. */
@@ -78,7 +80,7 @@ export function Text({ parts, codeClass = "mono" }: { readonly parts: Rich; read
   );
 }
 
-export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy, onShowFlag, onShowDiff }: FinishProps) {
+export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy, onShowFlag, onShowDiff, editorLink }: FinishProps) {
   const [confirming, setConfirming] = useState(askDiscard !== undefined);
   const keep = useRef<HTMLButtonElement>(null);
   const view = finishView(item, setup);
@@ -216,6 +218,11 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
           <p className="finish-text">
             <Text parts={view.detail} />
           </p>
+          {view.checkout !== undefined && editorLink !== undefined && (
+            <p className="finish-text finish-editor">
+              {editorLink} <span className="finish-editor-hint">{view.checkout}</span>
+            </p>
+          )}
           {view.failure !== undefined && (
             <p className="finish-notice-body" role="status">
               <StatusMark status="failed" />{" "}

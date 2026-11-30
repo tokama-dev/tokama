@@ -5,7 +5,7 @@
 import type { BoardCount, ItemRecord } from "@tokama/core";
 import { act } from "react";
 import { vi } from "vitest";
-import type { AboutInfo, BridgeEvent, ConnectionState, DiagnosticsLoad, DiagnosticsSaveResult, DiagnosticsSendResult, OpenResult, SharingAnswerResult, SharingInfo, SharingSendResult, SharingStatus, ToolsPathInfo, TokamaBridge, WhatsNewInfo } from "../../shared/bridge.js";
+import type { AboutInfo, BridgeEvent, ConnectionState, DiagnosticsLoad, DiagnosticsSaveResult, DiagnosticsSendResult, EditorChoices, EditorOption, OpenInEditorResult, OpenResult, SharingAnswerResult, SharingInfo, SharingSendResult, SharingStatus, ToolsPathInfo, TokamaBridge, WhatsNewInfo } from "../../shared/bridge.js";
 import { type AwayInfo, DEFAULT_DESKTOP_STATE, type DesktopState } from "../../shared/desktop-state.js";
 import type { InstallResult, UpdateState } from "../../shared/update.js";
 import { localDay } from "../format/time.js";
@@ -13,6 +13,14 @@ import { bucketOf, isOpen } from "../model.js";
 import { items, setup } from "./sample.js";
 
 export type Reply = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } };
+
+/** The rows the picker lists on a machine with `$VISUAL=zed` and Sublime Text installed. */
+export const EDITOR_OPTIONS: readonly EditorOption[] = [
+  { id: "env", kind: "env", label: "zed", via: "VISUAL" },
+  { id: "system", kind: "system", label: "" },
+  { id: "found:sublime", kind: "found", label: "Sublime Text" },
+  { id: "choose", kind: "choose", label: "" },
+];
 
 export const ABOUT_INFO: AboutInfo = {
   app: { version: "1.2.3", built: "2026-11-24", commit: "85a75e3" },
@@ -71,6 +79,8 @@ export function fakeBridge(initial: ConnectionState, options: { boardItems?: Ite
     showWorkflowFile: vi.fn(options.showWorkflowFile ?? (async (): Promise<OpenResult> => ({ ok: true }))),
     openAttemptFile: vi.fn(options.openAttemptFile ?? (async (): Promise<OpenResult> => ({ ok: true }))),
     openReadCopy: vi.fn(options.openReadCopy ?? (async (): Promise<OpenResult> => ({ ok: true }))),
+    getEditors: vi.fn(async (): Promise<EditorChoices> => ({ options: EDITOR_OPTIONS, selected: "env", remembered: false })),
+    openInEditor: vi.fn(async (): Promise<OpenInEditorResult> => ({ ok: true })),
     getToolsPath: vi.fn(async (): Promise<ToolsPathInfo> => options.toolsPath ?? { source: "inherited" }),
     getAboutInfo: vi.fn(async () => options.about ?? ABOUT_INFO),
     copyBuildInfo: vi.fn(options.copyBuildInfo ?? (async () => undefined)),

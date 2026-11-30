@@ -1,9 +1,9 @@
 // The Workflows page in Settings, on the sample engine: the list with each file's state, a valid
 // workflow in plain words with its flow, and a broken one whose problem lines open the file there.
 // Driven by keyboard where a user would, so the page stays reachable without a mouse. Then a real
-// repo's workflow on the real engine, opened in the editor (the system's opener is replaced).
+// repo's workflow on the real engine, opened in the editor ($VISUAL is a stand-in that records what it was given).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { flow } from "./harness.js";
@@ -121,10 +121,9 @@ flow(
     writeFileSync(file, "format: 1\nname: Docs fix\nsteps:\n  - id: fix\n    name: Fix\n    agent: buildr\n    instructions: Fix the docs.\nfinish: [commit]\n");
     // The engine reads repos.yaml and the workflows again on every query.
     writeFileSync(join(home, ".tokama", "repos.yaml"), `format: 1\nrepos:\n  - id: billing-api\n    path: ${realpathSync(repo)}\n    base_branch: main\n    checks: []\n`);
+    const args = join(realpathSync(tmp), "editor-args.txt");
+    const opened = () => (existsSync(args) ? readFileSync(args, "utf8").split("\n").filter(Boolean) : []);
     await app.evaluate(({ shell }) => {
-      const opened: string[] = [];
-      (globalThis as { opened?: string[] }).opened = opened;
-      (shell as { openPath: unknown }).openPath = async (path: string) => (opened.push(path), "");
       const shown: string[] = [];
       (globalThis as { shown?: string[] }).shown = shown;
       (shell as { showItemInFolder: unknown }).showItemInFolder = (path: string) => void shown.push(path);
@@ -140,11 +139,18 @@ flow(
     for (const name of [/Quick fix.*valid.*built-in/, /Plan and build.*valid.*built-in/, /Ask.*valid.*built-in/, /Review code.*valid.*built-in/]) await list.getByRole("button", { name }).waitFor();
 
     await detail.getByRole("button", { name: "Open in editor" }).click();
-    await expect.poll(() => app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? [])).toEqual([realpathSync(file)]);
+    await expect.poll(opened).toEqual([realpathSync(file)]);
     await detail.getByRole("button", { name: "Show in folder" }).click();
     await expect.poll(() => app.evaluate(() => (globalThis as { shown?: string[] }).shown ?? [])).toEqual([realpathSync(file)]);
   },
   "real",
+  (_home, tmp) => {
+    // A stand-in for the user's editor ($VISUAL): it writes the arguments it got, one per line.
+    const stub = join(tmp, "stub-editor");
+    writeFileSync(stub, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> "${join(realpathSync(tmp), "editor-args.txt")}"; done\n`);
+    chmodSync(stub, 0o755);
+  },
+  { env: (tmp) => ({ VISUAL: join(tmp, "stub-editor") }) },
 );
 
 flow(

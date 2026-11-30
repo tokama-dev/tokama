@@ -3,7 +3,7 @@
 // that is gone show the header only. Engine text (paths, branches, the diff) is React text only.
 import type { FlagKind, ItemRecord } from "@tokama/core";
 import { Fragment } from "react";
-import { DiffTab, type DiffLayout } from "../ui/DiffView.js";
+import { DiffTab, type DiffLayout, type DiffTabProps } from "../ui/DiffView.js";
 import { StatusMark } from "../ui/status.js";
 import { Text } from "./Finish.js";
 import { diffHeader, type DiffHeader, type ItemDiffState } from "./item-diff-view.js";
@@ -41,9 +41,11 @@ export interface ItemDiffTabProps {
   readonly onExpand?: (() => void) | undefined;
   /** The flag the files are cut to: another flag starts at its first file. */
   readonly cut?: FlagKind | undefined;
+  /** "Open in your editor ↗" for a file. */
+  readonly openFile?: DiffTabProps["openFile"];
 }
 
-export function ItemDiffTab({ item, state, baseBranch, layout, onExpand, cut }: ItemDiffTabProps) {
+export function ItemDiffTab({ item, state, baseBranch, layout, onExpand, cut, openFile }: ItemDiffTabProps) {
   if (state.kind === "loading" || state.kind === "failed") return <DiffTab state={state} baseBranch={baseBranch} layout={layout} />;
   const header = diffHeader(item, state, baseBranch);
   if (header === undefined) return null;
@@ -63,6 +65,7 @@ export function ItemDiffTab({ item, state, baseBranch, layout, onExpand, cut }: 
       layout={layout}
       onExpand={onExpand}
       flagKind={cut}
+      openFile={openFile}
       header={<Header header={header} />}
       {...(header.columns !== undefined && { columns: header.columns })}
       where={change.kind === "merged" ? { repoId: change.repoId } : { repoId: change.worktree.repoId, dir: change.worktree.dir }}
