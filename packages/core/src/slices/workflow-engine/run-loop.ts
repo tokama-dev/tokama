@@ -23,6 +23,7 @@ import type { DiffEntry, Git } from "../../kernel/git/index.js";
 import type { AgentRuntime, ToolLimits } from "../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
+import { parseJsonLine } from "../../kernel/json-line/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   CallIdSchema,
@@ -92,6 +93,7 @@ import {
   treeDiff,
   worktreePath,
   worktreeSnapshot,
+  type CommitError,
   type ItemWorktree,
   type ReadCopy,
 } from "../worktrees/index.js";
@@ -283,6 +285,8 @@ const MIN_CHECK_TAIL_BYTES = 256;
 const OUTPUT_TAIL_BYTES = 16 * 1024;
 const TITLE_MAX = 200;
 const BASELINE_FILE = "baseline.json";
+const INDEX_BITS_FILE = "index-bits.json";
+const INDEX_BITS_MAX_BYTES = 256 * 1024 * 1024;
 
 /** What the loop does next. */
 type Next =
@@ -872,10 +876,26 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!hashes.ok) return err(hashes.error.message);
     const entries = steeringEntries(hashes.value, worktree.branch);
     writeItemFile(itemId, BASELINE_FILE, `${JSON.stringify(entries)}\n`);
+    // The paths git's index flags hide from `add` at Start (a sparse checkout, say): staging allows those while no file is there.
+    const flagged = await git.indexBits(worktree.path);
+    if (!flagged.ok) return err(flagged.error.message);
+    writeItemFile(itemId, INDEX_BITS_FILE, `${JSON.stringify(flagged.value)}\n`);
     // The settings and hook texts behind the git entries, so a later change can be shown by name.
     const settings = await sharedGitSettings(git, repo.path);
     if (settings.ok) writeItemFile(itemId, GIT_SETTINGS_FILE, `${JSON.stringify(settings.value)}\n`);
     return ok(digestOf(entries));
+  };
+
+  /** `stageItem` with the paths that were flagged at Start; the item's own record of them, never the worktree's. */
+  const stage = async (itemId: ItemId, worktree: Worktree): Promise<Result<string, CommitError>> => {
+    // A repo that was sparse at Start can list a very large number of paths: no small cap here.
+    const read = await readTextFile(itemPath(itemId, INDEX_BITS_FILE), { maxBytes: INDEX_BITS_MAX_BYTES });
+    const parsed = read.ok ? parseJsonLine(read.value.trim()) : undefined;
+    const flagged = parsed?.ok === true ? parsed.value : undefined;
+    if (!Array.isArray(flagged) || !flagged.every((path) => typeof path === "string")) {
+      return err({ reason: "index-bits", message: "the item has no readable record of the index flags it started with" });
+    }
+    return stageItem(git, worktree.path, new Set(flagged as string[]));
   };
 
   /**
@@ -1055,8 +1075,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const worktree = worktreeOf(ctx)!;
     const gate = await intact(ctx, worktree);
     if (gate !== undefined) return gate;
-    const staged = await stageItem(git, worktree.path);
-    if (!staged.ok) return askRunFailure(ctx.item, `Cannot stage the changes for the review: ${staged.error.message}`);
+    const staged = await stage(ctx.item.id, worktree);
+    if (!staged.ok) return askRunFailure(ctx.item, `Cannot stage the changes for the review:${staged.error.message}`);
     const recorded = lastTree(ctx.item)?.tree;
     if (recorded === undefined) {
       return (await recordTree(ctx, worktree, staged.value, (text) => askRunFailure(ctx.item, text))) ?? staged.value;
@@ -1401,7 +1421,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const fail = (text: string) => runFailed(item, step.id, attempt, "crash", text);
     const worktree = worktreeOf(ctx);
     if (worktree === undefined) return fail("The item has no worktree with a recorded base commit.");
-    let staged = await stageItem(git, worktree.path);
+    let staged = await stage(item.id, worktree);
     if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
     // The tree decides whether anything changed; the file list only says how much it can show.
     const baseTree = await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
@@ -1431,7 +1451,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (unread !== undefined) return unread;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
     if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
-    const found = deps.agent(ctx.repo, step.agentId, ctx.workflow);
+    const found =deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const agent = found !== undefined && "name" in found ? found.name : step.agentId;
     // The failed output goes to the agent only where the step's data rule lets check output leave.
     const handsOver = found !== undefined && "name" in found && mayHandOverCheckOutput(runsInCloud(found.cliId), step.data, deps.localOnly === true);
@@ -1539,7 +1559,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (setupSweep !== undefined) return stop(fail(setupSweep));
       if (setup.outcome !== "passed") return { setupFailed: setup };
     }
-    const tree = await stageItem(git, worktree.path);
+    const tree = await stage(ctx.item.id, worktree);
     if (!tree.ok) return stop(fail(`Cannot stage the changes: ${tree.error.message}`));
     const unread = await recordTree(ctx, worktree, tree.value, fail);
     if (unread !== undefined) return stop(unread);
@@ -1655,7 +1675,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    */
   const finishWithoutCommit = async (ctx: Context, worktree: Worktree, fail: (text: string) => Next): Promise<Next> => {
     const { item } = ctx;
-    const staged = await stageItem(git, worktree.path);
+    const staged = await stage(item.id, worktree);
     if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
     const unread = await recordTree(ctx, worktree, staged.value, fail);
     if (unread !== undefined) return unread;
@@ -1692,7 +1712,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const [tip, baseTree, staged] = await Promise.all([
       git.revParse(worktree.path, `refs/heads/${worktree.branch}`),
       git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`),
-      stageItem(git, worktree.path),
+      stage(itemId, worktree),
     ]);
     if (!tip.ok || tip.value !== worktree.baseCommit || !baseTree.ok || !staged.ok || staged.value !== baseTree.value) return;
     const removed = finisher.start(itemId, "discard");
@@ -1721,7 +1741,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       tree = approval.tree!;
       compare = "approved";
     } else if (recorded === undefined) {
-      const staged = await stageItem(git, worktree.path);
+      const staged = await stage(item.id, worktree);
       if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
       tree = staged.value;
     } else {
@@ -1729,7 +1749,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (item.steps.some((s) => s.attempts.some((a) => a !== recorded && a.endedAt !== undefined && a.endedAt > recorded.endedAt!))) compare = "checked";
     }
     if (compare !== undefined) {
-      const staged = await stageItem(git, worktree.path);
+      const staged = await stage(item.id, worktree);
       if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
       if (staged.value !== tree && !treeAnswered(item, staged.value, COMMIT_CHECKED.id)) {
         const changed = await changedPaths(worktree, tree, staged.value);
