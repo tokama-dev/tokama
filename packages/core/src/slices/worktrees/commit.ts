@@ -62,16 +62,14 @@ const gitFailure = (error: { readonly message: string }): Result<never, CommitEr
  */
 export async function stageItem(git: Git, worktreePath: string): Promise<Result<string, CommitError>> {
   await removeSandboxPlaceholders(git, worktreePath);
-  // `add -A` would record a repo inside the worktree as a bare commit pointer, and every later
-  // `status` would then enter it and run its own filter drivers.
+  // `add -A` would record a new repo inside the worktree (git lists it as an untracked folder) as a
+  // bare commit pointer, and every later `status` or `add` would enter it and run its own filter
+  // drivers. A nested repo already in the index (a submodule that setup filled) stays as it is.
   const status = await git.status(worktreePath);
   if (!status.ok) return gitFailure(status.error);
-  // Untracked ones (shown as a folder), and ones already in the index: `add -A` enters those.
-  const staged = await git.nestedRepos(worktreePath);
-  if (!staged.ok) return gitFailure(staged.error);
-  const embedded = [...status.value.filter((entry) => entry.index === "?" && entry.path.endsWith("/")).map((entry) => entry.path), ...staged.value];
+  const embedded = status.value.filter((entry) => entry.index === "?" && entry.path.endsWith("/")).map((entry) => entry.path);
   if (embedded.length > 0) {
-    return err({ reason: "embedded-repo", message: `the worktree has a repo inside it (${embedded.join(", ")}): remove it or ignore it` });
+    return err({ reason: "embedded-repo", message: `the worktree has a new repo inside it (${embedded.join(", ")}): remove it or ignore it` });
   }
   const added = await git.addAll(worktreePath);
   if (!added.ok) return gitFailure(added.error);

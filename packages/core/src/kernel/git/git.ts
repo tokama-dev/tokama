@@ -219,13 +219,12 @@ export interface Git {
   topLevel(repo: string): Promise<GitResult<string>>;
   /** `init -q -b <branch>`: a new repo in `repo`, which must exist. */
   init(repo: string, branch: string): Promise<GitResult<void>>;
-  /** `add -A`. */
-  addAll(repo: string): Promise<GitResult<void>>;
   /**
-   * The nested repos (mode 160000 in the index) whose folder holds a `.git` entry. `add -A` and
-   * `add -u` enter them and run their own filter drivers, so callers refuse or skip them first.
+   * `add -A`, except that every nested repo already in the index (mode 160000) stays as the index
+   * has it: its pointer is not moved and git does not enter it. A new nested repo (untracked) is
+   * still recorded; the caller refuses it first.
    */
-  nestedRepos(repo: string): Promise<GitResult<string[]>>;
+  addAll(repo: string): Promise<GitResult<void>>;
   /** `diff --cached --numstat -z --no-renames`. */
   diffCachedNumstat(repo: string): Promise<GitResult<NumstatEntry[]>>;
   /** `diff-tree -r -z --raw --no-abbrev --no-renames <from> <to>`: every path that differs, with blob ids. */
@@ -542,23 +541,24 @@ export function createGit(options: GitOptions): Git {
   const trimmed = (out: string) => out.trim();
 
   /**
-   * The index's nested-repo entries (mode 160000) whose folder holds a `.git` entry (a folder or a
-   * link file): the ones `add` would enter, running their own filter drivers. `add` has no
-   * `--ignore-submodules`. Paths are relative to `repo`, "/" separators.
+   * Every nested-repo entry (mode 160000) of the index, whether or not its folder holds a repo
+   * now: an agent can put the `.git` entry back between a check and `add`. Paths are relative to
+   * `repo`, "/" separators.
    */
-  async function nestedRepos(repo: string, env: Readonly<Record<string, string>> = {}): Promise<GitResult<string[]>> {
+  async function gitlinks(repo: string, env: Readonly<Record<string, string>> = {}): Promise<GitResult<string[]>> {
     const staged = await git(repo, ["ls-files", "--stage", "-z"], env);
     if (!staged.ok) return staged;
-    const found: string[] = [];
-    for (const entry of staged.value.split("\0")) {
-      const nested = /^160000 [0-9a-f]+ 0\t(.+)$/s.exec(entry)?.[1];
-      if (nested !== undefined && (await lstat(join(repo, ...nested.split("/"), ".git")).then(() => true, () => false))) found.push(nested);
-    }
-    return ok(found);
+    return ok(staged.value.split("\0").flatMap((entry) => /^160000 [0-9a-f]+ 0\t(.+)$/s.exec(entry)?.[1] ?? []));
   }
 
+  /**
+   * Pathspecs for `add -A` and `add -u`: they enter a nested repo of the index and run its own
+   * filter drivers (`add` has no `--ignore-submodules`), so every such entry is left out and
+   * stays as the index has it.
+   */
+  const leaveGitlinks = (paths: readonly string[]) => ["--", ".", ...paths.map((path) => `:(exclude,literal)${path}`)];
+
   return {
-    nestedRepos: (repo) => nestedRepos(repo),
     status: (repo, statusOptions = {}) =>
       map(git(repo, ["status", "--porcelain", "-z", "--untracked-files=all", ...(statusOptions.withSubmodules === true ? [] : [NO_SUBMODULES])]), parseStatus),
     branches: (repo) =>
@@ -595,7 +595,11 @@ export function createGit(options: GitOptions): Git {
       const args = ["init", "-q", "-b", branch];
       return refuseOption(args, branch) ?? map(git(repo, args), none);
     },
-    addAll: (repo) => map(git(repo, ["add", "-A"]), none),
+    async addAll(repo) {
+      const links = await gitlinks(repo);
+      if (!links.ok) return links;
+      return map(git(repo, ["add", "-A", ...leaveGitlinks(links.value)]), none);
+    },
     diffCachedNumstat: (repo) =>
       map(git(repo, ["diff", "--cached", "--numstat", "-z", "--no-renames", ...DIFF_SAFE]), parseNumstat),
     async diffTreeRaw(repo, from, to) {
@@ -659,10 +663,9 @@ export function createGit(options: GitOptions): Git {
           const untracked = await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], env);
           if (!untracked.ok) return untracked;
           const { keep, skipped } = await withinLimits(repo, untracked.value.split("\0").filter((path) => path !== ""), limits);
-          // A nested repo in the index is left as the index has it: `add -u` would enter it and run its own filters.
-          const nested = await nestedRepos(repo, env);
-          if (!nested.ok) return nested;
-          const updated = await git(repo, ["add", "-u", "--", ".", ...nested.value.map((path) => `:(exclude,literal)${path}`)], env);
+          const links = await gitlinks(repo, env);
+          if (!links.ok) return links;
+          const updated = await git(repo, ["add", "-u", ...leaveGitlinks(links.value)], env);
           if (!updated.ok) return updated;
           if (keep.length === 0) {
             staged = ok(skipped);
@@ -804,10 +807,12 @@ export function createGit(options: GitOptions): Git {
         // its work (an untracked file, a commit on another branch, a stash) lives in its own git
         // data, which `status` here may not show (ignore settings, a global status config) and
         // which the removal deletes. Discarding it needs `force`.
-        const nested = await nestedRepos(path);
-        if (!nested.ok) return nested;
-        if (nested.value[0] !== undefined) {
-          return err({ reason: "failed", args, exitCode: null, message: `worktree has a nested repo with its own git data: ${nested.value[0]}` });
+        const links = await gitlinks(path);
+        if (!links.ok) return links;
+        for (const nested of links.value) {
+          if (await lstat(join(path, ...nested.split("/"), ".git")).then(() => true, () => false)) {
+            return err({ reason: "failed", args, exitCode: null, message: `worktree has a nested repo with its own git data: ${nested}` });
+          }
         }
       }
       // One --force skips the clean check done above; a locked worktree still needs two.

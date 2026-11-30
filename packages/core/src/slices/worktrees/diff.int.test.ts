@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -199,38 +199,68 @@ describe("a repo inside the worktree", () => {
     expect(await plain("diff", "--cached", "--name-only")).toBe("");
   });
 
-  it("stageItem refuses one the agent already put in the index", SLOW, async () => {
+  it("stageItem keeps a committed one (a submodule setup filled) as it is: nothing in it is staged, its pointer is not moved, no filter runs", SLOW, async () => {
     await seed({ "keep.txt": "one\n" });
     await nestedRepo();
     await plain("add", "inner");
+    await plain("commit", "-q", "-m", "submodule");
+    const pointer = (await plain("rev-parse", "HEAD:inner")).trim();
+    write("keep.txt", "two\n");
     clear();
-    // Control: plain `add -A` enters the nested repo and runs its filter.
+    // Control: plain `add -A` enters the nested repo (dirty file) and runs its filter.
     await plain("add", "-A");
     expect(ran()).toBe(true);
+    await plain("reset", "-q");
+    clear();
+    // The agent also moves the nested repo's own commit: plain `add -A` would stage that pointer.
+    await plain("-C", "inner", "commit", "-q", "--allow-empty", "-m", "2");
+    await plain("add", "-A");
+    expect((await plain("ls-files", "--stage", "inner")).split(" ")[1]).not.toBe(pointer);
+    await plain("reset", "-q");
     clear();
 
     for (let call = 0; call < 2; call++) {
-      expect(await stageItem(git, repo)).toMatchObject({ ok: false, error: { reason: "embedded-repo", message: expect.stringContaining("inner") } });
+      const staged = await stageItem(git, repo);
+      expect(staged.ok).toBe(true);
+      if (!staged.ok) return;
+      expect((await plain("rev-parse", `${staged.value}:inner`)).trim()).toBe(pointer);
+      expect((await plain("show", `${staged.value}:keep.txt`)).trim()).toBe("two");
     }
     expect(ran()).toBe(false);
   });
 
-  it("snapshotTree leaves one in the index alone and runs no filter", SLOW, async () => {
+  it("snapshotTree runs no filter however the nested repo's .git entry comes and goes while it runs", SLOW, async () => {
     await seed({ "keep.txt": "one\n" });
     await nestedRepo();
     await plain("add", "inner");
-    const pointer = (await plain("ls-files", "--stage", "inner")).trim();
+    await plain("commit", "-q", "-m", "submodule");
+    const pointer = (await plain("rev-parse", "HEAD:inner")).trim();
     write("keep.txt", "two\n");
     // Control: plain `add -u` runs the filter.
     await plain("add", "-u");
     expect(ran()).toBe(true);
+    await plain("reset", "-q");
     clear();
 
-    const snapshot = await git.snapshotTree(repo);
-    expect(snapshot.ok).toBe(true);
+    const dotGit = join(repo, "inner", ".git");
+    const away = join(repo, "inner", ".git-away");
+    for (let round = 0; round < 50; round++) {
+      let running = true;
+      const flip = (async () => {
+        while (running) {
+          renameSync(dotGit, away);
+          renameSync(away, dotGit);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+      })();
+      const snapshot = await git.snapshotTree(repo).finally(() => (running = false));
+      await flip;
+      expect(snapshot.ok).toBe(true);
+      if (snapshot.ok) expect((await plain("rev-parse", `${snapshot.value.tree}:inner`)).trim()).toBe(pointer);
+    }
     expect(ran()).toBe(false);
-    if (snapshot.ok) expect(await plain("ls-tree", snapshot.value.tree, "inner")).toContain(pointer.split(" ")[1]);
   });
+
 });
 
 describe("buildDiff", () => {

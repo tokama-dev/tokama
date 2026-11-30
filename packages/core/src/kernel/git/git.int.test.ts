@@ -274,7 +274,7 @@ describe("repo config, hooks and attributes never run code", () => {
       async () => {
         // A required driver (e.g. encryption) fails closed: git refuses, nothing is staged.
         const added = await git.addAll(repo);
-        expect(added).toMatchObject({ ok: false, error: { reason: "unsafe-config", args: ["add", "-A"] } });
+        expect(added).toMatchObject({ ok: false, error: { reason: "unsafe-config" } });
         if (!added.ok) expect(added.error.message).toMatch(/requires filter driver\(s\) "evil"/);
       },
     );
@@ -446,7 +446,8 @@ describe("repo config, hooks and attributes never run code", () => {
     write(join(repo, ".gitattributes"), "* filter=a=b\n");
     write(join(repo, "a.txt"), "two\n");
     const result = await git.addAll(repo);
-    expect(result).toMatchObject({ ok: false, error: { reason: "unsafe-config", args: ["add", "-A"] } });
+    // The refusal comes from the first git call `addAll` makes (it lists the index), not from `add`.
+    expect(result).toMatchObject({ ok: false, error: { reason: "unsafe-config" } });
     expect(ran("unsafe")).toBe(false);
   });
 
