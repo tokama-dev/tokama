@@ -33,7 +33,7 @@ export interface TrackStep {
   readonly agent: { readonly name: string; readonly hue: AgentHue } | undefined;
 }
 
-/** More characters than this and the track shortens to its count form, with the full list in a tooltip. */
+/** More characters than this in the step names and states (agent names do not count) and the track shortens to its count form, with the full list in a tooltip. */
 export const TRACK_BUDGET = 64;
 
 export interface TrackCount {
@@ -46,7 +46,8 @@ export interface TrackCount {
 
 /**
  * The workflow's steps in order, each with its state in words: "Plan ✓ Architect · Build running Builder · Review next
- * Reviewer". `count` is the short form ("✓ 2 done · Build running · 2 to go") for a track longer than the budget.
+ * Reviewer". `count` is the short form ("✓ 2 done · Build running · 2 to go") for a track whose step names and states
+ * ("Plan done · Build running · Review next") are longer than the budget.
  */
 export function trackOf(item: Pick<ItemRecord, "state" | "steps">, agents: readonly AgentSummary[]): { readonly steps: readonly TrackStep[]; readonly label: string; readonly count: TrackCount | undefined } {
   const current = item.steps.findIndex((step) => step.state === "running" || step.state === "needs_you" || step.state === "failed" || step.state === "stopped");
@@ -72,7 +73,7 @@ export function trackOf(item: Pick<ItemRecord, "state" | "steps">, agents: reado
         return (stoppedAt >= 0 && index > stoppedAt) || ended ? { ...base, mark: { symbol: "–", word: "not run", tone: "muted" }, show: "word" } : { ...base, mark: markOf("next"), show: "word" };
     }
   });
-  const text = steps.map((step) => [step.name, step.mark.word, step.agent?.name].filter((part) => part !== undefined).join(" ")).join(" · ");
+  const text = steps.map((step) => `${step.name} ${step.mark.word}`).join(" · ");
   const done = steps.filter((step) => step.mark.word === "done").length;
   // Steps that will not run are not "to go".
   const ahead = steps.filter((step) => step.mark.word === "next").length;

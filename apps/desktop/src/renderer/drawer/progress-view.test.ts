@@ -76,6 +76,16 @@ describe("step track", () => {
     expect(count?.at).toMatchObject({ name: "Build the change in the worktree", mark: { word: "running" } });
   });
 
+  it("keeps the full form for three steps with their agents, and shortens five steps at the budget", () => {
+    // 66 characters with the agent names, 39 without them.
+    expect(trackOf(named, AGENTS3).count).toBeUndefined();
+    const five = (names: string[]) => ({ state: "running", steps: names.map((name, index) => step(name, index < 2 ? "passed" : index === 2 ? "running" : "pending", { agentId: "builder" })) }) as Pick<ItemRecord, "state" | "steps">;
+    // "Plan done · Design done · Build running · Check next · Review next" is 66 characters.
+    expect(trackOf(five(["Plan", "Design", "Build", "Check", "Review"]), AGENTS).count).toMatchObject({ done: 2, ahead: 2 });
+    // "Plan done · Design done · Build running · Test next · Ship next" is 63 characters.
+    expect(trackOf(five(["Plan", "Design", "Build", "Test", "Ship"]), AGENTS).count).toBeUndefined();
+  });
+
   it("never shortens a track of two steps or fewer", () => {
     const two = { state: "running", steps: [step("A very long first step name that goes on and on", "passed"), step("An equally long second step name that goes on", "running")] } as Pick<ItemRecord, "state" | "steps">;
     expect(trackOf(two, AGENTS).count).toBeUndefined();
