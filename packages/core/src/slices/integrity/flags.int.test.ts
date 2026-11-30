@@ -157,9 +157,41 @@ describe("flags of a real change", () => {
     const tree = await stagedTree();
     const hidden = await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, tree)), tree);
     expect(hidden).toMatchObject({ flags: [], linesScanned: false });
+    // The attributes of the base commit still rule: emptying the file in the change does not show the lines, but the change is flagged.
     write(join(repo, ".gitattributes"), "");
     const changed = await stagedTree();
-    expect((await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, changed)), changed)).flags?.map((flag) => flag.kind)).toEqual(["checks_off", "git_attributes"]);
+    expect(await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, changed)), changed)).toMatchObject({ flags: [{ kind: "git_attributes" }], linesScanned: false });
+  });
+
+  it("a .gitattributes the change adds does not hide the lines of the change: they are scanned and the file is flagged", SLOW, async () => {
+    const from = await plain(repo, "rev-parse", "HEAD");
+    write(join(repo, ".gitattributes"), "* -diff\n* binary\n");
+    write(join(repo, "src/total.ts"), "// @ts-ignore\nexport const total = 2;\n");
+    const tree = await stagedTree();
+    const summary = await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, tree)), tree);
+    expect(summary.flags?.map((flag) => flag.kind)).toEqual(["checks_off", "git_attributes"]);
+    expect(summary.linesScanned).toBeUndefined();
+    expect([summary.added, summary.removed]).toEqual([4, 1]);
+  });
+
+  it("on a git older than 2.41 an added .gitattributes can hide the lines, and the change is still flagged git_attributes", SLOW, async () => {
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    const old = createGit({
+      runner: {
+        run: (request) => {
+          if (!("argv" in request.command) || !request.command.argv.includes("--version")) return real.run(request);
+          if (request.stdout?.file !== undefined) writeFileSync(request.stdout.file, "git version 2.40.4\n");
+          return Promise.resolve({ kind: "finished", pid: 1, exitCode: 0, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 });
+        },
+      },
+    });
+    const from = await plain(repo, "rev-parse", "HEAD");
+    write(join(repo, ".gitattributes"), "* -diff\n* binary\n");
+    write(join(repo, "src/total.ts"), "// @ts-ignore\nexport const total = 2;\n");
+    const tree = await stagedTree();
+    const summary = await summarizeChange(old, repo, from, value(await old.diffFiles(repo, from, tree)), tree);
+    expect(summary.flags?.map((flag) => flag.kind)).toEqual(["git_attributes"]);
+    expect(summary.linesScanned).toBe(false);
   });
 
   it("numbers the flagged line right when git is set to write an empty context line without its space", SLOW, async () => {

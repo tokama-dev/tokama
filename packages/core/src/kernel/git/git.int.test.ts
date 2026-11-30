@@ -891,6 +891,57 @@ describe("API on a real repo", () => {
     expect(value(await git.diffPatch(repo, from, tree, 100_000, []))).toEqual({ text: "", cut: false });
   });
 
+  it("tree diffs show every line when the change adds a .gitattributes with -diff or binary", SLOW, async () => {
+    const from = value(await git.revParse(repo, "HEAD^{tree}"));
+    write(join(repo, "a.txt"), "two\n");
+    write(join(repo, ".gitattributes"), "* -diff\n* binary\n");
+    value(await git.addAll(repo));
+    const tree = value(await git.writeTree(repo));
+    // Control: plain git reads the attributes from the worktree and hides the lines.
+    expect(await plain(repo, "diff", from, tree)).toContain("Binary files");
+    const patch = value(await git.diffTrees(repo, from, tree));
+    expect(patch).toContain("-one\n+two\n");
+    expect(patch).not.toContain("Binary files");
+    const shown = value(await git.diffPatch(repo, from, tree, 100_000)).text;
+    expect(shown).toContain("-one\n+two\n");
+    expect(shown).not.toContain("Binary files");
+    expect(value(await git.diffFiles(repo, from, tree))).toEqual([
+      expect.objectContaining({ path: ".gitattributes", status: "A", added: 2, removed: 0 }),
+      expect.objectContaining({ path: "a.txt", status: "M", added: 1, removed: 1 }),
+    ]);
+  });
+
+  it("on a git older than 2.41 the tree diffs run without --attr-source, and read an unreadable version the same way", SLOW, async () => {
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    for (const version of ["git version 2.40.4", "not git"]) {
+      const argvs: (readonly string[])[] = [];
+      const old = createGit({
+        runner: {
+          run: (request) => {
+            if (!("argv" in request.command)) throw new Error("expected an argv command");
+            argvs.push(request.command.argv);
+            if (!request.command.argv.includes("--version")) return real.run(request);
+            if (request.stdout?.file !== undefined) writeFileSync(request.stdout.file, `${version}\n`);
+            return Promise.resolve({ kind: "finished", pid: 1, exitCode: 0, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 });
+          },
+        },
+      });
+      const from = value(await git.revParse(repo, "HEAD^{tree}"));
+      write(join(repo, "a.txt"), "two\n");
+      value(await git.addAll(repo));
+      const tree = value(await git.writeTree(repo));
+      value(await old.diffTrees(repo, from, tree));
+      value(await old.diffPatch(repo, from, tree, 100_000));
+      value(await old.diffFiles(repo, from, tree));
+      const diffs = argvs.filter((argv) => argv.includes("diff"));
+      expect(diffs).toHaveLength(4);
+      for (const argv of diffs) expect(argv.some((arg) => arg.startsWith("--attr-source"))).toBe(false);
+      // The version is read once, not per diff.
+      expect(argvs.filter((argv) => argv.includes("--version"))).toHaveLength(1);
+      await plain(repo, "reset", "-q", "--hard");
+    }
+  });
+
   it("tree diffs list a changed nested-repo pointer whatever the submodule-ignore settings say", SLOW, async () => {
     const inner = join(repo, "inner");
     mkdirSync(inner);
