@@ -59,20 +59,21 @@ describe("FindingsParts", () => {
   });
 });
 
-describe("SaidLine and InShort draw bold and code, and HTML as characters", () => {
-  const marked = { source: "headline", headline: "Fixed **tax** in `total()` <b>x</b>", points: ["Kept `round()`"], morePoints: 0, bodyBytes: 10 } as Said;
+describe("SaidLine and InShort show the engine's plain words as they are", () => {
+  // The engine has removed bold marks and backticks already: globs keep their single stars, HTML stays characters.
+  const plain = { source: "headline", headline: "Updated src/*.ts and lib/*.ts <b>x</b>", points: ["Removed *.orig files"], morePoints: 0, bodyBytes: 10 } as Said;
 
-  it("shows them in Builder says", async () => {
-    await show(<SaidLine said={marked} agent="Builder" />);
-    expect($$(".said-headline strong").map((el) => el.textContent)).toEqual(["tax"]);
-    expect($$(".said-headline code").map((el) => el.textContent)).toEqual(["total()"]);
-    expect($(".said-headline b")).toBeNull();
-    expect($(".said-headline")?.textContent).toBe("Fixed tax in total() <b>x</b>");
+  it("in Builder says", async () => {
+    await show(<SaidLine said={plain} agent="Builder" />);
+    expect($(".said-headline")?.textContent).toBe("Updated src/*.ts and lib/*.ts <b>x</b>");
+    expect($(".said-headline b, .said-headline em")).toBeNull();
   });
 
-  it("shows them in In short", async () => {
-    await show(<InShort said={marked} />);
-    expect($$(".said-headline strong, .said-points code").map((el) => el.textContent)).toEqual(["tax", "round()"]);
+  it("in In short", async () => {
+    await show(<InShort said={plain} />);
+    expect($(".said-headline")?.textContent).toBe("Updated src/*.ts and lib/*.ts <b>x</b>");
+    expect($(".said-points")?.textContent).toBe("Removed *.orig files");
+    expect($("em")).toBeNull();
   });
 });
 

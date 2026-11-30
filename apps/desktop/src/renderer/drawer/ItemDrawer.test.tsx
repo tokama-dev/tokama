@@ -1635,9 +1635,14 @@ describe("item drawer: the result card of an ended item", () => {
     expect(button("Read more · 1.5 KB →")).toBeDefined();
   });
 
-  it("shows the first lines in the normal font with bold, code and bullets drawn, and HTML as characters", async () => {
-    const lines = withSaid(said({ source: "first_lines", headline: "Here is what I did:", points: ["- **Sky and fog:** edited `sky.ts`", "- <b>raw</b> <script>alert(1)</script>"], bodyBytes: 310 }));
-    await renderDrawer(fakeBridge([lines]).bridge, lines.id);
+  it("draws the raw first lines of an old item's output (bold, code, bullets) in the normal font, and HTML as characters", async () => {
+    const fake = fakeBridge([finishable]);
+    const base = fake.query.getMockImplementation()!;
+    const lines = ["Here is what I did:", "- **Sky and fog:** edited `sky.ts`", "- <b>raw</b> <script>alert(1)</script>"];
+    fake.query.mockImplementation(async (q: { type: string; itemId?: string; attempt?: number }) =>
+      q.type === "step_output" ? { ok: true as const, data: { attempt: q.attempt ?? 2, text: lines.join("\n"), truncated: false, summary: { kind: "lines", format: "none", lines } } } : base(q),
+    );
+    await renderDrawer(fake.bridge, finishable.id);
     expect($(".rc-lines")?.classList.contains("mono")).toBe(false);
     expect($$(".rc-lines li strong").map((el) => el.textContent)).toEqual(["Sky and fog:"]);
     expect($$(".rc-lines li code").map((el) => el.textContent)).toEqual(["sky.ts"]);
@@ -1646,11 +1651,20 @@ describe("item drawer: the result card of an ended item", () => {
     expect($(".rc-lines")?.textContent).not.toContain("**");
   });
 
-  it("draws bold and code in a headline and its points", async () => {
-    const item = withSaid(said({ headline: "Fixed **tax** in `total()`", points: ["Kept `round()`"], bodyBytes: 900 }));
+  it("keeps the stars of file globs in what the engine recorded of the agent's words", async () => {
+    // The engine has already removed bold marks and backticks, so a glob arrives with its single stars.
+    const item = withSaid(said({ headline: "Updated src/*.ts and lib/*.ts to the new logger", points: ["Removed *.orig files and the /*.bak rule"], bodyBytes: 900 }));
     await renderDrawer(fakeBridge([item]).bridge, item.id);
-    expect($$(".rc-headline strong").map((el) => el.textContent)).toEqual(["tax"]);
-    expect($$(".rc-headline code, .rc-points code").map((el) => el.textContent)).toEqual(["total()", "round()"]);
+    expect(text(".rc-headline")).toBe("Updated src/*.ts and lib/*.ts to the new logger");
+    expect(text(".rc-points")).toBe("Removed *.orig files and the /*.bak rule");
+    expect($(".result-card em")).toBeNull();
+  });
+
+  it("keeps the stars of file globs in said first lines", async () => {
+    const lines = withSaid(said({ source: "first_lines", headline: "Updated src/*.ts and lib/*.ts", points: ["Removed *.orig files"], bodyBytes: 310 }));
+    await renderDrawer(fakeBridge([lines]).bridge, lines.id);
+    expect($(".rc-lines")?.textContent).toBe("Updated src/*.ts and lib/*.ts\nRemoved *.orig files");
+    expect($(".result-card em")).toBeNull();
   });
 
   it("shows agent text as text only", async () => {

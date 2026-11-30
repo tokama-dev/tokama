@@ -1,6 +1,6 @@
 // An agent's message as React text with light structure: Markdown headings, lists, fenced code and
-// code spans get their own spacing and the mono font, and **bold** and *italics* become strong and
-// em elements. Everything else stays as written: links and HTML show as their characters, never as
+// code spans get their own spacing and the mono font, and **bold** becomes a strong element.
+// Everything else stays as written: links and HTML show as their characters, never as
 // elements. One pass over the lines, no regex that can backtrack on a long line.
 import type { ReactNode } from "react";
 import { visible } from "./DiffView.js";
@@ -72,34 +72,31 @@ export function blocksOf(text: string): Block[] {
 const isSpace = (char: string | undefined) => char === undefined || char.trim() === "";
 
 /**
- * Where the `**` or `*` that closes an emphasis starts, at or after `from`: not right after a space,
- * not inside a code span. -1 when there is none.
+ * Where the `**` that closes a bold run starts, at or after `from`: not right after a space, not
+ * inside a code span. -1 when there is none.
  */
-function closer(text: string, mark: "**" | "*", from: number): number {
+function closer(text: string, from: number): number {
   for (let at = from; at < text.length; at++) {
     if (text[at] === "`") {
       const end = text.indexOf("`", at + 1);
       if (end >= 0) at = end;
-    } else if (text[at] === "*") {
-      const double = text[at + 1] === "*";
-      if (double === (mark === "**") && at > from && !isSpace(text[at - 1])) return at;
-      if (double) at++;
+    } else if (text[at] === "*" && text[at + 1] === "*") {
+      if (at > from && !isSpace(text[at - 1])) return at;
+      at++;
     }
   }
   return -1;
 }
 
-/** Emphasis inside emphasis goes this deep; deeper marks stay as written. */
-const MAX_DEPTH = 2;
-
 /**
- * Text with each pair of backticks as a code span, **bold** as strong and *italics* as em (also
- * inside each other). A mark with no partner stays as written. Each mark that finds no closer is
- * not looked for again, so a long line of loose marks is still read in linear time.
+ * Text with each pair of backticks as a code span and **bold** as strong. A single `*` is never
+ * emphasis: it stays as written, because file globs (`src/*.ts`) carry it. A mark with no partner
+ * stays as written; once a `**` finds no closer none is looked for again, so a long line of loose
+ * marks is still read in linear time.
  */
-function inline(text: string, depth = 0): ReactNode[] {
+function inline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const spent = new Set<string>();
+  let spent = false;
   let plain = "";
   const flush = () => {
     if (plain !== "") out.push(plain);
@@ -125,21 +122,19 @@ function inline(text: string, depth = 0): ReactNode[] {
         at = end + 1;
         continue;
       }
-    } else if (char === "*" && depth < MAX_DEPTH) {
-      const mark = text.startsWith("**", at) ? "**" : "*";
-      // An opening mark is followed by a word and does not sit inside one (2*3*4, x**2).
-      const opens = !isSpace(text[at + mark.length]) && text[at + mark.length] !== "*" && !/[\p{L}\p{N}]/u.test(text[at - 1] ?? "");
-      const end = opens && !spent.has(mark) ? closer(text, mark, at + mark.length) : -1;
-      if (opens && end < 0) spent.add(mark);
+    } else if (char === "*" && text.startsWith("**", at)) {
+      // An opening mark is followed by a word and does not sit inside one (x**2).
+      const opens = !isSpace(text[at + 2]) && text[at + 2] !== "*" && !/[\p{L}\p{N}]/u.test(text[at - 1] ?? "");
+      const end = opens && !spent ? closer(text, at + 2) : -1;
+      if (opens && end < 0) spent = true;
       if (end >= 0) {
         flush();
-        const inner = inline(text.slice(at + mark.length, end), depth + 1);
-        out.push(mark === "**" ? <strong key={out.length}>{inner}</strong> : <em key={out.length}>{inner}</em>);
-        at = end + mark.length;
+        out.push(<strong key={out.length}>{inline(text.slice(at + 2, end))}</strong>);
+        at = end + 2;
         continue;
       }
-      plain += mark;
-      at += mark.length;
+      plain += "**";
+      at += 2;
       continue;
     }
     plain += char;
@@ -149,7 +144,7 @@ function inline(text: string, depth = 0): ReactNode[] {
   return out;
 }
 
-/** One line or phrase of an agent's words with its `code` and **bold** (and *italics*) shown, for a headline, a point or a line of output; everything else stays text. */
+/** One line or phrase of an agent's words with its `code` and **bold** shown, for a headline, a point or a line of output; everything else stays text. */
 export function Inline({ text }: { readonly text: string }) {
   return <>{inline(text)}</>;
 }
