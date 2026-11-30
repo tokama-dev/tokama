@@ -6,30 +6,43 @@
 // click does; the badge next to it has its own tooltip and does not select the row. Engine text
 // (titles, questions, names) is rendered as React text only.
 import type { FinishAction, ItemRecord, Setup } from "@tokama/core";
-import { type CSSProperties, type ReactNode, useId } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef } from "react";
 import { AgentBadge } from "../agent/AgentBadge.js";
 import { workingAgent } from "../agent/agent-info.js";
 import { formatDuration } from "../format/duration.js";
 import { useNow } from "../useNow.js";
 import { workflowOf } from "../drawer/describe.js";
 import { finishNote } from "../drawer/finish-view.js";
-import { askOf, type GroupKey, type ItemGroup, listEntries, rowLine, rowMark, timeOf } from "../model.js";
+import { askOf, type GroupKey, type ItemGroup, listEntries, rowLine, rowMark, stoppedTimeOf, timeOf } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { RowFinish } from "./RowFinish.js";
 import { useFocusFollow } from "./useFocusFollow.js";
 import { Button } from "../ui/Button.js";
 import { AgentName } from "../ui/agent.js";
 import { Facts } from "../ui/Facts.js";
+import { ChevronIcon } from "../ui/icons.js";
 import { Tooltip } from "../ui/Tooltip.js";
 import { useHostTip } from "../ui/useTip.js";
-import { factsOf } from "../../shared/item-facts.js";
+import { factsOf, onDiskFacts, stoppedAtWords } from "../../shared/item-facts.js";
 import { moreRepos } from "../../shared/item-reads.js";
 import { noChangeLine, saidOf, saidTag } from "../../shared/item-said.js";
 
 const TEXT = {
   nothing: { needs: "Nothing waiting", running: "Nothing running", done: "Nothing finished", failed: "Nothing failed", stopped: "Nothing stopped" },
   nothingFor: (what: string, name: string) => `${what} for ${name}`,
+  onDiskNote: "Tokama removes nothing by itself.",
+  discard: "Discard…",
+  discardItem: (title: string) => `Discard… ${title}`,
 } as const;
+
+/** The group of stopped items still on disk: whether it is closed (remembered), and the header's request to focus its name. */
+export interface OnDiskControl {
+  readonly closed: boolean;
+  readonly onToggle: () => void;
+  /** The header asked for the group's name to take the focus; `onFocused` says it did. */
+  readonly focus: boolean;
+  readonly onFocused: () => void;
+}
 
 export interface ItemListProps {
   readonly groups: readonly ItemGroup[];
@@ -47,21 +60,21 @@ export interface ItemListProps {
   readonly onOpenAgent?: (agent: AgentTarget) => void;
   /** What follows a group's last row, such as Load older. */
   readonly footers?: Partial<Record<GroupKey, ReactNode>>;
+  /** The group of stopped items still on disk; without it the group is always open. */
+  readonly onDisk?: OnDiskControl;
 }
 
-export function ItemList({ groups, setup, now, selectedItemId, onSelect, repoId, onFinish, onDiscard, onOpenAgent, footers }: ItemListProps) {
+export function ItemList({ groups, setup, now, selectedItemId, onSelect, repoId, onFinish, onDiscard, onOpenAgent, footers, onDisk }: ItemListProps) {
   const focus = useFocusFollow();
   return (
     <div className="pipeline-list" onFocus={focus.onFocus} onBlur={focus.onBlur}>
       {groups.map((group) => {
         const count = "count" in group ? group.count : group.items.length;
-        return (
-          <section key={group.key} className="pl-group" aria-label={group.name}>
-            <h3 className="pl-group-heading">
-              {group.name}
-              {count !== undefined && <span className="pl-group-count mono">{count}</span>}
-            </h3>
-            {count === 0 && <p className="pl-empty">{repoId === undefined ? TEXT.nothing[group.key] : TEXT.nothingFor(TEXT.nothing[group.key], repoId)}</p>}
+        const kept = group.key === "on_disk";
+        const closed = kept && onDisk?.closed === true;
+        const body = (
+          <>
+            {count === 0 && group.key !== "on_disk" && <p className="pl-empty">{repoId === undefined ? TEXT.nothing[group.key] : TEXT.nothingFor(TEXT.nothing[group.key], repoId)}</p>}
             {listEntries(group.items, group.days, now).map((entry) =>
               entry.kind === "day" ? (
                 <h4 key={`day-${entry.day}`} className="pl-day">
@@ -69,10 +82,23 @@ export function ItemList({ groups, setup, now, selectedItemId, onSelect, repoId,
                   <span className="pl-day-count mono">{entry.count}</span>
                 </h4>
               ) : (
-                <Row key={entry.item.id} item={entry.item} setup={setup} now={now} selected={entry.item.id === selectedItemId} onSelect={onSelect} onFinish={onFinish} onDiscard={onDiscard} onOpenAgent={onOpenAgent} />
+                <Row key={entry.item.id} item={entry.item} kept={kept} setup={setup} now={now} selected={entry.item.id === selectedItemId} onSelect={onSelect} onFinish={onFinish} onDiscard={onDiscard} onOpenAgent={onOpenAgent} />
               ),
             )}
             {footers?.[group.key]}
+          </>
+        );
+        return kept ? (
+          <OnDiskGroup key={group.key} name={group.name} count={count} control={onDisk}>
+            {closed ? null : body}
+          </OnDiskGroup>
+        ) : (
+          <section key={group.key} className="pl-group" aria-label={group.name}>
+            <h3 className="pl-group-heading">
+              {group.name}
+              {count !== undefined && <span className="pl-group-count mono">{count}</span>}
+            </h3>
+            {body}
           </section>
         );
       })}
@@ -80,8 +106,42 @@ export function ItemList({ groups, setup, now, selectedItemId, onSelect, repoId,
   );
 }
 
+/**
+ * The last group of the Active tab. Its name is a button that closes it to one line with the count;
+ * the header's words ask this button to take the focus. It never says "Nothing stopped": with no row, the list leaves it out.
+ */
+function OnDiskGroup({ name, count, control, children }: { readonly name: string; readonly count: number | undefined; readonly control: OnDiskControl | undefined; readonly children: ReactNode }) {
+  const toggle = useRef<HTMLButtonElement>(null);
+  const bodyId = useId();
+  const closed = control?.closed === true;
+  const asked = control?.focus === true;
+  const done = control?.onFocused;
+  useEffect(() => {
+    if (!asked) return;
+    toggle.current?.focus();
+    done?.();
+  }, [asked, done]);
+  return (
+    <section className="pl-group" aria-label={name} data-group="on_disk">
+      <h3 className="pl-group-heading">
+        <Button ref={toggle} variant="plain" className="pl-group-toggle" aria-expanded={!closed} aria-controls={closed ? undefined : bodyId} onClick={control?.onToggle}>
+          <span className="pl-group-chevron" aria-hidden="true">
+            <ChevronIcon size={12} />
+          </span>
+          {name}
+          {count !== undefined && <span className="pl-group-count mono">{count}</span>}
+        </Button>
+        {!closed && <span className="pl-group-note">{TEXT.onDiskNote}</span>}
+      </h3>
+      {!closed && <div id={bodyId}>{children}</div>}
+    </section>
+  );
+}
+
 interface RowProps {
   readonly item: ItemRecord;
+  /** A row of the on-disk group: it says where the item stopped and what is left on disk, and offers Discard…. */
+  readonly kept: boolean;
   readonly setup: Setup | undefined;
   readonly now: number;
   readonly selected: boolean;
@@ -92,10 +152,10 @@ interface RowProps {
 }
 
 /** The row's time: a running item's ticks every second in its own component, so only this text renders again. */
-function RowTime({ item, now }: { readonly item: ItemRecord; readonly now: number }) {
+function RowTime({ item, now, kept }: { readonly item: ItemRecord; readonly now: number; readonly kept: boolean }) {
   const working = item.state === "running";
   const ticking = useNow(working);
-  const time = timeOf(item, working ? ticking : now);
+  const time = kept ? stoppedTimeOf(item, now) : timeOf(item, working ? ticking : now);
   return (
     <span className="pl-time mono" title={time.title}>
       {time.text}
@@ -130,16 +190,18 @@ function MoreRepos({ item }: { readonly item: ItemRecord }) {
   );
 }
 
-function Row({ item, setup, now, selected, onSelect, onFinish, onDiscard, onOpenAgent }: RowProps) {
+function Row({ item, kept, setup, now, selected, onSelect, onFinish, onDiscard, onOpenAgent }: RowProps) {
   const mark = rowMark(item);
   const line = rowLine(item, setup?.agents ?? []);
   const workflow = workflowOf(item, setup);
   // The working agent's badge is the row's running mark; a step Tokama runs itself (the checks) shows its own mark.
   const info = workingAgent(item, setup);
   const ask = item.state === "needs_you" ? (askOf(item.decision) ?? mark.word) : undefined;
-  const finished = finishNote(item);
+  // A row of the on-disk group says what is left on disk where a finished row says how it ended.
+  const finished = kept ? undefined : finishNote(item);
   // Until Merge or Open PR, a done row and a failed row say what was measured where the steps were.
-  const facts = finished === undefined ? factsOf(item) : [];
+  const facts = kept ? onDiskFacts(item) : finished === undefined ? factsOf(item) : [];
+  const stoppedAt = kept ? stoppedAtWords(item) : undefined;
   // A done row's third line is what the step's agent said; a failed row keeps its facts.
   const said = item.state === "done" ? saidOf(item) : undefined;
   const tag = said === undefined ? undefined : saidTag(said.said);
@@ -171,6 +233,12 @@ function Row({ item, setup, now, selected, onSelect, onFinish, onDiscard, onOpen
               <>
                 {separator}
                 <span className="pl-where">{noChange}</span>
+              </>
+            )}
+            {stoppedAt !== undefined && (
+              <>
+                {separator}
+                <span className="pl-where">{stoppedAt}</span>
               </>
             )}
             {line !== undefined && (
@@ -208,9 +276,14 @@ function Row({ item, setup, now, selected, onSelect, onFinish, onDiscard, onOpen
         ) : (
           facts.length > 0 && <Facts facts={facts} className="pl-facts" />
         )}
-        <RowTime item={item} now={now} />
+        <RowTime item={item} now={now} kept={kept} />
       </Button>
       {info !== undefined && <AgentBadge info={info} stepName={line?.stepName} since={line?.since} className="pl-badge" onOpen={onOpenAgent} />}
+      {kept && onDiscard !== undefined && (
+        <Button variant="secondary" size="sm" className="pl-discard" aria-label={TEXT.discardItem(item.title)} onClick={() => onDiscard(item.id)}>
+          {TEXT.discard}
+        </Button>
+      )}
       {onFinish !== undefined && onDiscard !== undefined && <RowFinish item={item} setup={setup} onFinish={onFinish} onDiscard={onDiscard} />}
     </div>
   );

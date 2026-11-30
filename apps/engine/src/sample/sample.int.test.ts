@@ -419,6 +419,21 @@ describe("fake engine mode", () => {
     expect((await next()).item).toMatchObject({ id: ITEM_IDS.dependencyUpgrade, finish: { worktreeRemoved: true }, cardLine: "discarded" });
   });
 
+  it("lists the stopped sample item that still has files in the on_disk group and the board counts, until Discard removes them", async () => {
+    const { client, next } = await sampleEngine();
+    const kept = async () => {
+      const board = await client.query({ type: "board" });
+      const list = await client.query({ type: "item_list", group: "on_disk", limit: 50 });
+      if (!board.ok || !list.ok) throw new Error("the board or the list did not answer");
+      return { counted: board.data.counts.reduce((sum, row) => sum + row.stoppedOnDisk, 0), listed: list.data.items.map((listed) => listed.id), total: list.data.total };
+    };
+    // The failed sample item holds files too, and is not part of this group.
+    expect(await kept()).toEqual({ counted: 1, listed: [ITEM_IDS.askReposStopped], total: 1 });
+    expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.askReposStopped, action: "discard" })).toEqual({ ok: true, data: null });
+    await next();
+    expect(await kept()).toEqual({ counted: 0, listed: [], total: 0 });
+  });
+
   it("finish_item discards a failed or stopped sample item with something on disk, once, and refuses the rest of Finish for it", async () => {
     const { client, next } = await sampleEngine();
     expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.askReposStopped, action: "merge" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });

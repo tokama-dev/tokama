@@ -170,8 +170,10 @@ export function useWorkList(bridge: TokamaBridge, connected: boolean, requests: 
       if (event.type === "setup_changed") return later(current.current.keys());
       if (event.type !== "item_updated") return;
       const { item } = event;
-      const group: GroupKey = bucketOf(item) === "active" ? "running" : (bucketOf(item) as GroupKey);
-      later([...current.current].flatMap(([key, page]) => (key === group || page.items.some((listed) => listed.id === item.id) ? [key] : [])));
+      const bucket = bucketOf(item);
+      // A stopped item that stops now is in no on_disk page yet: that group loads again for it too.
+      const groups: GroupKey[] = bucket === "active" ? ["running"] : bucket === "stopped" ? ["stopped", "on_disk"] : [bucket];
+      later([...current.current].flatMap(([key, page]) => (groups.includes(key) || page.items.some((listed) => listed.id === item.id) ? [key] : [])));
     });
     return () => {
       stop();

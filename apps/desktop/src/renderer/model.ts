@@ -158,7 +158,8 @@ export function summaryOf(items: readonly ItemRecord[], counts: readonly BoardCo
 export const visibleItems = (items: readonly ItemRecord[], filter: Filter, now: number): ItemRecord[] =>
   items.filter((item) => matches(item, filter.status, effectiveRange(filter), now));
 
-export type GroupKey = "needs" | "running" | "done" | "failed" | "stopped";
+/** `on_disk` is the Active tab's last group: the stopped items that still have a worktree, a branch or a kept read copy, however old. */
+export type GroupKey = "needs" | "running" | "done" | "failed" | "stopped" | "on_disk";
 export interface ItemGroup {
   readonly key: GroupKey;
   readonly name: string;
@@ -191,13 +192,18 @@ export function listEntries(items: readonly ItemRecord[], days: ReadonlyMap<stri
   return entries;
 }
 
+export const ON_DISK_NAME = "Stopped · still on disk";
+
+/** How many stopped items of these count rows still have files on disk; pass the rows of one view. */
+export const stoppedOnDiskIn = (counts: readonly BoardCount[]): number => counts.reduce((sum, row) => sum + row.stoppedOnDisk, 0);
+
 const RANGE_WORDS: Readonly<Record<Range, string>> = { today: "today", "7d": "last 7 days", "30d": "last 30 days", all: "all time" };
 
 /** The range in the words of a group name: "Done last 30 days". */
 export const rangeWords = (range: Range): string => RANGE_WORDS[range];
 /** Which groups each filter shows. */
 export const GROUPS_OF: Readonly<Record<StatusFilter, readonly GroupKey[]>> = {
-  active: ["needs", "running"],
+  active: ["needs", "running", "on_disk"],
   needs: ["needs"],
   done: ["done"],
   failed: ["failed"],
@@ -221,6 +227,8 @@ export function groupItems(items: readonly ItemRecord[], filter: Filter, now: nu
     done: { name: `Done ${words}`, items: shown.filter((item) => bucketOf(item) === "done").sort(newestFirst) },
     failed: { name: `Failed ${words}`, items: shown.filter((item) => bucketOf(item) === "failed").sort(newestFirst) },
     stopped: { name: `Stopped ${words}`, items: shown.filter((item) => bucketOf(item) === "stopped").sort(newestFirst) },
+    // The board holds no stopped item: the engine lists this group, whatever the range.
+    on_disk: { name: ON_DISK_NAME, items: [] },
   };
   return GROUPS_OF[filter.status].map((key) => ({ key, name: by[key].name, items: by[key].items }));
 }
@@ -338,6 +346,13 @@ export function timeOf(item: Pick<ItemRecord, "state" | "createdAt" | "durationM
   }
   // A running item ticks to the second like the drawer; one that waits moves by the minute.
   return { text: formatDuration(now - start, item.state === "running" ? "exact" : "minutes"), title };
+}
+
+/** The time of a stopped item's row in the on-disk group: when it stopped, as a clock time today and a date on an older day. */
+export function stoppedTimeOf(item: Pick<ItemRecord, "createdAt" | "outcome">, now: number): ItemTime {
+  const at = item.outcome?.at ?? item.createdAt;
+  const today = sameDay(at, now);
+  return { text: today ? clock(at) : shortDate(at), title: `stopped ${today ? clock(at) : `${shortDate(at)} ${clock(at)}`}` };
 }
 
 export interface BoardColumn {

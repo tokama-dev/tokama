@@ -6,7 +6,7 @@ import { boardCounts, COUNTS_BUDGET, groupOf, listPage, type ListQuery, nameHits
 const at = (day: number, hour = 12, minute = 0) => new Date(2026, 10, day, hour, minute).getTime();
 const id = (n: number) => `item_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function item(n: number, fields: { state?: ItemState; createdAt?: number; title?: string; repoIds?: string[]; workflowId?: string; agentId?: string } = {}): ItemRecord {
+function item(n: number, fields: { state?: ItemState; createdAt?: number; title?: string; repoIds?: string[]; workflowId?: string; agentId?: string; onDisk?: object } = {}): ItemRecord {
   const parsed = parseItemRecord({
     schemaVersion: 1,
     id: id(n),
@@ -19,6 +19,7 @@ function item(n: number, fields: { state?: ItemState; createdAt?: number; title?
     state: fields.state ?? "done",
     createdAt: fields.createdAt ?? at(24),
     steps: [{ name: "Build", stage: "working", state: "passed", agentId: fields.agentId ?? "builder", data: "none" }],
+    ...(fields.onDisk !== undefined && { onDisk: fields.onDisk }),
   });
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
   return parsed.value;
@@ -151,15 +152,64 @@ describe("work list", () => {
     ];
 
     expect(boardCounts(items, "2026-11-10")).toEqual([
-      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 1 },
-      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api", "checkout-web"], done: 0, failed: 1, stopped: 0 },
-      { day: "2026-11-23", workflowId: "builtin/plan-build", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0 },
-      { day: "2026-11-10", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0 },
-      { day: null, workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 0, failed: 1, stopped: 0 },
+      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 1, stoppedOnDisk: 0 },
+      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api", "checkout-web"], done: 0, failed: 1, stopped: 0, stoppedOnDisk: 0 },
+      { day: "2026-11-23", workflowId: "builtin/plan-build", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0, stoppedOnDisk: 0 },
+      { day: "2026-11-10", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0, stoppedOnDisk: 0 },
+      { day: null, workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 0, failed: 1, stopped: 0, stoppedOnDisk: 0 },
     ]);
     // An item that finishes moves into the counts.
     items[6] = item(7, { createdAt: at(24), state: "done" });
     expect(boardCounts(items, "2026-11-24")[0]).toMatchObject({ day: "2026-11-24", repoIds: ["orders-api"], done: 2, stopped: 1 });
+  });
+
+  describe("stopped items that still have files", () => {
+    const worktree = { worktree: { branch: "tokama/00000021", commits: 1, uncommittedFiles: 3 }, readCopies: [] };
+    const copyOnly = { readCopies: [{ repoId: "payments-api", reason: "changed" as const, files: 2 }] };
+    const items = [
+      item(1, { state: "stopped", createdAt: at(24, 9), onDisk: worktree }),
+      // Stopped weeks ago: still listed, with no range.
+      item(2, { state: "stopped", createdAt: at(2), onDisk: copyOnly }),
+      // Stopped and discarded: nothing on disk.
+      item(3, { state: "stopped", createdAt: at(23) }),
+      // Failed items keep files too, but are not part of this group.
+      item(4, { state: "failed", createdAt: at(22), onDisk: worktree }),
+      item(5, { state: "done", createdAt: at(21) }),
+      item(6, { state: "stopped", createdAt: at(20), repoIds: ["checkout-web"], workflowId: "builtin/plan-build", onDisk: worktree }),
+    ];
+
+    it("lists them newest first, whatever their age, and leaves out discarded, failed and done items", () => {
+      expect(titles(page(items, { group: "on_disk" }).ids)).toEqual([1, 6, 2]);
+      expect(page(items, { group: "on_disk" }).total).toBe(3);
+      // The range filters do not apply.
+      expect(titles(page(items, { group: "on_disk", since: "2026-11-24", endedAfter: at(24) }).ids)).toEqual([1, 6, 2]);
+      expect(page(items, { group: "on_disk" }).days).toEqual([]);
+    });
+
+    it("follows the repo, the workflow and the search like every group, and pages", () => {
+      expect(titles(page(items, { group: "on_disk", repo: "checkout-web" }).ids)).toEqual([6]);
+      expect(titles(page(items, { group: "on_disk", workflow: "builtin/plan-build" }).ids)).toEqual([6]);
+      expect(titles(page(items, { group: "on_disk", q: "item 2" }).ids)).toEqual([2]);
+      const first = page(items, { group: "on_disk", limit: 2 });
+      expect(titles(first.ids)).toEqual([1, 6]);
+      expect(titles(page(items, { group: "on_disk", limit: 2, before: first.nextCursor! }).ids)).toEqual([2]);
+    });
+
+    it("counts them in the board rows, apart from the stopped items that hold nothing", () => {
+      const rows = boardCounts(items, "2026-11-10");
+      expect(rows.reduce((sum, row) => sum + row.stopped, 0)).toBe(4);
+      expect(rows.reduce((sum, row) => sum + row.stoppedOnDisk, 0)).toBe(3);
+      // The count follows its own row, so a view that filters rows by workflow or repo counts its own.
+      expect(rows.find((row) => row.workflowId === "builtin/plan-build")).toMatchObject({ stopped: 1, stoppedOnDisk: 1 });
+      // Days older than the counted days join the null-day row, count included.
+      const folded = boardCounts(items, "2026-11-23");
+      expect(folded.find((row) => row.day === null && row.workflowId === "builtin/quick-fix")).toMatchObject({ stopped: 1, stoppedOnDisk: 1 });
+      expect(folded.reduce((sum, row) => sum + row.stoppedOnDisk, 0)).toBe(3);
+      // The same when the row cap folds days.
+      const capped = boardCounts(items, "2026-11-10", { rows: 4, bytes: Infinity });
+      expect(capped.length).toBeLessThanOrEqual(4);
+      expect(capped.reduce((sum, row) => sum + row.stoppedOnDisk, 0)).toBe(3);
+    });
   });
 
   it("folds the oldest days into the null day when the counts pass the row cap", () => {

@@ -100,6 +100,8 @@ export interface DesktopState {
   /** The status filter and range of `lastView`. */
   readonly lastFilter: LastFilter;
   readonly getStarted: GetStartedState;
+  /** The work list's group "Stopped · still on disk" is closed to one line; absent: open. */
+  readonly stoppedClosed?: true;
   /** The AI tool the Insights Usage tab is filtered to; absent: all tools. */
   readonly usageTool?: AiCliId;
   /** The cloud AI tools the user agreed to send a folder's file names and build files to, once each, from the repo dialog; absent: none. */
@@ -121,13 +123,15 @@ export interface DesktopState {
 
 /** What the renderer may change; the window, the repo folder, the crash prompt and the release notes shown belong to the main process. */
 export type LayoutPatch = Partial<Pick<DesktopState, "sidebar" | "drawer" | "collapsedSections" | "lastView" | "lastFilter" | "getStarted">> & {
+  /** True closes the group of stopped items still on disk; false opens it. */
+  readonly stoppedClosed?: boolean;
   /** `undefined` says all tools. */
   readonly usageTool?: AiCliId | undefined;
   /** The whole list of tools the user agreed to send to. */
   readonly helperConsent?: readonly AiCliId[];
 };
 /** The keys of a layout patch the main process accepts. */
-const LAYOUT_KEYS = ["sidebar", "drawer", "collapsedSections", "lastView", "lastFilter", "getStarted", "usageTool", "helperConsent"] as const;
+const LAYOUT_KEYS = ["sidebar", "drawer", "collapsedSections", "lastView", "lastFilter", "getStarted", "stoppedClosed", "usageTool", "helperConsent"] as const;
 
 export const DEFAULT_DESKTOP_STATE: DesktopState = {
   window: { maximized: false, fullscreen: false },
@@ -254,6 +258,7 @@ export function parseDesktopState(input: unknown): DesktopState {
     lastView: lastView(root["lastView"]),
     lastFilter: lastFilter(root["lastFilter"]),
     getStarted: getStarted(root["getStarted"]),
+    ...(root["stoppedClosed"] === true ? { stoppedClosed: true as const } : {}),
     ...(tool === undefined ? {} : { usageTool: tool }),
     ...(agreed.length === 0 ? {} : { helperConsent: agreed }),
     notifications: notifications(root["notifications"]),
@@ -270,8 +275,8 @@ export function parseDesktopState(input: unknown): DesktopState {
 export function applyLayoutPatch(state: DesktopState, patch: unknown): DesktopState {
   if (!isRecord(patch)) return state;
   const merged = parseDesktopState({ ...state, ...Object.fromEntries(LAYOUT_KEYS.filter((key) => key in patch).map((key) => [key, patch[key]])) });
-  // The tool is set when the patch names a valid one, and dropped (all tools) when it names none.
-  const kept = Object.fromEntries(Object.entries(state).filter(([key]) => key !== "usageTool" && key !== "helperConsent")) as unknown as DesktopState;
+  // The tool is set when the patch names a valid one, and dropped (all tools) when it names none; the group is closed only when the patch says true.
+  const kept = Object.fromEntries(Object.entries(state).filter(([key]) => key !== "usageTool" && key !== "helperConsent" && key !== "stoppedClosed")) as unknown as DesktopState;
   return {
     ...kept,
     sidebar: merged.sidebar,
@@ -280,6 +285,7 @@ export function applyLayoutPatch(state: DesktopState, patch: unknown): DesktopSt
     lastView: merged.lastView,
     lastFilter: merged.lastFilter,
     getStarted: merged.getStarted,
+    ...(merged.stoppedClosed === true ? { stoppedClosed: true as const } : {}),
     ...(merged.usageTool === undefined ? {} : { usageTool: merged.usageTool }),
     ...(merged.helperConsent === undefined ? {} : { helperConsent: merged.helperConsent }),
   };

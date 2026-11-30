@@ -1,7 +1,8 @@
 // The status switch with the search, and below it the pipeline list or the workflow's kanban.
 // The range picker is on every tab; when the range hides finished runs, an empty list names them
 // and a quiet hint next to the picker counts them.
-// Needs you and Running come from the board's items, in full and without day headers. Done and
+// Needs you and Running come from the board's items, in full and without day headers. The stopped
+// items still on disk come from the engine, whatever the range, as the last group of the Active tab. Done and
 // Failed come from the engine a page at a time (Load older adds the next), under day headers when
 // the range is longer than today; the kanban's Done column shows their first pages and counts them
 // all. The switch counts finished work from the board's counts. While a search is typed, the
@@ -35,7 +36,7 @@ import { SearchIcon } from "../ui/icons.js";
 import { StatusFilter } from "../shell/StatusFilter.js";
 import type { Layout } from "../useViewState.js";
 import { AwayStrip } from "./AwayStrip.js";
-import { ItemList } from "./ItemList.js";
+import { ItemList, type OnDiskControl } from "./ItemList.js";
 import { type GroupPage, type ListRequest, PAGE_SIZE, useWorkList } from "./useWorkList.js";
 import { Button } from "../ui/Button.js";
 import { EmptyState } from "../ui/EmptyState.js";
@@ -93,6 +94,8 @@ export interface WorkAreaProps {
   readonly onFinish?: ((itemId: string, action: FinishAction) => void | Promise<void>) | undefined;
   readonly onDiscard?: ((itemId: string) => void) | undefined;
   readonly onOpenAgent?: ((agent: AgentTarget) => void) | undefined;
+  /** The Active tab's group of stopped items still on disk: closed or open, and the header's request for its name. */
+  readonly onDisk?: OnDiskControl | undefined;
 }
 
 const finished = (group: GroupKey) => group === "done" || group === "failed" || group === "stopped";
@@ -111,13 +114,23 @@ export function WorkArea(props: WorkAreaProps) {
     setQ("");
   };
 
+  // The header asked to see the group of stopped items on disk: a search would hide it, so it ends.
+  const focusAsked = props.onDisk?.focus === true;
+  useEffect(() => {
+    if (focusAsked) {
+      setText("");
+      setQ("");
+    }
+  }, [focusAsked]);
+
   const board = workflow !== undefined && layout === "board";
   const searching = !board && q !== "";
   const range = effectiveRange(filter);
   const since = sinceOf(range, now);
   const scope = view.kind === "repo" ? { repo: view.id } : view.kind === "workflow" ? { workflow: view.id } : {};
   const keys = GROUPS_OF[filter.status];
-  const requests: ListRequest[] = keys.filter((group) => finished(group) || searching).map((group) => ({ group, ...scope, ...(finished(group) && { since }), ...(searching && { q }) }));
+  // The stopped items with files on disk are asked for with no range: they stay until discarded.
+  const requests: ListRequest[] = keys.filter((group) => finished(group) || group === "on_disk" || searching).map((group) => ({ group, ...scope, ...(finished(group) && { since }), ...(searching && { q }) }));
   const list = useWorkList(bridge, connected, requests);
 
   const fresh = (item: ItemRecord) => items.get(item.id) ?? item;
@@ -126,8 +139,8 @@ export function WorkArea(props: WorkAreaProps) {
     if (page === undefined) return group;
     return { ...group, items: page.items.map(fresh), count: page.total, days: finished(group.key) && range !== "today" ? page.days : undefined };
   });
-  // While searching, a group shows only once it has a hit.
-  const shown = searching ? groups.filter((group) => group.count !== undefined && group.count > 0) : groups;
+  // While searching, a group shows only once it has a hit; the on-disk group shows only with a row, and has no empty line.
+  const shown = groups.filter((group) => (searching || group.key === "on_disk" ? group.count !== undefined && group.count > 0 : true));
   const totals = searching ? groups.map((group) => group.count) : [];
   const results = totals.every((count) => count !== undefined) ? totals.reduce<number>((sum, count) => sum + (count ?? 0), 0) : undefined;
 
@@ -204,7 +217,7 @@ export function WorkArea(props: WorkAreaProps) {
   const hidden = hiddenByRange(counts, filter.status, filter.range, now);
   // Needs you never lists finished runs, so the range is not why it is empty.
   const emptyTitle = filter.status === "needs" ? undefined : TEXT.emptyTitle[filter.status];
-  const hiddenAll = !board && !searching && emptyTitle !== undefined && hidden > 0 && groups.every((group) => (finished(group.key) ? group.count === 0 : group.items.length === 0));
+  const hiddenAll = !board && !searching && emptyTitle !== undefined && hidden > 0 && groups.every((group) => (finished(group.key) || group.key === "on_disk" ? group.count === 0 : group.items.length === 0));
   // The button or hint that was pressed goes away with the hidden runs: the picker takes the focus.
   const showAll = () => {
     onFilter(showAllTime(filter.status));
@@ -279,6 +292,7 @@ export function WorkArea(props: WorkAreaProps) {
           onSelect={props.onSelectItem}
           repoId={view.kind === "repo" ? view.id : undefined}
           footers={footers}
+          {...(props.onDisk !== undefined && { onDisk: props.onDisk })}
           {...(props.onFinish !== undefined && { onFinish: props.onFinish })}
           {...(props.onDiscard !== undefined && { onDiscard: props.onDiscard })}
           {...(props.onOpenAgent !== undefined && { onOpenAgent: props.onOpenAgent })}

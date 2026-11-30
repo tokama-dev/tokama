@@ -97,6 +97,16 @@ describe("parseDesktopState", () => {
     expect(applyLayoutPatch(picked, { usageTool: "gemini" })).not.toHaveProperty("usageTool");
   });
 
+  it("remembers that the group of stopped items still on disk is closed: only true is kept, and a layout patch closes and opens it", () => {
+    expect(parseDesktopState({ stoppedClosed: true }).stoppedClosed).toBe(true);
+    expect(parseDesktopState({ stoppedClosed: "yes" })).toEqual(DEFAULT_DESKTOP_STATE);
+    expect(parseDesktopState({})).not.toHaveProperty("stoppedClosed");
+    const closed = applyLayoutPatch(DEFAULT_DESKTOP_STATE, { stoppedClosed: true });
+    expect(closed.stoppedClosed).toBe(true);
+    expect(applyLayoutPatch(closed, { sidebar: { width: 300, collapsed: false } }).stoppedClosed).toBe(true);
+    expect(applyLayoutPatch(closed, { stoppedClosed: false })).not.toHaveProperty("stoppedClosed");
+  });
+
   it("remembers which AI tools the user agreed to send a folder to: known tools are kept once, and a layout patch sets and keeps them", () => {
     expect(parseDesktopState({ helperConsent: ["claude-code", "gemini", "claude-code", 7] }).helperConsent).toEqual(["claude-code"]);
     expect(parseDesktopState({ helperConsent: "claude-code" })).toEqual(DEFAULT_DESKTOP_STATE);

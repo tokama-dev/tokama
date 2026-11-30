@@ -641,6 +641,49 @@
   letter-spacing: 0;
 }
 
+/* The group of stopped items still on disk: its name closes and opens it, and a quiet note says nothing is removed by itself. */
+.pl-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+}
+
+.pl-group-chevron {
+  display: inline-flex;
+  transition: transform var(--motion-turn) ease;
+}
+
+.pl-group-toggle[aria-expanded="true"] .pl-group-chevron {
+  transform: rotate(90deg);
+}
+
+.pl-group-note {
+  margin-left: var(--space-8);
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 400;
+}
+
+/* A row's Discard…: shown while the row is hovered, selected or has focus, as a Done row's split button is. */
+.pl-row-wrap > .pl-discard {
+  position: absolute;
+  top: 50%;
+  right: var(--space-8);
+  z-index: 5;
+  display: none;
+  transform: translateY(-50%);
+}
+
+.pl-row-wrap:hover > .pl-discard,
+.pl-row-wrap:focus-within > .pl-discard,
+.pl-row-wrap:has(> .pl-row[aria-current="true"]) > .pl-discard {
+  display: inline-flex;
+}
+
 .pl-empty {
   margin: 0;
   padding: var(--space-8) var(--space-8) var(--space-8) var(--space-30);
