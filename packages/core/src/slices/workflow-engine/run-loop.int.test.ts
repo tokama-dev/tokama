@@ -23,7 +23,8 @@ import type { Agent, Repo } from "../config/index.js";
 import { EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { builtinWorkflowVersion } from "../workflows/index.js";
 import { createWorktree } from "../worktrees/index.js";
-import { FINDINGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
+import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
+import { itemRisk } from "./item-risk.js";
 import { type AgentCallFact, createRunLoop, parseVerdict, type RunLoop, type RunLoopDeps } from "./index.js";
 import { mayHandOverCheckOutput } from "./run-loop.js";
 import * as RULES from "./testing/rules-text.js";
@@ -364,6 +365,7 @@ describe("run loop: done_when", () => {
   });
 
   it("you approve: the question carries the staged tree; Approve commits exactly that tree", SLOW, async () => {
+    repo = { ...repo, checks: [] };
     const loop = engine(fakeRuntime([edits({ ...FIXED, "notes.txt": "new\n" })]));
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     const asked = openDecision(id)!;
@@ -466,6 +468,7 @@ describe("run loop: done_when", () => {
   });
 
   it("you approve: the question and the item's end carry what the change comes to, with its flags", SLOW, async () => {
+    repo = { ...repo, checks: [] };
     const files = { "app.txt": "fixed\nmore\n", Dockerfile: "FROM node\n", "db/migrations/001.sql": "select 1;\n", "src/total.test.ts": "x\n" };
     const loop = engine(fakeRuntime([edits(files)]));
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
@@ -518,6 +521,7 @@ describe("run loop: done_when", () => {
   });
 
   it("you approve: a change reverted after Request changes is not committed; the item ends with nothing to commit", SLOW, async () => {
+    repo = { ...repo, checks: [] };
     const loop = engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "broken\n" })]));
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     await answer(loop, id, "request_changes");
@@ -566,6 +570,7 @@ describe("run loop: done_when", () => {
   });
 
   it("you approve: a test file, a lockfile, a CI file and a .tokama file change reach the approval with no other question", SLOW, async () => {
+    repo = { ...repo, checks: [] };
     writeFileSync(join(repo.path, "app.test.ts"), "test('app', () => {});\n");
     await plain(repo.path, "add", "-A");
     await plain(repo.path, "commit", "-q", "-m", "a test");
@@ -2161,7 +2166,7 @@ describe("run loop: a step you approve says no change is needed", () => {
       const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
       await start(withReviewer(builder, reviewer), REVIEW_WORKFLOW());
       const prompt = reviewer.calls[0]!.request.prompt;
-      expect(prompt).toContain(REVIEWER_HEADLINE_RULE + MUST_RULE + VERDICT_RULE);
+      expect(prompt).toContain(REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + VERDICT_RULE);
       expect(prompt.indexOf("MUST: <where")).toBeLessThan(prompt.indexOf("VERDICT: approve"));
       expect(builder.calls[0]!.request.prompt).not.toMatch(/MUST:|EVIDENCE:|NEXT:/);
     });
@@ -2231,7 +2236,7 @@ describe("run loop: a step you approve says no change is needed", () => {
       // Plan and build's Review: the reviewer's headline rule, the must-fix rule, the verdict rule last.
       const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
       await start(withReviewer(fakeRuntime([edits(FIXED)]), reviewer), REVIEW_WORKFLOW());
-      startsWith(after(reviewer, 0, "review"), RULES.REVIEWER_HEADLINE + RULES.MUST + RULES.VERDICT);
+      startsWith(after(reviewer, 0, "review"), RULES.REVIEWER_HEADLINE + RULES.MUST + RULES.FLAGS + RULES.VERDICT);
     });
 
     it("stores the MUST lines of a review that asks for changes, and logs the count", SLOW, async () => {
@@ -2942,5 +2947,211 @@ describe("run loop: processes a step left running", () => {
     const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(story(id)).toContain("check sh check.sh passed");
     expect(item(id).state).toBe("done");
+  });
+});
+
+describe("run loop: checks before the commit question", () => {
+  const CHANGE: StepInput = { id: "change", doneWhen: "you approve", maxAttempts: 3 };
+  const withChecks = (...checks: string[]) => {
+    repo = { ...repo, checks };
+  };
+  const riskOf = (id: ItemId) => {
+    const record = parseWorkflowRecord(item(id).workflow.record);
+    return itemRisk(item(id), record.ok ? record.value : undefined).risk;
+  };
+
+  it("runs the repo's checks before it asks; the attempt holds the checked tree, and the item is rated checked", SLOW, async () => {
+    withChecks("grep -q fixed app.txt");
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([CHANGE]));
+    expect(story(id)).toEqual(expect.arrayContaining(["check grep -q fixed app.txt passed", "decision plan_approval change"]));
+    expect(story(id).indexOf("check grep -q fixed app.txt passed")).toBeLessThan(story(id).indexOf("decision plan_approval change"));
+    const asked = openDecision(id)!;
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed", tree: asked.tree, checks: [{ command: "grep -q fixed app.txt", passed: true }] });
+    expect(asked.detail).not.toContain("failed");
+    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
+    await answer(loop, id, "approve");
+    expect(item(id).state).toBe("done");
+    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
+    expect(await plain(repo.path, "rev-parse", `${item(id).outcome?.commits?.[0]?.commit}^{tree}`)).toBe(asked.tree);
+  });
+
+  it("a failed check does not stop the question: it says so, and Approve commits the tree it covers, rated as no checks passed", SLOW, async () => {
+    withChecks("grep -q fixed app.txt", "cat app.txt");
+    const loop = engine(fakeRuntime([edits(WRONG)]));
+    const id = await start(loop, workflow([CHANGE]));
+    const asked = openDecision(id)!;
+    expect(asked).toMatchObject({ kind: "plan_approval", detail: expect.stringContaining(" 1 of 2 checks failed. ") });
+    expect(story(id)).toContain("check grep -q fixed app.txt exit 1");
+    // Failed checks record no tree: no check passed on it.
+    expect(item(id).steps[0]?.attempts[0]?.tree).toBeUndefined();
+    expect(riskOf(id)).toEqual({ level: "high", reasons: ["no_checks"] });
+    await answer(loop, id, "approve");
+    expect(item(id).state).toBe("done");
+    expect(await plain(repo.path, "rev-parse", `${item(id).outcome?.commits?.[0]?.commit}^{tree}`)).toBe(asked.tree);
+    expect(riskOf(id)?.reasons).toContain("no_checks");
+  });
+
+  it("Request changes after a failed check sends the failed output with the note, and the next attempt's checks count", SLOW, async () => {
+    withChecks("grep -q fixed app.txt");
+    const runtime = fakeRuntime([edits(WRONG), edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, workflow([CHANGE]));
+    const resolved = await loop.resolveDecision(id, openDecision(id)!.id, "request_changes", "It must say fixed.");
+    if (!resolved.ok) throw new Error(resolved.error.message);
+    await loop.settled(id);
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).toContain("You asked for changes:\nIt must say fixed.");
+    expect(prompt).toContain('name="last check output"');
+    expect(prompt).toContain("$ grep -q fixed app.txt (exit 1)");
+    expect(runtime.calls[0]!.request.prompt).not.toContain("last check output");
+    const asked = openDecision(id)!;
+    expect(asked.detail).not.toContain("failed");
+    expect(item(id).steps[0]?.attempts[1]).toMatchObject({ tree: asked.tree });
+    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
+  });
+
+  it("a repo with no checks runs nothing and is rated as no checks ran", SLOW, async () => {
+    withChecks();
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([CHANGE]));
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual([]);
+    expect(openDecision(id)?.kind).toBe("plan_approval");
+    expect(riskOf(id)).toEqual({ level: "high", reasons: ["no_checks"] });
+  });
+
+  it("the step's own checks replace the repo's", SLOW, async () => {
+    withChecks("exit 1");
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([{ ...CHANGE, checks: { commands: ["grep -q fixed app.txt"] } }]));
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check grep -q fixed app.txt passed"]);
+    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
+  });
+
+  it("a check that writes a file changes the tree: the question covers the new tree, and the checks do not count for it", SLOW, async () => {
+    // The default check writes check-output.txt, which is not ignored.
+    withChecks("sh check.sh");
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([CHANGE]));
+    const asked = openDecision(id)!;
+    expect(asked.change?.files).toBe(2);
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ checks: [{ passed: true }] });
+    expect(item(id).steps[0]?.attempts[0]?.tree).toBeUndefined();
+    expect(riskOf(id)?.reasons).toContain("no_checks");
+  });
+
+  it("a step that is not the last runs no checks, and a step that changed nothing runs none either", SLOW, async () => {
+    withChecks("grep -q fixed app.txt");
+    const first = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ ...CHANGE, id: "plan" }, { id: "build" }]));
+    expect(story(first).filter((line) => line.startsWith("check "))).toEqual([]);
+    const quiet = await start(engine(fakeRuntime([says("Nothing to do.")])), workflow([CHANGE]));
+    expect(story(quiet).filter((line) => line.startsWith("check "))).toEqual([]);
+  });
+
+  it("a tree that a step already passed the checks on is not checked again", SLOW, async () => {
+    withChecks("grep -q fixed app.txt");
+    const loop = engine(fakeRuntime([edits(FIXED), says("Nothing more to change.")]));
+    const id = await start(loop, workflow([QUIET_CHECKED, CHANGE]));
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check grep -q fixed app.txt passed"]);
+    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
+  });
+
+  it("a tree that passed other commands is checked with the repo's commands", SLOW, async () => {
+    withChecks("grep -q fixed app.txt", "grep -c fixed app.txt");
+    const loop = engine(fakeRuntime([edits(FIXED), says("Nothing more to change.")]));
+    const id = await start(loop, workflow([QUIET_CHECKED, CHANGE]));
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check grep -q fixed app.txt passed", "check grep -q fixed app.txt passed", "check grep -c fixed app.txt passed"]);
+    expect(item(id).steps[1]?.attempts[0]?.checks).toHaveLength(2);
+  });
+
+  it("a check that the command policy refuses is a failed check on the question, not a stop of the item; its log says why", SLOW, async () => {
+    // A pipe is refused by the command policy: the check never starts.
+    withChecks("grep -q fixed app.txt | cat", "grep -q fixed app.txt");
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, workflow([CHANGE]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", detail: expect.stringContaining(" 1 of 2 checks failed. ") });
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ checks: [{ command: "grep -q fixed app.txt | cat", passed: false }, { command: "grep -q fixed app.txt", passed: true }] });
+    expect(readFileSync(join(tokamaHome, "items", id, "attempts", "change-1", "check-1.log"), "utf8")).toContain("refused");
+    expect(item(id).steps[0]?.attempts[0]?.tree).toBeUndefined();
+    await answer(loop, id, "approve");
+    expect(item(id).state).toBe("done");
+  });
+
+  it("the question says the failed output goes with Request changes", SLOW, async () => {
+    withChecks("grep -q fixed app.txt");
+    const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([CHANGE]));
+    expect(openDecision(id)?.detail).toContain("Request changes sends your note and the failed check's output to");
+  });
+});
+
+describe("run loop: a reviewer sees the facts", () => {
+  const REVIEWED = (build: StepInput = QUIET_CHECKED) => workflow([build, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]);
+  const approve = "Looks good.\nVERDICT: approve";
+
+  it("gets the flags block after the diff, with the flagged line and its place, and the flags rule before the verdict rule", SLOW, async () => {
+    const builder = fakeRuntime([edits({ ...FIXED, "src/total.ts": "// @ts-ignore\nexport const total = 1;\n" })]);
+    const reviewer = fakeRuntime([says(approve)]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    const id = await start(loop, REVIEWED());
+    expect(item(id).state).toBe("done");
+    const prompt = reviewer.calls[0]!.request.prompt;
+    expect(prompt).toContain('name="flags"');
+    expect(prompt).toContain("Checks switched off: 1 line");
+    expect(prompt).toContain("src/total.ts:1: // @ts-ignore   [Checks switched off]");
+    expect(prompt.indexOf('name="diff"')).toBeLessThan(prompt.indexOf('name="flags"'));
+    expect(prompt).toContain(FLAGS_RULE.trim());
+    expect(prompt.indexOf(FLAGS_RULE.trim())).toBeLessThan(prompt.indexOf(VERDICT_RULE.trim()));
+    const sent = JSON.parse(readFileSync(join(tokamaHome, "items", id, "attempts", "review-1", "call.json"), "utf8")) as { prompt: { included: { kind: string; name: string }[] } };
+    expect(sent.prompt.included.map((entry) => `${entry.kind}:${entry.name}`)).toEqual(expect.arrayContaining(["diff:diff", "flags:flags"]));
+    // The builder is no reviewer: it gets no flags.
+    expect(builder.calls[0]!.request.prompt).not.toContain('name="flags"');
+  });
+
+  it("says that a change has no flags, so the reviewer is not left to guess", SLOW, async () => {
+    const builder = fakeRuntime([edits(FIXED)]);
+    const reviewer = fakeRuntime([says(approve)]);
+    await start(engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) }), REVIEWED());
+    expect(reviewer.calls[0]!.request.prompt).toContain("No flags on this change.");
+  });
+
+  it("gets the end of each check's output, with our folders and secrets hidden, and the command lines whole", SLOW, async () => {
+    const builder = fakeRuntime([edits(FIXED)]);
+    const reviewer = fakeRuntime([says(approve)]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    await start(loop, REVIEWED({ ...QUIET_CHECKED, checks: { commands: ["cat app.txt", "pwd"] } }));
+    const prompt = reviewer.calls[0]!.request.prompt;
+    expect(prompt).toContain("$ cat app.txt (passed)\nfixed\n$ pwd (passed)\n");
+    // `pwd` printed the worktree: the prompt holds it as `.`, never as a path of this machine.
+    expect(prompt).not.toContain(root);
+  });
+
+  it("says the output was cut when the read dropped lines that would have fitted", SLOW, async () => {
+    const builder = fakeRuntime([edits({ ...FIXED, "big.txt": "x\n".repeat(6000) })]);
+    const reviewer = fakeRuntime([says(approve)]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    await start(loop, REVIEWED({ ...QUIET_CHECKED, checks: { commands: ["cat big.txt"] } }));
+    const prompt = reviewer.calls[0]!.request.prompt;
+    // 5000 short lines fit the block, so only the read's own limit cut the output.
+    expect(prompt).toContain("$ cat big.txt (passed)\n(earlier output cut)\nx\nx\n");
+    expect(prompt.split("\nx").length - 1).toBe(5000);
+  });
+
+  it("keeps every command line when the output of two checks is far larger than the block", SLOW, async () => {
+    const builder = fakeRuntime([edits(FIXED)]);
+    const reviewer = fakeRuntime([says(approve)]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    const id = await start(loop, REVIEWED({ ...QUIET_CHECKED, checks: { commands: ["seq 1 20000", "seq 20001 40000"] } }));
+    const prompt = reviewer.calls[0]!.request.prompt;
+    expect(prompt).toContain("$ seq 1 20000 (passed)\n");
+    expect(prompt).toContain("$ seq 20001 40000 (passed)\n");
+    // A cut says so, so a cut output is not read as the whole output.
+    expect(prompt).toContain("$ seq 1 20000 (passed)\n(earlier output cut)\n");
+    expect(prompt).toMatch(/\n20000\n\$ seq 20001 40000/);
+    expect(prompt).toMatch(/\n40000\n/);
+    const sent = JSON.parse(readFileSync(join(tokamaHome, "items", id, "attempts", "review-1", "call.json"), "utf8")) as { prompt: { included: { name: string; bytes: number; cutFromBytes?: number }[] } };
+    const block = sent.prompt.included.find((entry) => entry.name === "checks run")!;
+    // Cut by Tokama before the prompt builder: the builder's own cut took nothing.
+    expect(block.cutFromBytes).toBeUndefined();
+    expect(block.bytes).toBeLessThanOrEqual(16 * 1024);
   });
 });

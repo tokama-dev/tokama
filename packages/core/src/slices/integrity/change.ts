@@ -4,6 +4,7 @@
 import type { DiffEntry, Git } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { DIFF_LIMITS, type ChangeSummary, type FlagKind, type TreeDiff } from "../../kernel/schemas/index.js";
+import { flagsText } from "./flag-text.js";
 import { flagsOf, readHits } from "./flags.js";
 import { KIND_MARKERS, repoKinds, touchesOf, type RepoKind } from "./sensitive.js";
 
@@ -62,6 +63,23 @@ export async function readChange(git: FlagGit & Pick<Git, "diffFiles">, dir: str
   const diff = await git.diffFiles(dir, base, to);
   if (!diff.ok || diff.value.length === 0) return { files: 0, unreadable: "unknown" };
   return summarizeChange(git, dir, base, diff.value, to, context);
+}
+
+/**
+ * Every flag of the change from `base` to `tree` in full, with the flagged lines, as the text a
+ * reviewing agent is given. A read that fails is an error: the caller leaves the text out and says why.
+ */
+export async function readFlagText(git: FlagGit & Pick<Git, "diffFiles">, dir: string, base: string, tree: string, context: ChangeContext = {}): Promise<Result<string, { message: string }>> {
+  const listed = await git.diffFiles(dir, base, tree);
+  if (!listed.ok) return err({ message: listed.error.message });
+  if (listed.value.length === 0) return ok(flagsText([], { linesScanned: true, packagesScanned: true }));
+  try {
+    const kinds = await kindsOf(git, dir, base, listed.value);
+    const { hits, linesScanned, packagesScanned } = await readHits({ git, dir, base, tree, entries: listed.value, kinds, planFiles: context.planFiles, scanLines: listed.value.length <= DIFF_LIMITS.files });
+    return ok(flagsText(hits, { linesScanned, packagesScanned }));
+  } catch (cause) {
+    return err({ message: cause instanceof Error ? cause.message : String(cause) });
+  }
 }
 
 /**

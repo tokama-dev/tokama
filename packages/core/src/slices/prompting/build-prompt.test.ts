@@ -422,6 +422,43 @@ describe("buildPrompt: paths", () => {
   });
 });
 
+describe("buildPrompt: the flags block", () => {
+  const FLAGS = "Checks switched off: 1 line\n\nFlagged added lines (file:line: the line):\nsrc/total.ts:1: // @ts-ignore   [Checks switched off]";
+
+  it("comes right after the diff, fenced, and is recorded", () => {
+    const input = base("review", { repoContext: { diff: "diff --git a/src/total.ts b/src/total.ts" }, flags: FLAGS, lastCheckOutput: undefined });
+    const prompt = built(input);
+    expect(includedNames(input)).toEqual(["result:build.diff", "item-text:item text", "diff:diff", "flags:flags"]);
+    expect(prompt.user).toContain(block("flags", FLAGS));
+    expect(prompt.user.indexOf(block("diff", "diff --git a/src/total.ts b/src/total.ts"))).toBeLessThan(prompt.user.indexOf(block("flags", FLAGS)));
+    // What a cloud agent gets is what is recorded.
+    expect(prompt.record.sentToCloud?.user).toBe(prompt.user);
+  });
+
+  it("is not sent with no diff, nor to a cloud step that sends only an approved summary", () => {
+    expect(includedNames(base("review", { repoContext: undefined, flags: FLAGS }))).not.toContain("flags:flags");
+    expect(includedNames(base("review", { repoContext: { files: [{ path: "a.ts", text: "x" }] }, flags: FLAGS }))).not.toContain("flags:flags");
+    const summary = built(base("report", { approvedSummary: "Slow checkout.", flags: FLAGS }));
+    expect(summary.user).not.toContain("@ts-ignore");
+    expect(summary.record.included.map((i) => i.kind)).toEqual(["approved-summary"]);
+  });
+
+  it("is refused with the rest where a cloud step may not get it", () => {
+    const none = workflow([{ id: "review", agentId: "reviewer", text: "Review.", data: "none" }]);
+    expect(refusal(base("review", { workflow: none, flags: FLAGS })).code).toBe("cloud-data-none");
+    expect(refusal(base("review", { flags: FLAGS, localOnly: true })).code).toBe("local-only");
+  });
+
+  it("hides paths as the diff does and leaves the code as it is", () => {
+    const prompt = built(base("review", { flags: "src/a.ts:3: const token = 'ghp_example'  // from /home/dev/orders-api/.env" }));
+    expect(prompt.user).toContain("const token = 'ghp_example'  // from ~/orders-api/.env");
+  });
+
+  it("is refused when it is over its limit, never cut", () => {
+    expect(refusal(base("review", { flags: "x".repeat(PROMPT_LIMITS.flagsBytes + 1) })).code).toBe("too-large");
+  });
+});
+
 describe("buildPrompt: tokens in check commands and output", () => {
   const TOKEN = `ghp_${"a1B2c3D4e5F6g7H8i9J0".repeat(2)}`;
 

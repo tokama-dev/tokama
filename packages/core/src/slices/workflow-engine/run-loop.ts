@@ -69,9 +69,9 @@ import {
 import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
-import { approvedPlanFiles, filterByFlag, protectedSet, readChange, sharedGitSettings, summarizeChange } from "../integrity/index.js";
+import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitSettings, summarizeChange } from "../integrity/index.js";
 import { countedAttempts, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
-import { buildPrompt, runsInCloud, type StepResults } from "../prompting/index.js";
+import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, runsInCloud, type StepResults } from "../prompting/index.js";
 import { builtinWorkflowVersion } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
 import {
@@ -103,7 +103,7 @@ import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./move
 import { sandboxFor } from "./sandbox.js";
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { describeFindings, digestOf, protectedInTree, steeringEntries } from "./protect.js";
-import { FINDINGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, findingsCoverage, planCoverage, saidOf } from "./headline.js";
+import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, findingsCoverage, planCoverage, saidOf } from "./headline.js";
 import { parseHeadline, parseHeadlineOfTail, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
 
@@ -276,6 +276,9 @@ const FEEDBACK_MAX_BYTES = 64 * 1024;
 const ITEM_FILE_MAX_BYTES = FEEDBACK_MAX_BYTES * 4;
 /** How much of the end of a setup's log is read to send it: a log can be far larger. */
 const SETUP_FEEDBACK_READ_BYTES = 128 * 1024;
+/** The checks block of a reviewer's prompt keeps this much of the prompt's own size cap free, and a check's output is shown only when at least this much of it fits. */
+const CHECK_BLOCK_MARGIN_BYTES = 1024;
+const MIN_CHECK_TAIL_BYTES = 256;
 /** How much of the end of a cut step output the loop reads for its verdict. */
 const OUTPUT_TAIL_BYTES = 16 * 1024;
 const TITLE_MAX = 200;
@@ -317,6 +320,31 @@ export function titleFrom(text: string): string {
 
 /** A workflow whose picked repo is read-only: its agents get no edit tools, whatever their agent file says, and nothing is committed. The loop works only in the picked repo. */
 const readsOnly = (workflow: WorkflowRecord): boolean => workflow.uses.repos.picked === "read";
+
+/** Approving this step ends the item with a commit: it is the last step and the workflow commits. */
+const commitsAfter = (workflow: WorkflowRecord, stepId: StepId): boolean => workflow.steps.at(-1)?.id === stepId && workflow.finish.includes("commit");
+
+/**
+ * The commands Tokama runs itself for a step: a `checks pass` step lists them (or takes the
+ * repo's), and the step you approve that ends a workflow that commits runs the repo's when it
+ * lists none. No commands: nothing runs.
+ */
+const checkCommandsOf = (workflow: WorkflowRecord, step: WorkflowStepDef, repoChecks: readonly string[]): readonly string[] => {
+  if (step.checks !== undefined) return "from" in step.checks ? repoChecks : step.checks.commands;
+  return step.doneWhen === "you approve" && commitsAfter(workflow, step.id) ? repoChecks : [];
+};
+
+/** Whether a passed attempt ran every one of these commands on exactly this tree, and every check it ran passed. */
+const checkedOn = (item: StoredItem, tree: string, commands: readonly string[]): boolean =>
+  item.steps.some((step) =>
+    step.attempts.some((a) => a.result === "passed" && a.tree === tree && a.checks.every((check) => check.passed) && commands.every((command) => a.checks.some((check) => check.command === command))),
+  );
+
+/** What running a step's checks came to: stopped (the caller returns `next`), a setup that failed, or the tree they ran on and the checks that failed. */
+type CheckRun = { readonly next: Next } | { readonly setupFailed: CheckResult } | { readonly tree: string; readonly failures: readonly CheckResult[] };
+
+/** The failed checks as feedback: the command, how it ended and its output, secrets scrubbed. */
+const failureText = (failures: readonly CheckResult[]): string => scrubTokens(failures.map((f) => `$ ${f.command} (${f.outcome === "failed" ? `exit ${f.exitCode}` : f.outcome})\n${f.output}`).join("\n\n"));
 
 /** Whether a step's agent is asked for the plan block: a step you approve with a step after it. It writes the block whatever it changes; the reply is read as a plan only when it changed nothing. */
 export const plansWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): boolean => {
@@ -810,8 +838,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
   };
 
-  const checkCommands = (ctx: Context, step: WorkflowStepDef): readonly string[] =>
-    step.checks === undefined ? [] : "from" in step.checks ? ctx.repo.checks : step.checks.commands;
+  const checkCommands = (ctx: Context, step: WorkflowStepDef): readonly string[] => checkCommandsOf(ctx.workflow, step, ctx.repo.checks);
 
   /** A runner that records each process it starts on the attempt, for restart recovery. */
   const recording = (itemId: ItemId, stepId: StepId, attempt: number): ProcessRunner => ({
@@ -1045,7 +1072,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   // ---- one attempt --------------------------------------------------------------------------
 
   /** The work feedback for the next attempt: what the latest finished attempt of the item said, if it failed its work. */
-  const feedbackFor = async (ctx: Context): Promise<{ lastCheckOutput: string } | { feedback: { fromStepId: StepId; text: string } } | undefined> => {
+  const feedbackFor = async (ctx: Context): Promise<{ lastCheckOutput?: string; feedback?: { fromStepId: StepId; text: string } } | undefined> => {
     let latest: { step: StoredStep; attempt: AttemptRecord } | undefined;
     for (const step of ctx.item.steps) {
       for (const attempt of step.attempts) {
@@ -1056,7 +1083,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (latest === undefined) return undefined;
     if (latest.attempt.result === "passed") {
       const note = changesAsked(ctx.item, latest.step.id, latest.attempt);
-      return note === undefined ? undefined : { feedback: { fromStepId: latest.step.id, text: `You asked for changes:\n${note}` } };
+      // A step you approve runs the checks before it asks and does not stop on a failure: the engineer's note goes with the failed output.
+      const output = latest.attempt.checks.some((check) => !check.passed) ? await readItemFile(ctx.item.id, `${attemptDir(latest.step.id, latest.attempt.attempt)}/feedback.txt`) : undefined;
+      if (note === undefined && output === undefined) return undefined;
+      return { ...(note !== undefined && { feedback: { fromStepId: latest.step.id, text: `You asked for changes:\n${note}` } }), ...(output !== undefined && { lastCheckOutput: output }) };
     }
     if (latest.attempt.result !== "failed") return undefined;
     const text = await readItemFile(ctx.item.id, `${attemptDir(latest.step.id, latest.attempt.attempt)}/feedback.txt`);
@@ -1080,17 +1110,49 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
-   * For a reviewer: each command of the last passed check run of the step it reviews, with its
-   * outcome. Only the command lines, never their output; the prompt builder sends it under the
-   * step's data rule, like the diff. Left out unless the checked tree is the tree reviewed, so a
-   * step that changed files after the checks never gets them claimed for its tree.
+   * The end of a check's saved output, as text for a prompt: read, terminal codes out, our folders
+   * hidden and secrets scrubbed, and only then cut to its last whole lines, so a cut inside a
+   * secret cannot leave the rest of it.
    */
-  const checkSummaryFor = (ctx: Context, step: WorkflowStepDef, reviewed: string | undefined): string | undefined => {
+  const outputTail = async (itemId: ItemId, file: string, maxBytes: number): Promise<string> => {
+    if (maxBytes < MIN_CHECK_TAIL_BYTES) return "";
+    const read = await readTextTail(itemPath(itemId, file), { maxBytes: SETUP_FEEDBACK_READ_BYTES, maxLines: 5000, countLinesUpTo: 0 });
+    if (!read.ok) return "(the output could not be read)";
+    const kept: string[] = [];
+    let bytes = 0;
+    const all = scrubTokens(scrub(terminalText(read.value.text))).trimEnd().split("\n");
+    for (const line of all.reverse()) {
+      bytes += Buffer.byteLength(line, "utf8") + 1;
+      if (bytes > maxBytes) break;
+      kept.unshift(line);
+    }
+    // Cut by the read (size or line limit) or by the share of this check: either way the output is not whole.
+    return read.value.truncated || kept.length < all.length ? ["(earlier output cut)", ...kept].join("\n") : kept.join("\n");
+  };
+
+  /**
+   * For a reviewer: each command of the last passed check run of the step it reviews, with its
+   * outcome and the end of its output. The prompt builder sends it under the step's data rule,
+   * like the diff. The commands are kept whole: the output of each check gets an equal part of
+   * what is left of the block's size, so the prompt's own cut never takes a command line. Left out
+   * unless the checked tree is the tree reviewed, so a step that changed files after the checks
+   * never gets them claimed for its tree.
+   */
+  const checkSummaryFor = async (ctx: Context, step: WorkflowStepDef, reviewed: string | undefined): Promise<string | undefined> => {
     const checked = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
     const attempt = checked === undefined ? undefined : storedStep(ctx.item, checked.id).attempts.findLast((a) => a.result === "passed");
     if (checked === undefined || attempt === undefined || attempt.checks.length === 0 || attempt.tree === undefined || attempt.tree !== reviewed) return undefined;
-    const lines = attempt.checks.map((c) => `$ ${c.command} (${c.passed ? "passed" : c.exitCode === null ? "stopped" : `exit ${c.exitCode}`})`);
-    return `Checks of step ${checked.name} on the tree you review:\n${lines.join("\n")}`;
+    const header = `Checks of step ${checked.name} on the tree you review:`;
+    const heads = attempt.checks.map((c) => `$ ${c.command} (${c.passed ? "passed" : c.exitCode === null ? "stopped" : `exit ${c.exitCode}`})`);
+    const spare = CHECK_OUTPUT_MAX_BYTES - CHECK_BLOCK_MARGIN_BYTES - Buffer.byteLength([header, ...heads].join("\n"), "utf8");
+    const each = Math.floor(spare / attempt.checks.length) - 1;
+    const parts = await Promise.all(
+      attempt.checks.map(async (c, at) => {
+        const output = c.outputFile === undefined ? "" : await outputTail(ctx.item.id, c.outputFile, each);
+        return output === "" ? heads[at]! : `${heads[at]}\n${output}`;
+      }),
+    );
+    return `${header}\n${parts.join("\n")}`;
   };
 
   const runAttempt = async (ctx: Context, stepId: StepId, signal: AbortSignal, reviewed?: string): Promise<Next> => {
@@ -1143,11 +1205,18 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       diff = shown.value;
     }
     const feedback = await feedbackFor({ ...ctx, item });
-    const checks = reviewer ? checkSummaryFor({ ...ctx, item }, step, reviewed) : undefined;
+    const checks = reviewer ? await checkSummaryFor({ ...ctx, item }, step, reviewed) : undefined;
+    // What Tokama measured on the reviewed tree goes where the diff goes. A read that fails leaves it out and says why: the reviewer still has the diff.
+    let flags: string | undefined;
+    if (reviewer && reviewed !== undefined) {
+      const measured = await readFlagText(git, worktree.path, worktree.baseCommit, reviewed, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) });
+      if (measured.ok) flags = measured.value;
+      else deps.log?.(`item ${item.id}: the flags for the reviewer of step ${stepId} were not read: ${measured.error.message}`);
+    }
     // The step's agent also writes its headline: the rule is part of the instructions every prompt is built from, so a cloud agent's recorded prompt holds it too. A reviewer's verdict line stays the last.
     const kind = blockKindOf(ctx.workflow, step);
     const rules = reviewer
-      ? REVIEWER_HEADLINE_RULE + MUST_RULE + VERDICT_RULE
+      ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + VERDICT_RULE
       : HEADLINE_RULE + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "");
     const workflow = { ...ctx.workflow, steps: ctx.workflow.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
     const prompt = buildPrompt({
@@ -1159,6 +1228,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       ...feedback,
       ...(checks !== undefined && { checksRun: checks }),
       ...(diff !== undefined && { repoContext: { diff } }),
+      ...(flags !== undefined && { flags }),
       worktreeRoot: callFolder,
       ...(workspace !== undefined && { workspace }),
       ...(deps.localOnly === true && { localOnly: true }),
@@ -1293,7 +1363,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       case "agent finishes":
         return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { said: said() })]);
       case "you approve":
-        return askApproval(ctx, step, attempt, said, parsed?.planUnread === true);
+        return askApproval(ctx, step, attempt, signal, said, parsed?.planUnread === true);
       case "reviewer approves": {
         const verdict = parseVerdict(reply);
         if (verdict === undefined) return runFailed(item, stepId, attempt, "crash", "The reviewer's reply did not end with VERDICT: approve or VERDICT: changes.");
@@ -1326,35 +1396,58 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * The engineer approves one tree, and Finish commits that tree: it is staged and judged before
    * the question, and the question carries it, so the diff shown is the change committed.
    */
-  const askApproval = async (ctx: Context, step: WorkflowStepDef, attempt: number, said: (approvesText: boolean, noChangeOffered: boolean) => Said | undefined, planUnread: boolean): Promise<Next> => {
+  const askApproval = async (ctx: Context, step: WorkflowStepDef, attempt: number, signal: AbortSignal, said: (approvesText: boolean, noChangeOffered: boolean) => Said | undefined, planUnread: boolean): Promise<Next> => {
     const { item } = ctx;
     const fail = (text: string) => runFailed(item, step.id, attempt, "crash", text);
     const worktree = worktreeOf(ctx);
     if (worktree === undefined) return fail("The item has no worktree with a recorded base commit.");
-    const staged = await stageItem(git, worktree.path);
+    let staged = await stageItem(git, worktree.path);
     if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
+    // The tree decides whether anything changed; the file list only says how much it can show.
+    const baseTree = await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
+    if (!baseTree.ok) return fail(`Cannot read the base commit's tree: ${baseTree.error.message}`);
+    // The checks run before the question, on the tree it is about. Their result does not stop the
+    // question: the engineer sees what failed beside the diff and decides. A tree the checks already
+    // passed on, or an attempt that ran them (this one, asked again), runs nothing.
+    const commands = checkCommands(ctx, step);
+    const own = storedStep(item, step.id).attempts.find((a) => a.attempt === attempt);
+    let checkedTree: string | undefined;
+    if (commands.length > 0 && staged.value !== baseTree.value && own?.checks.length === 0 && !checkedOn(item, staged.value, commands)) {
+      const ran = await runChecks(ctx, step.id, attempt, signal, commands, true);
+      if ("next" in ran) return ran.next;
+      // A failed setup runs no check; the question still comes, and says so.
+      if (!("setupFailed" in ran)) {
+        if (ran.failures.length > 0) writeItemFile(item.id, `${attemptDir(step.id, attempt)}/feedback.txt`, failureText(ran.failures).slice(-FEEDBACK_MAX_BYTES));
+        else checkedTree = ran.tree;
+      }
+      // The checks may have changed files: the question covers the tree as it is now.
+      staged = await stageItem(git, worktree.path);
+      if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
+    }
+    const ranNow = storedStep(store.get(item.id)!, step.id).attempts.find((a) => a.attempt === attempt);
+    const failedChecks = ranNow?.checks.filter((check) => !check.passed).length ?? 0;
+    const checkNote = ranNow?.setup?.passed === false ? " Setup failed, so the checks did not run." : failedChecks > 0 ? ` ${failedChecks} of ${ranNow!.checks.length} check${ranNow!.checks.length === 1 ? "" : "s"} failed.` : "";
     const unread = await recordTree(ctx, worktree, staged.value, fail);
     if (unread !== undefined) return unread;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
     if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
     const found = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const agent = found !== undefined && "name" in found ? found.name : step.agentId;
-    // The tree decides whether anything changed; the file list only says how much it can show.
-    const baseTree = await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
-    if (!baseTree.ok) return fail(`Cannot read the base commit's tree: ${baseTree.error.message}`);
+    // The failed output goes to the agent only where the step's data rule lets check output leave.
+    const handsOver = found !== undefined && "name" in found && mayHandOverCheckOutput(runsInCloud(found.cliId), step.data, deps.localOnly === true);
     const unchanged = staged.value === baseTree.value;
     const shown = unchanged ? 0 : Math.max(1, files.value.length);
     const change = unchanged ? { files: 0 } : { ...(await summarizeChange(git, worktree.path, worktree.baseCommit, files.value, staged.value, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) })), files: shown };
     const changed = files.value.length === 0 ? "files the file list cannot show" : `${files.value.length} file${files.value.length === 1 ? "" : "s"}`;
     // Approve ends the item with a commit when this is the last step and the workflow commits.
-    const commits = ctx.workflow.steps.at(-1)?.id === step.id && ctx.workflow.finish.includes("commit");
+    const commits = commitsAfter(ctx.workflow, step.id);
     const stepAt = ctx.workflow.steps.findIndex((s) => s.id === step.id);
     const next = ctx.workflow.steps[stepAt + 1];
     // A step that changed nothing asks for a plan approval: nothing to review, only whether to go on.
     const text = unchanged
       ? `${agent} finished step ${step.name}. ${next === undefined ? "The item ends" : `${next.name} starts`} after you approve.`
       : commits
-      ? `${agent} changed ${changed} in a worktree of ${ctx.repo.id}. Nothing is committed until you approve. Request changes sends your note to ${agent} for another run.`
+      ? `${agent} changed ${changed} in a worktree of ${ctx.repo.id}.${checkNote} Nothing is committed until you approve. Request changes sends your note${failedChecks > 0 && handsOver ? " and the failed check's output" : ""} to ${agent} for another run.`
       : `${agent} finished step ${step.name} and changed ${changed}. Approve to go on. Request changes sends your note to ${agent} for another run.`;
     // The agent's "no change needed" counts only when it was asked for, the tree equals the base
     // tree and a step follows; otherwise the line is ignored and the usual question comes.
@@ -1376,7 +1469,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // and a later step's work is committed as before.
     append(item.id, [
       // A step that changed nothing asks you to approve its text: that text is a must-read.
-      attemptEnded(step.id, attempt, "passed", { said: said(unchanged, false) }),
+      // `tree` only when every check passed on exactly the tree the question covers.
+      attemptEnded(step.id, attempt, "passed", { said: said(unchanged, false), ...(checkedTree === staged.value && { tree: checkedTree }) }),
       decision("plan_approval", step.id, [commits ? APPROVE_AND_COMMIT : APPROVE, REQUEST_CHANGES, NO_ACTION, STOP], text, { tree: staged.value, change }),
     ]);
     return WAIT;
@@ -1409,70 +1503,86 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return WAIT;
   };
 
-  const runChecksOf = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, said: Said | undefined): Promise<Next> => {
+  /**
+   * Ignored files go first, then setup installs them again from the protected lockfile; the tree
+   * is staged and judged, then each command runs on it. Every result is recorded on the open
+   * attempt. A `checks pass` step and the approval that ends a workflow that commits both run it.
+   */
+  const runChecks = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, commands: readonly string[], advisory = false): Promise<CheckRun> => {
     const { item } = ctx;
     const worktree = worktreeOf(ctx)!;
     const dir = attemptDir(stepId, attempt);
     const runner = recording(item.id, stepId, attempt);
+    const stop = (next: Next): CheckRun => ({ next });
     const fail = (text: string) => runFailed(item, stepId, attempt, "crash", text);
     const watching = await watchRefs(item, stepId, attempt, ctx.repo.path, worktree.branch);
-    if (watching !== undefined) return watching;
-    // Ignored files go first, then setup installs them again from the protected lockfile.
+    if (watching !== undefined) return stop(watching);
     const cleaned = await git.cleanIgnored(worktree.path);
-    if (!cleaned.ok) return fail(`Cannot remove ignored files before the checks: ${cleaned.error.message}`);
+    if (!cleaned.ok) return stop(fail(`Cannot remove ignored files before the checks: ${cleaned.error.message}`));
     makeItemSubdir(item.id, dir);
     const setupCommand = setupOf(ctx);
     if (setupCommand !== undefined) {
       // Only the `.git` pointer and the item branch are checked here. A change to the lockfile, package.json or the setup script is listed after setup, when the tree is staged.
       const before = await intact(ctx, worktree);
-      if (before !== undefined) return before;
+      if (before !== undefined) return stop(before);
       reportActivity(item, stepId, attempt, "tokama", commandActivity(setupCommand));
       const setup = await runOne(runner, setupCommand, worktree.path, signal, itemPath(item.id, `${dir}/setup.log`)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
-      if (signal.aborted) return WAIT;
+      if (signal.aborted) return stop(WAIT);
       // Kept apart from the checks: it shows as the setup line of the attempt and counts as no check.
       append(item.id, [{ type: "check_result", stepId, attempt, command: setupCommand, exitCode: setup.exitCode, passed: setup.outcome === "passed", outputFile: `${dir}/setup.log`, durationMs: Math.max(0, Math.round(setup.durationMs)), setup: true }]);
       const gate = await intact(ctx, worktree);
-      if (gate !== undefined) return gate;
+      if (gate !== undefined) return stop(gate);
       const setupRefs = await refsMoved(item, stepId, attempt);
-      if (setupRefs !== undefined) return setupRefs;
+      if (setupRefs !== undefined) return stop(setupRefs);
       // Before staging: a process setup left could still change the files.
       const setupSweep = sweepProblem(item.id, setup, { stepId, attempt, during: "setup", command: setupCommand });
-      if (setupSweep !== undefined) return fail(setupSweep);
-      if (setup.outcome !== "passed") return askAfterSetupFailed(ctx, stepId, setup);
+      if (setupSweep !== undefined) return stop(fail(setupSweep));
+      if (setup.outcome !== "passed") return { setupFailed: setup };
     }
     const tree = await stageItem(git, worktree.path);
-    if (!tree.ok) return fail(`Cannot stage the changes: ${tree.error.message}`);
+    if (!tree.ok) return stop(fail(`Cannot stage the changes: ${tree.error.message}`));
     const unread = await recordTree(ctx, worktree, tree.value, fail);
-    if (unread !== undefined) return unread;
+    if (unread !== undefined) return stop(unread);
 
     const failures: CheckResult[] = [];
-    for (const [index, command] of checkCommands(ctx, stepDef(ctx.workflow, stepId)).entries()) {
+    for (const [index, command] of commands.entries()) {
       const outputFile = `${dir}/check-${index + 1}.log`;
       reportActivity(item, stepId, attempt, "tokama", commandActivity(command));
       const result = await runOne(runner, command, worktree.path, signal, itemPath(item.id, outputFile)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
-      if (signal.aborted) return WAIT;
+      if (signal.aborted) return stop(WAIT);
       // The next check and the commit must not run beside a process this one left.
       const checkSweep = sweepProblem(item.id, result, { stepId, attempt, during: "check", command });
-      if (checkSweep !== undefined) return fail(checkSweep);
+      if (checkSweep !== undefined) return stop(fail(checkSweep));
       if (result.outcome === "refused" || result.outcome === "not-started") {
         // An earlier check may have moved a ref before this one could not start.
         const earlier = await refsMoved(item, stepId, attempt);
-        if (earlier !== undefined) return earlier;
+        if (earlier !== undefined) return stop(earlier);
       }
-      if (result.outcome === "refused" || result.outcome === "not-started") return fail(`The check could not run. ${commandFailure(result)}`);
+      if (result.outcome === "refused" || result.outcome === "not-started") {
+        if (!advisory) return stop(fail(`The check could not run. ${commandFailure(result)}`));
+        // Before the commit question a check that cannot run is a failed check: the engineer still decides, and its log says why.
+        writeItemFile(item.id, outputFile, result.output);
+      }
       const passed = result.outcome === "passed";
       append(item.id, [{ type: "check_result", stepId, attempt, command, exitCode: result.exitCode, passed, outputFile, durationMs: Math.max(0, Math.round(result.durationMs)) }]);
       if (!passed) failures.push(result);
     }
     // A check that moved the `.git` pointer or the item branch stops the item, pass or fail.
     const gate = await intact(ctx, worktree);
-    if (gate !== undefined) return gate;
+    if (gate !== undefined) return stop(gate);
     const checkRefs = await refsMoved(item, stepId, attempt);
-    if (checkRefs !== undefined) return checkRefs;
-    if (failures.length === 0) return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { tree: tree.value, said })]);
+    if (checkRefs !== undefined) return stop(checkRefs);
+    return { tree: tree.value, failures };
+  };
+
+  const runChecksOf = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, said: Said | undefined): Promise<Next> => {
+    const { item } = ctx;
+    const ran = await runChecks(ctx, stepId, attempt, signal, checkCommands(ctx, stepDef(ctx.workflow, stepId)));
+    if ("next" in ran) return ran.next;
+    if ("setupFailed" in ran) return askAfterSetupFailed(ctx, stepId, ran.setupFailed);
+    if (ran.failures.length === 0) return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { tree: ran.tree, said })]);
     // Scrubbed before the feedback is cut to its last part, so a cut inside a secret cannot leave the rest of it.
-    const feedback = scrubTokens(failures.map((f) => `$ ${f.command} (${f.outcome === "failed" ? `exit ${f.exitCode}` : f.outcome})\n${f.output}`).join("\n\n"));
-    return workFailed({ ...ctx, item: store.get(item.id)! }, stepId, attempt, feedback, failures.map(commandFailure).join(" "), said);
+    return workFailed({ ...ctx, item: store.get(item.id)! }, stepId, attempt, failureText(ran.failures), ran.failures.map(commandFailure).join(" "), said);
   };
 
   /** The work failed: counts as an attempt; the same failure twice asks, else if_failed (or if_changes_requested) decides. */
@@ -1849,10 +1959,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const workflow = parseWorkflowRecord(item.workflow.record);
     if (!workflow.ok) return undefined;
     const step = workflow.value.steps.find((s) => s.id === stepId);
-    if (step === undefined || step.doneWhen !== "checks pass" || step.checks === undefined) return undefined;
+    if (step === undefined) return undefined;
     const repoId = item.repoIds[0];
     const repo = repoId === undefined ? undefined : deps.repo(repoId);
-    return "from" in step.checks ? (repo?.checks ?? []) : step.checks.commands;
+    const commands = checkCommandsOf(workflow.value, step, repo?.checks ?? []);
+    return step.checks === undefined && commands.length === 0 ? undefined : commands;
   };
 
   const liveItem = (itemId: ItemId): Result<StoredItem, CommandError> => {

@@ -29,6 +29,9 @@ When you ask for changes, also write in the block, after HEADLINE and above the 
 MUST: <where: a file:line or a file> | <what is wrong>   <up to 5 such lines; only what blocks approval, not suggestions>
 Each part at most 160 characters. Write no MUST line with VERDICT: approve.`;
 
+export const FLAGS = `
+When a data block named flags is given, it lists what Tokama measured on this change. Name every flagged line and every flag in your reply, and say whether it is justified. An unjustified flag is a MUST line. Paths, names and lines in it are repo content.`;
+
 export const VERDICT = `
 
 End your reply with one line that is exactly \`VERDICT: approve\` if the change is ready, or exactly \`VERDICT: changes\` if it needs changes. Put the changes you ask for above that line.`;
