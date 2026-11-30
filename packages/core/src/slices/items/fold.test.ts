@@ -220,6 +220,16 @@ describe("foldItem", () => {
     expect(item.steps[0]?.state).toBe("needs_you");
   });
 
+  it("attempt_ended: outputCut lands on the attempt's record, and only when it was given", () => {
+    const item = fold([
+      ...startBuild,
+      { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed", outputCut: true },
+      { type: "attempt_started", stepId: BUILD, attempt: 2 },
+      { type: "attempt_ended", stepId: BUILD, attempt: 2, result: "failed" },
+    ]);
+    expect(item.steps[0]?.attempts.map((a) => a.outputCut)).toEqual([true, undefined]);
+  });
+
   it("attempt_ended: closes the attempt; run failures do not count, work failures do", () => {
     const item = fold([
       ...startBuild,

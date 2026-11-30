@@ -186,6 +186,63 @@ describe("readTextTail", () => {
     expect(await readTextTail(write("long", `${"é".repeat(50)}\n`), { ...CAPS, maxBytes: 11 })).toEqual({ ok: true, value: { text: "", truncated: true, totalBytes: 101, totalLines: 1 } });
   });
 
+  describe("longLineChars", () => {
+    const LONG = { maxBytes: 100, maxLines: 3, countLinesUpTo: 1024, longLineChars: 5 };
+    const tailOf = async (name: string, content: string, options = LONG) => {
+      const read = await readTextTail(write(name, content), options);
+      if (!read.ok) throw new Error(read.error.message);
+      return read.value;
+    };
+
+    it("reports a left-out line longer than maxBytes, with its size and last characters", async () => {
+      const value = await tailOf("a", `first\n${"x".repeat(150)}end12\nafter\n`);
+      expect(value).toMatchObject({ text: "after", truncated: true, longLine: { bytes: 155, end: "end12" } });
+    });
+
+    it("reports a long last line that has no line break", async () => {
+      expect(await tailOf("b", `first\n${"x".repeat(300)}`)).toMatchObject({ text: "", longLine: { bytes: 300, end: "xxxxx" } });
+    });
+
+    it("finds the start of the line from far before the window, and counts bytes of multi-byte characters", async () => {
+      const value = await tailOf("c", `${"é".repeat(100_000)}\nz`);
+      expect(value.longLine).toEqual({ bytes: 200_000, end: "ééééé" });
+    });
+
+    it("reports nothing for a line the cap cuts that is shorter than maxBytes, or when the lines after it fill maxLines", async () => {
+      expect((await tailOf("d", `${"a\n".repeat(100)}`)).longLine).toBeUndefined();
+      expect((await tailOf("e", `${"x".repeat(150)}\n1\n2\n3\n4\n`)).longLine).toBeUndefined();
+    });
+
+    describe("a last line at the size of the cap", () => {
+      const CAP = { maxBytes: 64 * 1024, maxLines: 400, countLinesUpTo: 1024 * 1024, longLineChars: 5 };
+
+      it("keeps a last line of exactly the cap that has no line break", async () => {
+        expect(await tailOf("g", "Z".repeat(65_536), CAP)).toMatchObject({ text: "Z".repeat(65_536), truncated: false });
+      });
+
+      it("keeps a last line one byte under the cap with its line break", async () => {
+        const value = await tailOf("h", `${"Z".repeat(65_535)}\n`, CAP);
+        expect(value.text).toBe("Z".repeat(65_535));
+        expect(value.longLine).toBeUndefined();
+      });
+
+      it("keeps that line too when other lines come before it and the window starts on it", async () => {
+        const value = await tailOf("i", `before\n${"Z".repeat(65_535)}\n`, CAP);
+        expect(value).toMatchObject({ text: "Z".repeat(65_535), truncated: true });
+        expect(value.longLine).toBeUndefined();
+      });
+
+      it("reports a last line of exactly the cap with its line break, which the window cuts, instead of showing nothing", async () => {
+        expect(await tailOf("j", `${"Z".repeat(65_536)}\n`, CAP)).toMatchObject({ text: "", truncated: true, longLine: { bytes: 65_536, end: "ZZZZZ" } });
+      });
+    });
+
+    it("reports nothing without the option", async () => {
+      const read = await readTextTail(write("f", `first\n${"x".repeat(150)}\n`), { maxBytes: 100, maxLines: 3, countLinesUpTo: 1024 });
+      expect(read.ok && read.value.longLine).toBeUndefined();
+    });
+  });
+
   it("keeps the open rules", async () => {
     symlinkSync(write("target.txt", "secret"), join(dir, "link"));
     mkdirSync(join(dir, "sub"));

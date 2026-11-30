@@ -381,6 +381,7 @@ describe("agent call events", () => {
     [{ type: "text", text: "hello" }],
     [{ type: "end", outcome: "completed", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 } }],
     [{ type: "end", outcome: "failed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, error: "exit 1" }],
+    [{ type: "end", outcome: "completed", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, outputCut: true }],
     [{ type: "started", pid: 4242 }],
     [{ type: "rate_limit", status: "allowed", windows: [{ window: "five_hour", usedPercent: 12.5, resetsAt: 1_760_000_000_000 }] }],
     [
@@ -417,6 +418,7 @@ describe("agent call events", () => {
     ["a tool call whose input is not an object", { type: "tool_call", id: "t1", name: "Bash", kind: "command", input: "npm test" }],
     ["extra fields on a turn", { type: "turn", id: "m1" }],
     ["a started event without a pid", { type: "started", pid: 0 }],
+    ["an outputCut that is false", { type: "end", outcome: "completed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, outputCut: false }],
     ["an unknown error kind", { type: "end", outcome: "failed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, errorKind: "network" }],
     ["a negative rate-limit percent", { type: "rate_limit", status: "allowed", windows: [{ window: "five_hour", usedPercent: -1 }] }],
   ])("refuses %s", (_label, event) => {

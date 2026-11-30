@@ -465,6 +465,21 @@ describe("Try checks", () => {
     expect($(".ch-card")).toBeNull();
   });
 
+  it("draws Tokama's note about a cut line in the muted colour, as text, and no other line", async () => {
+    const note = "[This line was longer than Tokama reads (8 Mi characters). Its first 2,000 characters follow; the rest was not read.]";
+    const output = `before\n${note}\n{"rows":[1,2\n[This line is not one of Tokama's notes]`;
+    const fake = await mount({ commandReply: replies(START) });
+    await type(checks(), "npm test\nnpm run lint\nnpm run typecheck");
+    await click(button("Try checks"));
+    await fake.pushEvent({
+      type: "check_trial_updated",
+      trial: trial({ state: "done", endedAt: 5000, checks: three([{ state: "passed", durationMs: 1000, exitCode: 0 }, { state: "failed", durationMs: 14_000, exitCode: 1, outputTail: output }, { state: "passed", durationMs: 38_000, exitCode: 0 }]) }),
+    } as never);
+    await click(button("Output"));
+    expect($(".ch-output-text")?.textContent).toBe(output);
+    expect([...document.querySelectorAll(".ch-output-text .out-note")].map((line) => line.textContent)).toEqual([note]);
+  });
+
   it("names each other state: timed out, could not start, not run, and a header for all passed", async () => {
     const fake = await mount({ commandReply: replies(START) });
     await type(checks(), "npm test\nmake lint\nnpm run typecheck");

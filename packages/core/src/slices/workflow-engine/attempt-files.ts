@@ -119,9 +119,29 @@ export function toolLine(event: Extract<AgentCallEvent, { type: "tool_call" }>, 
 
 const checkTail = (path: string | undefined) => (path === undefined ? Promise.resolve(null) : tailOf(path, MAX_CHECK_TAIL_BYTES, MAX_CHECK_TAIL_LINES));
 
-async function tailOf(path: string, maxBytes: number, maxLines: number): Promise<TextTail | null> {
-  const read = await readTextTail(path, { maxBytes, maxLines, countLinesUpTo: COUNT_LINES_UP_TO });
-  return read.ok ? { ...read.value, text: terminalText(read.value.text) } : null;
+/** How many characters of the end of a line too long to show whole come with the note line. */
+const LONG_LINE_END_CHARS = 2000;
+
+/** The size of a line for the note line, as the screens write sizes: `96 KB`, `9.2 MB`. */
+const sizeText = (bytes: number): string => (bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`);
+
+/**
+ * The end of a saved file. A line longer than the byte cap is not left out: a note line that says
+ * how long it is, then its last characters, then the lines after it. `cutLines` counts the note lines.
+ */
+async function tailOf(path: string, maxBytes: number, maxLines: number): Promise<(TextTail & { cutLines: number }) | null> {
+  const read = await readTextTail(path, { maxBytes, maxLines, countLinesUpTo: COUNT_LINES_UP_TO, longLineChars: LONG_LINE_END_CHARS });
+  if (!read.ok) return null;
+  const { longLine, ...tail } = read.value;
+  const text = terminalText(tail.text);
+  if (longLine === undefined) return { ...tail, text, cutLines: 0 };
+  const note = `[One line here is ${sizeText(longLine.bytes)} long, more than Tokama shows. Its last ${LONG_LINE_END_CHARS.toLocaleString("en-US")} characters follow. Open the file for all of it.]`;
+  const head = [note, terminalText(longLine.end)];
+  // The two lines come first; whole lines from the start of the rest give way when they do not fit.
+  let rest = text === "" ? [] : text.split("\n");
+  const headBytes = () => Buffer.byteLength(head.join("\n"));
+  while (rest.length > 0 && (head.length + rest.length > maxLines || headBytes() + 1 + Buffer.byteLength(rest.join("\n")) > maxBytes)) rest = rest.slice(1);
+  return { ...tail, text: [...head, ...rest].join("\n"), cutLines: 1 };
 }
 
 /** The last line with words in it, cut to fit. */

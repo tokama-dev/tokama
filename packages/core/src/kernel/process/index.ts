@@ -27,6 +27,7 @@ export {
   sweepFields,
   LINE_CUT_EXPLANATION,
   MAX_FILE_BYTES,
+  MAX_LINE_CHARS,
   type OutputSink,
   type ProcessCommand,
   type ProcessRunner,

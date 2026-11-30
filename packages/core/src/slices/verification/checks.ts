@@ -6,7 +6,7 @@
 // capped tail; the raw output can go to a file the caller names, outside the worktree. The runner
 // caps that file too: a huge output keeps its start and its end, with a mark where the middle was cut.
 import { checkCommand, posixSh, type CommandDecision } from "../../kernel/command-policy/index.js";
-import { sweepFields, type ProcessRunner } from "../../kernel/process/index.js";
+import { MAX_LINE_CHARS, sweepFields, type ProcessRunner } from "../../kernel/process/index.js";
 
 export type CheckOutcome =
   | "passed"
@@ -75,19 +75,34 @@ function refusal(decision: Exclude<CommandDecision, { allowed: true }>): string 
   return `refused by the command policy (${decision.reason}): ${decision.part}`;
 }
 
+/** How many characters of a line the runner cut stay in the output, after the note line. */
+const CUT_LINE_KEPT_CHARS = 2000;
+
+/** The note line that comes before the start of a line the runner cut. */
+const CUT_LINE_NOTE = `[This line was longer than Tokama reads (${MAX_LINE_CHARS / (1024 * 1024)} Mi characters). Its first 2,000 characters follow; the rest was not read.]`;
+
 /** Keeps the last `cap` characters of a stream of lines. */
 function tail(cap: number) {
   const lines: string[] = [];
   let length = 0;
   let truncated = false;
+  const add = (line: string) => {
+    lines.push(line);
+    length += line.length + 1;
+    while (length > cap && lines.length > 1) {
+      length -= lines.shift()!.length + 1;
+      truncated = true;
+    }
+  };
   return {
-    push(line: string) {
-      lines.push(line);
-      length += line.length + 1;
-      while (length > cap && lines.length > 1) {
-        length -= lines.shift()!.length + 1;
-        truncated = true;
-      }
+    /** A line the runner cut becomes a note line and the start of the line. */
+    push(line: string, cut = false) {
+      if (!cut) return add(line);
+      add(CUT_LINE_NOTE);
+      // A cut that lands between the two halves of a surrogate pair leaves the pair out.
+      const high = line.charCodeAt(CUT_LINE_KEPT_CHARS - 1);
+      add(line.slice(0, high >= 0xd800 && high <= 0xdbff ? CUT_LINE_KEPT_CHARS - 1 : CUT_LINE_KEPT_CHARS));
+      truncated = true;
     },
     result() {
       const text = lines.join("\n");
@@ -103,7 +118,7 @@ export async function runCommand(runner: ProcessRunner, command: string, options
     return { command, outcome: "refused", exitCode: null, durationMs: 0, output: refusal(decision), outputTruncated: false };
   }
   const output = tail(options.outputCap ?? DEFAULT_OUTPUT_CAP);
-  const sink = { onLine: (line: string) => output.push(line),...(options.outputFile === undefined ? {} : { file: options.outputFile, capFile: true as const }) };
+  const sink = { onLine: (line: string, cut?: boolean) => output.push(line, cut), ...(options.outputFile === undefined ? {} : { file: options.outputFile, capFile: true as const }) };
   const result = await runner.run({
     // The runner reads stdout and stderr from two pipes, and the order between two pipes is lost.
     // The shell points stderr at stdout's pipe, so the kernel keeps the order the command wrote in.

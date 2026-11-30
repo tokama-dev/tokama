@@ -113,6 +113,17 @@ describe("Claude Code runtime", SLOW, () => {
     expect(finished).toMatchObject({ outcome: "failed", errorKind: "crash", problem: "output_unreadable", error: expect.stringContaining("longer than Tokama reads") });
   });
 
+  it("marks the end outputCut when a line was cut but the call still ended with a result", async () => {
+    const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 5000 }) });
+    expect(end(await collect(limited.launch(request("long-line"), new AbortController().signal)))).toMatchObject({ outcome: "completed", outputCut: true });
+    expect(end(await collect(runtime().launch(request("long-line"), new AbortController().signal)))).not.toHaveProperty("outputCut");
+  });
+
+  it("does not mark outputCut when the cut line was the result: the failure says so", async () => {
+    const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 20 }) });
+    expect(end(await collect(limited.launch(request("success"), new AbortController().signal)))).not.toHaveProperty("outputCut");
+  });
+
   it("runs in the given cwd with the prompt on stdin, the flags, and the allowlisted environment", async () => {
     const events = await collect(
       runtime({ EXTRA_VAR: "1" }).launch(request("echo", { role: "You review code.", limits: { edit: true, commands: ["npm test:*"], web: false } }), new AbortController().signal),

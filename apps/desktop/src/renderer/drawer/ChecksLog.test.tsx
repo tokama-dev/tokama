@@ -76,8 +76,8 @@ const CHECKS: Record<number, unknown> = {
   1: {
     attempt: 1,
     checks: [
-      { command: "pnpm test", state: "failed", exitCode: 1, durationMs: 112_000, summary: "2 failing · 416 passed", output: { text: FAIL_OUTPUT, truncated: true, totalBytes: 98_304, totalLines: 1312 } },
-      { command: "pnpm lint", state: "passed", exitCode: 0, durationMs: null, summary: "No problems found.", output: { text: "> eslint .\n\nNo problems found.", truncated: false, totalBytes: 30, totalLines: 3 } },
+      { command: "pnpm test", state: "failed", exitCode: 1, durationMs: 112_000, summary: "2 failing · 416 passed", output: { text: FAIL_OUTPUT, truncated: true, cutLines: 0, totalBytes: 98_304, totalLines: 1312 } },
+      { command: "pnpm lint", state: "passed", exitCode: 0, durationMs: null, summary: "No problems found.", output: { text: "> eslint .\n\nNo problems found.", truncated: false, cutLines: 0, totalBytes: 30, totalLines: 3 } },
     ],
   },
   2: {
@@ -91,11 +91,11 @@ const CHECKS: Record<number, unknown> = {
 const LOGS: Record<number, unknown> = {
   1: {
     attempt: 1,
-    transcript: { text: "I'll follow the plan.\n\n→ Read src/orders/list.ts\n→ Edit src/orders/list.ts\n\nDone <script>x</script>", truncated: true, totalBytes: 217_088, totalLines: 1180 },
+    transcript: { text: "I'll follow the plan.\n\n→ Read src/orders/list.ts\n→ Edit src/orders/list.ts\n\nDone <script>x</script>", truncated: true, cutLines: 0, totalBytes: 217_088, totalLines: 1180 },
     final: { text: "Done. GET /orders takes ?cursor=.", truncated: false },
   },
-  2: { attempt: 2, transcript: { text: "", truncated: false, totalBytes: 0, totalLines: 0 }, final: null },
-  3: { attempt: 3, transcript: { text: "Third try.", truncated: false, totalBytes: 10, totalLines: 1 }, final: null },
+  2: { attempt: 2, transcript: { text: "", truncated: false, cutLines: 0, totalBytes: 0, totalLines: 0 }, final: null },
+  3: { attempt: 3, transcript: { text: "Third try.", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 1 }, final: null },
 };
 
 function fakeBridge(items: ItemRecord[], replies: { checks?: Record<number, unknown>; logs?: Record<number, unknown> } = {}, open: () => Promise<OpenResult> = async () => ({ ok: true })) {
@@ -237,8 +237,8 @@ describe("Checks tab", () => {
 
   it("opens a failed command by itself when it turns failed, until the engineer chooses", async () => {
     const running = { ...built, steps: [{ ...built.steps[0]!, attempts: [{ attempt: 1, checks: [] }] }] } as unknown as ItemRecord;
-    const asRunning = { attempt: 1, checks: [{ command: "pnpm test", state: "running", exitCode: null, durationMs: null, summary: "", output: { text: "…", truncated: false, totalBytes: 1, totalLines: 1 } }] };
-    const asFailed = { attempt: 1, checks: [{ command: "pnpm test", state: "failed", exitCode: 1, durationMs: 5000, summary: "1 failing", output: { text: "1 failing", truncated: false, totalBytes: 9, totalLines: 1 } }] };
+    const asRunning = { attempt: 1, checks: [{ command: "pnpm test", state: "running", exitCode: null, durationMs: null, summary: "", output: { text: "…", truncated: false, cutLines: 0, totalBytes: 1, totalLines: 1 } }] };
+    const asFailed = { attempt: 1, checks: [{ command: "pnpm test", state: "failed", exitCode: 1, durationMs: 5000, summary: "1 failing", output: { text: "1 failing", truncated: false, cutLines: 0, totalBytes: 9, totalLines: 1 } }] };
     vi.useFakeTimers();
     let now: unknown = asRunning;
     const { bridge } = fakeBridge([running], { checks: new Proxy({}, { get: () => now }) as Record<number, unknown> });
@@ -486,7 +486,7 @@ const STOPPED_CHECKS: Record<number, unknown> = {
     ],
   },
 };
-const STOPPED_LOGS: Record<number, unknown> = { 3: { attempt: 3, transcript: { text: "Third try.\n→ Bash pnpm dev &", truncated: false, totalBytes: 10, totalLines: 2 }, final: { text: "Done.", truncated: false } } };
+const STOPPED_LOGS: Record<number, unknown> = { 3: { attempt: 3, transcript: { text: "Third try.\n→ Bash pnpm dev &", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 2 }, final: { text: "Done.", truncated: false } } };
 
 describe("what Tokama stopped that a step left running", () => {
   const fire = (target: Element, type: string) => act(() => void target.dispatchEvent(new Event(type, { bubbles: true })));
@@ -568,5 +568,66 @@ describe("what Tokama stopped that a step left running", () => {
   it("Checks tab: the line sits inside its row's section, so it is read with the row", async () => {
     await open(fakeBridge([stoppedItem], { checks: STOPPED_CHECKS }).bridge, stoppedItem, "Checks");
     expect($$(".ck-check")[1]!.querySelector(":scope > .sec > .ck-stopped")).not.toBeNull();
+  });
+});
+
+/** `threeSteps` whose Build had a line of the agent's output skipped in its last attempt. */
+const skippedItem = {
+  ...threeSteps,
+  id: "item_1a2b3c4d-0023-4a1b-8c1d-000000000023",
+  steps: threeSteps.steps.map((step) => (step.name !== "Build" ? step : { ...step, attempts: step.attempts!.map((attempt) => (attempt.attempt === 3 ? { ...attempt, outputCut: true } : attempt)) })),
+} as unknown as ItemRecord;
+
+const SHOWN_NOTE = "[One line here is 9.2 MB long, more than Tokama shows. Its last 2,000 characters follow. Open the file for all of it.]";
+const CUT_OUTPUT = `RUN v2.1.4\n${SHOWN_NOTE}\n…"numFailedTests":1,"success":false}\n<b>ELIFECYCLE</b> Test failed.\n[One line here is big]`;
+const CUT_CHECKS: Record<number, unknown> = {
+  1: {
+    attempt: 1,
+    checks: [{ command: "pnpm test", state: "failed", exitCode: 1, durationMs: 72_000, summary: "Test failed.", output: { text: CUT_OUTPUT, truncated: true, cutLines: 1, totalBytes: 9_646_899, totalLines: 5 } }],
+  },
+};
+
+describe("a line of output that was cut", () => {
+  it("Log tab: the closed attempt says a line was skipped, and only that one", async () => {
+    await open(fakeBridge([skippedItem], { logs: STOPPED_LOGS }).bridge, skippedItem, "Log");
+    await click(lines(".lg")[1]);
+    const facts = $$(".lg-attempts .sec-facts").map((line) => line.textContent ?? "");
+    expect(facts.map((line) => line.endsWith("a line was skipped"))).toEqual([false, false, true]);
+  });
+
+  it("Log tab: the open attempt ends its transcript with one grey line of words, before the final message", async () => {
+    await open(fakeBridge([skippedItem], { logs: STOPPED_LOGS }).bridge, skippedItem, "Log");
+    await click(lines(".lg")[1]);
+    const entries = [...$$(".lg-box")[0]!.querySelectorAll(".lg-body > *")];
+    expect(entries.map((entry) => entry.className)).toEqual(["lg-line", "lg-line", "lg-line", "lg-final"]);
+    expect(entries[2]?.getAttribute("data-kind")).toBe("note");
+    expect(entries[2]?.textContent).toBe("A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped. A tool result or a message may be missing above.");
+  });
+
+  it("Log tab: an attempt without the field has no such line, whatever its transcript says", async () => {
+    const said = { 3: { attempt: 3, transcript: { text: "A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped.", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 1 }, final: null } };
+    await open(fakeBridge([threeSteps], { logs: said }).bridge, threeSteps, "Log");
+    await click(lines(".lg")[1]);
+    expect($(".lg-line[data-kind='note']")).toBeNull();
+    expect($(".lg-line[data-kind='text']")).not.toBeNull();
+  });
+
+  it("Checks tab: the head counts the cut line; a bracket line of Tokama is muted, any other stays plain, and all of it is text", async () => {
+    const item = { ...built, steps: [{ ...built.steps[0]!, attempts: [{ ...built.steps[0]!.attempts![0]!, result: "failed" }] }] } as unknown as ItemRecord;
+    // The only attempt is the newest, so it starts open.
+    await open(fakeBridge([item], { checks: CUT_CHECKS }).bridge, item, "Checks");
+    const failed = $(".ck-check[data-state='failed']")!;
+    expect(failed.querySelector(".ck-cap")?.textContent).toBe("Last 4 of 5 lines · 9.2 MB · 1 line cut");
+    const pre = failed.querySelector(".ck-lines")!;
+    expect(pre.textContent).toBe(CUT_OUTPUT);
+    expect([...pre.querySelectorAll(".out-note")].map((line) => line.textContent)).toEqual([SHOWN_NOTE]);
+    expect(pre.querySelector("b")).toBeNull();
+  });
+
+  it("Checks tab: no count in the head when no line was cut", async () => {
+    await open(fakeBridge([built]).bridge, built, "Checks");
+    await click(lines(".ck")[0]);
+    expect($(".ck-check[data-state='failed'] .ck-cap")?.textContent).toBe("Last 3 of 1,312 lines · 96 KB");
+    expect($(".out-note")).toBeNull();
   });
 });

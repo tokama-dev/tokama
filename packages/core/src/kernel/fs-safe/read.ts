@@ -100,17 +100,24 @@ export interface TextTail {
   readonly totalBytes: number;
   /** Its lines, as `readTextFile` counts them; null when it is larger than `countLinesUpTo`. */
   readonly totalLines: number | null;
+  /**
+   * Only with the `longLineChars` option: the line right before `text` when that line is longer
+   * than `maxBytes` (so it could not be read whole): its size in bytes and its last `longLineChars` characters.
+   */
+  readonly longLine?: { readonly bytes: number; readonly end: string };
 }
 
 /**
  * The last whole lines of a file's text, at most `maxBytes` and `maxLines`, by the open rules of
  * `readTextFile`. Reads only the end of a large file; counting its lines reads it all, so that
  * stops at `countLinesUpTo` bytes. A first line cut by the byte cap is left out; invalid UTF-8
- * reads as U+FFFD. Never throws.
+ * reads as U+FFFD. With `longLineChars`, a left-out line that is longer than `maxBytes` is
+ * reported as `longLine`, with its end (finding its start reads back from the cap, up to the file's start).
+ * Never throws.
  */
 export async function readTextTail(
   path: string,
-  options: { readonly maxBytes: number; readonly maxLines: number; readonly countLinesUpTo: number },
+  options: { readonly maxBytes: number; readonly maxLines: number; readonly countLinesUpTo: number; readonly longLineChars?: number },
 ): Promise<Result<TextTail, ReadFailure>> {
   let handle: promises.FileHandle;
   try {
@@ -123,28 +130,66 @@ export async function readTextTail(
     if (!stat.isFile()) return failure(path, "not_regular_file", "not a regular file");
     const size = stat.size;
     const start = Math.max(0, size - options.maxBytes);
-    let bytes = await readRange(handle, start, size);
+    // The byte before the window tells whether the window starts on a line start.
+    let bytes = await readRange(handle, Math.max(0, start - 1), size);
     let cut = start > 0;
+    let longLine: TextTail["longLine"];
     if (cut) {
-      const firstBreak = bytes.indexOf(0x0a);
-      bytes = firstBreak === -1 ? Buffer.alloc(0) : bytes.subarray(firstBreak + 1);
+      const startsLine = bytes[0] === 0x0a;
+      bytes = bytes.subarray(1);
+      if (!startsLine) {
+        const firstBreak = bytes.indexOf(0x0a);
+        if (options.longLineChars !== undefined) longLine = await longLineAt(handle, start, start + (firstBreak === -1 ? bytes.length : firstBreak), options.maxBytes, options.longLineChars);
+        bytes = firstBreak === -1 ? Buffer.alloc(0) : bytes.subarray(firstBreak + 1);
+      }
     }
     let lines = new TextDecoder("utf-8").decode(bytes).split("\n");
     if (lines.at(-1) === "") lines.pop();
     if (lines.length > options.maxLines) {
       lines = lines.slice(-options.maxLines);
       cut = true;
+      // The long line is no longer next to the lines kept.
+      longLine = undefined;
     }
     const text = lines.join("\n");
     let totalLines: number | null = null;
     if (size <= options.countLinesUpTo) totalLines = start === 0 && !cut ? lines.length : await countFileLines(handle, size);
-    return ok({ text, truncated: cut, totalBytes: size, totalLines });
+    return ok({ text, truncated: cut, totalBytes: size, totalLines, ...(longLine !== undefined && { longLine }) });
   } catch (error) {
     const code = errnoCode(error) ?? "UNKNOWN";
     return failure(path, "io_error", `cannot read: ${code}`, code);
   } finally {
     await handle.close().catch(() => undefined);
   }
+}
+
+/**
+ * The line that ends at byte `lineEnd` and runs through byte `windowStart`, when it is longer than
+ * `maxBytes`: its size and its last `chars` characters. Reads back from `windowStart` to find where the line starts.
+ */
+async function longLineAt(handle: promises.FileHandle, windowStart: number, lineEnd: number, maxBytes: number, chars: number): Promise<TextTail["longLine"]> {
+  let lineStart = 0;
+  const chunk = Buffer.alloc(CHUNK_BYTES);
+  for (let end = windowStart; end > 0; ) {
+    const from = Math.max(0, end - CHUNK_BYTES);
+    const { bytesRead } = await handle.read(chunk, 0, end - from, from);
+    if (bytesRead === 0) break;
+    const lastBreak = chunk.subarray(0, bytesRead).lastIndexOf(0x0a);
+    if (lastBreak !== -1) {
+      lineStart = from + lastBreak + 1;
+      break;
+    }
+    end = from;
+  }
+  const bytes = lineEnd - lineStart;
+  // A line with its line feed that fills the window was cut by it, so it counts as too long.
+  if (bytes < maxBytes) return undefined;
+  // A character takes up to 4 bytes; a cut that lands inside one starts at the next whole character.
+  const read = await readRange(handle, Math.max(lineStart, lineEnd - 4 * chars), lineEnd);
+  let first = 0;
+  while (first < read.length && first < 3 && (read[first]! & 0xc0) === 0x80) first++;
+  const end = Array.from(new TextDecoder("utf-8").decode(read.subarray(first))).slice(-chars).join("");
+  return { bytes, end };
 }
 
 /** The bytes from `start` up to `end`, or fewer when the file shrank meanwhile. */

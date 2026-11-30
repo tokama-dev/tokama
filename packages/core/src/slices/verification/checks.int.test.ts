@@ -94,6 +94,48 @@ describe("runCommand output order", () => {
   });
 });
 
+describe("runCommand with a line over the line limit", () => {
+  const limited = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: tmpdir() }, maxLineChars: 5000 });
+  const NOTE = "[This line was longer than Tokama reads (8 Mi characters). Its first 2,000 characters follow; the rest was not read.]";
+  const run = (script: string, extra: Partial<RunCommandOptions> = {}) => {
+    writeFileSync(join(dir, "long.sh"), script);
+    return runCommand(limited, "sh long.sh", options({ rules: ["sh long.sh"], ...extra }));
+  };
+  /** A script line that writes 6000 `char`s and a line break. */
+  const long = (char: string) => `head -c 6000 /dev/zero | tr '\\000' '${char}'; echo\n`;
+
+  it("puts a note line and the start of the line in its place, in order with the lines around it", SLOW, async () => {
+    const result = await run(`echo before\n${long("a")}echo after\n`);
+    const lines = result.output.split("\n");
+    expect(lines).toEqual(["before", NOTE, "a".repeat(2000), "after"]);
+    expect(result.outputTruncated).toBe(true);
+  });
+
+  it("does the same when the cut line is the last line", SLOW, async () => {
+    const result = await run(`echo before\n${long("b")}`);
+    expect(result.output.split("\n")).toEqual(["before", NOTE, "b".repeat(2000)]);
+    expect(result.outputTruncated).toBe(true);
+  });
+
+  it("does not split a character of two UTF-16 units where it keeps the start of the line", SLOW, async () => {
+    // 1999 `a`, then a smiley (two units, ending at unit 2001), then more text past the line limit.
+    const result = await run(`head -c 1999 /dev/zero | tr '\\000' 'a'; printf '\\360\\237\\230\\200'; head -c 6000 /dev/zero | tr '\\000' 'b'; echo\n`);
+    expect(result.output.split("\n")).toEqual([NOTE, "a".repeat(1999)]);
+  });
+
+  it("leaves a line within the limit alone", SLOW, async () => {
+    const result = await run("echo fine\n");
+    expect(result).toMatchObject({ output: "fine", outputTruncated: false });
+  });
+
+  it("still keeps the output within the cap", SLOW, async () => {
+    const result = await run(`${long("c")}${long("d")}${long("e")}${long("f")}${long("g")}${long("h")}${long("i")}${long("j")}${long("k")}`, { outputCap: 3000 });
+    expect(result.output.length).toBeLessThanOrEqual(3000);
+    expect(result.output.endsWith("k".repeat(1000))).toBe(true);
+    expect(result.outputTruncated).toBe(true);
+  });
+});
+
 describe("runChecks", () => {
   it("runs every command and returns each result in order", SLOW, async () => {
     const results = await runChecks(runner, ["true", "exit 2", "echo still runs"], options());

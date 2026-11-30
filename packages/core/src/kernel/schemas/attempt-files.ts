@@ -18,10 +18,12 @@ export const MAX_ATTEMPT_CHECKS = 20;
 /** The end of a saved text file. */
 const tail = (maxBytes: number) =>
   z.strictObject({
-    /** The last lines, at most the cap; a line cut by the byte cap is left out. */
+    /** The last lines, at most the cap; a line longer than the cap is shown as a note line and its last characters. */
     text: z.string().max(maxBytes),
     /** The file holds more than `text`. */
     truncated: z.boolean(),
+    /** How many lines of `text` stand in for a line that was too long to show whole. */
+    cutLines: z.int().min(0),
     totalBytes: z.int().min(0),
     /** null when the file is too large to count its lines. */
     totalLines: z.int().min(0).nullable(),
@@ -89,7 +91,7 @@ export function terminalText(text: string): string {
     .replace(OSC, "")
     .replace(CSI, "")
     .replace(ESC, "")
-    .replace(/\r+\n/g, "\n")
+    .replace(/\r+(\n|$)/g, "$1")
     .split("\n")
     .map((line) => line.slice(line.lastIndexOf("\r") + 1))
     .join("\n")

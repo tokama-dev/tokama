@@ -236,6 +236,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (event.transcriptBytes !== undefined) running.transcriptBytes = event.transcriptBytes;
       if (event.said !== undefined) running.said = event.said;
       if (event.opened !== undefined) running.opened = event.opened;
+      if (event.outputCut !== undefined) running.outputCut = event.outputCut;
       if (event.tree !== undefined) {
         if (event.result !== "passed") return fail("tree is given only on a passed attempt");
         running.tree = event.tree;

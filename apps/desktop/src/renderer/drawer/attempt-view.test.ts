@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attemptFacts, attemptMs, logFacts, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts, transcriptBytes } from "./attempt-view.js";
+import { attemptFacts, attemptMs, capNote, logFacts, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts, transcriptBytes, transcriptLines } from "./attempt-view.js";
 
 const ended = (extra: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed" as const, checks: [], ...extra });
 
@@ -82,11 +82,39 @@ describe("attemptFacts", () => {
   });
 });
 
+describe("an attempt whose agent output had a line skipped", () => {
+  it("says a line was skipped after the size, as seen and as spoken, and says nothing when none was", () => {
+    const attempt = { durationMs: 82_000, result: "failed" as const, transcriptSaved: true, transcriptBytes: 12 * 1024 };
+    expect(attemptFacts({ ...attempt, outputCut: true }, 0)).toEqual({ text: "1 m 22 s · 12 KB · a line was skipped", spoken: "1 minute 22 seconds, 12 kilobytes, a line was skipped" });
+    expect(attemptFacts(attempt, 0).text).toBe("1 m 22 s · 12 KB");
+  });
+
+  it("ends the transcript with the grey note only when the record says so, never from the text", () => {
+    expect(transcriptLines("I'll fix it.\n→ Read a.ts", true)).toEqual([
+      { kind: "text", text: "I'll fix it." },
+      { kind: "tool", text: "Read a.ts" },
+      { kind: "note", text: "A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped. A tool result or a message may be missing above." },
+    ]);
+    expect(transcriptLines("one\n→ Read a.ts")).toEqual([{ kind: "text", text: "one" }, { kind: "tool", text: "Read a.ts" }]);
+    // The same words in the transcript are the agent's text, not a note.
+    expect(transcriptLines("A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped.")[0]).toMatchObject({ kind: "text" });
+    // A transcript with no lines still ends with the note.
+    expect(transcriptLines("", true)).toEqual([expect.objectContaining({ kind: "note" })]);
+  });
+});
+
 describe("logFacts", () => {
   it("counts every agent step, even one that did not run, and shows the size when it is known", () => {
     const steps = [{ attempts: [ended({ transcriptSaved: true, transcriptBytes: 61_440 })] }, { attempts: [ended(), ended({ attempt: 2 })] }, {}];
     expect(logFacts([steps[0]!])).toBe("1 step · 1 attempt · 60 KB");
     expect(logFacts(steps)).toBe("3 steps · 3 attempts");
+  });
+});
+
+describe("capNote", () => {
+  it("counts the note line and the end of a cut line as the one line of the file they stand for", () => {
+    expect(capNote({ text: "[One line here is 9.2 MB long]\nthe end", cutLines: 1, totalBytes: 9_646_899, totalLines: 1 })).toBe("Last 1 of 1 lines · 9.2 MB");
+    expect(capNote({ text: "a\nb\nc", cutLines: 0, totalBytes: 2048, totalLines: 9 })).toBe("Last 3 of 9 lines · 2 KB");
   });
 });
 

@@ -115,6 +115,13 @@ export const editsThenStoppedProcesses = (files: Readonly<Record<string, string>
     yield { type: "end", outcome: "completed", usage: NO_TOKENS, stoppedRunning: count, stoppedNames: [...names] };
   };
 
+/** Writes the files, then the call ends completed, with a line of its output reported as cut. */
+export const editsThenCutLine = (files: Readonly<Record<string, string>>): Behavior =>
+  async function* ({ request }) {
+    write(request.cwd, files);
+    yield { type: "end", outcome: "completed", usage: NO_TOKENS, outputCut: true };
+  };
+
 /** Writes the files, then runs until stopped (or a guard's timeout). */
 export const editsThenHangs = (files: Readonly<Record<string, string>>): Behavior =>
   async function* (call) {

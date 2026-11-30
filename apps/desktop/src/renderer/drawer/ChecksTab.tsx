@@ -15,6 +15,7 @@ import { OpenFile } from "./OpenFile.js";
 import { StoppedNote } from "./StoppedNote.js";
 import { Placeholder } from "../ui/EmptyState.js";
 import { LinkedText } from "../ui/LinkedText.js";
+import { OutputText } from "../ui/OutputText.js";
 import { Section, SectionList, useOpenSections } from "../ui/Section.js";
 import { type Mark, markOf, StatusMark } from "../ui/status.js";
 
@@ -37,6 +38,7 @@ const TEXT = {
   output: "Output · stdout and stderr",
   notSaved: "The output of this check was not saved.",
   noOutput: "It wrote no output.",
+  cutLines: (count: number) => `${count} ${count === 1 ? "line" : "lines"} cut`,
   exit: "exit",
   signal: "signal",
   checkCount: (failed: number, all: number) => `${failed} of ${all} ${all === 1 ? "check" : "checks"} failed`,
@@ -268,7 +270,10 @@ function CheckRow({ bridge, check, name, waitingFor, mark, whole }: CheckRowProp
             <span>{TEXT.output}</span>
             {output?.truncated === true && (
               <>
-                <span className="ck-cap">{capNote(output)}</span>
+                <span className="ck-cap">
+                  {capNote(output)}
+                  {output.cutLines > 0 && ` · ${TEXT.cutLines(output.cutLines)}`}
+                </span>
                 <OpenFile bridge={bridge} name={name} />
               </>
             )}
@@ -278,9 +283,7 @@ function CheckRow({ bridge, check, name, waitingFor, mark, whole }: CheckRowProp
           ) : output.text === "" ? (
             <p className="ck-out-none">{TEXT.noOutput}</p>
           ) : (
-            <pre className="ck-lines mono" tabIndex={0} aria-label={`${TEXT.output}: ${check.command}`}>
-              {output.text}
-            </pre>
+            <OutputText className="ck-lines mono" tabIndex={0} aria-label={`${TEXT.output}: ${check.command}`} text={output.text} />
           )}
         </div>
       )}
