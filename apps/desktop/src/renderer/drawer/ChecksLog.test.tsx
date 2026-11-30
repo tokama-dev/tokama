@@ -76,8 +76,8 @@ const CHECKS: Record<number, unknown> = {
   1: {
     attempt: 1,
     checks: [
-      { command: "pnpm test", state: "failed", exitCode: 1, durationMs: 112_000, summary: "2 failing · 416 passed", output: { text: FAIL_OUTPUT, truncated: true, totalBytes: 98_304, totalLines: 1312 } },
-      { command: "pnpm lint", state: "passed", exitCode: 0, durationMs: null, summary: "No problems found.", output: { text: "> eslint .\n\nNo problems found.", truncated: false, totalBytes: 30, totalLines: 3 } },
+      { command: "pnpm test", state: "failed", exitCode: 1, durationMs: 112_000, summary: "2 failing · 416 passed", output: { text: FAIL_OUTPUT, truncated: true, cutLines: 0, totalBytes: 98_304, totalLines: 1312 } },
+      { command: "pnpm lint", state: "passed", exitCode: 0, durationMs: null, summary: "No problems found.", output: { text: "> eslint .\n\nNo problems found.", truncated: false, cutLines: 0, totalBytes: 30, totalLines: 3 } },
     ],
   },
   2: {
@@ -91,11 +91,11 @@ const CHECKS: Record<number, unknown> = {
 const LOGS: Record<number, unknown> = {
   1: {
     attempt: 1,
-    transcript: { text: "I'll follow the plan.\n\n→ Read src/orders/list.ts\n→ Edit src/orders/list.ts\n\nDone <script>x</script>", truncated: true, totalBytes: 217_088, totalLines: 1180 },
+    transcript: { text: "I'll follow the plan.\n\n→ Read src/orders/list.ts\n→ Edit src/orders/list.ts\n\nDone <script>x</script>", truncated: true, cutLines: 0, totalBytes: 217_088, totalLines: 1180 },
     final: { text: "Done. GET /orders takes ?cursor=.", truncated: false },
   },
-  2: { attempt: 2, transcript: { text: "", truncated: false, totalBytes: 0, totalLines: 0 }, final: null },
-  3: { attempt: 3, transcript: { text: "Third try.", truncated: false, totalBytes: 10, totalLines: 1 }, final: null },
+  2: { attempt: 2, transcript: { text: "", truncated: false, cutLines: 0, totalBytes: 0, totalLines: 0 }, final: null },
+  3: { attempt: 3, transcript: { text: "Third try.", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 1 }, final: null },
 };
 
 function fakeBridge(items: ItemRecord[], replies: { checks?: Record<number, unknown>; logs?: Record<number, unknown> } = {}, open: () => Promise<OpenResult> = async () => ({ ok: true })) {
@@ -237,8 +237,8 @@ describe("Checks tab", () => {
 
   it("opens a failed command by itself when it turns failed, until the engineer chooses", async () => {
     const running = { ...built, steps: [{ ...built.steps[0]!, attempts: [{ attempt: 1, checks: [] }] }] } as unknown as ItemRecord;
-    const asRunning = { attempt: 1, checks: [{ command: "pnpm test", state: "running", exitCode: null, durationMs: null, summary: "", output: { text: "…", truncated: false, totalBytes: 1, totalLines: 1 } }] };
-    const asFailed = { attempt: 1, checks: [{ command: "pnpm test", state: "failed", exitCode: 1, durationMs: 5000, summary: "1 failing", output: { text: "1 failing", truncated: false, totalBytes: 9, totalLines: 1 } }] };
+    const asRunning = { attempt: 1, checks: [{ command: "pnpm test", state: "running", exitCode: null, durationMs: null, summary: "", output: { text: "…", truncated: false, cutLines: 0, totalBytes: 1, totalLines: 1 } }] };
+    const asFailed = { attempt: 1, checks: [{ command: "pnpm test", state: "failed", exitCode: 1, durationMs: 5000, summary: "1 failing", output: { text: "1 failing", truncated: false, cutLines: 0, totalBytes: 9, totalLines: 1 } }] };
     vi.useFakeTimers();
     let now: unknown = asRunning;
     const { bridge } = fakeBridge([running], { checks: new Proxy({}, { get: () => now }) as Record<number, unknown> });
@@ -486,7 +486,7 @@ const STOPPED_CHECKS: Record<number, unknown> = {
     ],
   },
 };
-const STOPPED_LOGS: Record<number, unknown> = { 3: { attempt: 3, transcript: { text: "Third try.\n→ Bash pnpm dev &", truncated: false, totalBytes: 10, totalLines: 2 }, final: { text: "Done.", truncated: false } } };
+const STOPPED_LOGS: Record<number, unknown> = { 3: { attempt: 3, transcript: { text: "Third try.\n→ Bash pnpm dev &", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 2 }, final: { text: "Done.", truncated: false } } };
 
 describe("what Tokama stopped that a step left running", () => {
   const fire = (target: Element, type: string) => act(() => void target.dispatchEvent(new Event(type, { bubbles: true })));
@@ -617,7 +617,7 @@ describe("a line of output that was cut", () => {
     // The only attempt is the newest, so it starts open.
     await open(fakeBridge([item], { checks: CUT_CHECKS }).bridge, item, "Checks");
     const failed = $(".ck-check[data-state='failed']")!;
-    expect(failed.querySelector(".ck-cap")?.textContent).toBe("Last 5 of 5 lines · 9.2 MB · 1 line cut");
+    expect(failed.querySelector(".ck-cap")?.textContent).toBe("Last 4 of 5 lines · 9.2 MB · 1 line cut");
     const pre = failed.querySelector(".ck-lines")!;
     expect(pre.textContent).toBe(CUT_OUTPUT);
     expect([...pre.querySelectorAll(".out-note")].map((line) => line.textContent)).toEqual([SHOWN_NOTE]);

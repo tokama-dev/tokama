@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attemptFacts, attemptMs, logFacts, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts, transcriptBytes, transcriptLines } from "./attempt-view.js";
+import { attemptFacts, attemptMs, capNote, logFacts, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts, transcriptBytes, transcriptLines } from "./attempt-view.js";
 
 const ended = (extra: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed" as const, checks: [], ...extra });
 
@@ -108,6 +108,13 @@ describe("logFacts", () => {
     const steps = [{ attempts: [ended({ transcriptSaved: true, transcriptBytes: 61_440 })] }, { attempts: [ended(), ended({ attempt: 2 })] }, {}];
     expect(logFacts([steps[0]!])).toBe("1 step · 1 attempt · 60 KB");
     expect(logFacts(steps)).toBe("3 steps · 3 attempts");
+  });
+});
+
+describe("capNote", () => {
+  it("counts the note line and the end of a cut line as the one line of the file they stand for", () => {
+    expect(capNote({ text: "[One line here is 9.2 MB long]\nthe end", cutLines: 1, totalBytes: 9_646_899, totalLines: 1 })).toBe("Last 1 of 1 lines · 9.2 MB");
+    expect(capNote({ text: "a\nb\nc", cutLines: 0, totalBytes: 2048, totalLines: 9 })).toBe("Last 3 of 9 lines · 2 KB");
   });
 });
 

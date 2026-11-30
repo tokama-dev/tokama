@@ -166,6 +166,19 @@ describe("attemptLog", () => {
       expect(lines.at(-1)).toBe("m".repeat(203));
     });
 
+    it("shows the end of a long line and the lines after it when the file has CRLF line breaks", async () => {
+      save("transcript.txt", `first\r\n${"a".repeat(CAP * 2)}z\r\nafter 1\r\nafter 2\r\n`);
+      const shown = await tail();
+      expect(shown.cutLines).toBe(1);
+      // The line's last 2,000 characters end with the carriage return, which is not shown.
+      expect(shown.text.split("\n")).toEqual([NOTE("128 KB"), `${"a".repeat(1998)}z`, "after 1", "after 2"]);
+    });
+
+    it("keeps the last line of a CRLF file", async () => {
+      save("transcript.txt", "one\r\ntwo\r\n");
+      expect((await tail()).text).toBe("one\ntwo");
+    });
+
     it("does the same for a check's output", async () => {
       save("check-1.log", `${"q".repeat(40_000)}\nlast`);
       const ended = attempt({ endedAt: 9, result: "failed", checks: [{ command: "pnpm test", exitCode: 1, passed: false, outputFile: "attempts/build-1/check-1.log", at: 5 }] });

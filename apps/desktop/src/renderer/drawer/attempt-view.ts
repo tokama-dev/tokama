@@ -176,8 +176,9 @@ export function logFacts(steps: readonly Pick<StepRecord, "attempts">[]): string
 export const linesOf = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 
 /** "Last 40 of 1,312 lines · 96 KB": how much of a saved file a cut reply shows. */
-export function capNote(tail: { readonly text: string; readonly totalBytes: number; readonly totalLines: number | null }, lead = "Last"): string {
-  const shown = linesOf(tail.text).length;
+export function capNote(tail: { readonly text: string; readonly cutLines: number; readonly totalBytes: number; readonly totalLines: number | null }, lead = "Last"): string {
+  // A cut line shows as two lines, its note and its end, but is one line of the file.
+  const shown = linesOf(tail.text).length - tail.cutLines;
   return tail.totalLines === null ? `${lead} ${count(shown)} lines · ${sizeText(tail.totalBytes)}` : `${lead} ${count(shown)} of ${count(tail.totalLines)} lines · ${sizeText(tail.totalBytes)}`;
 }
 

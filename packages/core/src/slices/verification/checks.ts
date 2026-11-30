@@ -99,7 +99,9 @@ function tail(cap: number) {
     push(line: string, cut = false) {
       if (!cut) return add(line);
       add(CUT_LINE_NOTE);
-      add(line.slice(0, CUT_LINE_KEPT_CHARS));
+      // A cut that lands between the two halves of a surrogate pair leaves the pair out.
+      const high = line.charCodeAt(CUT_LINE_KEPT_CHARS - 1);
+      add(line.slice(0, high >= 0xd800 && high <= 0xdbff ? CUT_LINE_KEPT_CHARS - 1 : CUT_LINE_KEPT_CHARS));
       truncated = true;
     },
     result() {

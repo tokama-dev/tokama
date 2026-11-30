@@ -117,6 +117,12 @@ describe("runCommand with a line over the line limit", () => {
     expect(result.outputTruncated).toBe(true);
   });
 
+  it("does not split a character of two UTF-16 units where it keeps the start of the line", SLOW, async () => {
+    // 1999 `a`, then a smiley (two units, ending at unit 2001), then more text past the line limit.
+    const result = await run(`head -c 1999 /dev/zero | tr '\\000' 'a'; printf '\\360\\237\\230\\200'; head -c 6000 /dev/zero | tr '\\000' 'b'; echo\n`);
+    expect(result.output.split("\n")).toEqual([NOTE, "a".repeat(1999)]);
+  });
+
   it("leaves a line within the limit alone", SLOW, async () => {
     const result = await run("echo fine\n");
     expect(result).toMatchObject({ output: "fine", outputTruncated: false });

@@ -91,7 +91,7 @@ export function terminalText(text: string): string {
     .replace(OSC, "")
     .replace(CSI, "")
     .replace(ESC, "")
-    .replace(/\r+\n/g, "\n")
+    .replace(/\r+(\n|$)/g, "$1")
     .split("\n")
     .map((line) => line.slice(line.lastIndexOf("\r") + 1))
     .join("\n")

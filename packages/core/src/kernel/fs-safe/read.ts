@@ -130,13 +130,18 @@ export async function readTextTail(
     if (!stat.isFile()) return failure(path, "not_regular_file", "not a regular file");
     const size = stat.size;
     const start = Math.max(0, size - options.maxBytes);
-    let bytes = await readRange(handle, start, size);
+    // The byte before the window tells whether the window starts on a line start.
+    let bytes = await readRange(handle, Math.max(0, start - 1), size);
     let cut = start > 0;
     let longLine: TextTail["longLine"];
     if (cut) {
-      const firstBreak = bytes.indexOf(0x0a);
-      if (options.longLineChars !== undefined) longLine = await longLineAt(handle, start, start + (firstBreak === -1 ? bytes.length : firstBreak), options.maxBytes, options.longLineChars);
-      bytes = firstBreak === -1 ? Buffer.alloc(0) : bytes.subarray(firstBreak + 1);
+      const startsLine = bytes[0] === 0x0a;
+      bytes = bytes.subarray(1);
+      if (!startsLine) {
+        const firstBreak = bytes.indexOf(0x0a);
+        if (options.longLineChars !== undefined) longLine = await longLineAt(handle, start, start + (firstBreak === -1 ? bytes.length : firstBreak), options.maxBytes, options.longLineChars);
+        bytes = firstBreak === -1 ? Buffer.alloc(0) : bytes.subarray(firstBreak + 1);
+      }
     }
     let lines = new TextDecoder("utf-8").decode(bytes).split("\n");
     if (lines.at(-1) === "") lines.pop();
@@ -177,7 +182,8 @@ async function longLineAt(handle: promises.FileHandle, windowStart: number, line
     end = from;
   }
   const bytes = lineEnd - lineStart;
-  if (bytes <= maxBytes) return undefined;
+  // A line with its line feed that fills the window was cut by it, so it counts as too long.
+  if (bytes < maxBytes) return undefined;
   // A character takes up to 4 bytes; a cut that lands inside one starts at the next whole character.
   const read = await readRange(handle, Math.max(lineStart, lineEnd - 4 * chars), lineEnd);
   let first = 0;

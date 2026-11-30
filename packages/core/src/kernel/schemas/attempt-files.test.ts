@@ -20,6 +20,12 @@ describe("terminalText", () => {
     expect(terminalText("10%\r50%\r100%\nnext\r\nlast")).toBe("100%\nnext\nlast");
   });
 
+  it("keeps the last line of CRLF text, and a line's end before its CRLF", () => {
+    expect(terminalText("first\r\nsecond\r\n")).toBe("first\nsecond\n");
+    expect(terminalText("first\r\nsecond\r")).toBe("first\nsecond");
+    expect(terminalText("a\r\r\nb")).toBe("a\nb");
+  });
+
   it("leaves markup as it is: it is text", () => {
     expect(terminalText("<script>alert(1)</script> & <b>")).toBe("<script>alert(1)</script> & <b>");
   });
