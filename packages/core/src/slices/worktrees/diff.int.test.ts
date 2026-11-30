@@ -229,7 +229,7 @@ describe("a repo inside the worktree", () => {
     expect(ran()).toBe(false);
   });
 
-  it("snapshotTree runs no filter however the nested repo's .git entry comes and goes while it runs", SLOW, async () => {
+  it("snapshotTree runs no filter when the nested repo's .git entry comes back just before `add -u`", SLOW, async () => {
     await seed({ "keep.txt": "one\n" });
     await nestedRepo();
     await plain("add", "inner");
@@ -242,25 +242,26 @@ describe("a repo inside the worktree", () => {
     await plain("reset", "-q");
     clear();
 
+    // The `.git` entry is gone when the index is read, and back when `add -u` starts: a check of
+    // the folder made in between would miss it.
     const dotGit = join(repo, "inner", ".git");
     const away = join(repo, "inner", ".git-away");
-    for (let round = 0; round < 50; round++) {
-      let running = true;
-      const flip = (async () => {
-        while (running) {
-          renameSync(dotGit, away);
-          renameSync(away, dotGit);
-          await new Promise((resolve) => setImmediate(resolve));
-        }
-      })();
-      const snapshot = await git.snapshotTree(repo).finally(() => (running = false));
-      await flip;
-      expect(snapshot.ok).toBe(true);
-      if (snapshot.ok) expect((await plain("rev-parse", `${snapshot.value.tree}:inner`)).trim()).toBe(pointer);
-    }
+    renameSync(dotGit, away);
+    const racing = createGit({
+      runner: {
+        run(request) {
+          const argv = "argv" in request.command ? request.command.argv : ([] as string[]);
+          if (argv.includes("add") && argv.includes("-u")) renameSync(away, dotGit);
+          return runner.run(request);
+        },
+      },
+    });
+    const snapshot = await racing.snapshotTree(repo);
+    expect(existsSync(dotGit)).toBe(true);
+    expect(snapshot.ok).toBe(true);
+    if (snapshot.ok) expect((await plain("rev-parse", `${snapshot.value.tree}:inner`)).trim()).toBe(pointer);
     expect(ran()).toBe(false);
   });
-
 });
 
 describe("buildDiff", () => {
