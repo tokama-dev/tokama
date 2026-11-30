@@ -242,6 +242,12 @@ export interface Git {
    * `maxBytes` are read; `cut` says there was more.
    */
   diffPatch(repo: string, from: string, to: string, maxBytes: number): Promise<GitResult<{ readonly text: string; readonly cut: boolean }>>;
+  /**
+   * The content of the file at `path` in the tree or commit `rev` (`cat-file blob`: no filter,
+   * no textconv), the first `maxBytes` of it; `cut` says there was more. A path that is not in
+   * `rev` is an error.
+   */
+  catBlob(repo: string, rev: string, path: string, maxBytes: number): Promise<GitResult<{ readonly text: string; readonly cut: boolean }>>;
   /** Unified diff of the worktree against the index, or of the index against HEAD with `cached`. */
   diff(repo: string, options?: { readonly cached?: boolean }): Promise<GitResult<string>>;
   /**
@@ -627,6 +633,10 @@ export function createGit(options: GitOptions): Git {
     async diffPatch(repo, from, to, maxBytes) {
       const args = ["-c", "core.quotePath=true", "diff", "--patch", "--src-prefix=a/", "--dst-prefix=b/", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
       return refuseOption(args, from, to) ?? gitCapped(repo, args, maxBytes);
+    },
+    async catBlob(repo, rev, path, maxBytes) {
+      const args = ["cat-file", "blob", `${rev}:${path}`];
+      return refuseOption(args, rev) ?? gitCapped(repo, args, maxBytes);
     },
     async diffTrees(repo, from, to) {
       const args = ["diff", "--no-renames", ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];

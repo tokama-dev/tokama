@@ -728,10 +728,10 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         return { ok: true, data: servedSetup };
       } else if (message.query.type === "suggest_workflow") { return { ok: true, data: (await real.suggestWorkflow(message.query.text)) satisfies SuggestWorkflowResult };
       } else if (message.query.type === "decision_diff") {
-        const diff = await real.decisionDiff(message.query.itemId, message.query.decisionId);
+        const diff = await real.decisionDiff(message.query.itemId, message.query.decisionId, message.query.flag);
         return diff.ok ? { ok: true, data: diff.value satisfies DecisionDiffResult } : { ok: false, error: diff.error };
       } else if (message.query.type === "item_diff") {
-        const diff = await real.itemDiff(message.query.itemId);
+        const diff = await real.itemDiff(message.query.itemId, message.query.flag);
         return diff.ok ? { ok: true, data: diff.value satisfies ItemDiffResult } : { ok: false, error: diff.error };
       } else if (message.query.type === "step_output") {
         const output = await real.stepOutput(message.query.itemId, message.query.stepIndex, message.query.attempt);
@@ -820,12 +820,12 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         if (store.get(query.itemId) === undefined) return { ok: false, error: { code: "not_found", message: `no item ${query.itemId}` } };
         return { ok: true, data: { activity: activity.get(query.itemId) } satisfies ActivityResult };
       case "decision_diff": {
-        const diff = sample?.decisionDiff(query.itemId, query.decisionId);
+        const diff = sample?.decisionDiff(query.itemId, query.decisionId, query.flag);
         if (diff === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine serves no items" } };
         return diff.ok ? { ok: true, data: diff.value satisfies DecisionDiffResult } : { ok: false, error: diff.error };
       }
       case "item_diff": {
-        const diff = sample?.itemDiff(query.itemId);
+        const diff = sample?.itemDiff(query.itemId, query.flag);
         if (diff === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine serves no items" } };
         return diff.ok ? { ok: true, data: diff.value satisfies ItemDiffResult } : { ok: false, error: diff.error };
       }

@@ -2,8 +2,11 @@
 // every board stage, of both kinds and both privacy modes, one of them waiting for a decision.
 // Plain JSON shapes; sample.ts parses them with the engine's schemas when it loads them.
 // The "working" investigation is the one the tick moves (and loops); the others stay put.
-import type { AgentAccess, CliHealth } from "@tokama/core";
+import type { AgentAccess, CliHealth, FlagKind } from "@tokama/core";
 import { agentTool } from "../real/clis.js";
+
+/** The files of the sample diffs that a flag counts, for a diff query that asks for one flag; a flag not listed counts none. */
+export const sampleFlagFiles: Partial<Record<FlagKind, readonly string[]>> = { tests_edited: ["src/sync/worker.test.ts"] };
 
 export const DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6c";
 /** The Quick change item's question: approve the diff it shows. */
@@ -599,14 +602,14 @@ export function sampleChangedItems(now: number): RawItem[] {
       title: "Upgrade the HTTP client in orders-api",
       text: "Upgrade the HTTP client library in orders-api to its latest minor version.",
       headline: "HTTP client 4.2 to 4.7; the retry option was renamed in 2 files.",
-      change: { files: 5, added: 61, removed: 40, touches: [{ kind: "dependencies", files: 2 }] },
+      change: { files: 5, added: 61, removed: 40, touches: [{ kind: "dependencies", files: 2 }], flags: [{ kind: "deps", count: 2, paths: ["package.json", "pnpm-lock.yaml"], more: 0 }] },
       risk: { level: "high", reasons: ["no_review_sensitive"] },
     }),
     changedItem(now, 16, ITEM_IDS.imageSwap, "checkout-web", 240, {
       title: "Replace the product images in checkout-web",
       text: "Convert the product images in checkout-web to WebP.",
       headline: "All 212 product images are now WebP.",
-      change: { files: 212, unreadable: "binary_only" },
+      change: { files: 212, unreadable: "binary_only", flags: [] },
       risk: { level: "not_rated", reasons: ["unreadable_change"] },
     }),
   ];

@@ -49,6 +49,8 @@ export const DiffFileSchema = z.strictObject({
    * changed lines, or hunks left out to keep the reply small.
    */
   cut: z.boolean(),
+  /** Only in a reply to a query with a `flag` of added lines: the line numbers (in the file as it is in the tree) of the lines the flag counts, at most `fileLines` of them. */
+  flagged: z.array(z.int().positive()).max(DIFF_LIMITS.fileLines).optional(),
 });
 
 const GitIdSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "must be a git object id");

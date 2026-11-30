@@ -753,6 +753,16 @@ describe("API on a real repo", () => {
     expect(await git.diffTreeRaw(repo, "--output=x", tree)).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
   });
 
+  it("catBlob reads a file of a tree, cuts at the byte limit, and refuses an option or a missing path", SLOW, async () => {
+    write(join(repo, "a.txt"), "two lines\nsecond\n");
+    value(await git.addAll(repo));
+    const tree = value(await git.writeTree(repo));
+    expect(value(await git.catBlob(repo, tree, "a.txt", 1000))).toEqual({ text: "two lines\nsecond\n", cut: false });
+    expect(value(await git.catBlob(repo, tree, "a.txt", 3))).toEqual({ text: "two", cut: true });
+    expect(await git.catBlob(repo, tree, "missing.txt", 1000)).toMatchObject({ ok: false });
+    expect(await git.catBlob(repo, "--output=x", "a.txt", 1000)).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+  });
+
   it("tree diffs list a changed nested-repo pointer whatever the submodule-ignore settings say", SLOW, async () => {
     const inner = join(repo, "inner");
     mkdirSync(inner);

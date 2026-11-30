@@ -7,7 +7,6 @@ import type { ChangeSummary, Risk, StoredItem, StoredStep, WorkflowRecord, Workf
 import { risk, type RiskFacts } from "../integrity/index.js";
 import { countedAttempts, openDecisions } from "../items/index.js";
 import { attemptLimit } from "./counters.js";
-import { APPROVE_ID } from "./protect.js";
 
 /** The ended attempt that decided the review: the last verdict of a reviewer step, with that step's agent. */
 function lastVerdict(steps: readonly { readonly step: StoredStep; readonly def: WorkflowStepDef | undefined }[]) {
@@ -34,7 +33,6 @@ function factsOf(item: StoredItem, workflow: WorkflowRecord | undefined, change:
       const runs = countedAttempts(step);
       return runs > 1 && runs >= attemptLimit(item, step, def.maxAttempts);
     }),
-    protectedApproved: item.decisions.some((d) => d.kind === "tamper" && d.resolved?.choice === APPROVE_ID),
   };
 }
 

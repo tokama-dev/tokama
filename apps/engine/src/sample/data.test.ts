@@ -84,7 +84,7 @@ describe("sample items", () => {
       expect(parsed.ok, `${item.id}: ${JSON.stringify(parsed.ok ? [] : parsed.error.issues)}`).toBe(true);
       // The facts the engine would have stored: every check of the item passed, and the sample has no second agent's review.
       const checks = item.steps.flatMap((step) => ((step.attempts ?? []) as unknown as { checks: { passed: boolean }[] }[]).flatMap((attempt) => attempt.checks));
-      const facts = { change: item["change"] as ChangeSummary, checked: checks.length > 0 && checks.every((check) => check.passed), lastVerdict: undefined, secondReview: false, lastAttempt: false, protectedApproved: false };
+      const facts = { change: item["change"] as ChangeSummary, checked: checks.length > 0 && checks.every((check) => check.passed), lastVerdict: undefined, secondReview: false, lastAttempt: false };
       expect(risk(facts), item.id).toEqual(item["risk"]);
     }
   });

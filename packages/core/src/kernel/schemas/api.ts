@@ -16,7 +16,7 @@ import {
   MAX_LISTED_DIAGNOSTICS,
   VersionLabelSchema,
 } from "./diagnostics.js";
-import { FinishActionSchema, ItemRecordSchema, OutputSummarySchema } from "./item.js";
+import { FinishActionSchema, FlagKindSchema, ItemRecordSchema, OutputSummarySchema } from "./item.js";
 import { ItemUsageSchema, UsageReportSchema, UsageWindowSchema } from "./usage.js";
 import { ItemActivitySchema } from "./activity.js";
 import { AgentsListSchema } from "./agents.js";
@@ -236,10 +236,13 @@ export const QuerySchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("item"), itemId: ItemIdSchema }),
   /** What a running item does now, as the last `item_activity` event said; null when nothing runs. Not throttled. */
   z.strictObject({ type: z.literal("activity"), itemId: ItemIdSchema }),
-  /** The change an open decision is about (one with `hasDiff`): base commit to the tree it would commit. */
-  z.strictObject({ type: z.literal("decision_diff"), itemId: ItemIdSchema, decisionId: DecisionIdSchema }),
-  /** What an ended item changed: its worktree against its base commit, or the commit it was merged as. */
-  z.strictObject({ type: z.literal("item_diff"), itemId: ItemIdSchema }),
+  /**
+   * The change an open decision is about (one with `hasDiff`): base commit to the tree it would commit.
+   * With `flag`: only the files that flag counts, and for the two line flags the flagged lines of each.
+   */
+  z.strictObject({ type: z.literal("decision_diff"), itemId: ItemIdSchema, decisionId: DecisionIdSchema, flag: FlagKindSchema.optional() }),
+  /** What an ended item changed: its worktree against its base commit, or the commit it was merged as. `flag` as in `decision_diff`. */
+  z.strictObject({ type: z.literal("item_diff"), itemId: ItemIdSchema, flag: FlagKindSchema.optional() }),
   /** The final message the agent of a step's attempt wrote; `attempt` defaults to the step's latest. */
   z.strictObject({ type: z.literal("step_output"), itemId: ItemIdSchema, stepIndex: z.int().nonnegative().max(1000), attempt: z.int().min(1).max(10_000).optional() }),
   /** Each check command of a step's attempt, with the end of its saved output. */

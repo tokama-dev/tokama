@@ -72,7 +72,7 @@ describe("riskWords", () => {
   });
 
   it("says every reason in words", () => {
-    const reasons = ["no_checks", "review_asked_changes", "no_review_sensitive", "no_review_large", "no_review_last_attempt", "protected_change", "very_large"] as const;
+    const reasons = ["no_checks", "review_asked_changes", "no_review_sensitive", "no_review_large", "no_review_last_attempt", "flagged_no_review", "very_large"] as const;
     const words = riskWords(rated({ level: "high", reasons: [...reasons] }, DEPENDENCIES))!;
     expect([...words.shown, ...words.more]).toEqual([
       "no checks ran on these changes",
@@ -80,7 +80,7 @@ describe("riskWords", () => {
       "changes dependencies and no second agent reviewed",
       "more than 150 changed lines and no second agent reviewed",
       "the checks passed only on the last allowed attempt and no second agent reviewed",
-      "you approved a change to a protected file",
+      "checks switched off, tests deleted, new packages or CI changed, and no second agent reviewed",
       "more than 30 files or 800 changed lines",
     ]);
     expect(reasons.map((reason) => riskWords(rated({ level: "high", reasons: [reason] }, DEPENDENCIES))?.first)).toEqual([
@@ -89,7 +89,7 @@ describe("riskWords", () => {
       "changes dependencies, no review",
       "large change, no review",
       "checks passed on the last attempt, no review",
-      "you approved a protected file",
+      "flagged change, no review",
       "very large change",
     ]);
   });

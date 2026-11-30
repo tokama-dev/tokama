@@ -362,6 +362,10 @@ describe("fake engine mode", () => {
       ["fixtures/warehouses.json", 1204, 310],
     ]);
     expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.needsYou, decisionId: DECISION_ID })).toMatchObject({ ok: false, error: { code: "stale_decision" } });
+    // Cut to one flag: the files that flag counts; a flag the sample change does not have counts none.
+    const edited = await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, flag: "tests_edited" });
+    expect(edited).toMatchObject({ ok: true, data: { files: [{ path: "src/sync/worker.test.ts" }], moreFiles: 0 } });
+    expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, flag: "ci" })).toMatchObject({ ok: true, data: { files: [], moreFiles: 0, cut: false } });
     expect(await client.query({ type: "step_output", itemId: ITEM_IDS.quickChange, stepIndex: 0 })).toMatchObject({ ok: true, data: { attempt: 1, text: expect.stringContaining("warehouse id"), truncated: false } });
 
     const resolve: CommandInput = { type: "resolve_decision", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, choice: "request_changes", note: "Also log the sync id." };
