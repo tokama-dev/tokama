@@ -1441,7 +1441,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         else checkedTree = ran.tree;
       }
       // The checks may have changed files: the question covers the tree as it is now.
-      staged = await stageItem(git, worktree.path);
+      staged = await stage(item.id, worktree);
       if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
     }
     const ranNow = storedStep(store.get(item.id)!, step.id).attempts.find((a) => a.attempt === attempt);
