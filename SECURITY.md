@@ -12,7 +12,7 @@ Say which version you tested (About shows it), your operating system, and what y
 
 Anything in this repository and in the apps built from it, for example:
 
-- a way for an agent, a template or a repo's content to run commands outside the rules and the sandbox described in the README
+- a way for an agent, a workflow or a repo's content to run commands outside the rules and the sandbox described in the README
 - a way to read or write files, or reach hosts, that Tokama says it blocks
 - leaks of secrets, such as tokens or the contents of well-known secret files
 - a flaw in how Tokama installs, signs or verifies updates and release files
@@ -21,7 +21,7 @@ Anything in this repository and in the apps built from it, for example:
 Out of scope:
 
 - the limits the README already lists, such as check commands that run unsandboxed as your user, or a registry that can carry data out
-- a template or check command you chose to run that does harm
+- a workflow or check command you chose to run that does harm
 - problems in Claude Code, git, Electron or another dependency with no way to trigger them through Tokama (report those to their own projects)
 - reports from automated scanners with no demonstrated effect
 
