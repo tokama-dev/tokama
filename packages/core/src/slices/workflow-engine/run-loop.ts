@@ -1749,7 +1749,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const text = `Tokama hit an error: ${error instanceof Error ? error.message : String(error)}`;
     const open = openAttempt(item);
     store.append(itemId, [
-      ...(open === undefined ? [] : [attemptEnded(open.step.id, open.attempt.attempt, "run_failed", { failure: "crash", detail: text })]),
+      ...(open === undefined ? [] : [withOutputCut(itemId, attemptEnded(open.step.id, open.attempt.attempt, "run_failed", { failure: "crash", detail: text }))]),
       decision("run_failure", open?.step.id ?? item.currentStepId, [RETRY, STOP], text),
     ]);
   };
