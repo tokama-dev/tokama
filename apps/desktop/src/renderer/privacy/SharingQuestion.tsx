@@ -8,6 +8,7 @@ import { Button } from "../ui/Button.js";
 import { ExternalLink } from "../ui/ExternalLink.js";
 import { DialogFrame, Modal } from "../ui/Modal.js";
 import { StatusMark } from "../ui/status.js";
+import { SupportMailText } from "../ui/SupportMail.js";
 import { CHROME, LINE_MS, QUESTION } from "./words.js";
 
 export type Answer = "share" | "dont_share";
@@ -136,6 +137,9 @@ export function SharingQuestion({ update, busy, onAnswer }: SharingQuestionProps
             <p className="sq-never">{QUESTION.never}</p>
           </div>
           <p className="sq-closing">{QUESTION.closing}</p>
+          <p className="sq-closing">
+            <SupportMailText text={CHROME.reportLine} />
+          </p>
         </div>
       </DialogFrame>
     </Modal>

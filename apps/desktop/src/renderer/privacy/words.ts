@@ -1,5 +1,7 @@
 // The words of the sharing question. The window cannot import values from the core package, so
 // the pinned text of list version 1 is repeated here; words.test.ts holds it equal to the core's.
+import { NOT_PUBLIC, SUPPORT_EMAIL } from "../ui/SupportMail.js";
+
 export const QUESTION = {
   title: "Share usage and diagnostics with Tokama?",
   intro: "This helps us see what works and fix what breaks. The data goes to Tokama’s own server, run by Tokama’s maker. Tokama works the same with either answer.",
@@ -22,6 +24,8 @@ export const QUESTION = {
 
 /** Not part of the list the user agrees to: the dialog's own labels and the line after the answer. */
 export const CHROME = {
+  /** Under the closing text: where to send the support id, and not to post it. */
+  reportLine: `To report a problem, send your support id to ${SUPPORT_EMAIL}. ${NOT_PUBLIC}`,
   /** The ✕ means Don't share, and says so. */
   close: "Close. Nothing is shared.",
   privacyHref: "https://tokama.dev/privacy/",

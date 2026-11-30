@@ -1,5 +1,5 @@
-// A link to a page outside the app, which opens in the system browser. The main process opens
-// only the few addresses it lists, so a link here must be one of them. It ends in ↗, so it reads
+// A link to a page outside the app, which opens in the system browser (a mail address opens the
+// mail app). The main process opens only the few addresses it lists, so a link here must be one of them. It ends in ↗, so it reads
 // as leaving the app without relying on colour. With a `variant` it looks like that button.
 import type { ReactNode } from "react";
 import { buttonClass, type ButtonVariant } from "./Button.js";
