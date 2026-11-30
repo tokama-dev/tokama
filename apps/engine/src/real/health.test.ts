@@ -92,8 +92,8 @@ describe("machineChecks: git", () => {
   });
 
   it("reports the version of a git that is too old, with the reason", async () => {
-    const health = await machineChecks(runnerWithGit("git version 2.39.5"))();
-    expect(health.git).toEqual({ ok: false, version: "git version 2.39.5", message: "git 2.40 or newer is required; found: git version 2.39.5" });
+    const health = await machineChecks(runnerWithGit("git version 2.37.1"))();
+    expect(health.git).toEqual({ ok: false, version: "git version 2.37.1", message: "git 2.38 or newer is required; found: git version 2.37.1" });
   });
 
   it("checks every adapter in the list, in its order, and none without adapters", async () => {

@@ -3,7 +3,7 @@
 // are never put through here: they are shown as they come, as text.
 
 /** The oldest git and Claude Code the engine accepts; the window repeats them in its words, and a test holds the copies to the engine's. */
-export const GIT_MIN = "2.40";
+export const GIT_MIN = "2.38";
 export const CLAUDE_CODE_MIN = "2.1.315";
 
 /** Pages on the product site that rows link to; the main process opens only the addresses it lists. */

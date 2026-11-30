@@ -203,8 +203,8 @@ describe("step 2: git", () => {
   const second = (input: Partial<ChecklistInput>) => rowOf(checklist(ready(input)), "git");
 
   it("has a title that never changes, and the minimum in it", () => {
-    expect(second({}).title).toBe("Install git 2.40 or newer");
-    expect(second({ health: health({ git: { ok: false } }) }).title).toBe("Install git 2.40 or newer");
+    expect(second({}).title).toBe("Install git 2.38 or newer");
+    expect(second({ health: health({ git: { ok: false } }) }).title).toBe("Install git 2.38 or newer");
   });
 
   it("is ready, with the version the engine found", () => {
@@ -213,16 +213,16 @@ describe("step 2: git", () => {
   });
 
   it("is too old on macOS: the version, the minimum, brew with Copy and the other-ways link", () => {
-    const row = second({ health: health({ git: { ok: false, version: "git version 2.39.5", message: "git 2.40 or newer is required; found: git version 2.39.5" } }) });
+    const row = second({ health: health({ git: { ok: false, version: "git version 2.37.1", message: "git 2.38 or newer is required; found: git version 2.37.1" } }) });
     expect([row.mark.symbol, row.word, row.command]).toEqual(["✕", "Too old", "brew install git"]);
-    expect(textOf(row)).toBe("Found git 2.39.5. Tokama needs 2.40 or newer. Run this in a terminal, or see other ways to install git.");
+    expect(textOf(row)).toBe("Found git 2.37.1. Tokama needs 2.38 or newer. Run this in a terminal, or see other ways to install git.");
     expect(row.detail).toContainEqual({ link: { text: "other ways to install git", href: "https://tokama.dev/docs/install-git" } });
   });
 
   it("is too old on Linux: the package manager, no command, and the row updates by itself", () => {
     const row = second({ mac: false, health: health({ git: { ok: false, version: "git version 2.34.1", message: "x" } }) });
     expect(row.command).toBeUndefined();
-    expect(textOf(row)).toBe("Found git 2.34.1. Tokama needs 2.40 or newer. Install it with your system’s package manager, or see other ways to install git. This row updates by itself.");
+    expect(textOf(row)).toBe("Found git 2.34.1. Tokama needs 2.38 or newer. Install it with your system’s package manager, or see other ways to install git. This row updates by itself.");
     expect(row.detail).toContainEqual({ link: { text: "other ways to install git", href: "https://tokama.dev/docs/install-git" } });
   });
 
@@ -344,7 +344,7 @@ describe("the list", () => {
   });
 
   it("keeps the four titles whatever the state", () => {
-    const titles = ["Set up an AI CLI", "Install git 2.40 or newer", "Add your first repo", "Start a Quick fix"];
+    const titles = ["Set up an AI CLI", "Install git 2.38 or newer", "Add your first repo", "Start a Quick fix"];
     for (const input of [ready(), ready({ health: undefined, repos: [] }), ready({ started: true, mac: false })]) expect(checklist(input).rows.map((entry) => entry.title)).toEqual(titles);
   });
 

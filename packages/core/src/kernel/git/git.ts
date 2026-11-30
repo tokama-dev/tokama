@@ -55,18 +55,20 @@ const NO_SUBMODULES = "--ignore-submodules=all";
 const RENAMES: readonly string[] = ["--find-renames", "-O/dev/null", "--no-relative"];
 
 /**
- * On the tree-to-tree diffs that show a change to the engineer or count it: git reads the attributes
- * (`-diff`, `binary`) from the earlier tree, never from the worktree or the later tree, so a
- * `.gitattributes` the change adds cannot hide lines of it. A top-level option, before the subcommand.
+ * `--attr-source` needs 2.41 (2.40 rejects it as an unknown option). From that git on, the tree-to-tree
+ * diffs that show a change to the engineer or count it read the attributes (`-diff`, `binary`) from
+ * the earlier tree, never from the worktree or the later tree, so a `.gitattributes` the change adds
+ * cannot hide lines of it. Older git runs those diffs without it; the `git_attributes` flag then
+ * warns about the changed file.
  */
-const attributesFrom = (from: string): string => `--attr-source=${from}`;
+export const ATTR_SOURCE_GIT_VERSION = { major: 2, minor: 41 } as const;
 
 /**
- * The oldest git the wrapper supports. `--attr-source` needs 2.40; no other call needs more
- * (`merge-tree --write-tree --name-only --no-messages -z` needs 2.38, `worktree list -z` 2.36,
- * `rev-parse --path-format` 2.31).
+ * The oldest git the wrapper supports. `merge-tree --write-tree --name-only --no-messages -z`
+ * needs 2.38; no other call needs more (`worktree list -z` needs 2.36, `rev-parse --path-format`
+ * 2.31).
  */
-export const MIN_GIT_VERSION = { major: 2, minor: 40 } as const;
+export const MIN_GIT_VERSION = { major: 2, minor: 38 } as const;
 
 /**
  * GIT_NO_LAZY_FETCH needs 2.44. Older git ignores it, so in a partial clone a local call could
@@ -243,11 +245,11 @@ export interface Git {
   diffCachedNumstat(repo: string): Promise<GitResult<NumstatEntry[]>>;
   /** `diff-tree -r -z --raw --no-abbrev --no-renames <from> <to>`: every path that differs, with blob ids. */
   diffTreeRaw(repo: string, from: string, to: string): Promise<GitResult<TreeChange[]>>;
-  /** Unified diff from one tree (or commit) to another; no rename detection. Attributes come from `from` only. */
+  /** Unified diff from one tree (or commit) to another; no rename detection. On git 2.41 or newer attributes come from `from` only. */
   diffTrees(repo: string, from: string, to: string): Promise<GitResult<string>>;
   /**
    * `diff --raw -z -M` and `diff --numstat -z -M` from one tree (or commit) to another: every path
-   * that differs, renames found, in git's order, with line counts. Attributes come from `from` only.
+   * that differs, renames found, in git's order, with line counts. On git 2.41 or newer attributes come from `from` only.
    */
   diffFiles(repo: string, from: string, to: string): Promise<GitResult<DiffEntry[]>>;
   /**
@@ -255,7 +257,7 @@ export interface Git {
    * "a/" and "b/" prefixes and quoted paths whatever the repo config says. Only the first
    * `maxBytes` are read; `cut` says there was more. With `paths` only those files are diffed (a
    * renamed file needs both its names, or git shows it as added); the order stays git's;
-   * an empty list gives an empty patch. Attributes come from `from` only.
+   * an empty list gives an empty patch. On git 2.41 or newer attributes come from `from` only.
    */
   diffPatch(repo: string, from: string, to: string, maxBytes: number, paths?: readonly string[]): Promise<GitResult<{ readonly text: string; readonly cut: boolean }>>;
   /**
@@ -424,6 +426,12 @@ export function createGit(options: GitOptions): Git {
   const gitPath = options.gitPath ?? "git";
   const timeoutMs = options.timeoutMs ?? 120_000;
   const safe = (config: readonly string[]) => config.flatMap((setting) => ["-c", setting]);
+
+  /** Whether this git takes `--attr-source`; `git --version` is read once per wrapper. An unreadable version counts as no. */
+  let attrSource: Promise<boolean> | undefined;
+  const supportsAttrSource = () => (attrSource ??= raw(tmpdir(), ["--version"]).then((out) => out.ok && atLeast(out.value, ATTR_SOURCE_GIT_VERSION)));
+  /** The top-level option that makes a tree diff read attributes from `from`, or nothing on a git that lacks it. */
+  const attributesFrom = async (from: string): Promise<string[]> => ((await supportsAttrSource()) ? [`--attr-source=${from}`] : []);
 
   /** Runs git with the safe config plus `extraConfig`; stdout comes back whole, through a temp file. */
   async function raw(repo: string, args: readonly string[], extraConfig: readonly string[] = [], extraEnv: Readonly<Record<string, string>> = {}): Promise<GitResult<string>> {
@@ -653,12 +661,13 @@ export function createGit(options: GitOptions): Git {
       return refuseOption(args, from, to) ?? map(git(repo, args), parseDiffTreeRaw);
     },
     async diffFiles(repo, from, to) {
-      const rawArgs = [attributesFrom(from), "diff", "--raw", "-z", "--no-abbrev", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
+      const attrs = await attributesFrom(from);
+      const rawArgs = [...attrs, "diff", "--raw", "-z", "--no-abbrev", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
       const refused = refuseOption(rawArgs, from, to);
       if (refused !== undefined) return refused;
       const listed = await git(repo, rawArgs);
       if (!listed.ok) return listed;
-      const counted = await git(repo, [attributesFrom(from), "diff", "--numstat", "-z", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"]);
+      const counted = await git(repo, [...attrs, "diff", "--numstat", "-z", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"]);
       if (!counted.ok) return counted;
       const counts = new Map(parseNumstatRenames(counted.value).map((entry) => [entry.path, entry]));
       return ok(
@@ -673,7 +682,7 @@ export function createGit(options: GitOptions): Git {
       if (paths?.length === 0) return ok({ text: "", cut: false });
       // A blank context line is always written with its leading space, so a reader can count lines.
       const limit = paths === undefined ? [] : paths.map((path) => `:(literal)${path}`);
-      const args = [attributesFrom(from), "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "diff", "--patch", "--src-prefix=a/", "--dst-prefix=b/", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--", ...limit];
+      const args = [...(await attributesFrom(from)), "-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "diff", "--patch", "--src-prefix=a/", "--dst-prefix=b/", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--", ...limit];
       return refuseOption(args, from, to) ?? gitCapped(repo, args, maxBytes);
     },
     async catBlob(repo, rev, path, maxBytes) {
@@ -681,7 +690,7 @@ export function createGit(options: GitOptions): Git {
       return refuseOption(args, rev) ?? gitCapped(repo, args, maxBytes);
     },
     async diffTrees(repo, from, to) {
-      const args = [attributesFrom(from), "diff", "--no-renames", ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
+      const args = [...(await attributesFrom(from)), "diff", "--no-renames", ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
       return refuseOption(args, from, to) ?? git(repo, args);
     },
     // Uncached: `dirty` still shows a changed nested-repo pointer, but git runs no `status` inside the nested repo.

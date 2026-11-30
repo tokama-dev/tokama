@@ -911,6 +911,37 @@ describe("API on a real repo", () => {
     ]);
   });
 
+  it("on a git older than 2.41 the tree diffs run without --attr-source, and read an unreadable version the same way", SLOW, async () => {
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    for (const version of ["git version 2.40.4", "not git"]) {
+      const argvs: string[][] = [];
+      const old = createGit({
+        runner: {
+          run: (request) => {
+            if (!("argv" in request.command)) throw new Error("expected an argv command");
+            argvs.push(request.command.argv);
+            if (!request.command.argv.includes("--version")) return real.run(request);
+            if (request.stdout?.file !== undefined) writeFileSync(request.stdout.file, `${version}\n`);
+            return Promise.resolve({ kind: "finished", pid: 1, exitCode: 0, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 });
+          },
+        },
+      });
+      const from = value(await git.revParse(repo, "HEAD^{tree}"));
+      write(join(repo, "a.txt"), "two\n");
+      value(await git.addAll(repo));
+      const tree = value(await git.writeTree(repo));
+      value(await old.diffTrees(repo, from, tree));
+      value(await old.diffPatch(repo, from, tree, 100_000));
+      value(await old.diffFiles(repo, from, tree));
+      const diffs = argvs.filter((argv) => argv.includes("diff"));
+      expect(diffs).toHaveLength(4);
+      for (const argv of diffs) expect(argv.some((arg) => arg.startsWith("--attr-source"))).toBe(false);
+      // The version is read once, not per diff.
+      expect(argvs.filter((argv) => argv.includes("--version"))).toHaveLength(1);
+      await plain(repo, "reset", "-q", "--hard");
+    }
+  });
+
   it("tree diffs list a changed nested-repo pointer whatever the submodule-ignore settings say", SLOW, async () => {
     const inner = join(repo, "inner");
     mkdirSync(inner);
@@ -1328,18 +1359,18 @@ describe("how git is called", () => {
     },
   });
 
-  it("checkGitVersion accepts git 2.40 and newer, 2.43 included", async () => {
-    for (const version of ["git version 2.40.0", "git version 2.43.0", "git version 2.54.0 (Apple Git-157)", "git version 3.0.0"]) {
+  it("checkGitVersion accepts git 2.38 and newer, 2.43 included", async () => {
+    for (const version of ["git version 2.38.0", "git version 2.43.0", "git version 2.54.0 (Apple Git-157)", "git version 3.0.0"]) {
       expect(await createGit({ runner: versionRunner(version) }).checkGitVersion()).toEqual({ ok: true, value: version });
     }
   });
 
-  it("checkGitVersion refuses git older than 2.40, naming the minimum", async () => {
-    for (const version of ["git version 2.39.5", "git version 2.38.0", "git version 1.9.0", "git version unknown"]) {
+  it("checkGitVersion refuses git older than 2.38, naming the minimum", async () => {
+    for (const version of ["git version 2.37.9", "git version 1.9.0", "git version unknown"]) {
       const result = await createGit({ runner: versionRunner(version) }).checkGitVersion();
       expect(result).toMatchObject({ ok: false, error: { reason: "unsupported-version" } });
       if (!result.ok) {
-        expect(result.error.message).toBe(`git 2.40 or newer is required; found: ${version}`);
+        expect(result.error.message).toBe(`git 2.38 or newer is required; found: ${version}`);
         expect(result.error.found).toBe(version);
       }
     }

@@ -17,7 +17,7 @@ flow(
     const list = page.getByRole("region", { name: "Get started" });
     await list.getByRole("heading", { name: "Get started" }).waitFor();
     // The AI CLI row depends on this machine; the other three do not.
-    expect(await list.locator(".gs-row-title").allInnerTexts()).toEqual(["Set up an AI CLI", "Install git 2.40 or newer", "Add your first repo", "Start a Quick fix"]);
+    expect(await list.locator(".gs-row-title").allInnerTexts()).toEqual(["Set up an AI CLI", "Install git 2.38 or newer", "Add your first repo", "Start a Quick fix"]);
     expect(await list.locator('[data-row="repo"] .gs-word').innerText()).toBe("To do");
     expect(await list.innerText()).not.toContain("repos.yaml");
     expect(await page.locator(".new-work").isDisabled()).toBe(true);
