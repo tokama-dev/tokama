@@ -387,7 +387,8 @@ flow("the prompt keeps its title and buttons on one row, and stacks them with th
 async function startAgainAfter(session: Session, signal: "SIGTERM" | "SIGINT" | "SIGKILL"): Promise<Session> {
   const child = session.app.process();
   const exited = new Promise<void>((done) => child.once("exit", () => done()));
-  process.kill(child.pid ?? 0, signal);
+  if (child.pid === undefined) throw new Error("the app has no pid");
+  process.kill(child.pid, signal);
   await exited;
   return session.restart();
 }

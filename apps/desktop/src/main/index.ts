@@ -267,7 +267,8 @@ function showWindow(window: BrowserWindow): void {
 const soundCheck = app.isPackaged && process.argv.includes("--sound-check");
 const primary = !app.isPackaged || soundCheck || app.requestSingleInstanceLock();
 if (!primary) app.quit();
-quitOnSignals(process, () => app.quit(), () => app.exit(1));
+// Before the app is ready there is no run marker yet and no `before-quit` handler: the process just ends.
+quitOnSignals(process, () => (app.isReady() ? app.quit() : app.exit(0)), () => app.exit(1));
 // Set once the app is ready: shows the main window, making it again when it was closed.
 let showMain: (() => void) | undefined;
 app.on("second-instance", () => showMain?.());
