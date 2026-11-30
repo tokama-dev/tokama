@@ -47,12 +47,14 @@ for (const height of [760, 600]) {
     await openRow(page, TITLE);
     const card = drawer(page).locator(".needs-you");
     await card.waitFor();
-    // The tab strip sits in the top half of the drawer once the panel has loaded, whichever way the tab was picked.
+    // The tab strip sits in the top half of the drawer once the panel has loaded, or the drawer is scrolled to its
+    // end (a short panel cannot lift the strip further), whichever way the tab was picked.
     const stripInTopHalf = () =>
       page.evaluate(() => {
         const box = document.querySelector(".drawer") as HTMLElement;
         const strip = document.querySelector(".drawer-tabs") as HTMLElement;
-        return strip.getBoundingClientRect().top - box.getBoundingClientRect().top < box.clientHeight / 2;
+        const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+        return atEnd || strip.getBoundingClientRect().top - box.getBoundingClientRect().top < box.clientHeight / 2;
       });
     await card.getByRole("button", { name: "See the whole output →" }).click();
     await expect.poll(() => drawer(page).locator(".ck-group").count(), { message: "the Checks panel loaded" }).toBeGreaterThan(0);
