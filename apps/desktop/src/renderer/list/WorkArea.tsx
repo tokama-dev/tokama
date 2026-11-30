@@ -140,7 +140,11 @@ export function WorkArea(props: WorkAreaProps) {
     return { ...group, items: page.items.map(fresh), count: page.total, days: finished(group.key) && range !== "today" ? page.days : undefined };
   });
   // While searching, a group shows only once it has a hit; the on-disk group shows only with a row, and has no empty line.
-  const shown = groups.filter((group) => (searching || group.key === "on_disk" ? group.count !== undefined && group.count > 0 : true));
+  // A failed first load of the on-disk group stays in view, so its error line and Try again show.
+  const shown = groups.filter((group) => {
+    if (group.key === "on_disk" && list.pages.get("on_disk")?.failed === "first") return true;
+    return searching || group.key === "on_disk" ? group.count !== undefined && group.count > 0 : true;
+  });
   const totals = searching ? groups.map((group) => group.count) : [];
   const results = totals.every((count) => count !== undefined) ? totals.reduce<number>((sum, count) => sum + (count ?? 0), 0) : undefined;
 
@@ -292,7 +296,7 @@ export function WorkArea(props: WorkAreaProps) {
           onSelect={props.onSelectItem}
           repoId={view.kind === "repo" ? view.id : undefined}
           footers={footers}
-          {...(props.onDisk !== undefined && { onDisk: props.onDisk })}
+          {...(props.onDisk !== undefined && { onDisk: { ...props.onDisk, focus: props.onDisk.focus && !searching } })}
           {...(props.onFinish !== undefined && { onFinish: props.onFinish })}
           {...(props.onDiscard !== undefined && { onDiscard: props.onDiscard })}
           {...(props.onOpenAgent !== undefined && { onOpenAgent: props.onOpenAgent })}

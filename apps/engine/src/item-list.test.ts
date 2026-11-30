@@ -6,7 +6,7 @@ import { boardCounts, COUNTS_BUDGET, groupOf, listPage, type ListQuery, nameHits
 const at = (day: number, hour = 12, minute = 0) => new Date(2026, 10, day, hour, minute).getTime();
 const id = (n: number) => `item_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function item(n: number, fields: { state?: ItemState; createdAt?: number; title?: string; repoIds?: string[]; workflowId?: string; agentId?: string; onDisk?: object } = {}): ItemRecord {
+function item(n: number, fields: { state?: ItemState; createdAt?: number; title?: string; repoIds?: string[]; workflowId?: string; agentId?: string; onDisk?: object; stoppedAt?: number } = {}): ItemRecord {
   const parsed = parseItemRecord({
     schemaVersion: 1,
     id: id(n),
@@ -20,6 +20,7 @@ function item(n: number, fields: { state?: ItemState; createdAt?: number; title?
     createdAt: fields.createdAt ?? at(24),
     steps: [{ name: "Build", stage: "working", state: "passed", agentId: fields.agentId ?? "builder", data: "none" }],
     ...(fields.onDisk !== undefined && { onDisk: fields.onDisk }),
+    ...(fields.stoppedAt !== undefined && { outcome: { kind: "stopped", detail: "Stopped by you.", at: fields.stoppedAt } }),
   });
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
   return parsed.value;
@@ -193,6 +194,20 @@ describe("work list", () => {
       const first = page(items, { group: "on_disk", limit: 2 });
       expect(titles(first.ids)).toEqual([1, 6]);
       expect(titles(page(items, { group: "on_disk", limit: 2, before: first.nextCursor! }).ids)).toEqual([2]);
+    });
+
+    it("sorts and pages by the time each stopped, the time the row shows, not by the start", () => {
+      // A long run that started first and stopped last, and a quick one in between.
+      const long = item(7, { state: "stopped", createdAt: at(24, 10), stoppedAt: at(24, 15), onDisk: worktree });
+      const quick = item(8, { state: "stopped", createdAt: at(24, 12), stoppedAt: at(24, 12, 30), onDisk: worktree });
+      const older = item(9, { state: "stopped", createdAt: at(24, 8), stoppedAt: at(24, 9), onDisk: worktree });
+      const all = [quick, older, long];
+      expect(titles(page(all, { group: "on_disk" }).ids)).toEqual([7, 8, 9]);
+      const first = page(all, { group: "on_disk", limit: 1 });
+      expect(titles(first.ids)).toEqual([7]);
+      const second = page(all, { group: "on_disk", limit: 1, before: first.nextCursor! });
+      expect(titles(second.ids)).toEqual([8]);
+      expect(titles(page(all, { group: "on_disk", limit: 1, before: second.nextCursor! }).ids)).toEqual([9]);
     });
 
     it("counts them in the board rows, apart from the stopped items that hold nothing", () => {

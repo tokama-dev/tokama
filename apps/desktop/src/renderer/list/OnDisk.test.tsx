@@ -143,19 +143,43 @@ describe("the header's words", () => {
     expect(fake.saveLayout).toHaveBeenCalledWith({ stoppedClosed: false });
   });
 
-  it("end a search that hides the group, so the group shows and takes the focus", async () => {
-    await mount(fakeBridge(CONNECTED, { boardItems: [...items, RECENT] }));
+  const search = async (text: string) => {
     const input = $(".search-input") as HTMLInputElement;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "zzz-no-hit");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 100)));
-    expect(group()).toBeNull();
+    return input;
+  };
+
+  it.each([
+    ["hides the group", "zzz-no-hit"],
+    ["matches a stopped item", "invoice numbering"],
+  ])("end a search that %s, so the group shows and takes the focus", async (_name, text) => {
+    await mount(fakeBridge(CONNECTED, { boardItems: [...items, RECENT] }));
+    const input = await search(text);
+    expect(group() === null).toBe(text === "zzz-no-hit");
     await click($(".summary-on-disk"));
+    await act(() => new Promise((resolve) => setTimeout(resolve, REFRESH_DELAY_MS + 100)));
     expect(input.value).toBe("");
     expect(rows()).toHaveLength(1);
     expect(document.activeElement).toBe($(".pl-group-toggle"));
+  });
+
+  it("keeps the group when its first load failed, with its error line and Try again", async () => {
+    let fail = true;
+    const fake = fakeBridge(CONNECTED, {
+      boardItems: [...items, RECENT],
+      reply: (query) => ((query as { group?: string }).group === "on_disk" && fail ? { ok: false, error: { code: "unavailable", message: "no answer" } } : undefined),
+    });
+    await mount(fake);
+    expect(groupNames()).toContain(GROUP);
+    expect($(".pl-group[data-group=on_disk] [role=alert]")?.textContent).toContain("Could not load");
+    fail = false;
+    await click($$("button").find((el) => el.textContent === "Try again"));
+    expect(rows()).toHaveLength(1);
+    expect($(".pl-group[data-group=on_disk] [role=alert]")).toBeNull();
   });
 
   it("show on every tab and say 1 for one item", async () => {
