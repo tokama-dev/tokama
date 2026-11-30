@@ -126,15 +126,16 @@ flow(
     // The window never gets as narrow as 400 px (its minimum is 720): the dialog is made as wide as it would be there, 32 px less than the window.
     await question(page).evaluate((node) => (node.style.maxWidth = "366px"));
     const dialog = question(page);
-    const link = dialog.getByRole("link");
+    const link = dialog.getByRole("link", { name: /Privacy notice/ });
+    const mailLink = dialog.getByRole("link", { name: /hello@tokama\.dev/ });
     const buttons = dialog.locator(".dlg-foot .btn");
-    const [box, linkBox, a, b] = await Promise.all([dialog.boundingBox(), link.boundingBox(), buttons.nth(0).boundingBox(), buttons.nth(1).boundingBox()]);
+    const [box, linkBox, mailBox, a, b] = await Promise.all([dialog.boundingBox(), link.boundingBox(), mailLink.boundingBox(), buttons.nth(0).boundingBox(), buttons.nth(1).boundingBox()]);
     expect(box?.width ?? 0).toBeLessThanOrEqual(368);
     expect(a?.y).toBe(b?.y);
     expect(linkBox?.y ?? 0, "link above the buttons").toBeLessThan((a?.y ?? 0) - 10);
     // Nothing is cut: no horizontal overflow, and every part inside the dialog.
     expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    for (const part of [linkBox, a, b]) {
+    for (const part of [linkBox, mailBox, a, b]) {
       expect(part?.x ?? -1).toBeGreaterThanOrEqual(box?.x ?? 0);
       expect((part?.x ?? 0) + (part?.width ?? 0)).toBeLessThanOrEqual((box?.x ?? 0) + (box?.width ?? 0));
     }
