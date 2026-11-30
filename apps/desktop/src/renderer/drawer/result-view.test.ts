@@ -42,7 +42,7 @@ describe("the facts of a done item", () => {
 
   it("says who ran the checks and after which attempt when it was not the first", () => {
     const retried = { ...checks, maxAttempts: 3, attempts: [attempt({ checks: [check("pnpm test", false)], result: "failed" }), attempt({ attempt: 2, result: "failed", checks: [check("pnpm test", false)] }), attempt({ attempt: 3, checks: [check("pnpm test")] })] };
-    expect(rowsOf(item([plan, build, retried, review]))[0]).toEqual(["checked", "✓", `1 of 1 check command passed · run by Tokama after ${checks.name} 3`, "pnpm test"]);
+    expect(rowsOf(item([plan, build, retried, review]))[0]).toEqual(["checked", "✓", `1 of 1 check command passed · run by Tokama after ${build.name} 3`, "pnpm test"]);
   });
 
   it("counts only the latest attempt of each step, and names the check that failed with its exit code", () => {
@@ -375,6 +375,11 @@ describe("the agent's side of an item whose step ran again", () => {
 
   it("is only about its last run when the attempt was asked for the whole change and left the line out", () => {
     expect(scopeOf([attempt({ why: "first", said: said() }), attempt({ attempt: 2, why: "changes_requested", said: said({ headline: "Fixed the lint error in root-install.ts." }) })])).toEqual(["last_run", "Fixed the lint error in root-install.ts."]);
+  });
+
+  it("is only about its last run for a later attempt that has no recorded reason, and has no label after a run that failed", () => {
+    expect(scopeOf([attempt({ said: said() }), attempt({ attempt: 2, said: said({ headline: "Ran again." }) })])).toEqual(["last_run", "Ran again."]);
+    expect(scopeOf([attempt({ result: "run_failed" }), attempt({ attempt: 2, said: said({ headline: "Second run." }) })])).toEqual([undefined, "Second run."]);
   });
 
   it("has no label of its own for a first attempt", () => {

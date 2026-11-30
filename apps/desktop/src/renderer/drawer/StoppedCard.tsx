@@ -78,7 +78,8 @@ export function StoppedCard({ bridge, item, setup, usage, decision, busy, full, 
             <dd>{stopped.why}</dd>
           </div>
         </dl>
-        <AttemptsBlock item={item} setup={setup} usage={usage} full={full} onShowChecksAt={onShowChecksAt} />
+        {/* Closed in both sizes: in the full view this card is the pinned bar, and open attempts would fill the window. */}
+        <AttemptsBlock item={item} setup={setup} usage={usage} full={false} onShowChecksAt={onShowChecksAt} />
       </div>
       <div className="stopped-actions">
         <DecisionChoices key={decision.id} decision={decision} busy={busy} danger="stop" onChoose={(choice, note) => onChoose(decision, choice, note)} />

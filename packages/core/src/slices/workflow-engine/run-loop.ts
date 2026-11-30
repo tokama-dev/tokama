@@ -500,13 +500,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** What an attempt of a step that edits changed, measured when its agent finished, until its end is recorded. */
   const endings = new Map<string, { endTree: string; delta?: AttemptDelta }>();
 
-  /** An ended attempt records the tree its agent left and what that changed since the attempt before. */
+  /** An ended attempt records the tree its agent left and what that changed since the attempt before. A run that failed does not count, so the next attempt measures against the one before it. */
   const withEnding = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
     if (event.type !== "attempt_ended") return event;
     const key = cutKey(itemId, event.stepId, event.attempt);
     const found = endings.get(key);
     endings.delete(key);
-    return found === undefined ? event : { ...event, ...found };
+    return found === undefined || event.result === "run_failed" ? event : { ...event, ...found };
   };
 
   const append = (itemId: ItemId, events: readonly ItemEventBody[]): StoredItem => {
@@ -1135,6 +1135,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (latest === undefined) return undefined;
     if (latest.attempt.result === "passed") return changesAsked(ctx.item, latest.step.id, latest.attempt) === undefined ? undefined : "your_note";
     if (latest.attempt.result !== "failed") return undefined;
+    if (latest.attempt.setup?.passed === false) return "setup_failed";
     return stepDef(ctx.workflow, latest.step.id).doneWhen === "reviewer approves" ? "changes_requested" : "checks_failed";
   };
 
@@ -1153,11 +1154,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     let before: AttemptRecord | undefined;
     for (const attemptRecord of ctx.item.steps.flatMap((s) => s.attempts)) {
-      if (attemptRecord.endTree !== undefined && attemptRecord.endedAt !== undefined && (before === undefined || attemptRecord.endedAt >= before.endedAt!)) before = attemptRecord;
+      if (attemptRecord.endTree !== undefined && attemptRecord.result !== "run_failed" && attemptRecord.endedAt !== undefined && (before === undefined || attemptRecord.endedAt >= before.endedAt!)) before = attemptRecord;
     }
     const changes = await git.diffFiles(worktree.path, before?.endTree ?? worktree.baseCommit, staged.value);
     if (!changes.ok) deps.log?.(`item ${ctx.item.id}: the change of step ${stepId} attempt ${attempt} was not counted: ${changes.error.message}`);
-    endings.set(cutKey(ctx.item.id, stepId, attempt), { endTree: staged.value, ...(changes.ok && { delta: deltaOf(changes.value) }) });
+    // A file list that is empty says "nothing changed" only when the two trees are the same one.
+    let counted = changes.ok;
+    if (changes.ok && changes.value.length === 0) {
+      const from = before?.endTree !== undefined ? { ok: true as const, value: before.endTree } : await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
+      counted = from.ok && from.value === staged.value;
+    }
+    endings.set(cutKey(ctx.item.id, stepId, attempt), { endTree: staged.value, ...(changes.ok && counted && { delta: deltaOf(changes.value) }) });
   };
 
   /** The work feedback for the next attempt: what the latest finished attempt of the item said, if it failed its work. */

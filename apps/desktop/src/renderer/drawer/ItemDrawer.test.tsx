@@ -2164,6 +2164,16 @@ describe("the card of a step that stopped", () => {
     expect($(".needs-you-kind")).toBeNull();
   });
 
+  it("keeps the attempts closed in the full view, where the card is the pinned bar", async () => {
+    const reran = { ...stoppedReview, steps: wholeItem.steps, decision: { ...stoppedReview.decision!, stepIndex: 2 } } as unknown as ItemRecord;
+    const { bridge } = withOutput({ ok: true, data: { attempt: 1, text: REVIEW, truncated: false, summary } }, reran);
+    await act(async () => root.render(<ItemDrawer bridge={bridge} itemId={reran.id} setup={setup} onClose={vi.fn()} expanded={{ back: "All work", wide: true, onCollapse: vi.fn(), onShowAll: vi.fn() }} />));
+    expect($(".stopped.ex-decision .how")).not.toBeNull();
+    expect(($(".stopped .how-body") as HTMLElement).hidden).toBe(true);
+    await click(button("Show attempts ▾"));
+    expect(($(".stopped .how-body") as HTMLElement).hidden).toBe(false);
+  });
+
   it("See Reviewer’s notes opens the Output tab; the stopped step's output starts unfolded in Steps", async () => {
     const { bridge } = withOutput({ ok: true, data: { attempt: 1, text: REVIEW, truncated: false, summary } });
     await renderDrawer(bridge, stoppedReview.id);

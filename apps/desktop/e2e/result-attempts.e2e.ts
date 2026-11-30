@@ -21,7 +21,7 @@ flow("a card that ran Build three times says so in one line; the attempts open f
   await card.waitFor();
   // The agent's side is about the whole change; the measured side says when the deciding checks ran.
   expect(await card.locator(".rc-who").innerText()).toBe("Orders builder says · the whole change");
-  expect((await card.locator(".rc-row").first().innerText()).replace(/\s+/g, " ").trim()).toContain("run by Tokama after Run checks 3");
+  expect((await card.locator(".rc-row").first().innerText()).replace(/\s+/g, " ").trim()).toContain("run by Tokama after Build 3");
   const how = card.getByRole("region", { name: "How it got here" });
   expect(await how.locator(".how-line").innerText()).toContain("3 Build attempts · 2 reviews · checks failed on attempt 1, passed on 2 and 3");
 

@@ -21,9 +21,26 @@ describe("the line of an item that ran a step more than once", () => {
     const failing = withAttempts("Build", [wholeItem.steps[1]!.attempts![0]!, { ...wholeItem.steps[1]!.attempts![0]!, attempt: 2, startedAt: 3_000, why: "checks_failed" }]);
     expect(attemptsView(failing, setup, undefined)!.line).toBe("2 Build attempts · 2 reviews · checks failed on both · 13 m");
   });
+
+  it("names the step in the checks part when more than one step ran checks", () => {
+    const [plan, build, review] = wholeItem.steps;
+    const tests = { name: "Add tests", stage: "working", state: "passed", agentId: "local-builder", data: "none", doneWhen: "checks pass", attempts: [{ attempt: 1, startedAt: 7_000, durationMs: 60_000, result: "passed", why: "first", said: { source: "headline", headline: "Tests added.", points: [], morePoints: 0, bodyBytes: 10 }, checks: [{ command: "pnpm test", passed: true, exitCode: 0 }] }] };
+    const item = { ...wholeItem, steps: [plan, build, tests, review] } as unknown as ItemRecord;
+    expect(attemptsView(item, setup, undefined)!.line).toContain("checks failed on Build 1, passed on Build 2, Build 3, and Add tests 1");
+  });
+
+  it("says how many runs failed, also for a step that counted one attempt", () => {
+    const once = { ...wholeItem, steps: [{ ...wholeItem.steps[1], attempts: [{ attempt: 1, startedAt: 1_000, durationMs: 120_000, result: "run_failed", failure: "quota", checks: [] }, { ...wholeItem.steps[1]!.attempts![1]!, attempt: 2, durationMs: 180_000, why: "first" }] }] } as unknown as ItemRecord;
+    expect(attemptsView(once, setup, undefined)!.line).toBe("1 run failed · 5 m");
+  });
 });
 
 describe("the rows", () => {
+  it("say the setup failed, not the checks, for an attempt that ran after a setup's output went to the agent", () => {
+    const sent = withAttempts("Build", [wholeItem.steps[1]!.attempts![0]!, { ...wholeItem.steps[1]!.attempts![1]!, why: "setup_failed" }]);
+    expect(view(sent).rows[2]!.why).toBe("setup failed");
+  });
+
   it("are one per ended attempt, oldest first, each with why it ran", () => {
     expect(view().rows.map((row) => [row.name, row.why])).toEqual([
       ["Plan 1", "first run"],

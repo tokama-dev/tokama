@@ -133,8 +133,8 @@ function wordsOf(item: ItemRecord, setup: Setup | undefined): ResultWords | unde
     const more = !mustRead && said.bodyBytes > 0 && (said.points.length + said.morePoints > 0 || said.bodyBytes >= LONG_BODY_BYTES);
     const findings = leadingFindings(said);
     // From a step's second attempt on the agent was asked for the whole change: its SINCE line says it did. An attempt that was asked and wrote none is about its last run only.
-    const asked = item.steps[stepIndex]!.attempts?.find((attempt) => attempt.attempt === found.attempt)?.why;
-    const scope = said.since !== undefined ? "whole" : asked !== undefined && asked !== "first" ? "last_run" : undefined;
+    const asked = item.steps[stepIndex]!.attempts?.some((attempt) => attempt.attempt < found.attempt && attempt.result !== undefined && attempt.result !== "run_failed") === true;
+    const scope = said.since !== undefined ? "whole" : asked ? "last_run" : undefined;
     return { kind: "said", agent, stepIndex, headline: said.headline, points: said.points, morePoints: said.morePoints, read: readTag(said), more: more ? size : undefined, ...(scope !== undefined && { scope }), ...(findings !== undefined && { findings }) };
   }
   const step = outputStep(item);
@@ -160,7 +160,10 @@ function checkedRow(item: ItemRecord, described: boolean): ResultRow | undefined
     }
     // The checks that decided it ran again after a failure: who ran them, and after which attempt.
     const last = latest.reduce((best, entry) => (entry.attempt.attempt > best.attempt.attempt ? entry : best));
-    const retried = last.attempt.attempt > 1 ? ` · run by Tokama after ${last.step.name} ${last.attempt.attempt}` : "";
+    // Checks that are a step of their own follow the agent step they check: that step is named.
+    const lastAt = item.steps.indexOf(last.step);
+    const checked = last.step.agentId === undefined ? (item.steps.slice(0, lastAt).findLast((step) => step.agentId !== undefined) ?? last.step) : last.step;
+    const retried = last.attempt.attempt > 1 ? ` · run by Tokama after ${checked.name} ${last.attempt.attempt}` : "";
     const commands = [...new Set(latest.flatMap(({ attempt }) => attempt.checks.map((check) => check.command)))];
     return { key: "checked", label, mark: MARKS.ok, text: `${counts}${retried}`, checksLink: true, detail: commands.join(" · ") };
   }

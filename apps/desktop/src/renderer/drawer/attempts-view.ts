@@ -110,6 +110,8 @@ function whyOf(entry: Entry, before: Entry | undefined, reviewer: string): strin
       return "first run";
     case "checks_failed":
       return "checks failed";
+    case "setup_failed":
+      return "setup failed";
     case "changes_requested":
       return `${reviewer} asked for changes`;
     case "your_note":
@@ -141,21 +143,24 @@ function checksText(checks: readonly AttemptSummary["checks"][number][], command
   return { mark: failed.length > 0 ? MARKS.failed : MARKS.passed, text: parts.join(" · ") };
 }
 
-const attemptNumbers = (numbers: readonly number[]): string => list.format(numbers.map(String));
-
-/** "checks failed on attempt 1, passed on 2 and 3"; undefined when every attempt that ran checks passed. */
-function checksStory(rows: readonly { readonly attempt: number; readonly passed: boolean }[]): string | undefined {
-  const failed = rows.filter((row) => !row.passed).map((row) => row.attempt);
-  const passed = rows.filter((row) => row.passed).map((row) => row.attempt);
+/**
+ * "checks failed on attempt 1, passed on 2 and 3"; undefined when every attempt that ran checks
+ * passed. When more than one step ran checks the attempts carry their step's name ("Build 1",
+ * "Add tests 1"), because their numbers alone would mix the steps.
+ */
+function checksStory(rows: readonly { readonly name: string; readonly attempt: number; readonly passed: boolean }[], named: boolean): string | undefined {
+  const label = (row: { readonly name: string; readonly attempt: number }) => (named ? row.name : String(row.attempt));
+  const failed = rows.filter((row) => !row.passed).map(label);
+  const passed = rows.filter((row) => row.passed).map(label);
   if (failed.length === 0) return undefined;
-  if (passed.length === 0) return failed.length === 1 ? `checks failed on attempt ${failed[0]}` : failed.length === 2 ? "checks failed on both" : `checks failed on all ${failed.length}`;
-  return `checks failed on ${failed.length === 1 ? "attempt" : "attempts"} ${attemptNumbers(failed)}, passed on ${attemptNumbers(passed)}`;
+  if (passed.length === 0) return failed.length === 1 ? `checks failed on ${named ? "" : "attempt "}${failed[0]}` : failed.length === 2 ? "checks failed on both" : `checks failed on all ${failed.length}`;
+  return `checks failed on ${named ? "" : failed.length === 1 ? "attempt " : "attempts "}${list.format(failed)}, passed on ${list.format(passed)}`;
 }
 
 /** The share of the item's tokens that went to attempts that ran a step again, rounded; 0 when the usage does not say. */
 const retryShare = (usage: ItemUsage | undefined): number => Math.round((usage?.retries ?? []).reduce((sum, retry) => sum + retry.tokensPercent, 0));
 
-function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | undefined, checked: readonly { readonly attempt: number; readonly passed: boolean }[]): string {
+function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | undefined, checked: readonly { readonly name: string; readonly attempt: number; readonly passed: boolean }[], named: boolean): string {
   // The steps that ran more than once, and every review: "3 Build attempts · 2 reviews".
   const runs = item.steps.flatMap((step) => {
     const ran = entries.filter((entry) => entry.step === step && counted(entry.attempt)).length;
@@ -164,7 +169,8 @@ function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | 
   });
   const total = entries.reduce((sum, entry) => sum + (entry.attempt.durationMs ?? 0), 0);
   const share = retryShare(usage);
-  return [...runs, checksStory(checked), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
+  const runFailures = entries.filter((entry) => !counted(entry.attempt)).length;
+  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
 }
 
 /** What an item that ran a step more than once shows under its result: the line, the attempts and the grid. Undefined when no step ran twice. */
@@ -209,10 +215,11 @@ export function attemptsView(item: ItemRecord, setup: Setup | undefined, usage: 
       ...(isReviewer(entry.step) && { reviewNote: "a review runs no checks and changes no files" }),
     });
   });
-  const checked = grid.map(({ entry, checks }) => ({ attempt: entry.attempt.attempt, passed: checks.every((check) => check.passed) }));
+  const checked = grid.map(({ entry, checks }) => ({ name: entry.name, attempt: entry.attempt.attempt, passed: checks.every((check) => check.passed) }));
+  const named = new Set(grid.map(({ entry }) => entry.stepIndex)).size > 1;
   const columns = grid.map(({ entry }) => ({ key: `${entry.stepIndex}:${entry.attempt.attempt}`, name: entry.name }));
   return {
-    line: lineOf(item, entries, usage, checked),
+    line: lineOf(item, entries, usage, checked, named),
     rows,
     grid:
       grid.length < 2
