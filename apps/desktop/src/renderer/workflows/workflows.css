@@ -456,7 +456,7 @@
   display: flex;
   align-items: flex-start;
   gap: var(--space-6);
-  width: 100%;
+  width: calc(100% + 2 * var(--space-4));
   box-sizing: border-box;
   margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-4));
   padding: var(--space-2) var(--space-4);
@@ -476,10 +476,11 @@
   outline-offset: var(--focus-offset);
 }
 
-/* The agent's name and the tool, one line each, cut with an ellipsis: the box has a fixed height. */
+/* The agent's name with the tool's icon right after it, on one line; the name is cut with an ellipsis only when it does not fit (the box has a fixed height). A narrow box stacks the tool under the name. */
 .tp-agt {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: var(--space-4);
   min-width: 0;
   padding-top: 1px;
   font-size: var(--text-md);
@@ -490,6 +491,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tp-agt > .tp-tool:not([data-missing]) {
+  flex: none;
+  overflow: visible;
+}
+
+/* A narrow box, and a missing tool whose label is words: the tool goes under the name, and both are cut to the box. */
+.tp-node[data-compact] .tp-agt,
+.tp-agt:has(> .tp-tool[data-missing]) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.tp-node[data-compact] .tp-agt > *,
+.tp-agt:has(> .tp-tool[data-missing]) > * {
+  max-width: 100%;
 }
 
 .tp-tool .backend-mark,

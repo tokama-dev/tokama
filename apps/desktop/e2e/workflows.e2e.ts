@@ -53,8 +53,31 @@ flow("shows workflows with their flow, steps and problems in Settings", async ({
     // No row runs past the table, wide or stacked.
     expect(await detail.locator(".tp-steps-row").evaluateAll((rows) => rows.every((row) => row.scrollWidth <= row.clientWidth))).toBe(true);
     await screenshot(`6c-workflows-${width}`);
+    if (width === 1400) {
+      // Wide boxes: each agent name shows whole, with the tool's icon on the same line right after it.
+      expect(await flowGroup.locator(".tp-node[data-kind=step]").evaluateAll((boxes) => boxes.some((box) => box.hasAttribute("data-compact")))).toBe(false);
+      expect(await flowGroup.locator(".tp-agt > .agent-name").evaluateAll((names) => names.map((name) => name.scrollWidth <= name.clientWidth))).toEqual([true, true, true]);
+      expect(
+        await flowGroup.locator(".tp-agt").evaluateAll((agents) =>
+          agents.map((agent) => {
+            const name = agent.querySelector(".agent-name")!.getBoundingClientRect();
+            const tool = agent.querySelector(".tp-tool img")!.getBoundingClientRect();
+            return tool.left >= name.right && tool.top < name.bottom;
+          }),
+        ),
+      ).toEqual([true, true, true]);
+    }
   }
   await resize(1000, 800);
+  // Narrow boxes: the tool goes under the name, and nothing of the agent reaches past its box's right edge.
+  const stepBoxes = flowGroup.locator(".tp-node[data-kind=step]");
+  expect(await stepBoxes.evaluateAll((boxes) => boxes.every((box) => box.hasAttribute("data-compact")))).toBe(true);
+  expect(
+    await stepBoxes.evaluateAll((boxes) =>
+      boxes.every((box) => [...box.querySelectorAll(".tp-agt > *")].every((part) => part.getBoundingClientRect().right <= box.getBoundingClientRect().right)),
+    ),
+  ).toBe(true);
+  await screenshot("6d-workflows-narrow");
   await flowGroup.getByRole("button", { name: "Review", exact: true }).click();
 
   // The broken sample workflow, picked by keyboard.
@@ -149,6 +172,12 @@ flow(
     const outer = (await box.boundingBox())!;
     const inner = (await box.locator(".tp-ag").boundingBox())!;
     expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height);
+    // The full name and the tool are in the tooltip.
+    await box.locator(".tp-ag").focus();
+    const tip = page.getByRole("tooltip");
+    await tip.waitFor();
+    expect(await tip.textContent()).toContain(name);
+    expect(await tip.textContent()).toContain("sonnet");
     expect(await detail.getByRole("group", { name: /Start → Review → Summarise → Finish/ }).count()).toBe(1);
     // What the agent may run is listed under Can use.
     expect(await detail.locator('section[aria-label="Can use"]').textContent()).toContain("Commandsnode");
