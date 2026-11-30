@@ -520,6 +520,28 @@ describe("checks", () => {
     expect(await teamProblems(checked("    checks: []\n"))).toEqual([message]);
   });
 
+  describe("on the step that ends a workflow that commits and waits for you", () => {
+    const approving = (checks: string, tail = "") => steps(step("build", "builder") + step("approve", "builder", `    done_when: you approve\n${checks}`) + tail);
+
+    it("takes checks: from-repo and a list of commands, and none", async () => {
+      expect((await teamRecord(approving("    checks: from-repo\n"))).steps[1]?.checks).toEqual({ from: "repo" });
+      expect((await teamRecord(approving("    checks: [pnpm test]\n"))).steps[1]?.checks).toEqual({ commands: ["pnpm test"] });
+      expect((await teamRecord(approving(""))).steps[1]?.checks).toBeUndefined();
+      expect((await teamRecord(approving("    checks: []\n"))).steps[1]?.checks).toBeUndefined();
+    });
+
+    it("refuses a check that is not one simple command", async () => {
+      expect(await teamProblems(approving('    checks: ["pnpm test | tee out"]\n'))).toEqual(['Step "approve": the check "pnpm test | tee out" must be one command, with no &&, ||, ; or |.']);
+    });
+
+    it("refuses checks on a step you approve that is not the last, or in a workflow that commits nothing", async () => {
+      const message = 'Step "approve" lists checks, but checks run only with done_when: checks pass, or done_when: you approve on the last step of a workflow that commits.';
+      const middle = steps(step("approve", "builder", "    done_when: you approve\n    checks: from-repo\n") + step("build", "builder"));
+      expect(await teamProblems(middle)).toEqual([message]);
+      expect(await teamProblems(approving("    checks: from-repo\n").replace("finish: [commit]", "finish: [findings]"))).toEqual([message]);
+    });
+  });
+
   it("refuses a misspelt from-repo with a suggestion", async () => {
     expect(await teamProblems(checked("    checks: from-rep\n"))).toEqual([
       'Step "build": "checks" must be from-repo or a list of commands. Did you mean "from-repo"?',

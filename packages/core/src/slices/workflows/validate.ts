@@ -367,7 +367,7 @@ async function buildStep(step: StepFile, i: number, scope: StepScope): Promise<W
     scope.warn(at("if_failed"), `${name}: "if_failed" has no effect on a reviewer step; use "if_changes_requested".`);
   }
 
-  const checks = buildChecks(step, doneWhen, name, at, report);
+  const checks = buildChecks(step, doneWhen, name, at, report, i === scope.file.steps.length - 1 && scope.file.finish.includes("commit"));
 
   if (cloud && step.data === undefined) {
     report(at("agent"), `${name} runs on ${quote(step.agent)}, a cloud agent, so it must say what may leave this machine: add data: summary-after-approval or data: repo-and-diff.`);
@@ -449,15 +449,20 @@ function checkReviewer(step: StepFile, i: number, scope: StepScope, name: string
   if (own) report(["steps", i, "agent"], `${name} reviews step ${quote(own.id)}, so it needs a different agent; both use ${quote(step.agent)}.`);
 }
 
-function buildChecks(step: StepFile, doneWhen: string, name: string, at: (...rest: PropertyKey[]) => Path, report: Report): WorkflowStepDef["checks"] {
+/**
+ * A step that waits for checks must list them. The step that ends a workflow that commits and
+ * waits for you to approve may list them too; it runs the repo's checks when it lists none.
+ */
+function buildChecks(step: StepFile, doneWhen: string, name: string, at: (...rest: PropertyKey[]) => Path, report: Report, commits: boolean): WorkflowStepDef["checks"] {
   const listed = step.checks === "from-repo" || (step.checks !== undefined && step.checks.length > 0);
-  if (doneWhen !== "checks pass") {
-    if (listed) report(at("checks"), `${name} lists checks, but checks run only with done_when: checks pass.`);
+  const asksAfterChecks = doneWhen === "you approve" && commits;
+  if (doneWhen !== "checks pass" && !asksAfterChecks) {
+    if (listed) report(at("checks"), `${name} lists checks, but checks run only with done_when: checks pass, or done_when: you approve on the last step of a workflow that commits.`);
     return undefined;
   }
   if (step.checks === "from-repo") return { from: "repo" };
   if (step.checks === undefined || step.checks.length === 0) {
-    report(at("done_when"), `${name} waits for checks to pass but lists none: add checks: from-repo or a list of commands.`);
+    if (!asksAfterChecks) report(at("done_when"), `${name} waits for checks to pass but lists none: add checks: from-repo or a list of commands.`);
     return undefined;
   }
   for (const [j, command] of step.checks.entries()) {

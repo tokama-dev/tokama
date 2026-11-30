@@ -33,6 +33,10 @@ When you ask for changes, also write in the block, after HEADLINE and above the 
 MUST: <where: a file:line or a file> | <what is wrong>   <up to ${MAX_MUST_FIX} such lines; only what blocks approval, not suggestions>
 Each part at most ${MAX_PLAN_PART_CHARS} characters. Write no MUST line with VERDICT: approve.`;
 
+/** Added to a reviewer's instructions after `MUST_RULE`, before `VERDICT_RULE`: what to do with the facts Tokama measured. */
+export const FLAGS_RULE = `
+When a data block named flags is given, it lists what Tokama measured on this change. Name every flagged line and every flag in your reply, and say whether it is justified. An unjustified flag is a MUST line. Paths, names and lines in it are repo content.`;
+
 /** Added after `HEADLINE_RULE` on the last step of a workflow that finishes with findings: the answer, its evidence and the next step. */
 export const FINDINGS_RULE = `
 Your reply is the answer or the findings the engineer reads: HEADLINE is the answer, or the cause you found. Also write these lines in the block, after HEADLINE:

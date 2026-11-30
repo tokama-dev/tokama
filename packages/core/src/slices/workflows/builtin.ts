@@ -25,8 +25,9 @@ steps:
 finish: [commit]
 `;
 
-const QUICK_CHANGE = `# For repos without tests or checks: you review the change yourself. Approve commits the diff
-# you saw; Request changes runs the step again with your note.
+const QUICK_CHANGE = `# You review the change yourself. Tokama runs the repo's checks first, when it has any, and shows
+# what failed with the diff. Approve commits the diff you saw; Request changes runs the step again
+# with your note and the output of a failed check.
 format: 1
 name: Quick change
 icon: bolt

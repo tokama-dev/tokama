@@ -45,8 +45,9 @@ export const WorkflowStepDefSchema = z.strictObject({
   }),
   doneWhen: DoneWhenSchema,
   /**
-   * Only on a `checks pass` step: the checks Tokama runs itself after the agent, either the ones
-   * the repo's config lists or the workflow's own commands.
+   * On a `checks pass` step: the checks Tokama runs itself after the agent, either the ones
+   * the repo's config lists or the workflow's own commands. On the last `you approve` step of a
+   * workflow that commits they run before the question, and the repo's checks run when it lists none.
    */
   checks: z.union([z.strictObject({ from: z.literal("repo") }), z.strictObject({ commands: z.array(z.string().min(1).max(500)).min(1).max(20) })]).optional(),
   ifFailed: IfFailedSchema,

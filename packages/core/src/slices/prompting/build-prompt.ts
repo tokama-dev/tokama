@@ -23,6 +23,7 @@ import { TOKAMA_RULES } from "./rules.js";
 /** Larger inputs are refused, never cut: a cut diff or file would mislead the agent. */
 export const PROMPT_LIMITS = {
   diffBytes: 256 * 1024,
+  flagsBytes: 32 * 1024,
   repoFileBytes: 64 * 1024,
   resultBytes: 64 * 1024,
   userBytes: 1024 * 1024,
@@ -73,6 +74,11 @@ export interface PromptInput {
   /** For a reviewer: the commands of the checks the reviewed tree passed, with their results. Sent where the diff is. */
   readonly checksRun?: string;
   /**
+   * For a reviewer: what Tokama measured on the diff (flags, with the flagged added lines). Sent
+   * only with the diff, where the diff goes, and as the diff is: the paths are scrubbed, the code is not.
+   */
+  readonly flags?: string;
+  /**
    * What a later step said about this step's work (a reviewer's requested changes), for the next
    * attempt. Its first line is kept; the rest keeps its last part. Refused for a cloud agent when
    * the step that wrote it has results from connections.
@@ -97,7 +103,7 @@ export interface PromptInput {
   readonly drawMark?: () => string;
 }
 
-export type IncludedKind = "item-text" | "result" | "diff" | "repo-file" | "check-output" | "feedback" | "approved-summary";
+export type IncludedKind = "item-text" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "approved-summary";
 
 export interface IncludedInput {
   readonly kind: IncludedKind;
@@ -227,7 +233,11 @@ function build(input: PromptInput): BuiltPrompt {
   } else {
     blocks.push({ kind: "item-text", name: "item text", text: text(input.itemText, "The item text") });
     const repo = input.repoContext;
-    if (repo?.diff !== undefined) blocks.push(capped({ kind: "diff", name: "diff", text: text(repo.diff, "The diff") }, PROMPT_LIMITS.diffBytes));
+    if (repo?.diff !== undefined) {
+      blocks.push(capped({ kind: "diff", name: "diff", text: text(repo.diff, "The diff") }, PROMPT_LIMITS.diffBytes));
+      // Only with the diff: the flags name lines of it and files it changes.
+      if (input.flags !== undefined) blocks.push(capped({ kind: "flags", name: "flags", text: text(input.flags, "The flags") }, PROMPT_LIMITS.flagsBytes));
+    }
     for (const file of repo?.files ?? []) {
       blocks.push(capped({ kind: "repo-file", name: repoPath(file?.path), text: text(file.text, `Repo file ${JSON.stringify(file.path)}`) }, PROMPT_LIMITS.repoFileBytes));
     }
