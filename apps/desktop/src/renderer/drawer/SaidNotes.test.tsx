@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findingsView, reviewView } from "../../shared/said-summary.js";
-import { InShort } from "./SaidBlock.js";
+import { InShort, SaidLine } from "./SaidBlock.js";
 import { FindingsParts, NotesFold, ReviewSummary } from "./SaidNotes.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,6 +56,23 @@ describe("FindingsParts", () => {
     expect($("img, b, script, i")).toBeNull();
     expect($(".sn-where")?.textContent).toBe("<img src=x onerror=alert(1)>");
     expect($(".sn-next")?.textContent).toBe("<i>next</i>");
+  });
+});
+
+describe("SaidLine and InShort draw bold and code, and HTML as characters", () => {
+  const marked = { source: "headline", headline: "Fixed **tax** in `total()` <b>x</b>", points: ["Kept `round()`"], morePoints: 0, bodyBytes: 10 } as Said;
+
+  it("shows them in Builder says", async () => {
+    await show(<SaidLine said={marked} agent="Builder" />);
+    expect($$(".said-headline strong").map((el) => el.textContent)).toEqual(["tax"]);
+    expect($$(".said-headline code").map((el) => el.textContent)).toEqual(["total()"]);
+    expect($(".said-headline b")).toBeNull();
+    expect($(".said-headline")?.textContent).toBe("Fixed tax in total() <b>x</b>");
+  });
+
+  it("shows them in In short", async () => {
+    await show(<InShort said={marked} />);
+    expect($$(".said-headline strong, .said-points code").map((el) => el.textContent)).toEqual(["tax", "round()"]);
   });
 });
 

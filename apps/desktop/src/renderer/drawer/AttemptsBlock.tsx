@@ -5,6 +5,7 @@
 import type { ItemRecord, ItemUsage, Setup } from "@tokama/core";
 import { useEffect, useId, useState } from "react";
 import { Button } from "../ui/Button.js";
+import { Inline } from "../ui/Markdown.js";
 import { StatusMark } from "../ui/status.js";
 import { Table } from "../ui/Table.js";
 import { type AttemptRow, attemptsView, type ChecksAt, type ChecksGrid, shownRows } from "./attempts-view.js";
@@ -99,7 +100,7 @@ function Row({ row }: { readonly row: AttemptRow }) {
             {row.says !== undefined && (
               <>
                 <span className="att-who">{TEXT.says(row.says.agent)}</span>
-                {row.says.text}
+                <Inline text={row.says.text} />
               </>
             )}
           </span>
