@@ -54,8 +54,8 @@ describe("risk: high, one rule at a time", () => {
     expect(rate({ lastAttempt: true }).level).toBe("low");
   });
 
-  it("flagged_no_review: checks switched off, tests deleted, new packages or CI changed, with no second agent", () => {
-    for (const kind of ["checks_off", "tests_deleted", "new_packages", "ci"] as const) {
+  it("flagged_no_review: checks switched off, tests deleted, new packages, CI or Git attributes changed, with no second agent", () => {
+    for (const kind of ["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes"] as const) {
       const change: ChangeSummary = { ...small, flags: [{ kind, count: 1, paths: ["a"], more: 0 }] };
       expect(rate({ change, secondReview: false })).toEqual({ level: "high", reasons: ["flagged_no_review"] });
       expect(rate({ change }).level).toBe("low");

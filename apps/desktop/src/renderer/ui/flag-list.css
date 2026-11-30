@@ -1,0 +1,95 @@
+/* The flags of a change (ui/FlagList.tsx): one line each, symbol and words and count. The symbol
+   carries the colour: amber "!" for a flag that raises the risk, the grey flag icon for the rest. */
+.flag-list,
+.flag-line {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.flag-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+}
+
+.flag-row {
+  display: grid;
+  grid-template-columns: 1.4em auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  column-gap: var(--space-6);
+  width: 100%;
+  padding: var(--space-6) var(--space-2);
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+button.flag-row:hover {
+  background: var(--panel);
+}
+
+button.flag-row[aria-pressed="true"] {
+  background: var(--panel);
+  box-shadow: inset 2px 0 0 var(--warn);
+}
+
+.flag-mark {
+  display: inline-block;
+  width: 1.4em;
+  text-align: center;
+  color: var(--muted);
+}
+
+.flag-mark[data-raising] {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.flag-name {
+  color: var(--text);
+}
+
+.flag-named {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+
+.flag-count {
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+
+.flag-more {
+  align-self: flex-start;
+  margin-top: var(--space-4);
+}
+
+/* The short form: Finish and the Needs you row. */
+.flag-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-12);
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.flag-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
+.flag-num {
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+
+.flag-rest {
+  color: var(--muted);
+}

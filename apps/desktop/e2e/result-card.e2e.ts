@@ -31,7 +31,7 @@ flow("a done item's card says what was produced and what was checked, with the o
   expect(await card.locator(".rc-points li").allInnerTexts()).toEqual(["Added a test for a line with no price.", "Did not change how discounts round.", "Not run against the staging catalog."]);
   // Each mark has its word for screen readers, which innerText includes.
   expect((await card.locator(".rc-row").allInnerTexts()).map((line) => line.replace(/\s+/g, " ").trim())).toEqual([
-    "Checked ✓ passed: 3 of 3 checks passed pnpm typecheck · pnpm lint · pnpm test",
+    "Checked ✓ passed: 3 of 3 check commands passed pnpm typecheck · pnpm lint · pnpm test",
     "Reviewed – none: Quick fix has no review step",
     "Changed 2 files +14 −3 · 1 new test file",
     "Sent out ↗ sent out: Code and diffs to Claude Code",
@@ -98,7 +98,7 @@ flow("the full view has the card in two columns and the Finish button in the hea
   expect(await full.locator(".finish-split").count()).toBe(1);
   const sides = await card.evaluate((el) => {
     const left = el.querySelector(".rc-main")!.getBoundingClientRect();
-    const right = el.querySelector(".rc-facts")!.getBoundingClientRect();
+    const right = el.querySelector(".rc-side")!.getBoundingClientRect();
     return { leftOfFacts: left.right <= right.left + 1, sameTop: Math.abs(left.top - right.top) < 4 };
   });
   expect(sides).toEqual({ leftOfFacts: true, sameTop: true });
@@ -146,7 +146,7 @@ flow("a failed item's card says where it stopped, with its checks marked, and no
   await card.waitFor();
   expect(await card.locator(".rc-headline").innerText()).toContain("Stopped at Run checks, step 2 of 2: pnpm test failed 3 times");
   expect(await card.locator(".rc-mark[data-tone=fail]").count()).toBeGreaterThan(0);
-  expect((await card.locator(".rc-row").first().innerText()).replace(/\s+/g, " ")).toContain("Checked ✕ failed: 1 of 2 checks passed pnpm test exit 1");
+  expect((await card.locator(".rc-row").first().innerText()).replace(/\s+/g, " ")).toContain("Checked ✕ failed: 1 of 2 check commands passed pnpm test exit 1");
   expect(await drawer(page).locator(".finish-split").count()).toBe(0);
   await screenshot("13-card-failed-drawer");
 });

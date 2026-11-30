@@ -23,7 +23,7 @@ export interface RiskFacts {
 }
 
 /** The flags that make a change high risk when no second agent reviewed it. */
-const RISK_RAISING: ReadonlySet<FlagKind> = new Set(["checks_off", "tests_deleted", "new_packages", "ci"]);
+const RISK_RAISING: ReadonlySet<FlagKind> = new Set(["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes"]);
 
 const SENSITIVE: ReadonlySet<TouchKind> = new Set(["dependencies", "migrations", "ci", "infrastructure", "secrets", "sign_in"]);
 

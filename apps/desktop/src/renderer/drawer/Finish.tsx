@@ -3,8 +3,9 @@
 // refusal or why Open PR is off; Discard asks in place first. After a finish: how the item ended.
 // Each action is a change outside the worktree that the engine runs on this click; its result
 // comes back as item updates. Engine and repo text (paths, branches, URLs, git's words) is text only.
-import type { FinishAction, ItemRecord, Setup } from "@tokama/core";
+import type { FinishAction, FlagKind, ItemRecord, Setup } from "@tokama/core";
 import { useEffect, useRef, useState } from "react";
+import { FlagsLine } from "./FlagsBlock.js";
 import { baseBranchOf, finishView, type FinishRow, prPushNote, prUnavailable, type Rich } from "./finish-view.js";
 import { Button } from "../ui/Button.js";
 import { FinishSplit } from "../ui/FinishSplit.js";
@@ -32,6 +33,8 @@ const TEXT = {
   readCopy: "Read copy",
   why: "Why it is here",
   openFolder: "Open the folder",
+  beforeLeaves: "Before it leaves the branch",
+  reviewDiff: "Review the diff",
 } as const;
 
 export interface FinishProps {
@@ -49,6 +52,10 @@ export interface FinishProps {
   readonly buttonElsewhere?: boolean | undefined;
   /** Open the folder of the read copy Tokama kept for this repo. */
   readonly onOpenCopy?: ((repoId: string) => void) | undefined;
+  /** A flag above the buttons: the Diff tab cut to it. Without it the flags are plain words. */
+  readonly onShowFlag?: ((flag: FlagKind) => void) | undefined;
+  /** "Review the diff" beside the flags: the Diff tab. */
+  readonly onShowDiff?: (() => void) | undefined;
 }
 
 /** Marks the button that opens the Discard question, so closing the question can give focus back to it. */
@@ -71,7 +78,7 @@ export function Text({ parts, codeClass = "mono" }: { readonly parts: Rich; read
   );
 }
 
-export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy }: FinishProps) {
+export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy, onShowFlag, onShowDiff }: FinishProps) {
   const [confirming, setConfirming] = useState(askDiscard !== undefined);
   const keep = useRef<HTMLButtonElement>(null);
   const view = finishView(item, setup);
@@ -248,6 +255,19 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
   const pr = view.rows.find((row) => row.action === "pull_request");
   return (
     <section className="finish" aria-label={TEXT.finish}>
+      {/* The last look before the work leaves its branch: the flags again, never a block on the buttons. */}
+      <FlagsLine
+        change={item.change}
+        label={TEXT.beforeLeaves}
+        onSelect={onShowFlag}
+        extra={
+          onShowDiff === undefined ? undefined : (
+            <Button variant="link" onClick={onShowDiff}>
+              {TEXT.reviewDiff}
+            </Button>
+          )
+        }
+      />
       <div className="finish-bar">
         {buttonElsewhere !== true && <FinishButton item={item} setup={setup} busy={busy} onFinish={onFinish} onAcceptChanges={onAcceptChanges} onAskDiscard={() => setConfirming(true)} />}
         <p className="finish-head">

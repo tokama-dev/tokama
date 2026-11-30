@@ -36,6 +36,10 @@ export interface ResultRow {
   readonly label: string;
   readonly mark?: Mark;
   readonly text: string;
+  /** The words "check commands" in the text open the Checks tab, where the commands Tokama ran are. */
+  readonly checksLink?: true;
+  /** A row that says no checks ran offers to add them, where the repo lists its check commands. */
+  readonly addChecks?: true;
   /** One line per repo, under the text: the repos read, and what was opened in each. */
   readonly repoLines?: readonly string[];
   /** A second line in mono: the commands that ran, the tool and model that reviewed. */
@@ -142,17 +146,18 @@ function checkedRow(item: ItemRecord, described: boolean): ResultRow | undefined
   const checks = checksOf(item);
   const latest = checkAttempts(item);
   if (checks !== undefined) {
-    const counts = `${checks.passed} of ${checks.total} ${checks.total === 1 ? "check" : "checks"} passed`;
+    // What is counted is check commands (a test command, a lint command), not test cases.
+    const counts = `${checks.passed} of ${checks.total} ${checks.total === 1 ? "check command" : "check commands"} passed`;
     if (checks.passed < checks.total) {
       const failed = latest.flatMap(({ attempt }) => attempt.checks).find((check) => !check.passed);
       const why = failed === undefined ? undefined : `${failed.command} ${failed.exitCode === null ? "stopped by a signal" : `exit ${failed.exitCode}`}`;
-      return { key: "checked", label, mark: MARKS.fail, text: counts, ...(why !== undefined && { detail: why }) };
+      return { key: "checked", label, mark: MARKS.fail, text: counts, checksLink: true, ...(why !== undefined && { detail: why }) };
     }
     // The checks that decided it ran again after a failure: "on attempt 3 of 3".
     const last = latest.reduce((best, entry) => (entry.attempt.attempt > best.attempt.attempt ? entry : best));
     const retried = last.attempt.attempt > 1 ? `, on attempt ${last.attempt.attempt}${last.step.maxAttempts === undefined ? "" : ` of ${last.step.maxAttempts}`}` : "";
     const commands = [...new Set(latest.flatMap(({ attempt }) => attempt.checks.map((check) => check.command)))];
-    return { key: "checked", label, mark: MARKS.ok, text: `${counts}${retried}`, detail: commands.join(" · ") };
+    return { key: "checked", label, mark: MARKS.ok, text: `${counts}${retried}`, checksLink: true, detail: commands.join(" · ") };
   }
   if (!described) return undefined;
   if (item.kind === "investigation") {
@@ -271,7 +276,7 @@ function changedRow(item: ItemRecord, described: boolean): ResultRow | undefined
 }
 
 /** How far to trust the change: low, or high or not rated with their reasons. An item that changed nothing has no row. */
-function riskRow(item: ItemRecord): ResultRow | undefined {
+export function riskRow(item: Pick<ItemRecord, "risk" | "change">): ResultRow | undefined {
   const words = riskWords(item);
   if (words === undefined) return undefined;
   const mark = words.level === "low" ? undefined : RISK_MARKS[words.level];

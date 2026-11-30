@@ -134,7 +134,7 @@ flow(
     await card.getByRole("button", { name: "Finish, keep the answer" }).click();
     const result = drawer(page).locator(".result-card");
     await result.waitFor();
-    expect(await result.locator(".rc-label").textContent()).toBe("Done · no change needed");
+    expect(await result.locator(".rc-main .rc-label").textContent()).toBe("Done · no change needed");
     expect(await result.locator(".rc-headline").innerText()).toBe("About half a day: the list query already streams, so export is one new endpoint and one test file.");
     // The worktree is removed right after the item ends: the card says so once that is recorded.
     await expect

@@ -80,7 +80,7 @@ describe("riskWords", () => {
       "changes dependencies and no second agent reviewed",
       "more than 150 changed lines and no second agent reviewed",
       "the checks passed only on the last allowed attempt and no second agent reviewed",
-      "checks switched off, tests deleted, new packages or CI changed, and no second agent reviewed",
+      "flagged changes, with no second agent's review",
       "more than 30 files or 800 changed lines",
     ]);
     expect(reasons.map((reason) => riskWords(rated({ level: "high", reasons: [reason] }, DEPENDENCIES))?.first)).toEqual([
@@ -89,9 +89,23 @@ describe("riskWords", () => {
       "changes dependencies, no review",
       "large change, no review",
       "checks passed on the last attempt, no review",
-      "flagged change, no review",
+      "flagged changes, no review",
       "very large change",
     ]);
+  });
+
+  it("names the flags that raise the risk in the reason, and only those", () => {
+    const flagged: ChangeSummary = {
+      files: 6,
+      flags: [
+        { kind: "checks_off", count: 2, paths: ["src/receipt/format.js"], more: 0 },
+        { kind: "new_packages", count: 1, paths: ["package.json"], more: 0, names: ["left-pad 1.3.0"] },
+        { kind: "tests_edited", count: 1, paths: ["src/receipt/format.test.js"], more: 0 },
+      ],
+    };
+    const words = riskWords(rated({ level: "high", reasons: ["flagged_no_review"] }, flagged))!;
+    expect(words.shown).toEqual(["checks switched off and a new package, with no second agent's review"]);
+    expect(words.first).toBe("checks switched off and a new package, no review");
   });
 
   it("says why a change was not rated, from the change itself", () => {

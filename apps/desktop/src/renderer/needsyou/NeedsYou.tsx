@@ -4,10 +4,14 @@
 // command as the drawer. The title opens the drawer. A step you approve shows the first lines of
 // what its agent wrote. Engine text (titles, questions, summaries, names, agent output) is
 // rendered as React text only.
-import type { ItemRecord, Setup } from "@tokama/core";
+import type { Decision, ItemRecord, Setup } from "@tokama/core";
 import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
+import { flagsView, ROW_FLAGS_SHOWN } from "../../shared/flag-words.js";
 import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
+import { checkedRow } from "../drawer/measured-view.js";
+import { FlagLine } from "../ui/FlagList.js";
+import { StatusMark } from "../ui/status.js";
 import { PlanCard, PlanFallback } from "../drawer/PlanSummary.js";
 import { DecisionChoices } from "../drawer/DecisionChoices.js";
 import { NoChangeFacts } from "../drawer/NoChangeFacts.js";
@@ -46,6 +50,9 @@ const TEXT = {
   started: (since: string) => `started ${since}`,
   waits: (waits: string) => `waits ${waits}`,
   review: "Review the diff",
+  flags: "Flags",
+  noFlags: "no flags",
+  noFlagsFound: "no flags found · not all scanned",
   readPlan: "Read the plan",
   readOutput: "Read the output",
 } as const;
@@ -135,6 +142,22 @@ export function NeedsYou(props: NeedsYouProps) {
 
 function LoadFailure({ message, text, onRetry }: { readonly message: string; readonly text: string; readonly onRetry: () => void }) {
   return <ErrorRetry title={text} detail={message} onRetry={onRetry} />;
+}
+
+/** After the size of a commit row: its check commands, then the flags that raise the risk by name and the rest as a count, or "no flags". */
+function RowFlags({ item, decision }: { readonly item: ItemRecord; readonly decision: Decision }) {
+  const checks = checkedRow(item, decision);
+  const view = flagsView(item.change, ROW_FLAGS_SHOWN);
+  return (
+    <div className="nr-flags">
+      <p className="nr-checks">
+        <StatusMark status={checks.mark ?? "unknown"} />
+        {checks.text}
+      </p>
+      {view !== undefined && view.total > 0 && <FlagLine flags={view.shown} more={view.more} label={`${TEXT.flags}: ${item.title}`} />}
+      {view !== undefined && view.total === 0 && <p className="nr-muted">{view.notes.length === 0 ? TEXT.noFlags : TEXT.noFlagsFound}</p>}
+    </div>
+  );
 }
 
 function NoticeLine({ notice }: { readonly notice: Notice }) {
@@ -287,6 +310,7 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
       )}
       {decision !== undefined && <NoChangeFacts item={item} decision={decision} />}
       {diff !== undefined && <ChangedFiles state={diff} context={item.title} />}
+      {decision?.hasDiff === true && decision.proposes !== "no_change" && <RowFlags item={item} decision={decision} />}
       {plan === undefined && notice !== undefined && <NoticeLine notice={notice} />}
       {plan === undefined && decision !== undefined && (
         <DecisionChoices

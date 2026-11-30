@@ -13,6 +13,7 @@ export const sampleFlagFiles: Partial<Record<FlagKind, Readonly<Record<string, r
   checks_off: { "src/sync/worker.ts": [45] },
   tests_skipped: { "src/sync/worker.test.ts": [94] },
   tests_edited: { "src/sync/worker.test.ts": null },
+  deps: { "package.json": null, "pnpm-lock.yaml": null },
   outside_plan: { "docs/sync-dashboard.png": null, "fixtures/warehouses.json": null },
 };
 
@@ -835,6 +836,7 @@ function rawItems(now: number): RawItem[] {
       createdAt: ago(now, 9),
       cardLine: "Commit this change?",
       change: quickChangeSummary,
+      risk: { level: "high", reasons: ["no_review_large", "flagged_no_review", "very_large"] },
       decision: {
         id: DIFF_DECISION_ID,
         askedAt: ago(now, 7),
@@ -850,7 +852,13 @@ function rawItems(now: number): RawItem[] {
           { id: "stop", label: "Stop" },
         ],
       },
-      steps: steps(workflows.quickChange, ["needs_you"], { 0: "waits for you" }).map((step) => ({ ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [] }] })),
+      // Tokama ran the repo's check commands on the staged files before it asked.
+      steps: steps(workflows.quickChange, ["needs_you"], { 0: "waits for you" }).map((step) => ({
+        ...step,
+        runs: 1,
+        maxAttempts: 3,
+        attempts: [{ attempt: 1, result: "passed", checks: ["pnpm test", "pnpm lint"].map((command) => ({ command, passed: true, exitCode: 0 })) }],
+      })),
     },
     {
       ...base,
@@ -1343,6 +1351,33 @@ export const failedDiff = {
   moreFiles: 0,
   cut: false,
   worktree: { repoId: "orders-api", dir: ".tokama/wt/00000009", branch: "tokama/00000009", baseCommit: "3c1e8d0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d40" },
+};
+
+/** What the HTTP client upgrade committed: the two dependency files its `deps` flag counts. */
+export const dependencyDiff = {
+  files: [
+    {
+      path: "package.json",
+      status: "modified",
+      added: 1,
+      removed: 1,
+      binary: false,
+      cut: false,
+      hunks: [{ header: "@@ -14,7 +14,7 @@", lines: ['   "dependencies": {', '-    "http-client": "^4.2.0",', '+    "http-client": "^4.7.0",', '     "zod": "^4.1.0"'] }],
+    },
+    {
+      path: "pnpm-lock.yaml",
+      status: "modified",
+      added: 2,
+      removed: 2,
+      binary: false,
+      cut: false,
+      hunks: [{ header: "@@ -210,8 +210,8 @@", lines: ["   http-client@4.2.0:", "-    resolution: {integrity: sha512-sample42}", "+    resolution: {integrity: sha512-sample47}", "   zod@4.1.0:"] }],
+    },
+  ],
+  moreFiles: 0,
+  cut: false,
+  worktree: { repoId: "orders-api", dir: ".tokama/wt/00000015", branch: "tokama/00000015", baseCommit: "9d3b7a1c5e8f2a4b6c0d1e3f5a7b9c2d4e6f8a10" },
 };
 
 const HISTORY_WORK = ["Tidy the logs", "Add a health check", "Rename the status enum", "Pin the Node version", "Speed up the build", "Fix a flaky test", "Drop an unused flag", "Retry the webhook"];

@@ -7,8 +7,8 @@
 // questions, the cloud summary, step details, agent output, check output and transcripts) is
 // rendered as React text only. While the item runs, the header shows the live activity line (who
 // works, the latest action, the time) beside the state line, and every item shows its step track.
-import type { CommandErrorCode, Decision, FinishAction, ItemRecord, ItemUsage, Setup } from "@tokama/core";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { CommandErrorCode, Decision, FinishAction, FlagKind, ItemRecord, ItemUsage, Setup } from "@tokama/core";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
 import { AgentLabel } from "../agent/AgentLabel.js";
 import { agentInfo } from "../agent/agent-info.js";
@@ -27,6 +27,7 @@ import { cardOffersStop, inTextField } from "./DecisionChoices.js";
 import { After, NeedsYou } from "./DecisionCard.js";
 import { DiffTab, type DiffState } from "../ui/DiffView.js";
 import { useDecisionDiff } from "./useDecisionDiff.js";
+import { FlagFilter } from "./FlagFilter.js";
 import { ItemDiffTab } from "./ItemDiffTab.js";
 import { showsChange, type ItemDiffState } from "./item-diff-view.js";
 import { useItemDiff } from "./useItemDiff.js";
@@ -166,6 +167,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [tab, setTab] = useState<Tab>("Steps");
+  // The flag the Diff tab is cut to; one at a time, ended by its chip, Escape or another question.
+  const [flag, setFlag] = useState<FlagKind | undefined>(undefined);
   // Discard… from the Finish button in the full view's header: each ask opens the question below the card.
   const [discardAsks, setDiscardAsks] = useState(0);
   const drawer = useRef<HTMLElement>(null);
@@ -187,6 +190,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     setConfirmingStop(false);
     setBusy(false);
     setTab("Steps");
+    setFlag(undefined);
     setDiscardAsks(0);
     setLogOf(undefined);
     setNotesOf(undefined);
@@ -310,8 +314,10 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const changeAsked = item?.state === "needs_you" && item.decision?.hasDiff === true ? item.decision.id : undefined;
   const openedOn = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (changeAsked !== undefined && openedOn.current !== changeAsked) setTab("Diff");
-    else if (changeAsked === undefined && openedOn.current !== undefined) setTab((current) => (current === "Diff" ? "Steps" : current));
+    if (changeAsked !== undefined && openedOn.current !== changeAsked) {
+      setTab("Diff");
+      setFlag(undefined);
+    } else if (changeAsked === undefined && openedOn.current !== undefined) setTab((current) => (current === "Diff" ? "Steps" : current));
     openedOn.current = changeAsked;
   }, [changeAsked]);
   // Only a new ask counts: a drawer that opens later does not jump to Diff for an old one.
@@ -322,6 +328,18 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   }, [diffAsked]);
   const diff = useDecisionDiff(bridge, itemId, item?.state === "needs_you" ? item.decision : undefined);
   const change = useItemDiff(bridge, item);
+  // The flag the Diff tab is cut to, when the change still has it. The unfiltered change above stays the one
+  // that decides the tabs and how many files there are; the cut is asked for with its own call.
+  const activeFlag = flag === undefined ? undefined : item?.change?.flags?.find((candidate) => candidate.kind === flag);
+  const cutKind = activeFlag?.kind;
+  const flaggedDiff = useDecisionDiff(bridge, itemId, cutKind === undefined || item?.state !== "needs_you" ? undefined : item.decision, cutKind);
+  const flaggedChange = useItemDiff(bridge, cutKind === undefined ? undefined : item, cutKind);
+  const clearFlag = useCallback(() => setFlag(undefined), []);
+  const showFlag = (kind: FlagKind) => {
+    setFlag(kind);
+    setTab("Diff");
+    document.getElementById(tabId("Diff"))?.focus();
+  };
   // A step you approve shows what its agent wrote, from the latest attempt, for each new question.
   const approval = item?.state === "needs_you" && item.decision?.kind === "plan_approval" ? item.decision : undefined;
   // The full view's decision bar has no room for the output: each new question to approve one,
@@ -362,6 +380,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const [editingSetup, setEditingSetup] = useState(false);
   const failedSetup = item?.decision?.setupFailed;
   const editableRepo = failedSetup === undefined ? undefined : setup?.repos.find((repo) => repo.id === item?.repoIds[0] && repo.sample !== true && repo.setup === failedSetup.command);
+  // "Add checks in Settings › Repos" opens the same dialog on the item's repo; a sample repo has none to edit.
+  const checkedRepo = setup?.repos.find((repo) => repo.id === item?.repoIds[0] && repo.sample !== true);
   // The card of a question that offers Stop has its own Stop button; the action row's would be a second one.
   const cardHasStop = item?.state === "needs_you" && item.decision !== undefined && cardOffersStop(item.decision);
   const changedFiles = diff?.kind === "loaded" && diff.diff.files.length + diff.diff.moreFiles > 0;
@@ -478,6 +498,10 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onShowDiff={showTab("Diff")}
           onShowChecks={item.decision?.setupFailed?.when === "checks" ? showTab("Checks") : undefined}
           onEditSetup={editableRepo === undefined ? undefined : () => setEditingSetup(true)}
+          onShowChecksTab={showTab("Checks")}
+          onAddChecks={checkedRepo === undefined ? undefined : () => setEditingSetup(true)}
+          onShowFlag={showFlag}
+          selectedFlag={cutKind}
           onChoose={resolve}
         />
       )}
@@ -493,6 +517,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           columns={expanded?.wide === true}
           onReadMore={(stepIndex) => showStopped("Output", stepIndex)}
           onRead={(stepIndex) => (onRead === undefined ? showStopped("Output", stepIndex) : onRead(stepIndex))}
+          onShowChecks={showTab("Checks")}
+          onShowFlag={showFlag}
           onStartFrom={onStartFrom}
         />
       )}
@@ -508,6 +534,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           {...(onCheckAgain !== undefined && { onCheckAgain })}
           onFinish={finishWith(item)}
           onAcceptChanges={acceptChanges(item)}
+          onShowFlag={showFlag}
+          onShowDiff={showTab("Diff")}
         />
       )}
 
@@ -528,22 +556,30 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
                 ) : shown === "Log" ? (
                   <LogTab bridge={bridge} item={item} usage={usage} setup={setup} full={full} focus={logOf} />
                 ) : change !== undefined ? (
-                  <ItemDiffTab
-                    item={item}
-                    state={change}
-                    baseBranch={setup?.repos.find((repo) => repo.id === item.repoIds[0])?.baseBranch}
-                    layout={expanded === undefined ? "drawer" : expanded.wide ? "wide" : "narrow"}
-                    onExpand={expandTo?.("Diff")}
-                  />
+                  <>
+                    {activeFlag !== undefined && <FlagFilter flag={activeFlag} files={item.change?.files ?? 0} onClear={clearFlag} />}
+                    <ItemDiffTab
+                      item={item}
+                      state={activeFlag !== undefined && flaggedChange !== undefined ? flaggedChange : change}
+                      cut={cutKind}
+                      baseBranch={setup?.repos.find((repo) => repo.id === item.repoIds[0])?.baseBranch}
+                      layout={expanded === undefined ? "drawer" : expanded.wide ? "wide" : "narrow"}
+                      onExpand={expandTo?.("Diff")}
+                    />
+                  </>
                 ) : diff !== undefined ? (
+                  <>
+                    {activeFlag !== undefined && <FlagFilter flag={activeFlag} files={item.change?.files ?? 0} onClear={clearFlag} />}
                   <DiffTab
-                    key={item.decision?.id}
-                    state={diff}
+                    key={`${item.decision?.id}\n${cutKind ?? ""}`}
+                    state={activeFlag !== undefined && flaggedDiff !== undefined ? flaggedDiff : diff}
+                    flagKind={cutKind}
                     baseBranch={setup?.repos.find((repo) => repo.id === item.repoIds[0])?.baseBranch}
                     layout={expanded === undefined ? "drawer" : expanded.wide ? "wide" : "narrow"}
                     onExpand={expandTo?.("Diff")}
                     by={full && decisionInfo !== undefined ? <AgentLabel info={decisionInfo} onOpen={onOpenAgent} /> : undefined}
                   />
+                  </>
                 ) : null}
               </div>
             </>
@@ -562,7 +598,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           )}
         </>
       )}
-      {editingSetup && editableRepo !== undefined && <RepoDialog bridge={bridge} repo={editableRepo} onClose={() => setEditingSetup(false)} />}
+      {editingSetup && checkedRepo !== undefined && <RepoDialog bridge={bridge} repo={checkedRepo} onClose={() => setEditingSetup(false)} />}
     </section>
   );
 }
