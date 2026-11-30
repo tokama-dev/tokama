@@ -80,6 +80,8 @@ export const ITEM_IDS = {
   askReposRunning: "item_1a2b3c4d-001a-4a1b-8c1d-00000000001a",
   /** An Ask item over three repos that you stopped: its worktree is left, and the read copy of payments-api, which the agent changed. */
   askReposStopped: "item_1a2b3c4d-001b-4a1b-8c1d-00000000001b",
+  /** A done Plan and build task whose Build ran three times and Review twice: the card sums up the whole item, and the attempts show how it got there. */
+  wholeItem: "item_1a2b3c4d-001c-4a1b-8c1d-00000000001c",
 } as const;
 
 const agents = {
@@ -368,7 +370,8 @@ function withTimes(item: RawItem, now: number, waits: Readonly<Record<number, nu
   const steps = item.steps.map((step, index) => {
     const attempts: RawAttempt[] = (step.attempts ?? (step.state === "passed" ? [{ attempt: 1, result: "passed", checks: [] }] : [])).map((attempt, n) => {
       const durationMs = Math.round(plan[index]![n]! * scale);
-      const timed = { ...attempt, startedAt: at, endedAt: at + durationMs, durationMs };
+      // An attempt that has its own times keeps them: an item that went round a review loop ran its steps in turns.
+      const timed = typeof attempt["startedAt"] === "number" ? attempt : { ...attempt, startedAt: at, endedAt: at + durationMs, durationMs };
       first ??= at;
       at += durationMs + 5_000;
       return timed;
@@ -389,6 +392,58 @@ function withTimes(item: RawItem, now: number, waits: Readonly<Record<number, nu
   });
   const waited = Object.values(waits).reduce((sum, ms) => sum + Math.round(ms * scale), 0);
   return { ...item, steps, ...(ended && first !== undefined && { durationMs: at - 5_000 - first - waited }) };
+}
+
+/**
+ * The attempts of the whole-item sample, by step, with their own times: Build ran three times (the
+ * first failed its checks, the third followed the reviewer's change) and Review twice, so the
+ * attempts are not in the order of the steps. Run checks ran after each Build attempt.
+ */
+function wholeItemAttempts(now: number) {
+  const said = (headline: string, extra: Record<string, unknown> = {}) => ({ source: "headline", headline, points: [], morePoints: 0, bodyBytes: 120, ...extra });
+  const check = (command: string, passed: boolean) => ({ command, passed, exitCode: passed ? 0 : 1 });
+  const passing = ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => check(command, true));
+  const timed = (startedAgo: number, minutes: number) => ({ startedAt: ago(now, startedAgo), endedAt: ago(now, startedAgo - minutes), durationMs: minutes * MINUTE });
+  return [
+    [{ attempt: 1, result: "passed", why: "first", checks: [], ...timed(238, 4), said: said("A plan with 2 choices: the state mark on the Finish line, and the write-up button filled.") }],
+    [
+      { attempt: 1, result: "passed", why: "first", checks: [], ...timed(232, 6), said: said("Added the state mark to the Finish line, with tests."), delta: { files: 5, added: 48, removed: 10 } },
+      {
+        attempt: 2,
+        result: "passed",
+        why: "checks_failed",
+        checks: [],
+        ...timed(216, 3),
+        said: said("The Finish line shows its state mark, with tests.", { since: "Fixed the type error in finish-view.test.ts." }),
+        delta: { files: 1, added: 3, removed: 2 },
+      },
+      {
+        attempt: 3,
+        result: "passed",
+        why: "changes_requested",
+        checks: [],
+        ...timed(200, 3),
+        said: said("The Finish line shows its state mark, and the write-up button keeps its fill.", { since: "Kept the write-up button filled; one test added." }),
+        delta: { files: 2, added: 7, removed: 3 },
+      },
+    ],
+    [
+      { attempt: 1, result: "failed", detail: "`pnpm typecheck` exited 1.", checks: [check("pnpm typecheck", false), check("pnpm lint", true)], ...timed(226, 1) },
+      { attempt: 2, result: "passed", checks: passing, ...timed(213, 1) },
+      { attempt: 3, result: "passed", checks: passing, ...timed(196, 1) },
+    ],
+    [
+      {
+        attempt: 1,
+        result: "failed",
+        detail: "The reviewer asked for changes.",
+        checks: [],
+        ...timed(210, 2),
+        said: said("One change is needed: the write-up button loses its fill.", { review: { mustFix: [{ where: "apps/desktop/src/renderer/drawer/ResultCard.tsx", what: "the write-up button loses its fill when there is no commit" }], moreMustFix: 0 } }),
+      },
+      { attempt: 2, result: "passed", checks: [], ...timed(193, 2), said: said("The change is complete and approved.") },
+    ],
+  ];
 }
 
 /** What the Quick fix item's agent said: a headline and three points. */
@@ -792,6 +847,29 @@ function rawItems(now: number): RawItem[] {
       // Small, checked, nothing sensitive and no review step: low.
       change: { files: 2, added: 14, removed: 3, touches: [{ kind: "tests_added", files: 1 }] },
       risk: { level: "low", reasons: ["small_checked"] },
+      finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api" },
+    },
+    {
+      ...base,
+      id: ITEM_IDS.wholeItem,
+      kind: "task",
+      workflowId: workflows.planAndBuild.id,
+      title: "Keep the write-up button filled",
+      text: "The write-up button on the result card loses its fill when an item has no commit. Keep it filled, and show the state mark on the Finish line.",
+      repoIds: ["orders-api"],
+      privacy: "local_and_cloud",
+      state: "done",
+      createdAt: ago(now, 240),
+      cardLine: "commit 7c1d2e4 · tokama/0000001c",
+      steps: steps(workflows.planAndBuild, ["passed", "passed", "passed", "passed"]).map((step, index) => ({ ...step, attempts: wholeItemAttempts(now)[index] })),
+      outcome: {
+        kind: "done",
+        detail: "Committed 7c1d2e4a9b3f on tokama/0000001c.",
+        commits: [{ repoId: "orders-api", commit: "7c1d2e4a9b3f6a5f4e3d2c1b0a9f8e7d6c5b4a39", branch: "tokama/0000001c" }],
+        at: ago(now, 185),
+      },
+      change: { files: 5, added: 55, removed: 10, touches: [{ kind: "tests_added", files: 2 }] },
+      risk: { level: "low", reasons: ["small_checked_reviewed"] },
       finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api" },
     },
     {

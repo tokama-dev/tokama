@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SaidSchema } from "../../kernel/schemas/index.js";
-import { extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, saidOf } from "./headline.js";
+import { extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, saidOf, WHOLE_RULE } from "./headline.js";
 import * as RULES from "./testing/rules-text.js";
 import { parseHeadline } from "./summary.js";
 import { VERDICT_RULE } from "./verdict.js";
@@ -13,6 +13,7 @@ const none = { approvesText: false, lastOfDocument: false };
 describe("the rules as written", () => {
   it.each([
     ["HEADLINE_RULE", HEADLINE_RULE, RULES.HEADLINE],
+    ["WHOLE_RULE", WHOLE_RULE, RULES.WHOLE],
     ["NO_CHANGE_RULE", NO_CHANGE_RULE, RULES.NO_CHANGE],
     ["PLAN_RULE", PLAN_RULE, RULES.PLAN],
     ["REVIEWER_HEADLINE_RULE", REVIEWER_HEADLINE_RULE, RULES.REVIEWER_HEADLINE],
@@ -29,6 +30,37 @@ describe("HEADLINE_RULE", () => {
     expect(HEADLINE_RULE).toContain("HEADLINE: <one line, at most 140 characters");
     expect(HEADLINE_RULE).toContain("up to 3 such lines, each at most 160 characters");
     expect(HEADLINE_RULE).toContain("READ: yes");
+  });
+});
+
+describe("WHOLE_RULE and saidOf: the SINCE line", () => {
+  const reply = "Text.\nHEADLINE: Adds the export route.\nSINCE: Fixed the date range.";
+  const asked = { ...none, sinceAsked: true };
+
+  it("keeps the points and the read flag of HEADLINE_RULE and asks for the whole change and the SINCE line", () => {
+    expect(WHOLE_RULE).toContain("what the whole change does now");
+    expect(WHOLE_RULE).toContain("SINCE: <one line, at most 160 characters");
+    expect(WHOLE_RULE).toContain("POINT: <optional; up to 3");
+    expect(WHOLE_RULE).toContain("READ: yes");
+    expect(HEADLINE_RULE).not.toContain("SINCE");
+  });
+
+  it("records the line only when the attempt was asked for it", () => {
+    expect(saidOf(parseHeadline(reply, false, "whole"), asked)).toMatchObject({ headline: "Adds the export route.", since: "Fixed the date range." });
+    expect(saidOf(parseHeadline(reply, false, "whole"), none)).not.toHaveProperty("since");
+    expect(saidOf(parseHeadline("Text.\nHEADLINE: Adds the export route."), asked)).not.toHaveProperty("since");
+  });
+
+  it("reads the label only for a step that edits, and cuts the line to 160 characters", () => {
+    expect(saidOf(parseHeadline(reply), asked)).not.toHaveProperty("since");
+    const long = saidOf(parseHeadline(`HEADLINE: A.\nSINCE: ${"x".repeat(300)}`, false, "whole"), asked);
+    expect(long?.since).toHaveLength(160);
+    expect(SaidSchema.safeParse(long).success).toBe(true);
+  });
+
+  it("stays prose when a SINCE line is not in the block", () => {
+    const prose = "Since: the cache was cold, so I warmed it.\n\nMore text.\n\nHEADLINE: Warmed the cache.";
+    expect(saidOf(parseHeadline(prose, false, "whole"), asked)).not.toHaveProperty("since");
   });
 });
 

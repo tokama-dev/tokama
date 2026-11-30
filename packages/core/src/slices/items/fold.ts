@@ -170,7 +170,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (next.currentStepId !== target.id || target.state !== "running") return fail(`step ${target.id} is not running`);
       if (openAttempt(next) !== undefined) return fail("an attempt is still running");
       if (event.attempt !== target.attempts.length + 1) return fail(`expected attempt ${target.attempts.length + 1}, got ${event.attempt}`);
-      target.attempts.push({ attempt: event.attempt, startedAt: event.at, processes: [], checks: [], ...(target.stoppedAtStart !== undefined && { stopped: target.stoppedAtStart }) });
+      target.attempts.push({ attempt: event.attempt, startedAt: event.at, ...(event.why !== undefined && { why: event.why }), processes: [], checks: [], ...(target.stoppedAtStart !== undefined && { stopped: target.stoppedAtStart }) });
       delete target.stoppedAtStart;
       break;
     }
@@ -236,6 +236,8 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (event.transcriptBytes !== undefined) running.transcriptBytes = event.transcriptBytes;
       if (event.said !== undefined) running.said = event.said;
       if (event.opened !== undefined) running.opened = event.opened;
+      if (event.endTree !== undefined) running.endTree = event.endTree;
+      if (event.delta !== undefined) running.delta = event.delta;
       if (event.outputCut !== undefined) running.outputCut = event.outputCut;
       if (event.tree !== undefined) {
         if (event.result !== "passed") return fail("tree is given only on a passed attempt");

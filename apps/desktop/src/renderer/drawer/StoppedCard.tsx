@@ -2,8 +2,10 @@
 // why Tokama stopped, then the decision's buttons and a link to the agent's notes. In the drawer
 // each label sits above its content; in the full view it is the pinned bar, labels in a column on
 // the left and the buttons on the right. The agent's words are React text only.
-import type { Decision, ItemRecord, Setup } from "@tokama/core";
+import type { Decision, ItemRecord, ItemUsage, Setup } from "@tokama/core";
 import type { TokamaBridge } from "../../shared/bridge.js";
+import { AttemptsBlock } from "./AttemptsBlock.js";
+import type { ChecksAt } from "./attempts-view.js";
 import { DecisionChoices } from "./DecisionChoices.js";
 import { stepAgent } from "./describe.js";
 import { shownAttempt } from "./OutputTab.js";
@@ -22,15 +24,18 @@ export interface StoppedCardProps {
   readonly bridge: TokamaBridge;
   readonly item: ItemRecord;
   readonly setup: Setup | undefined;
+  readonly usage: ItemUsage | undefined;
   readonly decision: Decision & { readonly stopped: NonNullable<Decision["stopped"]> };
   readonly busy: boolean;
   readonly full: boolean;
   readonly onChoose: (decision: Decision, choice: string, note?: string) => void;
   /** The link: the Output tab on the step's attempt, or the Log tab. */
   readonly onShow: (to: "Output" | "Log", stepIndex: number) => void;
+  /** A cell of the checks grid: the Checks tab with that attempt open. */
+  readonly onShowChecksAt: (at: ChecksAt) => void;
 }
 
-export function StoppedCard({ bridge, item, setup, decision, busy, full, onChoose, onShow }: StoppedCardProps) {
+export function StoppedCard({ bridge, item, setup, usage, decision, busy, full, onChoose, onShow, onShowChecksAt }: StoppedCardProps) {
   const { stopped, stepIndex } = decision;
   const step = item.steps[stepIndex];
   const agent = step?.agentId === undefined ? undefined : stepAgent(step, setup?.agents ?? []).name;
@@ -73,6 +78,8 @@ export function StoppedCard({ bridge, item, setup, decision, busy, full, onChoos
             <dd>{stopped.why}</dd>
           </div>
         </dl>
+        {/* Closed in both sizes: in the full view this card is the pinned bar, and open attempts would fill the window. */}
+        <AttemptsBlock item={item} setup={setup} usage={usage} full={false} onShowChecksAt={onShowChecksAt} />
       </div>
       <div className="stopped-actions">
         <DecisionChoices key={decision.id} decision={decision} busy={busy} danger="stop" onChoose={(choice, note) => onChoose(decision, choice, note)} />

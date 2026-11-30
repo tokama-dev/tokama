@@ -6,7 +6,7 @@
 // engine text, already cleaned of terminal control sequences by the engine, and shown as React
 // text only.
 import type { AttemptCheck, CheckState, ItemRecord, Setup } from "@tokama/core";
-import { useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { formatDuration } from "../format/duration.js";
 import { clock } from "../format/time.js";
@@ -67,6 +67,8 @@ export interface ChecksTabProps {
   readonly setup: Setup | undefined;
   /** The full view: wider boxes for the output. */
   readonly full: boolean;
+  /** Opens this step's attempt and focuses its line, again for each new `seq`: a cell of the result card's checks grid. */
+  readonly focus?: { readonly stepIndex: number; readonly attempt: number; readonly seq: number } | undefined;
 }
 
 const keyOf = ({ index, attempt }: StepAttempt) => `${index}:${attempt.attempt}`;
@@ -74,12 +76,28 @@ const keyOf = ({ index, attempt }: StepAttempt) => `${index}:${attempt.attempt}`
 /** An attempt has checks to show, or runs them now; one that ended without running any is only a line. */
 const hasChecks = ({ attempt }: StepAttempt): boolean => attempt.checks.length > 0 || attempt.setup !== undefined || attempt.result === undefined;
 
-export function ChecksTab({ bridge, item, setup, full }: ChecksTabProps) {
+export function ChecksTab({ bridge, item, setup, full, focus }: ChecksTabProps) {
   const steps = checkSteps(item, setup);
   const attempts = attemptsOf(item, steps);
   const openable = attempts.filter(hasChecks);
   const newest = openable.reduce<StepAttempt | undefined>((best, entry) => (best === undefined || (entry.attempt.startedAt ?? 0) >= (best.attempt.startedAt ?? 0) ? entry : best), undefined);
   const { open, update } = useOpenSections(`${item.id}:Checks`, newest === undefined ? [] : [keyOf(newest)]);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const [reveal, setReveal] = useState<{ readonly key: string; readonly seq: number } | undefined>(undefined);
+  const asked = focus?.seq;
+  const askedKey = focus === undefined ? undefined : `${focus.stepIndex}:${focus.attempt}`;
+  useEffect(() => {
+    if (asked === undefined || askedKey === undefined) return;
+    update((keys) => keys.add(askedKey));
+    setReveal({ key: askedKey, seq: asked });
+    // Only a new ask acts; `update` is new on every render.
+  }, [asked, askedKey]);
+  useLayoutEffect(() => {
+    if (reveal === undefined) return;
+    const button = buttons.current.get(reveal.key);
+    button?.scrollIntoView?.({ block: "start" });
+    button?.focus();
+  }, [reveal]);
   if (steps.length === 0) return <Placeholder>{TEXT.noChecks}</Placeholder>;
   if (attempts.length === 0) return <Placeholder>{TEXT.noAttempts(checkedStepName(item, steps[0]!))}</Placeholder>;
   return (
@@ -100,6 +118,10 @@ export function ChecksTab({ bridge, item, setup, full }: ChecksTabProps) {
             entry={entry}
             named={steps.length > 1}
             open={open.has(keyOf(entry))}
+            buttonRef={(button) => {
+              if (button === null) buttons.current.delete(keyOf(entry));
+              else buttons.current.set(keyOf(entry), button);
+            }}
             onToggle={() =>
               update((keys) => {
                 if (!keys.delete(keyOf(entry))) keys.add(keyOf(entry));
@@ -120,9 +142,10 @@ interface AttemptChecksProps {
   readonly named: boolean;
   readonly open: boolean;
   readonly onToggle: () => void;
+  readonly buttonRef: (button: HTMLButtonElement | null) => void;
 }
 
-function AttemptChecks({ bridge, item, setup, entry, named, open, onToggle }: AttemptChecksProps) {
+function AttemptChecks({ bridge, item, setup, entry, named, open, onToggle, buttonRef }: AttemptChecksProps) {
   const { index, step, attempt } = entry;
   // An attempt that waits on a setup that did not pass has not ended, and its checks never ran.
   const setupDown = attempt.setup?.passed === false;
@@ -152,6 +175,7 @@ function AttemptChecks({ bridge, item, setup, entry, named, open, onToggle }: At
       disabled={!ran}
       open={open}
       onToggle={onToggle}
+      buttonRef={buttonRef}
     >
       {() => <AttemptBody bridge={bridge} item={item} entry={entry} />}
     </Section>

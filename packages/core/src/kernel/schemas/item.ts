@@ -84,6 +84,8 @@ export const PullRequestUrlSchema = z
 /** The longest headline and point a step's agent can have in what it said. */
 export const MAX_HEADLINE_CHARS = 140;
 export const MAX_POINT_CHARS = 160;
+/** The longest "what this run changed" line of an agent's later attempt. */
+export const MAX_SINCE_CHARS = 160;
 /** The most points carried; the rest are only counted. */
 export const MAX_POINTS = 3;
 
@@ -149,6 +151,8 @@ export const SaidSchema = z.strictObject({
   /** The reply without its headline block, in UTF-8 bytes. */
   bodyBytes: z.int().nonnegative(),
   readMinutes: z.int().min(1).max(60).optional(),
+  /** From a step's second attempt on, when the agent was asked for it: what this run changed compared with the run before; then `headline` is about the whole change. Absent otherwise. */
+  since: z.string().min(1).max(MAX_SINCE_CHARS).optional(),
   /** The step changed nothing and its agent said no change is needed: its reply is the answer. Absent otherwise and in older records. */
   noChange: z.literal(true).optional(),
   /** Present exactly when the plan block was asked for and the step changed nothing: empty when the agent wrote none of it. Absent otherwise and in older records. */
@@ -254,6 +258,22 @@ export const StoppedSchema = z.strictObject({
   at: EpochMsSchema,
 });
 
+/** Why an attempt ran: the step's first run (a run that failed before does not count), after failed checks, after a setup whose output was sent to the agent, after the reviewer asked for changes, or after the engineer's Request changes. */
+export const ATTEMPT_WHYS = ["first", "checks_failed", "setup_failed", "changes_requested", "your_note"] as const;
+export const AttemptWhySchema = z.enum(ATTEMPT_WHYS);
+
+/**
+ * What an attempt changed in the files since the attempt before it (the first one: since the base
+ * commit), counted by Tokama from the two staged trees. `unreadable` says the lines were not
+ * counted: only binary files, or too many files; the counts are then absent, never 0.
+ */
+export const AttemptDeltaSchema = z.strictObject({
+  files: z.int().nonnegative(),
+  added: z.int().nonnegative().optional(),
+  removed: z.int().nonnegative().optional(),
+  unreadable: z.enum(["binary_only", "too_large"]).optional(),
+});
+
 /** One attempt of a step: one agent session plus its checks. */
 export const AttemptSummarySchema = z.strictObject({
   attempt: z.int().min(1),
@@ -274,6 +294,10 @@ export const AttemptSummarySchema = z.strictObject({
   said: SaidSchema.optional(),
   /** A line of the agent's output was too long for Tokama to read and was skipped; absent when none was. */
   outputCut: z.literal(true).optional(),
+  /** Why the attempt ran. */
+  why: AttemptWhySchema.optional(),
+  /** What the attempt changed since the attempt before; present on an attempt of a step that edits, when Tokama could read it. */
+  delta: AttemptDeltaSchema.optional(),
   checks: z.array(z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() })).max(20),
   /** The setup that ran before this attempt's checks (the latest run); never counted among `checks`. */
   setup: z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() }).optional(),
@@ -528,6 +552,8 @@ export type ItemOutcome = z.output<typeof ItemOutcomeSchema>;
 export type AttemptResult = z.output<typeof AttemptResultSchema>;
 export type RunFailure = z.output<typeof RunFailureSchema>;
 export type AttemptSummary = z.output<typeof AttemptSummarySchema>;
+export type AttemptWhy = z.output<typeof AttemptWhySchema>;
+export type AttemptDelta = z.output<typeof AttemptDeltaSchema>;
 export type Said = z.output<typeof SaidSchema>;
 export type PlanSummary = z.output<typeof PlanSummarySchema>;
 export type ReviewSaid = z.output<typeof ReviewSaidSchema>;

@@ -1,6 +1,6 @@
 import { type ChangeSummary, parseItemRecord, risk } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ago, sampleChangedItems, sampleHistory, sampleItems } from "./data.js";
+import { ago, ITEM_IDS, sampleChangedItems, sampleHistory, sampleItems } from "./data.js";
 
 const MINUTE = 60_000;
 
@@ -54,7 +54,7 @@ describe("sample items", () => {
 
   it("seed what the agents said, valid, in every size: points, a must-read plan and write-up, one line, first lines", () => {
     type Said = Record<string, unknown>;
-    const saids = [...sampleItems(BASE_NOW), ...sampleHistory(BASE_NOW, 5)].flatMap((item): Said[] => {
+    const saids = [...sampleItems(BASE_NOW).filter((item) => item.id !== ITEM_IDS.wholeItem), ...sampleHistory(BASE_NOW, 5)].flatMap((item): Said[] => {
       const parsed = parseItemRecord(item);
       expect(parsed.ok, `${item.id}: ${JSON.stringify(parsed.ok ? [] : parsed.error.issues)}`).toBe(true);
       const steps = item.steps as unknown as { attempts?: { said?: Said }[] }[];
@@ -77,7 +77,7 @@ describe("sample items", () => {
   });
 
   it("seed a change and the risk the engine's rules give it: low, high on dependencies and on flags, not rated for binary files", () => {
-    const rated = [...sampleItems(BASE_NOW), ...sampleChangedItems(BASE_NOW)].filter((item) => item["risk"] !== undefined);
+    const rated = [...sampleItems(BASE_NOW).filter((item) => item.id !== ITEM_IDS.wholeItem), ...sampleChangedItems(BASE_NOW)].filter((item) => item["risk"] !== undefined);
     expect(rated.map((item) => (item["risk"] as { level: string }).level).sort()).toEqual(["high", "high", "low", "not_rated"]);
     for (const item of rated) {
       const parsed = parseItemRecord(item);
@@ -87,6 +87,26 @@ describe("sample items", () => {
       const facts = { change: item["change"] as ChangeSummary, checked: checks.length > 0 && checks.every((check) => check.passed), lastVerdict: undefined, secondReview: false, lastAttempt: false };
       expect(risk(facts), item.id).toEqual(item["risk"]);
     }
+  });
+
+  it("seed an item that ran Build three times and Review twice, valid, with each attempt's reason, SINCE line and change", () => {
+    const whole = sampleItems(BASE_NOW).find((item) => item.id === ITEM_IDS.wholeItem)!;
+    const parsed = parseItemRecord(whole);
+    expect(parsed.ok, JSON.stringify(parsed.ok ? [] : parsed.error.issues)).toBe(true);
+    if (!parsed.ok) return;
+    const [plan, build, checks, review] = parsed.value.steps;
+    expect(build!.attempts!.map((attempt) => [attempt.why, attempt.said?.since !== undefined, attempt.delta?.files])).toEqual([
+      ["first", false, 5],
+      ["checks_failed", true, 1],
+      ["changes_requested", true, 2],
+    ]);
+    expect(plan!.attempts).toHaveLength(1);
+    expect(checks!.attempts!.map((attempt) => attempt.result)).toEqual(["failed", "passed", "passed"]);
+    expect(review!.attempts!.map((attempt) => attempt.result)).toEqual(["failed", "passed"]);
+    // The attempts keep the order they ran in, not the order of the steps: the second review ran before the third build.
+    const started = (step: typeof build, n: number) => step!.attempts![n]!.startedAt!;
+    expect(started(build, 1)).toBeLessThan(started(review, 0));
+    expect(started(review, 0)).toBeLessThan(started(build, 2));
   });
 
   it("keep their order and their offsets", () => {

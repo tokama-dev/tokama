@@ -210,7 +210,7 @@ describe("the commit approval card", () => {
 describe("the result card", () => {
   const done = { ...finishable, change: change(), risk: { level: "high", reasons: ["flagged_no_review"] } } as unknown as ItemRecord;
   const showCard = (record: ItemRecord, onShowFlag = vi.fn(), onShowChecks = vi.fn()) => {
-    act(() => root.render(<ResultCard bridge={bridge} item={record} setup={setup} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={onShowChecks} onShowFlag={onShowFlag} />));
+    act(() => root.render(<ResultCard bridge={bridge} item={record} setup={setup} usage={undefined} full={false} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={onShowChecks} onShowChecksAt={() => undefined} onShowFlag={onShowFlag} />));
     return { onShowFlag, onShowChecks };
   };
 

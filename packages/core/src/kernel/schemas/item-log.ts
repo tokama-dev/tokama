@@ -17,6 +17,8 @@ import {
   AttemptResultSchema,
   ChangeSummarySchema,
   DecisionKindSchema,
+  AttemptDeltaSchema,
+  AttemptWhySchema,
   FinishActionSchema,
   FinishRefusalSchema,
   GitChangeSchema,
@@ -132,7 +134,7 @@ const BaselineRecordedSchema = z.strictObject({ type: z.literal("baseline_record
 /** The item enters a step: the next one, the same one again, or an earlier one (`back`). */
 const StepStartedSchema = z.strictObject({ type: z.literal("step_started"), stepId: StepIdSchema });
 /** `attempt` numbers every attempt of the step, counted or not, from 1. */
-const AttemptStartedSchema = z.strictObject({ type: z.literal("attempt_started"), stepId: StepIdSchema, attempt });
+const AttemptStartedSchema = z.strictObject({ type: z.literal("attempt_started"), stepId: StepIdSchema, attempt, why: AttemptWhySchema.optional() });
 /**
  * A process of the attempt started: its agent or a check. The event's `at` is its start time and
  * `pid` the root of its tree. With the boot time, a restart tells the process from a later one
@@ -189,6 +191,9 @@ const AttemptEndedSchema = z.strictObject({
   detail: z.string().min(1).max(500).optional(),
   /** On a passed `checks pass` attempt: the tree the checks ran on, the one the item commits. */
   tree: GIT_ID.optional(),
+  /** On an attempt of a step that edits: the staged tree when its agent finished, and what it changed against the attempt before (the first: the base commit). Absent when staging or the diff could not be read. */
+  endTree: GIT_ID.optional(),
+  delta: AttemptDeltaSchema.optional(),
   /** Whether the attempt's transcript file exists, and its size; absent in records written before they were. */
   transcriptSaved: z.boolean().optional(),
   transcriptBytes: z.int().nonnegative().optional(),
@@ -388,6 +393,9 @@ export const AttemptRecordSchema = z.strictObject({
   problem: AgentCallProblemSchema.optional(),
   detail: z.string().optional(),
   tree: GIT_ID.optional(),
+  why: AttemptWhySchema.optional(),
+  endTree: GIT_ID.optional(),
+  delta: AttemptDeltaSchema.optional(),
   transcriptSaved: z.boolean().optional(),
   transcriptBytes: z.int().nonnegative().optional(),
   said: SaidSchema.optional(),

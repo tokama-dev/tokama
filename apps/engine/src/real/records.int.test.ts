@@ -178,6 +178,28 @@ describe("toItemRecord", () => {
     expect(parseItemRecord(record).ok).toBe(true);
   });
 
+  it("sends why an attempt ran and what it changed since the attempt before, never the tree; an attempt recorded without them sends neither", () => {
+    const tree = "a".repeat(40);
+    const record = toItemRecord(
+      append(created(), [
+        { type: "step_started", stepId: FIX },
+        { type: "attempt_started", stepId: FIX, attempt: 1, why: "first" },
+        { type: "attempt_ended", stepId: FIX, attempt: 1, result: "failed", endTree: tree, delta: { files: 2, added: 7, removed: 3 } },
+        { type: "attempt_started", stepId: FIX, attempt: 2, why: "checks_failed" },
+        { type: "attempt_ended", stepId: FIX, attempt: 2, result: "passed", endTree: "b".repeat(40), delta: { files: 3, unreadable: "binary_only" } },
+        { type: "attempt_started", stepId: FIX, attempt: 3 },
+        { type: "attempt_ended", stepId: FIX, attempt: 3, result: "passed" },
+      ]),
+    )!;
+    const [one, two, three] = record.steps[0]!.attempts!;
+    expect(one).toMatchObject({ why: "first", delta: { files: 2, added: 7, removed: 3 } });
+    expect(two).toMatchObject({ why: "checks_failed", delta: { files: 3, unreadable: "binary_only" } });
+    expect(three).not.toHaveProperty("why");
+    expect(three).not.toHaveProperty("delta");
+    expect(JSON.stringify(record)).not.toContain(tree);
+    expect(parseItemRecord(record).ok).toBe(true);
+  });
+
   it("sends what the agent said on its ended attempt; an attempt recorded without it sends none", () => {
     const plan = { choices: [{ open: "Port", picked: "8080" }], moreChoices: 0, reach: [{ kind: "deps" as const, none: true as const }], risks: ["Slow."], moreRisks: 0 };
     const said = { source: "headline" as const, headline: "Fixed the greeting.", points: ["Not run on Windows."], morePoints: 0, bodyBytes: 240, readMinutes: 2, plan };

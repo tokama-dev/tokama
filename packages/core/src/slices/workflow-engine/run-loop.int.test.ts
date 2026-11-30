@@ -444,6 +444,7 @@ describe("run loop: done_when", () => {
     expect(item(id).decisions[0]?.resolved).toMatchObject({ choice: "request_changes", note: "Say fixed, not still broken." });
     expect(runtime.calls[1]?.request.prompt).toContain("You asked for changes:\nSay fixed, not still broken.");
     expect(runtime.calls[0]?.request.prompt).not.toContain("You asked for changes");
+    expect(item(id).steps[0]?.attempts.map((attempt) => attempt.why)).toEqual(["first", "your_note"]);
 
     // The second answer is at the limit of 2: the limit question comes, not a third attempt.
     await answer(loop, id, "request_changes", "plan_approval");
@@ -1838,6 +1839,56 @@ describe("run loop: what the step's agent says", () => {
     expect(said(big)).toMatchObject({ headline: "A design.", readMinutes: 3 });
   });
 
+  it("from a step's second attempt on the prompt asks for the whole change and a SINCE line, and the attempt records both; the first attempt and a reviewer ask as before", SLOW, async () => {
+    const builder = fakeRuntime([edits(WRONG, "Tried.\nHEADLINE: First try."), edits(FIXED, "Again.\nHEADLINE: Fixed app.txt.\nSINCE: Made the check pass.")]);
+    const id = await start(engine(builder), workflow([BUILD_CHECKED]));
+    expect(builder.calls[0]?.request.prompt).toContain("the most important thing you did or found");
+    expect(builder.calls[0]?.request.prompt).not.toContain("SINCE:");
+    expect(builder.calls[1]?.request.prompt).toContain("what the whole change does now");
+    expect(builder.calls[1]?.request.prompt).toContain("SINCE: <one line");
+    const attempts = item(id).steps[0]!.attempts;
+    expect(attempts.map((attempt) => attempt.why)).toEqual(["first", "checks_failed"]);
+    expect(attempts[0]?.said?.since).toBeUndefined();
+    expect(attempts[1]?.said).toMatchObject({ headline: "Fixed app.txt.", since: "Made the check pass." });
+  });
+
+  it("a SINCE line the first attempt wrote is not recorded, and a later attempt without one has none", SLOW, async () => {
+    const builder = fakeRuntime([edits(WRONG, "Tried.\nHEADLINE: First try.\nSINCE: Nothing yet."), edits(FIXED, "Again.\nHEADLINE: Second try.")]);
+    const id = await start(engine(builder), workflow([BUILD_CHECKED]));
+    const attempts = item(id).steps[0]!.attempts;
+    expect(attempts[0]?.said?.since).toBeUndefined();
+    expect(attempts[1]?.said?.since).toBeUndefined();
+    expect(attempts[1]?.said?.headline).toBe("Second try.");
+  });
+
+  it("a review loop: each attempt of the editing step records its tree and what it changed since the attempt before, the first against the base commit; the reviewer records none", SLOW, async () => {
+    const builder = fakeRuntime([edits(FIXED, "Built.\nHEADLINE: Built it."), edits({ "app.txt": "fixed\nwith a test\n" }, "Built.\nHEADLINE: Built it with a test.\nSINCE: Added a test line.")]);
+    const reviewer = fakeRuntime([says("Add a test.\nHEADLINE: A test is missing.\nVERDICT: changes"), says("Looks good.\n\nVERDICT: approve\nHEADLINE: Ready.")]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    const id = await start(
+      loop,
+      workflow([
+        { id: "build", maxAttempts: 2 },
+        { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2 },
+      ]),
+    );
+    const [build, review] = item(id).steps;
+    expect(build!.attempts.map((attempt) => attempt.why)).toEqual(["first", "changes_requested"]);
+    expect(build!.attempts[0]?.delta).toEqual({ files: 1, added: 1, removed: 1 });
+    // Against the first attempt's tree, not the base commit: one line added and none removed.
+    expect(build!.attempts[1]?.delta).toEqual({ files: 1, added: 1, removed: 0 });
+    expect(build!.attempts[0]?.endTree).toMatch(/^[0-9a-f]{40}$/);
+    expect(build!.attempts[1]?.endTree).not.toBe(build!.attempts[0]?.endTree);
+    expect(review!.attempts.map((attempt) => [attempt.endTree, attempt.delta])).toEqual([
+      [undefined, undefined],
+      [undefined, undefined],
+    ]);
+    expect(builder.calls[1]?.request.prompt).toContain("SINCE: <one line");
+    expect(reviewer.calls[0]?.request.prompt).not.toContain("SINCE:");
+    expect(reviewer.calls[1]?.request.prompt).not.toContain("SINCE:");
+    expect(review!.attempts.map((attempt) => attempt.why)).toEqual(["first", undefined]);
+  });
+
   it("checks pass: a passed attempt and a failed one each record what the agent said", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(WRONG, "Tried.\nHEADLINE: First try."), edits(FIXED, "Again.\nHEADLINE: Second try.")]));
     const id = await start(loop, workflow([BUILD_CHECKED]));
@@ -2500,6 +2551,8 @@ describe("the repo's setup command", () => {
     const attempts = item(id).steps[0]!.attempts;
     expect(attempts.map((a) => a.result)).toEqual(["failed", "passed"]);
     expect(attempts[0]!.detail).toContain("output went to the agent");
+    // No check ran, so the next attempt does not say its checks failed.
+    expect(attempts.map((a) => a.why)).toEqual(["first", "setup_failed"]);
     // The next prompt carries the setup's command, exit code and output, like a failed check's.
     expect(runtime.calls).toHaveLength(2);
     expect(runtime.calls[1]?.request.prompt).toContain("$ sh count-setup.sh (exit 1)");
@@ -2917,6 +2970,26 @@ describe("run loop: processes a step left running", () => {
     expect(story(id).filter((line) => line.startsWith("check "))).toEqual([]);
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: "Tokama could not check whether this step left a process running (ps: fork failed)." });
     expect(item(id).state).not.toBe("done");
+  });
+
+  it("a run that fails after the agent call records no tree or change, and the retry is counted against the base commit, not that run", SLOW, async () => {
+    let blind = true;
+    const flaky = createProcessRunner({
+      parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") },
+      killGraceMs: 100,
+      orphans: { ...posixOrphanTable, marked: (...args) => (blind ? Promise.reject(new Error("ps: fork failed")) : posixOrphanTable.marked(...args)) },
+    });
+    const loop = engine(fakeRuntime([edits(FIXED), edits({ ...FIXED, "extra.txt": "more\n" })]), { runner: flaky });
+    const id = await start(loop, workflow([QUIET_CHECKED]));
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed" });
+    blind = false;
+    await answer(loop, id, "retry_step");
+    const [failed, retried] = item(id).steps[0]!.attempts;
+    expect(failed?.endTree).toBeUndefined();
+    expect(failed?.delta).toBeUndefined();
+    expect(retried).toMatchObject({ why: "first", result: "passed" });
+    // Two files against the base commit; against the failed run it would have been one.
+    expect(retried?.delta).toMatchObject({ files: 2 });
   });
 
   it("writes one log line when a sweep stopped processes", SLOW, async () => {

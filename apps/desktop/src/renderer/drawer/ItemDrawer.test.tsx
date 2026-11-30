@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BridgeEvent, ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { App } from "../App.js";
 import { BACKEND_IDS, backendOf } from "../brand/backends/index.js";
+import { wholeItem } from "../testing/attempts.js";
 import { board, itemList, type ListQuery } from "../testing/bridge.js";
 import { approved, committed, DECISION_ID, finishable, noChangeAsked, noChangeDone, needsYou, setup, stoppedReview, task } from "../testing/drawer.js";
 import { cardOffersStop } from "./DecisionChoices.js";
@@ -1340,13 +1341,40 @@ describe("item drawer: the result card of an ended item", () => {
     expect($(".after")).toBeNull();
     expect($$(".result-card")).toHaveLength(1);
     expect(rows()).toEqual([
-      ["Checked", "✓passed: 1 of 1 check command passed, on attempt 2sh check.sh"],
+      ["Checked", "✓passed: 1 of 1 check command passed · run by Tokama after Plan 2sh check.sh"],
       ["Sent out", "↗sent out: Code and diffs to Claude Code"],
     ]);
     // Only an exception has a colour.
     expect($$(".rc-mark").map((el) => el.getAttribute("data-tone"))).toEqual([null, null]);
     expect($$(".finish-split")).toHaveLength(1);
     expect($$(".finish .btn-primary, .result-card .btn-primary")).toHaveLength(0);
+  });
+
+  describe("an item that ran Build three times and Review twice", () => {
+    const retried = { ...finishable, steps: wholeItem.steps } as unknown as ItemRecord;
+    const attemptsOpen = () => !($(".how-body") as HTMLElement).hidden;
+
+    it("shows the whole-change card with the measured line, and the attempts closed in the drawer", async () => {
+      await renderDrawer(fakeBridge([retried]).bridge, retried.id);
+      expect(text(".rc-who")).toBe("Local builder says · the whole change");
+      expect(text(".how-line")).toContain("3 Build attempts · 2 reviews · checks failed on attempt 1, passed on 2 and 3");
+      expect(attemptsOpen()).toBe(false);
+      await click(button("Show attempts ▾"));
+      expect(attemptsOpen()).toBe(true);
+      expect($$(".att-row").map((row) => row.querySelector(".att-step")?.textContent)).toEqual(["Plan 1", "Build 1", "Build 2", "Review 1", "Build 3", "Review 2"]);
+    });
+
+    it("has the attempts open in the full view, and a grid cell opens the Checks tab at that attempt", async () => {
+      const fake = fakeBridge([retried]);
+      await act(async () => root.render(<ItemDrawer bridge={fake.bridge} itemId={retried.id} setup={setup} onClose={vi.fn()} expanded={{ back: "All work", wide: true, onCollapse: vi.fn(), onShowAll: vi.fn() }} />));
+      expect(attemptsOpen()).toBe(true);
+      const cell = $$(".att-grid tbody tr")[0]!.querySelectorAll("button")[1]!;
+      expect(cell.getAttribute("aria-label")).toBe("pnpm typecheck, Build 2: passed. Open the Checks tab at this attempt");
+      await click(cell);
+      expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Checks");
+      const opened = $$(".sec-head[aria-expanded=true]").map((el) => el.textContent ?? "");
+      expect(opened.some((label) => label.includes("Attempt 2"))).toBe(true);
+    });
   });
 
   it("shows Changed and Risk: High with a symbol and a word, two reasons, and the rest behind +N more", async () => {
@@ -2149,6 +2177,16 @@ describe("the card of a step that stopped", () => {
       ["End: no action needed", "btn btn-link"],
     ]);
     expect($(".needs-you-kind")).toBeNull();
+  });
+
+  it("keeps the attempts closed in the full view, where the card is the pinned bar", async () => {
+    const reran = { ...stoppedReview, steps: wholeItem.steps, decision: { ...stoppedReview.decision!, stepIndex: 2 } } as unknown as ItemRecord;
+    const { bridge } = withOutput({ ok: true, data: { attempt: 1, text: REVIEW, truncated: false, summary } }, reran);
+    await act(async () => root.render(<ItemDrawer bridge={bridge} itemId={reran.id} setup={setup} onClose={vi.fn()} expanded={{ back: "All work", wide: true, onCollapse: vi.fn(), onShowAll: vi.fn() }} />));
+    expect($(".stopped.ex-decision .how")).not.toBeNull();
+    expect(($(".stopped .how-body") as HTMLElement).hidden).toBe(true);
+    await click(button("Show attempts ▾"));
+    expect(($(".stopped .how-body") as HTMLElement).hidden).toBe(false);
   });
 
   it("See Reviewer’s notes opens the Output tab; the stopped step's output starts unfolded in Steps", async () => {
