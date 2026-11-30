@@ -200,8 +200,8 @@ export class SampleEngine {
       cardLine = `PR opened · ${url.replace(/^https:\/\//, "")}`;
     } else {
       finish.worktreeRemoved = true;
-      // Only the sample items with a diff have a commit; discarding the others loses nothing, so their line stays.
-      if (itemId === ITEM_IDS.finished || itemId === ITEM_IDS.failed) cardLine = "discarded";
+      // Only an item with a commit loses something; discarding the others leaves their line.
+      if ((item.outcome?.commits?.length ?? 0) > 0) cardLine = "discarded";
     }
     this.store.put({ ...item, finish, ...(cardLine !== undefined && { cardLine }) });
     return ok(null);

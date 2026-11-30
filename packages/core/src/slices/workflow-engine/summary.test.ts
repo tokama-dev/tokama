@@ -250,6 +250,10 @@ describe("parseHeadlineOfTail", () => {
   it("serves the headline and points of a reply that is only the block, so the reply is not empty", () => {
     expect(withoutHeadlineBlock("HEADLINE: Fixed the rounding.\nPOINT: total.ts:12\nREAD: no")).toBe("Fixed the rounding.\n\n- total.ts:12");
     expect(withoutHeadlineBlock("HEADLINE: Fixed the rounding.")).toBe("Fixed the rounding.");
+    // The card cuts a long headline and keeps three points; the served text keeps all of them whole.
+    const long = `Fixed ${"rounding ".repeat(25)}end.`;
+    const five = [1, 2, 3, 4, 5].map((n) => `POINT: point ${n}`);
+    expect(withoutHeadlineBlock([`HEADLINE: ${long}`, ...five].join("\n"))).toBe([long, ...[1, 2, 3, 4, 5].map((n) => `- point ${n}`)].join("\n\n"));
   });
 
   it("finds the block where the card finds it, past the MUST lines of a reviewer step", () => {

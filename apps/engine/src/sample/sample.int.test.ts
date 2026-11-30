@@ -406,6 +406,9 @@ describe("fake engine mode", () => {
     expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.finished, action: "discard" })).toEqual({ ok: true, data: null });
     expect((await next()).item).toMatchObject({ finish: { worktreeRemoved: true }, cardLine: "discarded" });
     expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.done, action: "discard" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    // Any item with a commit reads "discarded", not only the two with a canned diff.
+    expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.dependencyUpgrade, action: "discard" })).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({ id: ITEM_IDS.dependencyUpgrade, finish: { worktreeRemoved: true }, cardLine: "discarded" });
   });
 
   it("finish_item discards a failed or stopped sample item with something on disk, once, and refuses the rest of Finish for it", async () => {

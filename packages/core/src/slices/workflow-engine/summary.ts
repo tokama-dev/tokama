@@ -182,8 +182,12 @@ export function withoutHeadlineBlock(text: string, planAsked = false, asked?: "r
   const rest = lines.filter((line, index) => index < head || labelOf(line)?.block !== true).join("\n").trimEnd();
   if (rest.trim() !== "") return rest;
   // The reply is only the block: its headline and points are what the agent said, so they are what is served.
-  const parsed = parseHeadline(text, planAsked, asked);
-  return parsed === undefined ? text : [parsed.headline, ...parsed.points.map((point) => `- ${point}`)].join("\n\n");
+  // Whole values as written: the card cuts them, the reader does not.
+  const points = lines.slice(head + 1).flatMap((line) => {
+    const found = labelOf(line);
+    return found?.label === "POINT" && found.value !== "" ? [`- ${found.value}`] : [];
+  });
+  return [labelOf(lines[head]!)!.value, ...points].join("\n\n");
 }
 
 /** The last `HEADLINE:` line among the last 30 non-empty lines that are not `skip`ped, with those lines. */
