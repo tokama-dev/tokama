@@ -15,15 +15,16 @@ import {
   type Setup,
 } from "@tokama/core";
 
-/** The work-list group of an item state. A stopped item counts as done. */
+/** The work-list group of an item state. */
 export function groupOf(state: ItemState): ListGroup {
   switch (state) {
     case "needs_you":
       return "needs";
     case "failed":
       return "failed";
-    case "done":
     case "stopped":
+      return "stopped";
+    case "done":
       return "done";
     case "queued":
     case "running":
@@ -89,7 +90,7 @@ function matchesSearch(item: ItemRecord, text: string, names: NameHits): boolean
 
 /** One page of the query over the items. A cursor that is not one `listPage` made reads as no cursor. */
 export function listPage(items: readonly ItemRecord[], query: ListQuery, names: NameHits = NO_NAME_HITS): ListPage {
-  const finished = query.group === "done" || query.group === "failed";
+  const finished = query.group === "done" || query.group === "failed" || query.group === "stopped";
   const text = searchText(query.q);
   const matching = items.filter(
     (item) =>
@@ -137,13 +138,13 @@ export function boardCounts(items: readonly ItemRecord[], firstDay: string, budg
   const rows = new Map<string, BoardCount>();
   for (const item of items) {
     const group = groupOf(item.state);
-    if (group !== "done" && group !== "failed") continue;
+    if (group !== "done" && group !== "failed" && group !== "stopped") continue;
     const started = localDate(item.createdAt);
     const day = started >= firstDay ? started : null;
     const key = `${day ?? ""}\t${item.workflowId}\t${item.repoIds.join("\n")}`;
     let row = rows.get(key);
     if (row === undefined) {
-      row = { day, workflowId: item.workflowId, repoIds: [...item.repoIds], done: 0, failed: 0 };
+      row = { day, workflowId: item.workflowId, repoIds: [...item.repoIds], done: 0, failed: 0, stopped: 0 };
       rows.set(key, row);
     }
     row[group]++;
@@ -188,6 +189,7 @@ function capCounts(rows: BoardCount[], budget: CountsBudget): BoardCount[] {
       else {
         total.done += row.done;
         total.failed += row.failed;
+        total.stopped += row.stopped;
       }
     }
     const capped = [...shown, ...folded.values()];

@@ -6,10 +6,21 @@ import { answers, fixtureItems, type Golden } from "./testing/list-fixture.js";
 // The golden file holds what the SQLite list answered for these requests before it was removed:
 // 1,500 finished items, the sample items and edge items, first pages, walks to the last page, counts.
 const golden = JSON.parse(readFileSync(new URL("./item-list.golden.json", import.meta.url), "utf8")) as Golden;
-const items = fixtureItems();
+// The SQLite list counted a stopped item as done, and the golden file says so: the stopped fixture
+// items stand in as done ones here. The stopped group has its own tests in item-list.test.ts.
+const items = fixtureItems().map((item) => (item.state === "stopped" ? { ...item, state: "done" as const } : item));
 
 describe("the work list over the fixture items", () => {
-  const actual = answers(items, (query, names) => listPage(items, query, names), (firstDay, budget) => boardCounts(items, firstDay, budget));
+  const actual = answers(
+    items,
+    (query, names) => listPage(items, query, names),
+    // The golden rows have no stopped count; with no stopped item it is always 0.
+    (firstDay, budget) =>
+      boardCounts(items, firstDay, budget).map(({ stopped, ...row }) => {
+        expect(stopped).toBe(0);
+        return row;
+      }) as never,
+  );
 
   it("answers the first page of each request as the SQLite list did", () => {
     expect(golden.pages.length).toBeGreaterThan(100);

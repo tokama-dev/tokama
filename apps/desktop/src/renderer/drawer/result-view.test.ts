@@ -304,8 +304,11 @@ describe("an item that did not finish", () => {
     expect(resultView(one, setup).rows.find((entry) => entry.key === "checked")?.text).toBe("Not checked · setup failed, 1 check did not run");
   });
 
-  it("is the same for a stopped item", () => {
-    expect(resultView(stopped({ state: "stopped" }), setup).failure).toContain("Stopped at Build");
+  it("says Stopped, with its own mark and no cause, for an item the engineer stopped, and keeps the failed mark for a failed one", () => {
+    const view = resultView(stopped({ state: "stopped" }), setup);
+    expect(view.failure).toBe("Stopped at Build, step 2 of 2");
+    expect(view.failureMark).toMatchObject({ symbol: "■", word: "stopped", tone: "muted" });
+    expect(resultView(stopped(), setup).failureMark).toMatchObject({ symbol: "✕", word: "failed" });
   });
 });
 

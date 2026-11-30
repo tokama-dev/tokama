@@ -212,7 +212,7 @@ describe("real mode", () => {
     // The step's role reached the call; the board counts the done item and item_list lists it.
     expect(runtime.requests[0]?.role).toContain("Builder");
     const board = await client.query({ type: "board" });
-    expect(board.ok && board.data).toEqual({ items: [], counts: [{ day: expect.any(String), workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0 }] });
+    expect(board.ok && board.data).toEqual({ items: [], counts: [{ day: expect.any(String), workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0 }] });
     const listed = await client.query({ type: "item_list", group: "done", limit: 50 });
     expect(listed.ok && listed.data.items.map((i) => i.id)).toEqual([id]);
     // The call's usage is in the usage report: today's items and the weekly step rows.

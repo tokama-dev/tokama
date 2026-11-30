@@ -164,7 +164,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   const onDisk = toOnDisk(item);
   // The card of an item that ended on an answer says so in the outcome's words, not "discarded".
   // A stopped or failed item's card keeps saying why, also once it is discarded.
-  const cardLine = cut((item.outcome?.kind === "no_action_needed" || item.outcome?.kind === "stopped" || item.outcome?.kind === "failed" ? undefined : finishLine(finish)) ?? cardLineOf(item, steps, setupLine(decision) ?? decision?.question), 120);
+  const cardLine = cut((item.outcome?.kind === "no_action_needed" || item.outcome?.kind === "stopped" || item.outcome?.kind === "failed" ? undefined : finishLine(finish, (item.outcome?.commits?.length ?? 0) > 0)) ?? cardLineOf(item, steps, setupLine(decision) ?? decision?.question), 120);
   const durationMs = itemMs(item);
   const { change, risk } = itemRisk(item, workflow);
   const reads = readsOf(item);
@@ -270,12 +270,12 @@ function toOnDisk(item: StoredItem): ItemRecord["onDisk"] {
   };
 }
 
-/** The card's line once a finish action ran. */
-function finishLine(finish: ItemRecord["finish"]): string | undefined {
+/** The card's line once a finish action ran. An item without a commit lost nothing when its unused worktree went, so it is not "discarded". */
+function finishLine(finish: ItemRecord["finish"], committed: boolean): string | undefined {
   if (finish === undefined) return undefined;
   if (finish.merged !== undefined) return `merged into ${finish.merged.baseBranch} · ${finish.merged.commit.slice(0, 7)}`;
   if (finish.pullRequest !== undefined) return `PR opened · ${finish.pullRequest.url.replace(/^https:\/\//, "")}`;
-  if (finish.worktreeRemoved) return "discarded";
+  if (finish.worktreeRemoved && committed) return "discarded";
   return undefined;
 }
 

@@ -65,7 +65,7 @@ describe("bucketOf", () => {
     ["running", "active"],
     ["needs_you", "needs"],
     ["done", "done"],
-    ["stopped", "done"],
+    ["stopped", "stopped"],
     ["failed", "failed"],
   ] as const)("puts a %s item in %s", (state, bucket) => {
     expect(bucketOf({ state })).toBe(bucket);
@@ -89,19 +89,20 @@ const badgesOver = (list: readonly ItemRecord[]) => badgesOf(board(list).items, 
 
 describe("hiddenByRange", () => {
   const rows = [
-    { day: "2025-10-20", workflowId: "builtin/quick-fix", repoIds: [], done: 2, failed: 1 },
-    { day: "2025-10-17", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 },
-    { day: "2025-09-30", workflowId: "builtin/quick-fix", repoIds: [], done: 5, failed: 2 },
-    { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 10, failed: 3 },
+    { day: "2025-10-20", workflowId: "builtin/quick-fix", repoIds: [], done: 2, failed: 1, stopped: 0 },
+    { day: "2025-10-17", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0, stopped: 0 },
+    { day: "2025-09-30", workflowId: "builtin/quick-fix", repoIds: [], done: 5, failed: 2, stopped: 1 },
+    { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 10, failed: 3, stopped: 0 },
   ] as unknown as Parameters<typeof hiddenByRange>[0];
 
   it("counts what each range leaves out: done on Done, failed on Failed, both elsewhere", () => {
     // Today leaves out 3 days ago (1), 20 days ago (5 + 2) and older (10 + 3): done 16, failed 5.
     expect(hiddenByRange(rows, "done", "today", NOW)).toBe(16);
     expect(hiddenByRange(rows, "failed", "today", NOW)).toBe(5);
-    for (const status of ["active", "needs", "all"] as const) expect(hiddenByRange(rows, status, "today", NOW)).toBe(21);
+    // A stopped run from 20 days ago is hidden on the other tabs, which list it under All, and on no tab of its own.
+    for (const status of ["active", "needs", "all"] as const) expect(hiddenByRange(rows, status, "today", NOW)).toBe(22);
     // 7 days keeps the 17th; 30 days keeps the 30th of September too, and only the older ones stay out.
-    expect(hiddenByRange(rows, "all", "7d", NOW)).toBe(20);
+    expect(hiddenByRange(rows, "all", "7d", NOW)).toBe(21);
     expect(hiddenByRange(rows, "all", "30d", NOW)).toBe(13);
     expect(hiddenByRange(rows, "done", "30d", NOW)).toBe(10);
     expect(hiddenByRange(rows, "failed", "30d", NOW)).toBe(3);
@@ -130,16 +131,16 @@ describe("listsFinished", () => {
 describe("finishedIn", () => {
   it("adds up the done and failed counts of the days in the range; older days count for all time only", () => {
     const rows = [
-      { day: "2025-10-20", workflowId: "builtin/quick-fix", repoIds: [], done: 2, failed: 1 },
-      { day: "2025-10-14", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 },
-      { day: "2025-10-13", workflowId: "builtin/quick-fix", repoIds: [], done: 5, failed: 0 },
-      { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 10, failed: 3 },
+      { day: "2025-10-20", workflowId: "builtin/quick-fix", repoIds: [], done: 2, failed: 1, stopped: 1 },
+      { day: "2025-10-14", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0, stopped: 0 },
+      { day: "2025-10-13", workflowId: "builtin/quick-fix", repoIds: [], done: 5, failed: 0, stopped: 2 },
+      { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 10, failed: 3, stopped: 4 },
     ] as unknown as Parameters<typeof finishedIn>[0];
-    expect(finishedIn(rows, "today", NOW)).toEqual({ done: 2, failed: 1 });
-    expect(finishedIn(rows, "7d", NOW)).toEqual({ done: 3, failed: 1 });
-    expect(finishedIn(rows, "30d", NOW)).toEqual({ done: 8, failed: 1 });
-    expect(finishedIn(rows, "all", NOW)).toEqual({ done: 18, failed: 4 });
-    expect(finishedIn([], "all", NOW)).toEqual({ done: 0, failed: 0 });
+    expect(finishedIn(rows, "today", NOW)).toEqual({ done: 2, failed: 1, stopped: 1 });
+    expect(finishedIn(rows, "7d", NOW)).toEqual({ done: 3, failed: 1, stopped: 1 });
+    expect(finishedIn(rows, "30d", NOW)).toEqual({ done: 8, failed: 1, stopped: 3 });
+    expect(finishedIn(rows, "all", NOW)).toEqual({ done: 18, failed: 4, stopped: 7 });
+    expect(finishedIn([], "all", NOW)).toEqual({ done: 0, failed: 0, stopped: 0 });
   });
 
   it("keeps every finite range inside the days the board counts one by one", () => {
@@ -150,14 +151,14 @@ describe("finishedIn", () => {
 
 describe("filterCounts", () => {
   it("counts each status for today by default: live items always, finished ones within the range", () => {
-    expect(filterCounts(open, counts, DEFAULT_FILTER, NOW)).toEqual({ active: 5, needs: 1, done: 2, failed: 1 });
+    expect(filterCounts(open, counts, DEFAULT_FILTER, NOW)).toEqual({ active: 5, needs: 1, done: 1, failed: 1 });
   });
 
   it("counts Done and Failed within the view's range whichever filter is selected, so each number matches the list it opens", () => {
-    expect(filterCounts(open, counts, { status: "done", range: "7d" }, NOW)).toEqual({ active: 5, needs: 1, done: 3, failed: 1 });
-    expect(filterCounts(open, counts, { status: "failed", range: "30d" }, NOW)).toEqual({ active: 5, needs: 1, done: 3, failed: 2 });
-    expect(filterCounts(open, counts, { status: "needs", range: "30d" }, NOW)).toEqual({ active: 5, needs: 1, done: 3, failed: 2 });
-    expect(filterCounts(open, counts, { status: "active", range: "7d" }, NOW).done).toBe(3);
+    expect(filterCounts(open, counts, { status: "done", range: "7d" }, NOW)).toEqual({ active: 5, needs: 1, done: 2, failed: 1 });
+    expect(filterCounts(open, counts, { status: "failed", range: "30d" }, NOW)).toEqual({ active: 5, needs: 1, done: 2, failed: 2 });
+    expect(filterCounts(open, counts, { status: "needs", range: "30d" }, NOW)).toEqual({ active: 5, needs: 1, done: 2, failed: 2 });
+    expect(filterCounts(open, counts, { status: "active", range: "7d" }, NOW).done).toBe(2);
   });
 });
 
@@ -172,15 +173,16 @@ describe("groupItems", () => {
     ]);
   });
 
-  it("shows one group per other filter, named by the range, newest first, with stopped items under Done", () => {
+  it("shows one group per other filter, named by the range, newest first, with no stopped item under Done", () => {
     expect(groups("needs")).toEqual([["Needs you", ["Orders API returns 500 after deploy"]]]);
-    expect(groups("done")).toEqual([["Done today", ["Try a cache for prices", "Bump the Postgres driver"]]]);
-    expect(groups("done", "7d")).toEqual([["Done last 7 days", ["Try a cache for prices", "Bump the Postgres driver", "Remove the old export flag"]]]);
+    expect(groups("done")).toEqual([["Done today", ["Bump the Postgres driver"]]]);
+    expect(groups("done", "7d")).toEqual([["Done last 7 days", ["Bump the Postgres driver", "Remove the old export flag"]]]);
     expect(groups("failed", "30d")).toEqual([["Failed last 30 days", ["Flaky checkout test", "Upgrade the build image"]]]);
   });
 
-  it("shows every group for All, finished ones for today", () => {
-    expect(groups("all").map(([name]) => name)).toEqual(["Needs you", "Running", "Done today", "Failed today"]);
+  it("shows every group for All, finished ones for today, with a stopped item under Stopped", () => {
+    expect(groups("all").map(([name]) => name)).toEqual(["Needs you", "Running", "Done today", "Failed today", "Stopped today"]);
+    expect(groups("all").at(-1)).toEqual(["Stopped today", ["Try a cache for prices"]]);
   });
 
   it("keeps empty groups, so the list can say so", () => {
@@ -211,7 +213,7 @@ describe("badgesOf", () => {
 
 describe("summaryOf", () => {
   it("counts live items and items done today", () => {
-    expect(summaryOf(open, counts, NOW)).toBe("5 live · 2 done today");
+    expect(summaryOf(open, counts, NOW)).toBe("5 live · 1 done today");
     expect(summaryOf([], [], NOW)).toBe("0 live · 0 done today");
   });
 });

@@ -686,8 +686,8 @@ describe("base branch choices", () => {
 describe("query results", () => {
   it("parses board and item data", () => {
     const counts = [
-      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 2, failed: 1 },
-      { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 7, failed: 0 },
+      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 2, failed: 1, stopped: 1 },
+      { day: null, workflowId: "builtin/quick-fix", repoIds: [], done: 7, failed: 0, stopped: 0 },
     ];
     expect(parseQueryResult("board", { items: [item()], counts })).toEqual({ ok: true, value: { items: [item()], counts } });
     expect(parseQueryResult("item", { item: item() })).toEqual({ ok: true, value: { item: item() } });
@@ -697,8 +697,8 @@ describe("query results", () => {
     expect(parseQueryResult("board", { item: item() }).ok).toBe(false);
     // A board reply carries its counts; a count names a real day and is never negative.
     expect(parseQueryResult("board", { items: [] }).ok).toBe(false);
-    expect(parseQueryResult("board", { items: [], counts: [{ day: "yesterday", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0 }] }).ok).toBe(false);
-    expect(parseQueryResult("board", { items: [], counts: [{ day: null, workflowId: "builtin/quick-fix", repoIds: [], done: -1, failed: 0 }] }).ok).toBe(false);
+    expect(parseQueryResult("board", { items: [], counts: [{ day: "yesterday", workflowId: "builtin/quick-fix", repoIds: [], done: 1, failed: 0, stopped: 0 }] }).ok).toBe(false);
+    expect(parseQueryResult("board", { items: [], counts: [{ day: null, workflowId: "builtin/quick-fix", repoIds: [], done: -1, failed: 0, stopped: 0 }] }).ok).toBe(false);
     expect(parseQueryResult("item", { item: { ...item(), state: "lost" } }).ok).toBe(false);
   });
 });

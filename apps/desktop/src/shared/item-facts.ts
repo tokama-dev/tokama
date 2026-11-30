@@ -133,6 +133,12 @@ export function factsOf(item: FactItem & Pick<ItemRecord, "state">): Fact[] {
   return item.state === "failed" ? failedFacts(item) : [];
 }
 
+/** A stopped item in a few words, for a banner: "Stopped at Build, step 2 of 3". The stop is the cause, so none is repeated. */
+export function stoppedLine(item: FactItem): string {
+  const { at } = failureOf(item);
+  return at === undefined ? "Stopped." : `Stopped at ${at}`;
+}
+
 /** A failed item in one sentence of words, for a banner: "Stopped at Build, step 2 of 3: pnpm test failed 3 times". */
 export function failureLine(item: FactItem): string {
   const { at, cause } = failureOf(item);

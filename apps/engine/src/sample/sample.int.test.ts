@@ -578,7 +578,7 @@ describe("sample history", () => {
     const client = connected.value;
 
     const history = sampleHistory(NOW, 200);
-    const historyDone = history.filter((item) => item.state !== "failed").length;
+    const historyDone = history.filter((item) => item.state === "done").length;
     const first = await client.query({ type: "item_list", group: "done", limit: 50 });
     if (!first.ok) throw new Error(first.error.message);
     // The sample's own done items (today) and the history's.
@@ -609,7 +609,7 @@ describe("sample history", () => {
     const reply = await connected.value.query({ type: "board" });
     if (!reply.ok) throw new Error(reply.error.message);
     expect(reply.data.items).toEqual([]);
-    const finished = reply.data.counts.reduce((sum, row) => sum + row.done + row.failed, 0);
+    const finished = reply.data.counts.reduce((sum, row) => sum + row.done + row.failed + row.stopped, 0);
     expect(finished).toBe(200);
   });
 });

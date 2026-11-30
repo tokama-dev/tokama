@@ -40,6 +40,7 @@ import {
   type TimerHandle,
   type Setup,
   summarizeOutput,
+  withoutHeadlineBlock,
 } from "@tokama/core";
 import type { ActivityFeed } from "../activity-feed.js";
 import type { HelperCommand } from "../helpers.js";
@@ -391,7 +392,7 @@ export class SampleEngine {
     const text = asked === undefined ? undefined : sampleOutputs[itemId]?.[stepIndex]?.[asked.attempt - 1];
     if (asked === undefined || text === undefined) return err({ code: "not_found", message: asked === undefined ? "The step has not run yet." : `Attempt ${asked.attempt} has no saved output.` });
     // In the sample, the Review steps are the ones with a verdict format.
-    return ok({ attempt: asked.attempt, text, truncated: false, summary: summarizeOutput(text, item.steps[stepIndex]?.name === "Review") });
+    return ok({ attempt: asked.attempt, text: withoutHeadlineBlock(text), truncated: false, summary: summarizeOutput(text, item.steps[stepIndex]?.name === "Review") });
   }
 
   /** The canned checks of a sample step's attempt; an attempt without them lists none. */

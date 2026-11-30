@@ -92,6 +92,7 @@ export {
   ROUND_TRIPS,
   summarizeOutput,
   titleFrom,
+  withoutHeadlineBlock,
   VERDICT_RULE,
   type CheckTrialDeps,
   type CheckTrialError,

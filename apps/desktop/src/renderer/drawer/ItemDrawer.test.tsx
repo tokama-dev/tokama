@@ -1329,7 +1329,8 @@ describe("item drawer: the result card of an ended item", () => {
     expect($(".finish")).toBeNull();
     const stopped = { ...failedItem, state: "stopped" } as ItemRecord;
     await renderDrawer(fakeBridge([stopped]).bridge, stopped.id);
-    expect(text(".rc-headline")).toContain("Stopped at Plan");
+    expect(text(".rc-headline")).toBe("■stopped: Stopped at Plan, step 1 of 1");
+    expect($(".rc-headline .rc-mark[data-tone=fail]")).toBeNull();
   });
 
   it("says the agent's headline with its points and a Read more that opens that step's output", async () => {

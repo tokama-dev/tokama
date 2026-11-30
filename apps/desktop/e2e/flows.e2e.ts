@@ -190,9 +190,13 @@ flow("stops an item after its confirmation", async ({ page }) => {
   await confirm.getByRole("button", { name: "Stop item" }).click();
   await expect.poll(() => panel.locator(".drawer-state").innerText(), { message: "the drawer's state line" }).toContain("stopped");
   await panel.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached" });
+  // A stopped item is not done: it sits under Stopped, on All.
   await segment(page, "Done").click();
   await page.locator(".range").selectOption("30d");
-  await expect.poll(() => row(page, VERIFYING).getAttribute("data-state"), { message: "the item under Done" }).toBe("stopped");
+  await row(page, VERIFYING).waitFor({ state: "detached" });
+  await segment(page, "All").click();
+  await expect.poll(() => row(page, VERIFYING).getAttribute("data-state"), { message: "the item under Stopped" }).toBe("stopped");
+  await page.locator('section.pl-group[aria-label="Stopped last 30 days"]').waitFor();
 });
 
 flow("switches status filters, workflow and repo views, and List and Board", async ({ page }) => {

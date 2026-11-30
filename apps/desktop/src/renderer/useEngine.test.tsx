@@ -30,7 +30,7 @@ function Probe({ bridge }: { readonly bridge: Parameters<typeof useEngine>[0] })
 
 const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
 const boardQueries = (fake: ReturnType<typeof fakeBridge>) => fake.query.mock.calls.filter(([q]) => q.type === "board").length;
-const finished = () => view?.data?.counts.reduce((sum, row) => sum + row.done + row.failed, 0);
+const finished = () => view?.data?.counts.reduce((sum, row) => sum + row.done + row.failed + row.stopped, 0);
 const id = (n: number) => `item_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 describe("useEngine", () => {

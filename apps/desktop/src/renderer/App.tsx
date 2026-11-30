@@ -297,7 +297,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     setStarted(next);
     save({ getStarted: next });
   };
-  const hasWork = items.length > 0 || counts.some((row) => row.done + row.failed > 0);
+  const hasWork = items.length > 0 || counts.some((row) => row.done + row.failed + row.stopped > 0);
   const setupDone = started.done || hasWork;
   // Work that exists marks setup done for good, so the list never comes back when the work is gone
   // from the board (the counts reach back 31 days). A user who had work before this version gets

@@ -102,7 +102,7 @@ describe("range hides finished runs", () => {
     expect(segment("All").getAttribute("aria-pressed")).toBe("true");
     expect(($(".range") as HTMLSelectElement).value).toBe("all");
     expect(fake.saveLayout).toHaveBeenLastCalledWith(expect.objectContaining({ lastFilter: { status: "all", range: "all" } }));
-    expect(groupNames()).toEqual(["Needs you", "Running", "Done all time", "Failed all time"]);
+    expect(groupNames()).toEqual(["Needs you", "Running", "Done all time", "Failed all time", "Stopped all time"]);
   });
 
   it("counts one hidden run in the singular", async () => {
@@ -210,16 +210,16 @@ describe("long work list", () => {
     await choose("30d");
     // The first page: 50 rows. Today has the sample's own done items too.
     expect($$(".pl-row")).toHaveLength(50);
-    expect(days().slice(0, 4)).toEqual(["Today7", "Yesterday5", "Sat 18 Oct5", "Fri 17 Oct6"]);
-    expect($(".pl-more")?.textContent).toBe("Load olderShowing 50 of 123");
-    expect($(".pl-group-count")?.textContent).toBe("123");
+    expect(days().slice(0, 4)).toEqual(["Today6", "Yesterday5", "Sat 18 Oct5", "Fri 17 Oct6"]);
+    expect($(".pl-more")?.textContent).toBe("Load olderShowing 50 of 122");
+    expect($(".pl-group-count")?.textContent).toBe("122");
 
     await click(button("Load older"));
     expect($$(".pl-row")).toHaveLength(100);
     // The day the first page ended in keeps one header.
     expect(new Set(days()).size).toBe(days().length);
     await click(button("Load older"));
-    expect($$(".pl-row")).toHaveLength(123);
+    expect($$(".pl-row")).toHaveLength(122);
     // The range ends: the line says so and offers all time.
     expect($(".pl-more")?.textContent).toBe("That is everything in the last 30 days.Show all time");
     await click(button("Show all time"));
@@ -233,10 +233,10 @@ describe("long work list", () => {
     await click(segment("All"));
     expect(days()).toEqual([]);
     await choose("7d");
-    expect(groupNames()).toEqual(["Needs you", "Running", "Done last 7 days", "Failed last 7 days"]);
+    expect(groupNames()).toEqual(["Needs you", "Running", "Done last 7 days", "Failed last 7 days", "Stopped last 7 days"]);
     // Day headers only inside Done and Failed.
     expect($$(".pl-group")[0]!.querySelector(".pl-day")).toBeNull();
-    expect($$(".pl-group")[2]!.querySelector(".pl-day")?.textContent).toBe("Today7");
+    expect($$(".pl-group")[2]!.querySelector(".pl-day")?.textContent).toBe("Today6");
   });
 
   it("keeps the rows while Load older is on its way, and says so when it fails", async () => {
@@ -265,7 +265,7 @@ describe("long work list", () => {
     expect($(".pl-more [role=alert]")?.textContent).toBe("✕ Could not load this work. The engine did not answer.");
     fail = false;
     await click(button("Try again"));
-    expect(titles()).toEqual(["Try a cache for prices", "Bump the Postgres driver"]);
+    expect(titles()).toEqual(["Bump the Postgres driver"]);
   });
 
   it("searches through the engine after a pause, counts the results, hides groups without one, and clears on Esc", async () => {
@@ -281,15 +281,16 @@ describe("long work list", () => {
       ["running", "cache"],
       ["done", "cache"],
       ["failed", "cache"],
+      ["stopped", "cache"],
     ]);
-    expect(groupNames()).toEqual(["Done last 30 days"]);
+    expect(groupNames()).toEqual(["Done last 30 days", "Stopped last 30 days"]);
     // The sample's "Try a cache for prices" and every fifth history item.
     expect($(".search-count")?.textContent).toBe("13 results");
     expect($(".search-input")?.getAttribute("data-active")).toBe("true");
 
     await act(async () => $(".search-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(($(".search-input") as HTMLInputElement).value).toBe("");
-    expect(groupNames()).toEqual(["Needs you", "Running", "Done last 30 days", "Failed last 30 days"]);
+    expect(groupNames()).toEqual(["Needs you", "Running", "Done last 30 days", "Failed last 30 days", "Stopped last 30 days"]);
     expect($(".search-count")).toBeNull();
   });
 
@@ -319,7 +320,7 @@ describe("long work list", () => {
     const done = $$(".column").find((el) => el.querySelector(".column-name")?.textContent === "Done")!;
     // The first page of finished cards (50) is loaded; the number counts every finished item.
     expect(done.querySelectorAll(".card")).toHaveLength(50);
-    expect(done.querySelector(".column-count")?.textContent).toBe("122"); // the 120 and the sample's own two
+    expect(done.querySelector(".column-count")?.textContent).toBe("121"); // the 120 and the sample's own one: a stopped item is not done
   });
 
   it("adds an item that finished meanwhile at the top of Done", async () => {
@@ -373,7 +374,7 @@ describe("long work list", () => {
     await wait(REFRESH_DELAY_MS + 50);
     expect($$(".pl-row")).toHaveLength(100);
     expect(titles()[0]).toBe(ITEMS.working.title);
-    expect($(".pl-more")?.textContent).toBe("Load olderShowing 100 of 124");
+    expect($(".pl-more")?.textContent).toBe("Load olderShowing 100 of 123");
 
     const before = fake.query.mock.calls.length;
     await fake.setConnection({ status: "reconnecting" });

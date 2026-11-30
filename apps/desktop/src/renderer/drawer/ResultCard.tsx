@@ -12,7 +12,7 @@ import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
 import { ASK_ID } from "../newwork/needs.js";
-import { type FetchWords, followUpText, hasFindings, type LinesWords, MARKS, type ResultRow, type SaidWords, resultView } from "./result-view.js";
+import { type FetchWords, followUpText, hasFindings, type LinesWords, type ResultRow, type SaidWords, resultView } from "./result-view.js";
 import { FindingsParts } from "./SaidNotes.js";
 import { useStepOutput } from "./StepOutput.js";
 
@@ -44,7 +44,7 @@ export interface ResultCardProps {
 }
 
 export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, onStartFrom }: ResultCardProps) {
-  const { failure, words, rows, heading } = resultView(item, setup);
+  const { failure, failureMark, words, rows, heading } = resultView(item, setup);
   // The item's one filled button is Finish while it is offered; the write-up button is then plain.
   // Without a commit only Discard is offered, and that is never the item's main action.
   const offered = finishView(item, setup);
@@ -62,7 +62,7 @@ export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, o
         {failure !== undefined && (
           <>
             <p className="rc-headline">
-              <Mark mark={MARKS.fail} />
+              <Mark mark={failureMark} />
               {failure}
             </p>
             {words?.kind === "said" && <p className="rc-agent-said">{TEXT.said(words.agent, words.headline)}</p>}

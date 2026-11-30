@@ -169,6 +169,19 @@ export function parseHeadline(text: string, planAsked = false, asked?: "review" 
 }
 
 /**
+ * The reply without its headline block, for the engineer to read: the lines from the last `HEADLINE:`
+ * line on that are block text (`HEADLINE:`, `POINT:`, and `READ:` or `NO_CHANGE:` with their answer)
+ * are the card's headline and points, not part of the reply. A reply with no such headline comes back as it is.
+ */
+export function withoutHeadlineBlock(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const window = lines.flatMap((line, index) => (line.trim() === "" ? [] : [index])).slice(-BLOCK_WINDOW);
+  const head = window.findLast((index) => labelOf(lines[index]!)?.label === "HEADLINE");
+  if (head === undefined || labelOf(lines[head]!)!.value === "") return text;
+  return lines.filter((line, index) => index < head || labelOf(line)?.block !== true).join("\n").trimEnd();
+}
+
+/**
  * The headline of a reply too long to read whole, from its last whole lines (`tail`) and the size
  * of the file. Only a block counts: without one the first lines would be a piece from the middle
  * of the reply, so there is none. The size of the body is the file's size less the block; its words follow at the tail's rate.
