@@ -5,7 +5,7 @@
 // screen readers. A row with nothing to say is left out, except where its absence is the news
 // ("– Quick fix has no review step"). Pure functions, tested without React.
 import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
-import { checkAttempts, checksOf, failureLine } from "../../shared/item-facts.js";
+import { checkAttempts, checksOf, failureLine, stoppedLine } from "../../shared/item-facts.js";
 import { openedText, shortCommit } from "../../shared/item-reads.js";
 import { answeredNoChange, readTag, saidOf } from "../../shared/item-said.js";
 import { type FindingsView, followUp, leadingFindings } from "../../shared/said-summary.js";
@@ -85,6 +85,8 @@ export type ResultWords = SaidWords | LinesWords | FetchWords;
 export interface ResultView {
   /** Why an item that did not finish stopped, in Tokama's words: "Stopped at Build, step 2 of 3: pnpm test failed 3 times". */
   readonly failure: string | undefined;
+  /** The mark in front of `failure`: ✕ for a failed item, ■ for one the engineer stopped. */
+  readonly failureMark: Mark;
   readonly words: ResultWords | undefined;
   readonly rows: readonly ResultRow[];
   /** The card's heading when it is not "Result": "Done · no change needed". */
@@ -285,13 +287,15 @@ function riskRow(item: ItemRecord): ResultRow | undefined {
 
 /** The card of an item that has ended: done, failed or stopped. */
 export function resultView(item: ItemRecord, setup: Setup | undefined): ResultView {
-  if (answeredNoChange(item)) return { failure: undefined, words: wordsOf(item, setup), heading: "Done · no change needed", rows: [...noChangeRows(item), sentRow(item, setup)] };
+  if (answeredNoChange(item)) return { failure: undefined, failureMark: MARKS.fail, words: wordsOf(item, setup), heading: "Done · no change needed", rows: [...noChangeRows(item), sentRow(item, setup)] };
   // Without the workflow's own words for its steps (a record the snapshot does not describe), what a workflow lacks cannot be said.
   const described = item.steps.some((step) => step.doneWhen !== undefined);
-  const failure = item.state === "done" ? undefined : failureLine(item);
+  const stopped = item.state === "stopped";
+  const failure = item.state === "done" ? undefined : stopped ? stoppedLine(item) : failureLine(item);
   const words = wordsOf(item, setup);
   return {
     failure,
+    failureMark: stopped ? markOf("stopped") : MARKS.fail,
     // What an item that did not finish says is what its agent wrote, not the first lines of its output.
     words: failure !== undefined && !(words?.kind === "said") ? undefined : words,
     rows: [readRow(item), checkedRow(item, described), reviewedRow(item, setup, described), changedRow(item, described), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),

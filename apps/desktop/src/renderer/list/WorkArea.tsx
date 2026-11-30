@@ -95,7 +95,7 @@ export interface WorkAreaProps {
   readonly onOpenAgent?: ((agent: AgentTarget) => void) | undefined;
 }
 
-const finished = (group: GroupKey) => group === "done" || group === "failed";
+const finished = (group: GroupKey) => group === "done" || group === "failed" || group === "stopped";
 
 export function WorkArea(props: WorkAreaProps) {
   const { bridge, connected, setup, scoped, counts, items, view, filter, onFilter, layout, workflow, now } = props;

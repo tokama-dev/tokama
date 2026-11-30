@@ -28,7 +28,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 23;
+export const API_VERSION = 24;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -181,8 +181,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
 /** One attempt of one step: the step by index, as the item record lists steps. */
 const attemptKey = { itemId: ItemIdSchema, stepIndex: z.int().nonnegative().max(1000), attempt: z.int().min(1).max(10_000) };
 
-/** The groups of the work list: needs you, running (running and queued), done (done and stopped), failed. */
-export const ListGroupSchema = z.enum(["needs", "running", "done", "failed"]);
+/** The groups of the work list: needs you, running (running and queued), done, failed, and stopped by the engineer. */
+export const ListGroupSchema = z.enum(["needs", "running", "done", "failed", "stopped"]);
 /** A local calendar day, `YYYY-MM-DD`. */
 export const LocalDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** Where a page of the work list ended: the last row's start time and id. Opaque to clients. */
@@ -197,7 +197,7 @@ export const BOARD_COUNT_DAYS = 31;
 export const MAX_BOARD_COUNTS = 10_000;
 /**
  * Finished items of one start day, workflow and set of repos: `day` is null for the days before
- * the last `BOARD_COUNT_DAYS`. Stopped items count as done.
+ * the last `BOARD_COUNT_DAYS`.
  */
 export const BoardCountSchema = z.strictObject({
   day: LocalDaySchema.nullable(),
@@ -205,6 +205,7 @@ export const BoardCountSchema = z.strictObject({
   repoIds: z.array(RepoIdSchema),
   done: z.int().nonnegative(),
   failed: z.int().nonnegative(),
+  stopped: z.int().nonnegative(),
 });
 
 export const QuerySchema = z.discriminatedUnion("type", [
@@ -381,7 +382,7 @@ export const MAX_STEP_OUTPUT_BYTES = 64 * 1024;
 
 export const StepOutputSchema = z.strictObject({
   attempt: z.int().min(1),
-  /** As the agent wrote it, cut at `MAX_STEP_OUTPUT_BYTES`; empty when the agent wrote no final message. */
+  /** As the agent wrote it, without its headline block (the card shows that), cut at `MAX_STEP_OUTPUT_BYTES`; empty when the agent wrote no final message. */
   text: z.string().max(MAX_STEP_OUTPUT_BYTES),
   /** The agent wrote more than the reply carries. */
   truncated: z.boolean(),

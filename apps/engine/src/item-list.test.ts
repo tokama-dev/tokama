@@ -28,8 +28,8 @@ const titles = (ids: readonly string[]) => ids.map((value) => Number(value.slice
 const page = (items: readonly ItemRecord[], query: Omit<ListQuery, "limit"> & { limit?: number }, names?: ReturnType<typeof nameHits>) => listPage(items, { limit: 50, ...query }, names);
 
 describe("work list", () => {
-  it("puts each item state in its group; stopped counts as done", () => {
-    expect((["needs_you", "queued", "running", "done", "stopped", "failed"] as const).map(groupOf)).toEqual(["needs", "running", "running", "done", "done", "failed"]);
+  it("puts each item state in its group; stopped is neither done nor failed", () => {
+    expect((["needs_you", "queued", "running", "done", "stopped", "failed"] as const).map(groupOf)).toEqual(["needs", "running", "running", "done", "stopped", "failed"]);
   });
 
   it("filters by group, start day, repo and workflow, newest start first", () => {
@@ -42,8 +42,10 @@ describe("work list", () => {
       item(6, { createdAt: at(1), state: "running" }),
     ];
 
-    expect(titles(page(items, { group: "done" }).ids)).toEqual([3, 5, 2, 1]);
-    expect(titles(page(items, { group: "done", since: "2026-11-22" }).ids)).toEqual([3, 5, 2]);
+    expect(titles(page(items, { group: "done" }).ids)).toEqual([3, 2, 1]);
+    expect(titles(page(items, { group: "stopped" }).ids)).toEqual([5]);
+    expect(titles(page(items, { group: "stopped", since: "2026-11-25" }).ids)).toEqual([]);
+    expect(titles(page(items, { group: "done", since: "2026-11-22" }).ids)).toEqual([3, 2]);
     expect(titles(page(items, { group: "done", repo: "checkout-web" }).ids)).toEqual([2]);
     // A repo id is matched whole: "orders" is not "orders-api".
     expect(page(items, { group: "done", repo: "orders" }).total).toBe(0);
@@ -136,7 +138,7 @@ describe("work list", () => {
     expect(page(items, { group: "done", q: "cache", repo: "checkout-web" }).total).toBe(1);
   });
 
-  it("counts done and failed items by start day, workflow and repos, older days together", () => {
+  it("counts done, failed and stopped items by start day, workflow and repos, older days together", () => {
     const items = [
       item(1, { createdAt: at(24) }),
       item(2, { createdAt: at(24, 9), state: "stopped" }),
@@ -149,15 +151,15 @@ describe("work list", () => {
     ];
 
     expect(boardCounts(items, "2026-11-10")).toEqual([
-      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 2, failed: 0 },
-      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api", "checkout-web"], done: 0, failed: 1 },
-      { day: "2026-11-23", workflowId: "builtin/plan-build", repoIds: ["orders-api"], done: 1, failed: 0 },
-      { day: "2026-11-10", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0 },
-      { day: null, workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 0, failed: 1 },
+      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 1 },
+      { day: "2026-11-24", workflowId: "builtin/quick-fix", repoIds: ["orders-api", "checkout-web"], done: 0, failed: 1, stopped: 0 },
+      { day: "2026-11-23", workflowId: "builtin/plan-build", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0 },
+      { day: "2026-11-10", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0 },
+      { day: null, workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 0, failed: 1, stopped: 0 },
     ]);
     // An item that finishes moves into the counts.
     items[6] = item(7, { createdAt: at(24), state: "done" });
-    expect(boardCounts(items, "2026-11-24")[0]).toMatchObject({ day: "2026-11-24", repoIds: ["orders-api"], done: 3 });
+    expect(boardCounts(items, "2026-11-24")[0]).toMatchObject({ day: "2026-11-24", repoIds: ["orders-api"], done: 2, stopped: 1 });
   });
 
   it("folds the oldest days into the null day when the counts pass the row cap", () => {

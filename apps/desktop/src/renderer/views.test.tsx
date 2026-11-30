@@ -160,9 +160,9 @@ describe("pipeline list", () => {
 
   it("shows live and done-today counts next to the view's name", async () => {
     await mount();
-    expect(text(".main-header .summary")).toBe("5 live · 2 done today");
+    expect(text(".main-header .summary")).toBe("5 live · 1 done today");
     await click(sidebarRow("Quick fix"));
-    expect(text(".main-header .summary")).toBe("2 live · 2 done today");
+    expect(text(".main-header .summary")).toBe("2 live · 1 done today");
   });
 
   it("selects a row and marks it", async () => {
@@ -176,7 +176,7 @@ describe("pipeline list", () => {
 describe("status filter", () => {
   it("shows a count on every segment but All, and starts on Active", async () => {
     await mount();
-    expect(counts()).toEqual(["Active5", "Needs you1", "Done2", "Failed1", "All"]);
+    expect(counts()).toEqual(["Active5", "Needs you1", "Done1", "Failed1", "All"]);
     expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
     expect(($(".range") as HTMLSelectElement).value).toBe("today");
   });
@@ -184,11 +184,11 @@ describe("status filter", () => {
   it("shows Done with a time range picker, and widens with the range", async () => {
     await mount();
     await click(segment("Done"));
-    expect(groups()).toEqual([["Done today", ["Try a cache for prices", "Bump the Postgres driver"]]]);
+    expect(groups()).toEqual([["Done today", ["Bump the Postgres driver"]]]);
     expect([...($(".range") as HTMLSelectElement).options].map((option) => option.textContent)).toEqual(["Today", "7 days", "30 days", "All time"]);
     await choose($(".range"), "7d");
-    expect(groups()).toEqual([["Done last 7 days", ["Try a cache for prices", "Bump the Postgres driver", "Remove the old export flag"]]]);
-    expect(counts()).toEqual(["Active5", "Needs you1", "Done3", "Failed1", "All"]);
+    expect(groups()).toEqual([["Done last 7 days", ["Bump the Postgres driver", "Remove the old export flag"]]]);
+    expect(counts()).toEqual(["Active5", "Needs you1", "Done2", "Failed1", "All"]);
   });
 
   it("shows Failed with the same picker", async () => {
@@ -204,11 +204,11 @@ describe("status filter", () => {
     await click(segment("Needs you"));
     expect(groups()).toEqual([["Needs you", ["Orders API returns 500 after deploy"]]]);
     await click(segment("All"));
-    expect(groups().map(([name]) => name)).toEqual(["Needs you", "Running", "Done today", "Failed today"]);
+    expect(groups().map(([name]) => name)).toEqual(["Needs you", "Running", "Done today", "Failed today", "Stopped today"]);
     // All has the same picker; it limits finished work only.
     expect(($(".range") as HTMLSelectElement).value).toBe("today");
     await choose($(".range"), "30d");
-    expect(groups().map(([name]) => name)).toEqual(["Needs you", "Running", "Done last 30 days", "Failed last 30 days"]);
+    expect(groups().map(([name]) => name)).toEqual(["Needs you", "Running", "Done last 30 days", "Failed last 30 days", "Stopped last 30 days"]);
     expect(groups()[0]).toEqual(["Needs you", ["Orders API returns 500 after deploy"]]);
   });
 
@@ -233,9 +233,9 @@ describe("status filter", () => {
     await click(segment("Done"));
     await choose($(".range"), "7d");
     await click(segment("Active"));
-    expect(counts()).toEqual(["Active5", "Needs you1", "Done3", "Failed1", "All"]);
+    expect(counts()).toEqual(["Active5", "Needs you1", "Done2", "Failed1", "All"]);
     await click(segment("Done"));
-    expect($$(".pl-row")).toHaveLength(3);
+    expect($$(".pl-row")).toHaveLength(2);
   });
 
   it("says so when a group is empty", async () => {
@@ -571,7 +571,7 @@ describe("live updates", () => {
     const fake = await mount();
     await fake.pushItem({ ...ITEMS.working, state: "needs_you" } as ItemRecord);
     expect(titlesIn("Needs you")).toEqual(["Checkout p95 latency spike", "Orders API returns 500 after deploy"]);
-    expect(counts()).toEqual(["Active5", "Needs you2", "Done2", "Failed1", "All"]);
+    expect(counts()).toEqual(["Active5", "Needs you2", "Done1", "Failed1", "All"]);
     expect([...sidebarRow("All work").querySelectorAll(".status-count [aria-hidden]")].map((el) => el.textContent)).toEqual(["⏸ 2", "✕ 1"]);
     expect(sidebarRow("All work").querySelector(".sb-running")?.textContent).toBe("2 running");
     expect(text('.badge[data-tone="warn"]')).toBe("2");
@@ -583,7 +583,7 @@ describe("live updates", () => {
     expect(titlesIn("Running")).not.toContain("Fix rounding in invoice totals");
     // The board loads again for its counts shortly after an item finishes.
     await act(async () => new Promise((resolve) => setTimeout(resolve, COUNTS_DELAY_MS + 20)));
-    expect(counts()).toEqual(["Active4", "Needs you1", "Done3", "Failed1", "All"]);
+    expect(counts()).toEqual(["Active4", "Needs you1", "Done2", "Failed1", "All"]);
     await fake.pushItem({ ...ITEMS.queued, id: "item_1a2b3c4d-0099-4a1b-8c1d-000000000099", title: "New investigation" } as ItemRecord);
     expect(titlesIn("Running")?.at(-1)).toBe("New investigation");
     await click(segment("Done"));

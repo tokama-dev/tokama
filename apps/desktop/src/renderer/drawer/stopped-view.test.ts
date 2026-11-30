@@ -23,8 +23,14 @@ describe("thenLine", () => {
 });
 
 describe("saidOf", () => {
-  it("shows the first 2 lines when the engine sent no summary", () => {
-    expect(saidOf(loaded("one\n\ntwo\nthree"), "Builder", "Build")).toEqual({ kind: "lines", lines: ["one", "two"], note: "First lines of the output. Build has no verdict format." });
+  it("shows the first 2 lines, with no note about formats, when the engine sent no summary", () => {
+    expect(saidOf(loaded("one\n\ntwo\nthree"), "Builder")).toEqual({ kind: "lines", lines: ["one", "two"] });
+  });
+
+  it("shows the headline and points the agent wrote, never the raw lines or the first lines of the output", () => {
+    const said = { source: "headline" as const, headline: "The two rules contradict each other.", points: ["No code changed."] };
+    const raw = "- `half-even` rounds ties to even\n- cut here\nHEADLINE: The two rules contradict each other.\nPOINT: No code changed.";
+    expect(saidOf(loaded(raw), "Builder", undefined, said)).toEqual({ kind: "lines", lines: ["The two rules contradict each other.", "No code changed."] });
   });
 
   describe("with the must-fix lines the reviewer wrote", () => {
@@ -32,7 +38,7 @@ describe("saidOf", () => {
     const summary = { kind: "verdict", verdict: "changes", mustFix: [{ ref: "z.ts:1", text: "from the text" }], more: 0, lines: [] };
 
     it("their rows win: the place is the ref, the count includes the lines past the ones carried", () => {
-      expect(saidOf(loaded("text", summary), "Reviewer", "Review", review)).toEqual({
+      expect(saidOf(loaded("text", summary), "Reviewer", review)).toEqual({
         kind: "verdict",
         head: "Asked for changes · 4 must fix",
         items: [{ ref: "a.ts:3", text: "leaks" }, { ref: undefined, text: "no test" }],
@@ -43,16 +49,16 @@ describe("saidOf", () => {
 
     it("a review that listed none, and a record without them, keep what the summary of the text found", () => {
       const found = { kind: "verdict", head: "Asked for changes · 1 must fix", items: [{ ref: "z.ts:1", text: "from the text" }], lines: [] };
-      expect(saidOf(loaded("text", summary), "Reviewer", "Review", { mustFix: [], moreMustFix: 0 })).toEqual(found);
-      expect(saidOf(loaded("text", summary), "Reviewer", "Review")).toEqual(found);
+      expect(saidOf(loaded("text", summary), "Reviewer", { mustFix: [], moreMustFix: 0 })).toEqual(found);
+      expect(saidOf(loaded("text", summary), "Reviewer")).toEqual(found);
     });
 
     it("they show whether or not the text is loaded: the rows are in the item's record", () => {
       for (const state of [{ kind: "missing" }, { kind: "loading" }, { kind: "failed", message: "x" }] as const) {
-        expect(saidOf(state, "Reviewer", "Review", review)).toMatchObject({ kind: "verdict", head: "Asked for changes · 4 must fix", items: [{ ref: "a.ts:3", text: "leaks" }, { text: "no test" }] });
+        expect(saidOf(state, "Reviewer", review)).toMatchObject({ kind: "verdict", head: "Asked for changes · 4 must fix", items: [{ ref: "a.ts:3", text: "leaks" }, { text: "no test" }] });
       }
       // Without them, an output that is not loaded says so, as before.
-      expect(saidOf({ kind: "missing" }, "Reviewer", "Review", { mustFix: [], moreMustFix: 0 })).toEqual({ kind: "note", text: "Nothing. The call ended before Reviewer wrote any output." });
+      expect(saidOf({ kind: "missing" }, "Reviewer", { mustFix: [], moreMustFix: 0 })).toEqual({ kind: "note", text: "Nothing. The call ended before Reviewer wrote any output." });
     });
 
     it("the line of what ran after says them, not it, when the lines name several", () => {
@@ -64,7 +70,7 @@ describe("saidOf", () => {
 
   it("an attempt with no saved output reads as empty, and its link goes to the Log", () => {
     const missing = { kind: "missing" } as const;
-    expect(saidOf(missing, "Architect", "Plan")).toEqual({ kind: "note", text: "Nothing. The call ended before Architect wrote any output." });
+    expect(saidOf(missing, "Architect")).toEqual({ kind: "note", text: "Nothing. The call ended before Architect wrote any output." });
     expect(stoppedLink(missing, "Architect")).toEqual({ to: "Log", text: "See the log →" });
     expect(stoppedLink(loaded("Done."), "Architect")).toEqual({ to: "Output", text: "See Architect’s notes →" });
     expect(stoppedLink(loaded("Done."), undefined).to).toBe("Log");

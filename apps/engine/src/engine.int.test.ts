@@ -181,14 +181,16 @@ describe("engine service", () => {
     if (!board.ok) throw new Error(board.error.message);
     expect(board.data.items).toHaveLength(30);
     expect(board.data.items.every((item) => item.state === "needs_you" || item.state === "running" || item.state === "queued")).toBe(true);
-    const sum = (key: "done" | "failed") => board.data.counts.reduce((total, row) => total + row[key], 0);
-    expect(sum("done") + sum("failed")).toBe(4970);
+    const sum = (key: "done" | "failed" | "stopped") => board.data.counts.reduce((total, row) => total + row[key], 0);
+    expect(sum("done") + sum("failed") + sum("stopped")).toBe(4970);
     expect(sum("failed")).toBe(994);
+    // Stopped items are their own count, not done.
+    expect(sum("stopped")).toBeGreaterThan(0);
     // One row per day of the last 31, and one for everything older, per workflow and set of repos.
     expect(board.data.counts.length).toBeLessThanOrEqual(32 * 4);
     expect(new Set(board.data.counts.map((row) => row.day)).size).toBe(32);
     // Days 31 to 99 before today: 69 of every 100 items, less the open ones among them.
-    expect(board.data.counts.filter((row) => row.day === null).reduce((total, row) => total + row.done + row.failed, 0)).toBe(69 * 50);
+    expect(board.data.counts.filter((row) => row.day === null).reduce((total, row) => total + row.done + row.failed + row.stopped, 0)).toBe(69 * 50);
     expect(board.data.counts[0]).toMatchObject({ day: "2026-11-26" });
     // Small and quick: well under the message limit, and a generous time bound for slow CI machines.
     expect(Buffer.byteLength(JSON.stringify(board.data))).toBeLessThan(64 * 1024);

@@ -406,6 +406,9 @@ describe("fake engine mode", () => {
     expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.finished, action: "discard" })).toEqual({ ok: true, data: null });
     expect((await next()).item).toMatchObject({ finish: { worktreeRemoved: true }, cardLine: "discarded" });
     expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.done, action: "discard" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    // Any item with a commit reads "discarded", not only the two with a canned diff.
+    expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.dependencyUpgrade, action: "discard" })).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({ id: ITEM_IDS.dependencyUpgrade, finish: { worktreeRemoved: true }, cardLine: "discarded" });
   });
 
   it("finish_item discards a failed or stopped sample item with something on disk, once, and refuses the rest of Finish for it", async () => {
@@ -578,7 +581,7 @@ describe("sample history", () => {
     const client = connected.value;
 
     const history = sampleHistory(NOW, 200);
-    const historyDone = history.filter((item) => item.state !== "failed").length;
+    const historyDone = history.filter((item) => item.state === "done").length;
     const first = await client.query({ type: "item_list", group: "done", limit: 50 });
     if (!first.ok) throw new Error(first.error.message);
     // The sample's own done items (today) and the history's.
@@ -609,7 +612,7 @@ describe("sample history", () => {
     const reply = await connected.value.query({ type: "board" });
     if (!reply.ok) throw new Error(reply.error.message);
     expect(reply.data.items).toEqual([]);
-    const finished = reply.data.counts.reduce((sum, row) => sum + row.done + row.failed, 0);
+    const finished = reply.data.counts.reduce((sum, row) => sum + row.done + row.failed + row.stopped, 0);
     expect(finished).toBe(200);
   });
 });

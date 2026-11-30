@@ -142,7 +142,7 @@ function Body(props: MainAreaProps & { readonly workflow: Setup["workflows"][num
         loadError === undefined && <Placeholder>{waiting(connection)}</Placeholder>
       ) : props.checklist?.where === "instead" ? (
         props.checklist.node
-      ) : scoped.length === 0 && finished.done + finished.failed === 0 ? (
+      ) : scoped.length === 0 && finished.done + finished.failed + finished.stopped === 0 ? (
         <>
           {props.checklist?.node}
           {props.doneLine}

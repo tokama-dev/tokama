@@ -325,7 +325,7 @@ export function titleFrom(text: string): string {
 const readsOnly = (workflow: WorkflowRecord): boolean => workflow.uses.repos.picked === "read";
 
 /** Whether a step's agent is asked for the plan block: a step you approve with a step after it. It writes the block whatever it changes; the reply is read as a plan only when it changed nothing. */
-const plansWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): boolean => {
+export const plansWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): boolean => {
   const at = workflow.steps.findIndex((s) => s.id === step.id);
   return step.doneWhen === "you approve" && at >= 0 && at < workflow.steps.length - 1;
 };
@@ -336,7 +336,7 @@ const plansWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): boolean =
  * findings. A document finish and every other step get none.
  */
 type BlockKind = "review" | "findings" | undefined;
-const blockKindOf = (workflow: WorkflowRecord, step: WorkflowStepDef): BlockKind =>
+export const blockKindOf = (workflow: WorkflowRecord, step: WorkflowStepDef): BlockKind =>
   step.doneWhen === "reviewer approves" ? "review" : workflow.steps.at(-1)?.id === step.id && workflow.finish.includes("findings") ? "findings" : undefined;
 
 /**

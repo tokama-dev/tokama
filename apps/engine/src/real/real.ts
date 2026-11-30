@@ -62,9 +62,12 @@ import {
   type Setup,
   type StepOutputResult,
   type StoredItem,
+  blockKindOf,
   parseWorkflowRecord,
+  plansWanted,
   suggestRepo,
   summarizeOutput,
+  withoutHeadlineBlock,
   supportsNoLazyFetch,
   withDeadline,
 } from "@tokama/core";
@@ -327,7 +330,8 @@ export class RealEngine {
     const def = workflow?.ok === true ? workflow.value.steps.find((step) => step.id === stepId) : undefined;
     // Built field by field: the loop's tail is for the summary only, and the reply's schema is strict.
     const { text, truncated, tail } = output.value;
-    return ok({ attempt: output.value.attempt, text, truncated, summary: summarizeOutput(text, def?.doneWhen === "reviewer approves", tail) });
+    const shown = workflow?.ok === true && def !== undefined ? withoutHeadlineBlock(text, plansWanted(workflow.value, def), blockKindOf(workflow.value, def)) : withoutHeadlineBlock(text);
+    return ok({ attempt: output.value.attempt, text: shown, truncated, summary: summarizeOutput(text, def?.doneWhen === "reviewer approves", tail) });
   }
 
   /** Each check of a step's attempt with the end of its saved output. */

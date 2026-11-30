@@ -439,6 +439,15 @@ describe("toItemRecord", () => {
       expect(parseItemRecord(removed).ok).toBe(true);
     });
 
+    it("a finished Ask whose unused worktree went is not called discarded, and a committed item that was discarded is", () => {
+      const worktree = { type: "worktree_added", repoId: "orders-api" as never, branch: "tokama/0b9f3c1e", dir: ".tokama/wt/item-0b9f3c1e", baseCommit: COMMIT };
+      const discard = [{ type: "finish_started", action: "discard" }, { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }];
+      const answered = toItemRecord(append(created(), [worktree, { type: "item_ended", outcome: "done", detail: "Nothing changed: the output is the result." }, ...discard] as never))!;
+      expect(answered).toMatchObject({ state: "done", cardLine: "Nothing changed: the output is the result.", finish: { worktreeRemoved: true } });
+      const committed = toItemRecord(append(created(), [worktree, { type: "item_ended", outcome: "done", commits: [{ repoId: "orders-api" as never, commit: COMMIT }] }, ...discard] as never))!;
+      expect(committed.cardLine).toBe("discarded");
+    });
+
     it("a stopped or failed item says what is on disk until Discard, which it then says it did", () => {
       const ended = (outcome: "stopped" | "failed") =>
         append(created({ names: ["Plan", "Build"] }), [

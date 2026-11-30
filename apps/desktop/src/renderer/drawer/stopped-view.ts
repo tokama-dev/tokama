@@ -1,7 +1,7 @@
 // What the card of a step that stopped says: the title, what its agent said, what ran after, and
 // where its link goes. Pure functions over the engine's decision and the step's output, tested
 // without React. Every line comes as words, with a symbol where it has a tone.
-import type { Decision, OutputSummary, ReviewSaid, StepRecord } from "@tokama/core";
+import type { Decision, OutputSummary, ReviewSaid, Said as AttemptSaid, StepRecord } from "@tokama/core";
 import { attemptMark } from "./describe.js";
 import type { Mark } from "../ui/status.js";
 import type { OutputState } from "./StepOutput.js";
@@ -15,7 +15,6 @@ const TEXT = {
   changes: (count: number) => (count === 0 ? "Asked for changes" : `Asked for changes · ${count} must fix`),
   approved: "Approved",
   more: (count: number, agent: string) => `${count} more in ${agent}’s notes`,
-  plainLines: (step: string) => `First lines of the output. ${step} has no verdict format.`,
   noVerdict: "First lines, as written. Tokama found no verdict in this output.",
   asWritten: "First lines, as written.",
   empty: (agent: string) => `Nothing. The call ended before ${agent} wrote any output.`,
@@ -38,19 +37,23 @@ export const saidLabel = TEXT.said;
 /** What the agent said, as the card shows it. */
 export type Said =
   | { readonly kind: "verdict"; readonly head: string; readonly items: readonly { readonly ref?: string | undefined; readonly text: string }[]; readonly more?: string; readonly lines: readonly string[]; readonly note?: string }
-  | { readonly kind: "lines"; readonly lines: readonly string[]; readonly note: string }
+  | { readonly kind: "lines"; readonly lines: readonly string[]; readonly note?: string }
   | { readonly kind: "note"; readonly text: string };
 
 /**
- * What the step's agent said in the attempt: from the engine's summary of the output. An output
- * without a summary (an older engine) shows its first lines as written.
+ * What the step's agent said in the attempt: the headline and points it wrote when the attempt has
+ * them, else the engine's summary of the output. An output without a summary (an older engine)
+ * shows its first lines as written.
  */
-export function saidOf(state: OutputState, agent: string, step: string, review?: ReviewSaid): Said {
+export function saidOf(state: OutputState, agent: string, review?: ReviewSaid, said?: Pick<AttemptSaid, "source" | "headline" | "points">): Said {
   // The must-fix lines the reviewer wrote win over what the summary of its text found: the same rows, each with its place. They are in the item's record, so they show whether or not the text is loaded.
   if (review !== undefined && review.mustFix.length > 0) {
     const count = review.mustFix.length + review.moreMustFix;
     return { kind: "verdict", head: TEXT.changes(count), items: review.mustFix.map((row) => ({ ref: row.where, text: row.what })), ...(review.moreMustFix > 0 && { more: TEXT.more(review.moreMustFix, agent) }), lines: [] };
   }
+  // A verdict the summary read (approve, or changes with no must-fix lines) is a finer answer than the headline.
+  const verdict = state.kind === "loaded" && state.output.summary?.kind === "verdict";
+  if (said?.source === "headline" && !verdict) return { kind: "lines", lines: [said.headline, ...said.points] };
   switch (state.kind) {
     case "loading":
       return { kind: "note", text: TEXT.loading(agent) };
@@ -59,16 +62,16 @@ export function saidOf(state: OutputState, agent: string, step: string, review?:
     case "failed":
       return { kind: "note", text: TEXT.loadFailed(state.message) };
     case "loaded":
-      return fromSummary(state.output.summary ?? plainSummary(state.output.text), agent, step);
+      return fromSummary(state.output.summary ?? plainSummary(state.output.text), agent);
   }
 }
 
-function fromSummary(summary: OutputSummary, agent: string, step: string): Said {
+function fromSummary(summary: OutputSummary, agent: string): Said {
   switch (summary.kind) {
     case "empty":
       return { kind: "note", text: TEXT.empty(agent) };
     case "lines":
-      return { kind: "lines", lines: summary.lines, note: summary.format === "none" ? TEXT.plainLines(step) : TEXT.noVerdict };
+      return { kind: "lines", lines: summary.lines, ...(summary.format === "no_verdict" && { note: TEXT.noVerdict }) };
     case "verdict": {
       const count = summary.mustFix.length + summary.more;
       return {

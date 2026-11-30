@@ -25,8 +25,8 @@ export const sameView = (a: View, b: View): boolean => viewKey(a) === viewKey(b)
 export const inView = (item: Pick<ItemRecord, "workflowId" | "repoIds">, view: View): boolean =>
   view.kind === "all" || (view.kind === "workflow" ? item.workflowId === view.id : (item.repoIds as readonly string[]).includes(view.id));
 
-/** Where an item counts for the status filter and the groups. A stopped item counts as done. */
-export type Bucket = "needs" | "active" | "done" | "failed";
+/** Where an item counts for the status filter and the groups. A stopped item is neither done nor failed: it shows under All only. */
+export type Bucket = "needs" | "active" | "done" | "failed" | "stopped";
 
 export function bucketOf(item: Pick<ItemRecord, "state">): Bucket {
   switch (item.state) {
@@ -34,8 +34,9 @@ export function bucketOf(item: Pick<ItemRecord, "state">): Bucket {
       return "needs";
     case "failed":
       return "failed";
-    case "done":
     case "stopped":
+      return "stopped";
+    case "done":
       return "done";
     default:
       return "active";
@@ -84,25 +85,30 @@ export function inRange(item: Pick<ItemRecord, "createdAt">, range: Range, now: 
   return item.createdAt >= from.getTime();
 }
 
+/** Whether an item has ended, however: done, failed or stopped. */
+const isEnded = (item: Pick<ItemRecord, "state">): boolean => !isOpen(item);
+
 /** Whether an item waits for you, runs or waits to run: the board holds these in full. */
 export const isOpen = (item: Pick<ItemRecord, "state">): boolean => bucketOf(item) === "active" || bucketOf(item) === "needs";
 
-/** The done and failed items of the board's counts that started within the range. */
-export function finishedIn(counts: readonly BoardCount[], range: Range, now: number): { readonly done: number; readonly failed: number } {
+/** The done, failed and stopped items of the board's counts that started within the range. */
+export function finishedIn(counts: readonly BoardCount[], range: Range, now: number): { readonly done: number; readonly failed: number; readonly stopped: number } {
   const since = sinceOf(range, now);
   let done = 0;
   let failed = 0;
+  let stopped = 0;
   for (const row of counts) {
     if (since !== undefined && (row.day === null || row.day < since)) continue;
     done += row.done;
     failed += row.failed;
+    stopped += row.stopped;
   }
-  return { done, failed };
+  return { done, failed, stopped };
 }
 
 /**
  * How many finished runs the range hides on a tab: Done counts done runs, Failed failed ones, and
- * the other tabs both.
+ * the other tabs all of them.
  */
 export function hiddenByRange(counts: readonly BoardCount[], status: StatusFilter, range: Range, now: number): number {
   if (range === "all") return 0;
@@ -110,7 +116,7 @@ export function hiddenByRange(counts: readonly BoardCount[], status: StatusFilte
   const within = finishedIn(counts, range, now);
   const done = all.done - within.done;
   const failed = all.failed - within.failed;
-  return status === "done" ? done : status === "failed" ? failed : done + failed;
+  return status === "done" ? done : status === "failed" ? failed : done + failed + (all.stopped - within.stopped);
 }
 
 /**
@@ -152,7 +158,7 @@ export function summaryOf(items: readonly ItemRecord[], counts: readonly BoardCo
 export const visibleItems = (items: readonly ItemRecord[], filter: Filter, now: number): ItemRecord[] =>
   items.filter((item) => matches(item, filter.status, effectiveRange(filter), now));
 
-export type GroupKey = "needs" | "running" | "done" | "failed";
+export type GroupKey = "needs" | "running" | "done" | "failed" | "stopped";
 export interface ItemGroup {
   readonly key: GroupKey;
   readonly name: string;
@@ -195,12 +201,12 @@ export const GROUPS_OF: Readonly<Record<StatusFilter, readonly GroupKey[]>> = {
   needs: ["needs"],
   done: ["done"],
   failed: ["failed"],
-  all: ["needs", "running", "done", "failed"],
+  all: ["needs", "running", "done", "failed", "stopped"],
 };
 
 /**
- * The list's groups for a filter: Needs you, Running (running items, then queued ones), Done and
- * Failed (newest first). The items are those already scoped to the view.
+ * The list's groups for a filter: Needs you, Running (running items, then queued ones), Done,
+ * Failed and Stopped (newest first). The items are those already scoped to the view.
  */
 export function groupItems(items: readonly ItemRecord[], filter: Filter, now: number): ItemGroup[] {
   const shown = visibleItems(items, filter, now);
@@ -214,6 +220,7 @@ export function groupItems(items: readonly ItemRecord[], filter: Filter, now: nu
     },
     done: { name: `Done ${words}`, items: shown.filter((item) => bucketOf(item) === "done").sort(newestFirst) },
     failed: { name: `Failed ${words}`, items: shown.filter((item) => bucketOf(item) === "failed").sort(newestFirst) },
+    stopped: { name: `Stopped ${words}`, items: shown.filter((item) => bucketOf(item) === "stopped").sort(newestFirst) },
   };
   return GROUPS_OF[filter.status].map((key) => ({ key, name: by[key].name, items: by[key].items }));
 }
@@ -324,7 +331,7 @@ export function timeOf(item: Pick<ItemRecord, "state" | "createdAt" | "durationM
   const start = item.createdAt;
   const today = sameDay(start, now);
   const title = `started ${today ? clock(start) : `${shortDate(start)} ${clock(start)}`}`;
-  if (bucketOf(item) === "done" || bucketOf(item) === "failed") {
+  if (isEnded(item)) {
     const text = today ? clock(start) : shortDate(start);
     const total = itemTotal(item);
     return total === undefined ? { text, title } : { text: `${text} · ${total}`, title: `${title} · ${total} of agent and check time` };
@@ -350,7 +357,7 @@ export function boardColumns(items: readonly ItemRecord[], workflow: WorkflowSum
   const columnOf = (item: ItemRecord): number => {
     if (item.state === "queued") return -1;
     const at = currentStep(item);
-    if (bucketOf(item) === "done" || bucketOf(item) === "failed" || at === undefined) return workflow.steps.length;
+    if (isEnded(item) || at === undefined) return workflow.steps.length;
     return Math.min(at, last);
   };
   const at = (column: number) => items.filter((item) => columnOf(item) === column);

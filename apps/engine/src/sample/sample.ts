@@ -40,6 +40,7 @@ import {
   type TimerHandle,
   type Setup,
   summarizeOutput,
+  withoutHeadlineBlock,
 } from "@tokama/core";
 import type { ActivityFeed } from "../activity-feed.js";
 import type { HelperCommand } from "../helpers.js";
@@ -188,7 +189,7 @@ export class SampleEngine {
     }
     delete finish.failed;
     delete finish.detail;
-    let cardLine: string;
+    let cardLine: string | undefined;
     if (action === "merge") {
       const commit = randomUUID().replaceAll("-", "").padEnd(40, "0").slice(0, 40);
       Object.assign(finish, { merged: { baseBranch: base, commit }, worktreeRemoved: true });
@@ -199,9 +200,10 @@ export class SampleEngine {
       cardLine = `PR opened · ${url.replace(/^https:\/\//, "")}`;
     } else {
       finish.worktreeRemoved = true;
-      cardLine = "discarded";
+      // Only an item with a commit loses something; discarding the others leaves their line.
+      if ((item.outcome?.commits?.length ?? 0) > 0) cardLine = "discarded";
     }
-    this.store.put({ ...item, finish, cardLine });
+    this.store.put({ ...item, finish, ...(cardLine !== undefined && { cardLine }) });
     return ok(null);
   }
 
@@ -391,7 +393,7 @@ export class SampleEngine {
     const text = asked === undefined ? undefined : sampleOutputs[itemId]?.[stepIndex]?.[asked.attempt - 1];
     if (asked === undefined || text === undefined) return err({ code: "not_found", message: asked === undefined ? "The step has not run yet." : `Attempt ${asked.attempt} has no saved output.` });
     // In the sample, the Review steps are the ones with a verdict format.
-    return ok({ attempt: asked.attempt, text, truncated: false, summary: summarizeOutput(text, item.steps[stepIndex]?.name === "Review") });
+    return ok({ attempt: asked.attempt, text: withoutHeadlineBlock(text), truncated: false, summary: summarizeOutput(text, item.steps[stepIndex]?.name === "Review") });
   }
 
   /** The canned checks of a sample step's attempt; an attempt without them lists none. */

@@ -47,13 +47,6 @@ describe("awayModel", () => {
     expect(model.failed.count).toBe(3);
   });
 
-  it("does not call an item the user stopped finished, and takes it off the count", () => {
-    const stopped = { ...ITEMS.stopped, outcome: { kind: "stopped", at: NOW - 40 * MINUTE } } as ItemRecord;
-    const model = awayModel({ seenUntil: SEEN, open: [], done: page([ended(ITEMS.done, 30, id(1)), stopped], 2), failed: undefined });
-    expect(model.finished.shown.map((item) => item.id)).toEqual([id(1)]);
-    expect(model.finished.count).toBe(1);
-  });
-
   it("lists the items that run now, and running alone is no news", () => {
     const model = awayModel({ seenUntil: SEEN, open: [ITEMS.working, ITEMS.verifying, ITEMS.queued], done: page([]), failed: page([]) });
     expect(model.running.shown.map((item) => item.title)).toEqual([ITEMS.working.title, ITEMS.verifying.title]);

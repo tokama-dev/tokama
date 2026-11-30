@@ -59,7 +59,9 @@ flow(
     const hint = page.locator(".range-hidden");
     await hint.waitFor();
     expect(await hint.textContent()).toMatch(/^\d+ hidden$/);
-    expect(await hint.textContent()).toBe(`${all - today} hidden`);
+    // Stopped runs have no tab count of their own, and the hint counts them too: what Done and Failed gain, plus the
+    // stopped ones of the history (every 11th of its 200 runs that is not every 7th: 16, all before today).
+    expect(Number.parseInt((await hint.textContent()) ?? "", 10)).toBe(all - today + 16);
     await screenshot("range-hidden-hint");
 
     await hint.click();

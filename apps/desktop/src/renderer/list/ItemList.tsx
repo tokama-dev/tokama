@@ -27,7 +27,7 @@ import { moreRepos } from "../../shared/item-reads.js";
 import { noChangeLine, saidOf, saidTag } from "../../shared/item-said.js";
 
 const TEXT = {
-  nothing: { needs: "Nothing waiting", running: "Nothing running", done: "Nothing finished", failed: "Nothing failed" },
+  nothing: { needs: "Nothing waiting", running: "Nothing running", done: "Nothing finished", failed: "Nothing failed", stopped: "Nothing stopped" },
   nothingFor: (what: string, name: string) => `${what} for ${name}`,
 } as const;
 

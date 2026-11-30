@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OutputSummarySchema, SaidSchema } from "../../kernel/schemas/index.js";
-import { parseHeadline, parseHeadlineOfTail, summarizeOutput } from "./summary.js";
+import { parseHeadline, parseHeadlineOfTail, summarizeOutput, withoutHeadlineBlock } from "./summary.js";
 
 // The shape a real reviewer wrote: a bold lead per item, a long paragraph after it, sections that
 // are not must-fix with file:line items of their own, and the verdict last.
@@ -236,6 +236,34 @@ describe("parseHeadlineOfTail", () => {
     expect(long).toMatchObject({ source: "headline", headline: "A long design.", points: ["One thing."], readFlag: true });
     expect(long.bodyBytes).toBe(400_000 - blockBytes);
     expect(long.words).toBe(Math.round((own.words * long.bodyBytes) / own.bodyBytes));
+  });
+
+  it("drops the headline block from the reply the engineer reads, and nothing else", () => {
+    const reply = "Rounding is in `total.ts`.\n\n- half-even: ties go to even\n\nHEADLINE: Totals round down.\nPOINT: total.ts:12\nREAD: yes";
+    expect(withoutHeadlineBlock(reply)).toBe("Rounding is in `total.ts`.\n\n- half-even: ties go to even");
+    // A line that only looks like a label, and a reply with no headline, stay as written.
+    expect(withoutHeadlineBlock("READ: the docs first\nHEADLINE: Done.\nREAD: the end of it")).toBe("READ: the docs first\nREAD: the end of it");
+    expect(withoutHeadlineBlock("POINT: no headline here")).toBe("POINT: no headline here");
+    expect(withoutHeadlineBlock("HEADLINE:")).toBe("HEADLINE:");
+  });
+
+  it("serves the headline and points of a reply that is only the block, so the reply is not empty", () => {
+    expect(withoutHeadlineBlock("HEADLINE: Fixed the rounding.\nPOINT: total.ts:12\nREAD: no")).toBe("Fixed the rounding.\n\n- total.ts:12");
+    expect(withoutHeadlineBlock("HEADLINE: Fixed the rounding.")).toBe("Fixed the rounding.");
+    // The card cuts a long headline and keeps three points; the served text keeps all of them whole.
+    const long = `Fixed ${"rounding ".repeat(25)}end.`;
+    const five = [1, 2, 3, 4, 5].map((n) => `POINT: point ${n}`);
+    expect(withoutHeadlineBlock([`HEADLINE: ${long}`, ...five].join("\n"))).toBe([long, ...[1, 2, 3, 4, 5].map((n) => `- point ${n}`)].join("\n\n"));
+  });
+
+  it("finds the block where the card finds it, past the MUST lines of a reviewer step", () => {
+    const musts = Array.from({ length: 31 }, (_, n) => `MUST: fix thing ${n + 1}`);
+    const reply = ["Looks wrong.", "HEADLINE: Changes needed.", "POINT: 31 problems.", ...musts, "VERDICT: CHANGES"].join("\n");
+    expect(parseHeadline(reply, false, "review")?.headline).toBe("Changes needed.");
+    const served = withoutHeadlineBlock(reply, false, "review");
+    expect(served).not.toContain("HEADLINE:");
+    expect(served).not.toContain("POINT:");
+    expect(served.startsWith("Looks wrong.")).toBe(true);
   });
 
   it("gives nothing for a tail without a block: the first lines of a tail are not the start of the reply", () => {

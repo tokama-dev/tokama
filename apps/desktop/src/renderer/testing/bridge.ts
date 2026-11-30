@@ -201,10 +201,10 @@ export function board(all: readonly ItemRecord[]): { items: ItemRecord[]; counts
   const counts = new Map<string, BoardCount>();
   for (const item of all) {
     const bucket = bucketOf(item);
-    if (bucket !== "done" && bucket !== "failed") continue;
+    if (bucket !== "done" && bucket !== "failed" && bucket !== "stopped") continue;
     const day = localDay(item.createdAt);
     const key = JSON.stringify([day, item.workflowId, item.repoIds]);
-    const row = counts.get(key) ?? { day, workflowId: item.workflowId, repoIds: item.repoIds, done: 0, failed: 0 };
+    const row = counts.get(key) ?? { day, workflowId: item.workflowId, repoIds: item.repoIds, done: 0, failed: 0, stopped: 0 };
     counts.set(key, { ...row, [bucket]: row[bucket] + 1 });
   }
   return { items: all.filter(isOpen), counts: [...counts.values()] };
@@ -214,7 +214,7 @@ export function board(all: readonly ItemRecord[]): { items: ItemRecord[]; counts
 export function itemList(all: readonly ItemRecord[], query: ListQuery) {
   const groupOf = (item: ItemRecord) => (bucketOf(item) === "active" ? "running" : bucketOf(item));
   const text = (query.q ?? "").trim().toLowerCase();
-  const finished = query.group === "done" || query.group === "failed";
+  const finished = query.group === "done" || query.group === "failed" || query.group === "stopped";
   const matching = all
     .filter((item) => groupOf(item) === query.group)
     .filter((item) => !finished || query.since === undefined || localDay(item.createdAt) >= query.since)
