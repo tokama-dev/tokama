@@ -25,7 +25,7 @@ async function plain(...args: string[]): Promise<string> {
 const write = (path: string, text: string | Buffer) => writeFileSync(join(repo, path), text);
 
 async function changeFrom(base: string) {
-  const tree = await stageItem(git, repo);
+  const tree = await stageItem(git, repo, base);
   if (!tree.ok) throw new Error(tree.error.message);
   const diff = await treeDiff(git, repo, base, tree.value);
   if (!diff.ok) throw new Error(diff.error.message);
@@ -109,7 +109,7 @@ describe("treeDiff on a real repo", () => {
   it("reads the trees, not the worktree: a later edit does not show", SLOW, async () => {
     const base = await seed({ "a.txt": "a\n" });
     write("a.txt", "b\n");
-    const tree = await stageItem(git, repo);
+    const tree = await stageItem(git, repo, base);
     if (!tree.ok) throw new Error(tree.error.message);
     write("a.txt", "c\n");
     const diff = await treeDiff(git, repo, base, tree.value);
@@ -179,7 +179,7 @@ describe("a repo inside the worktree", () => {
   }
 
   it("stageItem refuses an untracked one: nothing is staged and no filter runs, however often it is called", SLOW, async () => {
-    await seed({ "keep.txt": "one\n" });
+    const base = await seed({ "keep.txt": "one\n" });
     await nestedRepo();
     write("keep.txt", "two\n");
     // Control: plain `add -A` records the pointer, and the second call runs the filter.
@@ -191,7 +191,7 @@ describe("a repo inside the worktree", () => {
     clear();
 
     for (let call = 0; call < 2; call++) {
-      const staged = await stageItem(git, repo);
+      const staged = await stageItem(git, repo, base);
       expect(staged).toMatchObject({ ok: false, error: { reason: "embedded-repo", message: expect.stringContaining("inner/") } });
     }
     expect(ran()).toBe(false);
@@ -205,6 +205,7 @@ describe("a repo inside the worktree", () => {
     await plain("add", "inner");
     await plain("commit", "-q", "-m", "submodule");
     const pointer = (await plain("rev-parse", "HEAD:inner")).trim();
+    const base = (await plain("rev-parse", "HEAD")).trim();
     write("keep.txt", "two\n");
     clear();
     // Control: plain `add -A` enters the nested repo (dirty file) and runs its filter.
@@ -220,7 +221,7 @@ describe("a repo inside the worktree", () => {
     clear();
 
     for (let call = 0; call < 2; call++) {
-      const staged = await stageItem(git, repo);
+      const staged = await stageItem(git, repo, base);
       expect(staged.ok).toBe(true);
       if (!staged.ok) return;
       expect((await plain("rev-parse", `${staged.value}:inner`)).trim()).toBe(pointer);

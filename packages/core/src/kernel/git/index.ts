@@ -28,6 +28,7 @@ export {
   type SnapshotLimits,
   type SnapshotSkip,
   type SnapshotSkips,
+  type StagedTree,
   type StatusEntry,
   type TreeChange,
   type WorktreeEntry,

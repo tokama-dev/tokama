@@ -1,5 +1,5 @@
 // The item's commit on its branch, in two parts around the checks:
-// - `stageItem` before the checks: stages every change and fixes the tree (`write-tree`);
+// - `stageItem` before the checks: stages every change in a new index built from the base tree and fixes the tree (`write-tree`);
 // - `commitItem` after they pass: commits exactly that tree on the base commit (`commit-tree`)
 //   and moves the branch only if it still points at the base commit.
 // Files a check writes after the tree was fixed never reach the commit. Every call goes through
@@ -59,21 +59,15 @@ function cutSubject(line: string): string {
 
 const gitFailure = (error: { readonly message: string }): Result<never, CommitError> => err({ reason: "git", message: error.message });
 
-const NAMED_MAX = 5;
-
 /**
- * The index paths that would make the staged tree differ from the files on disk: `add` keeps the
- * index's content for a path flagged skip-worktree or assume-unchanged, while the checks read the
- * file. A flagged path is one of them when it was not flagged at Start, or when a file is there now
- * (a path flagged at Start, as in a repo that was sparse then, is fine while nothing is on disk).
+ * The paths flagged at Start (a repo that was sparse then) that have no file now: the staged index
+ * keeps them as the base commit has them, instead of counting them as deleted.
  */
-async function hiddenPaths(git: Git, worktreePath: string, flaggedAtStart: ReadonlySet<string>): Promise<Result<string[], CommitError>> {
-  const flagged = await git.indexBits(worktreePath);
-  if (!flagged.ok) return gitFailure(flagged.error);
+async function absentPaths(worktreePath: string, flaggedAtStart: ReadonlySet<string>): Promise<string[]> {
   // A sparse checkout flags whole folders' worth of files: one `lstat` of an absent folder answers for every path below it.
   const folders = new Map<string, boolean>();
   const onDisk = async (path: string): Promise<boolean> => {
-    // A name that is not UTF-8 reads back as U+FFFD, and `lstat` of that name finds nothing: it is unknown, so it counts as there.
+    // A name that is not UTF-8 reads back as U+FFFD, and `lstat` of that name finds nothing: it is unknown, so it counts as there: it is not skipped, and if no file is there the tree shows it as deleted, in the diff.
     if (path.includes("�")) return true;
     const parts = path.split("/");
     for (let end = 1; end < parts.length; end++) {
@@ -87,60 +81,63 @@ async function hiddenPaths(git: Git, worktreePath: string, flaggedAtStart: Reado
     }
     return lstat(join(worktreePath, ...parts)).then(() => true, () => false);
   };
-  const hidden: string[] = [];
-  for (const path of flagged.value) {
-    if (!flaggedAtStart.has(path) || (await onDisk(path))) hidden.push(path);
+  const absent: string[] = [];
+  for (const path of flaggedAtStart) {
+    if (!(await onDisk(path))) absent.push(path);
   }
-  return ok(hidden);
+  return absent;
 }
-
-/** A word for a shell: left bare when it has only safe characters, else in single quotes. */
-const shellWord = (text: string) => (/^[\w./@%+=:,-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 /**
- * Stages every change in the worktree; returns the tree id to commit once the checks pass. On
- * Linux it first removes the placeholders a killed sandboxed call left behind. `flaggedAtStart` is
- * the set of paths that `indexBits` listed when the item started. Refused (`index-bits`) when a
- * flagged path would keep the staged tree from matching the files the checks read.
+ * Stages every change in the worktree; returns the tree id to commit once the checks pass. The
+ * tree comes from a new index file that starts at the tree of `baseCommit` and holds no stat data,
+ * so every file on disk is hashed again: nothing in the worktree's own index (stat data, flags,
+ * cached trees) can keep old content out of the tree, whatever a setup script or an agent did to it.
+ * On Linux it first removes the placeholders a killed sandboxed call left behind. `flaggedAtStart`
+ * is the set of paths that `indexBits` listed when the item started; those with no file now stay in
+ * the tree as the base commit has them. A flagged path that has a file now is staged like any other
+ * path, so no refusal is needed for it.
  */
-export async function stageItem(git: Git, worktreePath: string, flaggedAtStart: ReadonlySet<string> = new Set()): Promise<Result<string, CommitError>> {
+export async function stageItem(
+  git: Git,
+  worktreePath: string,
+  baseCommit: string,
+  flaggedAtStart: ReadonlySet<string> = new Set(),
+): Promise<Result<string, CommitError>> {
   await removeSandboxPlaceholders(git, worktreePath);
-  const hidden = await hiddenPaths(git, worktreePath, flaggedAtStart);
-  if (!hidden.ok) return hidden;
-  if (hidden.value.length > 0) {
-    const shown = hidden.value.slice(0, NAMED_MAX);
-    const named = shown.join(", ");
-    const files = shown.map(shellWord).join(" ");
-    const left = hidden.value.length - shown.length;
-    const more = left > 0 ? ` and ${left} more` : "";
-    // `update-index` applies only one of the two flag options in a call, so each flag has its own command.
-    const rest = left > 0 ? ` Do the same for the ${left} other file${left === 1 ? "" : "s"}.` : "";
-    return err({
-      reason: "index-bits",
-      message: `git's index flags (skip-worktree, assume-unchanged, sparse checkout) would keep changes of ${named}${more} out of the commit. In the worktree run: git update-index --no-skip-worktree -- ${files}; git update-index --no-assume-unchanged -- ${files}.${rest} Then choose Retry step.`,
-    });
-  }
   // `add -A` would record a new repo inside the worktree (git lists it as an untracked folder) as a
   // bare commit pointer, and every later `status` or `add` would enter it and run its own filter
-  // drivers. A nested repo already in the index (a submodule that setup filled) stays as it is.
-  const status = await git.status(worktreePath);
-  if (!status.ok) return gitFailure(status.error);
-  const embedded = status.value.filter((entry) => entry.index === "?" && entry.path.endsWith("/")).map((entry) => entry.path);
-  if (embedded.length > 0) {
-    return err({ reason: "embedded-repo", message: `the worktree has a new repo inside it (${embedded.join(", ")}): remove it or ignore it` });
+  // drivers. A nested repo already in the base commit (a submodule that setup filled) stays as it is.
+  const staged = await git.stageTree(worktreePath, baseCommit, await absentPaths(worktreePath, flaggedAtStart));
+  if (!staged.ok) return gitFailure(staged.error);
+  if (staged.value.kind === "embedded") {
+    return err({ reason: "embedded-repo", message: `the worktree has a new repo inside it (${staged.value.paths.join(", ")}): remove it or ignore it` });
   }
-  const added = await git.addAll(worktreePath);
-  if (!added.ok) return gitFailure(added.error);
-  const tree = await git.writeTree(worktreePath);
-  return tree.ok ? ok(tree.value) : gitFailure(tree.error);
+  return ok(staged.value.tree);
 }
 
-/** Commits `tree` (from `stageItem`) on the item branch, parent the base commit; returns the commit id. */
+/**
+ * Puts the worktree's own index at its HEAD, which `stageItem` left at the base commit, so `status`
+ * there lists only what is not in the commit. A failure (a leftover `index.lock`, say) is reported
+ * to `log` and returned: the index then still shows the item's change reversed as staged. The
+ * finisher resets again before it removes the worktree, so this does not lose work.
+ */
+export async function resetWorktreeIndex(git: Git, worktreePath: string, log?: (text: string) => void): Promise<boolean> {
+  const reset = await git.resetIndex(worktreePath);
+  if (!reset.ok) log?.(`the worktree's index was not reset to the commit: ${reset.error.message}`);
+  return reset.ok;
+}
+
+/**
+ * Commits `tree` (from `stageItem`) on the item branch, parent the base commit; returns the commit
+ * id. A failed reset of the worktree's index afterwards does not fail the commit: it goes to `log`.
+ */
 export async function commitItem(
   git: Git,
   worktreePath: string,
   worktree: Pick<ItemWorktree, "branch" | "baseCommit">,
   item: { readonly id: ItemId; readonly title: string; readonly text: string; readonly tree: string },
+  log?: (text: string) => void,
 ): Promise<Result<string, CommitError>> {
   const baseTree = await git.revParse(worktreePath, `${worktree.baseCommit}^{tree}`);
   if (!baseTree.ok) return gitFailure(baseTree.error);
@@ -149,5 +146,8 @@ export async function commitItem(
   if (!commit.ok) return gitFailure(commit.error);
   // Refused if anything moved the branch since the item started.
   const moved = await git.updateRef(worktreePath, `refs/heads/${worktree.branch}`, commit.value, worktree.baseCommit);
-  return moved.ok ? ok(commit.value) : gitFailure(moved.error);
+  if (!moved.ok) return gitFailure(moved.error);
+  // Staging leaves the worktree's own index at the base commit, so `status` there would list the whole change as staged.
+  await resetWorktreeIndex(git, worktreePath, log);
+  return ok(commit.value);
 }

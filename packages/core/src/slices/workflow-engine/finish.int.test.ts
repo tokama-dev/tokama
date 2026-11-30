@@ -122,7 +122,7 @@ async function doneItem(files: Record<string, string> = { "greeting.txt": "hello
   if (!worktree.ok) throw new Error(worktree.error.message);
   const path = worktreePath(repo.path, worktree.value);
   for (const [file, text] of Object.entries(files)) writeFileSync(join(path, file), text);
-  const tree = await stageItem(git, path);
+  const tree = await stageItem(git, path, worktree.value.baseCommit);
   if (!tree.ok) throw new Error(tree.error.message);
   const commit = await commitItem(git, path, worktree.value, { id, title: "Fix the greeting typo", text: "Fix the greeting typo", tree: tree.value });
   if (!commit.ok) throw new Error(commit.error.message);
@@ -351,6 +351,16 @@ describe("Merge", () => {
     const done = await run(await doneItem(), "merge");
     expect(done.finish?.failed).toBeUndefined();
     expect(done.finish?.merged?.baseBranch).toBe("main");
+  });
+
+  it("removes the worktree although the reset of its index after the commit had failed", SLOW, async () => {
+    const item = await doneItem();
+    // What a failed reset leaves: the index at the base commit, so `status` lists the item's change reversed as staged.
+    await plain(wtPath(item), "read-tree", item.worktrees[0]!.baseCommit!);
+    expect(await plain(wtPath(item), "status", "--porcelain")).not.toBe("");
+    const merged = await run(item, "merge");
+    expect(merged.finish).toMatchObject({ merged: { commit: commitOf(item) }, worktreeRemoved: true });
+    expect(existsSync(wtPath(item))).toBe(false);
   });
 
   it("keeps a worktree that has files outside the commit, and Discard still removes it", SLOW, async () => {

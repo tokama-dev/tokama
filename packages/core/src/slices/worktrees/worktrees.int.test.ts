@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +13,7 @@ import {
   findItemWorktree,
   type ItemWorktree,
   removeWorktree,
+  resetWorktreeIndex,
   shortItemId,
   stageItem,
   worktreePath,
@@ -54,7 +56,7 @@ function value<T>(result: { ok: true; value: T } | { ok: false; error: unknown }
 /** Stages and commits the worktree, as the engine does around the checks. */
 async function finish(worktree: ItemWorktree, id: ItemId, title: string, text = title) {
   const path = worktreePath(repo.path, worktree);
-  const tree = value(await stageItem(git, path));
+  const tree = value(await stageItem(git, path, worktree.baseCommit));
   return commitItem(git, path, worktree, { id, title, text, tree });
 }
 
@@ -297,7 +299,7 @@ describe("discardWorktree and removeWorktree", () => {
   });
 });
 
-describe("stageItem and git's index flags", () => {
+describe("stageItem stages into a new index built from the base tree", () => {
   /** A worktree of a repo with a `src` and a `test` folder, the agent's change to `src/lib.txt` already on disk. */
   async function worktreeWithFolders() {
     mkdirSync(join(repo.path, "src"));
@@ -309,86 +311,198 @@ describe("stageItem and git's index flags", () => {
     const worktree = value(await createWorktree(git, repo, ITEM_A));
     const path = worktreePath(repo.path, worktree);
     writeFileSync(join(path, "src", "lib.txt"), "lib changed\n");
-    return path;
+    return { path, base: worktree.baseCommit };
   }
-  const refusedFor = (...names: string[]) => ({ ok: false, error: { reason: "index-bits", message: expect.stringMatching(new RegExp(names.join(".*"))) } });
+  const testFile = (path: string) => join(path, "test", "lib.test.txt");
 
-  it("refuses a changed file marked skip-worktree, and names it", SLOW, async () => {
-    const path = await worktreeWithFolders();
-    await plain(path, "update-index", "--skip-worktree", "test/lib.test.txt");
-    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
-    expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
+  /** Swaps one blob id in the index file for another, keeping the entry's stat data, and signs the index again, as a script that edits the file would. */
+  async function forgeEntry(path: string, from: string, to: string) {
+    const indexPath = await plain(path, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    const bytes = readFileSync(indexPath);
+    const at = bytes.indexOf(Buffer.from(from, "hex"));
+    if (at < 0) throw new Error("the index has no entry with that blob id");
+    Buffer.from(to, "hex").copy(bytes, at);
+    createHash("sha1").update(bytes.subarray(0, bytes.length - 20)).digest().copy(bytes, bytes.length - 20);
+    writeFileSync(indexPath, bytes);
+  }
+
+  it("stages the disk content of a file whose index entry matches its stat data (same second, same size, old mtime put back)", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
+    // The refresh and the write below must share one second: git compares ctime to the second.
+    await new Promise((resolve) => setTimeout(resolve, 1000 - (Date.now() % 1000) + 20));
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(testFile(path), old, old);
+    await plain(path, "update-index", "-q", "--refresh");
+    writeFileSync(testFile(path), "evil\n");
+    utimesSync(testFile(path), old, old);
+    // Git compares ctime to the second, so its own `add` keeps the base content here. A git built
+    // with nanosecond stat data is not fooled: the test then holds trivially, and the edited-index test is the proof.
+    const tree = value(await stageItem(git, path, base));
+    expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("evil");
+    expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
   });
 
-  it("prints a remedy that works: one command per flag, with the files; run as printed, staging then succeeds", SLOW, async () => {
-    const path = await worktreeWithFolders();
+  it("stages the disk content when the index file was edited so that an entry names the base content", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
+    writeFileSync(testFile(path), "evil\n");
+    const old = new Date(Date.now() - 60_000);
+    for (const file of [testFile(path), join(path, "src", "lib.txt")]) utimesSync(file, old, old);
+    await plain(path, "add", "-A");
+    await forgeEntry(path, await plain(path, "hash-object", "test/lib.test.txt"), await plain(path, "rev-parse", `${base}:test/lib.test.txt`));
+    // The control: git's own `add` and `write-tree` keep the base content, whatever the file holds.
+    await plain(path, "add", "-A");
+    expect(await plain(path, "show", ":test/lib.test.txt")).toBe("test");
+    const tree = value(await stageItem(git, path, base));
+    expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("evil");
+    expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
+  });
+
+  it("stages the disk content of a file flagged skip-worktree or assume-unchanged after Start", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
     await plain(path, "update-index", "--skip-worktree", "test/lib.test.txt");
     await plain(path, "update-index", "--assume-unchanged", "src/lib.txt");
-    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
-    const refused = await stageItem(git, path);
-    if (refused.ok) throw new Error("expected a refusal");
-    const printed = /In the worktree run: (.*?)\. (?:Do the same|Then choose Retry step)/.exec(refused.error.message)?.[1];
-    expect(printed).toBeDefined();
-    expect(refused.error.message).toContain("Retry step");
-    for (const command of printed!.split("; ")) await plain(path, ...command.split(" ").slice(1));
-    const tree = value(await stageItem(git, path));
+    writeFileSync(testFile(path), "gutted\n");
+    const tree = value(await stageItem(git, path, base));
     expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("gutted");
     expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
   });
 
-  it("refuses a changed file marked assume-unchanged, and names it", SLOW, async () => {
-    const path = await worktreeWithFolders();
-    await plain(path, "update-index", "--assume-unchanged", "test/lib.test.txt");
-    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
-    expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
-  });
-
-  it("refuses a file written outside a cone sparse checkout that was set after Start", SLOW, async () => {
-    const path = await worktreeWithFolders();
-    await plain(path, "sparse-checkout", "set", "--cone", "src");
-    mkdirSync(join(path, "test"));
-    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
-    expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
-  });
-
-  it("refuses a file written outside a non-cone sparse checkout that was set after Start", SLOW, async () => {
-    const path = await worktreeWithFolders();
+  it("stages what the disk holds after a sparse checkout set after Start: the files that are gone are deleted, the files written are staged", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
     await plain(path, "sparse-checkout", "set", "--no-cone", "/src/");
+    expect(existsSync(testFile(path))).toBe(false);
     writeFileSync(join(path, "a.txt"), "evil\n");
-    expect(await stageItem(git, path)).toMatchObject(refusedFor("a.txt"));
-  });
-
-  it("refuses a sparse checkout set after Start even when its files are gone from the disk (the checks would not see them)", SLOW, async () => {
-    const path = await worktreeWithFolders();
-    await plain(path, "sparse-checkout", "set", "--cone", "src");
-    expect(existsSync(join(path, "test"))).toBe(false);
-    expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
+    const tree = value(await stageItem(git, path, base));
+    expect(await plain(path, "show", `${tree}:a.txt`)).toBe("evil");
+    expect(await plain(path, "ls-tree", "-r", "--name-only", tree)).toBe("a.txt\nsrc/lib.txt");
   });
 
   it("stages a worktree that was sparse at Start: the flagged files are not on disk and stay in the tree", SLOW, async () => {
-    const path = await worktreeWithFolders();
+    const { path, base } = await worktreeWithFolders();
     await plain(path, "sparse-checkout", "set", "--cone", "src");
     const atStart = new Set(value(await git.indexBits(path)));
     expect([...atStart]).toEqual(["test/lib.test.txt"]);
-    const tree = value(await stageItem(git, path, atStart));
+    const tree = value(await stageItem(git, path, base, atStart));
     expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
     expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("test");
+    expect(await plain(path, "diff-tree", "-r", "--name-only", base, tree)).toBe("src/lib.txt");
   });
 
-  it("refuses a file written at a path that was flagged at Start", SLOW, async () => {
-    const path = await worktreeWithFolders();
+  it("stages a worktree that was sparse at Start with a sparse index", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
+    await plain(path, "sparse-checkout", "set", "--cone", "--sparse-index", "src");
+    const atStart = new Set(value(await git.indexBits(path)));
+    expect(atStart.size).toBeGreaterThan(0);
+    const tree = value(await stageItem(git, path, base, atStart));
+    expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("test");
+    expect(await plain(path, "diff-tree", "-r", "--name-only", base, tree)).toBe("src/lib.txt");
+  });
+
+  it("stages a file written at a path that was flagged at Start as the disk holds it", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
     await plain(path, "sparse-checkout", "set", "--cone", "src");
     const atStart = new Set(value(await git.indexBits(path)));
     mkdirSync(join(path, "test"));
-    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
-    expect(await stageItem(git, path, atStart)).toMatchObject(refusedFor("test/lib.test.txt"));
+    writeFileSync(testFile(path), "gutted\n");
+    const tree = value(await stageItem(git, path, base, atStart));
+    expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("gutted");
+  });
+
+  it("ignores a path flagged at Start that the base tree does not have", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
+    const tree = value(await stageItem(git, path, base, new Set(["setup-only.txt"])));
+    expect(await plain(path, "diff-tree", "-r", "--name-only", base, tree)).toBe("src/lib.txt");
+  });
+
+  it("leaves the worktree's own index alone and removes the new one", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
+    const indexPath = await plain(path, "rev-parse", "--path-format=absolute", "--git-path", "index");
+    const before = readFileSync(indexPath);
+    const temp = join(root, "tmp");
+    mkdirSync(temp);
+    const saved = process.env["TMPDIR"];
+    process.env["TMPDIR"] = temp;
+    try {
+      value(await stageItem(git, path, base));
+    } finally {
+      if (saved === undefined) delete process.env["TMPDIR"];
+      else process.env["TMPDIR"] = saved;
+    }
+    expect(readFileSync(indexPath).equals(before)).toBe(true);
+    expect(readdirSync(temp)).toEqual([]);
   });
 
   it("stages when no flag is set", SLOW, async () => {
-    const path = await worktreeWithFolders();
+    const { path, base } = await worktreeWithFolders();
     expect(value(await git.indexBits(path))).toEqual([]);
-    const tree = value(await stageItem(git, path));
+    const tree = value(await stageItem(git, path, base));
     expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
+  });
+
+  describe("line endings", () => {
+    /**
+     * A repo whose file `crlf.txt` has CRLF line endings on disk. The attributes are committed
+     * after the file, which is stored as a CRLF blob (made with no filters, so no timing or
+     * attribute can turn it into LF), or before it with `attributesFirst` (git then stores LF).
+     */
+    async function worktreeWithCrlf(attributes?: string, attributesFirst = false) {
+      const commitAttributes = async () => {
+        if (attributes === undefined) return;
+        writeFileSync(join(repo.path, ".gitattributes"), attributes);
+        await plain(repo.path, "add", ".gitattributes");
+        await plain(repo.path, "commit", "-q", "-m", "attributes");
+      };
+      if (attributesFirst) await commitAttributes();
+      writeFileSync(join(repo.path, "crlf.txt"), "a\r\nb\r\n");
+      if (attributesFirst) {
+        await plain(repo.path, "add", "crlf.txt");
+      } else {
+        const blob = await plain(repo.path, "hash-object", "-w", "--no-filters", "crlf.txt");
+        await plain(repo.path, "update-index", "--add", "--cacheinfo", `100644,${blob},crlf.txt`);
+      }
+      await plain(repo.path, "commit", "-q", "-m", "crlf");
+      if (!attributesFirst) await commitAttributes();
+      const worktree = value(await createWorktree(git, repo, ITEM_A));
+      return { path: worktreePath(repo.path, worktree), base: worktree.baseCommit };
+    }
+
+    for (const [name, attributes, attributesFirst, untouchedStaysAsBase] of [
+      ["CRLF blob, no attributes", undefined, false, true],
+      ["CRLF blob, text=auto", "* text=auto\n", false, true],
+      ["LF blob, text eol=crlf", "* text eol=crlf\n", true, true],
+      // The known gap: git itself lists these files as modified; a fresh index has no stat data to say otherwise.
+      ["CRLF blob, text", "* text\n", false, false],
+      ["CRLF blob, text eol=lf", "* text eol=lf\n", false, false],
+    ] as const) {
+      it(`stages an edited CRLF file as git's own add does; a file nobody touched ${untouchedStaysAsBase ? "stays as the base has it" : "stages as changed"} (${name})`, SLOW, async () => {
+        const { path, base } = await worktreeWithCrlf(attributes, attributesFirst);
+        // The fixture holds what it says: the CRLF blob has 6 bytes, the LF one 4.
+        expect(await plain(path, "cat-file", "-s", `${base}:crlf.txt`)).toBe(attributesFirst ? "4" : "6");
+        const untouched = value(await stageItem(git, path, base));
+        const baseTree = await plain(path, "rev-parse", `${base}^{tree}`);
+        if (untouchedStaysAsBase) {
+          expect(untouched).toBe(baseTree);
+        } else {
+          expect(untouched).not.toBe(baseTree);
+          expect(await plain(path, "diff-tree", "--name-only", "-r", baseTree, untouched)).toBe("crlf.txt");
+        }
+        writeFileSync(join(path, "crlf.txt"), "a\r\nc\r\n");
+        const tree = value(await stageItem(git, path, base));
+        // The reference: git's own `add` of a file whose stat data changed.
+        await plain(path, "add", "-A");
+        expect(tree).toBe(await plain(path, "write-tree"));
+      });
+    }
+  });
+
+  it("stages the whole tree when the repo config sets a split index with no index checksum", SLOW, async () => {
+    await plain(repo.path, "config", "core.splitIndex", "true");
+    await plain(repo.path, "config", "index.skipHash", "true");
+    const worktree = value(await createWorktree(git, repo, ITEM_A));
+    const path = worktreePath(repo.path, worktree);
+    writeFileSync(join(path, "b.txt"), "new\n");
+    const tree = value(await stageItem(git, path, worktree.baseCommit));
+    expect(await plain(path, "ls-tree", "-r", "--name-only", tree)).toBe("a.txt\nb.txt");
   });
 });
 
@@ -411,7 +525,7 @@ describe("commitItem", () => {
     const worktree = value(await createWorktree(git, repo, ITEM_A));
     const path = worktreePath(repo.path, worktree);
     writeFileSync(join(path, "a.txt"), "the agent's fix\n");
-    const tree = value(await stageItem(git, path));
+    const tree = value(await stageItem(git, path, worktree.baseCommit));
     // A check run writes after the tree was fixed.
     writeFileSync(join(path, "a.txt"), "written by a check\n");
     writeFileSync(join(path, "planted.txt"), "x\n");
@@ -421,11 +535,30 @@ describe("commitItem", () => {
     expect(await plain(repo.path, "rev-parse", "tokama/0b9f12ab^")).toBe(worktree.baseCommit);
   });
 
+  it("says so when the reset of the worktree's index fails (a leftover index.lock), and the next reset repairs it", SLOW, async () => {
+    const worktree = value(await createWorktree(git, repo, ITEM_A));
+    const path = worktreePath(repo.path, worktree);
+    writeFileSync(join(path, "a.txt"), "two\n");
+    const tree = value(await stageItem(git, path, worktree.baseCommit));
+    const lock = await plain(path, "rev-parse", "--path-format=absolute", "--git-path", "index.lock");
+    writeFileSync(lock, "");
+    const logged: string[] = [];
+    const commit = value(await commitItem(git, path, worktree, { id: ITEM_A, title: "Fix", text: "Fix", tree }, (text) => logged.push(text)));
+    expect(await plain(repo.path, "rev-parse", "tokama/0b9f12ab")).toBe(commit);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/index was not reset.*index\.lock/s);
+    expect(await plain(path, "status", "--porcelain")).not.toBe("");
+    unlinkSync(lock);
+    expect(await resetWorktreeIndex(git, path)).toBe(true);
+    expect(await plain(path, "status", "--porcelain")).toBe("");
+  });
+
   it("refuses to commit when the branch moved since the item started", SLOW, async () => {
     const worktree = value(await createWorktree(git, repo, ITEM_A));
     const path = worktreePath(repo.path, worktree);
     writeFileSync(join(path, "a.txt"), "two\n");
-    const tree = value(await stageItem(git, path));
+    const tree = value(await stageItem(git, path, worktree.baseCommit));
+    await plain(path, "add", "-A");
     await plain(path, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "an agent's own commit");
     const moved = await plain(repo.path, "rev-parse", "tokama/0b9f12ab");
     expect(await commitItem(git, path, worktree, { id: ITEM_A, title: "Fix", text: "Fix", tree })).toMatchObject({ ok: false, error: { reason: "git" } });
