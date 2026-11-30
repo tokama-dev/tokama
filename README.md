@@ -6,7 +6,7 @@ Tokama runs AI coding agents one step at a time, following workflows you write. 
 
 ## Status
 
-Alpha. Version 0.1.0 is the first release and has rough edges. Tokama works with Claude Code only for now. Codex CLI and local models come later.
+Alpha. Version 0.1.0 is the first release and has rough edges. Tokama works with Claude Code and Codex CLI. Local models come later.
 
 | Platform | Download |
 | --- | --- |
@@ -44,7 +44,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Requirements
 
-- Claude Code 2.1.315 or newer, installed and logged in
+- Claude Code 2.1.315 or newer, or Codex CLI 0.172.0 or newer, installed and logged in (one of the two is enough to start)
 - git 2.38 or newer (a repo that is a partial clone needs git 2.44 or newer)
 - Linux only: `bubblewrap` and `socat`. The package installs them. On Ubuntu, AppArmor can still stop bubblewrap or the helper Claude Code's sandbox runs inside it (Ubuntu 25.04 and newer ship a profile that does), and the health check then reports it as blocked. How to allow it: https://tokama.dev/docs/linux-sandbox
 
