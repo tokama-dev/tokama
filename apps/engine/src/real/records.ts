@@ -325,6 +325,17 @@ function changesNoteOf(item: StoredItem, stepId: string): string | undefined {
   return last?.kind === "plan_approval" && last.resolved?.choice === REQUEST_CHANGES_ID ? last.resolved.note : undefined;
 }
 
+/** The latest attempt whose checks all passed on exactly this tree: the same rule as the risk's "checked". Absent when no check ran on the tree. */
+function checkedAttempt(item: StoredItem, tree: string): { readonly stepIndex: number; readonly attempt: number } | undefined {
+  let found: { stepIndex: number; attempt: number } | undefined;
+  item.steps.forEach((step, stepIndex) => {
+    for (const a of step.attempts) {
+      if (a.result === "passed" && a.tree === tree && a.checks.length > 0 && a.checks.every((check) => check.passed)) found = { stepIndex, attempt: a.attempt };
+    }
+  });
+  return found;
+}
+
 /** The oldest open question. A restart can leave two open; the next shows once this one is answered. */
 function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Decision | undefined {
   const open = openDecisions(item)[0];
@@ -338,6 +349,7 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
   const stored = item.steps.find((step) => step.id === open.stepId);
   const def = workflow?.steps.find((step) => step.id === open.stepId);
   const runLimit = stored !== undefined && def !== undefined ? attemptLimit(item, stored, def.maxAttempts) : undefined;
+  const checked = open.kind === "plan_approval" && open.tree !== undefined ? checkedAttempt(item, open.tree) : undefined;
   return {
     id: open.id,
     kind: open.kind,
@@ -347,6 +359,7 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
     ...(why !== undefined && { why }),
     // A step that changed no files has nothing to diff; a log from before the count was kept shows the diff of its tree.
     ...(open.kind === "plan_approval" && open.tree !== undefined && (open.change?.files ?? 1) > 0 && { hasDiff: true }),
+    ...(checked !== undefined && { checked }),
     ...(open.kind === "plan_approval" && open.proposes !== undefined && { proposes: open.proposes }),
     ...(open.setupFailed !== undefined && { setupFailed: open.setupFailed }),
     ...(stopped !== undefined && { stopped }),

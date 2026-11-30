@@ -338,9 +338,9 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const flaggedDiff = useDecisionDiff(bridge, itemId, cutKind === undefined || item?.state !== "needs_you" ? undefined : item.decision, cutKind);
   const flaggedChange = useItemDiff(bridge, cutKind === undefined ? undefined : item, cutKind);
   const clearFlag = useCallback(() => setFlag(undefined), []);
-  const showFlag = (kind: FlagKind) => {
-    // Picking the picked flag again clears the cut.
-    setFlag((current) => (current === kind ? undefined : kind));
+  const showFlag = (kind: FlagKind, toggle = false) => {
+    // Only a list that shows the picked flag as pressed turns the cut off by picking it again.
+    setFlag((current) => (toggle && current === kind ? undefined : kind));
     setTab("Diff");
     document.getElementById(tabId("Diff"))?.focus();
   };

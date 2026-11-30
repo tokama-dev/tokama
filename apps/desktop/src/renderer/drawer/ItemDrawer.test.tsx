@@ -996,7 +996,7 @@ describe("item drawer with real-mode records", () => {
     // An item that has ended opens on its output.
     expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Output");
     await showTab("Steps");
-    expect($$(".step-attempt > .mono").map((el) => el.textContent)).toEqual(["✕attempt 1 · failed · sh check.sh exit 1", "✓attempt 2 · passed · 1 check passed"]);
+    expect($$(".step-attempt > .mono").map((el) => el.textContent)).toEqual(["✕attempt 1 · failed · sh check.sh exit 1", "✓attempt 2 · passed · 1 check command passed"]);
     expect(text(".drawer-state")).toContain("commit 3f2a9c1 on tokama/0b9f3c1e");
   });
 

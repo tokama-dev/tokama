@@ -6,7 +6,7 @@ const loaded = (text: string, summary?: object) => ({ kind: "loaded", output: { 
 
 describe("thenLine", () => {
   it("names the failed checks of the attempt itself", () => {
-    expect(thenLine({ kind: "checks_failed", failed: ["pnpm test", "pnpm typecheck"], total: 5 }, steps, undefined)).toEqual({ mark: { symbol: "✕", word: "failed", tone: "fail" }, text: "Checks failed: 2 of 5 (pnpm test, pnpm typecheck)." });
+    expect(thenLine({ kind: "checks_failed", failed: ["pnpm test", "pnpm typecheck"], total: 5 }, steps, undefined)).toEqual({ mark: { symbol: "✕", word: "failed", tone: "fail" }, text: "2 of 5 check commands failed (pnpm test, pnpm typecheck)." });
   });
 
   it("says how the later attempt of another step ended, with a symbol for each", () => {

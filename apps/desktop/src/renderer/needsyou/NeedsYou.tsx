@@ -129,7 +129,7 @@ export function NeedsYou(props: NeedsYouProps) {
             ) : (
               <ol className="nr-list" aria-label={TEXT.list}>
                 {rows.map((row, index) => (
-                  <Row key={row.item.id} row={row} index={index} bridge={props.bridge} selected={row.item.id === props.selectedItemId} onSelect={props.onSelectItem} onReviewDiff={props.onReviewDiff} onRead={props.onRead} returnFocus={row.item.id === props.returnFocusTo} onFocusReturned={props.onFocusReturned} onRefresh={onRetry} />
+                  <Row key={row.item.id} row={row} index={index} bridge={props.bridge} setup={setup} selected={row.item.id === props.selectedItemId} onSelect={props.onSelectItem} onReviewDiff={props.onReviewDiff} onRead={props.onRead} returnFocus={row.item.id === props.returnFocusTo} onFocusReturned={props.onFocusReturned} onRefresh={onRetry} />
                 ))}
               </ol>
             )}
@@ -146,8 +146,8 @@ function LoadFailure({ message, text, onRetry }: { readonly message: string; rea
 }
 
 /** After the size of a commit row: its check commands, then the flags that raise the risk by name and the rest as a count, or "no flags". */
-function RowFlags({ item, decision }: { readonly item: ItemRecord; readonly decision: Decision }) {
-  const checks = checkedRow(item, decision);
+function RowFlags({ item, decision, setup }: { readonly item: ItemRecord; readonly decision: Decision; readonly setup: Setup | undefined }) {
+  const checks = checkedRow(item, decision, setup);
   const view = flagsView(item.change);
   const named = view?.all.filter((flag) => raisesRisk(flag.kind)).slice(0, ROW_FLAGS_SHOWN) ?? [];
   return (
@@ -178,6 +178,7 @@ interface RowProps {
   readonly row: NeedsYouRow;
   readonly index: number;
   readonly bridge: TokamaBridge;
+  readonly setup: Setup | undefined;
   readonly selected: boolean;
   readonly onSelect: (itemId: string) => void;
   readonly onReviewDiff: (itemId: string) => void;
@@ -187,7 +188,7 @@ interface RowProps {
   readonly onRefresh: () => void;
 }
 
-function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, returnFocus, onFocusReturned, onRefresh }: RowProps) {
+function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRead, returnFocus, onFocusReturned, onRefresh }: RowProps) {
   const { item, decision } = row;
   const [busy, setBusy] = useState(false);
   const diff = useDecisionDiff(bridge, item.id, decision);
@@ -313,7 +314,7 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
       )}
       {decision !== undefined && <NoChangeFacts item={item} decision={decision} />}
       {diff !== undefined && <ChangedFiles state={diff} context={item.title} />}
-      {decision?.hasDiff === true && decision.proposes !== "no_change" && <RowFlags item={item} decision={decision} />}
+      {decision?.hasDiff === true && decision.proposes !== "no_change" && <RowFlags item={item} decision={decision} setup={setup} />}
       {plan === undefined && notice !== undefined && <NoticeLine notice={notice} />}
       {plan === undefined && decision !== undefined && (
         <DecisionChoices

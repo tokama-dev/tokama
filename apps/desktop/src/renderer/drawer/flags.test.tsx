@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Flags on the three places that show them: the commit approval, the result card and above Finish.
-import type { ChangeSummary, Decision, Flag, FlagKind, ItemRecord } from "@tokama/core";
+import type { ChangeSummary, Decision, Flag, FlagKind, ItemRecord, Setup } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -84,8 +84,9 @@ describe("the Flags block", () => {
 
 describe("the measured rows of a commit approval", () => {
   const record = (checks: { command: string; passed: boolean; exitCode: number | null }[], over: Partial<ItemRecord> = {}) =>
-    ({ steps: [{ name: "Change", attempts: [{ attempt: 1, result: "passed", checks }] }], change: change(), risk: { level: "high", reasons: ["flagged_no_review"] }, ...over }) as unknown as ItemRecord;
-  const rows = (item: ItemRecord) => measuredRows(item, { stepIndex: 0 }).map((row) => [row.label, row.mark?.symbol ?? "", row.text, row.detail ?? ""]);
+    ({ repoIds: ["orders-api"], steps: [{ name: "Change", attempts: [{ attempt: 1, result: "passed", checks }] }], change: change(), risk: { level: "high", reasons: ["flagged_no_review"] }, ...over }) as unknown as ItemRecord;
+  const setupWith = (checks: string[]) => ({ repos: [{ id: "orders-api", checks }] }) as unknown as Setup;
+  const rows = (item: ItemRecord) => measuredRows(item, { stepIndex: 0 }, setupWith([])).map((row) => [row.label, row.mark?.symbol ?? "", row.text, row.detail ?? ""]);
   const ok = (command: string) => ({ command, passed: true, exitCode: 0 });
 
   it("counts the check commands Tokama ran, the change, and the risk with the flags named", () => {
@@ -107,24 +108,39 @@ describe("the measured rows of a commit approval", () => {
     expect(measuredRows(failed, { stepIndex: 0 })[0]?.addChecks).toBeUndefined();
   });
 
-  it("shows the earlier passing result when the checks already passed on the same files", () => {
-    const again = record([], {
-      steps: [{ name: "Change", attempts: [{ attempt: 1, result: "passed", checks: [ok("pnpm test")] }, { attempt: 2, checks: [] }] }],
-      risk: { level: "low", reasons: ["small_checked"] },
-    } as unknown as Partial<ItemRecord>);
-    expect(rows(again)[0]).toEqual(["Checks", "✓", "1 of 1 check command passed", "pnpm test · passed earlier on these same files"]);
+  const again = record([], {
+    steps: [{ name: "Change", attempts: [{ attempt: 1, result: "passed", checks: [ok("pnpm test")] }, { attempt: 2, checks: [] }] }],
+    risk: { level: "not_rated", reasons: ["unreadable_change"] },
+  } as unknown as Partial<ItemRecord>);
+
+  it("shows the earlier passing result when the engine says the checks passed on this very tree, also for a change that is not rated", () => {
+    // A request for changes that changed nothing, on a change of binary files only: the first attempt's checks stand.
+    expect(measuredRows(again, { stepIndex: 0, checked: { stepIndex: 0, attempt: 1 } })[0]).toMatchObject({ mark: { symbol: "✓" }, text: "1 of 1 check command passed", detail: "pnpm test · passed earlier on these same files" });
   });
 
-  it("says the checks run in a later step when this approval comes before them", () => {
-    const draft = record([], {
-      steps: [
-        { name: "Draft", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] },
-        { name: "Build", doneWhen: "checks pass", attempts: [] },
-      ],
-      risk: { level: "high", reasons: ["no_checks"] },
-    } as unknown as Partial<ItemRecord>);
-    expect(rows(draft)[0]).toEqual(["Checks", "–", "Checks run in a later step", ""]);
-    expect(measuredRows(draft, { stepIndex: 0 })[0]?.addChecks).toBeUndefined();
+  it("does not show an earlier pass the engine did not tie to this tree (the checks passed on another tree and the change is not rated)", () => {
+    const row = measuredRows(again, { stepIndex: 0 }, setupWith([]))[0];
+    expect(row).toMatchObject({ text: "No checks ran", addChecks: true });
+    expect(row?.detail).not.toContain("passed earlier");
+  });
+
+  it("offers Add checks only when the repo's own check list is empty", () => {
+    expect(measuredRows(again, { stepIndex: 0 }, setupWith(["pnpm test"]))[0]?.addChecks).toBeUndefined();
+    expect(measuredRows(again, { stepIndex: 0 })[0]?.addChecks).toBeUndefined();
+  });
+
+  it("says the checks run in a later step when this approval comes before a step that checks, or before the last step you approve and the repo has checks", () => {
+    const draft = (later: string) =>
+      record([], {
+        steps: [
+          { name: "Draft", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] },
+          { name: "Final", doneWhen: later, attempts: [] },
+        ],
+        risk: { level: "high", reasons: ["no_checks"] },
+      } as unknown as Partial<ItemRecord>);
+    expect(measuredRows(draft("checks pass"), { stepIndex: 0 })[0]).toMatchObject({ mark: { symbol: "–" }, text: "Checks run in a later step" });
+    expect(measuredRows(draft("you approve"), { stepIndex: 0 }, setupWith(["pnpm test"]))[0]).toMatchObject({ text: "Checks run in a later step" });
+    expect(measuredRows(draft("you approve"), { stepIndex: 0 }, setupWith([]))[0]).toMatchObject({ text: "No checks ran", addChecks: true });
   });
 });
 
@@ -133,6 +149,7 @@ describe("the commit approval card", () => {
   const waiting = {
     id: "item_1a2b3c4d-0010-4a1b-8c1d-000000000010",
     state: "needs_you",
+    repoIds: ["orders-api"],
     steps: [{ name: "Change", stage: "working", state: "needs_you", agentId: "local-builder", data: "none", attempts: [{ attempt: 1, result: "passed", checks: [{ command: "pnpm test", passed: true, exitCode: 0 }], said: { source: "headline", headline: "Tax is added to the total.", points: [], morePoints: 0, bodyBytes: 40 } }] }],
     change: change(),
     risk: { level: "high", reasons: ["flagged_no_review"] },
@@ -141,7 +158,7 @@ describe("the commit approval card", () => {
   const show = (full = false, onShowFlag = vi.fn(), onAddChecks: (() => void) | undefined = undefined, record = waiting) => {
     act(() =>
       root.render(
-        <NeedsYou item={record} setup={undefined} decision={decision} busy={false} output={undefined} full={full} changedFiles onRead={undefined} onShowDiff={() => undefined} onShowChecksTab={() => undefined} onAddChecks={onAddChecks} onShowFlag={onShowFlag} onChoose={() => undefined} />,
+        <NeedsYou item={record} setup={{ repos: [{ id: "orders-api", checks: [] }] } as unknown as Setup} decision={decision} busy={false} output={undefined} full={full} changedFiles onRead={undefined} onShowDiff={() => undefined} onShowChecksTab={() => undefined} onAddChecks={onAddChecks} onShowFlag={onShowFlag} onChoose={() => undefined} />,
       ),
     );
     return onShowFlag;
@@ -156,6 +173,13 @@ describe("the commit approval card", () => {
     // The flags come before the answer buttons.
     expect($(".flags-block")!.compareDocumentPosition($(".choices")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await click($$(".flag-row")[1]);
+    // The block shows a pressed flag, so picking one again may end the cut.
+    expect(onShowFlag).toHaveBeenCalledWith("new_packages", true);
+  });
+
+  it("in the full view's pinned bar a flag only sets the cut: that line shows no pressed state", async () => {
+    const onShowFlag = show(true);
+    await click($$(".flag-item")[1]);
     expect(onShowFlag).toHaveBeenCalledWith("new_packages");
   });
 

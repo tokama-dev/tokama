@@ -52,7 +52,8 @@ interface NeedsYouProps {
   /** "Add checks in Settings › Repos": Edit repo on the item's repo. Undefined hides the link. */
   readonly onAddChecks?: (() => void) | undefined;
   /** A flag: the Diff tab cut to its files and lines. */
-  readonly onShowFlag: (flag: FlagKind) => void;
+  /** A flag: the Diff tab cut to it; `toggle` is set where the picked flag shows as pressed, so picking it again ends the cut. */
+  readonly onShowFlag: (flag: FlagKind, toggle?: boolean) => void;
   /** The flag the Diff tab is cut to. */
   readonly selectedFlag?: FlagKind | undefined;
   readonly onChoose: (decision: Decision, choice: string, note?: string) => void;
@@ -116,7 +117,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                   <div className="measure-side">
                     <h3 className="rc-label">{TEXT.measured}</h3>
                     <dl className="rc-facts" aria-label={TEXT.measured}>
-                      {measuredRows(item, decision).map((row) => (
+                      {measuredRows(item, decision, setup).map((row) => (
                         <Row key={row.key} row={row} onShowChecks={onShowChecksTab} onAddChecks={onAddChecks} />
                       ))}
                     </dl>
@@ -143,7 +144,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               <NoChangeFacts item={item} decision={decision} />
               {decision.hasDiff === true &&
                 decision.proposes !== "no_change" &&
-                (full ? <FlagsLine change={item.change} label={TEXT.flags} onSelect={onShowFlag} /> : <FlagsBlock change={item.change} selected={selectedFlag} onSelect={onShowFlag} />)}
+                (full ? <FlagsLine change={item.change} label={TEXT.flags} onSelect={onShowFlag} /> : <FlagsBlock change={item.change} selected={selectedFlag} onSelect={(kind) => onShowFlag(kind, true)} />)}
               <DecisionChoices key={decision.id} decision={decision} busy={busy} agent={agent} run={nextRunLine(step)} onChoose={(choice, note) => onChoose(decision, choice, note)} />
             </>
           )}
