@@ -1371,6 +1371,25 @@ describe("run loop: protection", () => {
     });
   });
 
+  describe("git's index flags", () => {
+    /** Flags the file, then changes it: the agent's own step. */
+    const marksThenEdits: Behavior = async function* (call) {
+      await plain(call.request.cwd, "update-index", "--skip-worktree", "app.txt");
+      yield* edits(FIXED)(call);
+    };
+
+    it("records the flags the worktree had at Start, none in a plain repo", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
+      expect(readFileSync(join(tokamaHome, "items", id, "index-bits.json"), "utf8")).toBe("[]\n");
+    });
+
+    it("an agent marking a changed file skip-worktree stops staging with a question that names the file", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([marksThenEdits])), workflow([BUILD_CHECKED]));
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringMatching(/Cannot stage the changes: .*index flags.*app\.txt/) });
+      expect(item(id).state).not.toBe("done");
+    });
+  });
+
   it("the reviewer reviews the checked tree; a check that rewrote the worktree asks first; Finish commits that tree", SLOW, async () => {
     const original = readFileSync(join(repo.path, "check.sh"), "utf8");
     // The check passes, then rewrites app.txt and itself after the tree was fixed.

@@ -297,6 +297,101 @@ describe("discardWorktree and removeWorktree", () => {
   });
 });
 
+describe("stageItem and git's index flags", () => {
+  /** A worktree of a repo with a `src` and a `test` folder, the agent's change to `src/lib.txt` already on disk. */
+  async function worktreeWithFolders() {
+    mkdirSync(join(repo.path, "src"));
+    mkdirSync(join(repo.path, "test"));
+    writeFileSync(join(repo.path, "src", "lib.txt"), "lib\n");
+    writeFileSync(join(repo.path, "test", "lib.test.txt"), "test\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "folders");
+    const worktree = value(await createWorktree(git, repo, ITEM_A));
+    const path = worktreePath(repo.path, worktree);
+    writeFileSync(join(path, "src", "lib.txt"), "lib changed\n");
+    return path;
+  }
+  const refusedFor = (...names: string[]) => ({ ok: false, error: { reason: "index-bits", message: expect.stringMatching(new RegExp(names.join(".*"))) } });
+
+  it("refuses a changed file marked skip-worktree, and names it", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "update-index", "--skip-worktree", "test/lib.test.txt");
+    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
+    expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
+  });
+
+  it("prints a remedy that works: one command per flag, with the files; run as printed, staging then succeeds", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "update-index", "--skip-worktree", "test/lib.test.txt");
+    await plain(path, "update-index", "--assume-unchanged", "src/lib.txt");
+    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
+    const refused = await stageItem(git, path);
+    if (refused.ok) throw new Error("expected a refusal");
+    const printed = /In the worktree run: (.*?)\. (?:Do the same|Then choose Retry step)/.exec(refused.error.message)?.[1];
+    expect(printed).toBeDefined();
+    expect(refused.error.message).toContain("Retry step");
+    for (const command of printed!.split("; ")) await plain(path, ...command.split(" ").slice(1));
+    const tree = value(await stageItem(git, path));
+    expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("gutted");
+    expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
+  });
+
+  it("refuses a changed file marked assume-unchanged, and names it", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "update-index", "--assume-unchanged", "test/lib.test.txt");
+    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
+    expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
+  });
+
+  it("refuses a file written outside a cone sparse checkout that was set after Start", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "sparse-checkout", "set", "--cone", "src");
+    mkdirSync(join(path, "test"));
+    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
+    expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
+  });
+
+  it("refuses a file written outside a non-cone sparse checkout that was set after Start", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "sparse-checkout", "set", "--no-cone", "/src/");
+    writeFileSync(join(path, "a.txt"), "evil\n");
+    expect(await stageItem(git, path)).toMatchObject(refusedFor("a.txt"));
+  });
+
+  it("refuses a sparse checkout set after Start even when its files are gone from the disk (the checks would not see them)", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "sparse-checkout", "set", "--cone", "src");
+    expect(existsSync(join(path, "test"))).toBe(false);
+    expect(await stageItem(git, path)).toMatchObject(refusedFor("test/lib.test.txt"));
+  });
+
+  it("stages a worktree that was sparse at Start: the flagged files are not on disk and stay in the tree", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "sparse-checkout", "set", "--cone", "src");
+    const atStart = new Set(value(await git.indexBits(path)));
+    expect([...atStart]).toEqual(["test/lib.test.txt"]);
+    const tree = value(await stageItem(git, path, atStart));
+    expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
+    expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("test");
+  });
+
+  it("refuses a file written at a path that was flagged at Start", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    await plain(path, "sparse-checkout", "set", "--cone", "src");
+    const atStart = new Set(value(await git.indexBits(path)));
+    mkdirSync(join(path, "test"));
+    writeFileSync(join(path, "test", "lib.test.txt"), "gutted\n");
+    expect(await stageItem(git, path, atStart)).toMatchObject(refusedFor("test/lib.test.txt"));
+  });
+
+  it("stages when no flag is set", SLOW, async () => {
+    const path = await worktreeWithFolders();
+    expect(value(await git.indexBits(path))).toEqual([]);
+    const tree = value(await stageItem(git, path));
+    expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
+  });
+});
+
 describe("commitItem", () => {
   it("commits every change on the item branch with the title and the item trailer", SLOW, async () => {
     const worktree = value(await createWorktree(git, repo, ITEM_A));
