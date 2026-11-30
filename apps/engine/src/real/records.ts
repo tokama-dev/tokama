@@ -31,6 +31,8 @@ import { attemptMs, itemMs, stepTimes } from "./timing.js";
 
 const MAX_ATTEMPTS_SHOWN = 50;
 const MAX_CHECKS_SHOWN = 20;
+/** The schema's cap on `AttemptSummary.stopped`: a setup, the agent's call and 20 checks, with room for reruns of the setup. */
+const MAX_STOPPED_SHOWN = 30;
 
 /** What each kind of decision asks when the workflow and the step are not known; the decision's own detail says why. */
 const QUESTIONS: Readonly<Record<DecisionKind, string>> = {
@@ -269,6 +271,7 @@ function toAttempt(item: StoredItem, attempt: AttemptRecord): AttemptSummary {
     ...(attempt.said !== undefined && { said: attempt.said }),
     checks: attempt.checks.slice(-MAX_CHECKS_SHOWN).map(({ command, passed, exitCode }) => ({ command, passed, exitCode })),
     ...(attempt.setup !== undefined && { setup: { command: attempt.setup.command, passed: attempt.setup.passed, exitCode: attempt.setup.exitCode } }),
+    ...(attempt.stopped !== undefined && { stopped: attempt.stopped.slice(-MAX_STOPPED_SHOWN) }),
   };
 }
 

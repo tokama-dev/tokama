@@ -108,6 +108,13 @@ export const editsThenLeavesRunning = (files: Readonly<Record<string, string>>, 
     yield { type: "end", outcome: "completed", usage: NO_TOKENS, leftRunning: [...leftRunning] };
   };
 
+/** Writes the files, then the call ends completed after the sweep stopped `count` processes the call left running (`names`: their programs). */
+export const editsThenStoppedProcesses = (files: Readonly<Record<string, string>>, count: number, names: readonly string[]): Behavior =>
+  async function* ({ request }) {
+    write(request.cwd, files);
+    yield { type: "end", outcome: "completed", usage: NO_TOKENS, stoppedRunning: count, stoppedNames: [...names] };
+  };
+
 /** Writes the files, then runs until stopped (or a guard's timeout). */
 export const editsThenHangs = (files: Readonly<Record<string, string>>): Behavior =>
   async function* (call) {

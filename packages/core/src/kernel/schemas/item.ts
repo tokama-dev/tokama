@@ -195,6 +195,18 @@ export const RiskSchema = z.strictObject({
   reasons: z.array(RiskReasonSchema).min(1).max(10),
 });
 
+/** Program names of processes Tokama stopped: distinct, in the order found, each the program's file name cut at 32 characters. */
+export const StoppedNamesSchema = z.array(z.string().min(1).max(32)).max(5);
+export const StoppedDuringSchema = z.enum(["agent", "setup", "check"]);
+/** What one sweep stopped that a call left running: `command` is the setup or check command, absent for the agent's call; `at` is when the sweep ended. */
+export const StoppedSchema = z.strictObject({
+  during: StoppedDuringSchema,
+  command: z.string().min(1).max(500).optional(),
+  count: z.int().positive(),
+  names: StoppedNamesSchema,
+  at: EpochMsSchema,
+});
+
 /** One attempt of a step: one agent session plus its checks. */
 export const AttemptSummarySchema = z.strictObject({
   attempt: z.int().min(1),
@@ -216,6 +228,8 @@ export const AttemptSummarySchema = z.strictObject({
   checks: z.array(z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() })).max(20),
   /** The setup that ran before this attempt's checks (the latest run); never counted among `checks`. */
   setup: z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() }).optional(),
+  /** What Tokama stopped that this attempt's calls left running, in the order it stopped them; absent when nothing. */
+  stopped: z.array(StoppedSchema).max(30).optional(),
 });
 
 export const StepRecordSchema = z.strictObject({

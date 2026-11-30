@@ -44,28 +44,43 @@ async function sweep(table: OrphanTable, options: { seen?: Set<string>; graceMs?
 describe("sweepMarked", () => {
   it("does nothing when no process carries the marker", async () => {
     const { table, signals } = fakeTable([proc(50), proc(60)], []);
-    expect(await sweep(table)).toEqual({ stopped: 0, left: [] });
+    expect(await sweep(table)).toEqual({ stopped: 0, stoppedNames: [], left: [] });
     expect(signals).toEqual([]);
   });
 
   it("sends SIGTERM to a marked process and leaves the others alone", async () => {
     const { table, signals } = fakeTable([proc(50), proc(60)], [60]);
-    expect(await sweep(table)).toEqual({ stopped: 1, left: [] });
+    expect(await sweep(table)).toEqual({ stopped: 1, stoppedNames: [], left: [] });
     expect(signals).toEqual([[60, "SIGTERM"]]);
   });
 
   it("sends SIGKILL after the grace time to a process that ignores SIGTERM", async () => {
     const { table, signals } = fakeTable([proc(60)], [60], { 60: ["SIGTERM"] });
-    expect(await sweep(table, { graceMs: 500 })).toEqual({ stopped: 1, left: [] });
+    expect(await sweep(table, { graceMs: 500 })).toEqual({ stopped: 1, stoppedNames: [], left: [] });
     expect(signals[0]).toEqual([60, "SIGTERM"]);
     expect(signals.at(-1)).toEqual([60, "SIGKILL"]);
     // SIGTERM once, not on every read.
     expect(signals.filter(([, signal]) => signal === "SIGTERM")).toHaveLength(1);
   });
 
+  it("names the stopped processes: each name once, in the order found, none for a process whose name could not be read", async () => {
+    const named = (pid: number, name?: string): ProcessInfo => ({ ...proc(pid), ...(name !== undefined && { name }) });
+    const { table } = fakeTable([named(60, "java"), named(61), named(62, "node"), named(63, "java")], [60, 61, 62, 63]);
+    expect(await sweep(table)).toEqual({ stopped: 4, stoppedNames: ["java", "node"], left: [] });
+  });
+
+  it("names at most five, and none of a process that is still running", async () => {
+    const named = (pid: number, name: string): ProcessInfo => ({ ...proc(pid), name });
+    const six = ["a", "b", "c", "d", "e", "f"].map((name, at) => named(60 + at, name));
+    const { table } = fakeTable(six, six.map((p) => p.pid));
+    expect((await sweep(table)).stoppedNames).toEqual(["a", "b", "c", "d", "e"]);
+    const stuck = fakeTable([named(60, "node"), named(61, "java")], [60, 61], { 61: ["SIGTERM", "SIGKILL"] });
+    expect(await sweep(stuck.table, { graceMs: 500, deadlineMs: 1_500 })).toEqual({ stopped: 1, stoppedNames: ["node"], left: [61] });
+  });
+
   it("reports a process that survives both signals once the deadline passes", async () => {
     const { table } = fakeTable([proc(60), proc(61)], [60, 61], { 61: ["SIGTERM", "SIGKILL"] });
-    expect(await sweep(table, { graceMs: 500, deadlineMs: 1_500 })).toEqual({ stopped: 1, left: [61] });
+    expect(await sweep(table, { graceMs: 500, deadlineMs: 1_500 })).toEqual({ stopped: 1, stoppedNames: [], left: [61] });
   });
 
   it("stops a process that a stopped one started meanwhile", async () => {
@@ -91,7 +106,7 @@ describe("sweepMarked", () => {
     const seen = new Set([`60@${START}`, `70@${START}`]);
     // 60 is the process that was seen; 70's pid was reused later, so its start time differs.
     const { table, signals } = fakeTable([proc(60), proc(70, 1, START + 60_000)], []);
-    expect(await sweep(table, { seen })).toEqual({ stopped: 1, left: [] });
+    expect(await sweep(table, { seen })).toEqual({ stopped: 1, stoppedNames: [], left: [] });
     expect(signals).toEqual([[60, "SIGTERM"]]);
   });
 
@@ -105,14 +120,14 @@ describe("sweepMarked", () => {
         return table.marked(marker);
       },
     };
-    expect(await sweep(flaky)).toEqual({ stopped: 1, left: [] });
+    expect(await sweep(flaky)).toEqual({ stopped: 1, stoppedNames: [], left: [] });
     expect(signals).toEqual([[60, "SIGTERM"]]);
   });
 
   it("reports the sweep as unread, not clean, when the table cannot be read twice", async () => {
     const { table, signals } = fakeTable([proc(60)], [60]);
     const broken: OrphanTable = { ...table, marked: async () => Promise.reject(new Error("ps: fork failed")) };
-    expect(await sweep(broken)).toEqual({ stopped: 0, left: [], unread: "ps: fork failed" });
+    expect(await sweep(broken)).toEqual({ stopped: 0, stoppedNames: [], left: [], unread: "ps: fork failed" });
     expect(signals).toEqual([]);
   });
 
@@ -126,12 +141,12 @@ describe("sweepMarked", () => {
         return table.marked(marker);
       },
     };
-    expect(await sweep(dying)).toEqual({ stopped: 0, left: [60], unread: "ps: timed out" });
+    expect(await sweep(dying)).toEqual({ stopped: 0, stoppedNames: [], left: [60], unread: "ps: timed out" });
   });
 
   it("never signals init, itself or a pid below 2", async () => {
     const { table, signals } = fakeTable([proc(1, 0), proc(900), proc(60)], [1, 900, 60]);
-    expect(await sweep(table)).toEqual({ stopped: 1, left: [] });
+    expect(await sweep(table)).toEqual({ stopped: 1, stoppedNames: [], left: [] });
     expect(signals).toEqual([[60, "SIGTERM"]]);
   });
 });

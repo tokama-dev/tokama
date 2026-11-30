@@ -29,6 +29,9 @@ import {
   SaidSchema,
   SetupFailedSchema,
   StepStateSchema,
+  StoppedDuringSchema,
+  StoppedNamesSchema,
+  StoppedSchema,
 } from "./item.js";
 
 export const ITEM_EVENT_SCHEMA_VERSION = 1;
@@ -156,6 +159,20 @@ const CheckResultSchema = z.strictObject({
   /** The result is of the setup command that ran before the checks, not of a check. */
   setup: z.literal(true).optional(),
 });
+/**
+ * Tokama stopped processes that a call left running: the agent's call, a setup command or a check.
+ * `command` is given exactly for a setup or a check (the fold refuses the rest). The event's `at`
+ * is when the sweep ended. A setup that ran at Start, before the first attempt, names attempt 1.
+ */
+const ProcessesStoppedSchema = z.strictObject({
+  type: z.literal("processes_stopped"),
+  stepId: StepIdSchema,
+  attempt,
+  during: StoppedDuringSchema,
+  command: z.string().min(1).max(500).optional(),
+  count: z.int().positive(),
+  names: StoppedNamesSchema,
+});
 const OpenedSchema = z.array(z.strictObject({ repoId: RepoIdSchema, files: z.int().nonnegative() })).max(1 + MAX_READ_REPOS);
 const AttemptEndedSchema = z.strictObject({
   type: z.literal("attempt_ended"),
@@ -273,6 +290,7 @@ export const ItemEventBodySchema = z.discriminatedUnion("type", [
   AttemptStartedSchema,
   ProcessStartedSchema,
   CheckResultSchema,
+  ProcessesStoppedSchema,
   AttemptEndedSchema,
   StepEndedSchema,
   DecisionOpenedSchema,
@@ -308,6 +326,7 @@ export const ItemEventSchema = z.discriminatedUnion("type", [
   AttemptStartedSchema.extend(envelope),
   ProcessStartedSchema.extend(envelope),
   CheckResultSchema.extend(envelope),
+  ProcessesStoppedSchema.extend(envelope),
   AttemptEndedSchema.extend(envelope),
   StepEndedSchema.extend(envelope),
   DecisionOpenedSchema.extend(envelope),
@@ -361,6 +380,8 @@ export const AttemptRecordSchema = z.strictObject({
   checks: z.array(CheckRecordSchema),
   /** The latest setup run before the checks; kept apart so counts, risk and repeats read only real checks. */
   setup: CheckRecordSchema.optional(),
+  /** The processes Tokama stopped that this attempt's calls left running, in the order it stopped them; absent when none. */
+  stopped: z.array(StoppedSchema).optional(),
 });
 
 export const StoredStepSchema = z.strictObject({
@@ -374,6 +395,8 @@ export const StoredStepSchema = z.strictObject({
   roundStart: z.int().positive().optional(),
   /** How often the step sent the work back to an earlier step (or to itself); absent before the first time. */
   sentBack: z.int().positive().optional(),
+  /** What the setup at Start stopped, before the step's first attempt exists; the attempt takes it when it starts. */
+  stoppedAtStart: z.array(StoppedSchema).optional(),
 });
 
 export const StoredDecisionSchema = z.strictObject({

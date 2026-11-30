@@ -783,8 +783,14 @@ function rawItems(now: number): RawItem[] {
         ...step,
         attempts: [1, 2, 3].map((attempt) =>
           index === 0
-            ? { attempt, result: "passed", checks: [] }
-            : { attempt, result: "failed", detail: "`pnpm test` exited 1.", checks: [{ command: "pnpm test", passed: false, exitCode: 1 }, { command: "pnpm lint", passed: true, exitCode: 0 }] },
+            ? { attempt, result: "passed", checks: [], ...(attempt === 3 && { stopped: [{ during: "agent", count: 2, names: ["java", "node"], at: ago(now, 124) }] }) }
+            : {
+                attempt,
+                result: "failed",
+                detail: "`pnpm test` exited 1.",
+                checks: [{ command: "pnpm test", passed: false, exitCode: 1 }, { command: "pnpm lint", passed: true, exitCode: 0 }],
+                ...(attempt === 3 && { stopped: [{ during: "check", command: "pnpm test", count: 1, names: ["java"], at: ago(now, 102) }] }),
+              },
         ),
       })),
     },

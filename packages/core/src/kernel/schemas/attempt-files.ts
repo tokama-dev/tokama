@@ -2,6 +2,7 @@
 // the end of its output, and the agent's transcript with its final message. Replies carry text
 // only, cleaned of terminal control sequences and cut to fixed caps, and never a path.
 import { z } from "zod";
+import { StoppedNamesSchema } from "./item.js";
 
 /** The most lines of a check's output a reply carries: the last ones. */
 export const MAX_CHECK_TAIL_LINES = 40;
@@ -40,6 +41,8 @@ export const AttemptCheckSchema = z.strictObject({
   summary: z.string().max(200),
   /** null when no output was saved: it waits, or the file is gone. */
   output: tail(MAX_CHECK_TAIL_BYTES).nullable(),
+  /** What Tokama stopped that this command left running, every run of it in the attempt added up; absent when nothing. */
+  stopped: z.strictObject({ count: z.int().positive(), names: StoppedNamesSchema }).optional(),
 });
 
 /** Each check command of one attempt, in the order they run. */

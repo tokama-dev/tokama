@@ -154,6 +154,49 @@ describe("foldItem", () => {
     expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed" }, { type: "check_result", stepId: BUILD, attempt: 1, command: "x", exitCode: 0, passed: true, setup: true }])).toMatch(/not running/);
   });
 
+  it("processes_stopped is appended to the running attempt: the agent without a command, a check with one", () => {
+    const item = fold([
+      ...startBuild,
+      { type: "processes_stopped", stepId: BUILD, attempt: 1, during: "agent", count: 2, names: ["java", "node"] },
+      { type: "processes_stopped", stepId: BUILD, attempt: 1, during: "check", command: "pnpm test", count: 1, names: [] },
+    ]);
+    expect(item.steps[0]?.attempts[0]?.stopped).toEqual([
+      { during: "agent", count: 2, names: ["java", "node"], at: T0 + 3000 },
+      { during: "check", command: "pnpm test", count: 1, names: [], at: T0 + 4000 },
+    ]);
+    expect(item.steps[0]?.attempts[0]).not.toHaveProperty("stoppedAtStart");
+  });
+
+  it("processes_stopped: a command is given exactly for a setup or a check, and only a running attempt takes it", () => {
+    const stopped = { type: "processes_stopped" as const, stepId: BUILD, attempt: 1, count: 1, names: ["node"] };
+    expect(foldError([...startBuild, { ...stopped, during: "check" }])).toMatch(/command is given exactly/);
+    expect(foldError([...startBuild, { ...stopped, during: "setup" }])).toMatch(/command is given exactly/);
+    expect(foldError([...startBuild, { ...stopped, during: "agent", command: "pnpm test" }])).toMatch(/command is given exactly/);
+    expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed" }, { ...stopped, during: "agent" }])).toMatch(/not running/);
+    expect(foldError([created(), { ...stopped, during: "agent" }])).toMatch(/not running/);
+  });
+
+  it("processes_stopped from the setup at Start waits on the step and goes to its attempt 1", () => {
+    const early = { type: "processes_stopped" as const, stepId: BUILD, attempt: 1, during: "setup" as const, command: "pnpm install", count: 1, names: ["esbuild"] };
+    const before = fold([created(), early]);
+    expect(before.steps[0]?.stoppedAtStart).toEqual([{ during: "setup", command: "pnpm install", count: 1, names: ["esbuild"], at: T0 + 1000 }]);
+    const item = fold([created(), early, { type: "step_started", stepId: BUILD }, { type: "attempt_started", stepId: BUILD, attempt: 1 }]);
+    expect(item.steps[0]?.attempts[0]?.stopped).toEqual([{ during: "setup", command: "pnpm install", count: 1, names: ["esbuild"], at: T0 + 1000 }]);
+    expect(item.steps[0]).not.toHaveProperty("stoppedAtStart");
+    // Only the setup of the first attempt can come early.
+    expect(foldError([created(), { ...early, attempt: 2 }])).toMatch(/not running/);
+    expect(foldError([created(), { ...early, during: "check" }])).toMatch(/not running/);
+  });
+
+  it("the schema refuses more than 5 names, an empty or long name, and no process counted", () => {
+    const base = { schemaVersion: 1, itemId: ITEM, seq: 1, hostId: HOST, at: T0, type: "processes_stopped", stepId: BUILD, attempt: 1, during: "agent", count: 1, names: ["java"] };
+    expect(ItemEventSchema.safeParse(base).success).toBe(true);
+    expect(ItemEventSchema.safeParse({ ...base, names: ["a", "b", "c", "d", "e", "f"] }).success).toBe(false);
+    expect(ItemEventSchema.safeParse({ ...base, names: [""] }).success).toBe(false);
+    expect(ItemEventSchema.safeParse({ ...base, names: ["x".repeat(33)] }).success).toBe(false);
+    expect(ItemEventSchema.safeParse({ ...base, count: 0 }).success).toBe(false);
+  });
+
   it("a check after a failed setup ends that setup's standing: it was removed before the rerun", () => {
     const item = fold([
       ...startBuild,
@@ -600,6 +643,7 @@ describe("folding a whole log on one working copy", () => {
       { type: "attempt_started", stepId: BUILD, attempt: 1 },
       { type: "process_started", stepId: BUILD, attempt: 1, role: "agent", pid: 4242, bootTime: T0 },
       { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm test", exitCode: 0, passed: true },
+      { type: "processes_stopped", stepId: BUILD, attempt: 1, during: "agent", count: 1, names: ["node"] },
       { type: "decision_opened", decisionId, kind: "run_failure", stepId: BUILD, choices: [{ id: "stop", label: "Stop" }] },
       { type: "decision_resolved", decisionId, choice: "stop" },
       { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed" },

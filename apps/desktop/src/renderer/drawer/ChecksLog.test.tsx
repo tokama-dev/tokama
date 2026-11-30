@@ -450,3 +450,123 @@ describe("Log tab", () => {
     expect(text("[role='alert']")).toBe("✕Could not load the transcript: nothing for attempt_log");
   });
 });
+
+/** The Build of `threeSteps` with what Tokama stopped on its last attempt: the agent's call, the setup and a check. */
+const stoppedItem = {
+  ...threeSteps,
+  id: "item_1a2b3c4d-0022-4a1b-8c1d-000000000022",
+  steps: threeSteps.steps.map((step) =>
+    step.name !== "Build"
+      ? step
+      : {
+          ...step,
+          attempts: step.attempts!.map((attempt) =>
+            attempt.attempt !== 3
+              ? attempt
+              : {
+                  ...attempt,
+                  stopped: [
+                    { during: "agent", count: 2, names: ["java", "node"], at: 5_000 },
+                    { during: "setup", command: "pnpm install", count: 1, names: ["esbuild"], at: 6_000 },
+                    { during: "check", command: "pnpm test", count: 3, names: ["node", "java", "chrome", "a", "b"], at: 7_000 },
+                  ],
+                },
+          ),
+        },
+  ),
+} as unknown as ItemRecord;
+
+const STOPPED_CHECKS: Record<number, unknown> = {
+  3: {
+    attempt: 3,
+    setup: { command: "pnpm install", state: "passed", exitCode: 0, durationMs: 9_000, summary: "Done", output: null, stopped: { count: 1, names: ["esbuild"] } },
+    checks: [
+      { command: "pnpm test", state: "failed", exitCode: 1, durationMs: 112_000, summary: "2 failing", output: null, stopped: { count: 3, names: ["node", "java", "chrome", "a", "b"] } },
+      { command: "pnpm lint", state: "passed", exitCode: 0, durationMs: 4_000, summary: "No problems found.", output: null },
+    ],
+  },
+};
+const STOPPED_LOGS: Record<number, unknown> = { 3: { attempt: 3, transcript: { text: "Third try.\n→ Bash pnpm dev &", truncated: false, totalBytes: 10, totalLines: 2 }, final: { text: "Done.", truncated: false } } };
+
+describe("what Tokama stopped that a step left running", () => {
+  const fire = (target: Element, type: string) => act(() => void target.dispatchEvent(new Event(type, { bubbles: true })));
+
+  it("Steps tab: one grey line under the step, from its latest attempt with the agent's call, setup and checks together", async () => {
+    await open(fakeBridge([stoppedItem]).bridge, stoppedItem, "Steps");
+    expect($$(".step-stopped").map((line) => line.textContent)).toEqual(["Stopped 6 processes this step left running (java, node, esbuild and 3 more)"]);
+    // Under the Build step only: Plan and Review left nothing.
+    expect($$(".step").map((step) => step.querySelector(".step-stopped") !== null)).toEqual([false, true, false]);
+  });
+
+  it("Steps tab: no line when nothing was stopped, and none from an earlier attempt", async () => {
+    await open(fakeBridge([threeSteps]).bridge, threeSteps, "Steps");
+    expect($(".step-stopped")).toBeNull();
+    const earlier = {
+      ...stoppedItem,
+      steps: stoppedItem.steps.map((step) => (step.name === "Build" ? { ...step, attempts: [{ ...step.attempts![2]!, attempt: 3 }, { attempt: 4, result: "failed", checks: [] }] } : step)),
+    } as unknown as ItemRecord;
+    await open(fakeBridge([earlier]).bridge, earlier, "Steps");
+    expect($(".step-stopped")).toBeNull();
+  });
+
+  it("Log tab: the last line of the attempt, before the final message, from the agent's call only, with its time", async () => {
+    const { bridge } = fakeBridge([stoppedItem], { logs: STOPPED_LOGS });
+    await open(bridge, stoppedItem, "Log");
+    await click(lines(".lg")[1]);
+    const box = $$(".lg-box")[0]!;
+    const entries = [...box.querySelectorAll(".lg-body > *")];
+    expect(entries.map((entry) => entry.className)).toEqual(["lg-line", "lg-line", "lg-line", "lg-final"]);
+    // The clock time is local, so it is matched, not compared.
+    expect(entries[2]?.textContent?.replace(/^\d\d:\d\d/, "hh:mm")).toBe("hh:mm · Tokama stopped 2 processes this step left running (java, node)");
+    expect(entries[2]?.getAttribute("data-kind")).toBe("stopped");
+  });
+
+  it("Log tab: no line for an attempt that stopped nothing", async () => {
+    await open(fakeBridge([threeSteps], { logs: STOPPED_LOGS }).bridge, threeSteps, "Log");
+    await click(lines(".lg")[1]);
+    expect($(".lg-line[data-kind='stopped']")).toBeNull();
+  });
+
+  it("Checks tab: under the setup and the check that left them, saying this command; the others have none", async () => {
+    await open(fakeBridge([stoppedItem], { checks: STOPPED_CHECKS }).bridge, stoppedItem, "Checks");
+    const rows = $$(".ck-check").map((row) => [row.querySelector(".sec-name")?.textContent, row.querySelector(".ck-stopped > span")?.textContent]);
+    expect(rows).toEqual([
+      ["$ pnpm install", "Stopped 1 process this command left running (esbuild)"],
+      ["$ pnpm test", "Stopped 3 processes this command left running (node, java, chrome and 2 more)"],
+      ["$ pnpm lint", undefined],
+    ]);
+  });
+
+  it("Checks tab: the command's button is described by the stopped line, so it is read once with the row", async () => {
+    await open(fakeBridge([stoppedItem], { checks: STOPPED_CHECKS }).bridge, stoppedItem, "Checks");
+    const [install, test, lint] = $$(".ck-check").map((row) => row.querySelector("button.sec-head"));
+    for (const head of [install, test]) {
+      const id = head?.getAttribute("aria-describedby");
+      expect(id).toBeTruthy();
+      expect(document.getElementById(id!)?.textContent).toMatch(/^Stopped \d+ process(es)? this command left running/);
+    }
+    expect(install?.getAttribute("aria-describedby")).not.toBe(test?.getAttribute("aria-describedby"));
+    expect(lint?.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("Checks tab: Why? opens the rule on keyboard focus, on a click until Escape, and its words are the final ones", async () => {
+    await open(fakeBridge([stoppedItem], { checks: STOPPED_CHECKS }).bridge, stoppedItem, "Checks");
+    const why = $$(".ck-stopped button")[1]!;
+    expect(why.textContent).toBe("Why?");
+    expect($('[role="tooltip"]')).toBeNull();
+    fire(why, "focusin");
+    expect(text('[role="tooltip"]')).toBe("A setup or check command ends with everything it started. A build daemon it started is stopped too, also when your own terminal was using it. Start a service you want to keep outside Tokama.");
+    expect(why.getAttribute("aria-describedby")).toBe($('[role="tooltip"]')?.id);
+    fire(why, "focusout");
+    // A click pins it; Escape closes it.
+    await click(why);
+    expect(why.getAttribute("aria-expanded")).toBe("true");
+    act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect($('[role="tooltip"]')).toBeNull();
+  });
+
+  it("Checks tab: the line sits inside its row's section, so it is read with the row", async () => {
+    await open(fakeBridge([stoppedItem], { checks: STOPPED_CHECKS }).bridge, stoppedItem, "Checks");
+    expect($$(".ck-check")[1]!.querySelector(":scope > .sec > .ck-stopped")).not.toBeNull();
+  });
+});

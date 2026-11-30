@@ -103,6 +103,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     sweepUnread: z.string().min(1).optional(),
     /** How many processes the sweep stopped that the call left running. */
     stoppedRunning: z.int().positive().optional(),
+    /** The program names of those processes, distinct and in the order found; given with `stoppedRunning`. */
+    stoppedNames: z.array(z.string().min(1).max(32)).max(5).optional(),
     /** The CLI's session id, for resuming the session later. */
     sessionId: z.string().min(1).optional(),
     /** Wall time from start to exit. */

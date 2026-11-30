@@ -6,6 +6,7 @@ import type { AttemptSummary, ItemRecord, QueryResult, Setup, StepRecord } from 
 import { useEffect, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { formatDuration } from "../format/duration.js";
+import { stoppedLine, sumStopped, tokamaStoppedLine } from "../format/stopped-processes.js";
 import { clock } from "../format/time.js";
 
 /** How often a running attempt's checks or transcript are read again while its tab is open. */
@@ -147,6 +148,20 @@ export function attemptFacts(attempt: Pick<AttemptSummary, "startedAt" | "durati
     ...(ms === undefined ? [] : [{ text: formatDuration(ms), spoken: spokenDuration(ms) }]),
     ...(size === undefined ? [] : [size]),
   ]);
+}
+
+/** The Steps tab's grey line under a step: what Tokama stopped in its latest attempt (the agent's call, setup and checks together); undefined when nothing. */
+export function stepStoppedLine(step: Pick<StepRecord, "attempts">): string | undefined {
+  const stopped = sumStopped(step.attempts?.at(-1)?.stopped ?? []);
+  return stopped === undefined ? undefined : stoppedLine(stopped.count, stopped.names, "step");
+}
+
+/** The Log tab's last line of an attempt: "14:38 · Tokama stopped 2 processes this step left running (java, node)", from what the agent's own call left; undefined when nothing. */
+export function agentStoppedLine(attempt: Pick<AttemptSummary, "stopped">): string | undefined {
+  const entries = (attempt.stopped ?? []).filter((entry) => entry.during === "agent");
+  const stopped = sumStopped(entries);
+  const last = entries.at(-1);
+  return stopped === undefined || last === undefined ? undefined : `${clock(last.at)} · ${tokamaStoppedLine(stopped.count, stopped.names)}`;
 }
 
 /** The Log bar: "3 steps · 5 attempts · 248 KB"; the size only when every transcript's size is known. */

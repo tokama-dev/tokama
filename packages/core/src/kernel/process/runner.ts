@@ -152,16 +152,16 @@ export interface RunnerOptions {
 
 /**
  * What a result says about the sweep, as fields to spread into an end event or a check result:
- * pids still running, why the table could not be read, and how many processes were stopped.
- * Empty for a call without a sweep.
+ * pids still running, why the table could not be read, and how many processes were stopped, with
+ * their program names. Empty for a call without a sweep.
  */
-export function sweepFields(result: RunResult): { leftRunning?: number[]; sweepUnread?: string; stoppedRunning?: number } {
+export function sweepFields(result: RunResult): { leftRunning?: number[]; sweepUnread?: string; stoppedRunning?: number; stoppedNames?: string[] } {
   const swept = result.kind === "finished" ? result.orphans : undefined;
   if (swept === undefined) return {};
   return {
     ...(swept.left.length > 0 && { leftRunning: [...swept.left] }),
     ...(swept.unread !== undefined && { sweepUnread: swept.unread }),
-    ...(swept.stopped > 0 && { stoppedRunning: swept.stopped }),
+    ...(swept.stopped > 0 && { stoppedRunning: swept.stopped, stoppedNames: [...swept.stoppedNames] }),
   };
 }
 
@@ -363,7 +363,7 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
               done();
             },
             (error: unknown) => {
-              swept = { stopped: 0, left: [], unread: error instanceof Error ? error.message : String(error) };
+              swept = { stopped: 0, stoppedNames: [], left: [], unread: error instanceof Error ? error.message : String(error) };
               done();
             },
           );
