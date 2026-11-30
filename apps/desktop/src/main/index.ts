@@ -47,6 +47,7 @@ import { openWorkflowFile, showWorkflowFile } from "./workflow-file.js";
 import { notesDir, pathExists, whatsNewService } from "./whats-new.js";
 import { fitBounds, trackWindow } from "./window-state.js";
 import { backgroundModeEnabled, DOCS_URL, devServerUrl, e2eEnabled, guardedHandler, isAppUrl, isDevToolsUrl, notificationSettingsUrl, sampleEngineEnabled, secureWebPreferences, telemetryEnabled, telemetryUrls, websiteHref } from "./policy.js";
+import { quitOnSignals } from "./quit-signals.js";
 import { sharingSender } from "./sharing-send.js";
 import type { UpdateState } from "../shared/update.js";
 
@@ -266,6 +267,7 @@ function showWindow(window: BrowserWindow): void {
 const soundCheck = app.isPackaged && process.argv.includes("--sound-check");
 const primary = !app.isPackaged || soundCheck || app.requestSingleInstanceLock();
 if (!primary) app.quit();
+quitOnSignals(process, () => app.quit(), () => app.exit(1));
 // Set once the app is ready: shows the main window, making it again when it was closed.
 let showMain: (() => void) | undefined;
 app.on("second-instance", () => showMain?.());

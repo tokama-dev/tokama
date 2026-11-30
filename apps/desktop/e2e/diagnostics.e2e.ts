@@ -383,6 +383,29 @@ flow("the prompt keeps its title and buttons on one row, and stacks them with th
   await screenshot("14-crash-prompt-narrow");
 });
 
+/** Sends `signal` to the app process this test started, waits for it to end, and starts the app again on the same home. */
+async function startAgainAfter(session: Session, signal: "SIGTERM" | "SIGINT" | "SIGKILL"): Promise<Session> {
+  const child = session.app.process();
+  const exited = new Promise<void>((done) => child.once("exit", () => done()));
+  process.kill(child.pid ?? 0, signal);
+  await exited;
+  return session.restart();
+}
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  flow(`an app stopped by ${signal} starts again without the crash prompt`, async (session) => {
+    const next = await startAgainAfter(session, signal);
+    await next.page.locator(".rail").waitFor();
+    await new Promise((done) => setTimeout(done, 1500));
+    expect(await prompt(next.page).count()).toBe(0);
+  });
+}
+
+flow("an app killed with SIGKILL is a crash: the next start asks", async (session) => {
+  const next = await startAgainAfter(session, "SIGKILL");
+  await prompt(next.page).waitFor();
+});
+
 flow("a normal stop of the app (SIGTERM) removes its running marker", async ({ app, home }) => {
   const marker = join(home, ".tokama", "desktop.running");
   await expect.poll(() => existsSync(marker), { message: "marker while running" }).toBe(true);
