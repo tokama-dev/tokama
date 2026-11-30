@@ -311,8 +311,8 @@ finish: [commit]
     const checks = await client.query({ type: "attempt_checks", itemId: id, stepIndex: 0, attempt: 1 });
     if (!checks.ok) throw new Error(checks.error.message);
     expect(checks.data.checks).toEqual([
-      { command: "sh check.sh", state: "passed", exitCode: 0, durationMs: expect.any(Number), summary: "", output: { text: "", truncated: false, totalBytes: 0, totalLines: 0 } },
-      { command: "sh noisy.sh", state: "passed", exitCode: 0, durationMs: expect.any(Number), summary: "red <script>x</script>", output: { text: expect.any(String), truncated: true, totalBytes: expect.any(Number), totalLines: 2001 } },
+      { command: "sh check.sh", state: "passed", exitCode: 0, durationMs: expect.any(Number), summary: "", output: { text: "", truncated: false, cutLines: 0, totalBytes: 0, totalLines: 0 } },
+      { command: "sh noisy.sh", state: "passed", exitCode: 0, durationMs: expect.any(Number), summary: "red <script>x</script>", output: { text: expect.any(String), truncated: true, cutLines: 0, totalBytes: expect.any(Number), totalLines: 2001 } },
     ]);
     const tail = checks.data.checks[1]!.output!.text.split("\n");
     expect(tail).toHaveLength(40);
@@ -322,7 +322,7 @@ finish: [commit]
     expect(events.filter((e) => e.type === "check_result").map((e) => typeof e.durationMs)).toEqual(["number", "number"]);
 
     const log = await client.query({ type: "attempt_log", itemId: id, stepIndex: 0, attempt: 1 });
-    expect(log).toEqual({ ok: true, data: { attempt: 1, transcript: { text: "→ Write greeting.txt\n\nDone.", truncated: false, totalBytes: expect.any(Number), totalLines: 3 }, final: { text: "Done.", truncated: false } } });
+    expect(log).toEqual({ ok: true, data: { attempt: 1, transcript: { text: "→ Write greeting.txt\n\nDone.", truncated: false, cutLines: 0, totalBytes: expect.any(Number), totalLines: 3 }, final: { text: "Done.", truncated: false } } });
     // No reply names a folder on this machine.
     expect(JSON.stringify([checks, log])).not.toContain(root);
 
@@ -349,7 +349,7 @@ finish: [commit]
       ok: true,
       data: { attempt: 1, checks: [{ command: "sh check.sh", state: "waiting", exitCode: null, durationMs: null, summary: "", output: null }] },
     });
-    expect(await client.query({ type: "attempt_log", itemId: id, stepIndex: 0, attempt: 1 })).toEqual({ ok: true, data: { attempt: 1, transcript: { text: "", truncated: false, totalBytes: 0, totalLines: 0 }, final: null } });
+    expect(await client.query({ type: "attempt_log", itemId: id, stepIndex: 0, attempt: 1 })).toEqual({ ok: true, data: { attempt: 1, transcript: { text: "", truncated: false, cutLines: 0, totalBytes: 0, totalLines: 0 }, final: null } });
     await client.command({ type: "stop_item", itemId: id });
   });
 
