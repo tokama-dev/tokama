@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { blocksOf, Markdown } from "./Markdown.js";
+import { blocksOf, Inline, Markdown } from "./Markdown.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -20,6 +20,16 @@ afterEach(() => {
 
 const render = (text: string) => act(async () => root.render(<Markdown text={text} />));
 const $$ = (selector: string) => [...container.querySelectorAll(selector)];
+
+describe("Inline", () => {
+  it("draws bold and code spans in a phrase and shows HTML as characters", async () => {
+    await act(async () => root.render(<Inline text="**Sky:** set `fog` <b>now</b> <script>alert(1)</script>" />));
+    expect($$("strong").map((el) => el.textContent)).toEqual(["Sky:"]);
+    expect($$("code").map((el) => el.textContent)).toEqual(["fog"]);
+    expect($$("b, script")).toEqual([]);
+    expect(container.textContent).toBe("Sky: set fog <b>now</b> <script>alert(1)</script>");
+  });
+});
 
 describe("Markdown", () => {
   it("shows HTML, script tags and Markdown links as their characters, never as elements", async () => {

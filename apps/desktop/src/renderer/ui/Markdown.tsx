@@ -149,6 +149,11 @@ function inline(text: string, depth = 0): ReactNode[] {
   return out;
 }
 
+/** One line or phrase of an agent's words with its `code` and **bold** (and *italics*) shown, for a headline, a point or a line of output; everything else stays text. */
+export function Inline({ text }: { readonly text: string }) {
+  return <>{inline(text)}</>;
+}
+
 export function Markdown({ text }: { readonly text: string }) {
   return (
     <div className="step-text">

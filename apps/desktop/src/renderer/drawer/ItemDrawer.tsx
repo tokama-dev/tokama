@@ -569,6 +569,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onShowChecks={showTab("Checks")}
           onShowChecksAt={showChecksAt}
           onShowFlag={showFlag}
+          onAddChecks={checkedRepo === undefined ? undefined : () => setEditingSetup("checks")}
           onStartFrom={onStartFrom}
         />
       )}

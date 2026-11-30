@@ -1621,7 +1621,7 @@ describe("item drawer: the result card of an ended item", () => {
     const lines = withSaid(said({ source: "first_lines", headline: "I updated the tax helper.", points: ["All tests pass now."], bodyBytes: 310 }));
     await renderDrawer(fakeBridge([lines]).bridge, lines.id);
     expect(text(".rc-who")).toBe("First lines of Architect's output");
-    expect($$(".rc-lines span").map((el) => el.textContent)).toEqual(["I updated the tax helper.", "All tests pass now."]);
+    expect($$(".rc-lines .st-para").map((el) => el.textContent)).toEqual(["I updated the tax helper.\nAll tests pass now."]);
     expect(button("Read more · 310 B →")).toBeDefined();
 
     const fake = fakeBridge([finishable]);
@@ -1631,8 +1631,26 @@ describe("item drawer: the result card of an ended item", () => {
     );
     await renderDrawer(fake.bridge, finishable.id);
     expect(text(".rc-who")).toBe("First lines of Architect's output");
-    expect($$(".rc-lines span").map((el) => el.textContent)).toEqual(["Added GET /orders/export.", "Checked the date range."]);
+    expect($$(".rc-lines .st-para").map((el) => el.textContent)).toEqual(["Added GET /orders/export.\nChecked the date range."]);
     expect(button("Read more · 1.5 KB →")).toBeDefined();
+  });
+
+  it("shows the first lines in the normal font with bold, code and bullets drawn, and HTML as characters", async () => {
+    const lines = withSaid(said({ source: "first_lines", headline: "Here is what I did:", points: ["- **Sky and fog:** edited `sky.ts`", "- <b>raw</b> <script>alert(1)</script>"], bodyBytes: 310 }));
+    await renderDrawer(fakeBridge([lines]).bridge, lines.id);
+    expect($(".rc-lines")?.classList.contains("mono")).toBe(false);
+    expect($$(".rc-lines li strong").map((el) => el.textContent)).toEqual(["Sky and fog:"]);
+    expect($$(".rc-lines li code").map((el) => el.textContent)).toEqual(["sky.ts"]);
+    expect($$(".rc-lines li").map((el) => el.textContent)).toEqual(["Sky and fog: edited sky.ts", "<b>raw</b> <script>alert(1)</script>"]);
+    expect($(".rc-lines b, .rc-lines script")).toBeNull();
+    expect($(".rc-lines")?.textContent).not.toContain("**");
+  });
+
+  it("draws bold and code in a headline and its points", async () => {
+    const item = withSaid(said({ headline: "Fixed **tax** in `total()`", points: ["Kept `round()`"], bodyBytes: 900 }));
+    await renderDrawer(fakeBridge([item]).bridge, item.id);
+    expect($$(".rc-headline strong").map((el) => el.textContent)).toEqual(["tax"]);
+    expect($$(".rc-headline code, .rc-points code").map((el) => el.textContent)).toEqual(["total()", "round()"]);
   });
 
   it("shows agent text as text only", async () => {

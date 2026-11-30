@@ -55,6 +55,27 @@ describe("the facts of a done item", () => {
     expect(rowsOf(item([plan, build, { ...checks, attempts: [attempt()] }, review]))[0]).toEqual(["checked", "!", "No checks ran", ""]);
   });
 
+  describe("a workflow whose last step you approve (Quick change)", () => {
+    const approve = { name: "Approve", stage: "review", state: "passed", data: "none", doneWhen: "you approve", attempts: [attempt()] };
+    const quick = [build, approve];
+    const bare = { ...setup, repos: [{ ...setup.repos[0]!, checks: [] }] };
+
+    it("says the repo has no check commands, and offers to add some", () => {
+      const row = resultView(item(quick), bare).rows[0]!;
+      expect([row.key, row.mark?.symbol, row.text, row.addChecks]).toEqual(["checked", "!", "No checks ran · this repo has no check commands", true]);
+    });
+
+    it("never says the workflow runs no checks, also when the repo has some that left no record", () => {
+      const row = resultView(item(quick), setup).rows[0]!;
+      expect([row.text, row.addChecks]).toEqual(["No checks ran", undefined]);
+    });
+
+    it("shows the result of the check commands the approval ran", () => {
+      const ran = [{ ...build, attempts: [attempt({ checks: [check("pnpm test")] })] }, approve];
+      expect(rowsOf(item(ran))[0]).toEqual(["checked", "✓", "1 of 1 check command passed", "pnpm test"]);
+    });
+  });
+
   it("leaves Checked out for an item that ended with nothing to change", () => {
     expect(rowsOf(item([plan, build], { outcome: { kind: "no_action_needed" } })).map(([key]) => key)).toEqual(["reviewed", "sent"]);
   });
