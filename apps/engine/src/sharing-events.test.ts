@@ -57,7 +57,7 @@ const agent = (overrides: Partial<Agent> = {}): Agent => ({
   name: "Builder",
   cliId: "claude-code",
   model: "claude-sonnet-5-5",
-  limits: { edit: true, commands: [], web: false },
+  limits: { edit: true, shell: true, web: false },
   role: "You build.",
   owner: { kind: "builtin" },
   ...overrides,
@@ -148,7 +148,7 @@ describe("agentCallFields: what a field holds", () => {
       model: "claude-sonnet-5-5",
       runsOn: "cloud",
       dataRule: "repo-and-diff",
-      sandbox: "on",
+      sandbox: "off",
       result: "finished",
       reason: "ok",
       exitCode: null,
@@ -211,7 +211,7 @@ describe("agentCallFields: what a field holds", () => {
   });
 
   it("sends a Codex call as a cloud call with a public model label, and a model the user named as custom", () => {
-    expect(agentCallFields(fact({ agent: agent({ cliId: "codex-cli", model: "gpt-5-codex" }) }), context())).toMatchObject({ cli: { id: "codex-cli", version: null }, model: "gpt-5-codex", runsOn: "cloud" });
+    expect(agentCallFields(fact({ agent: agent({ cliId: "codex-cli", model: "gpt-5-codex" }) }), context())).toMatchObject({ cli: { id: "codex-cli", version: null }, model: "gpt-5-codex", runsOn: "cloud", sandbox: "on" });
     expect(agentCallFields(fact({ agent: agent({ cliId: "codex-cli", model: "gpt-4o-northwind-prod" }) }), context())?.model).toBe("custom");
     expect(agentCallFields(fact({ agent: agent({ model: "orders-model" }) }), context())?.model).toBe("custom");
   });

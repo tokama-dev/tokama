@@ -45,6 +45,17 @@ export function plannedChecks(item: Pick<ItemRecord, "workflowId" | "repoIds">, 
   return "commands" in checks ? checks.commands : (setup?.repos.find((repo) => repo.id === item.repoIds[0])?.checks ?? []);
 }
 
+const filesOf = (count: number): string => `${count} ${count === 1 ? "file" : "files"}`;
+
+/** What an attempt of a step that may not edit left behind: "changed 2 files; discarded". Tokama put those files back. */
+export const discardedWords = (files: number): string => `changed ${filesOf(files)}; discarded`;
+
+/** "Ask changed 2 files; discarded": the files a step that may not edit wrote over all its attempts; undefined when it wrote none. */
+export function discardedLine(step: Pick<StepRecord, "name" | "attempts">): string | undefined {
+  const files = (step.attempts ?? []).reduce((sum, attempt) => sum + (attempt.discarded ?? 0), 0);
+  return files === 0 ? undefined : `${step.name} ${discardedWords(files)}`;
+}
+
 /** The steps an agent runs, by index: the ones with a transcript. */
 export const agentSteps = (item: Pick<ItemRecord, "steps">): number[] => item.steps.flatMap((step, index) => (step.agentId === undefined ? [] : [index]));
 

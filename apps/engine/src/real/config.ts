@@ -107,19 +107,21 @@ export const agentsFor = (config: Config, workflow: Pick<WorkflowRecord, "source
   workflow.source.kind === "repo" ? (config.repoAgents.get(workflow.source.repoId) ?? config.homeAgents) : config.homeAgents;
 
 /** The agent a step names, or why it cannot run. */
-export function resolveAgent(agents: LoadedAgents, id: AgentId, list: readonly AiCliAdapter[] = aiCliAdapters): Agent | { readonly problem: string } | undefined {
+export function resolveAgent(agents: LoadedAgents, id: AgentId): Agent | { readonly problem: string } | undefined {
   const broken: BrokenAgent | undefined = agents.broken.find((entry) => entry.id === id);
   if (broken !== undefined) return { problem: broken.problems.map(formatProblem).join(" ") || `the file for ${id} does not load` };
   const agent = agents.agents.find((entry) => entry.id === id);
-  // A CLI that cannot run some limits (Codex CLI cannot limit commands to a list) says so here, before a step starts.
-  const limitsProblem = agent === undefined ? undefined : list.find((adapter) => adapter.id === agent.cliId)?.limitsProblem?.(agent.limits);
-  if (limitsProblem !== undefined) return { problem: limitsProblem };
   if (agent?.cliId === "ollama") {
     // A local model is driven through a CLI that can also reach a cloud provider; until local
     // routing is built, such a call could leave the machine.
     return { problem: `${id} runs on ollama, and Tokama does not run local models yet. Use an agent that runs on claude-code.` };
   }
   return agent;
+}
+
+/** The warning for an agent whose shell is off on a CLI that cannot take the shell away (it runs with the shell on), or undefined. */
+export function shellOffWarning(agent: Pick<Agent, "cliId" | "limits">, list: readonly AiCliAdapter[] = aiCliAdapters): string | undefined {
+  return agent.limits.shell ? undefined : list.find((adapter) => adapter.id === agent.cliId)?.shellOffWarning;
 }
 
 /** Why a step of the workflow cannot run on the repo, or undefined when every step can. */
@@ -133,7 +135,16 @@ export function stepProblems(workflow: WorkflowRecord, agents: LoadedAgents): st
   return problems;
 }
 
-/** The engine's sentence for each step whose agent's tool is not ready (not installed, not logged in, too old, sandbox broken), once each. */
+/** What to tell the engineer about a workflow whose steps can run: a step's agent has the shell off on a CLI that runs it with the shell on. Never a reason to refuse Start. */
+export function stepWarnings(workflow: WorkflowRecord, agents: LoadedAgents): string[] {
+  return workflow.steps.flatMap((step) => {
+    const agent = resolveAgent(agents, step.agentId);
+    const warning = agent === undefined || "problem" in agent ? undefined : shellOffWarning(agent);
+    return warning === undefined ? [] : [`Step ${step.name}: ${warning}`];
+  });
+}
+
+/** The engine's sentence for each step whose agent's tool is not ready (not installed, not logged in, too old or broken), once each. */
 export function toolProblems(workflow: WorkflowRecord, agents: LoadedAgents, clis: readonly CliHealth[]): string[] {
   const problems = workflow.steps.flatMap((step) => toolOf(agents, step.agentId, clis).agentTool?.problem ?? []);
   return [...new Set(problems)];
@@ -161,7 +172,8 @@ function accessOf(agent: ReturnType<typeof resolveAgent>): { agentAccess?: Workf
       model: agent.model,
       ...(role !== undefined && { role }),
       edit: limits.edit,
-      commands: limits.commands.slice(0, 50).map((c) => cutText(c, 200)),
+      // What the step really gets: a CLI that cannot take the shell away runs the agent with it on.
+      shell: limits.shell || shellOffWarning(agent) !== undefined,
       web: limits.web,
     },
   };
@@ -176,17 +188,12 @@ const toolOf = (agents: LoadedAgents, id: AgentId | undefined, clis: readonly Cl
 export const agentAccessOf = (agents: LoadedAgents, id: AgentId) => accessOf(resolveAgent(agents, id)).agentAccess;
 
 /**
- * The tool a step's agent runs on and whether it can run now. Built from the agent's file alone,
- * so a step whose agent cannot run for another reason (a command list on Codex) still names its tool.
+ * The tool a step's agent runs on and whether it can run now. Built from the agent's file alone.
  */
 export function agentToolOf(agents: LoadedAgents, id: AgentId, clis: readonly CliHealth[]): AgentTool | undefined {
   const agent = agents.agents.find((entry) => entry.id === id);
   return agent === undefined ? undefined : agentTool(agent, clis);
 }
-
-/** Whether the agent of some step may run commands: the fact the "read-only" tag on both screens depends on. */
-export const agentsRunCommands = (workflow: WorkflowRecord, agents: LoadedAgents): boolean =>
-  workflow.steps.some((step) => (accessOf(resolveAgent(agents, step.agentId)).agentAccess?.commands.length ?? 0) > 0);
 
 /** The first non-blank line of a role text, cut to the length the setup allows. */
 export function roleLine(role: string): string | undefined {
@@ -217,7 +224,7 @@ export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, 
     })),
     start: { needs: [...workflow.start.needs], askBeforeCloud: workflow.start.askBeforeCloud },
     ...(workflow.setup !== undefined && { setup: workflow.setup }),
-    warnings: [...(start === undefined ? [] : [start]), ...stepProblems(workflow, agents), ...warnings].map((w) => w.slice(0, 1000)).slice(0, 50),
+    warnings: [...(start === undefined ? [] : [start]), ...stepProblems(workflow, agents), ...stepWarnings(workflow, agents), ...warnings].map((w) => w.slice(0, 1000)).slice(0, 50),
   };
 }
 

@@ -8,7 +8,7 @@ import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { clock } from "../format/time.js";
-import { accessNote, budgetText, commandsOf, FINISH, placeOf, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
+import { accessNote, budgetText, FINISH, READ_ONLY_NOTE, placeOf, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
 import { FlowDiagram } from "./FlowDiagram.js";
 import { StepsTable } from "./StepsTable.js";
 import { keyId, useReload, useWorkflowDetail, useWorkflowList } from "./useWorkflows.js";
@@ -34,7 +34,7 @@ const TEXT = {
   open: "Open in editor",
   showInFolder: "Show in folder",
   checked: "checked",
-  commands: "Commands",
+  readOnlyHelp: "Read-only: commits nothing. Its agents have no edit tool. They can still run commands; files a command writes are thrown away after the step and listed on the item.",
   noFile: "There is no file on this machine to open.",
   tooLarge: "The file is too large to show here; open it in your editor.",
   file: "File",
@@ -176,9 +176,8 @@ function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProp
   const [pickedStep, setPickedStep] = useState<string | undefined>(undefined);
   const pickStep = (id: string) => setPickedStep((now) => (now === id ? undefined : id));
   const facts = useMemo(() => (workflow === null ? [] : stepFacts(workflow, agents)), [workflow, agents]);
-  const commands = useMemo(() => commandsOf(facts), [facts]);
   const uses = workflow === null ? undefined : usesOf(workflow, connections);
-  const note = workflow === null ? undefined : accessNote(workflow, detail.agentsRunCommands);
+  const note = workflow === null ? undefined : accessNote(workflow);
 
   return (
     <div className="tp-body">
@@ -188,7 +187,11 @@ function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProp
         </span>
         <div className="tp-head-text">
           <h1>{titleOf(entry)}</h1>
-          {note !== undefined && <span className="tp-quiet">{note}</span>}
+          {note !== undefined && (
+            <span className="tp-quiet" title={note === READ_ONLY_NOTE ? TEXT.readOnlyHelp : undefined}>
+              {note}
+            </span>
+          )}
           {workflow?.budget !== undefined && (
             <span className="tp-quiet">
               {TEXT.budget} <span className="mono">{budgetText(workflow.budget.timeMinutes)}</span>
@@ -287,12 +290,6 @@ function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProp
               <dd>{uses.repos.length === 0 ? TEXT.none_ : uses.repos.map((repo) => <span key={repo.name}>{`${repo.name} · ${repo.detail}`}</span>)}</dd>
               <dt>{TEXT.connections}</dt>
               <dd>{uses.connections.length === 0 ? TEXT.none_ : uses.connections.map((use) => <span key={use.name}>{`${use.name} · ${use.detail}`}</span>)}</dd>
-              {commands !== undefined && (
-                <>
-                  <dt>{TEXT.commands}</dt>
-                  <dd>{commands.length === 0 ? TEXT.none_ : commands.map((command) => <code key={command} className="mono">{command}</code>)}</dd>
-                </>
-              )}
             </dl>
           </section>
           <section className="tp-section" aria-label={TEXT.flow}>

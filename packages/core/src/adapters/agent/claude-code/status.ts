@@ -2,10 +2,8 @@
 // `claude auth status --json`. Only `loggedIn` is read from the status; the rest is account data.
 import { tmpdir } from "node:os";
 import { createProcessRunner, type ProcessRunner } from "../../../kernel/process/index.js";
-import { createSandboxSupport, type SandboxSupport } from "../../../kernel/sandbox/index.js";
 import type { CliHealth } from "../../../kernel/schemas/index.js";
 import { CLAUDE_CODE_COMMAND } from "./command.js";
-import { parseVersion, SHELL_CALLS_FROM, shellCallsProblem, UPDATE_COMMAND } from "./version.js";
 
 export interface ClaudeCodeStatusOptions {
   /** argv that starts the CLI. Default: `[CLAUDE_CODE_COMMAND]`, found on the allowlisted PATH. */
@@ -13,22 +11,18 @@ export interface ClaudeCodeStatusOptions {
   readonly runner?: ProcessRunner;
   /** Per command. Default: 8 s. */
   readonly timeoutMs?: number;
-  /** Whether this machine can run Claude Code's sandbox. Default: checked for this OS through `runner`. */
-  readonly sandboxSupport?: SandboxSupport;
-  /** Ends the status early: the running command and the sandbox check are stopped, and the result says the CLI did not answer. */
+  /** Ends the status early: the running command is stopped, and the result says the CLI did not answer. */
   readonly signal?: AbortSignal;
 }
 
 /** What a person types to sign in. */
 export const LOGIN_COMMAND = "claude auth login";
 const LOGIN_HINT = `Run \`${LOGIN_COMMAND}\` in a terminal, then check again.`;
-const UNREADABLE_VERSION = "Tokama could not read the Claude Code version, so steps that run commands will not run. Check that `claude --version` works.";
 
 export async function claudeCodeStatus(options: ClaudeCodeStatusOptions = {}): Promise<CliHealth> {
   const command = options.command ?? [CLAUDE_CODE_COMMAND];
   const runner = options.runner ?? createProcessRunner();
   const timeoutMs = options.timeoutMs ?? 8_000;
-  const sandboxSupport = options.sandboxSupport ?? createSandboxSupport(runner);
   const run = async (args: readonly string[]): Promise<{ started: boolean; timedOut: boolean; exitCode: number | null; out: string }> => {
     const lines: string[] = [];
     const result = await runner.run({
@@ -56,18 +50,7 @@ export async function claudeCodeStatus(options: ClaudeCodeStatusOptions = {}): P
 
   const status = await run(["auth", "status", "--json"]);
   if (status.timedOut) return { ...slow(true), ...(shown === undefined ? {} : { version: shown.slice(0, 100) }) };
-  if (loggedIn(status.out)) {
-    const ready = { ...withVersion, installed: true, loggedIn: true };
-    const parsed = parseVersion(version.out);
-    if (shellCallsProblem(parsed) !== undefined) {
-      return { ...ready, message: parsed === undefined ? UNREADABLE_VERSION : `Claude Code ${parsed} is older than ${SHELL_CALLS_FROM}. Steps that run commands will fail until you update it (for example with \`${UPDATE_COMMAND}\`).` };
-    }
-    // Only checked once the CLI itself is fine: one problem at a time on the screen.
-    const support = await sandboxSupport.check(options.signal ?? new AbortController().signal);
-    if (support.ok) return ready;
-    if (options.signal?.aborted) return slow(true);
-    return { ...ready, message: [support.problem, support.fix, support.fix === undefined ? undefined : "Then check again."].filter((part) => part !== undefined).join(" ") };
-  }
+  if (loggedIn(status.out)) return { ...withVersion, installed: true, loggedIn: true };
   return { ...withVersion, installed: true, loggedIn: false, message: `Claude Code is not logged in. ${LOGIN_HINT}` };
 }
 

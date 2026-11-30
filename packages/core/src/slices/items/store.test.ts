@@ -56,11 +56,16 @@ describe("ItemStore", () => {
     expect(store.create({ ...input, workflowVersion: "NOT-HEX" }).ok).toBe(false);
   });
 
-  it("reads a stored version 1 workflow record as version 2 and leaves the stored copy and its hash alone", () => {
+  it("reads a stored version 1 workflow record as the current version, without its empty command lists, and leaves the stored copy and its hash alone", () => {
     const fixture = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "kernel", "schemas", "testing", "fixtures", "workflow-snapshot-v1.json"), "utf8")) as { sha256: string; record: Record<string, unknown> };
     const parsed = parseWorkflowRecord(fixture.record);
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
-    expect(parsed.value).toEqual({ ...fixture.record, schemaVersion: 2 });
+    const dropCommands = (value: unknown): Record<string, unknown> => {
+      const rest = { ...(value as Record<string, unknown>) };
+      delete rest["commands"];
+      return rest;
+    };
+    expect(parsed.value).toEqual({ ...fixture.record, schemaVersion: 3, uses: dropCommands(fixture.record["uses"]), steps: (fixture.record["steps"] as unknown[]).map(dropCommands) });
     // The log keeps the JSON as it was written: its hash is the one the item recorded.
     expect(workflowSnapshot(fixture.record as never).sha256).toBe(fixture.sha256);
     expect(fixture.record["schemaVersion"]).toBe(1);

@@ -3,11 +3,11 @@
 // one, and always starts from a description. Pure functions of the setup and the form, so the rules are testable without the screen.
 import type { AgentSummary, AiCliId, AiCliState, ConnectionSummary, ItemKind, RepoSummary, WorkflowStep, WorkflowSummary } from "@tokama/core";
 import { backendOf } from "../brand/backends/index.js";
+import { mayWords } from "../agent/agent-info.js";
 import { stepAgent } from "../drawer/describe.js";
 import { CHANGES_CODE_NOTE, READ_ONLY_NOTE } from "../workflows/describe.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { canRun, runsOnSentence, toolName } from "../tools.js";
-import { showsCodexNote } from "../ui/CodexNote.js";
 import { type Mark, markOf } from "../ui/status.js";
 
 export const NEEDS = {
@@ -44,20 +44,8 @@ export function reposFor(workflow: Pick<WorkflowSummary, "id"> | undefined, repo
   return owner === undefined || owner === "builtin" ? repos : repos.filter((repo) => repo.id === owner);
 }
 
-/**
- * Who runs each step and what that agent may do, for the steps whose agent is not the plain
- * built-in kind: one shared by a repo, or one that may run commands or use the web. What is shown
- * is what the engine would run.
- */
-export function agentLines(workflow: WorkflowSummary, repoOwner = workflow.id.split("/")[0]): string[] {
-  return workflow.steps.flatMap((step) => {
-    const access = step.agentAccess;
-    if (access === undefined || (access.owner !== "repo" && access.commands.length === 0 && !access.web)) return [];
-    const owner = access.owner === "repo" ? `from repo ${repoOwner}` : access.owner === "personal" ? "yours" : "built in";
-    const can = [access.edit ? "edits files" : "reads only", ...(access.commands.length > 0 ? [`runs ${access.commands.join(", ")}`] : []), ...(access.web ? ["uses the web"] : [])];
-    return [`${step.name} · ${access.name} (${owner}) · ${can.join(" · ")}`];
-  });
-}
+/** Whether an agent of the workflow runs commands with the engineer's own access: Start says so once. */
+export const runsCommands = (workflow: Pick<WorkflowSummary, "steps">): boolean => workflow.steps.some((step) => step.agentAccess?.shell === true);
 
 /**
  * The commands the workflow runs on this machine with the engineer's rights: its setup command,
@@ -81,14 +69,8 @@ export const KIND_GROUPS: readonly { readonly kind: ItemKind; readonly heading: 
   { kind: "task", heading: "Build" },
 ];
 
-/**
- * What a workflow does to code: a task changes the repo; an investigation is "read-only", unless a
- * step's agent may run commands, which can write files: then no promise is made.
- */
-export function noteOf(workflow: Pick<WorkflowSummary, "kind" | "steps">): string | undefined {
-  if (workflow.kind === "task") return CHANGES_CODE_NOTE;
-  return workflow.steps.some((step) => (step.agentAccess?.commands.length ?? 0) > 0) ? undefined : READ_ONLY_NOTE;
-}
+/** What a workflow does to code: a task changes the repo; an investigation is "read-only": it commits nothing. */
+export const noteOf = (workflow: Pick<WorkflowSummary, "kind">): string => (workflow.kind === "task" ? CHANGES_CODE_NOTE : READ_ONLY_NOTE);
 
 /** One step of the steps line: what it is called, who runs it and on which AI tool. */
 export interface StepSegment {
@@ -98,13 +80,11 @@ export interface StepSegment {
   readonly cliId: AiCliId | undefined;
   /** The tool cannot run work now: the line marks it ✕. */
   readonly toolMissing: boolean;
-  /** The agent may edit and runs on Codex CLI: it carries the "!". */
-  readonly codexEdit: boolean;
-  /** The agent's name for the "!" tooltip. */
-  readonly agentName: string;
+  /** What the agent may do, in three words ("edits · runs commands · web"); absent when the engine did not resolve the agent. */
+  readonly may: string | undefined;
 }
 
-/** The workflow's steps, each as step, agent and tool: "Plan · Architect · Claude Code", "Run checks · Tokama". */
+/** The workflow's steps, each as step, agent, tool and what it may do: "Plan · Architect · Claude Code · reads · runs commands · web", "Run checks · Tokama". */
 export function stepSegments(workflow: WorkflowSummary, agents: readonly AgentSummary[]): StepSegment[] {
   return workflow.steps.map((step) => {
     const agent = stepAgent(step, agents);
@@ -116,17 +96,16 @@ export function stepSegments(workflow: WorkflowSummary, agents: readonly AgentSu
       agent: name,
       cliId,
       toolMissing: step.agentTool !== undefined && !canRun(step.agentTool.state),
-      codexEdit: showsCodexNote(cliId, step.agentAccess?.edit ?? false),
-      agentName: name,
+      may: step.agentAccess === undefined ? undefined : mayWords(step.agentAccess),
     };
   });
 }
 
-/** The steps line as plain text, for the title of the line and for tests. */
+/** The steps line as plain text, one step per line, for the title of the line and for tests. */
 export const stepsLine = (workflow: WorkflowSummary, agents: readonly AgentSummary[]): string =>
   stepSegments(workflow, agents)
-    .map((segment) => [segment.step, segment.agent, segment.cliId === undefined ? undefined : toolName(segment.cliId)].filter((part) => part !== undefined).join(" · "))
-    .join(" → ");
+    .map((segment) => [segment.step, segment.agent, segment.cliId === undefined ? undefined : toolName(segment.cliId), segment.may].filter((part) => part !== undefined).join(" · "))
+    .join("\n");
 
 /** An AI tool the workflow needs that cannot run work now, said once for all the agents on it. */
 export interface ToolProblem {

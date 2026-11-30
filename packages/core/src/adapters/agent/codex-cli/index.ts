@@ -9,5 +9,5 @@ export { CODEX_MIN, LOGIN_COMMAND, UPDATE_COMMAND } from "./version.js";
 // What a call runs (arguments, instructions, environment names), for the AI CLIs page.
 export { CODEX_CLI_COMMAND } from "./command.js";
 export { codexCliLaunch } from "./launch.js";
-// Why an agent with a list of commands cannot run on Codex CLI.
-export { COMMAND_LIST_PROBLEM, PLAIN_PROBLEM } from "./args.js";
+// Why a helper cannot run on Codex CLI.
+export { PLAIN_PROBLEM } from "./args.js";

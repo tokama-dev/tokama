@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProcessRunner, RunRequest, RunResult } from "../../../kernel/process/index.js";
-import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
-import { codexCliStatus as checkStatus, type CodexCliStatusOptions } from "./status.js";
-
-// The sandbox check runs commands; every test but the sandbox ones brings its own answer.
-const READY = async (): Promise<SandboxCheck> => ({ ok: true });
-const codexCliStatus = (options: CodexCliStatusOptions) => checkStatus({ sandboxCheck: READY, ...options });
+import { codexCliStatus } from "./status.js";
 
 type Reply = { readonly exitCode: number; readonly out?: string } | "missing" | "timeout";
 
@@ -73,53 +68,26 @@ describe("codexCliStatus", () => {
     expect(await codexCliStatus({ runner })).toMatchObject({ installed: true, loggedIn: false, timedOut: true, version: "0.172.0" });
   });
 
-  it("says what is wrong with a sandbox that does not work, and what to do, once the CLI itself is fine", async () => {
+  it("does not run a sandbox check: a logged-in CLI of a good version is ready, whatever the machine's sandbox does", async () => {
     const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: { exitCode: 0 } });
-    const sandboxCheck = async (): Promise<SandboxCheck> => ({ ok: false, problem: "Codex CLI's sandbox does not run a command on this machine.", fix: "Allow it: https://tokama.dev/docs/linux-sandbox" });
-    expect(await checkStatus({ runner, sandboxCheck })).toEqual({
-      cliId: "codex-cli",
-      installed: true,
-      loggedIn: true,
-      version: "0.172.0",
-      message: "Codex CLI's sandbox does not run a command on this machine. Allow it: https://tokama.dev/docs/linux-sandbox Then check again.",
-    });
-    // A version problem comes first, and the sandbox is not run for it.
-    let ran = false;
+    expect(await codexCliStatus({ runner })).toEqual({ cliId: "codex-cli", installed: true, loggedIn: true, version: "0.172.0" });
+    expect(runner.argvs).toHaveLength(2);
+    expect(runner.argvs.some((argv) => argv.includes("sandbox"))).toBe(false);
+  });
+
+  it("puts a version problem in the message, with no sandbox work", async () => {
     const old = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.171.0" }, [LOGIN]: { exitCode: 0 } });
-    expect(await checkStatus({ runner: old, sandboxCheck: async () => ((ran = true), { ok: true }) })).toMatchObject({ message: expect.stringContaining("0.172.0 or newer") });
-    expect(ran).toBe(false);
+    expect(await codexCliStatus({ runner: old })).toMatchObject({ message: expect.stringContaining("0.172.0 or newer") });
+    expect(old.argvs).toEqual([VERSION, LOGIN]);
   });
 
-  it("calls a sandbox check that ran out of time unknown, not a sandbox that does not work", async () => {
-    const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: { exitCode: 0 } });
-    // The default budget is 12 s of real time; a check that fails after the budget signal fired is the same case, so the test fires it by failing late on a short fake.
-    const sandboxCheck = async (signal: AbortSignal): Promise<SandboxCheck> => {
-      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-      return { ok: false, problem: "The check was stopped." };
-    };
-    const started = Date.now();
-    const status = await checkStatus({ runner, sandboxCheck, sandboxBudgetMs: 50 });
-    expect(Date.now() - started).toBeLessThan(2_000);
-    expect(status).toMatchObject({ installed: true, loggedIn: false, timedOut: true, version: "0.172.0" });
-  });
-
-  it("stops a sandbox check that is running when the caller's signal fires, and passes the signal to each command", async () => {
+  it("passes the caller's signal to each command", async () => {
     const runner = fakeRunner({ [VERSION]: { exitCode: 0, out: "codex-cli 0.172.0" }, [LOGIN]: { exitCode: 0 } });
     const signals: (AbortSignal | undefined)[] = [];
     const inner = runner.run;
     runner.run = (request) => (signals.push(request.signal), inner(request));
     const stop = new AbortController();
-    let sandboxSignal: AbortSignal | undefined;
-    const sandboxCheck = async (signal: AbortSignal): Promise<SandboxCheck> => {
-      sandboxSignal = signal;
-      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-      return { ok: false, problem: "The check was stopped." };
-    };
-    const pending = checkStatus({ runner, sandboxCheck, signal: stop.signal });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    stop.abort();
-    await pending;
-    expect(sandboxSignal?.aborted).toBe(true);
+    await codexCliStatus({ runner, signal: stop.signal });
     expect(signals).toEqual([stop.signal, stop.signal]);
   });
 

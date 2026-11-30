@@ -68,7 +68,7 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
   const { store } = ItemStore.open({ home: tokamaHome, hostId: hostId.value });
   const runner = createProcessRunner();
   const config = { id: "orders-api" as RepoId, path: repo, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: ["pnpm test"] };
-  const agent: Agent = { id: "architect" as never, name: "Architect", cliId: "claude-code", model: "opus", limits: { edit: true, commands: [], web: false }, role: "Architect.", owner: { kind: "builtin" } };
+  const agent: Agent = { id: "architect" as never, name: "Architect", cliId: "claude-code", model: "opus", limits: { edit: true, shell: true, web: true }, role: "Architect.", owner: { kind: "builtin" } };
   const loads = await loadBuiltins(new Map([["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }]]));
   const planAndBuild = loads.find((load) => load.ok && load.workflow.id === "plan-and-build");
   if (!planAndBuild?.ok) throw new Error("the built-in Plan and build workflow does not load");

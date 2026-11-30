@@ -10,8 +10,8 @@ import { useTip } from "../ui/useTip.js";
 import { type AgentAccess, type AgentInfo, extraPower } from "./agent-info.js";
 import { Button } from "../ui/Button.js";
 import { AgentName, ToolMark } from "../ui/agent.js";
-import { CodexLine, showsCodexNote } from "../ui/CodexNote.js";
 import { Pill } from "../ui/Pill.js";
+import { markOf, StatusMark } from "../ui/status.js";
 import { AgentIcon } from "./AgentRing.js";
 import { Tooltip } from "../ui/Tooltip.js";
 import { BuiltinIcon, EyeIcon, GlobeIcon, PencilIcon, RepoIcon, ShellIcon, UserIcon } from "../ui/icons.js";
@@ -21,19 +21,15 @@ const TEXT = {
   personal: "personal",
   repo: "repo",
   may: "May",
-  edits: "edits files",
-  readsOnly: "reads files only",
-  runs: "runs:",
-  runsNothing: "runs: nothing",
-  runsAnyCodex: "runs: any command (Codex)",
-  webOn: "web: on",
-  webOff: "web: off",
+  edits: "edits",
+  reads: "reads",
+  shellOn: "runs commands",
+  shellOff: "no commands",
+  webOn: "web",
+  webOff: "no web",
   open: "Open in Settings →",
-  more: (count: number) => `+${count} more`,
+  codexShell: "Codex CLI can't turn its shell off. This agent will run with shell on.",
 } as const;
-
-/** The commands the tooltip names before it says how many more there are. */
-const SHOWN_COMMANDS = 4;
 
 export interface AgentLabelProps {
   readonly info: AgentInfo;
@@ -110,8 +106,12 @@ export function AgentTip({ id, anchor, info, onOpen }: { readonly id: string; re
           </span>
         </div>
       )}
-      {access !== undefined && showsCodexNote(info.cliId, access.edit) && <CodexLine />}
-      {access !== undefined && <May access={access} codex={info.cliId === "codex-cli"} />}
+      {access !== undefined && <May access={access} />}
+      {access !== undefined && info.cliId === "codex-cli" && !access.shell && (
+        <p className="al-warn">
+          <StatusMark status={markOf("warning")} className="symbol" /> {TEXT.codexShell}
+        </p>
+      )}
       {access?.role !== undefined && <p className="al-role">{`“${access.role}”`}</p>}
       {onOpen !== undefined && (
         <div className="al-foot">
@@ -135,35 +135,19 @@ function Owner({ access }: { readonly access: AgentAccess }) {
 }
 
 /** What the agent may do, each part with its icon and its words; a repo agent's extra power is amber. */
-function May({ access, codex }: { readonly access: AgentAccess; readonly codex: boolean }) {
+function May({ access }: { readonly access: AgentAccess }) {
   const extra = extraPower(access);
-  const shown = access.commands.slice(0, SHOWN_COMMANDS);
   return (
     <div className="al-may">
       <span className="al-may-label">{TEXT.may}</span>
       <span className="al-can">
         {access.edit ? <PencilGlyph /> : <EyeGlyph />}
-        {access.edit ? TEXT.edits : TEXT.readsOnly}
+        {access.edit ? TEXT.edits : TEXT.reads}
       </span>
       <Dot />
-      <span className="al-can" data-extra={extra.commands || undefined}>
+      <span className="al-can" data-extra={extra.shell || undefined}>
         <TerminalGlyph />
-        {codex ? (
-          TEXT.runsAnyCodex
-        ) : access.commands.length === 0 ? (
-          TEXT.runsNothing
-        ) : (
-          <span>
-            {TEXT.runs}{" "}
-            {shown.map((command, index) => (
-              <span key={index}>
-                {index > 0 && ", "}
-                <span className="mono al-command">{command}</span>
-              </span>
-            ))}
-            {access.commands.length > shown.length && <span>{`, ${TEXT.more(access.commands.length - shown.length)}`}</span>}
-          </span>
-        )}
+        {access.shell ? TEXT.shellOn : TEXT.shellOff}
       </span>
       <Dot />
       <span className="al-can" data-extra={extra.web || undefined}>

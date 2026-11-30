@@ -2,9 +2,8 @@
 // system; only the install command for git and the Start key differ by system. Engine messages
 // are never put through here: they are shown as they come, as text.
 
-/** The oldest git and Claude Code the engine accepts; the window repeats them in its words, and a test holds the copies to the engine's. */
+/** The oldest git the engine accepts; the window repeats it in its words, and a test holds the copy to the engine's. */
 export const GIT_MIN = "2.38";
-export const CLAUDE_CODE_MIN = "2.1.315";
 
 /** Pages on the product site that rows link to; the main process opens only the addresses it lists. */
 export const LINKS = {
@@ -15,7 +14,6 @@ export const LINKS = {
 
 export const COMMANDS = {
   login: "claude auth login",
-  update: "claude update",
   brewGit: "brew install git",
 } as const;
 
@@ -60,8 +58,6 @@ export const TEXT = {
   cliChecking: "Looking for an AI CLI on this computer.",
   cliCouldNot: "Tokama could not look for an AI CLI, because its engine did not answer. Check again. If this stays, quit Tokama and open it again.",
   cliLoggedOut: "is installed but not logged in. Run this in a terminal and follow the login steps:",
-  cliTooOld: `is too old. Tokama needs ${CLAUDE_CODE_MIN} or newer. Run this in a terminal:`,
-  cliSandbox: "is installed and logged in, but its sandbox cannot run on this computer.",
   cliCannotRun: "is installed and logged in, but Tokama cannot run it yet.",
   cliReady: "is installed and logged in.",
   cliName: "Claude Code",
@@ -97,9 +93,9 @@ export const TEXT = {
   quickFirstRunAfter: "was your first run.",
   quickFirstRun: "Your first work has started.",
 
-  safetyTitle: "Agents stay in their own worktree.",
-  safety: "An agent changes files only in its own worktree of your repo, and it cannot read your secret files. Checks are your own commands: they run with your access to files and tools. Before you run a workflow, read its steps and commands in",
-  safetyLink: "Settings › Workflows",
+  safetyTitle: "Agents work in their own worktree, with your access.",
+  safety: "An agent works in its own worktree and branch of your repo. It runs commands with your access, like Claude Code or Codex CLI itself: it can read what you can read and reach the internet. Nothing is committed to your branch, merged or pushed without you. At the end you review one diff, with the checks Tokama ran and flags on anything unusual. What agents can reach:",
+  safetyLink: "Settings › Privacy",
 
   line: "Setup done",
   /** `what` is the workflow's name ("Quick fix"), or "work" when the item is not known yet. */

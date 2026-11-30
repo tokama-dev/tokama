@@ -60,7 +60,7 @@ export function GetStarted({ list, checking, onCheckAgain, onAddRepo, onStart, o
         </span>
         <span>
           <b>{TEXT.safetyTitle}</b> {TEXT.safety}{" "}
-          <Button variant="link" inline onClick={() => onAct("open-workflows")}>
+          <Button variant="link" inline onClick={() => onAct("open-privacy")}>
             {TEXT.safetyLink}
           </Button>
           .

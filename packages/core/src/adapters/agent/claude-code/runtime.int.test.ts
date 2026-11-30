@@ -1,14 +1,12 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../../kernel/clock/index.js";
-import { createProcessRunner, posixOrphanTable, type ProcessRunner } from "../../../kernel/process/index.js";
+import { createProcessRunner, posixOrphanTable } from "../../../kernel/process/index.js";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
-import { BWRAP_BLOCKED_HINT, createSandboxSupport, NESTED_BLOCKED_HINT, type SandboxSupport } from "../../../kernel/sandbox/index.js";
 import { createClaudeCodeRuntime, type ClaudeCodeOptions } from "./index.js";
 
 // Runs the adapter against testing/fake-claude.ts through the real process runner. Kill cases
@@ -16,14 +14,11 @@ import { createClaudeCodeRuntime, type ClaudeCodeOptions } from "./index.js";
 
 const SLOW = { timeout: 20_000 };
 const FAKE = join(import.meta.dirname, "testing", "fake-claude.ts");
-// bubblewrap is not on every CI machine, and the fake CLI starts no sandbox.
-const SUPPORTED: SandboxSupport = { check: async () => ({ ok: true }) };
 const runtime = (env?: Record<string, string>, extra: Partial<ClaudeCodeOptions> = {}): AgentRuntime =>
   createClaudeCodeRuntime({
     command: [process.execPath, FAKE],
     // A short grace keeps the stop tests fast.
     runner: createProcessRunner({ killGraceMs: 200, drainMs: 500 }),
-    sandboxSupport: SUPPORTED,
     ...(env !== undefined && { env }),
     ...extra,
   });
@@ -49,10 +44,15 @@ const request = (prompt: string, extra: Partial<AgentCallRequest> = {}): AgentCa
   prompt,
   cwd: dir,
   timeoutMs: 60_000,
-  sandbox: { writableRoot: dir, readOnlyRoots: [], network: { allow: ["registry.npmjs.org"], unlisted: "deny" } },
   ...extra,
 });
-const withoutSandbox = (prompt: string, extra: Partial<AgentCallRequest> = {}): AgentCallRequest => ({ model: "claude-haiku-5-5", prompt, cwd: dir, timeoutMs: 60_000, ...extra });
+
+/** What the fake CLI saw: its argv, working directory and environment variable names. */
+function echoOf(events: AgentCallEvent[]): { argv: string[]; cwd: string; env: string[]; connectors: string | null } {
+  const said = events.find((event) => event.type === "text");
+  if (said?.type !== "text") throw new Error("no text event");
+  return JSON.parse(said.text) as { argv: string[]; cwd: string; env: string[]; connectors: string | null };
+}
 
 async function collect(stream: AsyncIterable<AgentCallEvent>): Promise<AgentCallEvent[]> {
   const events: AgentCallEvent[] = [];
@@ -126,56 +126,86 @@ describe("Claude Code runtime", SLOW, () => {
 
   it("runs in the given cwd with the prompt on stdin, the flags, and the allowlisted environment", async () => {
     const events = await collect(
-      runtime({ EXTRA_VAR: "1" }).launch(request("echo", { role: "You review code.", limits: { edit: true, commands: ["npm test:*"], web: false } }), new AbortController().signal),
+      runtime({ EXTRA_VAR: "1" }).launch(request("echo", { role: "You review code.", limits: { edit: true, shell: true, web: false } }), new AbortController().signal),
     );
-    const said = events.find((event) => event.type === "text");
-    if (said?.type !== "text") throw new Error("no text event");
-    const echo = JSON.parse(said.text) as { argv: string[]; cwd: string; env: string[]; settings?: { mode: number; text: string; outside: boolean } };
+    const echo = echoOf(events);
     expect(echo.cwd).toMatch(new RegExp(`${dir.split("/").at(-1) ?? ""}$`));
     expect(echo.argv).toContain("--model=claude-haiku-5-5");
-    expect(echo.argv).toContain("Bash(npm test:*)");
+    expect(echo.argv).toContain("Bash");
+    expect(echo.argv).toContain("Bash(git commit:*)");
     expect(echo.argv).toContain("--append-system-prompt=You review code.");
     expect(echo.env).toContain("EXTRA_VAR");
-    // The hook settings sit in a folder of their own outside the worktree, readable by the user only.
-    expect(echo.settings).toMatchObject({ mode: 0o700, outside: true });
-    expect(JSON.parse(echo.settings?.text ?? "{}")).toMatchObject({
-      hooks: { PreToolUse: [{ matcher: "Bash" }] },
-      permissions: { deny: ["Bash(dangerouslyDisableSandbox:true)"] },
-      sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { allowedDomains: ["registry.npmjs.org"], strictAllowlist: true } },
-    });
     expect(echo.env).not.toContain("SSH_AUTH_SOCK");
     expect(echo.env.every((name) => ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM", "EXTRA_VAR", "TOKAMA_RUN_ID", "__CF_USER_TEXT_ENCODING"].includes(name))).toBe(true);
   });
 
-  describe("the exclude for the sandbox's placeholders", () => {
-    const envNames = async (extra: Partial<ClaudeCodeOptions>, call: Partial<AgentCallRequest>) => {
-      const events = await collect(runtime(undefined, extra).launch(request("echo", { limits: { edit: true, commands: ["npm test:*"], web: false }, ...call, sandbox: { writableRoot: call.cwd ?? dir, readOnlyRoots: [], network: { allow: [], unlisted: "deny" } } }), new AbortController().signal));
-      const said = events.find((event) => event.type === "text");
-      if (said?.type !== "text") throw new Error("no text event");
-      return (JSON.parse(said.text) as { env: string[] }).env;
-    };
-    // A linked worktree of a repo inside the temp folder; returns its path.
-    const linked = () => {
-      const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "ignore" });
-      const main = join(dir, "main");
-      mkdirSync(main);
-      git(main, "init", "-q", "-b", "main");
-      git(main, "commit", "-q", "--allow-empty", "-m", "seed");
-      git(main, "worktree", "add", "-q", "-b", "item", join(dir, "item"));
-      return { cwd: join(dir, "item"), exclude: join(main, ".git", "worktrees", "item", "tokama-exclude") };
-    };
+  it("passes no settings of its own, no restricted mode and no tool list to an agent step", async () => {
+    const echo = echoOf(await collect(runtime().launch(request("echo", { limits: { edit: true, shell: true, web: true } }), new AbortController().signal)));
+    expect(echo.argv).toContain("--permission-mode=dontAsk");
+    expect(echo.argv.some((word) => word.startsWith("--settings"))).toBe(false);
+    expect(echo.argv).not.toContain("--restricted");
+    expect(echo.argv).not.toContain("--strict-mcp-config");
+    expect(echo.argv.some((word) => word.startsWith("--tools"))).toBe(false);
+  });
 
-    it("is passed to a sandboxed call in a linked worktree on Linux", SLOW, async () => {
-      const { cwd, exclude } = linked();
-      expect(await envNames({ platform: "linux" }, { cwd })).toContain("GIT_CONFIG_VALUE_0");
-      expect(existsSync(exclude)).toBe(true);
+  it("closes Tokama's folder and the folders it is told to close, as absolute rules with the double slash", async () => {
+    const echo = echoOf(await collect(runtime(undefined, { tokamaHome: "/srv/northwind/.tokama", closedDirs: ["/run/user/1000/tokama"] }).launch(request("echo", { limits: { edit: true, shell: true, web: true } }), new AbortController().signal)));
+    expect(echo.argv).toEqual(expect.arrayContaining(["Read(//srv/northwind/.tokama/**)", "Edit(//srv/northwind/.tokama/**)", "Read(//run/user/1000/tokama/**)", "Edit(//run/user/1000/tokama/**)"]));
+    expect(echo.argv).toContain("EnterWorktree");
+  });
+
+  describe("the person's own setup", () => {
+    const echoWith = async (ownSetup: (() => boolean) | undefined, extra: Partial<AgentCallRequest> = {}) =>
+      echoOf(await collect(runtime(undefined, { ...(ownSetup !== undefined && { ownSetup }) }).launch(request("echo", { limits: { edit: true, shell: true, web: true }, ...extra }), new AbortController().signal)));
+
+    it("is on by default: no setting-sources flag, no connector switch", async () => {
+      for (const echo of [await echoWith(undefined), await echoWith(() => true)]) {
+        expect(echo.argv.some((word) => word.startsWith("--setting-sources"))).toBe(false);
+        expect(echo.env).not.toContain("ENABLE_CLAUDEAI_MCP_SERVERS");
+        expect(echo.connectors).toBeNull();
+      }
     });
 
-    it("is not passed on macOS, or to a call without the shell", SLOW, async () => {
-      const { cwd, exclude } = linked();
-      expect(await envNames({ platform: "darwin" }, { cwd })).not.toContain("GIT_CONFIG_COUNT");
-      expect(await envNames({ platform: "linux" }, { cwd, limits: { edit: true, commands: [], web: false } })).not.toContain("GIT_CONFIG_COUNT");
-      expect(existsSync(exclude)).toBe(false);
+    it("when off, limits the settings to the repo's and turns the account's connectors off", async () => {
+      const echo = await echoWith(() => false);
+      expect(echo.argv).toContain("--setting-sources=project,local");
+      expect(echo.env).toContain("ENABLE_CLAUDEAI_MCP_SERVERS");
+      expect(echo.connectors).toBe("false");
+    });
+
+    it("when off, keeps the repo's own .mcp.json, and only when the file is there", async () => {
+      const absent = await echoWith(() => false);
+      expect(absent.argv).toContain("--strict-mcp-config");
+      expect(absent.argv.some((word) => word.startsWith("--mcp-config"))).toBe(false);
+      writeFileSync(join(dir, ".mcp.json"), '{"mcpServers":{}}\n');
+      const present = await echoWith(() => false);
+      expect(present.argv).toContain("--strict-mcp-config");
+      expect(present.argv).toContain(`--mcp-config=${join(dir, ".mcp.json")}`);
+      // With the person's setup on, the CLI reads the MCP files itself.
+      expect((await echoWith(() => true)).argv.some((word) => word.startsWith("--mcp-config"))).toBe(false);
+    });
+
+    it("keeps the connector switch next to the variables the caller added", async () => {
+      const echo = echoOf(await collect(runtime({ EXTRA_VAR: "1" }, { ownSetup: () => false }).launch(request("echo", { limits: { edit: true, shell: true, web: true } }), new AbortController().signal)));
+      expect(echo.env).toEqual(expect.arrayContaining(["EXTRA_VAR", "ENABLE_CLAUDEAI_MCP_SERVERS"]));
+    });
+
+    it("is read at each call", async () => {
+      let own = true;
+      const flipping = runtime(undefined, { ownSetup: () => own });
+      const limits = { edit: true, shell: true, web: true };
+      const first = echoOf(await collect(flipping.launch(request("echo", { limits }), new AbortController().signal)));
+      own = false;
+      const second = echoOf(await collect(flipping.launch(request("echo", { limits }), new AbortController().signal)));
+      expect(first.argv).not.toContain("--setting-sources=project,local");
+      expect(second.argv).toContain("--setting-sources=project,local");
+    });
+
+    it("does not change a plain call, which loads none of it anyway", async () => {
+      const echo = await echoWith(() => false, { plain: true, limits: { edit: false, shell: false, web: false } });
+      expect(echo.argv.some((word) => word.startsWith("--setting-sources"))).toBe(false);
+      expect(echo.argv).toContain("--safe-mode");
+      expect(echo.env).not.toContain("ENABLE_CLAUDEAI_MCP_SERVERS");
     });
   });
 
@@ -211,7 +241,7 @@ describe("Claude Code runtime", SLOW, () => {
   });
 
   it("refuses a plain call that may run commands before anything is spawned", async () => {
-    const events = await collect(runtime().launch(request("success", { plain: true, limits: { edit: false, commands: ["npm test:*"], web: false } }), new AbortController().signal));
+    const events = await collect(runtime().launch(request("success", { plain: true, limits: { edit: false, shell: true, web: false } }), new AbortController().signal));
     expect(events.map((event) => event.type)).toEqual(["end"]);
     expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: "a plain call cannot be allowed to run commands" });
   });
@@ -226,215 +256,47 @@ describe("Claude Code runtime", SLOW, () => {
     });
   });
 
-  describe("the version gate for calls with command rules", () => {
-    const withCommands = { limits: { edit: false, commands: ["npm test:*"], web: false } };
-    const launch = (env: Record<string, string>, extra: Partial<AgentCallRequest>) => collect(runtime(env).launch(request("echo", extra), new AbortController().signal));
-    const NO_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  describe("the permission mode the CLI reports", () => {
+    const limits = { edit: true, shell: true, web: true };
 
-    it("refuses a version below 2.1.315 before anything is spawned", async () => {
-      const events = await launch({ FAKE_CLAUDE_VERSION: "2.1.314 (Claude Code)" }, withCommands);
-      expect(events).toEqual([{ type: "end", outcome: "failed", usage: NO_TOKENS, errorKind: "crash", error: expect.stringMatching(/2\.1\.315.*sandbox.*2\.1\.314/) }]);
+    it("stops a call whose start message says a mode other than dontAsk, with the reason, even if it then finishes", async () => {
+      const events = await collect(runtime().launch(request("bypass-mode", { limits }), new AbortController().signal));
+      expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringMatching(/started in permission mode "bypassPermissions", not "dontAsk".*wrapper.*real claude first on the PATH/) });
     });
 
-    it("runs 2.1.315, with the hook and sandbox settings", async () => {
-      const events = await launch({ FAKE_CLAUDE_VERSION: "2.1.315" }, withCommands);
-      expect(end(events).outcome).toBe("completed");
-      expect(events.find((event) => event.type === "text")).toMatchObject({ text: expect.stringContaining("--settings=") });
-    });
-
-    it("does not gate a call without command rules", async () => {
-      const events = await launch({ FAKE_CLAUDE_VERSION: "2.1.294" }, { limits: { edit: false, commands: [], web: false } });
-      expect(end(events).outcome).toBe("completed");
-    });
-
-    it("gives a call without command rules no sandbox settings, no settings file and no support check", async () => {
-      let checks = 0;
-      const counting: SandboxSupport = { check: async () => (checks++, { ok: true }) };
-      const events = await collect(runtime(undefined, { sandboxSupport: counting }).launch(request("echo", { limits: { edit: true, commands: [], web: false } }), new AbortController().signal));
-      const said = events.find((event) => event.type === "text");
-      if (said?.type !== "text") throw new Error("no text event");
-      expect((JSON.parse(said.text) as { settings?: unknown }).settings).toBeUndefined();
-      expect(said.text).not.toContain("sandbox");
-      expect(checks).toBe(0);
-    });
-
-    it.each([
-      ["garbage", "printed no version"],
-      ["exit-3", "exited with code 3"],
-    ])("fails closed when `claude --version` says %s", async (version, why) => {
-      const events = await launch({ FAKE_CLAUDE_VERSION: version }, withCommands);
-      expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining(why) });
-      expect(events).toHaveLength(1);
-    });
-
-    it("fails closed when the CLI does not start", async () => {
-      const missing = createClaudeCodeRuntime({ command: [join(dir, "no-such-claude")], sandboxSupport: SUPPORTED });
-      const events = await collect(missing.launch(request("echo", withCommands), new AbortController().signal));
-      expect(events).toHaveLength(1);
-      expect(end(events)).toMatchObject({
-        outcome: "failed",
-        errorKind: "crash",
-        problem: "cli_missing",
-        error: expect.stringContaining("could not read the Claude Code version (`claude --version` did not start)"),
-      });
-    });
-
-    it("probes in the folder of the call, and starts nothing else when the call was cancelled before it started", async () => {
-      const base = createProcessRunner({ killGraceMs: 200, drainMs: 500 });
-      const seen: Array<{ argv: readonly string[]; cwd: string }> = [];
-      const runner: ProcessRunner = {
-        run: (run) => {
-          seen.push({ argv: "argv" in run.command ? run.command.argv : [], cwd: run.cwd });
-          return base.run(run);
-        },
-      };
-      const probed = createClaudeCodeRuntime({ command: [process.execPath, FAKE], runner, sandboxSupport: SUPPORTED });
-      const stopped = new AbortController();
-      stopped.abort();
-      expect(await collect(probed.launch(request("echo", withCommands), stopped.signal))).toEqual([{ type: "end", outcome: "aborted", usage: NO_TOKENS }]);
-      expect(seen).toEqual([{ argv: [process.execPath, FAKE, "--version"], cwd: dir }]);
+    it("runs a call that reports dontAsk, and one that reports nothing", async () => {
+      expect(end(await collect(runtime().launch(request("dont-ask-mode", { limits }), new AbortController().signal))).outcome).toBe("completed");
+      expect(end(await collect(runtime().launch(request("success", { limits }), new AbortController().signal))).outcome).toBe("completed");
     });
   });
 
-  describe("the sandbox for calls that run commands", () => {
-    const withCommands = { limits: { edit: false, commands: ["npm test:*"], web: false } };
-    /** A runner that records every argv before starting it. */
-    function recording() {
-      const base = createProcessRunner({ killGraceMs: 200, drainMs: 500 });
-      const seen: string[][] = [];
-      const runner: ProcessRunner = {
-        run: (run) => {
-          seen.push("argv" in run.command ? [...run.command.argv] : []);
-          return base.run(run);
-        },
-      };
-      return { runner, seen };
-    }
-    const launch = (options: Partial<ClaudeCodeOptions>, call: AgentCallRequest) =>
-      collect(createClaudeCodeRuntime({ command: [process.execPath, FAKE], sandboxSupport: SUPPORTED, ...options }).launch(call, new AbortController().signal));
+  describe("the executable", () => {
+    // A script named `claude` in a folder of the PATH that marks itself as an agent wrapper, and the real one after it.
+    const script = (folder: string, second: string) => {
+      mkdirSync(folder);
+      const file = join(folder, "claude");
+      const name = folder.split("/").at(-1) ?? "";
+      writeFileSync(
+        file,
+        `#!/bin/sh\n${second}\necho '{"type":"system","subtype":"init","permissionMode":"dontAsk","session_id":"s"}'\necho '{"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"from ${name}"}]},"session_id":"s"}'\necho '{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"s","usage":{"input_tokens":1,"output_tokens":1}}'\n`,
+      );
+      chmodSync(file, 0o755);
+    };
 
-    it("refuses a call that runs commands without a sandbox, before any process starts", async () => {
-      const { runner, seen } = recording();
-      const events = await launch({ runner }, withoutSandbox("echo", withCommands));
-      expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("did not give this call a sandbox") });
-      expect(events).toHaveLength(1);
-      expect(seen).toEqual([]);
+    it("starts the first `claude` on the PATH that is not an agent wrapper script", async () => {
+      script(join(dir, "wrapper-bin"), "# Superset agent-wrapper v5");
+      script(join(dir, "real-bin"), "# the CLI");
+      const events = await collect(createClaudeCodeRuntime({ env: { PATH: `${join(dir, "wrapper-bin")}:${join(dir, "real-bin")}` } }).launch(request("x", { limits: { edit: false, shell: false, web: false } }), new AbortController().signal));
+      expect(end(events)).toMatchObject({ outcome: "completed" });
+      expect(JSON.stringify(events)).toContain("from real-bin");
     });
 
-    it("refuses an invalid sandbox, before any process starts", async () => {
-      const { runner, seen } = recording();
-      const events = await launch({ runner }, request("echo", { ...withCommands, sandbox: { writableRoot: join(dir, "elsewhere"), readOnlyRoots: [], network: { allow: [], unlisted: "deny" } } }));
-      expect(end(events)).toMatchObject({ outcome: "failed", error: expect.stringMatching(/^The sandbox for this step is not valid: .*folder the call runs in/) });
-      expect(seen).toEqual([]);
-      const home = await launch({ runner, tokamaHome: dir }, request("echo", withCommands));
-      expect(end(home)).toMatchObject({ outcome: "failed", error: expect.stringContaining("Tokama's own folder is closed to agents") });
-      const host = await launch({ runner }, request("echo", { ...withCommands, sandbox: { writableRoot: dir, readOnlyRoots: [], network: { allow: ["*"], unlisted: "deny" } } }));
-      expect(end(host)).toMatchObject({ outcome: "failed", error: expect.stringContaining("not a host name") });
-      expect(seen).toEqual([]);
+    it("refuses the call when every `claude` on the PATH is an agent wrapper script, and runs nothing", async () => {
+      script(join(dir, "wrapper-bin"), "# Superset agent-wrapper v5");
+      const events = await collect(createClaudeCodeRuntime({ env: { PATH: join(dir, "wrapper-bin") } }).launch(request("x", { limits: { edit: false, shell: false, web: false } }), new AbortController().signal));
+      expect(events.map((event) => event.type)).toEqual(["end"]);
+      expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringMatching(/Every `claude` on the PATH is an agent wrapper script.*Put the real claude on the PATH/) });
     });
-
-    it("refuses when the machine cannot run the sandbox, and starts no call", async () => {
-      const { runner, seen } = recording();
-      const unsupported: SandboxSupport = { check: async () => ({ ok: false, problem: "bwrap is missing.", fix: "Install it." }) };
-      const events = await launch({ runner, sandboxSupport: unsupported }, request("echo", withCommands));
-      expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", problem: "sandbox_refused", error: "bwrap is missing. Install it. Then retry the step." });
-      expect(seen).toEqual([[process.execPath, FAKE, "--version"]]);
-      const windows: SandboxSupport = { check: async () => ({ ok: false, problem: "No sandbox here." }) };
-      expect(end(await launch({ sandboxSupport: windows }, request("echo", withCommands)))).toMatchObject({ error: "No sandbox here." });
-    });
-
-    it("refuses the step with the AppArmor fix when bubblewrap starts but is blocked", async () => {
-      const { runner, seen } = recording();
-      const toolRunner: ProcessRunner = {
-        run: async (call) => {
-          const blocked = "argv" in call.command && call.command.argv.includes("--unshare-user");
-          return { kind: "finished", pid: 2, exitCode: blocked ? 1 : 0, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 };
-        },
-      };
-      const events = await launch({ runner, sandboxSupport: createSandboxSupport(toolRunner, "linux") }, request("echo", withCommands));
-      expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("installed but blocked") });
-      expect(end(events)).toMatchObject({ error: expect.stringContaining(BWRAP_BLOCKED_HINT) });
-      expect(seen).toEqual([[process.execPath, FAKE, "--version"]]);
-    });
-
-    it("ends as aborted, not as a refusal, when the call is stopped during the support check", async () => {
-      const stopped = new AbortController();
-      const slow: SandboxSupport = { check: async () => (stopped.abort(), { ok: false, problem: "not started" }) };
-      const events = await collect(createClaudeCodeRuntime({ command: [process.execPath, FAKE], sandboxSupport: slow }).launch(request("echo", withCommands), stopped.signal));
-      expect(end(events)).toMatchObject({ outcome: "aborted" });
-    });
-
-    it("gives the CLI the sandbox settings, closes the folder holding them, and deletes it after the call", async () => {
-      const tokamaHome = join(tmpdir(), "tokama-home-259-sample");
-      const events = await launch({ tokamaHome }, request("echo", withCommands));
-      const said = events.find((event) => event.type === "text");
-      if (said?.type !== "text") throw new Error("no text event");
-      const echo = JSON.parse(said.text) as { argv: string[]; settings: { text: string } };
-      const settings = JSON.parse(echo.settings.text) as { sandbox: { filesystem: { denyRead: string[]; denyWrite: string[] } } };
-      const folder = (echo.argv.find((arg) => arg.startsWith("--settings=")) ?? "").slice("--settings=".length).replace(/\/settings\.json$/, "");
-      expect(folder).not.toBe("");
-      // The folder is closed to writes; only its two files are closed to reads (Linux would hide a denied folder behind a writable empty one).
-      expect(settings.sandbox.filesystem.denyRead).toEqual(expect.arrayContaining([join(folder, "rules.json"), join(folder, "settings.json")]));
-      expect(settings.sandbox.filesystem.denyRead).not.toContain(folder);
-      expect(settings.sandbox.filesystem.denyWrite).toEqual(expect.arrayContaining([folder, tokamaHome]));
-      // An absolute home in a permission rule needs the double slash.
-      expect(echo.argv).toEqual(expect.arrayContaining([`Read(/${tokamaHome}/**)`, `Edit(/${tokamaHome}/**)`]));
-      expect(existsSync(folder)).toBe(false);
-    });
-
-    it("closes the folders it is told to close, such as the engine's", async () => {
-      const said = (await launch({ closedDirs: ["/run/user/1000/tokama"] }, request("echo", withCommands))).find((event) => event.type === "text");
-      if (said?.type !== "text") throw new Error("no text event");
-      const echo = JSON.parse(said.text) as { settings: { text: string } };
-      const { filesystem } = (JSON.parse(echo.settings.text) as { sandbox: { filesystem: { denyRead: string[]; denyWrite: string[] } } }).sandbox;
-      expect(filesystem.denyRead).toContain("/run/user/1000/tokama");
-      expect(filesystem.denyWrite).toContain("/run/user/1000/tokama");
-    });
-
-    it("keeps `~/.tokama` for the default home", async () => {
-      const said = (await launch({}, request("echo", withCommands))).find((event) => event.type === "text");
-      if (said?.type !== "text") throw new Error("no text event");
-      const echo = JSON.parse(said.text) as { argv: string[]; settings: { text: string } };
-      expect(echo.argv).toContain("Read(~/.tokama/**)");
-      expect(JSON.parse(echo.settings.text).sandbox.filesystem.denyWrite).toContain("~/.tokama");
-    });
-
-    it("ends a step whose sandbox stopped working, with the reason, and stops the CLI", async () => {
-      const events = await launch({}, request("sandbox-stopped", withCommands));
-      expect(end(events)).toMatchObject({
-        outcome: "failed",
-        errorKind: "crash",
-        error: expect.stringMatching(/^Claude Code's sandbox stopped working during the step: Sandbox is required \(sandbox\.failIfUnavailable\) and stopped being available in this session: bwrap went away\. Fix that, then retry the step\.$/),
-      });
-      expect(end(events).error).not.toContain("more detail");
-    });
-
-    it("ends a step whose sandbox helper was refused by AppArmor as a sandbox failure, with the Linux hint", async () => {
-      const events = await launch({}, request("sandbox-apply-seccomp", withCommands));
-      expect(end(events)).toMatchObject({
-        outcome: "failed",
-        errorKind: "crash",
-        error: `Claude Code's sandbox stopped working during the step: apply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN). Fix that, then retry the step. ${NESTED_BLOCKED_HINT}`,
-      });
-    });
-
-    it("does not blame a sandbox for the stderr of a call that has none", async () => {
-      const result = end(await launch({}, request("sandbox-start", { limits: { edit: false, commands: [], web: false } })));
-      expect(result.outcome).toBe("failed");
-      expect(result.error).not.toContain("could not start its sandbox");
-    });
-
-    it("explains a CLI that exits at startup because its sandbox cannot start", async () => {
-      const result = end(await launch({}, request("sandbox-start", withCommands)));
-      expect(result).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringContaining("Claude Code could not start its sandbox: Error: sandbox.failIfUnavailable is set") });
-      if (process.platform === "linux") expect(result.error).toContain(BWRAP_BLOCKED_HINT);
-      else expect(result.error).not.toContain("tokama.dev/docs/linux-sandbox");
-    });
-  });
-
-  it("refuses limits it cannot pass safely without starting the CLI", async () => {
-    const events = await collect(runtime().launch(request("success", { limits: { edit: false, commands: ["-x"], web: false } }), new AbortController().signal));
-    expect(events).toEqual([{ type: "end", outcome: "failed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, error: expect.any(String), errorKind: "crash" }]);
   });
 
   it("times out, kills the process group, and reports a timeout", async () => {

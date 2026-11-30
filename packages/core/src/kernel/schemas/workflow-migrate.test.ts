@@ -21,14 +21,30 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
+/** The snapshot as version 3 reads it: the `commands` lists of the steps and of `uses` are gone. */
+function withoutCommands(record: Record<string, unknown>): Record<string, unknown> {
+  const without = (value: unknown): Record<string, unknown> => {
+    const rest = { ...(value as Record<string, unknown>) };
+    delete rest["commands"];
+    return rest;
+  };
+  return { ...record, uses: without(record.uses), steps: (record.steps as unknown[]).map(without) };
+}
+
 describe("a stored version 1 record", () => {
-  it("becomes version 2 with nothing else changed, and parses", () => {
+  it("becomes the current version with the empty `commands` lists dropped and nothing else changed, and parses", () => {
     const stored = deepFreeze(structuredClone(fixture.record));
-    const expected = { ...fixture.record, schemaVersion: 2 };
+    const expected = { ...withoutCommands(fixture.record), schemaVersion: WORKFLOW_SCHEMA_VERSION };
     expect(migrateWorkflowRecord(stored)).toEqual({ ok: true, value: expected });
     const parsed = parseWorkflowRecord(stored);
     expect(parsed.ok && parsed.value).toEqual(expected);
     expect(stored).toEqual(fixture.record);
+  });
+
+  it("a version 2 record loses the same lists", () => {
+    const v2 = deepFreeze({ ...structuredClone(fixture.record), schemaVersion: 2 });
+    const migrated = migrateWorkflowRecord(v2);
+    expect(migrated).toEqual({ ok: true, value: { ...withoutCommands(fixture.record), schemaVersion: 3 } });
   });
 
   it("gets the finish word update-tickets as outside-changes", () => {
@@ -38,8 +54,8 @@ describe("a stored version 1 record", () => {
     expect(old.finish).toEqual(["commit", "update-tickets"]);
   });
 
-  it("is current already at version 2: nothing runs and the same object comes back", () => {
-    const current = { ...fixture.record, schemaVersion: 2 };
+  it("is current already at the current version: nothing runs and the same object comes back", () => {
+    const current = { ...withoutCommands(fixture.record), schemaVersion: WORKFLOW_SCHEMA_VERSION };
     const migrated = migrateWorkflowRecord(current);
     expect(migrated.ok && migrated.value).toBe(current);
   });

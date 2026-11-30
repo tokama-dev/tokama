@@ -30,15 +30,15 @@ let git: Git;
 let store: ItemStore;
 
 const WORKFLOW = WorkflowRecordSchema.parse({
-  schemaVersion: 2,
+  schemaVersion: 3,
   ref: "orders-api/quick-fix",
   id: "quick-fix",
   source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/quick-fix.yaml" },
   name: "Quick fix",
-  uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+  uses: { repos: { picked: "edit", named: [] }, connections: [] },
   start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
   steps: [
-    { id: "build", name: "build", agentId: "builder", instructions: { text: "Build." }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "repo-and-diff", sees: [], connections: [], commands: [] },
+    { id: "build", name: "build", agentId: "builder", instructions: { text: "Build." }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "repo-and-diff", sees: [], connections: [] },
   ],
   finish: ["commit"],
 });

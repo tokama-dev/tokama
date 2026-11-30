@@ -14,16 +14,15 @@ const step = (id: string, doneWhen: string) => ({
   data: "none",
   sees: [],
   connections: [],
-  commands: [],
 });
 const workflow = (...steps: Array<[string, string]>): WorkflowRecord =>
   WorkflowRecordSchema.parse({
-    schemaVersion: 2,
+    schemaVersion: 3,
     ref: "builtin/t",
     id: "t",
     source: { kind: "builtin" },
     name: "T",
-    uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+    uses: { repos: { picked: "edit", named: [] }, connections: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
     finish: ["commit"],
     steps: steps.map(([id, doneWhen]) => step(id, doneWhen)),

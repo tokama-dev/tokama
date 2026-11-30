@@ -105,7 +105,6 @@ import { attemptChecks, attemptLog, toolLine } from "./attempt-files.js";
 import { minutes } from "./explain.js";
 import { createFinisher, GIT_SETTINGS_FILE } from "./finish.js";
 import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./moved-refs.js";
-import { sandboxFor } from "./sandbox.js";
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { describeFindings, digestOf, protectedInTree, steeringEntries } from "./protect.js";
 import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, WHOLE_RULE, type BlockKind, findingsCoverage, planCoverage, saidOf } from "./headline.js";
@@ -334,6 +333,17 @@ export function titleFrom(text: string): string {
 /** A workflow whose picked repo is read-only: its agents get no edit tools, whatever their agent file says, and nothing is committed. The loop works only in the picked repo. */
 const readsOnly = (workflow: WorkflowRecord): boolean => workflow.uses.repos.picked === "read";
 
+/** The attempt's folder lists here the files a step that may not edit wrote, which Tokama put back. */
+const DISCARDED_FILE = "discarded.txt";
+
+/**
+ * The attempt's folder keeps here the tree a step that may not edit started from: the first line is its id,
+ * and a second line `done` is added once the worktree has been put back to it. A file without that line
+ * means the attempt ended (a stop, a failure, a killed engine) before the step's writes were discarded.
+ */
+const BEFORE_TREE_FILE = "before-tree.txt";
+const BEFORE_TREE_DONE = "done";
+
 /** Approving this step ends the item with a commit: it is the last step and the workflow commits. */
 const commitsAfter = (workflow: WorkflowRecord, stepId: StepId): boolean => workflow.steps.at(-1)?.id === stepId && workflow.finish.includes("commit");
 
@@ -514,10 +524,22 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return found === undefined || event.result === "run_failed" ? event : { ...event, ...found };
   };
 
+  /** Attempts of a step that may not edit, whose written files were put back, with how many, until their end is recorded. */
+  const discardedAttempts = new Map<string, number>();
+
+  /** An ended attempt says how many files its commands wrote that Tokama put back. */
+  const withDiscarded = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
+    if (event.type !== "attempt_ended") return event;
+    const key = cutKey(itemId, event.stepId, event.attempt);
+    const count = discardedAttempts.get(key);
+    discardedAttempts.delete(key);
+    return count === undefined ? event : { ...event, discarded: count };
+  };
+
   const append = (itemId: ItemId, events: readonly ItemEventBody[]): StoredItem => {
     const appended = store.append(
       itemId,
-      events.map((event) => withEnding(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event))))),
+      events.map((event) => withDiscarded(itemId, withEnding(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event)))))),
     );
     if (!appended.ok) throw new Error(`cannot record ${events.map((e) => e.type).join(", ")}: ${appended.error.message}`);
     return appended.value;
@@ -665,6 +687,20 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const readItemFile = async (itemId: ItemId, rel: string): Promise<string | undefined> => {
     const read = await readTextFile(itemPath(itemId, rel), { maxBytes: ITEM_FILE_MAX_BYTES });
     return read.ok ? read.value : undefined;
+  };
+
+  /**
+   * The tree a step that may not edit started from in its newest attempt before `attempt` that wrote a start tree, and the attempt it was
+   * written in, when that attempt never put the worktree back to it; undefined when it did or no attempt wrote one. An attempt that failed
+   * before it could write one is passed over, so two failures in a row do not hide the first one's leftovers.
+   */
+  const pendingBeforeTree = async (itemId: ItemId, stepId: StepId, attempt: number): Promise<{ readonly attempt: number; readonly tree: string } | undefined> => {
+    for (let earlier = attempt - 1; earlier >= 1; earlier--) {
+      const lines = ((await readItemFile(itemId, `${attemptDir(stepId, earlier)}/${BEFORE_TREE_FILE}`)) ?? "").split("\n");
+      if (!/^[0-9a-f]{40,64}$/.test(lines[0] ?? "")) continue;
+      return lines[1] === BEFORE_TREE_DONE ? undefined : { attempt: earlier, tree: lines[0]! };
+    }
+    return undefined;
   };
 
   /** The headline of a reply too long for `readItemFile`, read from its end; undefined for any other unreadable file. */
@@ -933,6 +969,27 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       return err({ reason: "index-bits", message: "the item has no readable record of the index flags it started with, and a retry cannot make one: stop this item and start it again" });
     }
     return stageItem(git, worktree.path, worktree.baseCommit, new Set(flagged as string[]));
+  };
+
+  /**
+   * Puts the worktree back to the tree it had before a step that may not edit, when the step's
+   * commands changed it: the files are restored and listed in the attempt's folder. Ignored files
+   * (caches, `node_modules`) are not touched. Replies with how many files differed; a restore that
+   * does not give back exactly the tree before is an error, never a silent pass.
+   */
+  const discardWrites = async (itemId: ItemId, worktree: Worktree, before: string, listFile: string): Promise<Result<number, string>> => {
+    const after = await stage(itemId, worktree);
+    if (!after.ok) return err(after.error.message);
+    if (after.value === before) return ok(0);
+    const changes = await git.diffTreeRaw(worktree.path, before, after.value);
+    if (!changes.ok) return err(changes.error.message);
+    const restored = await git.restoreTree(worktree.path, after.value, before);
+    if (!restored.ok) return err(restored.error.message);
+    const again = await stage(itemId, worktree);
+    if (!again.ok) return err(again.error.message);
+    if (again.value !== before) return err("the files still differ after they were put back");
+    writeItemFile(itemId, listFile, changes.value.map((change) => `${change.path}\n`).join(""));
+    return ok(changes.value.length);
   };
 
   /**
@@ -1295,7 +1352,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const copies = copiesOf(item, worktree);
     // No read-only roots is never the fallback: a call that cannot name its copies does not run.
     if (!copies.ok) return runFailed(item, stepId, attempt, "crash", copies.error);
-    const readOnly = several ? [worktree.path, ...copies.value.map((copy) => copy.path)] : [];
     const workspace =
       item.reads === undefined
         ? undefined
@@ -1345,12 +1401,29 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
     const commands = step.doneWhen === "checks pass" ? checkCommands(ctx, step) : [];
     const limits: ToolLimits = reviewer || readsOnly(ctx.workflow) ? { ...agent.limits, edit: false } : agent.limits;
+    // A step that may not edit still has a shell, so what it writes is put back after the call. The tree
+    // before is the one later steps build on.
+    let before: string | undefined;
+    if (!limits.edit) {
+      // An earlier attempt of the same step may have ended with its writes still in the worktree (a killed engine, or a stop before the discard): they go first.
+      const earlier = await pendingBeforeTree(item.id, stepId, attempt);
+      if (earlier !== undefined) {
+        const putBack = await discardWrites(item.id, worktree, earlier.tree, `${attemptDir(stepId, earlier.attempt)}/${DISCARDED_FILE}`);
+        if (!putBack.ok) return runFailed(item, stepId, attempt, "crash", `Cannot put back what the step wrote in its last attempt: ${putBack.error}`);
+        writeItemFile(item.id, `${attemptDir(stepId, earlier.attempt)}/${BEFORE_TREE_FILE}`, `${earlier.tree}\n${BEFORE_TREE_DONE}\n`);
+      }
+      const staged = await stage(item.id, worktree);
+      if (!staged.ok) return runFailed(item, stepId, attempt, "crash", `Cannot read the worktree before the step: ${staged.error.message}`);
+      before = staged.value;
+    }
     let lastText = "";
     // The transcript is written as the agent works, so a running attempt can be read: its
     // messages as written, and one line per tool call.
     const dir = attemptDir(stepId, attempt);
     const transcriptPath = itemPath(item.id, `${dir}/transcript.txt`);
     makeItemSubdir(item.id, dir);
+    // Written before the call: a killed engine leaves this attempt's start in its folder, for the next attempt to go back to.
+    if (before !== undefined) writeItemFile(item.id, `${dir}/${BEFORE_TREE_FILE}`, `${before}\n`);
     const created = replaceTextSync(transcriptPath, "");
     let transcriptOk = created.ok;
     if (!created.ok) deps.log?.(`item ${item.id}: the transcript of step ${stepId} attempt ${attempt} was not saved: ${created.error.message}`);
@@ -1374,7 +1447,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         cwd: callFolder,
         limits,
         timeoutMs: guard.timeoutMs,
-        sandbox: sandboxFor(callFolder, readOnly),
       },
       signal,
       {
@@ -1424,12 +1496,33 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (several) writeItemFile(item.id, `${dir}/${OPENED_FILE}`, openedLines.map((line) => `${line}\n`).join(""));
     // What was sent (for a cloud agent, the exact prompt), how the call ended, and its guard report.
     writeItemFile(item.id, `${dir}/call.json`, `${JSON.stringify({ prompt: prompt.value.record, end: call.end, guard: call.guard }, null, 2)}\n`);
-    if (signal.aborted) return WAIT;
+    // Puts the worktree back to the tree the attempt started from and marks that in the attempt's folder.
+    const dropWrites = async (startTree: string) => {
+      const dropped = await discardWrites(item.id, worktree, startTree, `${dir}/${DISCARDED_FILE}`);
+      if (dropped.ok) {
+        writeItemFile(item.id, `${dir}/${BEFORE_TREE_FILE}`, `${startTree}\n${BEFORE_TREE_DONE}\n`);
+        if (dropped.value > 0) discardedAttempts.set(cutKey(item.id, stepId, attempt), dropped.value);
+      }
+      return dropped;
+    };
+    if (signal.aborted) {
+      // A stop puts back what a step that may not edit wrote too, so the attempt after it does not start from those files.
+      if (before !== undefined) {
+        const dropped = await dropWrites(before);
+        if (!dropped.ok) deps.log?.(`item ${item.id}: what step ${stepId} wrote before it was stopped was not put back: ${dropped.error}`);
+      }
+      return WAIT;
+    }
 
     // Whatever the call's end, a moved `.git` pointer or item branch stops the item first.
     const current = store.get(item.id)!;
     const after = await intact({ ...ctx, item: current }, worktree);
     if (after !== undefined) return after;
+    // Before the gates below, which can stop the attempt and offer Retry step: what a step that may not edit wrote is put back, whatever way its call ended, so a retry never starts from those files.
+    if (before !== undefined) {
+      const dropped = await dropWrites(before);
+      if (!dropped.ok) return runFailed(item, stepId, attempt, "crash", `Cannot discard what the step wrote: ${dropped.error}`);
+    }
     // No copy may have changed or gone while the agent worked: a stop, with the copy kept.
     const copiesAfter = await copiesGate({ ...ctx, item: current }, worktree, { remake: false, problem: (text) => runFailed(item, stepId, attempt, "crash", text) });
     if (copiesAfter !== undefined) return copiesAfter;

@@ -55,12 +55,10 @@ describe("toolProblem and agentTool", () => {
     expect(toolProblem("Builder", "codex-cli", sandbox, list)).toBe("Builder runs on Codex CLI, which needs a fix. Codex CLI's sandbox cannot run here. Install bubblewrap.");
   });
 
-  it("lets a step with no command list run on a Claude Code that needs a fix, and stops one with a list; Codex CLI stops both", () => {
-    const oldClaude: CliHealth = { ...claude, version: "2.1.294", message: "Claude Code 2.1.294 is older than 2.1.315." };
-    const plain = { name: "Reviewer", cliId: "claude-code" as const, limits: { commands: [] } };
-    expect(agentTool(plain, [oldClaude], list)).toEqual({ cliId: "claude-code", state: "needs_fix" });
-    expect(agentTool({ ...plain, limits: { commands: ["pnpm test:*"] } }, [oldClaude], list)?.problem).toContain("too old");
-    expect(agentTool({ name: "Reviewer", cliId: "codex-cli", limits: { commands: [] } }, [old], list)?.problem).toContain("too old");
+  it("stops every step of an agent on a CLI that needs a fix, whatever the agent may do", () => {
+    const broken: CliHealth = { ...claude, message: "Claude Code could not start." };
+    expect(agentTool({ name: "Reviewer", cliId: "claude-code" }, [broken], list)).toEqual({ cliId: "claude-code", state: "needs_fix", problem: "Reviewer runs on Claude Code, which needs a fix. Claude Code could not start." });
+    expect(agentTool({ name: "Reviewer", cliId: "codex-cli" }, [old], list)?.problem).toContain("too old");
   });
 
   it("builds the tool of a step: the CLI, its state and the sentence when there is one", () => {
@@ -131,7 +129,7 @@ describe("cliReadiness", () => {
 
 describe("defaultRuntime", () => {
   const runner: ProcessRunner = { run: async () => ({ kind: "not-started", reason: "spawn-error", message: "none", code: "ENOENT" }) };
-  const agent = (cliId: Agent["cliId"]): Agent => ({ id: "reviewer" as AgentId, name: "Reviewer", cliId, model: "m", limits: { edit: false, commands: [], web: false }, role: "", owner: { kind: "personal" } });
+  const agent = (cliId: Agent["cliId"]): Agent => ({ id: "reviewer" as AgentId, name: "Reviewer", cliId, model: "m", limits: { edit: false, shell: false, web: false }, role: "", owner: { kind: "personal" } });
 
   it("gives an agent the runtime of the adapter for its CLI, made once", () => {
     const runtime: AgentRuntime = { launch: () => (async function* () {})() };
@@ -148,6 +146,29 @@ describe("defaultRuntime", () => {
     expect(pick(agent("claude-code"))).toBeUndefined();
     expect(pick(agent("ollama"))).toBeUndefined();
     expect(defaultRuntime(runner, "/tokama-home", undefined, [])(agent("codex-cli"))).toBeUndefined();
+  });
+
+  it("hands the adapter a switch that reads the current value of its own CLI at each call", () => {
+    const runtime: AgentRuntime = { launch: () => (async function* () {})() };
+    let asked: (() => boolean) | undefined;
+    const adapter: AiCliAdapter = { ...fakeAiCli(), createRuntime: (options) => ((asked = options.ownSetup), runtime) };
+    const stored = new Map<string, boolean>([["codex-cli", true], ["claude-code", true]]);
+    const pick = defaultRuntime(runner, "/tokama-home", undefined, [adapter], (cliId) => stored.get(cliId) ?? true);
+    pick(agent("codex-cli"));
+    expect(asked?.()).toBe(true);
+    stored.set("claude-code", false);
+    expect(asked?.()).toBe(true);
+    stored.set("codex-cli", false);
+    expect(asked?.()).toBe(false);
+    stored.set("codex-cli", true);
+    expect(asked?.()).toBe(true);
+  });
+
+  it("leaves the switch on when nothing says otherwise", () => {
+    let asked: (() => boolean) | undefined;
+    const adapter: AiCliAdapter = { ...fakeAiCli(), createRuntime: (options) => ((asked = options.ownSetup), { launch: () => (async function* () {})() }) };
+    defaultRuntime(runner, "/tokama-home", undefined, [adapter])(agent("codex-cli"));
+    expect(asked?.()).toBe(true);
   });
 
   it("gives the Claude Code agent a runtime from the built-in list", () => {

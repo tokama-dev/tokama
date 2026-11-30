@@ -18,26 +18,6 @@ export const RECEIVER_KEEPS_DAYS = 90;
 /** Plan limits are asked for at most this often, while Insights or the usage tip is open. */
 export const PLAN_REQUEST_EVERY_MS = 5 * 60_000;
 
-/** The package registries a command an agent runs may reach; every other address is blocked for it. */
-export const REGISTRY_HOSTS: readonly string[] = [
-  "registry.npmjs.org",
-  "registry.yarnpkg.com",
-  "api.nuget.org",
-  "pypi.org",
-  "files.pythonhosted.org",
-  "proxy.golang.org",
-  "sum.golang.org",
-  "index.crates.io",
-  "static.crates.io",
-  "crates.io",
-  "repo.maven.apache.org",
-  "repo1.maven.org",
-  "plugins.gradle.org",
-  "services.gradle.org",
-];
-/** How many registries the row names before "and N more". */
-export const REGISTRIES_SHOWN = 2;
-
 /** A span of time in words: "30 seconds", "6 hours", "5 minutes". */
 export function span(ms: number): string {
   const unit = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"}`;
@@ -59,7 +39,7 @@ export type GroupId ="tokama" | "ai_tool" | "git_host" | "commands";
 export type RowId = "updates" | "diagnostics" | "agent_calls" | "helpers" | "plan_limits" | "agent_web" | "login_ai" | "login_git" | "push_pr" | "agent_commands" | "repo_commands";
 
 /** One part of "Goes to": a host in the code font, or plain words. */
-export type GoesPart = { readonly host: string } | { readonly text: string } | { readonly registries: true } | { readonly example: string };
+export type GoesPart = { readonly host: string } | { readonly text: string } | { readonly example: string };
 
 export interface Row {
   readonly id: RowId;
@@ -131,9 +111,9 @@ export const GROUPS: readonly Group[] = [
       {
         id: "agent_web",
         name: "Web lookups by an agent",
-        when: "Only in steps whose workflow turns web on.",
-        goes: [{ text: "Any website, through the AI tool." }],
-        sent: "What the agent searches for or opens. This can include words from your task or your code.",
+        when: "When an agent searches the web or opens a page. On for every agent unless its file says `web: false`.",
+        goes: [{ text: "The AI tool's web search, and any page the agent opens." }],
+        sent: "The search words and the page address. A page can hold text that tries to steer the agent.",
       },
       {
         id: "login_ai",
@@ -174,9 +154,9 @@ export const GROUPS: readonly Group[] = [
       {
         id: "agent_commands",
         name: "Commands an agent runs",
-        when: "When an agent runs a command during a step, for example `npm ci`.",
-        goes: [{ text: "Package registries only:" }, { registries: true }],
-        sent: "The names and versions of the packages your repo asks for. Every other address is blocked for these commands.",
+        when: "When an agent runs a command during a step, for example `npm ci` or `curl`.",
+        goes: [{ text: "Any address, with your access." }],
+        sent: "Whatever the command sends. Tokama does not limit it and does not record it. It is the same as running the AI CLI yourself in that folder.",
       },
       {
         id: "repo_commands",
@@ -198,7 +178,15 @@ export const NEVER_SENT: readonly string[] = [
   "File paths, repo and branch names, commit messages and remote addresses.",
   "The text of errors from your own code and your checks.",
 ];
-export const BROWSER_NOTE = "A link you click (docs, release notes) opens in your browser, on tokama.dev.";
+/** What an agent can read: it runs with the person's access; what is refused is a guard against plain commands, not a wall. */
+export const AGENT_READ = {
+  title: "What an agent can read.",
+  text: "An agent runs with your access. It can read any file you can read, not only the repo. Tokama does not promise that it cannot.",
+  closed: "Claude's file tools and plain commands are refused in Tokama's own folder,",
+  folder: "~/.tokama",
+  after: "A script can get around that. Tokama itself merges, pushes and opens pull requests only when you click. Agents' plain commit, push and pull-request commands are refused, and pushes from an item's folder fail. A script that works around this is not stopped yet.",
+} as const;
+export const BROWSER_NOTE ="A link you click (docs, release notes) opens in your browser, on tokama.dev.";
 
 /** "The full list": the same words as the question at first start, with the detail. */
 export const FULL_LIST = {

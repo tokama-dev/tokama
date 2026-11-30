@@ -17,7 +17,7 @@ import { CommandsIcon, GitHostIcon, type IconProps, PrivacyNeverIcon, ServerIcon
 import { DialogFrame, Modal } from "../ui/Modal.js";
 import { StatusMark } from "../ui/status.js";
 import { Switch } from "../ui/Switch.js";
-import { BROWSER_NOTE, EVERY_ENTRY, FULL_LIST, GROUPS, type GroupId, NEVER_SENT, RECEIVER_KEEPS_DAYS, REGISTRIES_SHOWN, REGISTRY_HOSTS, type Row, SHARED_SENT, UNSHARED_SENT, UNSHARED_WHEN } from "./privacyFacts.js";
+import { AGENT_READ, BROWSER_NOTE, EVERY_ENTRY, FULL_LIST, GROUPS, type GroupId, NEVER_SENT, RECEIVER_KEEPS_DAYS, type Row, SHARED_SENT, UNSHARED_SENT, UNSHARED_WHEN } from "./privacyFacts.js";
 import { type RowState, sharingState, stateOf, type Target } from "./privacyState.js";
 
 const TEXT = {
@@ -45,8 +45,6 @@ const TEXT = {
   copyId: "Copy support id",
   reset: "Reset id…",
   failed: "Could not change that. Try again.",
-  moreRegistries: (count: number) => `and ${count} more`,
-  fewerRegistries: "Show fewer",
   offTitle: "Turn sharing off?",
   offText: "Nothing more is sent, and the support id is removed from this computer.",
   offNote: `What was already sent stays on Tokama’s server for up to ${RECEIVER_KEEPS_DAYS} days, unless you choose to delete it now. Deleting cannot be undone.`,
@@ -231,6 +229,9 @@ export function PrivacyPage({ bridge, connection, setup, onOpen, onReviewSharing
               <li key={text}>{text}</li>
             ))}
           </ul>
+          <p className="pv-agent-read">
+            <b>{AGENT_READ.title}</b> {AGENT_READ.text} {AGENT_READ.closed} <code className="mono">{AGENT_READ.folder}</code>. {AGENT_READ.after}
+          </p>
           <p className="pv-note pv-browser-note">{BROWSER_NOTE}</p>
         </section>
       </div>
@@ -241,7 +242,6 @@ export function PrivacyPage({ bridge, connection, setup, onOpen, onReviewSharing
 }
 
 function RowView({ row, stateCell, extra }: { readonly row: Row; readonly stateCell: ReactNode; readonly extra?: ReactNode }) {
-  const [allRegistries, setAllRegistries] = useState(false);
   return (
     <div className="pv-row" role="group" aria-label={row.name}>
       <div className="pv-what">
@@ -260,17 +260,6 @@ function RowView({ row, stateCell, extra }: { readonly row: Row; readonly stateC
           ) : "example" in part ? (
             <span key={index} className="pv-host mono">
               {part.example}
-            </span>
-          ) : "registries" in part ? (
-            <span key={index} className="pv-registries">
-              {(allRegistries ? REGISTRY_HOSTS : REGISTRY_HOSTS.slice(0, REGISTRIES_SHOWN)).map((host) => (
-                <span key={host} className="pv-host mono">
-                  {host}
-                </span>
-              ))}
-              <Button variant="link" aria-expanded={allRegistries} onClick={() => setAllRegistries(!allRegistries)}>
-                {allRegistries ? TEXT.fewerRegistries : TEXT.moreRegistries(REGISTRY_HOSTS.length - REGISTRIES_SHOWN)}
-              </Button>
             </span>
           ) : (
             <span key={index} className="pv-goes-text">

@@ -5,7 +5,7 @@
 import type { AiCliId, CliHealth, Health, RepoSummary, WorkflowSummary } from "@tokama/core";
 import { noChecks, QUICK_CHANGE_ID, type ToolProblem, toolProblems } from "../newwork/needs.js";
 import { type Mark, markOf } from "../ui/status.js";
-import { CLAUDE_CODE_MIN, COMMANDS, LINKS, SAMPLE_TASK, TEXT, TITLES, WORDS } from "./words.js";
+import { COMMANDS, LINKS, SAMPLE_TASK, TEXT, TITLES, WORDS } from "./words.js";
 
 export const QUICK_FIX_ID = "builtin/quick-fix";
 
@@ -22,7 +22,7 @@ export type Part =
   /** A link to the product site, opened in the browser. */
   | { readonly link: { readonly text: string; readonly href: string } }
   /** A link that does something in the app. */
-  | { readonly act: { readonly text: string; readonly id: "edit-repo" | "open-workflows" } };
+  | { readonly act: { readonly text: string; readonly id: "edit-repo" | "open-privacy" } };
 
 export type Action =
   | { readonly kind: "link"; readonly label: string; readonly href: string }
@@ -72,17 +72,6 @@ export interface ChecklistInput {
   readonly mac: boolean;
 }
 
-/** `a` is at least `b`: dotted numbers compared part by part. */
-export function atLeast(a: string, b: string): boolean {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-    const diff = (left[index] ?? 0) - (right[index] ?? 0);
-    if (diff !== 0) return diff > 0;
-  }
-  return true;
-}
-
 /** The first dotted number in a version text such as "2.1.332" or "git version 2.47.1 (Apple Git-154)". */
 export const numberIn = (text: string | undefined): string | undefined => (text === undefined ? undefined : /\d+(?:\.\d+)+/.exec(text)?.[0]);
 
@@ -91,7 +80,6 @@ export type AiCliState =
   | { readonly kind: "ready"; readonly version: string; readonly cliId: AiCliId }
   | { readonly kind: "not_installed" }
   | { readonly kind: "logged_out"; readonly version: string | undefined }
-  | { readonly kind: "too_old"; readonly version: string }
   | { readonly kind: "needs_fix"; readonly version: string | undefined; readonly message: string }
   /** Claude Code is there but did not answer in time: the engine's own words say so. */
   | { readonly kind: "slow"; readonly message: string | undefined }
@@ -104,7 +92,7 @@ export type AiCliState =
 export function aiCliState(health: Health | undefined): AiCliState {
   const claude = claudeState(health);
   if (claude.kind === "ready") return claude;
-  // The engine puts a message on a CLI that is too old or whose sandbox does not run, so a CLI with none is fit to run work.
+  // The engine puts a message on a CLI that is too old, so a CLI with none is fit to run work.
   const other = health?.clis.find((entry) => entry.cliId !== "claude-code" && entry.installed && entry.loggedIn && entry.timedOut !== true && entry.message === undefined);
   return other === undefined ? claude : { kind: "ready", version: numberIn(other.version) ?? "", cliId: other.cliId };
 }
@@ -118,15 +106,14 @@ function claudeState(health: Health | undefined): AiCliState {
   if (!cli.installed) return { kind: "not_installed" };
   const version = numberIn(cli.version);
   if (!cli.loggedIn) return { kind: "logged_out", version };
-  if (version !== undefined && !atLeast(version, CLAUDE_CODE_MIN)) return { kind: "too_old", version };
-  if (cli.message !== undefined || version === undefined) return { kind: "needs_fix", version, message: cli.message ?? "" };
+  if (version === undefined) return { kind: "needs_fix", version, message: cli.message ?? "" };
   return { kind: "ready", version, cliId: "claude-code" };
 }
 
 /**
  * The word of an AI CLI problem that stops all new work, or undefined when work may start. A CLI
- * that is too old or cannot run its sandbox still runs work that uses no commands (a review), so
- * only its row says so; nor does Tokama stop work it cannot tell about, the engine answers for itself.
+ * that is too old still runs work that uses no commands (a review), so only its row says so; nor
+ * does Tokama stop work it cannot tell about, the engine answers for itself.
  */
 export function aiCliBlock(health: Health | undefined): string | undefined {
   const state = aiCliState(health);
@@ -170,11 +157,9 @@ function aiCliRow(input: ChecklistInput): Row {
       return row("ai-cli", title, FAILED, WORDS.notInstalled, { detail: [TEXT.cliNone, " ", { link: { text: TEXT.cliInstallCodex, href: LINKS.installCodexCli } }, "."], action: { kind: "link", label: TEXT.cliInstall, href: LINKS.installClaudeCode } });
     case "logged_out":
       return row("ai-cli", title, FAILED, WORDS.loggedOut, { detail: [...named(state.version), ` ${TEXT.cliLoggedOut}`], command: COMMANDS.login });
-    case "too_old":
-      return row("ai-cli", title, FAILED, WORDS.tooOld, { detail: [...named(state.version), ` ${TEXT.cliTooOld}`], command: COMMANDS.update });
     case "needs_fix":
       return row("ai-cli", title, FAILED, WORDS.needsFix, {
-        detail: [...named(state.version), ` ${state.version === undefined ? TEXT.cliCannotRun : TEXT.cliSandbox}`],
+        detail: [...named(state.version), ` ${TEXT.cliCannotRun}`],
         ...(state.message !== "" && { engineText: state.message }),
       });
     case "ready":

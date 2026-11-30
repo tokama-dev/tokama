@@ -53,17 +53,17 @@ describe.skipIf(!enabled || adapter?.createRuntime === undefined)("run loop agai
         name: "Builder",
         cliId: "codex-cli",
         model: process.env["TOKAMA_REAL_CODEX_MODEL"] ?? "gpt-6.2-sol",
-        limits: { edit: true, commands: [], web: false },
+        limits: { edit: true, shell: true, web: false },
         role: "You fix small problems in this repository.",
         owner: { kind: "builtin" },
       };
       const workflow = parseWorkflowRecord({
-        schemaVersion: 2,
+        schemaVersion: 3,
         ref: "builtin/quick-fix",
         id: "quick-fix",
         source: { kind: "builtin" },
         name: "Quick fix",
-        uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+        uses: { repos: { picked: "edit", named: [] }, connections: [] },
         start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
         finish: ["commit"],
         steps: [
@@ -79,7 +79,6 @@ describe.skipIf(!enabled || adapter?.createRuntime === undefined)("run loop agai
             data: "repo-and-diff",
             sees: [],
             connections: [],
-            commands: [],
           },
           {
             // A read-only step on Codex CLI: it reads the diff and the repo, and answers with a verdict.
@@ -94,7 +93,6 @@ describe.skipIf(!enabled || adapter?.createRuntime === undefined)("run loop agai
             data: "repo-and-diff",
             sees: [],
             connections: [],
-            commands: [],
           },
         ],
       });
@@ -119,7 +117,7 @@ describe.skipIf(!enabled || adapter?.createRuntime === undefined)("run loop agai
         clock: systemClock,
         processes: posixProcessTable,
         repo: (id) => (id === repo.id ? repo : undefined),
-        agent: (_repo, id) => (id === "reviewer" ? { ...agent, id: "reviewer" as never, name: "Reviewer", limits: { edit: false, commands: [], web: false }, role: "You review a change to this repository." } : agent),
+        agent: (_repo, id) => (id === "reviewer" ? { ...agent, id: "reviewer" as never, name: "Reviewer", limits: { edit: false, shell: true, web: false }, role: "You review a change to this repository." } : agent),
         runtime: (): AgentRuntime => adapter!.createRuntime!(options),
         guard: { turnCap: 40, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 240_000 },
       });

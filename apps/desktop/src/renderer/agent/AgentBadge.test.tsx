@@ -30,7 +30,7 @@ const BUILDER: AgentInfo = {
   icon: "hammer",
   model: "sonnet",
   cliId: "claude-code",
-  access: { owner: "builtin", repoId: undefined, role: "You make the change.", edit: true, commands: ["pnpm test"], web: false },
+  access: { owner: "builtin", repoId: undefined, role: "You make the change.", edit: true, shell: true, web: false },
 };
 const render = (node: React.ReactNode) => act(() => root.render(node));
 const badge = () => container.querySelector<HTMLElement>(".ag-badge")!;

@@ -2,7 +2,7 @@
 // the repo at one commit, in the item's own folder (`<item folder>/<repo id>`, next to the item's
 // worktree). The copy is made at the commit fixed at Start; nothing is fetched and no uncommitted
 // work is in it. Nothing in a copy may change: `checkReadCopy` compares it with the commit, and
-// the agent's sandbox never lets a command write there. A copy is removed by its exact path and
+// an item whose copy changed while its agent worked is stopped. A copy is removed by its exact path and
 // only while git lists it as detached (a confirmed Discard also takes one the agent put on a
 // branch), so an item's `tokama/*` worktree is never touched by the engine's own cleanup.
 import { lstat, readdir, rm } from "node:fs/promises";
@@ -50,7 +50,9 @@ export async function createReadCopy(git: Git, copy: ReadCopy, options: { readon
   // A deleted folder leaves git's entry behind, and git refuses a second worktree at that path.
   const removed = await removeReadCopy(git, copy);
   if (!removed.ok) return removed;
-  const added = await git.worktreeAddDetached(copy.repoPath, copy.path, copy.commit);
+  const created = await git.worktreeAddDetached(copy.repoPath, copy.path, copy.commit);
+  // A plain `git push` in the copy fails too.
+  const added = created.ok ? await git.blockPush(copy.repoPath, copy.path) : created;
   if (!added.ok) {
     await removeReadCopy(git, copy);
     return refuse("add", added.error.message);

@@ -62,16 +62,20 @@ describe("WorkflowsPage", () => {
     expect($(".tp-list-foot")?.textContent).toContain("3 workflows from 2 repos and built-in.");
   });
 
-  it("tags a read workflow read-only, unless the engine says a step's agent may run commands", async () => {
-    const readDetail = (agentsRunCommands: boolean) => ({ ...planDetail, agentsRunCommands, workflow: { ...planAndBuild, uses: { ...planAndBuild.uses, repos: { picked: "read", named: [] } } } });
-    const tagFor = async (agentsRunCommands: boolean) => {
-      await render(bridgeWith({ detail: () => ({ ok: true, data: readDetail(agentsRunCommands) }) }));
-      const tag = $$(".tp-head .tp-quiet").find((el) => el.textContent === "read-only");
-      act(() => root.render(<div />));
-      return tag !== undefined;
-    };
-    expect(await tagFor(false)).toBe(true);
-    expect(await tagFor(true)).toBe(false);
+  it("tags a read workflow read-only although its agents run commands, and says what that means", async () => {
+    const readDetail = { ...planDetail, workflow: { ...planAndBuild, uses: { ...planAndBuild.uses, repos: { picked: "read", named: [] } } } };
+    await render(bridgeWith({ detail: () => ({ ok: true, data: readDetail }) }));
+    const tag = $$(".tp-head .tp-quiet").find((el) => el.textContent === "read-only");
+    expect(tag).toBeDefined();
+    expect(tag?.getAttribute("title")).toContain("Read-only: commits nothing.");
+    expect(tag?.getAttribute("title")).toContain("They can still run commands");
+  });
+
+  it("tags a workflow that edits the picked repo 'changes code', with no read-only help", async () => {
+    await render(bridgeWith());
+    const tag = $$(".tp-head .tp-quiet").find((el) => el.textContent === "changes code");
+    expect(tag).toBeDefined();
+    expect(tag?.hasAttribute("title")).toBe(false);
   });
 
   it("shows the first workflow: Start, what it can use, the flow, a sentence per step and Finish", async () => {
@@ -80,12 +84,12 @@ describe("WorkflowsPage", () => {
     const section = (name: string) => $(`section[aria-label="${name}"]`)?.textContent ?? "";
     expect(section("Start")).toContain("Needs a task description and one repo.");
     expect(section("Can use")).toContain("the repo you pick · edit · gets a worktree");
-    expect(section("Can use")).toContain("Commandspnpm test");
+    expect(section("Can use")).not.toContain("Commands");
     expect($('.tp-flow[role="group"]')?.getAttribute("aria-label")).toContain("Start → Plan → Build → Review → Finish");
     expect($$(".tp-loop-label").map((el) => el.textContent)).toEqual(["checks fail · retry, up to 3", "changes asked · back to Build, up to 3"]);
     expect($$(".tp-steps-row").map((row) => $$cells(row))).toEqual([
-      ["1Plan", "AgentArchitect · ", "Done whenyou approve", "Sendsrepo + diff", "If it failsask you"],
-      ["2Build", "AgentLocal builder · ", "Done whenchecks pass", "Sendslocal", "If it failsretry, up to 3"],
+      ["1Plan", "AgentArchitect ·  · reads · runs commands · web", "Done whenyou approve", "Sendsrepo + diff", "If it failsask you"],
+      ["2Build", "AgentLocal builder ·  · edits · runs commands · no web", "Done whenchecks pass", "Sendslocal", "If it failsretry, up to 3"],
       ["3Review", "AgentReviewer · ", "Done whenit approves", "Sendsrepo + diff", "If it failsback to Build, up to 3"],
     ]);
     // The Steps table shows the tool as its icon alone, a tab stop named by the tool; no tool name is written beside it.
@@ -111,27 +115,22 @@ describe("WorkflowsPage", () => {
     // Build edits on Codex CLI; Plan is read-only on Codex CLI; Review's tool is not installed.
     const onCodex = (build: { edit: boolean; tool?: { cliId: string; state: string; problem?: string } }) => {
       const steps = planAndBuild.steps.map((entry) => {
-        if (entry.id === "build") return { ...entry, agentAccess: { ...entry.agentAccess, cliId: "codex-cli", edit: build.edit, commands: [] }, agentTool: build.tool ?? { cliId: "codex-cli", state: "ready" } };
+        if (entry.id === "build") return { ...entry, agentAccess: { ...entry.agentAccess, cliId: "codex-cli", edit: build.edit, shell: true }, agentTool: build.tool ?? { cliId: "codex-cli", state: "ready" } };
         return entry;
       });
       return { ...planDetail, workflow: { ...planAndBuild, steps } };
     };
     const open = (build: Parameters<typeof onCodex>[0]) => render(bridgeWith({ detail: () => ({ ok: true, data: onCodex(build) }) }));
 
-    it("puts the amber ! after the tool in the box and in the Steps table, only for an agent that may edit", async () => {
+    it("shows no ! for an agent that edits on Codex CLI, and says what each step may do in the Steps table", async () => {
       await open({ edit: true });
-      expect($$(".tp-node .cx-bang")).toHaveLength(1);
-      expect($(".tp-node .cx-bang")?.closest(".tp-node")?.textContent).toContain("Build");
-      expect($$(".tp-steps-row .cx-bang")).toHaveLength(1);
-      expect($(".tp-steps-row .cx-bang")?.closest(".tp-steps-row")?.textContent).toContain("Build");
-      // The ! is its own target: never inside the agent's link.
-      expect($(".tp-ag .cx-bang")).toBeNull();
-      expect($(".tp-steps-agent .cx-bang")).toBeNull();
+      expect($$(".cx-bang")).toHaveLength(0);
+      expect($$(".tp-steps-row").map((row) => row.querySelector(".tp-steps-may")?.textContent)).toEqual([" · reads · runs commands · web", " · edits · runs commands · no web", undefined]);
     });
 
-    it("shows no ! for a read-only agent on Codex CLI", async () => {
+    it("says reads for a read-only agent on Codex CLI", async () => {
       await open({ edit: false });
-      expect($$(".cx-bang")).toHaveLength(0);
+      expect($$(".tp-steps-row")[1]?.textContent).toContain("reads · runs commands · no web");
     });
 
     it("marks a missing tool in the box and says the sentence and the way out in the row; the workflow still shows", async () => {
@@ -172,7 +171,7 @@ describe("WorkflowsPage", () => {
     expect($$("[data-on]")).toEqual([]);
   });
 
-  it("shows the agent's tooltip on keyboard focus: role, tool, files, commands and the way to Settings", async () => {
+  it("shows the agent's tooltip on keyboard focus: role, tool, what it may do and the way to Settings", async () => {
     await render(bridgeWith(), () => undefined);
     expect($('[role="tooltip"]')).toBeNull();
     const builder = $$(".tp-ag")[1] as HTMLElement;
@@ -182,8 +181,9 @@ describe("WorkflowsPage", () => {
     expect(tip?.textContent).toContain("built-in");
     expect(tip?.querySelector(".al-run")?.textContent).toBe("qwen3-coder:30b");
     expect(tip?.querySelector(".al-run img")?.getAttribute("alt")).toBe("Claude Code");
-    expect(tip?.textContent).toContain("edits files");
-    expect(tip?.textContent).toContain("runs: pnpm test");
+    expect(tip?.textContent).toContain("edits");
+    expect(tip?.textContent).toContain("runs commands");
+    expect(tip?.textContent).toContain("no web");
     expect(tip?.textContent).toContain("Open in Settings →");
     expect(builder.getAttribute("aria-describedby")).toBe(tip?.id);
     // The tooltip of the agent that has the focus now (the one before it is on its way out).
@@ -194,8 +194,9 @@ describe("WorkflowsPage", () => {
     };
     // Architect says it reads only and runs nothing.
     const architect = await tipOf(0);
-    expect(architect).toContain("reads files only");
-    expect(architect).toContain("runs: nothing");
+    expect(architect).toContain("reads");
+    expect(architect).toContain("runs commands");
+    expect(architect).toContain("web");
     // A step whose agent the engine did not resolve says nothing it does not know.
     const unresolved = await tipOf(2);
     expect(unresolved).toContain("Reviewer");
@@ -270,14 +271,9 @@ describe("WorkflowsPage", () => {
     expect(fake.openWorkflowFile).not.toHaveBeenCalled();
   });
 
-  it("says when the file was checked, next to the state, and lists the commands the agents may run", async () => {
+  it("says when the file was checked, next to the state", async () => {
     await render(bridgeWith());
     expect($(".tp-head-status")?.textContent).toMatch(/^✓ valid\s*checked \d{2}:\d{2}$/);
-    expect($('section[aria-label="Can use"]')?.textContent).toContain("Commandspnpm test");
-    // Without what the engine resolved for the agents, the row is left out rather than saying "none".
-    const unresolved = { ...planDetail, workflow: { ...planAndBuild, steps: planAndBuild.steps.map((step) => ({ ...step, agentAccess: undefined })) } };
-    await render(bridgeWith({ detail: () => ({ ok: true, data: unresolved }) }));
-    expect($('section[aria-label="Can use"]')?.textContent).not.toContain("Commands");
   });
 
   it("keeps a long agent name whole in the box, for the page to cut with an ellipsis", async () => {

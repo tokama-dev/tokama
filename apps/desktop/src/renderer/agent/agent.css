@@ -232,10 +232,6 @@
   color: var(--warn);
 }
 
-.al-command {
-  color: var(--text-2);
-}
-
 .al-sep {
   color: var(--muted);
 }
@@ -243,6 +239,15 @@
 .al-can svg,
 .al-owner svg {
   flex: none;
+}
+
+.al-warn {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.al-warn .symbol {
+  color: var(--warn);
 }
 
 .al-role {

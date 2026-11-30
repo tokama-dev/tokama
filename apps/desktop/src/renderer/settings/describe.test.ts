@@ -1,6 +1,6 @@
 import type { AgentDetail, BrokenAgentDetail } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { agentRows, isTarget, rowLine, filterRows, limitsNotes, limitsTitle, ownerLabel, rowName, runsOnName, summaryLine } from "./describe.js";
+import { agentRows, isTarget, rowLine, codexShellOff, filterRows, limitRows, offChips, ownerLabel, rowName, runsOnName, summaryLine } from "./describe.js";
 
 const agent = (over: Record<string, unknown> = {}): AgentDetail =>
   ({
@@ -9,7 +9,7 @@ const agent = (over: Record<string, unknown> = {}): AgentDetail =>
     cliId: "claude-code",
     model: "sonnet",
     runsOn: "cloud",
-    limits: { edit: true, commands: [], web: false },
+    limits: { edit: true, shell: true, web: true },
     role: "Build.",
     roleCut: false,
     replacesBuiltin: false,
@@ -32,13 +32,19 @@ describe("agent words", () => {
     expect(runsOnName(agent({ cliId: "ollama", drivenBy: "codex-cli" }))).toBe("Ollama, driven by Codex CLI");
   });
 
-  it("says what the limits allow", () => {
-    expect(limitsTitle(agent())).toBe("Edits in the worktree");
-    expect(limitsTitle(agent({ limits: { edit: false, commands: [], web: false } }))).toBe("Read-only");
-    expect(limitsNotes(agent({ limits: { edit: false, commands: ["pnpm test:*", "git diff"], web: true } }))).toEqual([
-      "Reads files. Cannot edit or write anywhere.",
-      "May run: pnpm test:*, git diff",
-      "May search and fetch from the web.",
+  it("says Files, Shell and Web with the line of the file each comes from", () => {
+    expect(limitRows(agent())).toEqual([
+      { label: "Files", value: "May edit", help: "Changes files in the item's worktree.", source: "tools: edit" },
+      { label: "Shell", value: "On", on: true, help: "Runs any command, with your access to files, tools and the network.", source: "shell: true" },
+      { label: "Web", value: "On", on: true, help: "May search the web and open pages.", source: "web: true" },
+    ]);
+  });
+
+  it("says Read-only, shell off and web off in words, with the flag the screen draws a symbol from", () => {
+    expect(limitRows(agent({ limits: { edit: false, shell: false, web: false } }))).toEqual([
+      { label: "Files", value: "Read-only", help: "No edit tool. Files a command writes are thrown away after the step.", source: "tools: read-only" },
+      { label: "Shell", value: "Off", on: false, help: "Runs no commands.", source: "shell: false" },
+      { label: "Web", value: "Off", on: false, help: "No web lookups.", source: "web: false" },
     ]);
   });
 
@@ -49,11 +55,21 @@ describe("agent words", () => {
     expect(rowLine(broken as Extract<typeof broken, { broken: true }>)).toBe("agents/scribe.md · replaces built-in");
   });
 
-  it("says in the limits that an agent that edits on Codex CLI runs any command, and keeps the command list on Claude Code", () => {
-    expect(limitsNotes(agent({ cliId: "codex-cli", limits: { edit: true, commands: [], web: false } }))[1]).toBe("On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network.");
-    expect(limitsNotes(agent({ cliId: "codex-cli", limits: { edit: false, commands: [], web: false } }))[1]).toBe("On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network.");
-    expect(limitsNotes(agent({ limits: { edit: false, commands: [], web: false } }))[1]).toBe("Runs no shell commands of its own.");
-    expect(limitsNotes(agent({ limits: { edit: true, commands: ["pnpm test"], web: false } }))[1]).toBe("May run: pnpm test");
+  it("chips only what is off, and nothing when the shell and the web are on", () => {
+    expect(offChips(agent())).toEqual([]);
+    expect(offChips(agent({ limits: { edit: true, shell: false, web: true } }))).toEqual(["no shell"]);
+    expect(offChips(agent({ limits: { edit: true, shell: true, web: false } }))).toEqual(["no web"]);
+    expect(offChips(agent({ limits: { edit: false, shell: false, web: false } }))).toEqual(["no shell", "no web"]);
+  });
+
+  it("warns for a shell that is off only on Codex CLI", () => {
+    expect(codexShellOff(agent({ cliId: "codex-cli", limits: { edit: true, shell: false, web: true } }))).toBe(true);
+    expect(codexShellOff(agent({ cliId: "codex-cli" }))).toBe(false);
+    expect(codexShellOff(agent({ limits: { edit: true, shell: false, web: true } }))).toBe(false);
+  });
+
+  it("says the same on every AI tool", () => {
+    expect(limitRows(agent({ cliId: "codex-cli" }))).toEqual(limitRows(agent()));
   });
 
   it("names the owner", () => {

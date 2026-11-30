@@ -24,8 +24,8 @@ afterEach(() => {
 });
 
 const ACCESS: Record<string, unknown> = {
-  architect: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change.", edit: false, commands: [], web: false },
-  "local-builder": { name: "Local builder", owner: "repo", repoId: "orders-api", cliId: "claude-code", model: "qwen3-coder:30b", role: "You build in orders-api.", edit: true, commands: ["pnpm test", "docker compose up"], web: true },
+  architect: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change.", edit: false, shell: true, web: false },
+  "local-builder": { name: "Local builder", owner: "repo", repoId: "orders-api", cliId: "claude-code", model: "qwen3-coder:30b", role: "You build in orders-api.", edit: true, shell: true, web: true },
 };
 /** The sample setup where each step's agent carries what the engine resolved for it. */
 const withAccess = {
@@ -35,8 +35,8 @@ const withAccess = {
 
 const LIST = {
   agents: [
-    { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud", limits: { edit: false, commands: [], web: false }, role: "You plan.", roleCut: false, replacesBuiltin: false, owner: { kind: "builtin" }, source: "builtin/architect.md" },
-    { id: "local-builder", name: "Local builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", limits: { edit: true, commands: [], web: false }, role: "You build.", roleCut: false, replacesBuiltin: false, owner: { kind: "repo", repoId: "orders-api" }, source: "orders-api/.tokama/agents/local-builder.md" },
+    { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud", limits: { edit: false, shell: true, web: false }, role: "You plan.", roleCut: false, replacesBuiltin: false, owner: { kind: "builtin" }, source: "builtin/architect.md" },
+    { id: "local-builder", name: "Local builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", limits: { edit: true, shell: true, web: false }, role: "You build.", roleCut: false, replacesBuiltin: false, owner: { kind: "repo", repoId: "orders-api" }, source: "orders-api/.tokama/agents/local-builder.md" },
   ],
   broken: [],
   problems: [],
@@ -98,9 +98,9 @@ describe("agent badge on a list row", () => {
     expect(tip.querySelector(".al-run")?.textContent).toBe("qwen3-coder:30b");
     expect(tip.querySelector(".al-run img")?.getAttribute("alt")).toBe("Claude Code");
     expect([...tip.querySelectorAll(".al-can")].map((el) => [el.textContent, el.hasAttribute("data-extra")])).toEqual([
-      ["edits files", false],
-      ["runs: pnpm test, docker compose up", true],
-      ["web: on", true],
+      ["edits", false],
+      ["runs commands", true],
+      ["web", true],
     ]);
     expect(tip.querySelector(".al-role")?.textContent).toBe("“You build in orders-api.”");
     expect(tip.querySelector(".al-open")?.textContent).toBe("Open in Settings →");
@@ -159,7 +159,7 @@ describe("agent label in the drawer", () => {
     expect($$(".step-where").every((el) => !(el.textContent ?? "").includes("Claude Code"))).toBe(true);
     await focus($$(".step-where .al-button")[2]);
     expect($('[role="tooltip"] .al-owner')?.textContent).toBe("built-in");
-    expect($('[role="tooltip"] .al-may')?.textContent).toContain("reads files only");
+    expect($('[role="tooltip"] .al-may')?.textContent).toContain("reads");
   });
 
   it("closes only the tooltip on the first Escape, and the drawer on the next", async () => {

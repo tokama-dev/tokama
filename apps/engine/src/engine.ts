@@ -44,6 +44,7 @@ import {
   type ResetAgentResult,
   setAgentTool,
   type SetAgentToolResult,
+  type SetAiCliOwnSetupResult,
   type WorkflowRecord,
   type AddRepoResult,
   type UpdateRepoResult,
@@ -141,6 +142,7 @@ import { EngineDiagnostics, isDiagnosticsCommand } from "./diagnostics.js";
 import { isHelperCommand } from "./helpers.js";
 import { listAgents } from "./agents-list.js";
 import { aiClis, modelLists } from "./ai-clis.js";
+import { AI_CLI_SETTINGS_FILE, AiCliSettings } from "./ai-cli-settings.js";
 import { ItemIndex } from "./item-index.js";
 import { boardCounts, COUNTS_BUDGET, groupOf, listPage, nameHits } from "./item-list.js";
 import { type HealthChecks, machineChecks } from "./real/health.js";
@@ -150,7 +152,7 @@ import type { CheckTrials } from "./real/trials.js";
 import { RealEngine, type RealEngineOptions } from "./real/real.js";
 import { SampleEngine } from "./sample/sample.js";
 import { agentTool } from "./real/clis.js";
-import { agentAccessOf, agentsFor, agentsRunCommands, agentToolOf, loadConfig, startProblem, stepProblems } from "./real/config.js";
+import { agentAccessOf, agentsFor, agentToolOf, loadConfig, startProblem, stepProblems, stepWarnings } from "./real/config.js";
 import { sampleAgentAccess } from "./sample/data.js";
 import { sampleModels } from "./sample/models.js";
 import { sampleWorkflowLoads } from "./sample/workflows.js";
@@ -408,6 +410,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   const activity = new ActivityFeed(options.clock ?? systemClock, (latest) => pushActivity(latest));
   const sample = options.sample ? new SampleEngine(store, options.clock ?? systemClock, activity, options.sampleHistory, options.sampleHistoryOnly, (event) => broadcast(event), options.sampleMissingCli) : undefined;
   const runner = options.runner ?? createProcessRunner();
+  // The person's choices per AI CLI. Sample mode keeps them in memory: it never writes the Tokama home.
+  const cliSettings = await AiCliSettings.open(options.home !== undefined && !options.sample ? join(options.home, AI_CLI_SETTINGS_FILE) : undefined, log);
   // Real mode: the engine stores items. Its run loop starts restart recovery at once. If it cannot
   // start, the engine still answers, and its setup says why nothing can run.
   let realFailure: string | undefined;
@@ -424,6 +428,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           runner,
           checks: options.checks ?? machineChecks(runner, options.ghCommand),
           ...(options.runtime !== undefined && { runtime: options.runtime }),
+          ownSetup: (cliId) => cliSettings.ownSetup(cliId),
           ...(options.recoveryGraceMs !== undefined && { recoveryGraceMs: options.recoveryGraceMs }),
           ...(options.ghCommand !== undefined && { ghCommand: options.ghCommand }),
           ...(options.helpers !== undefined && { helpers: options.helpers }),
@@ -627,6 +632,20 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     }
   };
 
+  const isAiCliCommand = (command: Command): command is Extract<Command, { type: "set_ai_cli_own_setup" }> => command.type === "set_ai_cli_own_setup";
+
+  // The switch is saved before the reply, and the agent runtime reads it at each call, so it counts from the next step on.
+  const aiCliCommand = (command: Extract<Command, { type: "set_ai_cli_own_setup" }>): ReplyResult => {
+    if (!aiCliAdapters.some((adapter) => adapter.id === command.cliId)) {
+      return { ok: false, error: { code: "not_found" satisfies CommandErrorCode, message: `Tokama cannot run ${command.cliId} agents, so it has no setting for it.` } };
+    }
+    const saved = cliSettings.setOwnSetup(command.cliId, command.ownSetup);
+    if (!saved.ok) return { ok: false, error: { code: "write_failed" satisfies CommandErrorCode, message: `Tokama could not save the setting: ${saved.error}` } };
+    broadcast({ type: "setup_changed" });
+    log(`${command.ownSetup ? "turned on" : "turned off"} own setup for ${command.cliId}`);
+    return { ok: true, data: { cliId: command.cliId, ownSetup: command.ownSetup } satisfies SetAiCliOwnSetupResult };
+  };
+
   const noHelpers: ReplyResult = { ok: false, error: { code: "not_implemented" satisfies CommandErrorCode, message: "helpers are not built into this engine yet" } };
   const noDiagnostics: ReplyResult = { ok: false, error: { code: "not_implemented" satisfies CommandErrorCode, message: "this engine keeps no diagnostics" } };
 
@@ -662,7 +681,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     const sampleAccess: NonNullable<WorkflowFiles["agentAccess"]> = (workflow, agentId) => (isSample(workflow) ? sampleAgentAccess(agentId) : undefined);
     const sampleTool: NonNullable<WorkflowFiles["agentTool"]> = (workflow, agentId) => {
       const access = isSample(workflow) ? sampleAgentAccess(agentId) : undefined;
-      return access?.cliId === undefined || sample === undefined ? undefined : agentTool({ name: access.name, cliId: access.cliId, limits: { commands: access.commands } }, sample.setup.health.clis);
+      return access?.cliId === undefined || sample === undefined ? undefined : agentTool({ name: access.name, cliId: access.cliId }, sample.setup.health.clis);
     };
     if (options.home === undefined) return { loads: samples, repoPath: () => undefined, agentAccess: sampleAccess, agentTool: sampleTool };
     const config = await loadConfig(options.home);
@@ -670,12 +689,11 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     const loads = config.workflows.map((load) => {
       if (!load.ok) return load;
       const start = startProblem(load.workflow);
-      return { ...load, warnings: [...(start === undefined ? [] : [start]), ...stepProblems(load.workflow, agentsFor(config, load.workflow)), ...load.warnings] };
+      return { ...load, warnings: [...(start === undefined ? [] : [start]), ...stepProblems(load.workflow, agentsFor(config, load.workflow)), ...stepWarnings(load.workflow, agentsFor(config, load.workflow)), ...load.warnings] };
     });
     return {
       loads: [...samples, ...loads],
       repoPath: (id) => config.repos.find((repo) => repo.id === id)?.path,
-      agentsRunCommands: (workflow) => agentsRunCommands(workflow, agentsFor(config, workflow)),
       agentAccess: (workflow, agentId) => sampleAccess(workflow, agentId) ?? agentAccessOf(agentsFor(config, workflow), agentId),
       agentTool: (workflow, agentId) => sampleTool(workflow, agentId) ?? agentToolOf(agentsFor(config, workflow), agentId, clis),
     };
@@ -694,7 +712,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     if (real !== undefined) {
       if (message.kind === "command") {
         const { command } = message;
-        if (!isRepoCommand(command) && !isAgentCommand(command) && !isDiagnosticsCommand(command) && !isHelperCommand(command)) {
+        if (!isRepoCommand(command) && !isAgentCommand(command) && !isAiCliCommand(command) && !isDiagnosticsCommand(command) && !isHelperCommand(command)) {
           const result = await real.command(command);
           return result.ok ? { ok: true, data: result.value } : { ok: false, error: result.error };
         }
@@ -761,6 +779,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       const command = message.command;
       if (isRepoCommand(command)) return repoCommand(command);
       if (isAgentCommand(command)) return agentCommand(command);
+      if (isAiCliCommand(command)) return aiCliCommand(command);
       if (isDiagnosticsCommand(command)) return diagnostics?.command(command) ?? noDiagnostics;
       if (isHelperCommand(command)) {
         if (sample === undefined) return noHelpers;
@@ -881,7 +900,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       case "ai_clis": {
         // The same checks and agents as the setup, so the page and the rest of the app agree.
         const current = real === undefined ? await setup() : await real.setup();
-        return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models })) satisfies AiClisResult };
+        return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models, ownSetup: (cliId) => cliSettings.ownSetup(cliId) })) satisfies AiClisResult };
       }
       case "workflows":
         return { ok: true, data: { workflows: workflowEntries(await workflowFiles()) } satisfies WorkflowsResult };

@@ -21,8 +21,9 @@ function binFolder(): string {
 
 const READY: CliHealth = { cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.331" };
 const NO_MODELS: ModelsOf = async () => ({ problem: "none" });
+const ON = () => true;
 const claudeOf = async (clis: readonly CliHealth[], env: Record<string, string | undefined> = {}, agents: { name: string; cliId: "claude-code" | "codex-cli" | "ollama" }[] = []) => {
-  const result = await aiClis({ clis, agents, env, models: NO_MODELS });
+  const result = await aiClis({ clis, agents, env, models: NO_MODELS, ownSetup: ON });
   const [first] = result.clis;
   if (first === undefined || !first.supported) throw new Error("Claude Code is not supported");
   return first;
@@ -30,7 +31,7 @@ const claudeOf = async (clis: readonly CliHealth[], env: Record<string, string |
 
 describe("aiClis", () => {
   it("lists Claude Code, then Codex CLI, both supported", async () => {
-    const result = await aiClis({ clis: [READY], agents: [], env: {}, models: NO_MODELS });
+    const result = await aiClis({ clis: [READY], agents: [], env: {}, models: NO_MODELS, ownSetup: ON });
     expect(result.clis.map((cli) => [cli.cliId, cli.supported])).toEqual([["claude-code", true], ["codex-cli", true]]);
   });
 
@@ -72,18 +73,18 @@ describe("aiClis", () => {
     const claude = await claudeOf([READY], env);
     expect(claude.envNames).toEqual(expect.arrayContaining(["PATH", "HOME", "USER"]));
     expect(claude.envNames).not.toContain("ANTHROPIC_API_KEY");
-    const text = JSON.stringify(await aiClis({ clis: [READY], agents: [], env, models: NO_MODELS }));
+    const text = JSON.stringify(await aiClis({ clis: [READY], agents: [], env, models: NO_MODELS, ownSetup: ON }));
     for (const secret of ["secret-home-sentinel", "secret-user-sentinel", "sk-secret-key-sentinel", "secret-socket-sentinel", "sk-other-sentinel"]) expect(text).not.toContain(secret);
   });
 
   it("lists Claude Code as not supported when its adapter is removed", async () => {
-    const result = await aiClis({ clis: [READY], agents: [], env: {}, models: NO_MODELS }, []);
+    const result = await aiClis({ clis: [READY], agents: [], env: {}, models: NO_MODELS, ownSetup: ON }, []);
     expect(result.clis.map((cli) => [cli.cliId, cli.supported])).toEqual([["claude-code", false], ["codex-cli", false]]);
   });
 
   it("lists one supported row for each adapter, and no not-supported row for a CLI that has one", async () => {
     const codex: CliHealth = { cliId: "codex-cli", installed: true, loggedIn: false, version: "0.169.0" };
-    const result = await aiClis({ clis: [READY, codex], agents: [{ name: "Reviewer", cliId: "codex-cli" }], env: {}, models: NO_MODELS }, [...aiCliAdapters.filter((adapter) => adapter.id === "claude-code"), fakeAiCli({ name: "Codex CLI" })]);
+    const result = await aiClis({ clis: [READY, codex], agents: [{ name: "Reviewer", cliId: "codex-cli" }], env: {}, models: NO_MODELS, ownSetup: ON }, [...aiCliAdapters.filter((adapter) => adapter.id === "claude-code"), fakeAiCli({ name: "Codex CLI" })]);
     expect(result.clis.map((cli) => [cli.cliId, cli.supported])).toEqual([["claude-code", true], ["codex-cli", true]]);
     expect(result.clis[1]).toMatchObject({ name: "Codex CLI", state: "not_logged_in", version: "0.169.0", loginCommand: "fake-cli login", command: "fake-cli", promptVia: "argument", usedBy: ["Reviewer"] });
   });
@@ -91,7 +92,18 @@ describe("aiClis", () => {
   it("names the adapters the same as the CLIs it lists without one", async () => {
     expect(aiCliAdapters.map((adapter) => adapter.id)).toEqual(["claude-code", "codex-cli"]);
     for (const adapter of aiCliAdapters) expect(adapter).toMatchObject(KNOWN[adapter.id as keyof typeof KNOWN]);
-    expect((await aiClis({ clis: [], agents: [], env: {}, models: NO_MODELS }, [])).clis).toEqual([{ supported: false, cliId: "claude-code", ...KNOWN["claude-code"] }, { supported: false, cliId: "codex-cli", ...KNOWN["codex-cli"] }]);
+    expect((await aiClis({ clis: [], agents: [], env: {}, models: NO_MODELS, ownSetup: ON }, [])).clis).toEqual([{ supported: false, cliId: "claude-code", ...KNOWN["claude-code"] }, { supported: false, cliId: "codex-cli", ...KNOWN["codex-cli"] }]);
+  });
+
+  it("lists each CLI's own setup switch and the paths it reads", async () => {
+    const [claude, codex] = (await aiClis({ clis: [READY], agents: [], env: {}, models: NO_MODELS, ownSetup: (cliId) => cliId !== "codex-cli" })).clis;
+    expect(claude).toMatchObject({ ownSetup: true, ownSetupPaths: ["~/.claude/"] });
+    expect(codex).toMatchObject({ ownSetup: false, ownSetupPaths: ["~/.codex/config.toml"] });
+  });
+
+  it("lists no paths for an adapter that names none", async () => {
+    const [row] = (await aiClis({ clis: [], agents: [], env: {}, models: NO_MODELS, ownSetup: ON }, [fakeAiCli()])).clis;
+    expect(row).toMatchObject({ ownSetup: true, ownSetupPaths: [] });
   });
 
   it("caps the names under a CLI at the schema's limit", async () => {
@@ -101,7 +113,7 @@ describe("aiClis", () => {
 
   it("lists the models of each CLI with the default, or the reason there are none", async () => {
     const models: ModelsOf = async (adapter) => (adapter.id === "claude-code" ? { models: [{ id: "opus", label: "Opus" }, { id: "sonnet" }], defaultModel: "sonnet" } : { problem: "Codex CLI did not answer." });
-    const [claude, codex] = (await aiClis({ clis: [READY], agents: [], env: {}, models })).clis;
+    const [claude, codex] = (await aiClis({ clis: [READY], agents: [], env: {}, models, ownSetup: ON })).clis;
     expect(claude).toMatchObject({ models: [{ id: "opus", label: "Opus" }, { id: "sonnet" }], defaultModel: "sonnet" });
     expect(claude).not.toHaveProperty("modelsProblem");
     expect(codex).toMatchObject({ models: [], modelsProblem: "Codex CLI did not answer." });

@@ -7,7 +7,7 @@ import { readClaudePlanCache, requestClaudePlan } from "./plan-usage.js";
 import { createClaudeCodeRuntime } from "./runtime.js";
 import { scanClaudeLogs } from "./session-logs.js";
 import { claudeCodeStatus, LOGIN_COMMAND } from "./status.js";
-import { SHELL_CALLS_FROM, UPDATE_COMMAND } from "./version.js";
+import { UPDATE_COMMAND } from "./version.js";
 
 export const claudeCodeAdapter: AiCliAdapter = {
   kind: "ai-cli",
@@ -16,9 +16,7 @@ export const claudeCodeAdapter: AiCliAdapter = {
   description: "Coding agent CLI from Anthropic. Reads code, edits files, runs commands.",
   loginCommand: LOGIN_COMMAND,
   updateCommand: UPDATE_COMMAND,
-  minimumVersion: SHELL_CALLS_FROM,
-  // Only a call with a command list runs inside the sandbox and needs the newer version.
-  healthProblemStopsOnlyCommands: true,
+  ownSetupPaths: ["~/.claude/"],
   createRuntime: (options) => createClaudeCodeRuntime(options),
   status: (options) => claudeCodeStatus(options),
   launch: claudeCodeLaunch,

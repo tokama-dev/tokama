@@ -77,7 +77,7 @@ const NETWORK_FILES: Record<string, readonly RowId[]> = {
 };
 const NETWORK_CODE = /electron-updater|\bfetch\(|netSession|net\.request|http\.request|https\.request|from "(node:)?https?"|postGzipJson|\bWebSocket\b|from "(node:)?(tls|dgram|dns)"/;
 /** Files that use `node:net`, which is raw TCP: each only opens the engine's own local socket. */
-const LOCAL_SOCKET_FILES = new Set(["packages/client/src/client.ts", "apps/engine/src/engine.ts", "packages/core/src/kernel/process/own-engine.ts", "packages/core/src/adapters/agent/codex-cli/support.ts"]);
+const LOCAL_SOCKET_FILES = new Set(["packages/client/src/client.ts", "apps/engine/src/engine.ts", "packages/core/src/kernel/process/own-engine.ts"]);
 
 describe("every file that makes a network call", () => {
   it("is one of the files pinned to a row", () => {
@@ -135,8 +135,6 @@ const STARTS_PROCESSES: Record<string, RowId | string> = {
   "packages/core/src/adapters/agent/claude-code/runtime.ts": "agent_calls",
   "packages/core/src/adapters/agent/claude-code/plan-usage.ts": "plan_limits",
   "packages/core/src/adapters/agent/claude-code/status.ts": "login_ai",
-  "packages/core/src/adapters/agent/claude-code/version.ts": "runs `claude --version`, which reads no network",
-  "packages/core/src/adapters/agent/claude-code/git-exclude.ts": "a local git command",
   "packages/core/src/adapters/agent/codex-cli/runtime.ts": "agent_calls",
   "packages/core/src/adapters/agent/codex-cli/status.ts": "login_ai",
   "packages/core/src/adapters/agent/codex-cli/version.ts": "runs `codex --version`, which reads no network",

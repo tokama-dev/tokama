@@ -8,7 +8,7 @@
 export { ENV_ALLOWLIST, buildEnv } from "./env.js";
 export { resolveToolsPath, type LoginPathDeps, type ToolsPath, type ToolsPathSource } from "./login-path.js";
 export { pidAlive, readPidFile, type PidFile } from "./pid-file.js";
-export { findOnPath } from "./which.js";
+export { findCli, findOnPath } from "./which.js";
 export { posixTree } from "./posix.js";
 export { interruptTree, signalPid, type InterruptOptions, type InterruptOutcome, type InterruptSignal } from "./interrupt.js";
 export {

@@ -5,7 +5,6 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { rulePrefixes } from "../../kernel/command-policy/index.js";
 import { errnoCode } from "../../kernel/errno/index.js";
 import type { ToolLimits } from "../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
@@ -46,7 +45,7 @@ const AgentFileSchema = z
     driven_by: z.enum(DRIVERS).optional(),
     model: text(100).refine((model) => !model.startsWith("-") && !/\s/.test(model), "must be a model name: no spaces, not starting with '-'"),
     tools: z.enum(["read-only", "edit"]),
-    commands: z.array(z.string().refine((rule) => rulePrefixes([rule]).length > 0, "has no command words")).optional(),
+    shell: z.boolean().optional(),
     web: z.boolean().optional(),
     icon: z
       .string()
@@ -63,6 +62,7 @@ const AgentFileSchema = z
   });
 
 const FENCE = /^---[ \t]*$/;
+const COMMANDS_REMOVED = "`commands:` is no longer read. Use `shell: true` or `shell: false`.";
 
 /** Parses one agent file's text. `file` is the name problems show; `id` comes from the file name. */
 export function parseAgentFile(content: string, id: AgentId, owner: AgentOwner, file: string): Result<Agent, ConfigProblem[]> {
@@ -73,7 +73,11 @@ export function parseAgentFile(content: string, id: AgentId, owner: AgentOwner, 
   const close = lines.findIndex((line, index) => index > 0 && FENCE.test(line));
   if (close === -1) return err([{ file, line: 1, message: "the settings at the top are never closed: add a '---' line after them" }]);
 
-  const parsed = parseYaml(AgentFileSchema, lines.slice(1, close).join("\n"), file, 2);
+  const settings = lines.slice(1, close);
+  // A file written for the old command list gets one clear line, not a list of unknown keys.
+  const old = settings.findIndex((line) => /^commands\s*:/.test(line));
+  if (old !== -1) return err([{ file, line: old + 2, message: COMMANDS_REMOVED }]);
+  const parsed = parseYaml(AgentFileSchema, settings.join("\n"), file, 2);
   if (!parsed.ok) return parsed;
   const front = parsed.value;
   return ok({
@@ -82,7 +86,7 @@ export function parseAgentFile(content: string, id: AgentId, owner: AgentOwner, 
     cliId: front.runs_on,
     ...(front.driven_by === undefined ? {} : { drivenBy: front.driven_by }),
     model: front.model,
-    limits: { edit: front.tools === "edit", commands: front.commands ?? [], web: front.web ?? false },
+    limits: { edit: front.tools === "edit", shell: front.shell ?? true, web: front.web ?? true },
     ...(front.icon === undefined ? {} : { icon: front.icon }),
     role: lines.slice(close + 1).join("\n").trim(),
     owner,
@@ -100,7 +104,7 @@ tools: read-only
 icon: compass
 ---
 You are Architect. Plan the change the task asks for before anyone edits code.
-Read the task and the code around it. Do not write or change any file.
+Read the task and the code around it. You may run commands to learn how the code behaves, for example its tests. Do not write or change any file; Tokama throws away anything a command writes.
 List the files to change, the tests to add and the risks, in a short plan the engineer can approve.
 `,
   builder: `---
@@ -114,7 +118,7 @@ icon: hammer
 You are Builder. Make the change the task asks for, in this worktree only.
 Read the code around the change first and follow the repo's conventions.
 Keep the diff small: no unrelated refactors, renames or reformatting.
-Add or update tests for what you change.
+Add or update tests for what you change, and run the repo's tests and checks yourself before you finish.
 Do not commit, push or change git settings; Tokama runs the checks and commits.
 `,
   reviewer: `---
@@ -125,8 +129,8 @@ model: opus
 tools: read-only
 icon: eye
 ---
-You are Reviewer. Review a change you did not write. Do not edit any file.
-Judge the raw diff and the check output, not the builder's account of its work.
+You are Reviewer. Review a change you did not write. Do not edit any file; Tokama throws away anything a command writes.
+Judge the raw diff and the check output, not the builder's account of its work. You may run \`git diff\` and the repo's tests to check it.
 Look for wrong behaviour, missing tests and weakened assertions.
 Say whether the change is ready or needs changes, and give a file and line for each note.
 `,
@@ -138,6 +142,8 @@ name: Helper
 runs_on: claude-code
 model: haiku
 tools: read-only
+shell: false
+web: false
 ---
 `,
 };

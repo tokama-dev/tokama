@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentCallRequest, ToolLimits } from "../../../kernel/ports/index.js";
-import { CREDENTIAL_PATHS } from "../../../kernel/sandbox/index.js";
-import { buildArgs, COMMAND_LIST_PROBLEM, forbiddenIn, PLAIN_PROBLEM, profileOverrides } from "./args.js";
+import { buildArgs, forbiddenIn, PLAIN_PROBLEM, profileOverrides, SHELL_OFF_WARNING } from "./args.js";
 
 const request = (extra: Partial<AgentCallRequest> = {}): AgentCallRequest => ({ model: "gpt-6.2-sol", prompt: "p", cwd: "/work/repo", ...extra });
 const argv = (extra: Partial<AgentCallRequest> = {}, options = {}): string[] => {
@@ -15,75 +14,108 @@ const setting = (args: readonly string[], key: string): string | undefined => {
   return at < 0 ? undefined : args[at]?.slice(key.length + 1);
 };
 
+const FULL: ToolLimits = { edit: true, shell: true, web: true };
+const NONE: ToolLimits = { edit: false, shell: false, web: false };
+
 describe("buildArgs", () => {
-  it("builds the fixed headless call: no daemon, no user or repo config, strict, JSON events, the prompt on stdin", () => {
-    const args = argv();
-    expect(args.slice(0, 3)).toEqual(["--no-daemon", "exec", "--disable"]);
-    expect(args.at(-1)).toBe("-");
-    for (const flag of ["--ignore-user-config", "--ignore-rules", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--json", "--cd=/work/repo", "--model=gpt-6.2-sol"]) {
-      expect(args).toContain(flag);
+  it("builds the exact argv of an editing step with a shell and the web, with the person's own setup", () => {
+    expect(argv({ limits: FULL }, { tokamaHome: "/home/northwind-dev/.tokama", closedDirs: ["/run/engine"] })).toEqual([
+      "--no-daemon",
+      "exec",
+      "--disable",
+      "daemon_auto_start",
+      "--disable",
+      "multi_agent",
+      "--disable",
+      "network_proxy",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "--strict-config",
+      "--json",
+      "--cd=/work/repo",
+      "--model=gpt-6.2-sol",
+      "-c",
+      'approval_policy="never"',
+      "-c",
+      'approvals_reviewer="user"',
+      "-c",
+      'default_permissions="tokama"',
+      "-c",
+      'permissions.tokama.extends=":workspace"',
+      "-c",
+      'permissions.tokama.filesystem={"/home/northwind-dev/.tokama"="none","/run/engine"="none",":slash_tmp"="read"}',
+      "-c",
+      "permissions.tokama.network.enabled=true",
+      "-c",
+      'web_search="live"',
+      "-",
+    ]);
+  });
+
+  it("gives a step with the shell off the same argv as one with it on: Codex CLI cannot take its shell away", () => {
+    for (const limits of [NONE, { edit: true, shell: false, web: true }, { edit: false, shell: false, web: true }]) {
+      const off = argv({ limits });
+      expect(off).toEqual(argv({ limits: { ...limits, shell: true } }));
+      expect(setting(off, "permissions.tokama.extends")).toBe('":workspace"');
+      expect(setting(off, "permissions.tokama.network.enabled")).toBe("true");
     }
+    expect(argv()).toEqual(argv({ limits: { edit: false, shell: true, web: false } }));
+    expect(SHELL_OFF_WARNING).toBe("Codex CLI can't turn its shell off. This agent will run with shell on.");
+  });
+
+  it("follows the web limit, and the shell on gives the workspace profile with the network", () => {
+    const shellOnly = argv({ limits: { edit: false, shell: true, web: false } });
+    expect(setting(shellOnly, "permissions.tokama.extends")).toBe('":workspace"');
+    expect(setting(shellOnly, "permissions.tokama.network.enabled")).toBe("true");
+    expect(setting(shellOnly, "web_search")).toBe('"disabled"');
+    const withWeb = argv({ limits: { edit: true, shell: true, web: true } });
+    expect(setting(withWeb, "web_search")).toBe('"live"');
+  });
+
+  it("drops the setup flags and settings of the old launch", () => {
+    const args = argv({ limits: FULL });
+    for (const flag of ["--ignore-rules", "--ignore-user-config"]) expect(args).not.toContain(flag);
     const disabled = args.flatMap((word, i) => (args[i - 1] === "--disable" ? [word] : []));
-    expect(disabled).toEqual(["daemon_auto_start", "hooks", "multi_agent", "network_proxy"]);
-    expect(setting(args, "approval_policy")).toBe('"never"');
-    expect(setting(args, "approvals_reviewer")).toBe('"user"');
-    expect(setting(args, "project_doc_max_bytes")).toBe("0");
-    expect(setting(args, "allow_login_shell")).toBe("false");
-    expect(setting(args, "default_permissions")).toBe('"tokama"');
-  });
-
-  it("gives a read-only step the read-only profile, no network, no web, and the secret paths closed", () => {
-    const args = argv();
-    expect(setting(args, "permissions.tokama.extends")).toBe('":read-only"');
-    expect(setting(args, "permissions.tokama.network.enabled")).toBe("false");
-    expect(setting(args, "web_search")).toBe('"disabled"');
+    expect(disabled).toEqual(["daemon_auto_start", "multi_agent", "network_proxy"]);
+    for (const key of ["project_doc_max_bytes", "allow_login_shell"]) expect(setting(args, key)).toBeUndefined();
     const filesystem = setting(args, "permissions.tokama.filesystem") ?? "";
-    expect(filesystem).toContain('"~/.ssh"="none"');
-    expect(filesystem).toContain('"~/.tokama"="none"');
-    expect(filesystem).toContain('":workspace_roots"={"**/*.env"="none","**/.env.*"="none","**/.envrc"="none","**/.env/**"="none","**/.npmrc"="none","**/.pypirc"="none"}');
-    expect(filesystem).toContain('"glob_scan_max_depth"=16');
-    expect(filesystem).not.toContain("slash_tmp");
-    for (const path of CREDENTIAL_PATHS) expect(filesystem).toContain(`"${path}"="none"`);
+    expect(filesystem).not.toContain("~/.ssh");
+    expect(filesystem).not.toContain("*.env");
+    expect(filesystem).not.toContain(":workspace_roots");
+    // `/tmp` is read-only: the engine's temp files are there on Linux, and only the call's own TMPDIR is writable.
+    expect(filesystem).toContain('":slash_tmp"="read"');
   });
 
-  it("gives an editing step the workspace profile with /tmp read-only, still without network", () => {
-    const args = argv({ limits: { edit: true, commands: [], web: false } });
-    expect(setting(args, "permissions.tokama.extends")).toBe('":workspace"');
-    expect(setting(args, "permissions.tokama.filesystem")).toContain('":slash_tmp"="read"');
-    expect(setting(args, "permissions.tokama.filesystem")).not.toContain(":tmpdir");
-    expect(setting(args, "permissions.tokama.network.enabled")).toBe("false");
+  it("leaves /tmp to the profile of a step without a shell, which has no write access to it anyway", () => {
+    const profile = profileOverrides({ shell: false }, { tokamaHome: "/home/u/.tokama" });
+    if (!profile.ok) throw new Error("not built");
+    expect(setting(profile.value, "permissions.tokama.filesystem")).toBe('{"/home/u/.tokama"="none"}');
   });
 
-  it("turns web search on only for a step with web", () => {
-    expect(setting(argv({ limits: { edit: false, commands: [], web: true } }), "web_search")).toBe('"live"');
-    expect(setting(argv(), "web_search")).toBe('"disabled"');
+  it("adds --ignore-user-config only when the person's own setup is off", () => {
+    expect(argv({ limits: FULL })).not.toContain("--ignore-user-config");
+    expect(argv({ limits: FULL }, { ownSetup: true })).not.toContain("--ignore-user-config");
+    const off = argv({ limits: FULL }, { ownSetup: false });
+    expect(off).toContain("--ignore-user-config");
+    // The flag sits with the other headless flags, before the model and the permission settings.
+    expect(off.indexOf("--ignore-user-config")).toBeLessThan(off.indexOf("--model=gpt-6.2-sol"));
+    expect(off).not.toContain("--ignore-rules");
   });
 
   it("closes Tokama's folder and the given folders once each, even when a path is listed twice", () => {
     const args = argv({}, { tokamaHome: "/home/u/.tokama", closedDirs: ["/run/engine", "/home/u/.tokama", "~/.ssh"] });
     const filesystem = setting(args, "permissions.tokama.filesystem") ?? "";
-    expect(filesystem).toContain('"/home/u/.tokama"="none"');
-    expect(filesystem).toContain('"/run/engine"="none"');
-    expect(filesystem.match(/"\/home\/u\/\.tokama"=/g)).toHaveLength(1);
-    expect(filesystem.match(/"~\/\.ssh"=/g)).toHaveLength(1);
+    expect(filesystem).toBe('{"/home/u/.tokama"="none","/run/engine"="none","~/.ssh"="none",":slash_tmp"="read"}');
   });
 
-  it("closes the environment files of the repo the working directory lies in, as absolute patterns", () => {
-    const filesystem = setting(argv({}, { envRoots: ["/repos/orders-api"] }), "permissions.tokama.filesystem") ?? "";
-    for (const pattern of ["**/*.env", "**/.env.*", "**/.envrc", "**/.env/**", "**/.npmrc"]) expect(filesystem).toContain(`"/repos/orders-api/${pattern}"="none"`);
+  it("closes ~/.tokama by default", () => {
+    expect(setting(argv(), "permissions.tokama.filesystem")).toBe('{"~/.tokama"="none",":slash_tmp"="read"}');
   });
 
-  it("closes a read-only root inside the working folder to writes when the step edits, and only then", () => {
-    const edit = { limits: { edit: true, commands: [], web: false } };
-    expect(setting(argv(edit, { readOnlyRoots: ["/work/repo/vendor/shared"] }), "permissions.tokama.filesystem")).toContain('"/work/repo/vendor/shared"="read"');
-    expect(setting(argv({}, { readOnlyRoots: ["/work/repo/vendor/shared"] }), "permissions.tokama.filesystem")).not.toContain("vendor/shared");
-    expect(buildArgs(request(edit), { readOnlyRoots: ["/work/repo/a[1]"] })).toEqual({ ok: false, error: expect.stringContaining("cannot be closed to writes") });
-    expect(buildArgs(request(edit), { readOnlyRoots: ["vendor"] }).ok).toBe(false);
-  });
-
-  it("refuses a closed folder or repo folder with a glob character, which Codex would read as a pattern", () => {
-    expect(buildArgs(request(), { closedDirs: ["/run/engine[1]"] }).ok).toBe(false);
-    expect(buildArgs(request(), { envRoots: ["/repos/a*b"] })).toEqual({ ok: false, error: expect.stringContaining("glob character") });
+  it("refuses a closed folder with a glob character, which Codex would read as a pattern", () => {
+    for (const closedDirs of [["/run/engine[1]"], ["/run/en*gine"], ["/run/engine?"], ["/run/{a,b}"]]) {
+      expect(buildArgs(request(), { closedDirs })).toEqual({ ok: false, error: expect.stringContaining("glob character") });
+    }
     expect(buildArgs(request(), { tokamaHome: "/home/u/{x}/.tokama" }).ok).toBe(false);
   });
 
@@ -116,42 +148,37 @@ describe("buildArgs", () => {
     expect(PLAIN_PROBLEM).toBe("Helpers can't run on Codex CLI yet: it always gives the model a shell.");
     expect(buildArgs(request({ plain: false })).ok).toBe(true);
   });
-
-  it("refuses an agent with a list of commands, with the reason a person reads", () => {
-    for (const edit of [false, true]) {
-      expect(buildArgs(request({ limits: { edit, commands: ["npm test:*"], web: false } }))).toEqual({ ok: false, error: COMMAND_LIST_PROBLEM });
-    }
-    expect(COMMAND_LIST_PROBLEM).toMatch(/^Codex CLI can't limit commands to a list/);
-  });
 });
 
 describe("what no call ever passes", () => {
   const FORBIDDEN_FLAGS = ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--approve-for-me", "--trust", "--add-dir", "--yolo", "--full-auto", "-s", "--sandbox", "-a", "--ask-for-approval", "-p", "--profile"];
 
   const limitsList: ToolLimits[] = [];
-  for (const edit of [false, true]) for (const web of [false, true]) limitsList.push({ edit, commands: [], web });
+  for (const edit of [false, true]) for (const web of [false, true]) limitsList.push({ edit, shell: true, web });
   const roles = [undefined, "", "plain role", "mentions --dangerously-bypass-approvals-and-sandbox, -s danger-full-access and sandbox_mode"];
 
   it("never has a forbidden flag, a second sandbox, a trusted folder or danger-full-access in any call", () => {
     let calls = 0;
     for (const limits of limitsList) {
       for (const role of roles) {
-        const args = argv({ limits, ...(role !== undefined && { role }) }, { closedDirs: ["/run/engine"] });
-        calls++;
-        for (const [i, word] of args.entries()) {
-          // The role is a value of `-c developer_instructions=...`; it is text, never a flag.
-          if (word.startsWith("developer_instructions=")) continue;
-          expect(FORBIDDEN_FLAGS).not.toContain(word.split("=")[0]);
-          expect(word).not.toMatch(/^--dangerously/);
-          expect(word).not.toContain("danger-full-access");
-          if (args[i - 1] === "-c") expect(word).not.toMatch(/^(?:sandbox_mode|sandbox_workspace_write|projects|trust_level|profile)\b/);
+        for (const ownSetup of [true, false]) {
+          const args = argv({ limits, ...(role !== undefined && { role }) }, { closedDirs: ["/run/engine"], ownSetup });
+          calls++;
+          for (const [i, word] of args.entries()) {
+            // The role is a value of `-c developer_instructions=...`; it is text, never a flag.
+            if (word.startsWith("developer_instructions=")) continue;
+            expect(FORBIDDEN_FLAGS).not.toContain(word.split("=")[0]);
+            expect(word).not.toMatch(/^--dangerously/);
+            expect(word).not.toContain("danger-full-access");
+            if (args[i - 1] === "-c") expect(word).not.toMatch(/^(?:sandbox_mode|sandbox_workspace_write|projects|trust_level|profile)\b/);
+          }
+          // Every override is a `-c` followed by exactly its value.
+          expect(args.filter((word) => word === "-c").length).toBe(args.filter((word, i) => args[i - 1] === "-c" && /^[a-z_.]+=/.test(word)).length);
+          expect(forbiddenIn(args)).toBeUndefined();
         }
-        // Every override is a `-c` followed by exactly its value.
-        expect(args.filter((word) => word === "-c").length).toBe(args.filter((word, i) => args[i - 1] === "-c" && /^[a-z_.]+=/.test(word)).length);
-        expect(forbiddenIn(args)).toBeUndefined();
       }
     }
-    expect(calls).toBe(4 * 4);
+    expect(calls).toBe(4 * 4 * 2);
   });
 
   it("has a guard behind the argument groups that names any forbidden flag or setting in an argv", () => {
@@ -171,25 +198,38 @@ describe("what no call ever passes", () => {
     expect(forbiddenIn(["exec", "-c", 'default_permissions="tokama"'])).toBeUndefined();
     expect(forbiddenIn(["exec", "-c", 'permissions.tokama.extends=":danger-full-access"'])).toBe("permissions.tokama.extends");
     expect(forbiddenIn(["exec", "-c", 'permissions.other.extends=""'])).toBe("permissions.other.extends");
-    expect(forbiddenIn(["exec", "-c", "permissions.tokama.network.enabled=true"])).toBe("permissions.tokama.network.enabled");
-    expect(forbiddenIn(["exec", "-c", 'permissions.tokama.extends=":workspace"', "-c", "permissions.tokama.network.enabled=false"])).toBeUndefined();
     expect(forbiddenIn(["exec", "-c", 'permissions.tokama.filesystem={":root"="write"}'])).toBe("permissions.tokama.filesystem");
     expect(forbiddenIn(["exec", "-c", 'permissions.tokama.filesystem={"~"="read","~/.ssh"="none"}'])).toBe("permissions.tokama.filesystem");
     expect(forbiddenIn(["exec", "-c", 'permissions.tokama.filesystem={"/run/tmp/x"="write","~/.ssh"="none"}'])).toBeUndefined();
     expect(forbiddenIn(["exec", "-sdanger-full-access"])).toBe("-sdanger-full-access");
     expect(forbiddenIn(["exec", "-pwork"])).toBe("-pwork");
   });
+
+  it("accepts network.enabled in both values, since a step with a shell has the network", () => {
+    expect(forbiddenIn(["exec", "-c", "permissions.tokama.network.enabled=true"])).toBeUndefined();
+    expect(forbiddenIn(["exec", "-c", "permissions.tokama.network.enabled=false"])).toBeUndefined();
+    expect(forbiddenIn(["exec", "-c", 'permissions.tokama.extends=":workspace"', "-c", "permissions.tokama.network.enabled=true"])).toBeUndefined();
+  });
 });
 
 describe("profileOverrides", () => {
   it("is the permission part of the call, to run a command under the same rules", () => {
-    const edit = profileOverrides({ edit: true });
-    const read = profileOverrides({ edit: false });
-    if (!edit.ok || !read.ok) throw new Error("not built");
-    expect(setting(read.value, "permissions.tokama.extends")).toBe('":read-only"');
-    expect(setting(edit.value, "permissions.tokama.extends")).toBe('":workspace"');
-    expect(setting(edit.value, "default_permissions")).toBe('"tokama"');
-    const full = argv({ limits: { edit: true, commands: [], web: false } });
-    for (const word of edit.value) expect(full).toContain(word);
+    const shell = profileOverrides({ shell: true });
+    const noShell = profileOverrides({ shell: false });
+    if (!shell.ok || !noShell.ok) throw new Error("not built");
+    expect(setting(noShell.value, "permissions.tokama.extends")).toBe('":read-only"');
+    expect(setting(noShell.value, "permissions.tokama.network.enabled")).toBe("false");
+    expect(setting(shell.value, "permissions.tokama.extends")).toBe('":workspace"');
+    expect(setting(shell.value, "permissions.tokama.network.enabled")).toBe("true");
+    expect(setting(shell.value, "default_permissions")).toBe('"tokama"');
+    const full = argv({ limits: { edit: true, shell: true, web: false } });
+    for (const word of shell.value) expect(full).toContain(word);
+  });
+
+  it("closes the same folders as the call", () => {
+    const options = { tokamaHome: "/home/u/.tokama", closedDirs: ["/run/engine"] };
+    const profile = profileOverrides({ shell: true }, options);
+    if (!profile.ok) throw new Error("not built");
+    expect(setting(profile.value, "permissions.tokama.filesystem")).toBe('{"/home/u/.tokama"="none","/run/engine"="none",":slash_tmp"="read"}');
   });
 });

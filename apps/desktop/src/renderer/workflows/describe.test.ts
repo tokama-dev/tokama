@@ -2,7 +2,7 @@ import { parseQueryResult, ROUND_TRIPS as ENGINE_ROUND_TRIPS, type WorkflowStepV
 import { describe, expect, it } from "vitest";
 import { setup } from "../testing/sample.js";
 import { builtinEntry, flakyDetail, flakyEntry, planAndBuild, planDetail } from "../testing/workflows.js";
-import { accessNote, andList, commandsOf, budgetText, FINISH, placeOf, retryWords, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
+import { accessNote, andList, budgetText, FINISH, placeOf, retryWords, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
 import { ROUND_TRIPS } from "./limits.js";
 
 const agents = setup.agents;
@@ -32,18 +32,10 @@ describe("stepFacts", () => {
 
   it("takes what the agent may do from the step, and leaves it out when the engine did not say", () => {
     const [first, second, third] = stepFacts(planAndBuild, agents);
-    expect(first!.agent).toMatchObject({ access: { edit: false, commands: [], role: "You plan the change and name the files it touches.", owner: "builtin" }, model: "opus", runsOn: "cloud" });
-    expect(second!.agent).toMatchObject({ access: { edit: true, commands: ["pnpm test"] }, runsOn: "local" });
+    expect(first!.agent).toMatchObject({ access: { edit: false, shell: true, role: "You plan the change and name the files it touches.", owner: "builtin" }, model: "opus", runsOn: "cloud" });
+    expect(second!.agent).toMatchObject({ access: { edit: true, shell: true }, runsOn: "local" });
     expect(third!.agent.access).toBeUndefined();
     expect(first!.agent.target).toEqual({ id: "architect", owner: "builtin", repoId: undefined });
-  });
-
-  it("lists the commands the agents may run once, and says nothing when no agent was resolved", () => {
-    expect(commandsOf(stepFacts(planAndBuild, agents))).toEqual(["pnpm test"]);
-    const twice = { steps: [build, { ...build, id: "again" }] } as unknown as WorkflowView;
-    expect(commandsOf(stepFacts(twice, agents))).toEqual(["pnpm test"]);
-    expect(commandsOf(stepFacts({ steps: [review] }, agents))).toBeUndefined();
-    expect(commandsOf(stepFacts({ steps: [plan] }, agents))).toEqual([]);
   });
 
   it.each([
@@ -109,7 +101,7 @@ describe("usesOf", () => {
   it("lists repos and connections with the steps that use them", () => {
     const workflow = {
       ...planAndBuild,
-      uses: { repos: { picked: "read", named: [{ repoId: "orders-api", access: "edit" }] }, connections: [{ connectionId: "app-insights-prod", access: "query" }, { connectionId: "gone", access: "read" }], commands: [] as string[] },
+      uses: { repos: { picked: "read", named: [{ repoId: "orders-api", access: "edit" }] }, connections: [{ connectionId: "app-insights-prod", access: "query" }, { connectionId: "gone", access: "read" }] },
       steps: [{ ...plan, connections: [{ connectionId: "app-insights-prod", access: "query" }] }, build],
     } as WorkflowView;
     expect(usesOf(workflow, setup.connections as never)).toEqual({
@@ -126,27 +118,18 @@ describe("usesOf", () => {
 });
 
 describe("accessNote", () => {
-  const uses = (picked: "read" | "edit" | undefined, named: { repoId: string; access: "read" | "edit" }[] = [], commands: string[] = []) =>
-    ({ uses: { repos: { picked, named }, connections: [], commands } }) as unknown as WorkflowView;
+  const uses = (picked: "read" | "edit" | undefined, named: { repoId: string; access: "read" | "edit" }[] = []) =>
+    ({ uses: { repos: { picked, named }, connections: [] } }) as unknown as WorkflowView;
   it("follows the picked repo, as the engine does: read-only for read, changes code for edit", () => {
-    expect(accessNote(uses("read"), false)).toBe("read-only");
-    expect(accessNote(uses("edit"), false)).toBe("changes code");
+    expect(accessNote(uses("read"))).toBe("read-only");
+    expect(accessNote(uses("edit"))).toBe("changes code");
     // The engine works only in the picked repo, so a named edit repo does not change the answer.
-    expect(accessNote(uses("read", [{ repoId: "billing-api", access: "edit" }]), false)).toBe("read-only");
+    expect(accessNote(uses("read", [{ repoId: "billing-api", access: "edit" }]))).toBe("read-only");
   });
 
-  it("makes no read-only promise when a step's agent may run commands", () => {
-    expect(accessNote(uses("read"), true)).toBeUndefined();
-    expect(accessNote(uses("edit"), true)).toBe("changes code");
-  });
-
-  it("ignores the commands the workflow lists: its agents never get them", () => {
-    expect(accessNote(uses("read", [], ["node"]), false)).toBe("read-only");
-  });
-
-  it("makes no promise when the engine does not say", () => {
-    expect(accessNote(uses("read"), undefined)).toBeUndefined();
-    expect(accessNote(uses("edit"), undefined)).toBe("changes code");
+  it("means 'commits nothing': read-only holds although the agents run commands", () => {
+    expect(planAndBuild.steps.some((step) => step.agentAccess?.shell === true)).toBe(true);
+    expect(accessNote(uses("read"))).toBe("read-only");
   });
 });
 

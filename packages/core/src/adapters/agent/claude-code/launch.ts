@@ -2,7 +2,6 @@
 // uses (`argGroups`, the env allowlist), with placeholders where a step supplies the value, so the
 // text cannot drift from what runs. Holds no values: not a role, not a settings path, not an env value.
 import { ENV_ALLOWLIST } from "../../../kernel/process/index.js";
-import { READ_ONLY } from "../../../kernel/ports/index.js";
 import { argGroups } from "./args.js";
 import { CLAUDE_CODE_COMMAND } from "./command.js";
 import { LOGIN_COMMAND } from "./status.js";
@@ -12,7 +11,7 @@ export interface ClaudeCodeLaunch {
   readonly command: string;
   readonly headlessArgs: readonly string[];
   readonly modelArgs: readonly string[];
-  /** For a read-only step. A step that may edit, run commands or use the web adds tools and rules. */
+  /** For a step that edits, runs commands and uses the web. A step that may do less denies the rest by name. */
   readonly permissionArgs: readonly string[];
   /** The step's prompt goes to standard input; the agent's role is an argument. */
   readonly promptVia: "stdin";
@@ -23,7 +22,7 @@ export interface ClaudeCodeLaunch {
 }
 
 export function claudeCodeLaunch(): ClaudeCodeLaunch {
-  const groups = argGroups({ model: "{model}", prompt: "", cwd: "", role: "{role}", limits: READ_ONLY });
+  const groups = argGroups({ model: "{model}", prompt: "", cwd: "", role: "{role}", limits: { edit: true, shell: true, web: true } }, { closedDirs: [] });
   // The sample request is fixed and valid.
   if (!groups.ok) throw new Error(groups.error);
   return {

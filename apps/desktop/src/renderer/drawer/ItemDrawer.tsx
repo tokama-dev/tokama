@@ -51,7 +51,6 @@ import { Button, CloseButton } from "../ui/Button.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { AgentChip, ToolMark } from "../ui/agent.js";
-import { CodexNote, showsCodexNote } from "../ui/CodexNote.js";
 import { Section } from "../ui/Section.js";
 import { Tabs } from "../ui/Tabs.js";
 import { Placeholder } from "../ui/EmptyState.js";
@@ -772,12 +771,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
                     </span>
                   </>
                 )}
-                {tip?.cliId !== undefined && showsCodexNote(tip.cliId, tip.access?.edit === true) && (
-                  <>
-                    {" "}
-                    <CodexNote agent={tip.name} />
-                  </>
-                )}{" "}
+                {" "}
                 <span>· {whereLine(step, agents, connections)}</span>
               </div>
               {(step.detail !== undefined || stepTimes(step).length > 0) && <p className="step-detail mono"><LinkedText text={[...(step.detail === undefined ? [] : [step.detail]), ...stepTimes(step)].join(" · ")} /></p>}

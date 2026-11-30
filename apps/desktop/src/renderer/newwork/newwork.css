@@ -188,12 +188,12 @@
   font-size: var(--text-md);
 }
 
-/* Each step stays whole and wraps to the next line; the tool is never cut. */
+/* One line per step, under each other, so the three words for what it may do fit at any width; the tool is never cut. */
 .np-steps {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-4) var(--space-8);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
   margin: 0;
   color: var(--muted);
   font-size: var(--text-md);
@@ -201,10 +201,9 @@
 
 .np-step {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-4);
-  white-space: nowrap;
 }
 
 .np-tool {
@@ -273,11 +272,10 @@
   color: var(--warn);
 }
 
-.np-agent {
+.np-runs-as {
   margin: 0;
-  color: var(--text-2);
+  color: var(--muted);
   font-size: var(--text-md);
-  overflow-wrap: anywhere;
 }
 
 .np-suggest {

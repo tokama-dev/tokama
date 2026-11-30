@@ -14,14 +14,14 @@ const BUILD = "build" as StepId;
 
 function workflowOf(ref: string, name: string) {
   const parsed = parseWorkflowRecord({
-    schemaVersion: 2,
+    schemaVersion: 3,
     ref,
     id: ref.split("/")[1],
     source: { kind: "builtin" },
     name,
-    uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+    uses: { repos: { picked: "edit", named: [] }, connections: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
-    steps: [{ id: BUILD, name: "Build", agentId: "builder", instructions: { text: "Do it." }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "none", sees: [], connections: [], commands: [] }],
+    steps: [{ id: BUILD, name: "Build", agentId: "builder", instructions: { text: "Do it." }, doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "none", sees: [], connections: [] }],
     finish: ["commit"],
   });
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error.issues));

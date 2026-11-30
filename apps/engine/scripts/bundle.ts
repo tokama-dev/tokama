@@ -61,7 +61,6 @@ const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const BARE_REQUIRE = /(?<![\w$.])require\s*\(/;
 const HELPER_REQUIRE = /\b__require\s*\(/g;
 const HELPER_REQUIRE_LITERAL = /\b__require\s*\(\s*(["'])([^"']+)\1\s*\)/g;
-const URL_HOOK = /new\s+URL\(\s*(["'])\.\/hook\.js\1\s*,\s*import\.meta\.url\s*\)/;
 const URL_PACKAGE = /new\s+URL\(\s*(["'])\.\.\/package\.json\1\s*,\s*import\.meta\.url\s*\)/;
 
 /** Throws unless `dir` holds exactly `hook.js` and `main.js`, each importing only Node's own modules and nothing lazily. */
@@ -83,7 +82,6 @@ export function checkBundle(dir: string): void {
     }
   }
   const main = readFileSync(join(dir, "main.js"), "utf8");
-  if (!URL_HOOK.test(main)) throw new Error('main.js lost new URL("./hook.js", import.meta.url), the hook file next to it');
   if (!URL_PACKAGE.test(main)) throw new Error('main.js lost new URL("../package.json", import.meta.url), the engine package file');
 }
 

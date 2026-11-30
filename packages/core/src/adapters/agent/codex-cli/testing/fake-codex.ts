@@ -84,6 +84,17 @@ function run(prompt: string): void {
       process.stderr.write("Error loading config.toml: unknown configuration field `permissions` in -c/--config override\n");
       process.exitCode = 1;
       return;
+    case "unknown-option":
+      // A CLI that does not know a flag Tokama passes.
+      process.stderr.write("error: unexpected argument '--strict-config' found\n");
+      process.exitCode = 2;
+      return;
+    case "crash-model":
+      // A crash that names the model, which may be the person's own default routing.
+      start();
+      process.stderr.write("Error: model gpt-6.2-sol is not available on this account\n");
+      process.exitCode = 1;
+      return;
     case "error-before-turn":
       replay("error-before-turn");
       hang();

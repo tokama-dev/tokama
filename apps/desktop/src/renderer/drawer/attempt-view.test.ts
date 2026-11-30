@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attemptFacts, attemptMs, capNote, logFacts, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts, transcriptBytes, transcriptLines } from "./attempt-view.js";
+import { attemptFacts, attemptMs, capNote, discardedLine, discardedWords, logFacts, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts, transcriptBytes, transcriptLines } from "./attempt-view.js";
 
 const ended = (extra: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed" as const, checks: [], ...extra });
 
@@ -100,6 +100,26 @@ describe("an attempt whose agent output had a line skipped", () => {
     expect(transcriptLines("A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped.")[0]).toMatchObject({ kind: "text" });
     // A transcript with no lines still ends with the note.
     expect(transcriptLines("", true)).toEqual([expect.objectContaining({ kind: "note" })]);
+  });
+});
+
+describe("discardedLine", () => {
+  it("names the step and counts the files Tokama put back", () => {
+    expect(discardedLine({ name: "Ask", attempts: [ended({ discarded: 2 })] } as never)).toBe("Ask changed 2 files; discarded");
+  });
+
+  it("says one file in the singular", () => {
+    expect(discardedLine({ name: "Plan", attempts: [ended({ discarded: 1 })] } as never)).toBe("Plan changed 1 file; discarded");
+    expect(discardedWords(1)).toBe("changed 1 file; discarded");
+  });
+
+  it("adds up the attempts of the step", () => {
+    expect(discardedLine({ name: "Review", attempts: [ended({ discarded: 1 }), ended({ attempt: 2 }), ended({ attempt: 3, discarded: 2 })] } as never)).toBe("Review changed 3 files; discarded");
+  });
+
+  it("is undefined when the step wrote nothing, or has no attempt", () => {
+    expect(discardedLine({ name: "Ask", attempts: [ended()] } as never)).toBeUndefined();
+    expect(discardedLine({ name: "Ask" } as never)).toBeUndefined();
   });
 });
 

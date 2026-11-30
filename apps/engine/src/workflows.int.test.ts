@@ -112,7 +112,7 @@ describe("the workflows queries in real mode", () => {
     expect(fixed.ok && fixed.data.workflow?.steps.map((step) => step.doneWhen)).toEqual(["checks pass"]);
   });
 
-  it("says a read workflow's agent may run commands when its agent file gives it commands, as the setup's step access does", async () => {
+  it("gives each step the shell switch of its agent file, in the detail and in the setup alike", async () => {
     const dir = tempEngineDir(cleanups);
     const root = realpathSync(dirname(dir));
     const home = join(root, "tokama");
@@ -121,16 +121,14 @@ describe("the workflows queries in real mode", () => {
     mkdirSync(join(home, "agents"), { recursive: true });
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
     const readWorkflow = (agent: string) => GOOD.replace("repos: edit", "repos: read").replace("agent: builder", `agent: ${agent}`).replace("finish: [commit]", "finish: [findings]").replace("done_when: checks pass\n    checks: from-repo\n    if_failed: retry\n    max_attempts: 2", "done_when: agent finishes\n    if_failed: ask");
-    writeFileSync(join(repo, ".tokama", "workflows", "with-commands.yaml"), readWorkflow("runner"));
-    writeFileSync(join(repo, ".tokama", "workflows", "no-commands.yaml"), readWorkflow("architect"));
-    // An agent shared by the repo, with commands of its own.
+    writeFileSync(join(repo, ".tokama", "workflows", "with-shell.yaml"), readWorkflow("runner"));
+    writeFileSync(join(repo, ".tokama", "workflows", "no-shell.yaml"), readWorkflow("quiet"));
+    // An agent shared by the repo, with the shell off.
     mkdirSync(join(repo, ".tokama", "agents"), { recursive: true });
-    writeFileSync(join(repo, ".tokama", "agents", "shared-runner.md"), "---\nformat: 1\nname: Shared runner\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\ncommands: [node]\n---\nRun the script.\n");
-    writeFileSync(join(repo, ".tokama", "workflows", "with-shared.yaml"), readWorkflow("shared-runner"));
-    // One rule longer than the 200 characters the setup carries: it is cut, not dropped.
-    writeFileSync(join(home, "agents", "long-runner.md"), `---\nformat: 1\nname: Long runner\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\ncommands: ["node ${"x".repeat(210)}"]\n---\nRun the script.\n`);
-    writeFileSync(join(repo, ".tokama", "workflows", "with-long-rule.yaml"), readWorkflow("long-runner"));
-    writeFileSync(join(home, "agents", "runner.md"), "---\nformat: 1\nname: Runner\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\ncommands: [node]\n---\nRun the script.\n");
+    writeFileSync(join(repo, ".tokama", "agents", "shared-quiet.md"), "---\nformat: 1\nname: Shared quiet\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\nshell: false\n---\nRead the code.\n");
+    writeFileSync(join(repo, ".tokama", "workflows", "with-shared.yaml"), readWorkflow("shared-quiet"));
+    writeFileSync(join(home, "agents", "runner.md"), "---\nformat: 1\nname: Runner\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\nshell: true\n---\nRun the script.\n");
+    writeFileSync(join(home, "agents", "quiet.md"), "---\nformat: 1\nname: Quiet\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\nshell: false\nweb: false\n---\nRead the code.\n");
     writeFileSync(join(home, "repos.yaml"), `format: 1\nrepos:\n  - id: billing-api\n    path: ${repo}\n    base_branch: main\n    checks: ["true"]\n`);
     const engine = await client({ dir, home });
 
@@ -139,26 +137,20 @@ describe("the workflows queries in real mode", () => {
       if (!reply.ok) throw new Error(reply.error.message);
       return reply.data;
     };
-    expect((await detail("with-commands")).problems).toEqual([]);
-    expect((await detail("with-commands")).agentsRunCommands).toBe(true);
-    expect((await detail("no-commands")).agentsRunCommands).toBe(false);
-    expect((await detail("with-shared")).agentsRunCommands).toBe(true);
-    expect((await detail("with-long-rule")).agentsRunCommands).toBe(true);
+    expect((await detail("with-shell")).problems).toEqual([]);
+    expect(await detail("with-shell")).not.toHaveProperty("agentsRunCommands");
     // Each step carries what its agent may do, the same fact the tooltip on the flow shows.
-    const access = (await detail("with-commands")).workflow?.steps[0]?.agentAccess;
-    expect(access).toMatchObject({ name: "Runner", owner: "personal", edit: false, commands: ["node"] });
-    expect((await detail("with-shared")).workflow?.steps[0]?.agentAccess).toMatchObject({ owner: "repo", repoId: "billing-api" });
+    const access = (await detail("with-shell")).workflow?.steps[0]?.agentAccess;
+    expect(access).toMatchObject({ name: "Runner", owner: "personal", edit: false, shell: true, web: true });
+    expect((await detail("no-shell")).workflow?.steps[0]?.agentAccess).toMatchObject({ name: "Quiet", shell: false, web: false });
+    expect((await detail("with-shared")).workflow?.steps[0]?.agentAccess).toMatchObject({ owner: "repo", repoId: "billing-api", shell: false });
 
     // New work reads the same fact from the step's agent access.
     const setup = await engine.query({ type: "setup" });
     if (!setup.ok) throw new Error(setup.error.message);
-    const commandsOf = (ref: string) => setup.data.workflows.find((workflow) => workflow.id === ref)?.steps.map((step) => step.agentAccess?.commands ?? []);
-    expect(commandsOf("billing-api/with-commands")).toEqual([["node"]]);
-    expect(commandsOf("billing-api/no-commands")).toEqual([[]]);
-    expect(commandsOf("billing-api/with-shared")).toEqual([["node"]]);
-    const long = commandsOf("billing-api/with-long-rule");
-    expect(long).toHaveLength(1);
-    expect(long?.[0]).toHaveLength(1);
-    expect(long?.[0]?.[0]?.length).toBeLessThanOrEqual(200);
+    const shellOf = (ref: string) => setup.data.workflows.find((workflow) => workflow.id === ref)?.steps.map((step) => step.agentAccess?.shell);
+    expect(shellOf("billing-api/with-shell")).toEqual([true]);
+    expect(shellOf("billing-api/no-shell")).toEqual([false]);
+    expect(shellOf("billing-api/with-shared")).toEqual([false]);
   });
 });

@@ -39,10 +39,10 @@ const type = (input: Element, value: string) =>
 
 const LIST = {
   agents: [
-    { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud", limits: { edit: false, commands: [], web: false }, icon: "compass", role: "Plan the change.", roleCut: false, replacesBuiltin: false, owner: { kind: "builtin" }, source: "builtin/architect.md" },
-    { id: "builder", name: "Builder", cliId: "claude-code", model: "sonnet", runsOn: "cloud", limits: { edit: true, commands: [], web: false }, role: "Build it.", roleCut: false, replacesBuiltin: false, owner: { kind: "builtin" }, source: "builtin/builder.md" },
-    { id: "reviewer", name: "Reviewer", cliId: "codex-cli", model: "gpt-5", runsOn: "cloud", limits: { edit: false, commands: ["git diff"], web: true }, role: "Review <b>strictly</b>.\nSecond line.", roleCut: true, replacesBuiltin: true, owner: { kind: "personal" }, source: "agents/reviewer.md" },
-    { id: "local", name: "Local investigator", cliId: "ollama", drivenBy: "claude-code", model: "qwen3-coder:30b", runsOn: "local", limits: { edit: false, commands: [], web: false }, role: "Look.", roleCut: false, replacesBuiltin: false, owner: { kind: "repo", repoId: "orders-api" }, source: "orders-api/.tokama/agents/local.md" },
+    { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud", limits: { edit: false, shell: true, web: true }, icon: "compass", role: "Plan the change.", roleCut: false, replacesBuiltin: false, owner: { kind: "builtin" }, source: "builtin/architect.md" },
+    { id: "builder", name: "Builder", cliId: "claude-code", model: "sonnet", runsOn: "cloud", limits: { edit: true, shell: true, web: true }, role: "Build it.", roleCut: false, replacesBuiltin: false, owner: { kind: "builtin" }, source: "builtin/builder.md" },
+    { id: "reviewer", name: "Reviewer", cliId: "codex-cli", model: "gpt-5", runsOn: "cloud", limits: { edit: false, shell: true, web: true }, role: "Review <b>strictly</b>.\nSecond line.", roleCut: true, replacesBuiltin: true, owner: { kind: "personal" }, source: "agents/reviewer.md" },
+    { id: "local", name: "Local investigator", cliId: "ollama", drivenBy: "claude-code", model: "qwen3-coder:30b", runsOn: "local", limits: { edit: false, shell: false, web: false }, role: "Look.", roleCut: false, replacesBuiltin: false, owner: { kind: "repo", repoId: "orders-api" }, source: "orders-api/.tokama/agents/local.md" },
   ],
   broken: [{ id: "scribe", owner: { kind: "personal" }, source: "agents/scribe.md", replacesBuiltin: false, problems: ["agents/scribe.md line 4: runs_on 'claud-code' isn't known. Did you mean claude-code?"] }],
   problems: ["agents/Bad Name.md: \"Bad Name\" isn't a valid agent id: use lowercase letters, digits and hyphens (at most 64)"],
@@ -73,7 +73,7 @@ describe("Settings > Agents", () => {
       "· opus",
       "· sonnet",
       "· gpt-5 · replaces built-in",
-      "OL Ollama · qwen3-coder:30b",
+      "OL Ollama · qwen3-coder:30b no shell no web",
       "agents/scribe.md",
     ]);
     expect($$(".agent-row-line img").map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Codex CLI"]);
@@ -164,10 +164,8 @@ describe("Settings > Agents", () => {
     expect($(".agent-head-line")?.textContent?.trim()).toBe("· gpt-5 · cloud");
     expect($(".agent-head-line img")?.getAttribute("alt")).toBe("Codex CLI");
     expect(detail()).toContain("gpt-5");
-    // Reviewer runs on Codex CLI, which has a shell whatever the file lists.
-    expect(detail()).toContain("On Codex CLI: runs any command and can read files outside the worktree. Its commands have no network.");
-    expect(detail()).not.toContain("Runs no shell commands");
-    expect(detail()).toContain("May search and fetch from the web.");
+    expect(detail()).toContain("Runs any command, with your access to files, tools and the network.");
+    expect(detail()).toContain("May search the web and open pages.");
     expect(detail()).toContain("Your plan at the provider (cloud)");
     expect(detail()).toContain("Personal, replaces the built-in");
     expect(detail()).toContain("agents/reviewer.md");

@@ -4,7 +4,7 @@ import { codexCliAdapter } from "./adapter.js";
 import { codexCliLaunch } from "./launch.js";
 
 describe("codexCliLaunch", () => {
-  it("shows the arguments a read-only call starts with, placeholders for what a step supplies, and no values", () => {
+  it("shows the arguments a step with a shell, edits and the web starts with, placeholders for what a step supplies, and no values", () => {
     const launch = codexCliLaunch();
     expect(launch.command).toBe("codex");
     expect(launch.promptVia).toBe("stdin");
@@ -12,7 +12,9 @@ describe("codexCliLaunch", () => {
     expect(launch.headlessArgs).toContain("--cd={cwd}");
     expect(launch.modelArgs).toEqual(["--model={model}"]);
     expect(launch.roleArgs).toEqual(["-c", 'developer_instructions="{role}"']);
-    expect(launch.permissionArgs).toContain('permissions.tokama.extends=":read-only"');
+    expect(launch.permissionArgs).toContain('permissions.tokama.extends=":workspace"');
+    expect(launch.permissionArgs).toContain("permissions.tokama.network.enabled=true");
+    expect(launch.permissionArgs).toContain('web_search="live"');
     expect(launch.envNames).toContain("PATH");
     expect(launch.envNames).not.toContain("CODEX_HOME");
   });
@@ -33,6 +35,8 @@ describe("codexCliLaunch", () => {
       promptVia: launch.promptVia,
       roleArgs: launch.roleArgs,
       envNames: launch.envNames,
+      ownSetup: true,
+      ownSetupPaths: codexCliAdapter.ownSetupPaths ?? [],
       models: [],
       usedBy: [],
     });

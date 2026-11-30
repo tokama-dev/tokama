@@ -10,7 +10,6 @@ import type { TokamaBridge } from "../../shared/bridge.js";
 import { type ComboboxGroup, Combobox } from "../ui/Combobox.js";
 import { BackendMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
-import { CodexNote, showsCodexNote } from "../ui/CodexNote.js";
 import { CommandCopy } from "../ui/CommandCopy.js";
 import { ExternalLink } from "../ui/ExternalLink.js";
 import { markOf, StatusMark } from "../ui/status.js";
@@ -166,7 +165,6 @@ export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged,
               onChange={pickTool}
             />
           )}
-          {showsCodexNote(agent.cliId, agent.limits.edit) && <CodexNote agent={agent.name} />}
         </div>
         {cli !== undefined && (
           <p className="agent-tool-state">

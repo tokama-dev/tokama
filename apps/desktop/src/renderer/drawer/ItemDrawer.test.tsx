@@ -216,15 +216,13 @@ describe("ItemDrawer sections", () => {
     expect($$(".drawer-actions button").map((el) => [el.textContent, el.className, el.getAttribute("aria-disabled")])).toEqual([["Stop", "btn btn-danger", null]]);
   });
 
-  it("puts the amber ! on a step whose agent may edit and runs on Codex CLI, and on no other step", async () => {
+  it("puts no ! on a step whose agent may edit and runs on Codex CLI", async () => {
     const onCodex = structuredClone(setup) as Setup;
     const planAndBuild = onCodex.workflows.find((workflow) => workflow.id === task.workflowId)!;
-    (planAndBuild as { steps: unknown[] }).steps = [planAndBuild.steps[0], { name: "Build", stage: "working", data: "none", agentId: "local-builder", agentAccess: { name: "Local builder", owner: "builtin", cliId: "codex-cli", edit: true, commands: [], web: false } }];
+    (planAndBuild as { steps: unknown[] }).steps = [planAndBuild.steps[0], { name: "Build", stage: "working", data: "none", agentId: "local-builder", agentAccess: { name: "Local builder", owner: "builtin", cliId: "codex-cli", edit: true, shell: true, web: false } }];
     await renderDrawer(fakeBridge([task]).bridge, task.id, vi.fn(), onCodex);
-    expect($$(".step .cx-bang")).toHaveLength(1);
-    expect($(".cx-bang")?.closest(".step")?.textContent).toContain("Local builder");
-    await renderDrawer(fakeBridge([task]).bridge, task.id);
     expect($$(".step .cx-bang")).toHaveLength(0);
+    expect($$(".step")[1]?.textContent).toContain("Local builder");
   });
 
   it("shows only the actions that work: Stop while the item runs, no actions once it has ended", async () => {

@@ -118,7 +118,7 @@ describe("a helper run", () => {
     expect(hooks.usage[0]).toMatchObject({ stepId: "suggest-checks", attempt: 1, agentId: "helper", cliId: "claude-code", model: "haiku", outcome: "completed", tokens: TOKENS });
   });
 
-  it("asks with exactly the request a read-only helper needs: Tokama's folder, read-only limits, the helper's time, no sandbox", async () => {
+  it("asks with exactly the request a read-only helper needs: Tokama's folder, read-only limits (no edit, no shell, no web), the helper's time", async () => {
     const { runtime } = await run();
     const { request } = runtime.calls[0]!;
     expect(Object.keys(request).sort()).toEqual(["cwd", "limits", "model", "plain", "prompt", "role", "timeoutMs"]);
@@ -127,7 +127,7 @@ describe("a helper run", () => {
     expect(request.model).toBe("haiku");
     expect(request.cwd).toBe(scratch);
     expect(request.limits).toEqual(READ_ONLY);
-    expect(request.sandbox).toBeUndefined();
+    expect(request.limits).toEqual({ edit: false, shell: false, web: false });
     expect(request.timeoutMs).toBe(90_000);
     expect(request.prompt).toContain(NAMES);
     expect(request.prompt).toContain(BUILDS);
@@ -190,12 +190,11 @@ describe("a helper run", () => {
     expect(runtime.calls[1]!.request.prompt).toContain("(answer)");
   });
 
-  it("keeps read-only limits for a personal agent file that allows edits, commands and the web, and uses the file's model", async () => {
-    const personal = "---\nformat: 1\nname: My helper\nruns_on: claude-code\nmodel: sonnet\ntools: edit\ncommands: [\"pnpm test:*\"]\nweb: true\n---\nBe brief.\n";
+  it("keeps read-only limits for a personal agent file that allows edits, the shell and the web, and uses the file's model", async () => {
+    const personal = "---\nformat: 1\nname: My helper\nruns_on: claude-code\nmodel: sonnet\ntools: edit\nshell: true\nweb: true\n---\nBe brief.\n";
     const { runtime } = await run({ personal });
     const { request } = runtime.calls[0]!;
-    expect(request.limits).toEqual({ edit: false, commands: [], web: false });
-    expect(request.sandbox).toBeUndefined();
+    expect(request.limits).toEqual({ edit: false, shell: false, web: false });
     expect(request.model).toBe("sonnet");
     expect(request.role).toContain("Be brief.");
   });

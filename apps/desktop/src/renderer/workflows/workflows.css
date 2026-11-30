@@ -633,7 +633,8 @@
   text-underline-offset: 3px;
 }
 
-.tp-steps-sub {
+.tp-steps-sub,
+.tp-steps-may {
   color: var(--text-2);
 }
 
@@ -644,12 +645,6 @@
 
 .tp-steps-sub[data-missing] {
   color: var(--fail);
-}
-
-/* The "!" is a button of its own: above the row's cover, like the agent link. */
-.tp-steps-note {
-  position: relative;
-  z-index: 1;
 }
 
 .tp-steps-tool-line {

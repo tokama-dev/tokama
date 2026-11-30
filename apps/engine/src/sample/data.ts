@@ -91,7 +91,7 @@ const agents = {
   builder: { id: "local-builder", name: "Local builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "hammer" },
   /** Shared by the orders-api repo. */
   repoBuilder: { id: "orders-builder", name: "Orders builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "hammer" },
-  /** Edits on Codex CLI: the agent the "!" about Codex's commands is shown for. */
+  /** Edits on Codex CLI. */
   codexBuilder: { id: "codex-builder", name: "Codex builder", cliId: "codex-cli", model: "gpt-6.2-sol", runsOn: "cloud", icon: "hammer" },
 };
 
@@ -100,12 +100,12 @@ const agents = {
  * a built-in, a personal agent, and a repo's agent with more power than the built-ins have.
  */
 const access = {
-  architect: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change and name the files it touches.", edit: false, commands: [], web: false },
-  "local-investigator": { name: "Local investigator", owner: "personal", cliId: "claude-code", model: "qwen3-coder:30b", role: "You find the cause from logs and queries, and change nothing.", edit: false, commands: [], web: false },
-  reviewer: { name: "Reviewer", owner: "builtin", cliId: "codex-cli", model: "gpt-5-codex", role: "You review a diff you did not write.", edit: false, commands: [], web: false },
-  "local-builder": { name: "Local builder", owner: "builtin", cliId: "claude-code", model: "qwen3-coder:30b", role: "You make the change the plan describes, in the worktree.", edit: true, commands: ["pnpm test"], web: false },
-  "codex-builder": { name: "Codex builder", owner: "personal", cliId: "codex-cli", model: "gpt-6.2-sol", role: "You make the change in the worktree, on Codex CLI.", edit: true, commands: [], web: false },
-  /** A repo's own agent: it may run more commands and use the web, which the list shows in amber. */
+  architect: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change and name the files it touches.", edit: false, shell: true, web: false },
+  "local-investigator": { name: "Local investigator", owner: "personal", cliId: "claude-code", model: "qwen3-coder:30b", role: "You find the cause from logs and queries, and change nothing.", edit: false, shell: false, web: false },
+  reviewer: { name: "Reviewer", owner: "builtin", cliId: "codex-cli", model: "gpt-5-codex", role: "You review a diff you did not write.", edit: false, shell: true, web: false },
+  "local-builder": { name: "Local builder", owner: "builtin", cliId: "claude-code", model: "qwen3-coder:30b", role: "You make the change the plan describes, in the worktree.", edit: true, shell: true, web: false },
+  "codex-builder": { name: "Codex builder", owner: "personal", cliId: "codex-cli", model: "gpt-6.2-sol", role: "You make the change in the worktree, on Codex CLI.", edit: true, shell: true, web: false },
+  /** A repo's own agent: it may use the web too, which the list shows in amber. */
   "orders-builder": {
     name: "Orders builder",
     owner: "repo",
@@ -114,7 +114,7 @@ const access = {
     model: "qwen3-coder:30b",
     role: "You change orders-api and keep its migrations reversible.",
     edit: true,
-    commands: ["pnpm test", "pnpm db:migrate", "docker compose up"],
+    shell: true,
     web: true,
   },
 } as const;
@@ -248,7 +248,7 @@ function withAccess<T extends { steps: readonly { agentId?: string }[] }>(workfl
     steps: workflow.steps.map((step) => {
       const agentAccess = step.agentId === undefined ? undefined : access[step.agentId as keyof typeof access];
       if (agentAccess === undefined) return step;
-      const tool = agentTool({ name: agentAccess.name, cliId: agentAccess.cliId, limits: { commands: agentAccess.commands } }, clis);
+      const tool = agentTool({ name: agentAccess.name, cliId: agentAccess.cliId }, clis);
       return { ...step, agentAccess, ...(tool !== undefined && { agentTool: tool }) };
     }),
   };
@@ -1039,7 +1039,8 @@ function rawItems(now: number): RawItem[] {
       cardLine: SAID_ANSWER.headline,
       steps: steps(workflows.ask, ["passed"]).map((step) => ({
         ...step,
-        attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_ANSWER }],
+        // The agent's commands wrote two files (a build cache and a temp file); Tokama put them back.
+        attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_ANSWER, discarded: 2 }],
       })),
       outcome: { kind: "done", detail: "Nothing changed: the output is the result." },
       finish: { worktreeRemoved: true },

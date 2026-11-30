@@ -38,20 +38,20 @@ async function runWaits(guard: typeof GUARD): Promise<AgentCallFact> {
       name: "Reviewer",
       cliId: "codex-cli",
       model: "gpt-6.2-sol",
-      limits: { edit: false, commands: [], web: false },
+      limits: { edit: false, shell: true, web: false },
       role: "You review this repository.",
       owner: { kind: "builtin" },
     };
     const workflow = parseWorkflowRecord({
-      schemaVersion: 2,
+      schemaVersion: 3,
       ref: "builtin/look",
       id: "look",
       source: { kind: "builtin" },
       name: "Look",
-      uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] },
+      uses: { repos: { picked: "read", named: [] }, connections: [] },
       start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
       finish: ["findings"],
-      steps: [{ id: "look", name: "Look", agentId: "reviewer", instructions: { text: "Look at the repository." }, doneWhen: "agent finishes", ifFailed: { action: "stop" }, maxAttempts: 1, data: "repo-and-diff", sees: [], connections: [], commands: [] }],
+      steps: [{ id: "look", name: "Look", agentId: "reviewer", instructions: { text: "Look at the repository." }, doneWhen: "agent finishes", ifFailed: { action: "stop" }, maxAttempts: 1, data: "repo-and-diff", sees: [], connections: [] }],
     });
     if (!workflow.ok) throw new Error(JSON.stringify(workflow.error));
 

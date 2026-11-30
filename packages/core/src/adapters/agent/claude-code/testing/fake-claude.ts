@@ -11,8 +11,8 @@
 //
 // Run with `node fake-claude.ts <claude args...>`; Node runs the TypeScript as is.
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
 const SESSION = "44444444-4444-4444-8444-444444444444";
@@ -23,14 +23,6 @@ const hang = () => setInterval(() => {}, 1_000);
 const init = () => emit({ type: "system", subtype: "init", cwd: process.cwd(), session_id: SESSION, tools: [], model: "fake" });
 const text = (value: string) => emit({ type: "assistant", message: { id: "msg_fake", content: [{ type: "text", text: value }] }, session_id: SESSION });
 const success = () => emit({ type: "result", subtype: "success", is_error: false, result: "done", session_id: SESSION, usage: { input_tokens: 1, output_tokens: 1 } });
-
-/** The `--settings` file, if any: its text, its folder's mode, and whether it is outside the cwd. */
-function settings() {
-  const path = process.argv.find((arg) => arg.startsWith("--settings="))?.slice("--settings=".length);
-  if (path === undefined) return undefined;
-  const folder = dirname(path);
-  return { text: readFileSync(path, "utf8"), mode: statSync(folder).mode & 0o777, outside: !realpathSync(folder).startsWith(realpathSync(process.cwd())) };
-}
 
 const REPLAYS: Record<string, number> = { success: 0, "logged-out": 1, quota: 1, "rate-limited": 1, "execution-error": 1 };
 
@@ -45,7 +37,7 @@ function run(prompt: string): void {
   switch (prompt) {
     case "echo":
       init();
-      text(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), settings: settings() }));
+      text(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), connectors: process.env["ENABLE_CLAUDEAI_MCP_SERVERS"] ?? null }));
       success();
       return;
     // A line of 30 000 characters before the result: a test sets the line limit between that and the result lines.
@@ -55,37 +47,21 @@ function run(prompt: string): void {
       text("done");
       success();
       return;
+    // A start message in another permission mode, as a wrapper that adds a bypass flag would give; the call then goes on as if nothing were wrong.
+    case "bypass-mode":
+      emit({ type: "system", subtype: "init", cwd: process.cwd(), session_id: SESSION, tools: [], model: "fake", permissionMode: "bypassPermissions" });
+      text("ran with no checks");
+      success();
+      return;
+    case "dont-ask-mode":
+      emit({ type: "system", subtype: "init", cwd: process.cwd(), session_id: SESSION, tools: [], model: "fake", permissionMode: "dontAsk" });
+      text("ran as asked");
+      success();
+      return;
     case "crash":
       init();
       process.stderr.write("Error: something broke\n");
       process.exitCode = 3;
-      return;
-    case "sandbox-stopped":
-      // A command's tool result once the sandbox stopped working mid-session, then the agent goes on.
-      init();
-      emit({
-        type: "user",
-        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_sandbox", is_error: true, content: [{ type: "text", text: "Sandbox is required (sandbox.failIfUnavailable) and stopped being available in this session: bwrap went away\nmore detail" }] }] },
-        session_id: SESSION,
-      });
-      text("I could not run it");
-      hang();
-      return;
-    case "sandbox-apply-seccomp":
-      // A command that never ran: Ubuntu's AppArmor stopped the helper that sets up the sandbox.
-      init();
-      emit({
-        type: "user",
-        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_seccomp", is_error: true, content: "Exit code 1\napply-seccomp: write /proc/self/setgroups (nested userns is capability-restricted; caller must provide CAP_SYS_ADMIN)" }] },
-        session_id: SESSION,
-      });
-      text("I could not run it");
-      hang();
-      return;
-    case "sandbox-start":
-      // `failIfUnavailable` makes the CLI exit at startup, before any result.
-      process.stderr.write("Error: sandbox.failIfUnavailable is set, but Ubuntu's AppArmor restriction on user namespaces stops bubblewrap here\n");
-      process.exitCode = 1;
       return;
     case "unknown-option":
       // A CLI older than the flag Tokama passes: exits at once, before any output.

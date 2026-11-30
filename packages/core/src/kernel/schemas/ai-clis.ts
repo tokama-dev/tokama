@@ -59,6 +59,10 @@ export const AiCliSchema = z.discriminatedUnion("supported", [
     defaultModel: z.string().min(1).max(100).optional(),
     /** Why the list could not be read, in plain words. An agent file may still name any model. */
     modelsProblem: z.string().min(1).max(500).optional(),
+    /** The person's switch "Use my own setup": whether the agents load the CLI's own settings, instruction file, hooks, skills and MCP servers. On by default; off: only the repo's own setup. */
+    ownSetup: z.boolean(),
+    /** What the CLI reads of the person's own setup, as paths with `~`. */
+    ownSetupPaths: z.array(z.string().min(1).max(300)).max(20),
     /** Names of the agents that run on this CLI. */
     usedBy: z.array(z.string().min(1).max(100)).max(200),
   }),

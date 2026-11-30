@@ -22,9 +22,13 @@ export interface AgentAccess {
   readonly repoId: string | undefined;
   readonly role: string | undefined;
   readonly edit: boolean;
-  readonly commands: readonly string[];
+  readonly shell: boolean;
   readonly web: boolean;
 }
+
+/** What an agent may do in three fixed words, in a fixed order: "edits · runs commands · web", "reads · no commands · no web". */
+export const mayWords = (access: { readonly edit: boolean; readonly shell: boolean; readonly web: boolean }): string =>
+  [access.edit ? "edits" : "reads", access.shell ? "runs commands" : "no commands", access.web ? "web" : "no web"].join(" · ");
 
 /** The agent of the item's step at `index`; undefined for a step Tokama runs itself (checks). */
 export function agentInfo(item: Pick<ItemRecord, "workflowId" | "steps">, index: number, setup: Setup | undefined): AgentInfo | undefined {
@@ -44,7 +48,7 @@ export function agentInfo(item: Pick<ItemRecord, "workflowId" | "steps">, index:
     access:
       resolved === undefined
         ? undefined
-        : { owner: resolved.owner, repoId: resolved.repoId, role: resolved.role, edit: resolved.edit, commands: resolved.commands, web: resolved.web },
+        : { owner: resolved.owner, repoId: resolved.repoId, role: resolved.role, edit: resolved.edit, shell: resolved.shell, web: resolved.web },
   };
 }
 
@@ -57,7 +61,7 @@ export function workingAgent(item: Pick<ItemRecord, "workflowId" | "state" | "st
 }
 
 /** A repo's agent that may run commands or use the web: what the engineer did not pick, so it shows in amber. */
-export const extraPower = (access: AgentAccess): { readonly commands: boolean; readonly web: boolean } => ({
-  commands: access.owner === "repo" && access.commands.length > 0,
+export const extraPower = (access: AgentAccess): { readonly shell: boolean; readonly web: boolean } => ({
+  shell: access.owner === "repo" && access.shell,
   web: access.owner === "repo" && access.web,
 });

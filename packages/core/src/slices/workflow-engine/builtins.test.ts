@@ -31,11 +31,11 @@ describe("built-in workflows with the built-in agents", async () => {
     }
   });
 
-  it("no step asks an agent that has no commands to run anything", () => {
+  it("no step asks an agent that has no shell to run anything", () => {
     for (const load of loads) {
       if (!load.ok) throw new Error(JSON.stringify(load));
       for (const step of load.workflow.steps) {
-        if (byId.get(step.agentId)?.limits.commands.length !== 0) continue;
+        if (byId.get(step.agentId)?.limits.shell !== false) continue;
         expect(step.instructions.text.replace(/\s+/g, " "), `${load.workflow.id}/${step.id}`).not.toMatch(/\brun\b.*\b(tests?|checks?|commands?)\b/i);
       }
     }

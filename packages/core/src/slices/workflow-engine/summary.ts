@@ -24,14 +24,15 @@ import {
 } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { type BlockKind, extraLabelOf, isBlockLine, labelOf, plain, type ExtraLabel } from "./headline.js";
-import { parseVerdict } from "./verdict.js";
+import { parseVerdict, VERDICT_START } from "./verdict.js";
 
 /** First lines shown for a step without a verdict format; a verdict step that broke it shows more. */
 const PLAIN_LINES = 2;
 
 const LIST_ITEM = /^ {0,3}(?:\d{1,3}[.)]|[-*+])\s+(.+)$/;
 const MUST_HEADING = /^must[\s-]+(?:change|fix)/i;
-const VERDICT_LINE = /^VERDICT:/;
+// Any line that starts `VERDICT:` as the rule writes it, or names approve or changes in the terse forms the verdict reader takes.
+const VERDICT_LINE = { test: (line: string): boolean => /^VERDICT:/.test(line) || VERDICT_START.test(line) };
 // A file:line the agent named, in backticks or bare; the path has a dot or a slash in it.
 const TICKED_REF = /`([^`\s]*[./][^`\s]*:\d+(?:[-–]\d+)?)`/;
 const BARE_REF = /(?<![\w./-])([\w./-]*[\w-]\.[A-Za-z0-9]+:\d+(?:[-–]\d+)?)(?!\w)/;

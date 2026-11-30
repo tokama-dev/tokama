@@ -3,7 +3,7 @@
 import type { ProcessRunner } from "../process/index.js";
 import { type AiCliId, AiCliIdSchema, type AiCliModel, type CliHealth, type PlanReading, type TokenUsage } from "../schemas/index.js";
 import type { Result } from "../result/index.js";
-import type { AgentRuntime, ToolLimits } from "./index.js";
+import type { AgentRuntime } from "./index.js";
 
 /** What a call on this CLI runs, for the AI CLIs page: argument groups with placeholders, never values. */
 export interface AiCliLaunch {
@@ -78,25 +78,25 @@ export interface AiCliAdapter {
   /** What a person types in a terminal to sign in. */
   readonly loginCommand: string;
   readonly updateCommand?: string;
-  /** True: a health problem (too old, no sandbox) stops only the steps whose agent has a command list; the others still run. Absent: it stops every step. */
-  readonly healthProblemStopsOnlyCommands?: boolean;
+  /** Why a call that must answer from its prompt alone (a helper) cannot run on this CLI, in plain words. Absent: it can. */
+  readonly plainProblem?: string;
+  /** Said where an agent with the shell turned off (`shell: false`) runs on this CLI, which cannot take the shell away: the agent runs with it on. Absent: this CLI can. */
+  readonly shellOffWarning?: string;
   /** The oldest version that runs everything Tokama asks of it. */
   readonly minimumVersion?: string;
+  /** The folders and files of the person's own setup this CLI reads when the agents use it, written with `~`: `~/.claude/`. Absent: none. */
+  readonly ownSetupPaths?: readonly string[];
   /** Absent: this CLI cannot run agents yet, so `collectAiCliAdapters` leaves the adapter out and the engine lists the CLI as not supported. */
   createRuntime?(options: {
     runner: ProcessRunner;
     tokamaHome: string;
     closedDirs: readonly string[];
-    /** The folders of every repo set up now, read at each call: a call cannot read the environment files of a repo it does not work in. */
-    repoRoots?: () => readonly string[];
-    /** Where the runtime says what it left out of a call. */
-    log?: (message: string) => void;
+    /**
+     * Read at each call: whether the agents load the person's own settings, instruction file, hooks,
+     * skills and MCP servers for this CLI. False: only the repo's own setup. Absent: true.
+     */
+    ownSetup?: () => boolean;
   }): AgentRuntime;
-  /**
-   * Why an agent with these limits cannot run on this CLI, in plain words; undefined when it can. Absent: every limit can run.
-   * `plain`: the call must answer from its prompt alone, as a helper does (no instruction files, no skills, no shell).
-   */
-  limitsProblem?(limits: ToolLimits, call?: { readonly plain?: boolean }): string | undefined;
   /** Installed and logged in, read-only. `signal` ends a check that is still running, which then cleans up after itself. A stopped check reports the CLI as not answering (`timedOut: true`), never as missing or logged out. */
   status(options: { runner: ProcessRunner; timeoutMs: number; signal?: AbortSignal }): Promise<CliHealth>;
   launch(): AiCliLaunch;

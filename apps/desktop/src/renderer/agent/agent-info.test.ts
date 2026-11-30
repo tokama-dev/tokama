@@ -1,9 +1,9 @@
 import type { Setup } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { ITEMS, setup } from "../testing/sample.js";
-import { type AgentAccess, agentInfo, extraPower } from "./agent-info.js";
+import { type AgentAccess, agentInfo, extraPower, mayWords } from "./agent-info.js";
 
-const access = { name: "Resolved name", owner: "repo", repoId: "orders-api", cliId: "codex-cli", model: "gpt-5", role: "You build.", edit: true, commands: ["pnpm test"], web: true };
+const access = { name: "Resolved name", owner: "repo", repoId: "orders-api", cliId: "codex-cli", model: "gpt-5", role: "You build.", edit: true, shell: true, web: true };
 
 /** The sample setup where the "Plan and build" workflow's Plan step carries what the engine resolved for it. */
 const withAccess = (over: Record<string, unknown> = access): Setup =>
@@ -35,7 +35,7 @@ describe("agentInfo", () => {
       icon: "compass",
       model: "gpt-5",
       cliId: "codex-cli",
-      access: { owner: "repo", repoId: "orders-api", role: "You build.", edit: true, commands: ["pnpm test"], web: true },
+      access: { owner: "repo", repoId: "orders-api", role: "You build.", edit: true, shell: true, web: true },
     });
   });
 
@@ -50,19 +50,27 @@ describe("agentInfo", () => {
 });
 
 describe("extraPower", () => {
-  const base: AgentAccess = { owner: "repo", repoId: "orders-api", role: undefined, edit: true, commands: ["pnpm test"], web: true };
+  const base: AgentAccess = { owner: "repo", repoId: "orders-api", role: undefined, edit: true, shell: true, web: true };
 
-  it("marks a repo agent's commands and web access", () => {
-    expect(extraPower(base)).toEqual({ commands: true, web: true });
+  it("marks a repo agent's shell and web access", () => {
+    expect(extraPower(base)).toEqual({ shell: true, web: true });
   });
 
   it("marks only what the repo agent has", () => {
-    expect(extraPower({ ...base, commands: [], web: true })).toEqual({ commands: false, web: true });
-    expect(extraPower({ ...base, commands: ["x"], web: false })).toEqual({ commands: true, web: false });
+    expect(extraPower({ ...base, shell: false, web: true })).toEqual({ shell: false, web: true });
+    expect(extraPower({ ...base, shell: true, web: false })).toEqual({ shell: true, web: false });
   });
 
   it("marks nothing for a built-in or a personal agent", () => {
-    expect(extraPower({ ...base, owner: "builtin" })).toEqual({ commands: false, web: false });
-    expect(extraPower({ ...base, owner: "personal" })).toEqual({ commands: false, web: false });
+    expect(extraPower({ ...base, owner: "builtin" })).toEqual({ shell: false, web: false });
+    expect(extraPower({ ...base, owner: "personal" })).toEqual({ shell: false, web: false });
+  });
+});
+
+describe("mayWords", () => {
+  it("says edits or reads, runs commands or no commands, web or no web, in that order", () => {
+    expect(mayWords({ edit: true, shell: true, web: true })).toBe("edits · runs commands · web");
+    expect(mayWords({ edit: false, shell: true, web: true })).toBe("reads · runs commands · web");
+    expect(mayWords({ edit: false, shell: false, web: false })).toBe("reads · no commands · no web");
   });
 });

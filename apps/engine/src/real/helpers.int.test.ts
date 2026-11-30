@@ -378,13 +378,12 @@ describe("run_helper", () => {
       helpers,
       prepare: (home) => {
         mkdirSync(join(home, "agents"));
-        writeFileSync(join(home, "agents", "helper.md"), "---\nformat: 1\nname: My helper\nruns_on: claude-code\nmodel: sonnet\ntools: edit\ncommands: [\"pnpm test:*\"]\nweb: true\n---\nBe brief.\n");
+        writeFileSync(join(home, "agents", "helper.md"), "---\nformat: 1\nname: My helper\nruns_on: claude-code\nmodel: sonnet\ntools: edit\nshell: true\nweb: true\n---\nBe brief.\n");
       },
     });
     await ended(fixture, await startRun(fixture));
     const request = runtime.requests[0]!;
-    expect(request).toMatchObject({ model: "sonnet", cwd: join(fixture.home, "helper-scratch"), limits: { edit: false, commands: [], web: false }, timeoutMs: 90_000 });
-    expect(request.sandbox).toBeUndefined();
+    expect(request).toMatchObject({ model: "sonnet", cwd: join(fixture.home, "helper-scratch"), limits: { edit: false, shell: false, web: false }, timeoutMs: 90_000 });
   });
 
   it("fails a run with bad_answer after two bad answers, and records both calls as usage", async () => {

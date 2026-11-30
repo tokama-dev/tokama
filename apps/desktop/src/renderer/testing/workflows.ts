@@ -4,17 +4,17 @@
 import type { WorkflowDetail, WorkflowEntry, WorkflowStepView, WorkflowView } from "@tokama/core";
 
 const step = (fields: { readonly id: string; readonly name: string; readonly agentId: string } & Record<string, unknown>): WorkflowStepView =>
-  ({ doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "none", sees: [], connections: [], commands: [], ...fields }) as unknown as WorkflowStepView;
+  ({ doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "none", sees: [], connections: [], ...fields }) as unknown as WorkflowStepView;
 
 export const planAndBuild = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   ref: "orders-api/plan-and-build",
   id: "plan-and-build",
   source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/plan-and-build.yaml" },
   name: "Plan and build",
   icon: "hammer",
   color: "sky",
-  uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+  uses: { repos: { picked: "edit", named: [] }, connections: [] },
   start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
   budget: { timeMinutes: 90 },
   finish: ["commit", "pull-request"],
@@ -26,7 +26,7 @@ export const planAndBuild = {
       doneWhen: "you approve",
       data: "repo-and-diff",
       instructionsFile: "instructions/plan.md",
-      agentAccess: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change and name the files it touches.", edit: false, commands: [], web: false },
+      agentAccess: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change and name the files it touches.", edit: false, shell: true, web: true },
     }),
     step({
       id: "build",
@@ -37,7 +37,7 @@ export const planAndBuild = {
       ifFailed: { action: "retry" },
       maxAttempts: 3,
       sees: ["plan"],
-      agentAccess: { name: "Local builder", owner: "builtin", cliId: "claude-code", model: "qwen3-coder:30b", edit: true, commands: ["pnpm test"], web: false },
+      agentAccess: { name: "Local builder", owner: "builtin", cliId: "claude-code", model: "qwen3-coder:30b", edit: true, shell: true, web: false },
     }),
     step({ id: "review", name: "Review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2, data: "repo-and-diff" }),
   ],

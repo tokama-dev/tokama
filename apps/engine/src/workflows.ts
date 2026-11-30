@@ -15,8 +15,6 @@ export interface WorkflowFiles {
   readonly loads: readonly WorkflowLoad[];
   /** A repo's folder on this machine; undefined for a sample repo, which has none. */
   readonly repoPath: (repoId: string) => string | undefined;
-  /** Whether the agent of some step of the workflow may run commands; absent when agents are not resolved (sample mode). */
-  readonly agentsRunCommands?: (workflow: WorkflowRecord) => boolean;
   /** What the agent `agentId` may do in a step of the workflow; absent when agents are not resolved, undefined for an agent that cannot run. */
   readonly agentAccess?: (workflow: WorkflowRecord, agentId: AgentId) => AgentAccess | undefined;
   /** The AI tool the agent `agentId` runs on in a step of the workflow and whether it can run now; absent when agents are not resolved, undefined for an agent whose file does not load. */
@@ -43,7 +41,6 @@ export function workflowDetail(files: WorkflowFiles, key: WorkflowFileKey): Work
     workflow: load.ok ? viewOf(load.workflow, files.agentAccess, files.agentTool) : null,
     problems: load.ok ? [] : load.problems.slice(0, MAX_PROBLEMS).map((problem) => ({ line: problem.line, message: cap(problem.message) })),
     warnings: load.ok ? load.warnings.slice(0, MAX_WARNINGS).map(cap) : [],
-    ...(load.ok && files.agentsRunCommands !== undefined && { agentsRunCommands: files.agentsRunCommands(load.workflow) }),
     text: load.text ?? null,
     textTooLarge: false,
     path: entry.openable ? fullPath(files, entry) : null,

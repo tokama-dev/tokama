@@ -338,6 +338,13 @@ describe("an Ask item that read several repos", () => {
     expect(rows(ask()).changed?.text).toBe("Nothing: read-only in all 3 repos");
   });
 
+  it("says under Changed which files a step that may not edit wrote and Tokama put back", () => {
+    const wrote = ask({ steps: [{ ...answer, name: "Ask", attempts: [attempt({ said: said(), discarded: 2 })] }] });
+    expect(rows(wrote).changed?.text).toBe("Nothing kept. Ask changed 2 files; discarded");
+    const one = ask({ steps: [{ ...answer, name: "Ask", attempts: [attempt({ said: said(), discarded: 1 })] }] });
+    expect(rows(one).changed?.text).toBe("Nothing kept. Ask changed 1 file; discarded");
+  });
+
   it("says per repo what was opened under Sent out: at least N files, and a repo in the agent's folder with no file opened is not nothing sent", () => {
     const sent = rows(ask()).sent;
     expect(sent).toMatchObject({ text: "Code and diffs to Claude Code", mark: { symbol: "↗" } });

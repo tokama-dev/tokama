@@ -30,6 +30,10 @@ export const GIT_SAFE_CONFIG: readonly string[] = [
  * overrides the setting, but not GIT_ALLOW_PROTOCOL.
  */
 const NO_TRANSPORT = "protocol.allow=never";
+/** A push URL with no remote helper behind it: a push to it fails at once. */
+const BLOCKED_PUSH_URL = "tokama-no-push://blocked";
+/** The starts of the URLs a push goes to: a path, a `file`, `http(s)`, `ssh` or `git` URL, and the `git@host:path` form. Other scp-like forms (an ssh alias, another user) are covered by each remote's own URL. */
+const PUSH_URL_PREFIXES = ["/", "file://", "https://", "http://", "ssh://", "git://", "git@"];
 const NO_TRANSPORT_ENV: Readonly<Record<string, string>> = { GIT_ALLOW_PROTOCOL: "none" };
 /**
  * On every diff form: no external diff driver (diff.<driver>.command), no textconv, no color, and
@@ -297,6 +301,12 @@ export interface Git {
    */
   stageTree(repo: string, baseCommit: string, skipWorktree: readonly string[]): Promise<GitResult<StagedTree>>;
   /**
+   * Puts the worktree's files back to the tree `wanted` when they are as the tree `current` has them
+   * (`current` is what `stageTree` made of them just now): added files go, edited and deleted
+   * files come back. Ignored files are not touched. The worktree's own index file is not used or changed.
+   */
+  restoreTree(repo: string, current: string, wanted: string): Promise<GitResult<void>>;
+  /**
    * The tree `add -A` then `write-tree` would give, uncommitted and untracked files included,
    * built in a copy of the index in a temp folder: the repo's own index is never written. An
    * untracked file over `limits.fileBytes`, or past `limits.files` files or `limits.totalBytes`,
@@ -354,6 +364,18 @@ export interface Git {
    * gitdir, config.worktree).
    */
   worktreeAdd(repo: string, path: string, branch: string, startPoint: string): Promise<GitResult<void>>;
+  /**
+   * Makes a `git push` run inside the worktree fail, for every remote of the repo and for a push to a URL
+   * typed out, so a script an agent runs there cannot push by the plain command. It sets
+   * `extensions.worktreeConfig` in the repo and, in the worktree's own config, an unusable
+   * `remote.<name>.pushurl` for each remote and an unusable `pushInsteadOf` for each kind of URL; a push URL
+   * the repo's config lists is rewritten to the same unusable one (so a fetch from that same URL fails in the
+   * worktree too). Pushes run from the repo's own folder, Tokama's included, are not changed. It does not
+   * stop `git -C <another folder> push`, a clone elsewhere, or `gh api`. A repo with `core.bare` or
+   * `core.worktree` set (a bare clone with worktrees, a submodule checkout) is left as it is, with no block:
+   * the extension would apply those keys to every worktree.
+   */
+  blockPush(repo: string, worktree: string): Promise<GitResult<void>>;
   /**
    * `worktree add --no-checkout --detach <path> <commit>`, then `reset --hard` inside the new
    * worktree, as `worktreeAdd` does; no branch is made. `commit` is a full object id.
@@ -773,6 +795,22 @@ export function createGit(options: GitOptions): Git {
         await rm(dir, { recursive: true, force: true });
       }
     },
+    async restoreTree(repo, current, wanted) {
+      const readCurrent = ["read-tree", current];
+      const reset = ["read-tree", "--reset", "-u", wanted];
+      const refused = refuseOption(readCurrent, current) ?? refuseOption(reset, wanted);
+      if (refused !== undefined) return refused;
+      const dir = await mkdtemp(join(tmpdir(), "tokama-restore-"));
+      try {
+        // A scratch index that holds what the worktree has now: a file the agent added is in it, so `-u` removes it.
+        const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.splitIndex", GIT_CONFIG_VALUE_0: "false" };
+        const read = await git(repo, readCurrent, env);
+        if (!read.ok) return read;
+        return await map(git(repo, ["--work-tree", repo, "-c", "core.sparseCheckout=false", ...reset], env), none);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
     async snapshotTree(repo, limits = SNAPSHOT_LIMITS) {
       const index = await git(repo, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       if (!index.ok) return index;
@@ -918,6 +956,59 @@ export function createGit(options: GitOptions): Git {
       if (!added.ok) return added;
       // The checkout runs in the new worktree, with overrides for the config it sees.
       return map(git(path, ["reset", "-q", "--hard"]), none);
+    },
+    async blockPush(repo, worktree) {
+      const remotes = await git(repo, ["remote"]);
+      if (!remotes.ok) return remotes;
+      const names = remotes.value.split("\n").filter((name) => name !== "");
+      // `get-all` exits 1 when the key is not set.
+      const values = async (key: string): Promise<GitResult<string[]>> => {
+        const out = await git(repo, ["config", "-z", "--get-all", key]);
+        if (out.ok) return ok(out.value.split("\0").filter((value) => value !== ""));
+        return out.error.reason === "failed" && out.error.exitCode === 1 ? ok([]) : out;
+      };
+      // `core.bare` and `core.worktree` of the shared config describe the main checkout. With
+      // `extensions.worktreeConfig` git applies them to every linked worktree, so a bare clone with
+      // worktrees (`core.bare`) and a submodule checkout (`core.worktree`) would break for the person
+      // in every worktree. Git moves the two keys itself before it sets the extension; Tokama leaves
+      // such a repo as it is: the block is a guard, not a reason to change a layout.
+      const bare = await git(repo, ["config", "--local", "--type=bool", "--get", "core.bare"]);
+      if (bare.ok) {
+        if (bare.value.trim() === "true") return ok(undefined);
+      } else if (!(bare.error.reason === "failed" && bare.error.exitCode === 1)) {
+        // Exit 1 is "not set"; anything else is a git that cannot be read.
+        return bare;
+      }
+      const checkout = await values("core.worktree");
+      if (!checkout.ok) return checkout;
+      if (checkout.value.length > 0) return ok(undefined);
+      const enabled = await git(repo, ["config", "extensions.worktreeConfig", "true"]);
+      if (!enabled.ok) return enabled;
+      const rewrite = `url.${BLOCKED_PUSH_URL}.insteadOf`;
+      const pushRewrite = `url.${BLOCKED_PUSH_URL}.pushInsteadOf`;
+      const remoteUrls: string[] = [];
+      for (const name of names) {
+        // The key is `remote.<name>.pushurl`: a name with a dot or a dash is a subsection, never an option.
+        const pushUrls = await values(`remote.${name}.pushurl`);
+        if (!pushUrls.ok) return pushUrls;
+        const urls = await values(`remote.${name}.url`);
+        if (!urls.ok) return urls;
+        remoteUrls.push(...urls.value);
+        const blocked = await git(worktree, ["config", "--worktree", `remote.${name}.pushurl`, BLOCKED_PUSH_URL]);
+        if (!blocked.ok) return blocked;
+        for (const url of pushUrls.value) {
+          const added = await git(worktree, ["config", "--worktree", "--add", rewrite, url]);
+          if (!added.ok) return added;
+        }
+      }
+      // `git push <url>` names no remote: every kind of URL a push can go to is sent to the blocked one, and so is each remote's own URL
+      // as `git remote -v` shows it (an ssh alias such as `gh-work:org/orders-api.git` starts with none of the prefixes). A fetch is not a push.
+      // Written for a repo with no remote too.
+      for (const prefix of new Set([...PUSH_URL_PREFIXES, ...remoteUrls])) {
+        const added = await git(worktree, ["config", "--worktree", "--add", pushRewrite, prefix]);
+        if (!added.ok) return added;
+      }
+      return ok(undefined);
     },
     async worktreeAddDetached(repo, path, commit) {
       const args = ["worktree", "add", "-q", "--no-checkout", "--detach", "--", path, commit];

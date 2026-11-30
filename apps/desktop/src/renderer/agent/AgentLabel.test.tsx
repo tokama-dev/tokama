@@ -29,7 +29,7 @@ const BUILTIN: AgentInfo = {
   icon: "hammer",
   model: "sonnet",
   cliId: "claude-code",
-  access: { owner: "builtin", repoId: undefined, role: "You make the change the plan describes, in the worktree.", edit: true, commands: ["pnpm test"], web: false },
+  access: { owner: "builtin", repoId: undefined, role: "You make the change the plan describes, in the worktree.", edit: true, shell: true, web: false },
 };
 const REPO: AgentInfo = {
   id: "orders-builder",
@@ -38,7 +38,7 @@ const REPO: AgentInfo = {
   icon: undefined,
   model: "opus",
   cliId: "claude-code",
-  access: { owner: "repo", repoId: "orders-api", role: undefined, edit: true, commands: ["pnpm test", "pnpm db:migrate", "docker compose up"], web: true },
+  access: { owner: "repo", repoId: "orders-api", role: undefined, edit: true, shell: true, web: true },
 };
 
 const render = (info: AgentInfo, onOpen?: AgentLabelProps["onOpen"]) => act(() => root.render(<AgentLabel info={info} {...(onOpen !== undefined && { onOpen })} />));
@@ -68,17 +68,12 @@ describe("AgentLabel", () => {
     expect($(".al .backend-mono, .al img")).toBeNull();
   });
 
-  it("adds the one-line note of an agent that edits on Codex CLI, and not for a read-only one or another tool", () => {
-    const codex: AgentInfo = { ...BUILTIN, cliId: "codex-cli", model: "gpt-5-codex" };
-    render(codex);
+  it("shows the model and the official icon of the tool in the tooltip, and no note for an agent that edits on Codex CLI", () => {
+    render({ ...BUILTIN, cliId: "codex-cli", model: "gpt-5-codex" });
     act(() => $(".al-button")!.focus());
-    expect(words($(".cx-line"))).toBe("! Runs any command and can read files outside the worktree. It writes only inside the worktree and a temp folder, and its commands have no network.");
     expect(words($(".al-run"))).toBe("gpt-5-codex");
     expect($(".al-run img")?.getAttribute("alt")).toBe("Codex CLI");
-    render({ ...codex, access: { ...codex.access!, edit: false } });
-    expect($(".cx-line")).toBeNull();
-    render(BUILTIN);
-    expect($(".cx-line")).toBeNull();
+    expect(words($(".al-may"))).toBe("May edits · runs commands · no web");
   });
 
   it("leaves the model out when it is not known", () => {
@@ -143,7 +138,7 @@ describe("AgentLabel", () => {
     expect(words($(".al-run"))).toBe("sonnet");
     expect($(".al-run img")?.getAttribute("alt")).toBe("Claude Code");
     expect($(".al-run img")?.getAttribute("title")).toBe("Claude Code");
-    expect(words($(".al-may"))).toBe("May edits files · runs: pnpm test · web: off");
+    expect(words($(".al-may"))).toBe("May edits · runs commands · no web");
     expect(words($(".al-role"))).toBe("“You make the change the plan describes, in the worktree.”");
   });
 
@@ -151,9 +146,9 @@ describe("AgentLabel", () => {
     render(REPO);
     act(() => $(".al-button")!.focus());
     expect(words($(".al-owner"))).toBe("repo orders-api");
-    expect(words($(".al-may"))).toBe("May edits files · runs: pnpm test, pnpm db:migrate, docker compose up · web: on");
+    expect(words($(".al-may"))).toBe("May edits · runs commands · web");
     const amber = [...container.querySelectorAll(".al-can[data-extra]")].map((el) => words(el));
-    expect(amber).toEqual(["runs: pnpm test, pnpm db:migrate, docker compose up", "web: on"]);
+    expect(amber).toEqual(["runs commands", "web"]);
     // Every amber part has an icon as well as its words.
     expect([...container.querySelectorAll(".al-can[data-extra]")].every((el) => el.querySelector("svg") !== null)).toBe(true);
     expect($(".al-role")).toBeNull();
@@ -165,27 +160,31 @@ describe("AgentLabel", () => {
     expect(container.querySelector(".al-can[data-extra]")).toBeNull();
   });
 
-  it("says what a read-only agent with no commands may do", () => {
-    render({ ...BUILTIN, access: { ...BUILTIN.access!, owner: "personal", edit: false, commands: [] } });
+  it("says what an agent with the shell off and no web may do, in the three fixed words", () => {
+    render({ ...BUILTIN, access: { ...BUILTIN.access!, owner: "personal", edit: false, shell: false } });
     act(() => $(".al-button")!.focus());
     expect(words($(".al-owner"))).toBe("personal");
-    expect(words($(".al-may"))).toBe("May reads files only · runs: nothing · web: off");
-  });
-
-  it("never says that a Codex agent runs nothing, read-only or not, and shows the official icon of the tool in the tooltip", () => {
-    render({ ...BUILTIN, cliId: "codex-cli", model: "gpt-5-codex", access: { ...BUILTIN.access!, edit: false, commands: [] } });
-    act(() => $(".al-button")!.focus());
-    expect(words($(".al-may"))).toBe("May reads files only · runs: any command (Codex) · web: off");
-    expect($(".cx-line")).toBeNull();
+    expect(words($(".al-may"))).toBe("May reads · no commands · no web");
     expect($(".al-run .al-cli .backend-mark")).not.toBeNull();
     expect($(".al-button .backend-mark, .al-button .backend-mono")).toBeNull();
   });
 
-  it("names the first commands and counts the rest", () => {
-    render({ ...BUILTIN, access: { ...BUILTIN.access!, commands: ["a", "b", "c", "d", "e", "f"] } });
+  it("warns that Codex CLI cannot turn its shell off, and says nothing of it for Claude Code or a shell that is on", () => {
+    render({ ...BUILTIN, cliId: "codex-cli", access: { ...BUILTIN.access!, shell: false } });
     act(() => $(".al-button")!.focus());
-    expect(words($(".al-may"))).toBe("May edits files · runs: a, b, c, d, +2 more · web: off");
+    expect(words($(".al-warn"))).toBe("! Codex CLI can't turn its shell off. This agent will run with shell on.");
+    render({ ...BUILTIN, access: { ...BUILTIN.access!, shell: false } });
+    expect($(".al-warn")).toBeNull();
+    render({ ...BUILTIN, cliId: "codex-cli" });
+    expect($(".al-warn")).toBeNull();
   });
+
+  it("says an agent with the shell and the web on may run commands and use the web", () => {
+    render({ ...BUILTIN, access: { ...BUILTIN.access!, web: true } });
+    act(() => $(".al-button")!.focus());
+    expect(words($(".al-may"))).toBe("May edits · runs commands · web");
+  });
+
 
   it("shows only what it knows when the engine could not resolve the agent for the step", () => {
     render({ ...BUILTIN, access: undefined });
@@ -194,7 +193,7 @@ describe("AgentLabel", () => {
   });
 
   it("renders engine text as text, never as markup", () => {
-    render({ ...BUILTIN, name: "<b>Builder</b>", access: { ...BUILTIN.access!, role: "<img src=x onerror=alert(1)>", commands: ["<i>x</i>"] } });
+    render({ ...BUILTIN, name: "<b>Builder</b>", access: { ...BUILTIN.access!, role: "<img src=x onerror=alert(1)>" } });
     act(() => $(".al-button")!.focus());
     expect(container.querySelector("b:not(.al-name), img:not(.backend-mark), i")).toBeNull();
     expect(words($(".al-role"))).toBe("“<img src=x onerror=alert(1)>”");

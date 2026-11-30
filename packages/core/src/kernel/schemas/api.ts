@@ -28,7 +28,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 29;
+export const API_VERSION = 30;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -176,6 +176,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("set_agent_tool"), agentId: AgentIdSchema, cliId: AiCliIdSchema, model: z.string().min(1).max(100) }),
   // Deletes the personal file of a built-in agent, so the built-in is used again.
   z.strictObject({ type: z.literal("reset_agent"), agentId: AgentIdSchema }),
+  // Turns "Use my own setup" on or off for one AI CLI, and keeps the choice. It counts from the next
+  // agent call on. Refused for a CLI this engine cannot run agents on. Replies with the value now set.
+  z.strictObject({ type: z.literal("set_ai_cli_own_setup"), cliId: AiCliIdSchema, ownSetup: z.boolean() }),
 ]);
 
 /** One attempt of one step: the step by index, as the item record lists steps. */
@@ -469,6 +472,7 @@ export const CommandResultSchemas = {
   // The agent file written, relative to Tokama's home: `agents/<agentId>.md`.
   set_agent_tool: z.strictObject({ source: z.string().min(1).max(300) }),
   reset_agent: z.strictObject({}),
+  set_ai_cli_own_setup: z.strictObject({ cliId: AiCliIdSchema, ownSetup: z.boolean() }),
 } as const satisfies Record<z.output<typeof CommandSchema>["type"], z.ZodType>;
 
 /** The codes this engine sends in a command's error reply. Clients accept any code. */
@@ -725,4 +729,5 @@ export type RunHelperResult = CommandResult<"run_helper">;
 export type TryChecksResult = CommandResult<"try_checks">;
 export type SetAgentToolResult = CommandResult<"set_agent_tool">;
 export type ResetAgentResult = CommandResult<"reset_agent">;
+export type SetAiCliOwnSetupResult = CommandResult<"set_ai_cli_own_setup">;
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];

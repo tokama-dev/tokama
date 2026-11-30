@@ -12,7 +12,6 @@ import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { stateWord } from "../tools.js";
 import { AgentName, ToolMark } from "../ui/agent.js";
 import { Button } from "../ui/Button.js";
-import { CodexNote, showsCodexNote } from "../ui/CodexNote.js";
 import { markOf } from "../ui/status.js";
 import type { StepAgentFacts, StepFacts } from "./describe.js";
 import { DEFAULT_WIDTH, flowOf, type FlowNode } from "./flow.js";
@@ -107,7 +106,6 @@ function StepBox({ node, step, compact, on, onPick, onOpenAgent }: StepBoxProps)
       {agent.known ? (
         <span className="tp-agrow">
           <AgentLink step={step} onOpenAgent={onOpenAgent} />
-          {showsCodexNote(agent.cliId, agent.access?.edit === true) && <CodexNote agent={agent.name} />}
         </span>
       ) : (
         <UnknownAgent agent={agent} />

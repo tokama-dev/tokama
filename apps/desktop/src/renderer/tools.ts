@@ -84,15 +84,10 @@ export function runsOnSentence(agentNames: readonly string[], cliId: AiCliId, st
   return `${nameList(agentNames)} ${agentNames.length > 1 ? "run" : "runs"} on ${toolName(cliId)}${clause === undefined ? "" : `, ${clause}`}.`;
 }
 
-/** The refusal of the engine for an agent that cannot run on Codex CLI: why the list item is off. */
-const CODEX_REFUSALS = { commands: "can’t limit commands to a list", helper: "can’t run helpers yet" } as const;
-
 /**
  * Why an agent cannot be set to a tool, in a few words for the list item; undefined when it can. The
- * engine refuses the same cases when asked to write the file, so this only keeps the picker honest.
+ * engine refuses the same case when asked to write the file, so this only keeps the picker honest.
  */
-export function refusalFor(agent: Pick<AgentDetail, "id" | "limits">, cliId: AiCliId): string | undefined {
-  if (cliId !== "codex-cli") return undefined;
-  if (agent.id === "helper") return CODEX_REFUSALS.helper;
-  return agent.limits.commands.length > 0 ? CODEX_REFUSALS.commands : undefined;
+export function refusalFor(agent: Pick<AgentDetail, "id">, cliId: AiCliId): string | undefined {
+  return cliId === "codex-cli" && agent.id === "helper" ? "can’t run helpers yet" : undefined;
 }
