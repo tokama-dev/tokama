@@ -158,7 +158,7 @@ describe("Checks tab", () => {
     await open(bridge, built, "Checks");
     const attempts = lines(".ck");
     expect(attempts.map((line) => [line.querySelector(".sec-name")?.textContent, stateOf(line), line.getAttribute("aria-expanded")])).toEqual([
-      ["Attempt 1", "✕failed · 1 of 2 checks failed", "false"],
+      ["Attempt 1", "✕failed · 1 of 2 check commands failed", "false"],
       ["Attempt 2 · fresh session", "●running", "true"],
     ]);
     expect(asked(query, "attempt_checks").map((q) => q.attempt)).toEqual([2]);

@@ -476,6 +476,30 @@ describe("toItemRecord", () => {
       expect(approval({}, FIX, { tree: TREE, change: { files: 0 } }).decision!.question).toBe("Go on to Review this way?");
     });
 
+    describe("checked: the attempt whose check commands passed on the tree the question is about", () => {
+      const OTHER = "1111111111111111111111111111111111111111";
+      const passedOn = (tree: string, attempt: number, checks: boolean) => [
+        { type: "attempt_started", stepId: FIX, attempt },
+        ...(checks ? [{ type: "check_result", stepId: FIX, attempt, command: "pnpm test", exitCode: 0, passed: true }] : []),
+        { type: "attempt_ended", stepId: FIX, attempt, result: "passed", tree },
+      ];
+      const asked = (events: unknown[], tree: string) =>
+        toItemRecord(append(created(), [{ type: "step_started", stepId: FIX }, ...events, { type: "decision_opened", decisionId: DECISION, kind: "plan_approval", stepId: FIX, choices: BOTH, tree, change: { files: 2 } }] as never))!.decision!;
+
+      it("names the attempt that passed on this tree, also when a later attempt on the same tree ran none (request changes, nothing changed)", () => {
+        expect(asked([...passedOn(TREE, 1, true), ...passedOn(TREE, 2, false)], TREE).checked).toEqual({ stepIndex: 0, attempt: 1 });
+      });
+
+      it("is absent when the checks passed on another tree, as with a change of binary files only that nothing checked", () => {
+        expect(asked([...passedOn(OTHER, 1, true), ...passedOn(TREE, 2, false)], TREE).checked).toBeUndefined();
+      });
+
+      it("is absent when a failed check ran on the tree", () => {
+        const failed = [{ type: "attempt_started", stepId: FIX, attempt: 1 }, { type: "check_result", stepId: FIX, attempt: 1, command: "pnpm test", exitCode: 1, passed: false }, { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed", tree: TREE }];
+        expect(asked(failed, TREE).checked).toBeUndefined();
+      });
+    });
+
     it("a plan approval that changed files, with a step after it, asks to go on with the change and shows the diff", () => {
       const record = approval({}, FIX, { tree: TREE, change: { files: 3 } });
       expect(record.decision).toMatchObject({ question: "Go on to Review with this change?", hasDiff: true });

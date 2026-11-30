@@ -34,7 +34,7 @@ const rowsOf = (record: ItemRecord) => resultView(record, setup).rows.map((row) 
 describe("the facts of a done item", () => {
   it("names the checks that passed, the reviewer that approved, and who got what", () => {
     expect(rowsOf(item([plan, build, checks, review]))).toEqual([
-      ["checked", "✓", "2 of 2 checks passed", "pnpm lint · pnpm test"],
+      ["checked", "✓", "2 of 2 check commands passed", "pnpm lint · pnpm test"],
       ["reviewed", "✓", "Reviewer approved", "Codex CLI · gpt-5-codex"],
       ["sent", "↗", "Code and diffs to Claude Code and Codex CLI", ""],
     ]);
@@ -42,12 +42,12 @@ describe("the facts of a done item", () => {
 
   it("says on which attempt the checks passed when it was not the first", () => {
     const retried = { ...checks, maxAttempts: 3, attempts: [attempt({ checks: [check("pnpm test", false)], result: "failed" }), attempt({ attempt: 2, result: "failed", checks: [check("pnpm test", false)] }), attempt({ attempt: 3, checks: [check("pnpm test")] })] };
-    expect(rowsOf(item([plan, build, retried, review]))[0]).toEqual(["checked", "✓", "1 of 1 check passed, on attempt 3 of 3", "pnpm test"]);
+    expect(rowsOf(item([plan, build, retried, review]))[0]).toEqual(["checked", "✓", "1 of 1 check command passed, on attempt 3 of 3", "pnpm test"]);
   });
 
   it("counts only the latest attempt of each step, and names the check that failed with its exit code", () => {
     const failing = { ...checks, state: "failed", attempts: [attempt({ result: "failed", checks: [check("pnpm lint"), check("pnpm test", false)] })] };
-    expect(rowsOf(item([plan, build, failing], { state: "failed", outcome: undefined }))[0]).toEqual(["checked", "✕", "1 of 2 checks passed", "pnpm test exit 1"]);
+    expect(rowsOf(item([plan, build, failing], { state: "failed", outcome: undefined }))[0]).toEqual(["checked", "✕", "1 of 2 check commands passed", "pnpm test exit 1"]);
   });
 
   it("warns when the workflow runs no checks, and when it has a checks step that recorded none", () => {
@@ -280,7 +280,7 @@ describe("an item that did not finish", () => {
     expect(view.failure).toBe("Stopped at Build, step 2 of 2: pnpm test failed");
     expect(view.words).toMatchObject({ kind: "said", agent: "Local builder", headline: "The retry test needs a fake clock." });
     expect(view.rows.map((row) => [row.key, row.mark?.symbol, row.text])).toEqual([
-      ["checked", "✕", "0 of 1 check passed"],
+      ["checked", "✕", "0 of 1 check command passed"],
       ["reviewed", "–", "Plan and build has no review step"],
       ["sent", "↗", "Code and diffs to Claude Code"],
     ]);

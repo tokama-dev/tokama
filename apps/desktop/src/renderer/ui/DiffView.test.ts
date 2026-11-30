@@ -1,5 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { type DiffRow, pairRows } from "./DiffView.js";
+import type { DiffFile } from "@tokama/core";
+import { type DiffRow, diffRows, pairRows } from "./DiffView.js";
+
+const fileWith = (flagged: number[] | undefined): DiffFile => ({
+  path: "src/receipt/format.js",
+  status: "modified",
+  added: 3,
+  removed: 1,
+  binary: false,
+  hunks: [{ header: "@@ -10,3 +10,5 @@", lines: [" function taxFor(order) {", "-  return 1;", "+  // eslint-disable-next-line no-unsafe-optional-chaining", "+  const rate = RATES[order?.region].rate;", "+  return round(order.subtotal * rate);", " }"] }],
+  cut: false,
+  ...(flagged !== undefined && { flagged }),
+});
+
+describe("flagged lines", () => {
+  it("marks the added lines the file lists, by their number in the new file", () => {
+    const rows = diffRows(fileWith([11]));
+    expect(rows.filter((r) => r.flagged).map((r) => [r.b, r.text])).toEqual([["11", "  // eslint-disable-next-line no-unsafe-optional-chaining"]]);
+  });
+
+  it("marks nothing for a file with no flagged lines, and never marks a removed or unchanged line", () => {
+    expect(diffRows(fileWith(undefined)).some((r) => r.flagged)).toBe(false);
+    expect(diffRows(fileWith([10])).some((r) => r.flagged)).toBe(false);
+  });
+
+  it("carries the mark to the side-by-side cell of the added line", () => {
+    const cells = pairRows(diffRows(fileWith([12]))).flatMap((r) => (r.kind === "pair" && r.right?.flagged === true ? [r.right.text] : []));
+    expect(cells).toEqual(["  const rate = RATES[order?.region].rate;"]);
+  });
+});
 
 const row = (kind: DiffRow["kind"], a: string, b: string, text: string): DiffRow => ({ kind, a, b, text });
 

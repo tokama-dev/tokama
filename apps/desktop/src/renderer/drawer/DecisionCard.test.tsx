@@ -45,7 +45,7 @@ const item = (attempts: { attempt: number; said: Said }[]) =>
   }) as unknown as ItemRecord;
 
 function show(record: ItemRecord, onChoose = vi.fn(), onRead = vi.fn(), full = false) {
-  act(() => root.render(<NeedsYou item={record} setup={undefined} decision={DECISION} busy={false} output={undefined} full={full} changedFiles={false} onRead={onRead} onShowDiff={() => undefined} onChoose={onChoose} />));
+  act(() => root.render(<NeedsYou item={record} setup={undefined} decision={DECISION} busy={false} output={undefined} full={full} changedFiles={false} onRead={onRead} onShowDiff={() => undefined} onShowChecksTab={() => undefined} onShowFlag={() => undefined} onChoose={onChoose} />));
   return { onChoose, onRead };
 }
 
@@ -88,7 +88,7 @@ describe("the drawer's question card for a plan", () => {
   it("a question that proposes finishing with the answer keeps its own card, whatever the plan holds", () => {
     const proposes = { ...DECISION, proposes: "no_change" } as Decision;
     const record = item([{ attempt: 1, said: said({ plan }) }]);
-    act(() => root.render(<NeedsYou item={record} setup={undefined} decision={proposes} busy={false} output={undefined} full={false} changedFiles={false} onRead={undefined} onShowDiff={() => undefined} onChoose={() => undefined} />));
+    act(() => root.render(<NeedsYou item={record} setup={undefined} decision={proposes} busy={false} output={undefined} full={false} changedFiles={false} onRead={undefined} onShowDiff={() => undefined} onShowChecksTab={() => undefined} onShowFlag={() => undefined} onChoose={() => undefined} />));
     expect($(".plan-parts")).toBeNull();
     expect($(".said-line")).not.toBeNull();
   });
@@ -105,7 +105,7 @@ describe("the drawer's question card for a plan", () => {
     expect($(".plan-edit")).not.toBeNull();
     const next = { ...DECISION, id: "decision_aaaaaaaa-0000-4000-8000-000000000002" } as Decision;
     const record = item([{ attempt: 1, said: said({ plan }) }]);
-    act(() => root.render(<NeedsYou item={record} setup={undefined} decision={next} busy={false} output={undefined} full={false} changedFiles={false} onRead={undefined} onShowDiff={() => undefined} onChoose={() => undefined} />));
+    act(() => root.render(<NeedsYou item={record} setup={undefined} decision={next} busy={false} output={undefined} full={false} changedFiles={false} onRead={undefined} onShowDiff={() => undefined} onShowChecksTab={() => undefined} onShowFlag={() => undefined} onChoose={() => undefined} />));
     expect($(".plan-edit")).toBeNull();
   });
 });

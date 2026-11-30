@@ -4,10 +4,14 @@
 // command as the drawer. The title opens the drawer. A step you approve shows the first lines of
 // what its agent wrote. Engine text (titles, questions, summaries, names, agent output) is
 // rendered as React text only.
-import type { ItemRecord, Setup } from "@tokama/core";
+import type { Decision, ItemRecord, Setup } from "@tokama/core";
 import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
+import { flagsView, raisesRisk, ROW_FLAGS_SHOWN } from "../../shared/flag-words.js";
 import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
+import { checkedRow } from "../drawer/measured-view.js";
+import { FlagLine } from "../ui/FlagList.js";
+import { StatusMark } from "../ui/status.js";
 import { PlanCard, PlanFallback } from "../drawer/PlanSummary.js";
 import { DecisionChoices } from "../drawer/DecisionChoices.js";
 import { NoChangeFacts } from "../drawer/NoChangeFacts.js";
@@ -46,6 +50,10 @@ const TEXT = {
   started: (since: string) => `started ${since}`,
   waits: (waits: string) => `waits ${waits}`,
   review: "Review the diff",
+  flags: "Flags",
+  noFlags: "no flags",
+  noFlagsFound: "no flags found · not all scanned",
+  notAllScanned: "not all scanned",
   readPlan: "Read the plan",
   readOutput: "Read the output",
 } as const;
@@ -121,7 +129,7 @@ export function NeedsYou(props: NeedsYouProps) {
             ) : (
               <ol className="nr-list" aria-label={TEXT.list}>
                 {rows.map((row, index) => (
-                  <Row key={row.item.id} row={row} index={index} bridge={props.bridge} selected={row.item.id === props.selectedItemId} onSelect={props.onSelectItem} onReviewDiff={props.onReviewDiff} onRead={props.onRead} returnFocus={row.item.id === props.returnFocusTo} onFocusReturned={props.onFocusReturned} onRefresh={onRetry} />
+                  <Row key={row.item.id} row={row} index={index} bridge={props.bridge} setup={setup} selected={row.item.id === props.selectedItemId} onSelect={props.onSelectItem} onReviewDiff={props.onReviewDiff} onRead={props.onRead} returnFocus={row.item.id === props.returnFocusTo} onFocusReturned={props.onFocusReturned} onRefresh={onRetry} />
                 ))}
               </ol>
             )}
@@ -135,6 +143,24 @@ export function NeedsYou(props: NeedsYouProps) {
 
 function LoadFailure({ message, text, onRetry }: { readonly message: string; readonly text: string; readonly onRetry: () => void }) {
   return <ErrorRetry title={text} detail={message} onRetry={onRetry} />;
+}
+
+/** After the size of a commit row: its check commands, then the flags that raise the risk by name and the rest as a count, or "no flags". */
+function RowFlags({ item, decision, setup }: { readonly item: ItemRecord; readonly decision: Decision; readonly setup: Setup | undefined }) {
+  const checks = checkedRow(item, decision, setup);
+  const view = flagsView(item.change);
+  const named = view?.all.filter((flag) => raisesRisk(flag.kind)).slice(0, ROW_FLAGS_SHOWN) ?? [];
+  return (
+    <div className="nr-flags">
+      <p className="nr-checks">
+        <StatusMark status={checks.mark ?? "unknown"} />
+        {checks.text}
+      </p>
+      {view !== undefined && view.total > 0 && <FlagLine flags={named} more={view.total - named.length} label={`${TEXT.flags}: ${item.title}`} />}
+      {view !== undefined && view.total > 0 && view.notes.length > 0 && <p className="nr-muted">{TEXT.notAllScanned}</p>}
+      {view !== undefined && view.total === 0 && <p className="nr-muted">{view.notes.length === 0 ? TEXT.noFlags : TEXT.noFlagsFound}</p>}
+    </div>
+  );
 }
 
 function NoticeLine({ notice }: { readonly notice: Notice }) {
@@ -152,6 +178,7 @@ interface RowProps {
   readonly row: NeedsYouRow;
   readonly index: number;
   readonly bridge: TokamaBridge;
+  readonly setup: Setup | undefined;
   readonly selected: boolean;
   readonly onSelect: (itemId: string) => void;
   readonly onReviewDiff: (itemId: string) => void;
@@ -161,7 +188,7 @@ interface RowProps {
   readonly onRefresh: () => void;
 }
 
-function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, returnFocus, onFocusReturned, onRefresh }: RowProps) {
+function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRead, returnFocus, onFocusReturned, onRefresh }: RowProps) {
   const { item, decision } = row;
   const [busy, setBusy] = useState(false);
   const diff = useDecisionDiff(bridge, item.id, decision);
@@ -287,6 +314,7 @@ function Row({ row, index, bridge, selected, onSelect, onReviewDiff, onRead, ret
       )}
       {decision !== undefined && <NoChangeFacts item={item} decision={decision} />}
       {diff !== undefined && <ChangedFiles state={diff} context={item.title} />}
+      {decision?.hasDiff === true && decision.proposes !== "no_change" && <RowFlags item={item} decision={decision} setup={setup} />}
       {plan === undefined && notice !== undefined && <NoticeLine notice={notice} />}
       {plan === undefined && decision !== undefined && (
         <DecisionChoices

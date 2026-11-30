@@ -255,6 +255,60 @@ describe("the Needs you page", () => {
     expect(fake.command).toHaveBeenCalledWith({ type: "resolve_decision", itemId: change.id, decisionId: change.decision!.id, choice: "approve" });
   });
 
+  describe("the flags on a commit row", () => {
+    const base = {
+      ...older,
+      id: "item_1a2b3c4d-0097-4a1b-8c1d-000000000097",
+      title: "Show tax on the receipt total",
+      workflowId: "builtin/quick-change",
+      decision: {
+        id: "decision_aaaaaaaa-0000-4000-8000-0000000000c2",
+        kind: "plan_approval",
+        stepIndex: 0,
+        question: "Commit this change?",
+        hasDiff: true,
+        choices: [
+          { id: "approve", label: "Approve and commit" },
+          { id: "request_changes", label: "Request changes" },
+        ],
+      },
+      steps: [{ name: "Change", stage: "review", state: "needs_you", agentId: "local-builder", data: "none", runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [{ command: "pnpm test", passed: true, exitCode: 0 }, { command: "pnpm lint", passed: true, exitCode: 0 }] }] }],
+    };
+    const flag = (kind: string, count: number) => ({ kind, count, paths: ["a.ts"], more: 0 });
+    const open = async (change: object) => {
+      const record = { ...base, change } as unknown as ItemRecord;
+      const fake = fakeBridge(CONNECTED, { boardItems: [...withoutWaiting, record], reply: () => undefined });
+      await render(fake.bridge);
+      await openPage();
+    };
+
+    it("says the check commands, then the flags that raise the risk by name (three at most) and the rest as a count", async () => {
+      await open({ files: 6, added: 41, removed: 7, flags: [flag("tests_edited", 1), flag("checks_off", 2), flag("ci", 1), flag("new_packages", 1), flag("tests_deleted", 1), flag("snapshots", 1)] });
+      expect(text(".nr-checks")).toBe("✓2 of 2 check commands passed");
+      expect($$(".nr-flags .flag-item").map((el) => el.textContent)).toEqual(["!raises the risk: Checks switched off2 lines", "!raises the risk: CI files changed1 file", "!raises the risk: New packages1 package", "3 more flags"]);
+      expect($(".nr-flags button")).toBeNull();
+    });
+
+    it("names no flag that leaves the risk alone: they are a count, and an unscanned change says so", async () => {
+      await open({ files: 6, added: 41, removed: 7, linesScanned: false, flags: [flag("tests_edited", 1), flag("snapshots", 1)] });
+      expect($$(".nr-flags .flag-item").map((el) => el.textContent)).toEqual(["2 more flags"]);
+      expect(text(".nr-flags .nr-muted")).toBe("not all scanned");
+    });
+
+    it("says no flags in grey when there are none, and nothing when none were recorded", async () => {
+      await open({ files: 2, added: 18, removed: 0, flags: [] });
+      expect(text(".nr-flags .nr-muted")).toBe("no flags");
+      await open({ files: 2, added: 18, removed: 0 });
+      expect($(".nr-flags .nr-muted")).toBeNull();
+      expect($(".nr-flags .flag-line")).toBeNull();
+    });
+
+    it("never calls a change with unscanned lines clear", async () => {
+      await open({ files: 2, added: 18, removed: 0, flags: [], linesScanned: false });
+      expect(text(".nr-flags .nr-muted")).toBe("no flags found · not all scanned");
+    });
+  });
+
   describe("a plan that wrote its choices, reach and risks", () => {
     const said = {
       source: "headline",

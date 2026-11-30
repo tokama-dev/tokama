@@ -46,7 +46,7 @@ export function attemptLine(attempt: AttemptSummary): { readonly mark: Mark; rea
       : attempt.result === "run_failed"
         ? (attempt.detail ?? attempt.failure)
         : attempt.checks.length > 0 && attempt.result === "passed"
-          ? `${attempt.checks.length} ${attempt.checks.length === 1 ? "check" : "checks"} passed`
+          ? `${attempt.checks.length} ${attempt.checks.length === 1 ? "check command" : "check commands"} passed`
           : undefined;
   return { mark, text: [`attempt ${attempt.attempt}`, mark.word, ...(why === undefined ? [] : [why])].join(" · ") };
 }

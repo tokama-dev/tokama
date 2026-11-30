@@ -7,8 +7,10 @@
 // text (bidi controls, line separators) are shown as visible escapes, and a path with a control
 // character is shown quoted, so a line cannot read differently from what it does. Binary files,
 // files over the engine's line limit and anything else left out say so and name the worktree.
-import type { DiffFile, ItemDiff, TreeDiff } from "@tokama/core";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { DiffFile, FlagKind, ItemDiff, TreeDiff } from "@tokama/core";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { raisesRisk } from "../../shared/flag-words.js";
+import { FlagIcon } from "./icons.js";
 import { formatBytes } from "../format/bytes.js";
 import { Button } from "./Button.js";
 import { Placeholder } from "./EmptyState.js";
@@ -51,6 +53,8 @@ const TEXT = {
   before: (branch: string) => `Before · ${branch}`,
   after: "After · worktree",
   noLine: "no line",
+  flaggedLine: "flagged line",
+  flaggedLines: (count: number) => `${count} flagged line${count === 1 ? "" : "s"}`,
 } as const;
 
 const STATUS: Readonly<Record<DiffFile["status"], { readonly letter: string; readonly word: string }>> = {
@@ -90,11 +94,14 @@ export interface DiffRow {
   readonly a: string;
   readonly b: string;
   readonly text: string;
+  /** An added line that a flag counts (the diff was asked for with that flag). */
+  readonly flagged?: true;
 }
 
-/** A file's hunks as rows with line numbers, read from each `@@ -a,b +c,d @@` header. */
+/** A file's hunks as rows with line numbers, read from each `@@ -a,b +c,d @@` header; an added line the file lists as `flagged` is marked. */
 export function diffRows(file: DiffFile): DiffRow[] {
   const rows: DiffRow[] = [];
+  const flagged = new Set(file.flagged);
   for (const hunk of file.hunks) {
     const start = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.header);
     let a = Number(start?.[1] ?? 0);
@@ -102,7 +109,7 @@ export function diffRows(file: DiffFile): DiffRow[] {
     rows.push({ kind: "hunk", a: "", b: "", text: visible(hunk.header) });
     for (const line of hunk.lines) {
       const text = visible(line.slice(1));
-      if (line.startsWith("+")) rows.push({ kind: "added", a: "", b: String(b++), text });
+      if (line.startsWith("+")) rows.push({ kind: "added", a: "", b: String(b), text, ...(flagged.has(b++) && { flagged: true as const }) });
       else if (line.startsWith("-")) rows.push({ kind: "removed", a: String(a++), b: "", text });
       else if (line.startsWith("\\")) rows.push({ kind: "note", a: "", b: "", text: visible(line) });
       else rows.push({ kind: "unchanged", a: String(a++), b: String(b++), text });
@@ -116,6 +123,7 @@ export interface SideCell {
   readonly kind: "added" | "removed" | "unchanged";
   readonly n: string;
   readonly text: string;
+  readonly flagged?: true;
 }
 
 /** A side-by-side row: a hunk header or a note across both sides, or a line pair where either side may be missing. */
@@ -137,7 +145,7 @@ export function pairRows(rows: readonly DiffRow[]): SplitRow[] {
       const removed: SideCell[] = [];
       const added: SideCell[] = [];
       while (rows[at]?.kind === "removed") removed.push({ kind: "removed", n: rows[at]!.a, text: rows[at++]!.text });
-      while (rows[at]?.kind === "added") added.push({ kind: "added", n: rows[at]!.b, text: rows[at++]!.text });
+      while (rows[at]?.kind === "added") added.push({ kind: "added", n: rows[at]!.b, text: rows[at]!.text, ...(rows[at++]!.flagged === true && { flagged: true as const }) });
       for (let line = 0; line < Math.max(removed.length, added.length); line++) out.push({ kind: "pair", left: removed[line], right: added[line] });
     }
   }
@@ -212,10 +220,12 @@ export interface DiffTabProps {
   readonly columns?: { readonly before: string; readonly after: string };
   /** Where the files are; default the diff's worktree. */
   readonly where?: DiffWhere;
+  /** The flag the files are cut to: its flagged lines carry "!" only when it raises the risk. */
+  readonly flagKind?: FlagKind | undefined;
 }
 
 /** The Diff tab for an open decision that shows a change, or for an ended item, in the drawer or the full view. */
-export function DiffTab({ state, baseBranch, layout = "drawer", onExpand, by, header, columns, where }: DiffTabProps) {
+export function DiffTab({ state, baseBranch, layout = "drawer", onExpand, by, header, columns, where, flagKind }: DiffTabProps) {
   const [picked, setPicked] = useState(0);
   const [split, setSplit] = useState(true);
   // The drawer's file list scrolls on its own: the file you pick stays in view in it.
@@ -285,7 +295,11 @@ export function DiffTab({ state, baseBranch, layout = "drawer", onExpand, by, he
           </li>
         ))}
       </ul>
-      {file !== undefined && <FilePanel file={file} where={at} columns={heads} layout={layout} split={split} onSplit={setSplit} onExpand={onExpand} />}
+      {file !== undefined && (
+        <RaisingLine value={flagKind === undefined || raisesRisk(flagKind)}>
+          <FilePanel file={file} where={at} columns={heads} layout={layout} split={split} onSplit={setSplit} onExpand={onExpand} />
+        </RaisingLine>
+      )}
     </div>
   );
 }
@@ -306,7 +320,7 @@ function FilePanel({ file, where, columns, layout, split, onSplit, onExpand }: F
   const sideBySide = layout === "wide" && split;
   const status = STATUS[file.status];
   const rows = hidden === undefined ? diffRows(file) : [];
-  const summary = file.binary ? TEXT.binary : `${status.word} · +${count(file.added ?? 0)} −${count(file.removed ?? 0)}`;
+  const summary = (file.binary ? TEXT.binary : `${status.word} · +${count(file.added ?? 0)} −${count(file.removed ?? 0)}`) + (file.flagged === undefined ? "" : ` · ${TEXT.flaggedLines(file.flagged.length)}`);
   return (
     <section className="dv-panel" aria-label={shownPath(file.path)}>
       <p className="dv-panel-head">
@@ -336,7 +350,7 @@ function FilePanel({ file, where, columns, layout, split, onSplit, onExpand }: F
         <>
           <div className="dv-lines mono" role="table" aria-label={`Unified diff of ${shownPath(file.path)}`} tabIndex={0}>
             {rows.map((row, index) => (
-              <div key={index} role="row" className="dv-row" data-kind={row.kind}>
+              <div key={index} role="row" className="dv-row" data-kind={row.kind} data-flagged={row.flagged}>
                 <span role="cell" className="dv-num">
                   {row.a}
                 </span>
@@ -347,6 +361,7 @@ function FilePanel({ file, where, columns, layout, split, onSplit, onExpand }: F
                   {row.kind === "added" ? "+" : row.kind === "removed" ? "−" : ""}
                 </span>
                 <span role="cell" className="dv-text">
+                  {row.flagged === true && <LineFlag />}
                   {row.text}
                 </span>
               </div>
@@ -362,6 +377,24 @@ function FilePanel({ file, where, columns, layout, split, onSplit, onExpand }: F
         </div>
       )}
     </section>
+  );
+}
+
+/** Whether the flagged lines shown belong to a flag that raises the risk word. */
+const RaisingLineContext = createContext(true);
+const RaisingLine = RaisingLineContext.Provider;
+
+/** "!" in front of a line a flag counts, with its word for screen readers: the tint is never the only signal. */
+function LineFlag() {
+  // "!" means the flag raises the risk word; a flag that does not has the grey flag icon, as in the list.
+  const raising = useContext(RaisingLineContext);
+  return (
+    <>
+      <span className="dv-flagmark" data-raising={raising || undefined} aria-hidden="true">
+        {raising ? "!" : <FlagIcon />}
+      </span>
+      <span className="visually-hidden">{TEXT.flaggedLine}: </span>
+    </>
   );
 }
 
@@ -401,7 +434,8 @@ function Side({ cell, after = false }: { readonly cell: SideCell | undefined; re
       <span role="cell" className="dv-sign" data-kind={kind} aria-label={cell === undefined ? TEXT.noLine : cell.kind}>
         {cell?.kind === "added" ? "+" : cell?.kind === "removed" ? "−" : ""}
       </span>
-      <span role="cell" className="dv-text" data-kind={kind}>
+      <span role="cell" className="dv-text" data-kind={kind} data-flagged={cell?.flagged}>
+        {cell?.flagged === true && <LineFlag />}
         {cell?.text}
       </span>
     </>

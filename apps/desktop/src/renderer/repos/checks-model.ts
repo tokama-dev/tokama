@@ -181,9 +181,9 @@ export function summaryOf(trial: CheckTrial): { readonly tone: "pass" | "fail" |
     return { tone: "fail", text: total === 0 ? what : `${what} · ${countChecks(total)} not run` };
   }
   if (trial.state === "failed") return { tone: "fail", text: "The checks could not be tried" };
-  if (failed > 0) return { tone: "fail", text: `${failed} of ${total} ${total === 1 ? "check" : "checks"} failed` };
+  if (failed > 0) return { tone: "fail", text: `${failed} of ${total} ${total === 1 ? "check command" : "check commands"} failed` };
   if (trial.setup !== undefined) return { tone: "pass", text: total === 0 ? "Setup done" : `Setup and ${countChecks(total)} passed` };
-  return { tone: "pass", text: `${total} ${total === 1 ? "check" : "checks"} passed` };
+  return { tone: "pass", text: `${total} ${total === 1 ? "check command" : "check commands"} passed` };
 }
 
 /** Whether a finished trial ran without a setup command and a check did not pass: the run may have failed on a missing package. */

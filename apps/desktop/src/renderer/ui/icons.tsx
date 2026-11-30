@@ -13,6 +13,7 @@ import {
   CircleX,
   Copy,
   Eye,
+  Flag,
   GitBranch,
   Globe,
   GlobeOff,
@@ -104,6 +105,8 @@ export const EyeIcon = lucide(Eye, 12);
 export const ShellIcon = lucide(Terminal, 12);
 export const ErrorIcon = lucide(CircleX, 13);
 export const UsageIcon = lucide(ChartColumn, 13);
+/** A flag: a fact Tokama measured on a change that does not raise its risk. */
+export const FlagIcon = lucide(Flag, 12);
 
 /** The checks helpers' buttons in the repo dialog: sparkles (Suggest with AI), a play triangle (Try checks) and a square (Stop). */
 export const SuggestIcon = lucide(Sparkles, 13);

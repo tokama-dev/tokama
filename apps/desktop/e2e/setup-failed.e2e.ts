@@ -44,7 +44,7 @@ flow("an item waits on a failed setup: the row, the card with its three answers,
   const checkRows = drawer(page).locator(".ck-check:not(:has(.ck-whole))");
   expect(await checkRows.count()).toBe(3);
   expect((await checkRows.allInnerTexts()).every((text) => text.includes("Not run"))).toBe(true);
-  expect(await drawer(page).getByText("checks failed").count()).toBe(0);
+  expect(await drawer(page).getByText(/check commands? failed/).count()).toBe(0);
   await screenshot("setup-U2-checks");
 
   // Run setup and checks again: the step runs again.

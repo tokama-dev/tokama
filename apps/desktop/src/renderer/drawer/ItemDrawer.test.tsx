@@ -317,6 +317,56 @@ describe("ItemDrawer change to approve", () => {
     expect($$(".drawer-actions button").map((el) => el.textContent)).toEqual(["Stop"]);
   });
 
+  it("cuts the Diff tab to a flag's files and lines when it is clicked, keeps the file count of the whole change, and ends the cut with Escape", async () => {
+    const flagged = { ...waiting, change: { files: 6, added: 41, removed: 7, flags: [{ kind: "checks_off", count: 1, paths: ["src/a.ts"], more: 0 }, { kind: "tests_edited", count: 1, paths: ["src/a.test.ts"], more: 0 }] } } as unknown as ItemRecord;
+    const cutDiff = { ...diff, files: [file("src/a.ts", { flagged: [5], hunks: [{ header: "@@ -4,2 +4,2 @@", lines: [" keep", "-old", "+// @ts-ignore"] }] })], moreFiles: 0, cut: false };
+    const fake = fakeBridge([flagged]);
+    const base = fake.query.getMockImplementation()!;
+    fake.query.mockImplementation(async (q: { type: string; flag?: string }) => (q.type === "decision_diff" ? { ok: true, data: q.flag === undefined ? diff : cutDiff } : base(q as never)));
+    await renderDrawer(fake.bridge, waiting.id);
+    expect($$(".dv-file")).toHaveLength(4);
+    expect($(".dv-filter")).toBeNull();
+    await click($$(".flag-row")[0]);
+    expect(fake.query).toHaveBeenCalledWith({ type: "decision_diff", itemId: waiting.id, decisionId: DIFF_DECISION, flag: "checks_off" });
+    expect(text(".dv-filter")).toContain("Checks switched off· 1 line in 1 file");
+    expect(button("Show all 6 files")).toBeDefined();
+    expect($$(".dv-file")).toHaveLength(1);
+    expect($$(".flag-row")[0]?.getAttribute("aria-pressed")).toBe("true");
+    // The flagged line starts with "!", and the panel says how many.
+    expect($$('.dv-row[data-flagged="true"]').map((row) => row.textContent)).toEqual(["5+!flagged line: // @ts-ignore"]);
+    expect(text(".dv-panel-head")).toContain("1 flagged line");
+    // Picking the picked flag again clears the cut; picking it once more brings it back.
+    await click($$(".flag-row")[0]);
+    expect($(".dv-filter")).toBeNull();
+    expect($$(".flag-row")[0]?.getAttribute("aria-pressed")).toBe("false");
+    await click($$(".flag-row")[0]);
+    expect(text(".dv-filter")).toContain("Checks switched off");
+    // Escape ends the cut, not the drawer.
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect($(".dv-filter")).toBeNull();
+    expect($$(".dv-file")).toHaveLength(4);
+    expect($(".drawer")).not.toBeNull();
+  });
+
+  it("ends the cut to a flag when the approval is answered", async () => {
+    const flagged = { ...waiting, change: { files: 6, added: 41, removed: 7, flags: [{ kind: "checks_off", count: 1, paths: ["src/a.ts"], more: 0 }] } } as unknown as ItemRecord;
+    const fake = fakeBridge([flagged]);
+    const base = fake.query.getMockImplementation()!;
+    fake.query.mockImplementation(async (q: { type: string; flag?: string }) => (q.type === "decision_diff" ? { ok: true, data: diff } : base(q as never)));
+    await renderDrawer(fake.bridge, waiting.id);
+    await click($$(".flag-row")[0]);
+    expect($(".dv-filter")).not.toBeNull();
+    const tree = { files: [{ path: "a.ts", status: "modified", added: 1, removed: 0, binary: false, cut: false, hunks: [] }], moreFiles: 0, cut: false };
+    const worktree = { kind: "worktree", ...tree, worktree: { repoId: "orders-api", dir: ".tokama/wt/a", branch: "tokama/a", baseCommit: "85a75e3c0ffee0000000000000000000000000ab" } };
+    fake.query.mockImplementation(async (q: { type: string; flag?: string }) => (q.type === "decision_diff" ? { ok: true, data: diff } : q.type === "item_diff" ? { ok: true, data: worktree } : base(q as never)));
+    await fake.push({ ...finishable, id: waiting.id, change: flagged.change } as unknown as ItemRecord);
+    await click(tab("Diff"));
+    expect(tab("Diff")?.getAttribute("aria-selected")).toBe("true");
+    expect($(".dv-filter")).toBeNull();
+  });
+
   it("lists the files with status, counts or why they are not drawn, and shows the first file with line numbers, as text", async () => {
     const { bridge } = withDiff({ ok: true, data: diff });
     await renderDrawer(bridge, waiting.id);
@@ -946,7 +996,7 @@ describe("item drawer with real-mode records", () => {
     // An item that has ended opens on its output.
     expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Output");
     await showTab("Steps");
-    expect($$(".step-attempt > .mono").map((el) => el.textContent)).toEqual(["✕attempt 1 · failed · sh check.sh exit 1", "✓attempt 2 · passed · 1 check passed"]);
+    expect($$(".step-attempt > .mono").map((el) => el.textContent)).toEqual(["✕attempt 1 · failed · sh check.sh exit 1", "✓attempt 2 · passed · 1 check command passed"]);
     expect(text(".drawer-state")).toContain("commit 3f2a9c1 on tokama/0b9f3c1e");
   });
 
@@ -1275,7 +1325,7 @@ describe("item drawer: the result card of an ended item", () => {
     expect($(".after")).toBeNull();
     expect($$(".result-card")).toHaveLength(1);
     expect(rows()).toEqual([
-      ["Checked", "✓passed: 1 of 1 check passed, on attempt 2sh check.sh"],
+      ["Checked", "✓passed: 1 of 1 check command passed, on attempt 2sh check.sh"],
       ["Sent out", "↗sent out: Code and diffs to Claude Code"],
     ]);
     // Only an exception has a colour.
@@ -1324,7 +1374,7 @@ describe("item drawer: the result card of an ended item", () => {
     await renderDrawer(fakeBridge([failedItem]).bridge, failedItem.id);
     expect(text(".rc-headline")).toBe("✕failed: Stopped at Plan, step 1 of 1: pnpm test failed");
     expect(text(".rc-agent-said")).toBe("Architect said: I could not make the retry test pass.");
-    expect(rows()[0]).toEqual(["Checked", "✕failed: 0 of 1 check passedpnpm test exit 1"]);
+    expect(rows()[0]).toEqual(["Checked", "✕failed: 0 of 1 check command passedpnpm test exit 1"]);
     expect($(".rc-mark[data-tone=fail]")).not.toBeNull();
     expect($(".finish")).toBeNull();
     const stopped = { ...failedItem, state: "stopped" } as ItemRecord;

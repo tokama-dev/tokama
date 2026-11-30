@@ -1,7 +1,7 @@
 // The Diff tab of an ended item: the header lines (where the work is now, what the diff is compared
 // with) above the same file list and diff as a decision's. A discarded item and a merged commit
 // that is gone show the header only. Engine text (paths, branches, the diff) is React text only.
-import type { ItemRecord } from "@tokama/core";
+import type { FlagKind, ItemRecord } from "@tokama/core";
 import { Fragment } from "react";
 import { DiffTab, type DiffLayout } from "../ui/DiffView.js";
 import { StatusMark } from "../ui/status.js";
@@ -39,9 +39,11 @@ export interface ItemDiffTabProps {
   readonly baseBranch: string | undefined;
   readonly layout: DiffLayout;
   readonly onExpand?: (() => void) | undefined;
+  /** The flag the files are cut to: another flag starts at its first file. */
+  readonly cut?: FlagKind | undefined;
 }
 
-export function ItemDiffTab({ item, state, baseBranch, layout, onExpand }: ItemDiffTabProps) {
+export function ItemDiffTab({ item, state, baseBranch, layout, onExpand, cut }: ItemDiffTabProps) {
   if (state.kind === "loading" || state.kind === "failed") return <DiffTab state={state} baseBranch={baseBranch} layout={layout} />;
   const header = diffHeader(item, state, baseBranch);
   if (header === undefined) return null;
@@ -55,11 +57,12 @@ export function ItemDiffTab({ item, state, baseBranch, layout, onExpand }: ItemD
   const { change } = state;
   return (
     <DiffTab
-      key={change.kind === "merged" ? change.commit : change.worktree.branch}
+      key={`${change.kind === "merged" ? change.commit : change.worktree.branch}\n${cut ?? ""}`}
       state={{ kind: "loaded", diff: change }}
       baseBranch={baseBranch}
       layout={layout}
       onExpand={onExpand}
+      flagKind={cut}
       header={<Header header={header} />}
       {...(header.columns !== undefined && { columns: header.columns })}
       where={change.kind === "merged" ? { repoId: change.repoId } : { repoId: change.worktree.repoId, dir: change.worktree.dir }}

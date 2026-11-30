@@ -3,6 +3,7 @@
 // have a symbol and a word, so colour is never the only signal; Low is the normal case and plain
 // text. Type imports only: the renderer and the main process both use this file.
 import type { ChangeSummary, ItemRecord, RiskReason, TouchKind } from "@tokama/core";
+import { raisingText } from "./flag-words.js";
 
 /** The marks of a risk that is not low. The symbol carries the colour, the word is for screen readers. */
 export const RISK_MARKS = {
@@ -80,7 +81,7 @@ function reasonText(reason: RiskReason, change: ChangeSummary | undefined): stri
     case "no_review_last_attempt":
       return "the checks passed only on the last allowed attempt and no second agent reviewed";
     case "flagged_no_review":
-      return "checks switched off, tests deleted, new packages or CI changed, and no second agent reviewed";
+      return `${raisingText(change)}, with no second agent's review`;
     case "very_large":
       return "more than 30 files or 800 changed lines";
     case "small_checked_reviewed":
@@ -106,7 +107,7 @@ function shortReason(reason: RiskReason, change: ChangeSummary | undefined): str
     case "no_review_last_attempt":
       return "checks passed on the last attempt, no review";
     case "flagged_no_review":
-      return "flagged change, no review";
+      return `${raisingText(change)}, no review`;
     case "very_large":
       return "very large change";
     case "small_checked_reviewed":

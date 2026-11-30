@@ -3,11 +3,13 @@
 // button to the reader), then what Tokama measured: Checked, Reviewed, Changed, Sent out and Risk. An item that did
 // not finish says where it stopped first. Agent output, check commands and engine text are
 // rendered as React text only.
-import type { ItemRecord, Setup } from "@tokama/core";
+import type { FlagKind, ItemRecord, Setup } from "@tokama/core";
 import { useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
+import { answeredNoChange } from "../../shared/item-said.js";
 import { Button } from "../ui/Button.js";
 import { Pill } from "../ui/Pill.js";
+import { FlagsBlock } from "./FlagsBlock.js";
 import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
@@ -18,6 +20,8 @@ import { useStepOutput } from "./StepOutput.js";
 
 const TEXT = {
   label: "Result",
+  measured: "Tokama measured",
+  addChecks: "Add checks in Settings › Repos",
   says: (agent: string) => `${agent} says`,
   said: (agent: string, headline: string) => `${agent} said: ${headline}`,
   firstLines: (agent: string) => `First lines of ${agent}'s output`,
@@ -39,11 +43,15 @@ export interface ResultCardProps {
   readonly onReadMore: (stepIndex: number) => void;
   /** "Read the write-up": the reader on that step's document. */
   readonly onRead: (stepIndex: number) => void;
+  /** "check commands": the Checks tab. */
+  readonly onShowChecks: () => void;
+  /** A flag: the Diff tab cut to its files and lines. */
+  readonly onShowFlag: (flag: FlagKind) => void;
   /** An Ask answer's "Start work from this…": New work opens with the question and the answer, and no workflow. Without it the card has no such link. */
   readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly noRepo?: true; readonly text: string }) => void) | undefined;
 }
 
-export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, onStartFrom }: ResultCardProps) {
+export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, onShowChecks, onShowFlag, onStartFrom }: ResultCardProps) {
   const { failure, failureMark, words, rows, heading } = resultView(item, setup);
   // The item's one filled button is Finish while it is offered; the write-up button is then plain.
   // Without a commit only Discard is offered, and that is never the item's main action.
@@ -73,11 +81,15 @@ export function ResultCard({ bridge, item, setup, columns, onReadMore, onRead, o
         {failure === undefined && words?.kind === "fetch" && <FetchedLines bridge={bridge} itemId={item.id} words={words} onReadMore={onReadMore} />}
       </div>
       {rows.length > 0 && (
-        <dl className="rc-facts">
-          {rows.map((row) => (
-            <Row key={row.key} row={row} />
-          ))}
-        </dl>
+        <div className="rc-side">
+          <h3 className="rc-label">{TEXT.measured}</h3>
+          <dl className="rc-facts">
+            {rows.map((row) => (
+              <Row key={row.key} row={row} onShowChecks={onShowChecks} />
+            ))}
+          </dl>
+          {item.state === "done" && item.change !== undefined && item.change.files > 0 && !answeredNoChange(item) && <FlagsBlock change={item.change} onSelect={onShowFlag} />}
+        </div>
       )}
     </section>
   );
@@ -177,7 +189,23 @@ function Mark({ mark }: { readonly mark: MarkData }) {
   );
 }
 
-function Row({ row }: { readonly row: ResultRow }) {
+/** The text of a row; the words "check commands" are a link to the Checks tab when the row says so. */
+function RowText({ row, onShowChecks }: { readonly row: ResultRow; readonly onShowChecks: () => void }) {
+  const at = row.checksLink === true ? /check commands?/.exec(row.text) : null;
+  if (at === null) return row.text;
+  return (
+    <>
+      {row.text.slice(0, at.index)}
+      <Button variant="link" inline onClick={onShowChecks}>
+        {at[0]}
+      </Button>
+      {row.text.slice(at.index + at[0].length)}
+    </>
+  );
+}
+
+/** One fact row of "Tokama measured", on the result card and on the commit approval. `onAddChecks` is the link of a row that says no checks ran. */
+export function Row({ row, onShowChecks, onAddChecks }: { readonly row: ResultRow; readonly onShowChecks: () => void; readonly onAddChecks?: (() => void) | undefined }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const more = row.more ?? [];
   return (
@@ -185,7 +213,7 @@ function Row({ row }: { readonly row: ResultRow }) {
       <dt title={row.help}>{row.label}</dt>
       <dd>
         {row.mark !== undefined && <Mark mark={row.mark} />}
-        {row.text}
+        <RowText row={row} onShowChecks={onShowChecks} />
         {more.length > 0 && !moreOpen && (
           <>
             {" "}
@@ -196,6 +224,11 @@ function Row({ row }: { readonly row: ResultRow }) {
         )}
         {moreOpen && <span className="rc-detail">{more.join("; ")}</span>}
         {row.detail !== undefined && <span className="rc-detail mono">{row.detail}</span>}
+        {row.addChecks === true && onAddChecks !== undefined && (
+          <Button variant="link" className="rc-action" onClick={onAddChecks}>
+            {TEXT.addChecks}
+          </Button>
+        )}
         {row.repoLines?.map((line) => (
           <span key={line} className="rc-detail">
             {line}

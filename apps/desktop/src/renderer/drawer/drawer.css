@@ -709,6 +709,76 @@
   border-top: 0;
 }
 
+/* What Tokama measured: its heading, the fact rows, then the flags. */
+.rc-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.rc-side > .rc-facts {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The Flags block, on the commit approval and the result card. */
+.flags-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.flags-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 400;
+  color: var(--text);
+}
+
+.flags-none,
+.flags-note {
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--muted);
+}
+
+/* The commit approval: Builder says beside what Tokama measured; under it in a narrow drawer. */
+.measure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12) var(--space-24);
+}
+
+.measure > * {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.measure-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+/* Flags above the answer buttons, and the last look above Finish. */
+.finish-flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6) var(--space-12);
+  margin: 0 0 var(--space-8);
+  font-size: var(--text-base);
+  color: var(--muted);
+}
+
 .rc-row {
   display: grid;
   grid-template-columns: 4.5rem minmax(0, 1fr);
@@ -1258,7 +1328,7 @@
   gap: var(--space-12) var(--space-28);
 }
 
-.expanded > .result-card[data-columns] > .rc-facts {
+.expanded > .result-card[data-columns] > .rc-side {
   padding-top: 0;
   border-top: 0;
 }

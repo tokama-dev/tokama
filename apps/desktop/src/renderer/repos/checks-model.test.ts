@@ -65,7 +65,7 @@ describe("trial lines", () => {
       { command: "b", state: "timed_out" as const },
     ];
     const trial = { trialId: "trial_1", startedAt: 1, checks } as never;
-    expect(summaryOf({ ...(trial as object), state: "done" } as never)).toEqual({ tone: "fail", text: "1 of 2 checks failed" });
+    expect(summaryOf({ ...(trial as object), state: "done" } as never)).toEqual({ tone: "fail", text: "1 of 2 check commands failed" });
     expect(summaryOf({ ...(trial as object), state: "cancelled" } as never)).toEqual({ tone: "stopped", text: "Stopped" });
   });
 });
@@ -97,7 +97,7 @@ describe("setup in a trial", () => {
     expect(summaryOf({ ...base, state: "failed", setupResult: { state: "failed", exitCode: 127, couldNotStart: { word: "pnpm" } }, checks: checks("skipped") } as never).text).toBe("Setup could not start · 1 check not run");
     expect(summaryOf({ ...base, state: "cancelled", setupResult: { state: "skipped" }, checks: checks("skipped") } as never)).toEqual({ tone: "stopped", text: "Stopped" });
     // A check that fails after a good setup is a failed check.
-    expect(summaryOf({ ...base, state: "done", setupResult: { state: "passed" }, checks: checks("passed", "failed") } as never).text).toBe("1 of 2 checks failed");
+    expect(summaryOf({ ...base, state: "done", setupResult: { state: "passed" }, checks: checks("passed", "failed") } as never).text).toBe("1 of 2 check commands failed");
   });
 
   it("knows a failure with no setup command, which may be a missing package", () => {

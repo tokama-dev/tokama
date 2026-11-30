@@ -172,6 +172,7 @@ export const FlagKindSchema = z.enum([
   "tests_deleted",
   "new_packages",
   "ci",
+  "git_attributes",
   "tests_skipped",
   "deps_manifest_only",
   "deps_lockfile_only",
@@ -180,7 +181,6 @@ export const FlagKindSchema = z.enum([
   "snapshots",
   "test_config",
   "tokama_files",
-  "git_attributes",
   "migrations",
   "infrastructure",
   "secrets",
@@ -381,6 +381,8 @@ export const DecisionSchema = z.strictObject({
   summaryText: z.string().min(1).max(20_000).optional(),
   /** For a step you approve: the engine serves the change to approve through `decision_diff`. */
   hasDiff: z.boolean().optional(),
+  /** For a step you approve: the attempt (of the step at `stepIndex`) whose check commands all passed on exactly the tree the question is about; absent when no check ran on it. */
+  checked: z.strictObject({ stepIndex: z.int().nonnegative(), attempt: z.int().positive() }).optional(),
   /** For a step you approve whose agent said no change is needed: ending the item with its answer is what the question proposes. */
   proposes: z.literal("no_change").optional(),
   /** For a setup command that did not pass, at the start or before a step's checks. */

@@ -48,7 +48,7 @@ import type { HelperCommand } from "../helpers.js";
 import type { MemoryItemStore } from "../store.js";
 import { SampleHelpers } from "./helpers.js";
 import { checksReply, logReply, sampleChecks, sampleLogs, sampleSetups } from "./attempts.js";
-import { DIFF_DECISION_ID, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
+import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
 
 /** A sample diff cut to the files one flag counts (all of it with no flag), as the real engine cuts a real change. */
 function cutToFlag<T extends object>(diff: T, flag: FlagKind | undefined): T {
@@ -382,7 +382,7 @@ export class SampleEngine {
     const item = this.store.get(itemId);
     if (!item) return err({ code: "not_found", message: `no item ${itemId}` });
     if (item.state !== "done" && item.state !== "failed" && item.state !== "stopped") return err({ code: "invalid_state", message: `item ${itemId} has not ended` });
-    const canned = itemId === ITEM_IDS.finished ? finishedDiff : itemId === ITEM_IDS.failed ? failedDiff : undefined;
+    const canned = itemId === ITEM_IDS.finished ? finishedDiff : itemId === ITEM_IDS.failed ? failedDiff : itemId === ITEM_IDS.dependencyUpgrade ? dependencyDiff : undefined;
     const merged = item.finish?.merged;
     const change =
       canned === undefined || (item.finish?.worktreeRemoved === true && merged === undefined)

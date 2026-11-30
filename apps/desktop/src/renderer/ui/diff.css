@@ -211,6 +211,39 @@
   color: var(--muted);
 }
 
+/* A line a flag counts: tinted, and it starts with "!" (so the tint is never the only signal). */
+.dv-row[data-flagged],
+.dv-split .dv-text[data-flagged] {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+}
+
+.dv-flagmark {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+/* The chip above a filtered diff: which flag is shown, and the way back to all files. */
+.dv-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-10);
+  padding: var(--space-6) var(--space-10);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.dv-filter-what {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
 .dv-note {
   display: flex;
   flex-direction: column;

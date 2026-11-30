@@ -449,7 +449,7 @@ describe("Try checks", () => {
         ]),
       }),
     } as never);
-    expect(text()).toContain("1 of 3 checks failed");
+    expect(text()).toContain("1 of 3 check commands failed");
     expect(text()).toContain("Failed, exit 1");
     expect(text()).toContain("No setup command is set. The run used a new worktree, which has no installed packages.");
     expect(text()).toContain("You can add the repo with a failing check; Quick fix will stop on it until it passes.");
@@ -489,11 +489,11 @@ describe("Try checks", () => {
       trial: trial({ state: "done", endedAt: 9000, checks: [{ command: "npm test", state: "timed_out", durationMs: 360_000, outputTail: "slow" }, { command: "make lint", state: "failed", outputTail: "make: not found" }, { command: "npm run typecheck", state: "skipped" }] }),
     } as never);
     expect([...document.querySelectorAll(".ch-trial-word")].map((el) => el.textContent)).toEqual(["Timed out", "Could not start", "Not run"]);
-    expect(text()).toContain("2 of 3 checks failed");
+    expect(text()).toContain("2 of 3 check commands failed");
     await click(button("Close the results"));
     await click(button("Try checks"));
     await fake.pushEvent({ type: "check_trial_updated", trial: trial({ state: "done", endedAt: 125_000, checks: [{ command: "npm test", state: "passed", durationMs: 1000, exitCode: 0 }, { command: "make lint", state: "passed", durationMs: 1, exitCode: 0 }, { command: "npm run typecheck", state: "passed", durationMs: 1, exitCode: 0 }] }) } as never);
-    expect(text()).toContain("3 checks passed");
+    expect(text()).toContain("3 check commands passed");
     expect(text()).toContain("2 m 04 s");
     expect(text()).not.toContain("You can add the repo with a failing check");
   });

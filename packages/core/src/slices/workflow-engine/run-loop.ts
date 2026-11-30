@@ -1446,7 +1446,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     const ranNow = storedStep(store.get(item.id)!, step.id).attempts.find((a) => a.attempt === attempt);
     const failedChecks = ranNow?.checks.filter((check) => !check.passed).length ?? 0;
-    const checkNote = ranNow?.setup?.passed === false ? " Setup failed, so the checks did not run." : failedChecks > 0 ? ` ${failedChecks} of ${ranNow!.checks.length} check${ranNow!.checks.length === 1 ? "" : "s"} failed.` : "";
+    const checkNote = ranNow?.setup?.passed === false ? " Setup failed, so the checks did not run." : failedChecks > 0 ? ` ${failedChecks} of ${ranNow!.checks.length} ${ranNow!.checks.length === 1 ? "check command" : "check commands"} failed.` : "";
     const unread = await recordTree(ctx, worktree, staged.value, fail);
     if (unread !== undefined) return unread;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
