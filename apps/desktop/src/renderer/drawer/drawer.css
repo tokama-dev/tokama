@@ -1065,6 +1065,18 @@
   color: var(--muted);
 }
 
+.finish-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+}
+
+.finish-editor-hint {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
 .finish-off .btn-link,
 .finish-ended .btn-link {
   font-size: var(--text-base);

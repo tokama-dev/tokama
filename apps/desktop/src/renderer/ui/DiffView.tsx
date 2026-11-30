@@ -222,10 +222,12 @@ export interface DiffTabProps {
   readonly where?: DiffWhere;
   /** The flag the files are cut to: its flagged lines carry "!" only when it raises the risk. */
   readonly flagKind?: FlagKind | undefined;
+  /** "Open in your editor ↗" for a file, in its header and in the note of a file that is not drawn; absent: no link. A deleted file has none. */
+  readonly openFile?: ((path: string, variant: "link" | "button") => ReactNode) | undefined;
 }
 
 /** The Diff tab for an open decision that shows a change, or for an ended item, in the drawer or the full view. */
-export function DiffTab({ state, baseBranch, layout = "drawer", onExpand, by, header, columns, where, flagKind }: DiffTabProps) {
+export function DiffTab({ state, baseBranch, layout = "drawer", onExpand, by, header, columns, where, flagKind, openFile }: DiffTabProps) {
   const [picked, setPicked] = useState(0);
   const [split, setSplit] = useState(true);
   // The drawer's file list scrolls on its own: the file you pick stays in view in it.
@@ -297,7 +299,7 @@ export function DiffTab({ state, baseBranch, layout = "drawer", onExpand, by, he
       </ul>
       {file !== undefined && (
         <RaisingLine value={flagKind === undefined || raisesRisk(flagKind)}>
-          <FilePanel file={file} where={at} columns={heads} layout={layout} split={split} onSplit={setSplit} onExpand={onExpand} />
+          <FilePanel file={file} where={at} columns={heads} layout={layout} split={split} onSplit={setSplit} onExpand={onExpand} openFile={openFile} />
         </RaisingLine>
       )}
     </div>
@@ -313,10 +315,16 @@ interface FilePanelProps {
   readonly split: boolean;
   readonly onSplit: (split: boolean) => void;
   readonly onExpand: (() => void) | undefined;
+  readonly openFile: DiffTabProps["openFile"];
 }
 
-function FilePanel({ file, where, columns, layout, split, onSplit, onExpand }: FilePanelProps) {
+function FilePanel({ file, where, columns, layout, split, onSplit, onExpand, openFile }: FilePanelProps) {
   const hidden = hiddenOf(file);
+  // The file's new path is where it is now; a deleted file is nowhere.
+  const link = (variant: "link" | "button") => (file.status === "deleted" ? undefined : openFile?.(file.path, variant));
+  // A file that is drawn has the link in its header; one that is not drawn has the button in its note.
+  const headLink = hidden === undefined ? link("link") : undefined;
+  const noteLink = hidden === undefined ? undefined : link("button");
   const sideBySide = layout === "wide" && split;
   const status = STATUS[file.status];
   const rows = hidden === undefined ? diffRows(file) : [];
@@ -337,6 +345,7 @@ function FilePanel({ file, where, columns, layout, split, onSplit, onExpand }: F
           </span>
         )}
         {hidden === undefined && layout === "narrow" && <span className="dv-switch dv-muted">{TEXT.tooNarrow}</span>}
+        {headLink}
         {onExpand !== undefined && (
           <ExpandButton className="expand-button" label={TEXT.expand} tip={TEXT.expandTip} onClick={onExpand} />
         )}
@@ -374,6 +383,7 @@ function FilePanel({ file, where, columns, layout, split, onSplit, onExpand }: F
           <span className="dv-note-head">{hidden === "binary" ? TEXT.binaryHead : hidden === "too large" ? TEXT.tooLargeHead : TEXT.cutHead}</span>
           <span className="dv-note-text">{hidden === "binary" ? TEXT.binaryText : hidden === "too large" ? TEXT.tooLargeText((file.added ?? 0) + (file.removed ?? 0)) : TEXT.cutText}</span>
           {where !== undefined && <span className="dv-note-text mono">{TEXT.where(where.repoId, where.dir === undefined ? shownPath(file.path) : `${where.dir}/${shownPath(file.path)}`)}</span>}
+          {noteLink !== undefined && <span className="dv-note-open">{noteLink}</span>}
         </div>
       )}
     </section>

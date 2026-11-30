@@ -1,0 +1,79 @@
+/* "Open in your editor ↗" and its picker (ui/OpenInEditor.tsx). */
+
+.oie {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.oie-dialog {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.oie-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.oie-option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-10);
+  padding: var(--space-8) var(--space-10);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  font-size: var(--text-base);
+  cursor: pointer;
+}
+
+.oie-option:hover,
+.oie-option[data-selected] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.oie-option[data-selected] {
+  border-color: var(--link);
+}
+
+.oie-option:has(input:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.oie-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  white-space: normal;
+}
+
+.oie-text small {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.oie-error {
+  margin: 0;
+  color: var(--text);
+}
+
+.oie-error .symbol {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--fail);
+}
+
+.dlg-body .oie-note {
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}

@@ -1642,6 +1642,20 @@ describe("run loop: item diff", () => {
     expect(shown(viaMerge.value.files)).toEqual([["notes.txt", "added", 1, 0]]);
   });
 
+  it("names the folder of an item's files: its worktree, then the repo's checkout once merged, and nothing for a worktree that is gone", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits(FIXED), edits(FIXED)]));
+    const id = await start(loop, workflow([{ id: "build" }]));
+    expect(await loop.itemTreePath(id)).toMatchObject({ ok: true, value: { path: worktreeDir(id), where: "worktree" } });
+    expect(await loop.itemTreePath("00000000000000000000000000" as ItemId)).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect((await loop.finishItem(id, "merge")).ok).toBe(true);
+    await loop.settled(id);
+    expect(await loop.itemTreePath(id)).toMatchObject({ ok: true, value: { path: repo.path, where: "checkout" } });
+
+    const gone = await start(loop, workflow([{ id: "build" }]));
+    rmSync(worktreeDir(gone), { recursive: true, force: true });
+    expect(await loop.itemTreePath(gone)).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+
   it("an item merged by hand before Merge was clicked shows its own commit, not the tip of the base branch", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([{ id: "build" }]));

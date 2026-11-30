@@ -65,6 +65,8 @@ export const CHANNELS = {
   showWorkflowFile: "tokama:workflow:show",
   openAttemptFile: "tokama:attempt:open",
   openReadCopy: "tokama:read-copy:open",
+  getEditors: "tokama:editor:get",
+  openInEditor: "tokama:editor:open",
   getToolsPath: "tokama:engine:tools-path",
   getAboutInfo: "tokama:about:info",
   copyBuildInfo: "tokama:about:copy",
@@ -180,6 +182,45 @@ export interface ReadCopyName {
 /** Whether a file opened; the message says why not, in plain words. */
 export type OpenResult = { readonly ok: true } | { readonly ok: false; readonly message: string };
 
+/**
+ * One row of the "Open in…" picker. `id` is what the window sends back to choose it. `kind`:
+ * `env` (the editor `$VISUAL` or `$EDITOR` names, with its command as `label` and the variable as
+ * `via`), `system` (what the system opens the file type with), `found` (an editor Tokama found on this
+ * computer, named by `label`), `custom` (the app the user picked earlier, named by `label`) and `choose` (Choose an app…).
+ */
+export interface EditorOption {
+  readonly id: string;
+  readonly kind: "env" | "system" | "found" | "custom" | "choose";
+  readonly label: string;
+  readonly via?: "VISUAL" | "EDITOR";
+}
+
+/**
+ * What the picker and the link need: the rows, the id of the one chosen already, whether the user
+ * chose before (then a click opens the file at once, with no picker), and the remembered editor's
+ * name for the link ("Zed"; absent for the system's own app, which has no one name).
+ */
+export interface EditorChoices {
+  readonly options: readonly EditorOption[];
+  readonly selected: string;
+  readonly remembered: boolean;
+  readonly name?: string;
+}
+
+/**
+ * A file to open in the editor: `path` is relative to the item's worktree (its repo's own checkout
+ * after a merge) and absent for the folder itself. `choice` is the id of a row of `EditorChoices`
+ * (the picker's Open); absent means the remembered editor. The window never sends a path or a command.
+ */
+export interface OpenInEditorRequest {
+  readonly itemId: string;
+  readonly path?: string;
+  readonly choice?: string;
+}
+
+/** `cancelled`: the user closed the Choose an app dialog; nothing is wrong. */
+export type OpenInEditorResult = { readonly ok: true } | { readonly ok: false; readonly message: string; readonly cancelled?: true };
+
 /** A diagnostics entry and its text: exactly what Send all and Save as file put out for it. `mark`: a send took it (sent), or the receiver refused it three times (not_sent). */
 export interface DiagnosticsItem {
   readonly entry: DiagnosticEntry;
@@ -288,6 +329,15 @@ export interface TokamaBridge {
    * asks the engine where the copy is and opens only a real folder named for that repo.
    */
   openReadCopy(name: ReadCopyName): Promise<OpenResult>;
+  /** The editors the picker lists and the one the link names. Reads this computer; sends nothing. */
+  getEditors(): Promise<EditorChoices>;
+  /**
+   * Opens a changed file of an item (or its folder) in an editor. The main process asks the engine
+   * where the item's files are, opens only a regular file inside that folder (never a link out of
+   * it), starts the editor with the path as one argument and no shell, and remembers a choice
+   * only after the editor started.
+   */
+  openInEditor(request: OpenInEditorRequest): Promise<OpenInEditorResult>;
   /** Where the engine's PATH came from: the login shell, or the PATH the app was started with. */
   getToolsPath(): Promise<ToolsPathInfo>;
   /** What About shows about this build. */

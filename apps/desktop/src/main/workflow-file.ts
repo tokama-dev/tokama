@@ -1,9 +1,9 @@
-// "Open in editor" on the Workflows page: opens a workflow file with the system's default app.
+// "Open in editor" on the Workflows page: opens a workflow file in the editor the user chose for
+// "Open in your editor" (else `$VISUAL`, `$EDITOR`, or the system's app for the file).
 // The renderer names the file by where the engine found it (origin and repo-relative path), never
 // by a path; the main process asks the engine for the file's path, then opens it only when it is
 // a regular `.yaml` file inside a `.tokama` folder or inside the Tokama home, and not a link.
-// `shell.openPath` runs whatever the system opens a file with, so a path that passes nothing else
-// must never reach it.
+// The editor runs on the path it is given, so a path that passes nothing else must never reach it.
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, extname, isAbsolute, normalize, relative, sep } from "node:path";
 import type { OpenResult } from "../shared/bridge.js";
@@ -13,7 +13,7 @@ export interface WorkflowFileDeps {
   readonly api: EngineApi;
   /** Tokama's home folder (`~/.tokama`). */
   readonly tokamaHome: string;
-  /** Electron's `shell.openPath`: resolves to an error message, or "" when the file opened. */
+  /** Opens the file in the user's editor: resolves to an error message, or "" when the file opened. */
   readonly openPath: (path: string) => Promise<string>;
 }
 

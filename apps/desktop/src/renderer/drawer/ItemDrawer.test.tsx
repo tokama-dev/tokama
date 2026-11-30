@@ -7,7 +7,7 @@ import type { BridgeEvent, ConnectionState, TokamaBridge } from "../../shared/br
 import { App } from "../App.js";
 import { BACKEND_IDS, backendOf } from "../brand/backends/index.js";
 import { wholeItem } from "../testing/attempts.js";
-import { board, itemList, type ListQuery } from "../testing/bridge.js";
+import { board, EDITOR_OPTIONS, itemList, type ListQuery } from "../testing/bridge.js";
 import { approved, committed, DECISION_ID, finishable, noChangeAsked, noChangeDone, needsYou, setup, stoppedReview, task } from "../testing/drawer.js";
 import { cardOffersStop } from "./DecisionChoices.js";
 import { ItemDrawer, tabsOf } from "./ItemDrawer.js";
@@ -37,7 +37,11 @@ function fakeBridge(start: ItemRecord[], activities = new Map<string, ItemActivi
   });
   const command = vi.fn((c: { type: string }) => commandReply(c));
   const openReadCopy = vi.fn<TokamaBridge["openReadCopy"]>(async () => ({ ok: true }));
+  const getEditors = vi.fn<TokamaBridge["getEditors"]>(async () => ({ options: EDITOR_OPTIONS, selected: "env", remembered: false }));
+  const openInEditor = vi.fn<TokamaBridge["openInEditor"]>(async () => ({ ok: true }));
   const bridge = {
+    getEditors,
+    openInEditor,
     getConnection: vi.fn(async (): Promise<ConnectionState> => ({ status: "connected", engineId: "e-1" })),
     getUpdate: vi.fn(async () => ({ status: "idle" as const })),
     onUpdate: vi.fn(() => () => undefined),
@@ -76,7 +80,7 @@ function fakeBridge(start: ItemRecord[], activities = new Map<string, ItemActivi
       for (const listener of connectionListeners) listener(state);
     });
   const reconnect = () => setConnection({ status: "connected", engineId: "e-2" });
-  return { bridge, query, command, openReadCopy, push, set, replyWith, reconnect, setConnection, listeners: eventListeners };
+  return { bridge, query, command, openReadCopy, getEditors, openInEditor, push, set, replyWith, reconnect, setConnection, listeners: eventListeners };
 }
 
 let container: HTMLElement;
@@ -394,7 +398,7 @@ describe("ItemDrawer change to approve", () => {
     ]);
     expect(text(".dv-more")).toBe("2 more files not listed");
     expect($$(".dv-file").map((el) => el.getAttribute("aria-pressed"))).toEqual(["true", "false", "false", "false"]);
-    expect(text(".dv-panel-head")).toBe("src/a.tsmodified · +1 −1");
+    expect(text(".dv-panel-head")).toBe("src/a.tsmodified · +1 −1Open in your editor ↗");
     expect($(".dv-open")).toBeNull();
     expect(rows()).toEqual(["|||@@ -4,2 +4,2 @@ function total() {", "4|4||keep", "5||−|<img src=x onerror=\"alert(1)\">", "|5|+|<b>bold</b>", "|||\\ No newline at end of file"]);
     expect($$(".dv-row [aria-label]").map((el) => el.getAttribute("aria-label"))).toEqual(["unchanged", "removed", "added"]);
@@ -405,7 +409,8 @@ describe("ItemDrawer change to approve", () => {
     const { bridge } = withDiff({ ok: true, data: diff });
     await renderDrawer(bridge, waiting.id);
     await pick("logo.png");
-    expect(text(".dv-note")).toBe("Binary file, not shown here.Open it in your editor or an image viewer to compare.In repo orders-api: .tokama/wt/abc/logo.png");
+    expect(text(".dv-note")).toBe("Binary file, not shown here.Open it in your editor or an image viewer to compare.In repo orders-api: .tokama/wt/abc/logo.pngOpen in your editor ↗");
+    expect($$(".dv-panel-head .oie")).toHaveLength(0);
     await pick("package-lock.json");
     expect(text(".dv-note-head")).toBe("Too large to show here.");
     expect($$(".dv-note-text")[0]?.textContent).toBe("1,533 changed lines; the drawer shows files up to 1,000 changed lines. Open it in your editor to review.");
@@ -528,7 +533,32 @@ describe("ItemDrawer change to approve", () => {
     expect($(".after")).toBeNull();
     expect($$(".result-card")).toHaveLength(1);
     expect($$(".finish-ended")).toHaveLength(1);
-    expect(text(".finish-ended-body")).toMatch(/^merged: Merged into main · 3f9c2e1 · \d\d:\d\dWorktree and branch removed$/);
+    expect(text(".finish-ended-body")).toMatch(/^merged: Merged into main · 3f9c2e1 · \d\d:\d\dWorktree and branch removedOpen in your editor ↗ opens your checkout; the worktree is gone$/);
+  });
+
+  it("opens a changed file in the editor from its header, naming the item and the repo path only; a merged item's link opens the checkout, with no path", async () => {
+    const fake = withDiff({ ok: true, data: diff });
+    fake.getEditors.mockResolvedValue({ options: EDITOR_OPTIONS, selected: "env", remembered: true, name: "Zed" });
+    await renderDrawer(fake.bridge, waiting.id);
+    const link = $(".dv-panel-head .oie-link") as HTMLElement;
+    expect(link.textContent).toBe("Open in Zed ↗");
+    await click(link);
+    expect(fake.openInEditor).toHaveBeenCalledWith({ itemId: waiting.id, path: "src/a.ts" });
+    expect($("dialog[open]")).toBeNull();
+    // A renamed file opens at its new path.
+    await pick("src/old.ts");
+    await click($(".dv-panel-head .oie-link") ?? undefined);
+    expect(fake.openInEditor).toHaveBeenLastCalledWith({ itemId: waiting.id, path: "src/new.ts" });
+  });
+
+  it("offers the link in the merged card and sends no path", async () => {
+    const commit = { repoId: "orders-api", commit: "3f9c2e1d4e5f60718293a4b5c6d7e8f901234567", branch: "tokama/abc" };
+    const merged = { ...task, state: "done", outcome: { kind: "done", commits: [commit] }, finish: { worktreeRemoved: true, at: Date.UTC(2026, 10, 25, 14, 58), merged: { baseBranch: "main", commit: commit.commit } } } as unknown as ItemRecord;
+    const fake = fakeBridge([merged]);
+    fake.getEditors.mockResolvedValue({ options: EDITOR_OPTIONS, selected: "env", remembered: true, name: "Zed" });
+    await renderDrawer(fake.bridge, merged.id);
+    await click($(".finish-ended .oie-link") ?? undefined);
+    expect(fake.openInEditor).toHaveBeenCalledWith({ itemId: merged.id });
   });
 });
 

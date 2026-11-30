@@ -3,7 +3,7 @@
 // starts: a repo, and two done items whose commits sit on their own worktree branches, as the run
 // loop leaves them. No remote is touched.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Agent,
@@ -269,4 +269,85 @@ flow(
   async (home, tmp) => {
     repoPath = await seedRepo(home, tmp);
   },
+);
+
+flow("asks which editor to open a sample file in, and says why when it cannot", async ({ page, screenshot }) => {
+  await segment(page, "Done").click();
+  await page.locator(".range").selectOption("30d");
+  await openRow(page, SAMPLE_DONE);
+  const panel = drawer(page);
+  await panel.getByRole("tab", { name: "Diff" }).click();
+  await panel.getByRole("button", { name: "Open in your editor" }).click();
+  const picker = page.getByRole("dialog", { name: "Open in…" });
+  await picker.waitFor();
+  expect(await picker.locator(".dlg-sub").innerText()).toBe("src/cart/totals.ts");
+  expect(await picker.getByRole("radio").count()).toBeGreaterThanOrEqual(2);
+  await screenshot("editor-1-picker");
+  // The sample items have no files on this computer: the picker stays, with the reason as text.
+  await picker.getByRole("button", { name: "Open", exact: true }).click();
+  await expect.poll(() => picker.getByRole("alert").innerText().catch(() => ""), { message: "the reason" }).toContain("The sample items have no files on this computer to open.");
+  await screenshot("editor-3-failed");
+  await picker.getByRole("button", { name: "Cancel" }).click();
+  await picker.waitFor({ state: "detached" });
+  // Escape closes the picker only: the drawer stays open.
+  await panel.getByRole("button", { name: "Open in your editor" }).click();
+  await picker.waitFor();
+  await page.keyboard.press("Escape");
+  await picker.waitFor({ state: "detached" });
+  await panel.getByRole("tab", { name: "Diff" }).waitFor();
+});
+
+flow(
+  "opens a file of a real item in the editor from $VISUAL: its worktree before a merge, the checkout after it",
+  async ({ page, tmp }) => {
+    const args = join(realpathSync(tmp), "editor-args.txt");
+    const opened = () => (existsSync(args) ? readFileSync(args, "utf8").split("\n").filter(Boolean) : []);
+    await segment(page, "Done").click();
+    await page.locator(".range").selectOption("30d");
+
+    // The first click asks which editor; the one named by $VISUAL is chosen already.
+    await openRow(page, MERGE_TITLE);
+    const panel = drawer(page);
+    await panel.getByRole("tab", { name: "Diff" }).click();
+    await panel.getByRole("button", { name: "Open in your editor" }).click();
+    const picker = page.getByRole("dialog", { name: "Open in…" });
+    await picker.waitFor();
+    expect(await picker.getByRole("radio", { checked: true }).locator("xpath=..").innerText()).toContain("Your editor from $VISUAL");
+    await picker.getByRole("button", { name: "Open", exact: true }).click();
+    await picker.waitFor({ state: "detached" });
+    await expect.poll(opened, { message: "the worktree file" }).toHaveLength(1);
+    expect(opened()[0]).toContain(join(repoPath, ".tokama", "wt"));
+    expect(opened()[0]).toMatch(/\/greeting\.txt$/);
+    expect(readFileSync(opened()[0]!, "utf8")).toBe("hello world\n");
+
+    // Now it is remembered: the link names the editor and a click opens at once.
+    const link = panel.getByRole("button", { name: "Open in stub-editor" });
+    await link.click();
+    await expect.poll(opened, { message: "the second open" }).toHaveLength(2);
+    expect(await page.getByRole("dialog", { name: "Open in…" }).count()).toBe(0);
+    await drawer(page).getByRole("button", { name: "Close" }).click();
+
+    // After the merge the worktree is gone: the card opens the user's checkout, the Diff its file in it.
+    const line = row(page, MERGE_TITLE).locator("xpath=..");
+    await line.hover();
+    await line.locator(".finish-split-main").click();
+    await expect.poll(() => row(page, MERGE_TITLE).innerText(), { message: "the merged row", timeout: 20_000 }).toMatch(/Merged into main · [0-9a-f]{7}/);
+    await openRow(page, MERGE_TITLE);
+    await drawer(page).locator(".finish-ended").getByRole("button", { name: "Open in stub-editor" }).click();
+    await expect.poll(opened, { message: "the checkout" }).toHaveLength(3);
+    expect(opened()[2]).toBe(repoPath);
+    await drawer(page).getByRole("tab", { name: "Diff" }).click();
+    await drawer(page).locator(".dv-panel-head").getByRole("button", { name: "Open in stub-editor" }).click();
+    await expect.poll(opened, { message: "the file in the checkout" }).toHaveLength(4);
+    expect(opened()[3]).toBe(join(repoPath, "greeting.txt"));
+  },
+  "real",
+  async (home, tmp) => {
+    repoPath = await seedRepo(home, tmp);
+    // A stand-in for the user's editor: it writes the arguments it got, one per line.
+    const stub = join(tmp, "stub-editor");
+    writeFileSync(stub, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> "${join(realpathSync(tmp), "editor-args.txt")}"; done\n`);
+    chmodSync(stub, 0o755);
+  },
+  { env: (tmp) => ({ VISUAL: join(tmp, "stub-editor") }) },
 );

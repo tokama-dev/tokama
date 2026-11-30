@@ -320,6 +320,19 @@
   margin-left: auto;
 }
 
+/* The link to the editor sits before the expand button, at the end of the line. */
+.dv-panel-head .oie {
+  margin-left: auto;
+}
+
+.dv-panel-head .oie + .expand-button {
+  margin-left: 0;
+}
+
+.dv-note-open {
+  padding-top: var(--space-4);
+}
+
 /* The Diff tab in the full view: no height limit (the page scrolls), and the file list beside the file when there is room */
 
 .dv-by {

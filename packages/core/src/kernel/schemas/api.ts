@@ -28,7 +28,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 28;
+export const API_VERSION = 29;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -265,6 +265,12 @@ export const QuerySchema = z.discriminatedUnion("type", [
    * folder. Only the desktop's main process asks; it never passes the path on to its window.
    */
   z.strictObject({ type: z.literal("read_copy_path"), itemId: ItemIdSchema, repoId: RepoIdSchema }),
+  /**
+   * The folder that holds an item's files for the desktop's Open in your editor: its worktree
+   * while that is on disk, the repo's own checkout after a merge. Only the desktop's main
+   * process asks; it never passes the path on to its window.
+   */
+  z.strictObject({ type: z.literal("item_tree_path"), itemId: ItemIdSchema }),
   /** The workflow the engine suggests for New work text, by ref; `workflowId` is null when none fits. */
   z.strictObject({ type: z.literal("suggest_workflow"), text: z.string().max(4000) }),
   /** What the engine proposes for a folder before add_repo: id, base branch and checks. */
@@ -422,6 +428,7 @@ export const QueryResultSchemas = {
   attempt_log: AttemptLogSchema,
   attempt_file: z.strictObject({ path: z.string().min(1).max(4096) }),
   read_copy_path: z.strictObject({ path: z.string().min(1).max(4096) }),
+  item_tree_path: z.strictObject({ path: z.string().min(1).max(4096), where: z.enum(["worktree", "checkout"]) }),
   // `reason` says why the workflow is suggested, when the text is the reason: "question" for Ask.
   suggest_workflow: z.strictObject({ workflowId: WorkflowRefSchema.nullable(), reason: z.literal("question").optional() }),
   suggest_repo: RepoSuggestionSchema,
@@ -693,6 +700,7 @@ export type AttemptChecksResult = QueryResult<"attempt_checks">;
 export type AttemptLogResult = QueryResult<"attempt_log">;
 export type AttemptFileResult = QueryResult<"attempt_file">;
 export type ReadCopyPathResult = QueryResult<"read_copy_path">;
+export type ItemTreePathResult = QueryResult<"item_tree_path">;
 export type SetupResult = QueryResult<"setup">;
 export type SuggestWorkflowResult = QueryResult<"suggest_workflow">;
 export type SuggestRepoResult = QueryResult<"suggest_repo">;

@@ -124,6 +124,22 @@ describe("parseDesktopState", () => {
   });
 });
 
+describe("the remembered editor", () => {
+  it.each([{ kind: "env" }, { kind: "system" }, { kind: "found", id: "zed" }, { kind: "custom", path: "/Applications/Nova.app" }])("keeps %j", (editor) => {
+    expect(parseDesktopState({ editor }).editor).toEqual(editor);
+  });
+
+  it.each([{ kind: "found", id: "Zed; rm" }, { kind: "found" }, { kind: "custom", path: "" }, { kind: "custom", path: "/".repeat(600) }, { kind: "other" }, "env", null])("drops %j", (editor) => {
+    expect(parseDesktopState({ editor }).editor).toBeUndefined();
+  });
+
+  it("is main-owned: a layout or notification patch neither sets nor loses it", () => {
+    const base = parseDesktopState({ editor: { kind: "system" } });
+    expect(applyLayoutPatch(base, { editor: { kind: "env" }, sidebar: { width: 300, collapsed: false } }).editor).toEqual({ kind: "system" });
+    expect(applyNotificationsPatch(base, { editor: { kind: "env" }, needsYou: "off" }).editor).toEqual({ kind: "system" });
+  });
+});
+
 describe("applyLayoutPatch", () => {
   const base = parseDesktopState({ window: { maximized: true }, lastRepoFolder: "/code/a", drawer: { width: 500 } });
 

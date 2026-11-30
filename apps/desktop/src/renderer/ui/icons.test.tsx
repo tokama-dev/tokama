@@ -42,6 +42,7 @@ const DEFAULT_SIZES: Record<string, number> = {
   WarningIcon: 18,
   SearchIcon: 13,
   ChevronIcon: 14,
+  ChevronDownIcon: 14,
   CheckIcon: 13,
   ShieldIcon: 13,
   CopyIcon: 13,

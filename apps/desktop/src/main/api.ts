@@ -16,7 +16,7 @@ export interface EngineApi {
 }
 
 /** Queries whose replies carry a full path: only the main process sends them, never its window. */
-const MAIN_ONLY_QUERIES: ReadonlySet<string> = new Set<QueryType>(["attempt_file", "read_copy_path"]);
+const MAIN_ONLY_QUERIES: ReadonlySet<string> = new Set<QueryType>(["attempt_file", "read_copy_path", "item_tree_path"]);
 
 /**
  * A repo's path in the setup is written for display, with the home folder as `~`, and the engine

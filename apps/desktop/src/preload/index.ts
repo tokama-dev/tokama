@@ -2,7 +2,7 @@
 // `electron`. It exposes `window.tokama` (TokamaBridge) and nothing else: no ipcRenderer, no
 // channel names, no Node.
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { type AboutInfo, type BridgeEvent, CHANNELS, type ConnectionState, type DiagnosticsLoad, type DiagnosticsSaveResult, type DiagnosticsSendResult, type NotificationStatus, type OpenResult, type SharingAnswerResult, type SharingInfo, type SharingSendResult, type SharingStatus, type ToolsPathInfo, type TokamaBridge, type WhatsNewInfo } from "../shared/bridge.js";
+import { type AboutInfo, type BridgeEvent, CHANNELS, type ConnectionState, type DiagnosticsLoad, type DiagnosticsSaveResult, type DiagnosticsSendResult, type EditorChoices, type NotificationStatus, type OpenInEditorResult, type OpenResult, type SharingAnswerResult, type SharingInfo, type SharingSendResult, type SharingStatus, type ToolsPathInfo, type TokamaBridge, type WhatsNewInfo } from "../shared/bridge.js";
 import type { AwayInfo, DesktopState } from "../shared/desktop-state.js";
 import type { InstallResult, UpdateState } from "../shared/update.js";
 
@@ -50,6 +50,9 @@ export const bridge: TokamaBridge = {
   openAttemptFile: ({ itemId, stepIndex, attempt, file }) => ipcRenderer.invoke(CHANNELS.openAttemptFile, { itemId, stepIndex, attempt, file }) as Promise<OpenResult>,
   // Only the two names cross, whatever else the renderer passes.
   openReadCopy: ({ itemId, repoId }) => ipcRenderer.invoke(CHANNELS.openReadCopy, { itemId, repoId }) as Promise<OpenResult>,
+  getEditors: () => ipcRenderer.invoke(CHANNELS.getEditors) as Promise<EditorChoices>,
+  // Only the three names cross, whatever else the renderer passes.
+  openInEditor: ({ itemId, path, choice }) => ipcRenderer.invoke(CHANNELS.openInEditor, { itemId, path, choice }) as Promise<OpenInEditorResult>,
   getToolsPath: () => ipcRenderer.invoke(CHANNELS.getToolsPath) as Promise<ToolsPathInfo>,
   getAboutInfo: () => ipcRenderer.invoke(CHANNELS.getAboutInfo) as Promise<AboutInfo>,
   copyBuildInfo: () => ipcRenderer.invoke(CHANNELS.copyBuildInfo) as Promise<void>,

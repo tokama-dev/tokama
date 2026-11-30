@@ -90,6 +90,30 @@ describe("DiffTab for an ended item", () => {
     expect([...container.querySelectorAll('[role="columnheader"]')].map((el) => el.textContent)).toEqual(["Before · main", "After · worktree"]);
   });
 
+  describe("the link to the editor", () => {
+    const openFile: NonNullable<DiffTabProps["openFile"]> = (path, variant) => <i className={`open-${variant}`}>{path}</i>;
+    const links = () => [...container.querySelectorAll("i")].map((el) => `${el.className}:${el.textContent}`);
+
+    it("is in the header of a file that is drawn, with the path the diff names", () => {
+      show({ files: [modified], moreFiles: 0, cut: false }, { openFile });
+      expect(links()).toEqual(["open-link:src/a.ts"]);
+      expect(container.querySelector(".dv-panel-head i")).not.toBeNull();
+    });
+
+    it("is a button in the note of a file that is not drawn, and not also in its header", () => {
+      show({ files: [binary], moreFiles: 0, cut: true }, { openFile });
+      expect(links()).toEqual(["open-button:logo.png"]);
+      expect(container.querySelector(".dv-panel-head i")).toBeNull();
+    });
+
+    it("is not there for a deleted file, nor without an item to open it for", () => {
+      show({ files: [{ ...modified, status: "deleted" }], moreFiles: 0, cut: false }, { openFile });
+      expect(links()).toEqual([]);
+      show({ files: [modified], moreFiles: 0, cut: false });
+      expect(links()).toEqual([]);
+    });
+  });
+
   it("names the repo path only when `where` has no folder, and the folder's path when it has one", () => {
     const diff = { files: [binary], moreFiles: 0, cut: true };
     show(diff, { where: { repoId: "orders-api" } });

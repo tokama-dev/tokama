@@ -25,7 +25,8 @@ import { attemptLine, hasEnded, KIND, outcomeLine, PRIVACY, stepAgent, stepPosit
 import { rowLine, rowMark, timeOf } from "../model.js";
 import { cardOffersStop, inTextField } from "./DecisionChoices.js";
 import { After, NeedsYou } from "./DecisionCard.js";
-import { DiffTab, type DiffState } from "../ui/DiffView.js";
+import { DiffTab, type DiffState, type DiffTabProps } from "../ui/DiffView.js";
+import { OpenInEditor } from "../ui/OpenInEditor.js";
 import { useDecisionDiff } from "./useDecisionDiff.js";
 import { FlagFilter } from "./FlagFilter.js";
 import { ItemDiffTab } from "./ItemDiffTab.js";
@@ -303,6 +304,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
         if (!opened.ok && currentId.current === sentFor) setNotice({ tone: "warn", text: opened.message });
       });
   };
+  // "Open in your editor ↗" on a changed file, in the worktree while it is there and in the checkout after a merge.
+  const openFile: DiffTabProps["openFile"] = item === undefined ? undefined : (path, variant) => <OpenInEditor bridge={bridge} itemId={item.id} path={path} variant={variant} />;
   const resolve = (decision: Decision, choice: string, note?: string) => {
     if (item) void send({ type: "resolve_decision", itemId: item.id, decisionId: decision.id, choice, ...(note !== undefined && { note }) });
   };
@@ -578,6 +581,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           askDiscard={discardAsks > 0 ? discardAsks : undefined}
           buttonElsewhere={full}
           onOpenCopy={openCopy}
+          editorLink={item.finish?.merged === undefined ? undefined : <OpenInEditor bridge={bridge} itemId={item.id} />}
           {...(onCheckAgain !== undefined && { onCheckAgain })}
           onFinish={finishWith(item)}
           onAcceptChanges={acceptChanges(item)}
@@ -609,6 +613,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
                       item={item}
                       state={activeFlag !== undefined && flaggedChange !== undefined ? flaggedChange : change}
                       cut={cutKind}
+                      openFile={openFile}
                       baseBranch={setup?.repos.find((repo) => repo.id === item.repoIds[0])?.baseBranch}
                       layout={expanded === undefined ? "drawer" : expanded.wide ? "wide" : "narrow"}
                       onExpand={expandTo?.("Diff")}
@@ -621,6 +626,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
                     key={`${item.decision?.id}\n${cutKind ?? ""}`}
                     state={activeFlag !== undefined && flaggedDiff !== undefined ? flaggedDiff : diff}
                     flagKind={cutKind}
+                    openFile={openFile}
                     baseBranch={setup?.repos.find((repo) => repo.id === item.repoIds[0])?.baseBranch}
                     layout={expanded === undefined ? "drawer" : expanded.wide ? "wide" : "narrow"}
                     onExpand={expandTo?.("Diff")}

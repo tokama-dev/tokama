@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connect, type EngineInfo, stopEngine, type StopResult } from "@tokama/client";
-import { API_VERSION, SHARING_LIST_VERSION, createProcessRunner, defaultEngineDir, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
+import { API_VERSION, SHARING_LIST_VERSION, createProcessRunner, launchDetached, defaultEngineDir, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, powerMonitor, screen, session, shell } from "electron";
 import { type BridgeEvent, CHANNELS, type NotificationStatus } from "../shared/bridge.js";
 import { buildInfoText } from "../shared/build-info.js";
@@ -44,6 +44,8 @@ import { playerFor, recordingPlayer, type SoundPlayer } from "./sound/player.js"
 import { appIcons, LINUX_DEV_DESKTOP_NAME } from "./icon.js";
 import { recordingShow, systemNotifications } from "./system-notification.js";
 import { openWorkflowFile, showWorkflowFile } from "./workflow-file.js";
+import { editorService } from "./editor/open-in-editor.js";
+import { editorPlatformFor, resolveEditorProgram, systemEditorFiles } from "./editor/platform.js";
 import { notesDir, pathExists, whatsNewService } from "./whats-new.js";
 import { fitBounds, trackWindow } from "./window-state.js";
 import { backgroundModeEnabled, DOCS_URL, devServerUrl, e2eEnabled, guardedHandler, isAppUrl, isDevToolsUrl, notificationSettingsUrl, sampleEngineEnabled, secureWebPreferences, telemetryEnabled, telemetryUrls, websiteHref } from "./policy.js";
@@ -521,9 +523,28 @@ void app.whenReady().then(async () => {
     return window === null ? dialog.showOpenDialog(options) : dialog.showOpenDialog(window, options);
   }, store));
   // shell.openPath is looked up on each call too, so the UI flow tests can stand in for the editor.
-  handle(CHANNELS.openWorkflowFile, (name) => openWorkflowFile(name, { api, tokamaHome, openPath: (path) => shell.openPath(path) }));
-  handle(CHANNELS.showWorkflowFile, (name) => showWorkflowFile(name, { api, tokamaHome, showItemInFolder: (path) => shell.showItemInFolder(path) }));
   const ownQuery = mainQuery(() => watch.client());
+  // The editor of Open in your editor. The dialog, shell.openPath and the launcher are looked up on each call, so the UI flow tests can stand in for them.
+  const editors = editorService({
+    platform: editorPlatformFor(process.platform, systemEditorFiles(homedir())),
+    store,
+    env: async () => ({ ...process.env, PATH: (await toolsPath()).path }),
+    resolveProgram: (program, path) => resolveEditorProgram(program, path),
+    query: ownQuery,
+    launch: (launch) => launchDetached(launch),
+    openPath: (path) => shell.openPath(path),
+    reveal: (path) => shell.showItemInFolder(path),
+    chooseApp: async (chooser) => {
+      const options = { title: "Choose an app", properties: ["openFile" as const], defaultPath: chooser.folder, ...(chooser.extensions === undefined ? {} : { filters: [{ name: "Apps", extensions: [...chooser.extensions] }] }) };
+      const window = BrowserWindow.getFocusedWindow();
+      const result = await (window === null ? dialog.showOpenDialog(options) : dialog.showOpenDialog(window, options));
+      return result.canceled ? undefined : result.filePaths[0];
+    },
+  });
+  handle(CHANNELS.getEditors, () => editors.choices());
+  handle(CHANNELS.openInEditor, (request) => editors.open(request));
+  handle(CHANNELS.openWorkflowFile, (name) => openWorkflowFile(name, { api, tokamaHome, openPath: (path) => editors.openFile(path) }));
+  handle(CHANNELS.showWorkflowFile, (name) => showWorkflowFile(name, { api, tokamaHome, showItemInFolder: (path) => shell.showItemInFolder(path) }));
   handle(CHANNELS.openAttemptFile, (name) => openAttemptFile(name, { query: ownQuery, tokamaHome, openPath: (path) => shell.openPath(path) }));
   handle(CHANNELS.openReadCopy, (name) => openReadCopy(name, { query: ownQuery, openPath: (path) => shell.openPath(path) }));
   const about = () => {
