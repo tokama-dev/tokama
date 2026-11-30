@@ -356,7 +356,7 @@ describe("Merge", () => {
   it("removes the worktree although the reset of its index after the commit had failed", SLOW, async () => {
     const item = await doneItem();
     // What a failed reset leaves: the index at the base commit, so `status` lists the item's change reversed as staged.
-    await plain(wtPath(item), "read-tree", item.worktrees[0]!.baseCommit);
+    await plain(wtPath(item), "read-tree", item.worktrees[0]!.baseCommit!);
     expect(await plain(wtPath(item), "status", "--porcelain")).not.toBe("");
     const merged = await run(item, "merge");
     expect(merged.finish).toMatchObject({ merged: { commit: commitOf(item) }, worktreeRemoved: true });
