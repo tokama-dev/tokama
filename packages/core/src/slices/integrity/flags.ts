@@ -159,13 +159,17 @@ export function newPackages(before: string | undefined, after: string): string[]
   if (now === undefined) return [];
   const was = before === undefined ? new Map<string, string>() : dependenciesOf(before);
   if (was === undefined) return [];
-  return [...now].filter(([name]) => name !== "" && !was.has(name)).map(([name, version]) => `${name} ${version}`.trim().slice(0, NAME_CHARS));
+  // The text is made first: a name of white space and no version is an empty text, which a summary cannot carry.
+  return [...now]
+    .filter(([name]) => !was.has(name))
+    .map(([name, version]) => `${name} ${version}`.trim().slice(0, NAME_CHARS))
+    .filter((text) => text !== "");
 }
 
 // ---- files outside the plan -----------------------------------------------------------------
 
 const TRIMMED = /^[\s"'`([<]+|[\s"'`)\]>.,;:]+$/g;
-const MAX_STARS = 3;
+const MAX_STARS = 2;
 
 /**
  * The file names a plan's "files" reach line gives: the words that look like a path (a slash) or
@@ -179,7 +183,7 @@ export function planNames(reachFiles: string | undefined): string[] | undefined 
     .map((word) => word.replace(TRIMMED, "").replace(/^\.?\//, ""))
     .filter((word) => /^[\w@.*+\-/]+$/.test(word) && (word.includes("/") || /[^.]\.[a-z0-9]{2,8}$/i.test(word)))
     // A version number is no file; a pattern with many stars is refused, as matching it costs time that grows with each star.
-    .filter((word) => !/^[\d.]+$/.test(word) && word.split("*").length - 1 <= MAX_STARS);
+    .filter((word) => !/^[\d.]+$/.test(word) && word.replace(/\*\*/g, "*").split("*").length - 1 <= MAX_STARS);
   return names.length === 0 ? undefined : names;
 }
 
@@ -306,7 +310,9 @@ async function packageHit(read: FlagRead): Promise<{ hit: Hit | undefined; compl
           const after = await blob(tree, entry.path);
           const before = entry.status === "A" ? undefined : await blob(base, entry.oldPath ?? entry.path);
           // A file that was there and cannot be read leaves its packages unnamed.
-          if (after === undefined || (before === undefined && entry.status !== "A")) return { path: entry.path, names: [], readable: false };
+          // A manifest that does not parse (a byte-order mark, a broken file) was not read either.
+          const unparsed = dependenciesOf(after) === undefined || (before !== undefined && dependenciesOf(before) === undefined);
+          if (after === undefined || (before === undefined && entry.status !== "A") || unparsed) return { path: entry.path, names: [], readable: false };
           return { path: entry.path, names: newPackages(before, after), readable: true };
         }),
       )),

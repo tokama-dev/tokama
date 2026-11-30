@@ -240,7 +240,8 @@ export interface Git {
    * Unified diff from one tree to another with renames found, in the order of `diffFiles`, with
    * "a/" and "b/" prefixes and quoted paths whatever the repo config says. Only the first
    * `maxBytes` are read; `cut` says there was more. With `paths` only those files are diffed (a
-   * renamed file needs both its names, or git shows it as added); the order stays git's.
+   * renamed file needs both its names, or git shows it as added); the order stays git's;
+   * an empty list gives an empty patch.
    */
   diffPatch(repo: string, from: string, to: string, maxBytes: number, paths?: readonly string[]): Promise<GitResult<{ readonly text: string; readonly cut: boolean }>>;
   /**
@@ -632,6 +633,8 @@ export function createGit(options: GitOptions): Git {
       );
     },
     async diffPatch(repo, from, to, maxBytes, paths) {
+      // No files asked for is no patch: git would read an empty pathspec as every file.
+      if (paths?.length === 0) return ok({ text: "", cut: false });
       // A blank context line is always written with its leading space, so a reader can count lines.
       const limit = paths === undefined ? [] : paths.map((path) => `:(literal)${path}`);
       const args = ["-c", "core.quotePath=true", "-c", "diff.suppressBlankEmpty=false", "diff", "--patch", "--src-prefix=a/", "--dst-prefix=b/", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--", ...limit];

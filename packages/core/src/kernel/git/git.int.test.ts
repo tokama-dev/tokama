@@ -811,6 +811,8 @@ describe("API on a real repo", () => {
     expect(only).not.toContain("a.txt");
     // A pathspec is taken as a literal name: a star or a magic prefix selects nothing else.
     expect(value(await git.diffPatch(repo, from, tree, 100_000, ["*.txt"])).text).toBe("");
+    // An empty list is no file, not every file.
+    expect(value(await git.diffPatch(repo, from, tree, 100_000, []))).toEqual({ text: "", cut: false });
   });
 
   it("tree diffs list a changed nested-repo pointer whatever the submodule-ignore settings say", SLOW, async () => {

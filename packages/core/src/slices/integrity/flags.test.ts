@@ -114,6 +114,8 @@ describe("plan text that is not a file list", () => {
 
   it("refuses a pattern with many stars, so matching it cannot hold the engine", () => {
     expect(planNames("*a*a*a*a*a*a.ts")).toBeUndefined();
+    expect(planNames("*a*a*a.ts")).toBeUndefined();
+    expect(planNames("src/**/*.ts")).toEqual(["src/**/*.ts"]);
     const long = [entry(`src/${"a".repeat(120)}c`)];
     const started = Date.now();
     expect(fileHits(long, NODE, planNames("*a*a*a*a*a*a.ts"))).toEqual([]);
@@ -255,6 +257,9 @@ describe("newPackages", () => {
 
   it("names no package with an empty name: the summary would not be valid", () => {
     expect(newPackages(manifest({}), manifest({ dependencies: { "": "", a: "1.0.0" } }))).toEqual(["a 1.0.0"]);
+    expect(newPackages(manifest({}), '{"dependencies":{" ":""}}')).toEqual([]);
+    expect(newPackages(manifest({}), '{"dependencies":{" ":1}}')).toEqual([]);
+    expect(newPackages(manifest({}), '{"dependencies":{"\\t":""}}')).toEqual([]);
   });
 
   it("names every package of a new manifest, and none for a manifest that does not parse", () => {
@@ -336,6 +341,12 @@ describe("readHits", () => {
     const all = Object.fromEntries(past.flatMap(({ path }) => [[`base:${path}`, "{}"], [`tree:${path}`, "{}"]]));
     expect((await readHits(read(fake({ blobs: all }).git, past.slice(0, 200)))).packagesScanned).toBe(true);
     expect((await readHits(read(fake({ blobs: all }).git, past))).packagesScanned).toBe(false);
+  });
+
+  it("says the packages were not all scanned when a changed manifest does not parse (a byte-order mark)", async () => {
+    const bom = "﻿" + JSON.stringify({ dependencies: { "left-pad": "1.3.0" } });
+    expect((await readHits(read(fake({ blobs: { "base:package.json": "{}", "tree:package.json": bom } }).git, [entry("package.json")]))).packagesScanned).toBe(false);
+    expect((await readHits(read(fake({ blobs: { "base:package.json": bom, "tree:package.json": "{}" } }).git, [entry("package.json")]))).packagesScanned).toBe(false);
   });
 
   it("says the packages were not all scanned when a manifest cannot be read, and not when none changed", async () => {
