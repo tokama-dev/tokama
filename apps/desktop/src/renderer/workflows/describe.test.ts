@@ -20,7 +20,7 @@ describe("stepFacts", () => {
   it("gives each step of Plan and build a row of short facts", () => {
     expect(stepFacts(planAndBuild, agents).map((row) => [row.number, row.name, row.agent.name, row.agent.tool, row.done, row.sends, row.fail])).toEqual([
       [1, "Plan", "Architect", "Claude Code", "you approve", "repo + diff", "ask you"],
-      [2, "Build", "Local builder", "Claude Code", "checks pass", "nothing", "retry, up to 3"],
+      [2, "Build", "Local builder", "Claude Code", "checks pass", "local", "retry, up to 3"],
       [3, "Review", "Reviewer", "Codex CLI", "it approves", "repo + diff", "back to Build, up to 3"],
     ]);
   });
@@ -80,11 +80,12 @@ describe("stepFacts", () => {
     expect(ROUND_TRIPS).toBe(ENGINE_ROUND_TRIPS);
   });
 
-  it("says what a cloud step sends, and nothing for a local one whatever its data rule", () => {
+  it("says what a cloud step sends, and local for a step on this machine whatever its data rule", () => {
     expect(rowOf({ agentId: "architect", data: "summary-after-approval" } as Partial<WorkflowStepView>).sends).toBe("summary, after you approve");
     expect(rowOf({ agentId: "architect", data: "none" } as Partial<WorkflowStepView>).sends).toBe("nothing");
     expect(rowOf({ agentId: "architect", data: "repo-and-diff" } as Partial<WorkflowStepView>).sends).toBe("repo + diff");
-    expect(rowOf({ data: "repo-and-diff" }).sends).toBe("nothing");
+    expect(rowOf({ data: "repo-and-diff" }).sends).toBe("local");
+    expect(rowOf({ data: "none" }).sends).toBe("local");
   });
 
   it("marks an agent that is not set up, and names it by its id", () => {

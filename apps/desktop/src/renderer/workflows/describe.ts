@@ -136,8 +136,8 @@ export function stepFacts(workflow: Pick<WorkflowView, "steps">, agents: readonl
       number: index + 1,
       agent,
       done: DONE[step.doneWhen],
-      // A local agent keeps everything on this machine, whatever the step's data rule says.
-      sends: agent.runsOn === "local" ? "nothing" : SENDS[step.data],
+      // A local agent still gets the repo and the diff, but nothing leaves this machine, whatever the step's data rule says.
+      sends: agent.runsOn === "local" ? "local" : SENDS[step.data],
       fail: failText(step, workflow.steps),
     };
   });
