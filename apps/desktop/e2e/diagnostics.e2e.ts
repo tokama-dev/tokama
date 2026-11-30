@@ -403,14 +403,15 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 }
 
 // One stop can reach the app twice (a terminal's Ctrl-C and the dev server that forwards it): the second copy must not end the app before it cleared its marker.
-for (const signal of ["SIGTERM", "SIGINT"] as const) {
-  flow(`an app that gets ${signal} twice in a row starts again without the crash prompt`, async (session) => {
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+  flow(`an app that gets ${signal} twice in a row quits normally and starts again without the crash prompt`, async (session) => {
     const child = session.app.process();
     if (child.pid === undefined) throw new Error("the app has no pid");
-    const exited = new Promise<void>((done) => child.once("exit", () => done()));
+    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((done) => child.once("exit", (code, by) => done({ code, signal: by })));
     process.kill(child.pid, signal);
     process.kill(child.pid, signal);
-    await exited;
+    // The app quit by itself: Electron's own handler lets the second copy kill it, which shows as a signal here, whatever the timing.
+    expect(await exited).toEqual({ code: 0, signal: null });
     const next = await session.restart();
     await next.page.locator(".rail").waitFor();
     await new Promise((done) => setTimeout(done, 1500));
