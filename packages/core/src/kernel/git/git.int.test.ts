@@ -307,6 +307,14 @@ describe("repo config, hooks and attributes never run code", () => {
     expect(await staged(gitDir)).toEqual(["a.txt", "b.txt"]);
   });
 
+  it("hook.jobs in the global config is a setting, not a hook: git calls still work", SLOW, async () => {
+    // HOME is the test's empty folder, so this is never the real global config.
+    write(join(home, ".gitconfig"), "[hook]\n\tjobs = 4\n");
+    write(join(repo, "a.txt"), "two\n");
+    value(await git.addAll(repo));
+    expect(value(await git.status(repo)).map((entry) => entry.path)).toEqual(["a.txt"]);
+  });
+
   it("refuses a config hook whose name cannot be disabled", SLOW, async () => {
     await plain(repo, "config", "hook..command", "true");
     expect(await git.addAll(repo)).toMatchObject({ ok: false, error: { reason: "unsafe-config" } });

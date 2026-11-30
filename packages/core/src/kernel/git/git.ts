@@ -488,8 +488,10 @@ export function createGit(options: GitOptions): Git {
       const dot = name.lastIndexOf(".");
       if (name.startsWith("hook.")) {
         // A hook that config defines (git 2.54) runs whatever `core.hooksPath` says, from any scope.
+        // `hook.jobs` has no name part: a setting, not a hook.
+        if (dot === "hook".length) continue;
         const hook = name.slice("hook.".length, dot);
-        if (dot <= "hook.".length || hook.includes("=") || hook.includes("\n")) {
+        if (hook === "" || hook.includes("=") || hook.includes("\n")) {
           return err({ reason: "unsafe-config", args, exitCode: null, message: `config hook name cannot be disabled safely: ${JSON.stringify(hook)}` });
         }
         hooks.add(hook);
