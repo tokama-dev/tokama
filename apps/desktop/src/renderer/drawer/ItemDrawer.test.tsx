@@ -335,6 +335,12 @@ describe("ItemDrawer change to approve", () => {
     // The flagged line starts with "!", and the panel says how many.
     expect($$('.dv-row[data-flagged="true"]').map((row) => row.textContent)).toEqual(["5+!flagged line: // @ts-ignore"]);
     expect(text(".dv-panel-head")).toContain("1 flagged line");
+    // Picking the picked flag again clears the cut; picking it once more brings it back.
+    await click($$(".flag-row")[0]);
+    expect($(".dv-filter")).toBeNull();
+    expect($$(".flag-row")[0]?.getAttribute("aria-pressed")).toBe("false");
+    await click($$(".flag-row")[0]);
+    expect(text(".dv-filter")).toContain("Checks switched off");
     // Escape ends the cut, not the drawer.
     await act(async () => {
       document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -342,6 +348,23 @@ describe("ItemDrawer change to approve", () => {
     expect($(".dv-filter")).toBeNull();
     expect($$(".dv-file")).toHaveLength(4);
     expect($(".drawer")).not.toBeNull();
+  });
+
+  it("ends the cut to a flag when the approval is answered", async () => {
+    const flagged = { ...waiting, change: { files: 6, added: 41, removed: 7, flags: [{ kind: "checks_off", count: 1, paths: ["src/a.ts"], more: 0 }] } } as unknown as ItemRecord;
+    const fake = fakeBridge([flagged]);
+    const base = fake.query.getMockImplementation()!;
+    fake.query.mockImplementation(async (q: { type: string; flag?: string }) => (q.type === "decision_diff" ? { ok: true, data: diff } : base(q as never)));
+    await renderDrawer(fake.bridge, waiting.id);
+    await click($$(".flag-row")[0]);
+    expect($(".dv-filter")).not.toBeNull();
+    const tree = { files: [{ path: "a.ts", status: "modified", added: 1, removed: 0, binary: false, cut: false, hunks: [] }], moreFiles: 0, cut: false };
+    const worktree = { kind: "worktree", ...tree, worktree: { repoId: "orders-api", dir: ".tokama/wt/a", branch: "tokama/a", baseCommit: "85a75e3c0ffee0000000000000000000000000ab" } };
+    fake.query.mockImplementation(async (q: { type: string; flag?: string }) => (q.type === "decision_diff" ? { ok: true, data: diff } : q.type === "item_diff" ? { ok: true, data: worktree } : base(q as never)));
+    await fake.push({ ...finishable, id: waiting.id, change: flagged.change } as unknown as ItemRecord);
+    await click(tab("Diff"));
+    expect(tab("Diff")?.getAttribute("aria-selected")).toBe("true");
+    expect($(".dv-filter")).toBeNull();
   });
 
   it("lists the files with status, counts or why they are not drawn, and shows the first file with line numbers, as text", async () => {

@@ -7,7 +7,7 @@
 import type { Decision, ItemRecord, Setup } from "@tokama/core";
 import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
-import { flagsView, ROW_FLAGS_SHOWN } from "../../shared/flag-words.js";
+import { flagsView, raisesRisk, ROW_FLAGS_SHOWN } from "../../shared/flag-words.js";
 import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
 import { checkedRow } from "../drawer/measured-view.js";
 import { FlagLine } from "../ui/FlagList.js";
@@ -53,6 +53,7 @@ const TEXT = {
   flags: "Flags",
   noFlags: "no flags",
   noFlagsFound: "no flags found · not all scanned",
+  notAllScanned: "not all scanned",
   readPlan: "Read the plan",
   readOutput: "Read the output",
 } as const;
@@ -147,14 +148,16 @@ function LoadFailure({ message, text, onRetry }: { readonly message: string; rea
 /** After the size of a commit row: its check commands, then the flags that raise the risk by name and the rest as a count, or "no flags". */
 function RowFlags({ item, decision }: { readonly item: ItemRecord; readonly decision: Decision }) {
   const checks = checkedRow(item, decision);
-  const view = flagsView(item.change, ROW_FLAGS_SHOWN);
+  const view = flagsView(item.change);
+  const named = view?.all.filter((flag) => raisesRisk(flag.kind)).slice(0, ROW_FLAGS_SHOWN) ?? [];
   return (
     <div className="nr-flags">
       <p className="nr-checks">
         <StatusMark status={checks.mark ?? "unknown"} />
         {checks.text}
       </p>
-      {view !== undefined && view.total > 0 && <FlagLine flags={view.shown} more={view.more} label={`${TEXT.flags}: ${item.title}`} />}
+      {view !== undefined && view.total > 0 && <FlagLine flags={named} more={view.total - named.length} label={`${TEXT.flags}: ${item.title}`} />}
+      {view !== undefined && view.total > 0 && view.notes.length > 0 && <p className="nr-muted">{TEXT.notAllScanned}</p>}
       {view !== undefined && view.total === 0 && <p className="nr-muted">{view.notes.length === 0 ? TEXT.noFlags : TEXT.noFlagsFound}</p>}
     </div>
   );

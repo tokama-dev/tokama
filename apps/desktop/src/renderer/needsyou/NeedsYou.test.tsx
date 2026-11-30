@@ -289,6 +289,12 @@ describe("the Needs you page", () => {
       expect($(".nr-flags button")).toBeNull();
     });
 
+    it("names no flag that leaves the risk alone: they are a count, and an unscanned change says so", async () => {
+      await open({ files: 6, added: 41, removed: 7, linesScanned: false, flags: [flag("tests_edited", 1), flag("snapshots", 1)] });
+      expect($$(".nr-flags .flag-item").map((el) => el.textContent)).toEqual(["2 more flags"]);
+      expect(text(".nr-flags .nr-muted")).toBe("not all scanned");
+    });
+
     it("says no flags in grey when there are none, and nothing when none were recorded", async () => {
       await open({ files: 2, added: 18, removed: 0, flags: [] });
       expect(text(".nr-flags .nr-muted")).toBe("no flags");

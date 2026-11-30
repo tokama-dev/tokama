@@ -53,7 +53,7 @@ describe("file flags: one case per kind", () => {
     const entries = [entry("src/auth/a.ts"), entry("src/a.test.ts", "D"), entry(".github/workflows/ci.yml"), entry("Dockerfile")];
     expect(kindsOf(entries)).toEqual(["tests_deleted", "ci", "infrastructure", "sign_in"]);
     const order = FlagKindSchema.options;
-    expect(order.slice(0, 5)).toEqual(["checks_off", "tests_deleted", "new_packages", "ci", "tests_skipped"]);
+    expect(order.slice(0, 6)).toEqual(["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes", "tests_skipped"]);
   });
 
   it("names files by path, path ending, file name, folder and star pattern", () => {

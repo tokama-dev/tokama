@@ -17,8 +17,8 @@ flow("a commit approval shows what Tokama measured and its flags; a flag cuts th
   await expect.poll(() => marks.innerText(), { message: "the row's checks and flags" }).toContain("2 of 2 check commands passed");
   const line = (await marks.innerText()).replace(/\s+/g, " ");
   expect(line).toContain("raises the risk: Checks switched off 1");
-  expect(line).toContain("Tests edited 1");
-  expect(line).toContain("1 more flag");
+  expect(line).not.toContain("Tests edited");
+  expect(line).toContain("3 more flags");
   await screenshot("flags-needs-you-row");
 
   await waiting.getByRole("button", { name: /^Review the diff/ }).click();

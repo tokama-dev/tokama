@@ -317,7 +317,10 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     if (changeAsked !== undefined && openedOn.current !== changeAsked) {
       setTab("Diff");
       setFlag(undefined);
-    } else if (changeAsked === undefined && openedOn.current !== undefined) setTab((current) => (current === "Diff" ? "Steps" : current));
+    } else if (changeAsked === undefined && openedOn.current !== undefined) {
+      setTab((current) => (current === "Diff" ? "Steps" : current));
+      setFlag(undefined);
+    }
     openedOn.current = changeAsked;
   }, [changeAsked]);
   // Only a new ask counts: a drawer that opens later does not jump to Diff for an old one.
@@ -336,7 +339,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const flaggedChange = useItemDiff(bridge, cutKind === undefined ? undefined : item, cutKind);
   const clearFlag = useCallback(() => setFlag(undefined), []);
   const showFlag = (kind: FlagKind) => {
-    setFlag(kind);
+    // Picking the picked flag again clears the cut.
+    setFlag((current) => (current === kind ? undefined : kind));
     setTab("Diff");
     document.getElementById(tabId("Diff"))?.focus();
   };

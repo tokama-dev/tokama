@@ -3000,7 +3000,7 @@ describe("run loop: checks before the commit question", () => {
     const loop = engine(fakeRuntime([edits(WRONG)]));
     const id = await start(loop, workflow([CHANGE]));
     const asked = openDecision(id)!;
-    expect(asked).toMatchObject({ kind: "plan_approval", detail: expect.stringContaining(" 1 of 2 checks failed. ") });
+    expect(asked).toMatchObject({ kind: "plan_approval", detail: expect.stringContaining(" 1 of 2 check commands failed. ") });
     expect(story(id)).toContain("check grep -q fixed app.txt exit 1");
     // Failed checks record no tree: no check passed on it.
     expect(item(id).steps[0]?.attempts[0]?.tree).toBeUndefined();
@@ -3088,7 +3088,7 @@ describe("run loop: checks before the commit question", () => {
     withChecks("grep -q fixed app.txt | cat", "grep -q fixed app.txt");
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([CHANGE]));
-    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", detail: expect.stringContaining(" 1 of 2 checks failed. ") });
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", detail: expect.stringContaining(" 1 of 2 check commands failed. ") });
     expect(item(id).steps[0]?.attempts[0]).toMatchObject({ checks: [{ command: "grep -q fixed app.txt | cat", passed: false }, { command: "grep -q fixed app.txt", passed: true }] });
     expect(readFileSync(join(tokamaHome, "items", id, "attempts", "change-1", "check-1.log"), "utf8")).toContain("refused");
     expect(item(id).steps[0]?.attempts[0]?.tree).toBeUndefined();

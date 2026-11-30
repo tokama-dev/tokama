@@ -41,8 +41,8 @@ const TEXT = {
   cutLines: (count: number) => `${count} ${count === 1 ? "line" : "lines"} cut`,
   exit: "exit",
   signal: "signal",
-  checkCount: (failed: number, all: number) => `${failed} of ${all} ${all === 1 ? "check" : "checks"} failed`,
-  passedCount: (all: number) => `${all} ${all === 1 ? "check" : "checks"} passed`,
+  checkCount: (failed: number, all: number) => `${failed} of ${all} ${all === 1 ? "check command" : "check commands"} failed`,
+  passedCount: (all: number) => `${all} ${all === 1 ? "check command" : "check commands"} passed`,
 } as const;
 
 const STATE: Record<CheckState, Mark> = {

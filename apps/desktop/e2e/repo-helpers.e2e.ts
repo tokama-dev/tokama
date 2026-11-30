@@ -89,7 +89,7 @@ flow(
     await screenshot("repo-helpers-k-trying", add);
     const results = add.getByRole("region", { name: "Try checks results" });
     await results.waitFor();
-    expect(await results.locator(".ch-card-title").textContent()).toContain("1 of 3 checks failed");
+    expect(await results.locator(".ch-card-title").textContent()).toContain("1 of 3 check commands failed");
     expect(await results.locator(".ch-trial-word").allInnerTexts()).toEqual(["Done", "Passed", "Failed, exit 1", "Passed"]);
     await results.getByRole("button", { name: "Output" }).click();
     expect(await results.locator(".ch-output-text").textContent()).toContain("prefer-const");
@@ -165,7 +165,7 @@ flow(
     const results = add.getByRole("region", { name: "Try checks results" });
     await results.waitFor({ timeout: 60_000 });
     expect(await results.locator(".ch-trial-word").allInnerTexts()).toEqual(["Passed", expect.stringMatching(/^Failed, exit \d+$/)]);
-    expect(await results.locator(".ch-card-title").textContent()).toContain("1 of 2 checks failed");
+    expect(await results.locator(".ch-card-title").textContent()).toContain("1 of 2 check commands failed");
     await results.getByRole("button", { name: "Output" }).click();
     expect(await results.locator(".ch-output-text").textContent()).toMatch(/SyntaxError/);
     await screenshot("repo-helpers-l-real", add);

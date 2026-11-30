@@ -24,7 +24,7 @@ const TEXT = {
   checksFailed: (failed: readonly string[], total: number) => `Checks failed: ${failed.length} of ${total} (${failed.join(", ")}).`,
   fixed: (step: string, many: boolean, attempt: number, checks: boolean) => `${step} fixed ${many ? "them" : "it"} in attempt ${attempt}${checks ? " (checks passed)" : ""}.`,
   laterFailed: (step: string, attempt: number, checks: { passed: number; total: number } | undefined) =>
-    `${step} failed in attempt ${attempt}${checks === undefined ? "" : ` (checks failed: ${checks.total - checks.passed} of ${checks.total})`}.`,
+    `${step} failed in attempt ${attempt}${checks === undefined ? "" : ` (${checks.total - checks.passed} of ${checks.total} ${checks.total === 1 ? "check command" : "check commands"} failed)`}.`,
   laterRunFailed: (step: string, attempt: number) => `The run of ${step} failed in attempt ${attempt}.`,
   laterStopped: (step: string, attempt: number) => `${step} was stopped in attempt ${attempt}.`,
   notes: (agent: string) => `See ${agent}’s notes →`,

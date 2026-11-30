@@ -100,6 +100,32 @@ describe("the measured rows of a commit approval", () => {
     expect(rows(record([ok("pnpm test"), { command: "pnpm lint", passed: false, exitCode: 1 }]))[0]).toEqual(["Checks", "✕", "1 of 2 check commands failed", "pnpm lint exit 1"]);
     expect(rows(record([]))[0]).toEqual(["Checks", "!", "No checks ran", "no check commands to run for this repo"]);
   });
+
+  it("says the setup failed, not that the repo has no check commands", () => {
+    const failed = record([], { steps: [{ name: "Change", attempts: [{ attempt: 1, result: "passed", checks: [], setup: { command: "pnpm install", passed: false, exitCode: 1 } }] }] } as unknown as Partial<ItemRecord>);
+    expect(rows(failed)[0]).toEqual(["Checks", "!", "Setup failed, so the checks did not run", ""]);
+    expect(measuredRows(failed, { stepIndex: 0 })[0]?.addChecks).toBeUndefined();
+  });
+
+  it("shows the earlier passing result when the checks already passed on the same files", () => {
+    const again = record([], {
+      steps: [{ name: "Change", attempts: [{ attempt: 1, result: "passed", checks: [ok("pnpm test")] }, { attempt: 2, checks: [] }] }],
+      risk: { level: "low", reasons: ["small_checked"] },
+    } as unknown as Partial<ItemRecord>);
+    expect(rows(again)[0]).toEqual(["Checks", "✓", "1 of 1 check command passed", "pnpm test · passed earlier on these same files"]);
+  });
+
+  it("says the checks run in a later step when this approval comes before them", () => {
+    const draft = record([], {
+      steps: [
+        { name: "Draft", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] },
+        { name: "Build", doneWhen: "checks pass", attempts: [] },
+      ],
+      risk: { level: "high", reasons: ["no_checks"] },
+    } as unknown as Partial<ItemRecord>);
+    expect(rows(draft)[0]).toEqual(["Checks", "–", "Checks run in a later step", ""]);
+    expect(measuredRows(draft, { stepIndex: 0 })[0]?.addChecks).toBeUndefined();
+  });
 });
 
 describe("the commit approval card", () => {
