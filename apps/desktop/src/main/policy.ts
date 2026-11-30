@@ -139,8 +139,9 @@ export function e2eEnabled(value: string | undefined, isPackaged: boolean): bool
 }
 
 /**
- * The addresses the window may ask the app to open in the system browser: the product site and its
- * docs pages. Nothing else from the window ever leaves it. Main also opens the release page of an
+ * The addresses the window may ask the app to open outside it: the product site and its docs pages
+ * (in the system browser) and the support mail address (in the mail app). Nothing else from the
+ * window ever leaves it. Main also opens the release page of an
  * update, `https://tokama.dev/releases/v<x.y.z>`, which it builds itself from a checked version.
  */
 export const WEBSITE_URLS: ReadonlySet<string> = new Set([
@@ -151,6 +152,7 @@ export const WEBSITE_URLS: ReadonlySet<string> = new Set([
   "https://tokama.dev/docs/install-git",
   "https://tokama.dev/docs/linux-sandbox",
   "https://tokama.dev/privacy/",
+  "mailto:hello@tokama.dev",
 ]);
 
 /**

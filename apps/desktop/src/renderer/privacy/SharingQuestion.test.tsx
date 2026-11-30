@@ -65,6 +65,8 @@ describe("the sharing question", () => {
       expect(text).toContain(piece);
     }
     expect(dialog()?.querySelectorAll(".sq-list li")).toHaveLength(4);
+    expect(text).toContain("To report a problem, send your support id to hello@tokama.dev ↗. Do not post it in a public issue.");
+    expect(dialog()?.querySelector("a[href='mailto:hello@tokama.dev']")).not.toBeNull();
     expect(text).not.toContain(SHARING_DIALOG_V1.updateNote);
     expect(app.command.mock.calls.filter(([command]) => (command as { asked?: true }).asked === true)).toHaveLength(1);
     expect(app.setSharing).not.toHaveBeenCalled();
@@ -103,9 +105,9 @@ describe("the sharing question", () => {
     expect(dontShare?.classList.contains("btn-primary")).toBe(false);
     expect(document.activeElement).toBe(dialog()?.querySelector("h2"));
     expect(document.activeElement?.tagName).toBe("H2");
-    // The one link goes to the privacy notice.
+    // The links go to the support address and to the privacy notice.
     const links = [...(dialog()?.querySelectorAll("a") ?? [])];
-    expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://tokama.dev/privacy/"]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["mailto:hello@tokama.dev", "https://tokama.dev/privacy/"]);
   });
 
   it("adds the line on what changes for a user who used Tokama before sharing existed", async () => {

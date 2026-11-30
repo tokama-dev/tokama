@@ -201,6 +201,11 @@ describe("isWebsiteUrl", () => {
     expect(isWebsiteUrl(url)).toBe(false);
   });
 
+  it("opens the support mail address, and no other mail address or mail text", () => {
+    expect(websiteHref("mailto:hello@tokama.dev")).toBe("mailto:hello@tokama.dev");
+    for (const url of ["mailto:other@tokama.dev", "mailto:hello@tokama.dev?subject=x", "mailto:hello@tokama.dev,other@example.com", "mailto:hello@tokama.dev.example.com"]) expect(websiteHref(url)).toBeUndefined();
+  });
+
   it("keeps the Help address on the docs index", () => {
     expect(DOCS_URL).toBe("https://tokama.dev/docs/");
   });

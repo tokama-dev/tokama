@@ -14,6 +14,7 @@ import { Button } from "../ui/Button.js";
 import { CopyButton, toClipboard } from "../ui/CopyButton.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { StatusMark } from "../ui/status.js";
+import { NOT_PUBLIC, SUPPORT_EMAIL, SupportMailText } from "../ui/SupportMail.js";
 import { Switch } from "../ui/Switch.js";
 import { EmptyState, Placeholder } from "../ui/EmptyState.js";
 import { AgentIcon, ErrorIcon, type IconProps, PulseIcon, UsageIcon, WarningIcon } from "../ui/icons.js";
@@ -39,7 +40,7 @@ const TEXT = {
   turnOff: "Turn sharing off",
   reportId: "Report id",
   copyReportId: "Copy report id",
-  reportHint: "Send this id when you report a problem.",
+  reportHint: `Send this id to ${SUPPORT_EMAIL} when you report a problem. ${NOT_PUBLIC}`,
   empty: "Nothing waiting",
   emptyHint: "New errors, warnings and the daily usage summary show up here.",
   loading: "Loading",
@@ -430,7 +431,9 @@ function BarStatus({ bar }: { readonly bar: Bar }) {
           <span className="dg-report-label">{TEXT.reportId}</span>
           <code className="dg-report mono">{reports}</code>
           <CopyButton copy={toClipboard(reports)} ariaLabel={TEXT.copyReportId} size="sm" />
-          <span className="dg-report-hint">{TEXT.reportHint}</span>
+          <span className="dg-report-hint">
+            <SupportMailText text={TEXT.reportHint} />
+          </span>
         </>
       )}
     </p>

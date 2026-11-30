@@ -146,7 +146,8 @@ describe("DiagnosticsPage", () => {
     page.setItems([]);
     await act(async () => finish({ ok: true, sent: 4, reports: ["rep_1"] }));
     // Sharing is off: the result ends with the report id and a Copy button.
-    expect($(".dg-status")?.textContent).toBe("✓Sent 4 entries. They were removed from this computer.Report idrep_1CopySend this id when you report a problem.");
+    expect($(".dg-status")?.textContent).toBe("✓Sent 4 entries. They were removed from this computer.Report idrep_1CopySend this id to hello@tokama.dev ↗ when you report a problem. Do not post it in a public issue.");
+    expect($(".dg-status a")?.getAttribute("href")).toBe("mailto:hello@tokama.dev");
     expect($(".dg-report")?.textContent).toBe("rep_1");
     expect(button("Send all (0)")?.disabled).toBe(true);
     expect(container.textContent).toContain("Nothing waiting");

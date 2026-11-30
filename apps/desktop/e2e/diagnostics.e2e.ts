@@ -113,7 +113,8 @@ flow("sends every entry in one gzipped request and removes them after the receiv
   // Sharing is off: the result ends with the report id to give us, and a Copy button.
   expect(await page.locator(".dg-report").innerText()).toBe("rep_e2e");
   await page.locator(".dg-status").getByRole("button", { name: "Copy report id" }).waitFor();
-  expect(await page.locator(".dg-status").innerText()).toContain("Send this id when you report a problem.");
+  expect(await page.locator(".dg-status").innerText()).toContain("Send this id to hello@tokama.dev when you report a problem. Do not post it in a public issue.");
+  expect(await page.locator(".dg-status a[href='mailto:hello@tokama.dev']").count()).toBe(1);
   await page.getByRole("heading", { name: "Nothing waiting" }).waitFor();
   await screenshot("14-diagnostics-sent");
 

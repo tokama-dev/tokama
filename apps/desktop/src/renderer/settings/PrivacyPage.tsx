@@ -12,6 +12,7 @@ import { CHROME } from "../privacy/words.js";
 import { Button } from "../ui/Button.js";
 import { CopyButton, toClipboard } from "../ui/CopyButton.js";
 import { ExternalLink } from "../ui/ExternalLink.js";
+import { NOT_PUBLIC, SUPPORT_EMAIL, SupportMailText } from "../ui/SupportMail.js";
 import { CommandsIcon, GitHostIcon, type IconProps, PrivacyNeverIcon, ServerIcon, TerminalIcon } from "../ui/icons.js";
 import { DialogFrame, Modal } from "../ui/Modal.js";
 import { StatusMark } from "../ui/status.js";
@@ -38,8 +39,8 @@ const TEXT = {
   privacyNotice: "Privacy notice · tokama.dev/privacy",
   review: "Review and answer",
   supportId: "Support id",
-  supportIdOn: "Send this id when you report a problem. With it we can find the entries of this install. It is random. We use it only to count usage and to find this install’s entries when you send it to us.",
-  supportIdOff: "There is no support id while sharing is off. To report a problem, press Send all on Diagnostics and send us the report id it shows.",
+  supportIdOn: `Send this id to ${SUPPORT_EMAIL} when you report a problem. ${NOT_PUBLIC} With it we can find the entries of this install. It is random. We use it only to count usage and to find this install’s entries when you send it to us.`,
+  supportIdOff: `There is no support id while sharing is off. To report a problem, press Send all on Diagnostics and send the report id it shows to ${SUPPORT_EMAIL}. ${NOT_PUBLIC}`,
   none: "None",
   copyId: "Copy support id",
   reset: "Reset id…",
@@ -367,7 +368,9 @@ function SupportId({ id, busy, onReset }: { readonly id: string | null; readonly
   return (
     <div className="pv-id">
       <h3 className="pv-id-title">{TEXT.supportId}</h3>
-      <p className="pv-id-text">{id === null ? TEXT.supportIdOff : TEXT.supportIdOn}</p>
+      <p className="pv-id-text">
+        <SupportMailText text={id === null ? TEXT.supportIdOff : TEXT.supportIdOn} />
+      </p>
       {id === null ? (
         <p className="pv-id-none">{TEXT.none}</p>
       ) : (

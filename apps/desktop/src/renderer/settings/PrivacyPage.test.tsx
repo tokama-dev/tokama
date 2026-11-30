@@ -142,6 +142,8 @@ describe("PrivacyPage", () => {
       const sw = $("[role=switch]") as HTMLButtonElement;
       expect(sw.getAttribute("aria-checked")).toBe("false");
       expect($(".pv-id")?.textContent).toContain("There is no support id while sharing is off.");
+      expect($(".pv-id-text")?.textContent).toContain("send the report id it shows to hello@tokama.dev ↗. Do not post it in a public issue.");
+      expect($(".pv-id-text a")?.getAttribute("href")).toBe("mailto:hello@tokama.dev");
       expect($(".pv-id-none")?.textContent).toBe("None");
       expect($(".pv-id-code")).toBeNull();
       expect(container.textContent).toContain("Nothing is sent by itself.");
@@ -155,6 +157,8 @@ describe("PrivacyPage", () => {
       await page.show();
       expect(($("[role=switch]") as HTMLButtonElement).getAttribute("aria-checked")).toBe("true");
       expect($(".pv-id-code")?.textContent).toBe(ID);
+      expect($(".pv-id-text")?.textContent).toContain("Send this id to hello@tokama.dev ↗ when you report a problem. Do not post it in a public issue.");
+      expect($(".pv-id-text a")?.getAttribute("href")).toBe("mailto:hello@tokama.dev");
       expect(container.textContent).toContain("On since 28 Nov 2026");
       expect(container.textContent).toContain("and your support id");
       expect(container.textContent).toContain("Every entry is on the Diagnostics page, exactly as sent.");
