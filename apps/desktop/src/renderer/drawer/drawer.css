@@ -280,11 +280,6 @@
   line-height: var(--leading-text);
 }
 
-.stopped-lines > div {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .stopped-note {
   color: var(--muted);
 }

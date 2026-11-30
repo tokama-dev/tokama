@@ -20,6 +20,7 @@ import { useFocusFollow } from "./useFocusFollow.js";
 import { Button } from "../ui/Button.js";
 import { AgentName } from "../ui/agent.js";
 import { Facts } from "../ui/Facts.js";
+import { Inline } from "../ui/Markdown.js";
 import { ChevronIcon } from "../ui/icons.js";
 import { Tooltip } from "../ui/Tooltip.js";
 import { useHostTip } from "../ui/useTip.js";
@@ -259,7 +260,9 @@ function Row({ item, kept, setup, now, selected, onSelect, onFinish, onDiscard, 
           {ask !== undefined && <span className="pl-ask ellipsis">{ask}</span>}
           {said !== undefined && (
             <span className="pl-said">
-              <span className="pl-said-text ellipsis">{said.said.headline}</span>
+              <span className="pl-said-text ellipsis">
+                <Inline text={said.said.headline} />
+              </span>
               {tag !== undefined && <span className="pl-said-tag">{tag}</span>}
             </span>
           )}

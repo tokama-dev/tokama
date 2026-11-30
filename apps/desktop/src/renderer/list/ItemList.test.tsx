@@ -91,7 +91,8 @@ describe("a done row's third line", () => {
   it("shows the agent's words as text, never as markup", async () => {
     await render([withSaid(said("<img src=x onerror=alert(1)> **bold**"))]);
     expect(container.querySelector(".pl-said img")).toBeNull();
-    expect(third()?.querySelector(".pl-said-text")?.textContent).toBe("<img src=x onerror=alert(1)> **bold**");
+    expect(third()?.querySelector(".pl-said-text")?.textContent).toBe("<img src=x onerror=alert(1)> bold");
+    expect(container.querySelectorAll(".pl-said-text strong")).toHaveLength(1);
   });
 
   it("is on a done row only: a failed row keeps its facts", async () => {

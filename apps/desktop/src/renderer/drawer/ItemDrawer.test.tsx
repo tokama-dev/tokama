@@ -2330,10 +2330,14 @@ describe("the card of a step that stopped", () => {
   });
 
   it("an output in an unknown format shows its first lines as written", async () => {
-    const lines = ["Looks mostly fine. Two things:", "1) the fade timing feels off", "2) <img src=x onerror=alert(1)>"];
+    const lines = ["Looks **mostly** fine. Two things:", "1) the `fade` timing feels off", "2) <img src=x onerror=alert(1)> <script>alert(2)</script>"];
     const { bridge } = withOutput({ ok: true, data: { attempt: 1, text: lines.join("\n"), truncated: false, summary: { kind: "lines", format: "no_verdict", lines } } });
     await renderDrawer(bridge, stoppedReview.id);
-    expect($$(".stopped-lines > div").map((el) => el.textContent)).toEqual(lines);
+    expect($(".stopped-lines")?.classList.contains("mono")).toBe(false);
+    expect($$(".stopped-lines strong").map((el) => el.textContent)).toEqual(["mostly"]);
+    expect($$(".stopped-lines code").map((el) => el.textContent)).toEqual(["fade"]);
+    expect($(".stopped-lines")?.textContent).toContain("<img src=x onerror=alert(1)> <script>alert(2)</script>");
+    expect($(".stopped-lines script")).toBeNull();
     expect(text(".stopped-lines + .stopped-note")).toBe("First lines, as written. Tokama found no verdict in this output.");
     expect($(".stopped img")).toBeNull();
   });
