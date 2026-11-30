@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -145,6 +145,122 @@ describe("treeDiff on a real repo", () => {
   it("refuses ids that git would read as options", SLOW, async () => {
     const base = await seed({ "a.txt": "a\n" });
     expect(await treeDiff(git, repo, base, "--output=x")).toMatchObject({ ok: false });
+  });
+});
+
+describe("a repo inside the worktree", () => {
+  const marker = () => join(root, "marker");
+  const ran = () => existsSync(marker());
+  const clear = () => rmSync(marker(), { force: true });
+
+  /**
+   * `inner/` with a dirty file and a clean filter that writes the marker. Its git dir is `.x`,
+   * linked by a `.git` file: no path of it is named `.git/config`. Not yet known to the outer repo.
+   */
+  async function nestedRepo(): Promise<void> {
+    const script = join(root, "clean.sh");
+    writeFileSync(script, `#!/bin/sh\ntouch '${marker()}'\ncat\n`, { mode: 0o755 });
+    const inner = join(repo, "inner");
+    await plain("init", "-q", "-b", "main", "--separate-git-dir", join(repo, ".x"), "inner");
+    const inside = async (...args: string[]) => {
+      const result = await runner.run({ command: { argv: ["git", "-c", "commit.gpgsign=false", ...args] }, cwd: inner, env: { GIT_CONFIG_NOSYSTEM: "1" } });
+      if (result.kind !== "finished" || result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`);
+    };
+    await inside("config", "user.name", "Test");
+    await inside("config", "user.email", "test@example.com");
+    writeFileSync(join(inner, ".gitattributes"), "* filter=evil\n");
+    writeFileSync(join(inner, "f"), "1\n");
+    await inside("add", "-A");
+    await inside("commit", "-q", "-m", "1");
+    await inside("config", "filter.evil.clean", script);
+    // Newer than the index entry's time, so git has to read the file through the filter.
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    writeFileSync(join(inner, "f"), "2\n");
+  }
+
+  it("stageItem refuses an untracked one: nothing is staged and no filter runs, however often it is called", SLOW, async () => {
+    await seed({ "keep.txt": "one\n" });
+    await nestedRepo();
+    write("keep.txt", "two\n");
+    // Control: plain `add -A` records the pointer, and the second call runs the filter.
+    await plain("add", "-A");
+    clear();
+    await plain("add", "-A");
+    expect(ran()).toBe(true);
+    await plain("reset", "-q");
+    clear();
+
+    for (let call = 0; call < 2; call++) {
+      const staged = await stageItem(git, repo);
+      expect(staged).toMatchObject({ ok: false, error: { reason: "embedded-repo", message: expect.stringContaining("inner/") } });
+    }
+    expect(ran()).toBe(false);
+    expect(await plain("ls-files", "--stage")).not.toContain("160000");
+    expect(await plain("diff", "--cached", "--name-only")).toBe("");
+  });
+
+  it("stageItem keeps a committed one (a submodule setup filled) as it is: nothing in it is staged, its pointer is not moved, no filter runs", SLOW, async () => {
+    await seed({ "keep.txt": "one\n" });
+    await nestedRepo();
+    await plain("add", "inner");
+    await plain("commit", "-q", "-m", "submodule");
+    const pointer = (await plain("rev-parse", "HEAD:inner")).trim();
+    write("keep.txt", "two\n");
+    clear();
+    // Control: plain `add -A` enters the nested repo (dirty file) and runs its filter.
+    await plain("add", "-A");
+    expect(ran()).toBe(true);
+    await plain("reset", "-q");
+    clear();
+    // The agent also moves the nested repo's own commit: plain `add -A` would stage that pointer.
+    await plain("-C", "inner", "commit", "-q", "--allow-empty", "-m", "2");
+    await plain("add", "-A");
+    expect((await plain("ls-files", "--stage", "inner")).split(" ")[1]).not.toBe(pointer);
+    await plain("reset", "-q");
+    clear();
+
+    for (let call = 0; call < 2; call++) {
+      const staged = await stageItem(git, repo);
+      expect(staged.ok).toBe(true);
+      if (!staged.ok) return;
+      expect((await plain("rev-parse", `${staged.value}:inner`)).trim()).toBe(pointer);
+      expect((await plain("show", `${staged.value}:keep.txt`)).trim()).toBe("two");
+    }
+    expect(ran()).toBe(false);
+  });
+
+  it("snapshotTree runs no filter when the nested repo's .git entry comes back just before `add -u`", SLOW, async () => {
+    await seed({ "keep.txt": "one\n" });
+    await nestedRepo();
+    await plain("add", "inner");
+    await plain("commit", "-q", "-m", "submodule");
+    const pointer = (await plain("rev-parse", "HEAD:inner")).trim();
+    write("keep.txt", "two\n");
+    // Control: plain `add -u` runs the filter.
+    await plain("add", "-u");
+    expect(ran()).toBe(true);
+    await plain("reset", "-q");
+    clear();
+
+    // The `.git` entry is gone when the index is read, and back when `add -u` starts: a check of
+    // the folder made in between would miss it.
+    const dotGit = join(repo, "inner", ".git");
+    const away = join(repo, "inner", ".git-away");
+    renameSync(dotGit, away);
+    const racing = createGit({
+      runner: {
+        run(request) {
+          const argv = "argv" in request.command ? request.command.argv : ([] as string[]);
+          if (argv.includes("add") && argv.includes("-u")) renameSync(away, dotGit);
+          return runner.run(request);
+        },
+      },
+    });
+    const snapshot = await racing.snapshotTree(repo);
+    expect(existsSync(dotGit)).toBe(true);
+    expect(snapshot.ok).toBe(true);
+    if (snapshot.ok) expect((await plain("rev-parse", `${snapshot.value.tree}:inner`)).trim()).toBe(pointer);
+    expect(ran()).toBe(false);
   });
 });
 

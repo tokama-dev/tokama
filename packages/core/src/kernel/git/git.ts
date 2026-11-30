@@ -45,6 +45,9 @@ export const DIFF_SAFE: readonly string[] = ["--no-ext-diff", "--no-textconv", "
  */
 const WITH_SUBMODULES = "--ignore-submodules=none";
 
+/** On `status` of an agent's worktree: git runs no `status` inside a nested repo (see GIT_ENV). */
+const NO_SUBMODULES = "--ignore-submodules=all";
+
 /**
  * Rename detection on, whatever the repo config says, in git's own file order (no orderFile) and
  * over the whole tree (no diff.relative), so every diff form lists the same files in the same order.
@@ -72,8 +75,9 @@ export const NO_LAZY_FETCH_GIT_VERSION = { major: 2, minor: 44 } as const;
  * (git 2.44 or newer; older git is refused on a partial clone, and NO_TRANSPORT backs this up).
  *
  * Known gap (#25): a repo nested in the worktree (an embedded repo or submodule) has its own config.
- * git runs `status` inside it as a child process, which gets the settings above but not that
- * repo's filter overrides, so a filter configured there can run.
+ * git runs `status` (or a worktree `diff`) inside it as a child process, which gets the settings
+ * above but not that repo's filter overrides, so a filter configured there can run. The calls
+ * that read an agent's worktree pass `--ignore-submodules` so that git never does.
  *
  * No optional locks: `status` polled while an agent works would otherwise refresh the index and
  * take its lock, and an agent's own git call could then fail on index.lock.
@@ -194,8 +198,14 @@ export interface SnapshotSkips {
 const SNAPSHOT_LISTED = DIFF_LIMITS.skipped;
 
 export interface Git {
-  /** `status --porcelain -z --untracked-files=all`. */
-  status(repo: string): Promise<GitResult<StatusEntry[]>>;
+  /**
+   * `status --porcelain -z --untracked-files=all`. Nested repos are not entered: git would run
+   * `status` inside them as a child process, with that repo's own filter drivers, outside any
+   * sandbox. An untracked nested repo is one entry whose path ends in "/".
+   * `withSubmodules` also lists a nested repo's changed pointer and dirty state: only for a
+   * checkout that is the engineer's own, never an agent's worktree.
+   */
+  status(repo: string, options?: { readonly withSubmodules?: boolean }): Promise<GitResult<StatusEntry[]>>;
   /** `for-each-ref refs/heads`: the local branch names, without `refs/heads/` (so a tag named `main` does not turn `main` into `heads/main`). */
   branches(repo: string): Promise<GitResult<string[]>>;
   /** `for-each-ref refs/heads refs/tags`: full ref name to the object id it points at (an annotated tag's own object), or "<id> -> <ref>" for a ref that is a link to another. */
@@ -209,7 +219,11 @@ export interface Git {
   topLevel(repo: string): Promise<GitResult<string>>;
   /** `init -q -b <branch>`: a new repo in `repo`, which must exist. */
   init(repo: string, branch: string): Promise<GitResult<void>>;
-  /** `add -A`. */
+  /**
+   * `add -A`, except that every nested repo already in the index (mode 160000) stays as the index
+   * has it: its pointer is not moved and git does not enter it. A new nested repo (untracked) is
+   * still recorded; the caller refuses it first.
+   */
   addAll(repo: string): Promise<GitResult<void>>;
   /** `diff --cached --numstat -z --no-renames`. */
   diffCachedNumstat(repo: string): Promise<GitResult<NumstatEntry[]>>;
@@ -528,8 +542,27 @@ export function createGit(options: GitOptions): Git {
   const none = () => undefined;
   const trimmed = (out: string) => out.trim();
 
+  /**
+   * Every nested-repo entry (mode 160000) of the index, whether or not its folder holds a repo
+   * now: an agent can put the `.git` entry back between a check and `add`. Paths are relative to
+   * `repo`, "/" separators.
+   */
+  async function gitlinks(repo: string, env: Readonly<Record<string, string>> = {}): Promise<GitResult<string[]>> {
+    const staged = await git(repo, ["ls-files", "--stage", "-z"], env);
+    if (!staged.ok) return staged;
+    return ok(staged.value.split("\0").flatMap((entry) => /^160000 [0-9a-f]+ 0\t(.+)$/s.exec(entry)?.[1] ?? []));
+  }
+
+  /**
+   * Pathspecs for `add -A` and `add -u`: they enter a nested repo of the index and run its own
+   * filter drivers (`add` has no `--ignore-submodules`), so every such entry is left out and
+   * stays as the index has it.
+   */
+  const leaveGitlinks = (paths: readonly string[]) => ["--", ".", ...paths.map((path) => `:(exclude,literal)${path}`)];
+
   return {
-    status: (repo) => map(git(repo, ["status", "--porcelain", "-z", "--untracked-files=all"]), parseStatus),
+    status: (repo, statusOptions = {}) =>
+      map(git(repo, ["status", "--porcelain", "-z", "--untracked-files=all", ...(statusOptions.withSubmodules === true ? [] : [NO_SUBMODULES])]), parseStatus),
     branches: (repo) =>
       map(git(repo, ["for-each-ref", "--format=%(refname)", "refs/heads"]), (out) =>
         out
@@ -564,7 +597,11 @@ export function createGit(options: GitOptions): Git {
       const args = ["init", "-q", "-b", branch];
       return refuseOption(args, branch) ?? map(git(repo, args), none);
     },
-    addAll: (repo) => map(git(repo, ["add", "-A"]), none),
+    async addAll(repo) {
+      const links = await gitlinks(repo);
+      if (!links.ok) return links;
+      return map(git(repo, ["add", "-A", ...leaveGitlinks(links.value)]), none);
+    },
     diffCachedNumstat: (repo) =>
       map(git(repo, ["diff", "--cached", "--numstat", "-z", "--no-renames", ...DIFF_SAFE]), parseNumstat),
     async diffTreeRaw(repo, from, to) {
@@ -595,7 +632,8 @@ export function createGit(options: GitOptions): Git {
       const args = ["diff", "--no-renames", ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
       return refuseOption(args, from, to) ?? git(repo, args);
     },
-    diff: (repo, diffOptions = {}) => git(repo, ["diff", ...(diffOptions.cached === true ? ["--cached"] : []), ...DIFF_SAFE]),
+    // Uncached: `dirty` still shows a changed nested-repo pointer, but git runs no `status` inside the nested repo.
+    diff: (repo, diffOptions = {}) => git(repo, ["diff", ...(diffOptions.cached === true ? ["--cached"] : ["--ignore-submodules=dirty"]), ...DIFF_SAFE]),
     async cleanIgnored(repo) {
       const args = ["clean", "-ffdX"];
       const where = await git(repo, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]);
@@ -627,7 +665,9 @@ export function createGit(options: GitOptions): Git {
           const untracked = await git(repo, ["ls-files", "--others", "--exclude-standard", "-z"], env);
           if (!untracked.ok) return untracked;
           const { keep, skipped } = await withinLimits(repo, untracked.value.split("\0").filter((path) => path !== ""), limits);
-          const updated = await git(repo, ["add", "-u"], env);
+          const links = await gitlinks(repo, env);
+          if (!links.ok) return links;
+          const updated = await git(repo, ["add", "-u", ...leaveGitlinks(links.value)], env);
           if (!updated.ok) return updated;
           if (keep.length === 0) {
             staged = ok(skipped);
@@ -768,7 +808,7 @@ export function createGit(options: GitOptions): Git {
       if (refused !== undefined) return refused;
       if (removeOptions.force !== true) {
         // git's own clean check runs `status` in the worktree with the main repo's overrides.
-        const statusArgs = ["status", "--porcelain", "-z", "--untracked-files=all"];
+        const statusArgs = ["status", "--porcelain", "-z", "--untracked-files=all", NO_SUBMODULES];
         const status = await git(path, statusArgs);
         if (!status.ok) return status;
         if (status.value !== "") {
@@ -778,11 +818,10 @@ export function createGit(options: GitOptions): Git {
         // its work (an untracked file, a commit on another branch, a stash) lives in its own git
         // data, which `status` here may not show (ignore settings, a global status config) and
         // which the removal deletes. Discarding it needs `force`.
-        const staged = await git(path, ["ls-files", "--stage", "-z"]);
-        if (!staged.ok) return staged;
-        for (const entry of staged.value.split("\0")) {
-          const nested = /^160000 [0-9a-f]+ 0\t(.+)$/s.exec(entry)?.[1];
-          if (nested !== undefined && (await lstat(join(path, ...nested.split("/"), ".git")).then(() => true, () => false))) {
+        const links = await gitlinks(path);
+        if (!links.ok) return links;
+        for (const nested of links.value) {
+          if (await lstat(join(path, ...nested.split("/"), ".git")).then(() => true, () => false)) {
             return err({ reason: "failed", args, exitCode: null, message: `worktree has a nested repo with its own git data: ${nested}` });
           }
         }
