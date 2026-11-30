@@ -4,6 +4,7 @@ import {
   API_VERSION,
   SHUTDOWN_IF_IDLE_SINCE,
   AgentCallEventSchema,
+  ChangeSummarySchema,
   COMMAND_ERROR_CODES,
   parseCommandResult,
   finishActions,
@@ -463,6 +464,8 @@ describe("engine API messages", () => {
     { apiVersion: API_VERSION, kind: "event", seq: 1, event: { type: "usage_changed" } },
     { apiVersion: API_VERSION, kind: "query", requestId: "r8", query: { type: "usage", window: "previous" } },
     { apiVersion: API_VERSION, kind: "query", requestId: "r9", query: { type: "item_diff", itemId: ITEM_ID } },
+    { apiVersion: API_VERSION, kind: "query", requestId: "r10", query: { type: "item_diff", itemId: ITEM_ID, flag: "checks_off" } },
+    { apiVersion: API_VERSION, kind: "query", requestId: "r11", query: { type: "decision_diff", itemId: ITEM_ID, decisionId: DECISION_ID, flag: "outside_plan" } },
   ];
 
   it.each(valid.map((message) => [`${message.kind} ${JSON.stringify(message).slice(0, 60)}`, message]))(
@@ -491,6 +494,7 @@ describe("engine API messages", () => {
     ["an empty requestId", { apiVersion: API_VERSION, kind: "query", requestId: "", query: { type: "item", itemId: ITEM_ID } }],
     ["a decision without an id", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "resolve_decision", itemId: ITEM_ID, choice: "approve" } }],
     ["an item diff without an item", { apiVersion: API_VERSION, kind: "query", requestId: "r1", query: { type: "item_diff" } }],
+    ["an item diff for a flag that does not exist", { apiVersion: API_VERSION, kind: "query", requestId: "r1", query: { type: "item_diff", itemId: ITEM_ID, flag: "protected" } }],
     ["an item diff with an extra key", { apiVersion: API_VERSION, kind: "query", requestId: "r1", query: { type: "item_diff", itemId: ITEM_ID, base: "main" } }],
     ["a blank start text", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/quick-fix", repoIds: [], text: " \n " } }],
     ["an empty list of repos to read", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: [] } }],
@@ -715,6 +719,22 @@ describe("item diff query result", () => {
     ["none", { kind: "none" }],
   ])("accepts a %s change", (_kind, change) => {
     expect(parseQueryResult("item_diff", change)).toEqual({ ok: true, value: change });
+  });
+
+  it("carries the flagged lines of a file, and refuses a flagged line that is not a line number", () => {
+    const file = { path: "src/a.ts", status: "modified", added: 1, removed: 0, binary: false, hunks: [], cut: false };
+    const diff = (flagged: number[]) => ({ ...tree, files: [{ ...file, flagged }] });
+    expect(parseQueryResult("decision_diff", { ...diff([3, 9]), worktree }).ok).toBe(true);
+    expect(parseQueryResult("decision_diff", { ...diff([0]), worktree }).ok).toBe(false);
+  });
+
+  it("carries the flags of a change summary, each kind named, with at most 20 paths", () => {
+    const flag = { kind: "new_packages", count: 1, paths: ["package.json"], more: 0, names: ["left-pad 1.3.0"] };
+    const change = (flags: object[]) => ChangeSummarySchema.safeParse({ files: 1, added: 1, removed: 0, flags, linesScanned: false }).success;
+    expect(change([flag])).toBe(true);
+    expect(change([{ ...flag, kind: "protected" }])).toBe(false);
+    expect(change([{ ...flag, paths: Array.from({ length: 21 }, (_, i) => `f${i}`) }])).toBe(false);
+    expect(change([{ ...flag, count: 0 }])).toBe(false);
   });
 
   it("refuses a commit that is not a git object id", () => {

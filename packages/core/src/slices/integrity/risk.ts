@@ -1,7 +1,7 @@
 // The risk of a change: low, high, or not rated, from fixed rules over facts Tokama measured.
 // No AI judges it. The engine stores the facts and rates them each time the item is read, so a
 // changed rule needs no migration. Every rating carries its reasons, in rule order.
-import type { ChangeSummary, Risk, RiskReason, TouchKind } from "../../kernel/schemas/index.js";
+import type { ChangeSummary, FlagKind, Risk, RiskReason, TouchKind } from "../../kernel/schemas/index.js";
 
 /** More changed lines than this, with no second agent's review, is high. */
 export const LARGE_LINES = 150;
@@ -20,9 +20,10 @@ export interface RiskFacts {
   readonly secondReview: boolean;
   /** The checks passed only on the last attempt the step allowed, after checks failed. */
   readonly lastAttempt: boolean;
-  /** The engineer approved a change to a protected file. */
-  readonly protectedApproved: boolean;
 }
+
+/** The flags that make a change high risk when no second agent reviewed it. */
+const RISK_RAISING: ReadonlySet<FlagKind> = new Set(["checks_off", "tests_deleted", "new_packages", "ci"]);
 
 const SENSITIVE: ReadonlySet<TouchKind> = new Set(["dependencies", "migrations", "ci", "infrastructure", "secrets", "sign_in"]);
 
@@ -44,8 +45,8 @@ export function risk(facts: RiskFacts): Risk {
     if (sensitiveTouches(change).length > 0) high.push("no_review_sensitive");
     if (lines > LARGE_LINES) high.push("no_review_large");
     if (facts.lastAttempt) high.push("no_review_last_attempt");
+    if (change.flags?.some((flag) => RISK_RAISING.has(flag.kind)) === true) high.push("flagged_no_review");
   }
-  if (facts.protectedApproved) high.push("protected_change");
   if (change.files > VERY_LARGE_FILES || lines > VERY_LARGE_LINES) high.push("very_large");
   if (high.length > 0) return { level: "high", reasons: high };
   return { level: "low", reasons: [facts.secondReview ? "small_checked_reviewed" : "small_checked"] };

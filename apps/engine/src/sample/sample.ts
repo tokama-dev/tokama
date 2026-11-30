@@ -20,6 +20,7 @@ import {
   type DecisionId,
   type DecisionDiffResult,
   type EngineEvent,
+  type FlagKind,
   type ItemDiffResult,
   err,
   finishActions,
@@ -47,7 +48,17 @@ import type { HelperCommand } from "../helpers.js";
 import type { MemoryItemStore } from "../store.js";
 import { SampleHelpers } from "./helpers.js";
 import { checksReply, logReply, sampleChecks, sampleLogs, sampleSetups } from "./attempts.js";
-import { DIFF_DECISION_ID, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleHistory, sampleItems, sampleOutputs, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
+import { DIFF_DECISION_ID, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
+
+/** A sample diff cut to the files one flag counts (all of it with no flag), as the real engine cuts a real change. */
+function cutToFlag<T extends object>(diff: T, flag: FlagKind | undefined): T {
+  if (flag === undefined || !("files" in diff)) return diff;
+  const wanted = sampleFlagFiles[flag] ?? {};
+  const files = (diff.files as { path: string; cut: boolean }[])
+    .filter((file) => file.path in wanted)
+    .map((file) => ({ ...file, ...(wanted[file.path] != null && { flagged: wanted[file.path] }) }));
+  return { ...diff, files, moreFiles: 0, cut: files.some((file) => file.cut) } as T;
+}
 
 /** How often the fake engine moves a working item on by one step. */
 export const SAMPLE_TICK_MS = 20_000;
@@ -354,20 +365,20 @@ export class SampleEngine {
   }
 
   /** The canned change of the Quick change item, while its question is open. */
-  decisionDiff(itemId: ItemId, decisionId: DecisionId): Result<DecisionDiffResult, CommandError> {
+  decisionDiff(itemId: ItemId, decisionId: DecisionId, flag?: FlagKind): Result<DecisionDiffResult, CommandError> {
     const item = this.store.get(itemId);
     if (!item) return err({ code: "not_found", message: `no item ${itemId}` });
     if (item.decision?.id !== decisionId || decisionId !== DIFF_DECISION_ID) return err({ code: "stale_decision", message: `decision ${decisionId} is not open, or has no change to show` });
     const diff = parseQueryResult("decision_diff", sampleDiff);
     if (!diff.ok) throw new Error(`invalid sample diff: ${JSON.stringify(diff.error.issues)}`);
-    return ok(diff.value);
+    return ok(cutToFlag(diff.value, flag));
   }
 
   /**
    * What an ended sample item changed: the done item's branch until it is merged, then the commit
    * Merge made up; the failed item's worktree. Other items changed nothing.
    */
-  itemDiff(itemId: ItemId): Result<ItemDiffResult, CommandError> {
+  itemDiff(itemId: ItemId, flag?: FlagKind): Result<ItemDiffResult, CommandError> {
     const item = this.store.get(itemId);
     if (!item) return err({ code: "not_found", message: `no item ${itemId}` });
     if (item.state !== "done" && item.state !== "failed" && item.state !== "stopped") return err({ code: "invalid_state", message: `item ${itemId} has not ended` });
@@ -381,7 +392,7 @@ export class SampleEngine {
           : { kind: "worktree", ...canned };
     const diff = parseQueryResult("item_diff", change);
     if (!diff.ok) throw new Error(`invalid sample item diff: ${JSON.stringify(diff.error.issues)}`);
-    return ok(diff.value);
+    return ok(cutToFlag(diff.value, flag));
   }
 
   /** The canned final message of a sample step's attempt; attempts the sample has no text for have none. */

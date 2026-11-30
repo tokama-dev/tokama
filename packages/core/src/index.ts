@@ -383,6 +383,8 @@ export {
   MAX_MUST_FIX,
   MAX_EVIDENCE,
   type ChangeSummary,
+  type Flag,
+  type FlagKind,
   type Risk,
   type RiskReason,
   type TouchKind,

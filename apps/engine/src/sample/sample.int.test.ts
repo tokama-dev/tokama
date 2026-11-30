@@ -356,12 +356,20 @@ describe("fake engine mode", () => {
     const diff = await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID });
     if (!diff.ok) throw new Error(diff.error.message);
     expect(diff.data.files.map((file) => [file.path, file.added, file.removed])).toEqual([
-      ["src/sync/worker.ts", 2, 1],
-      ["src/sync/worker.test.ts", 6, 0],
+      ["src/sync/worker.ts", 3, 1],
+      ["src/sync/worker.test.ts", 7, 0],
       ["docs/sync-dashboard.png", null, null],
       ["fixtures/warehouses.json", 1204, 310],
     ]);
     expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.needsYou, decisionId: DECISION_ID })).toMatchObject({ ok: false, error: { code: "stale_decision" } });
+    // Cut to one flag: the files that flag counts; a flag the sample change does not have counts none.
+    const edited = await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, flag: "tests_edited" });
+    expect(edited).toMatchObject({ ok: true, data: { files: [{ path: "src/sync/worker.test.ts" }], moreFiles: 0 } });
+    // The item's waiting change carries the four flags, and a line flag shows the lines it flagged.
+    expect(waiting.change?.flags?.map((flag) => flag.kind)).toEqual(["checks_off", "tests_skipped", "tests_edited", "outside_plan"]);
+    expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, flag: "checks_off" })).toMatchObject({ ok: true, data: { files: [{ path: "src/sync/worker.ts", flagged: [45] }] } });
+    expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, flag: "outside_plan" })).toMatchObject({ ok: true, data: { files: [{ path: "docs/sync-dashboard.png" }, { path: "fixtures/warehouses.json" }] } });
+    expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, flag: "ci" })).toMatchObject({ ok: true, data: { files: [], moreFiles: 0, cut: false } });
     expect(await client.query({ type: "step_output", itemId: ITEM_IDS.quickChange, stepIndex: 0 })).toMatchObject({ ok: true, data: { attempt: 1, text: expect.stringContaining("warehouse id"), truncated: false } });
 
     const resolve: CommandInput = { type: "resolve_decision", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, choice: "request_changes", note: "Also log the sync id." };

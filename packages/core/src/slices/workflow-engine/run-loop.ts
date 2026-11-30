@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
 import { appendTextSync, isThere, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
-import type { Git } from "../../kernel/git/index.js";
+import type { DiffEntry, Git } from "../../kernel/git/index.js";
 import type { AgentRuntime, ToolLimits } from "../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
@@ -25,6 +25,7 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   CallIdSchema,
   DecisionIdSchema,
+  DIFF_LIMITS,
   MAX_NOTE_CHARS,
   MAX_STEP_OUTPUT_BYTES,
   newId,
@@ -42,6 +43,7 @@ import {
   type DecisionChoice,
   type DecisionKind,
   type FinishAction,
+  type FlagKind,
   type ItemActivity,
   type ItemEventBody,
   type ItemChange,
@@ -61,11 +63,12 @@ import {
   type RunFailure,
   type SetupFailed,
   terminalText,
+  type TreeDiff,
 } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
-import { protectedSet, readChange, sharedGitSettings, summarizeChange, type ProtectedSet } from "../integrity/index.js";
+import { approvedPlanFiles, filterByFlag, protectedSet, readChange, sharedGitSettings, summarizeChange, type ProtectedSet } from "../integrity/index.js";
 import { countedAttempts, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, runsInCloud, type StepResults } from "../prompting/index.js";
 import { builtinWorkflowVersion } from "../workflows/index.js";
@@ -83,6 +86,7 @@ import {
   readCopyPath,
   removeItemFolder,
   removeReadCopy,
+  buildDiff,
   stageItem,
   treeDiff,
   worktreePath,
@@ -202,13 +206,13 @@ export interface RunLoop {
   startItem(input: StartItemInput): Promise<Result<ItemId, CommandError>>;
   /** `note` goes only with Request changes: the words the step's next attempt gets. */
   resolveDecision(itemId: ItemId, decisionId: string, choice: string, note?: string): Promise<Result<null, CommandError>>;
-  /** The change an open decision about a step you approve shows: the base commit to the tree it would commit. */
-  decisionDiff(itemId: ItemId, decisionId: string): Promise<Result<ItemDiff, CommandError>>;
+  /** The change an open decision about a step you approve shows: the base commit to the tree it would commit. With `flag`: only the files that flag counts. */
+  decisionDiff(itemId: ItemId, decisionId: string, flag?: FlagKind): Promise<Result<ItemDiff, CommandError>>;
   /**
    * What an ended item changed: the commit it was merged as against the base branch before it, or
-   * its worktree as it is now (uncommitted changes included) against its base commit.
+   * its worktree as it is now (uncommitted changes included) against its base commit. With `flag`: only the files that flag counts.
    */
-  itemDiff(itemId: ItemId): Promise<Result<ItemChange, CommandError>>;
+  itemDiff(itemId: ItemId, flag?: FlagKind): Promise<Result<ItemChange, CommandError>>;
   /** The final message of the agent of a step's attempt (by index, as the item record lists steps); default the latest attempt. */
   stepOutput(itemId: ItemId, stepIndex: number, attempt?: number): Promise<Result<StepOutput, CommandError>>;
   /** Each check of a step's attempt with the end of its saved output; while it runs, the planned ones too. */
@@ -1345,6 +1349,19 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
   };
 
+  /** The change between two trees, cut to the files of one flag when `flag` is given. */
+  const diffOf = async (item: StoredItem, dir: string, from: string, to: string, flag: FlagKind | undefined) => {
+    if (flag === undefined) return treeDiff(git, dir, from, to);
+    // The patch is asked for the flagged files only, so a large change does not use the size limits up before them.
+    const build = async (entries: readonly DiffEntry[]): Promise<Result<TreeDiff, { message: string }>> => {
+      if (entries.length === 0) return ok({ files: [], moreFiles: 0, cut: false });
+      const paths = entries.flatMap((entry) => (entry.oldPath === undefined ? [entry.path] : [entry.oldPath, entry.path]));
+      const patch = await git.diffPatch(dir, from, to, DIFF_LIMITS.patchBytes, paths);
+      return patch.ok ? ok(buildDiff(entries, patch.value)) : err({ message: patch.error.message });
+    };
+    return filterByFlag(git, dir, from, to, flag, build, { planFiles: approvedPlanFiles(item.steps) });
+  };
+
   /**
    * The engineer approves one tree, and Finish commits that tree: it is staged and judged before
    * the question, and the question carries it, so the diff shown is the change committed.
@@ -1367,7 +1384,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!baseTree.ok) return fail(`Cannot read the base commit's tree: ${baseTree.error.message}`);
     const unchanged = staged.value === baseTree.value;
     const shown = unchanged ? 0 : Math.max(1, files.value.length);
-    const change = unchanged ? { files: 0 } : { ...(await summarizeChange(git, worktree.path, worktree.baseCommit, files.value)), files: shown };
+    const change = unchanged ? { files: 0 } : { ...(await summarizeChange(git, worktree.path, worktree.baseCommit, files.value, staged.value, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) })), files: shown };
     const changed = files.value.length === 0 ? "files the file list cannot show" : `${files.value.length} file${files.value.length === 1 ? "" : "s"}`;
     // Approve ends the item with a commit when this is the last step and the workflow commits.
     const commits = ctx.workflow.steps.at(-1)?.id === step.id && ctx.workflow.finish.includes("commit");
@@ -1669,7 +1686,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
 
     const done = async (commit: string): Promise<Next> => {
-      const change = await readChange(git, worktree.path, worktree.baseCommit, commit);
+      const change = await readChange(git, worktree.path, worktree.baseCommit, commit, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) });
       append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`Committed ${commit.slice(0, 12)} on ${worktree.branch}.`), commits: [{ repoId: ctx.repo.id, commit }], change, tree }]);
       return WAIT;
     };
@@ -1930,7 +1947,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       return ok(null);
     },
 
-    async decisionDiff(itemId, decisionId) {
+    async decisionDiff(itemId, decisionId, flag) {
       await ready;
       if (closing) return closed();
       const item = store.get(itemId);
@@ -1947,12 +1964,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const worktree = worktreeOf({ item, repo });
       if (worktree === undefined) return failure("invalid_state", "The item's worktree has no recorded base commit.");
       // The trees are read as git objects: what the worktree holds now plays no part.
-      const diff = await treeDiff(git, worktree.path, worktree.baseCommit, asked.tree);
+      const diff = await diffOf(item, worktree.path, worktree.baseCommit, asked.tree, flag);
       if (!diff.ok) return failure("invalid_state", detail(`Cannot read the change: ${diff.error.message}`));
       return ok({ ...diff.value, worktree: { repoId: repo.id, dir: item.worktrees[0]!.dir, branch: worktree.branch, baseCommit: worktree.baseCommit } });
     },
 
-    async itemDiff(itemId) {
+    async itemDiff(itemId, flag) {
       await ready;
       if (closing) return closed();
       const item = store.get(itemId);
@@ -1988,7 +2005,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         // The first parent is the base branch before the merge, for a fast-forward and a merge commit alike.
         const parent = await git.revParse(repo.path, `${commit}^1`);
         if (!parent.ok) return cannot("Cannot find the commit before the merge", parent.error.message);
-        const diff = await treeDiff(git, repo.path, parent.value, commit);
+        const diff = await diffOf(item, repo.path, parent.value, commit, flag);
         if (!diff.ok) return cannot("Cannot read the change", diff.error.message);
         return ok({ kind: "merged", ...diff.value, repoId: repo.id, baseBranch: merged.baseBranch, commit, parent: parent.value });
       }
@@ -2003,7 +2020,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         if (!top.ok) return cannot(`Cannot read repo ${repo.id}`, top.error.message);
         const found = await git.revParse(repo.path, `${own}^{commit}`);
         if (!found.ok) return ok({ kind: "gone", repoId: repo.id, commit: own });
-        const diff = await treeDiff(git, repo.path, recorded.baseCommit, own);
+        const diff = await diffOf(item, repo.path, recorded.baseCommit, own, flag);
         if (!diff.ok) return cannot("Cannot read the change", diff.error.message);
         return ok({ kind: "worktree", ...diff.value, worktree: { repoId: repo.id, dir: recorded.dir, branch: recorded.branch, baseCommit: recorded.baseCommit } });
       }
@@ -2019,11 +2036,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // A temp index: the worktree's own index is left as it is.
       const snapshot = await git.snapshotTree(worktree.path);
       if (!snapshot.ok) return cannot("Cannot read the worktree", snapshot.error.message);
-      const diff = await treeDiff(git, worktree.path, worktree.baseCommit, snapshot.value.tree);
+      const diff = await diffOf(item, worktree.path, worktree.baseCommit, snapshot.value.tree, flag);
       if (!diff.ok) return cannot("Cannot read the change", diff.error.message);
-      // Files left out of the snapshot still changed: they count as files the diff does not list.
+      // Files left out of the snapshot still changed: they count as files the diff does not list. A flag's files are all read from the tree.
       const { listed, count } = snapshot.value.skipped;
-      const left = count === 0 ? {} : { moreFiles: diff.value.moreFiles + count, cut: true, ...(listed.length > 0 && { skipped: listed }) };
+      const left = count === 0 || flag !== undefined ? {} : { moreFiles: diff.value.moreFiles + count, cut: true, ...(listed.length > 0 && { skipped: listed }) };
       // A tracked file that left the index but stays on disk is both "deleted" in the tree and
       // untracked and left out: it counts once, as left out.
       const named = new Set(listed.map((skip) => skip.path));

@@ -3,7 +3,7 @@ import type { ChangeSummary } from "../../kernel/schemas/index.js";
 import { LARGE_LINES, risk, type RiskFacts, VERY_LARGE_FILES, VERY_LARGE_LINES } from "./risk.js";
 
 const small: ChangeSummary = { files: 3, added: 40, removed: 8 };
-const GOOD: RiskFacts = { change: small, checked: true, lastVerdict: "approve", secondReview: true, lastAttempt: false, protectedApproved: false };
+const GOOD: RiskFacts = { change: small, checked: true, lastVerdict: "approve", secondReview: true, lastAttempt: false };
 const rate = (facts: Partial<RiskFacts>) => risk({ ...GOOD, ...facts });
 const lines = (total: number): ChangeSummary => ({ files: 2, added: total, removed: 0 });
 
@@ -54,8 +54,19 @@ describe("risk: high, one rule at a time", () => {
     expect(rate({ lastAttempt: true }).level).toBe("low");
   });
 
-  it("protected_change: you approved a change to a protected file, reviewed or not", () => {
-    expect(rate({ protectedApproved: true })).toEqual({ level: "high", reasons: ["protected_change"] });
+  it("flagged_no_review: checks switched off, tests deleted, new packages or CI changed, with no second agent", () => {
+    for (const kind of ["checks_off", "tests_deleted", "new_packages", "ci"] as const) {
+      const change: ChangeSummary = { ...small, flags: [{ kind, count: 1, paths: ["a"], more: 0 }] };
+      expect(rate({ change, secondReview: false })).toEqual({ level: "high", reasons: ["flagged_no_review"] });
+      expect(rate({ change }).level).toBe("low");
+    }
+  });
+
+  it("flagged_no_review: the other flags, and a change with no flags, do not raise the risk", () => {
+    const others = ["tests_skipped", "deps_manifest_only", "deps_lockfile_only", "deps", "tests_edited", "snapshots", "test_config", "tokama_files", "migrations", "infrastructure", "secrets", "sign_in", "outside_plan"] as const;
+    const change: ChangeSummary = { ...small, flags: others.map((kind) => ({ kind, count: 1, paths: ["a"], more: 0 })) };
+    expect(rate({ change, secondReview: false }).level).toBe("low");
+    expect(rate({ change: { ...small, flags: [] }, secondReview: false }).level).toBe("low");
   });
 
   it("very_large: more than 30 files or more than 800 lines, reviewed or not", () => {
@@ -69,11 +80,11 @@ describe("risk: high, one rule at a time", () => {
 
 describe("risk: reasons", () => {
   it("lists every reason that holds, in the order of the rules", () => {
-    const change = { files: 40, added: 900, removed: 100, touches: [{ kind: "migrations" as const, files: 2 }, { kind: "ci" as const, files: 1 }] };
-    const rated = rate({ change, checked: false, lastVerdict: "changes", secondReview: false, lastAttempt: true, protectedApproved: true });
+    const change: ChangeSummary = { files: 40, added: 900, removed: 100, touches: [{ kind: "migrations", files: 2 }, { kind: "ci", files: 1 }], flags: [{ kind: "ci", count: 1, paths: [".github/workflows/ci.yml"], more: 0 }] };
+    const rated = rate({ change, checked: false, lastVerdict: "changes", secondReview: false, lastAttempt: true });
     expect(rated).toEqual({
       level: "high",
-      reasons: ["no_checks", "review_asked_changes", "no_review_sensitive", "no_review_large", "no_review_last_attempt", "protected_change", "very_large"],
+      reasons: ["no_checks", "review_asked_changes", "no_review_sensitive", "no_review_large", "no_review_last_attempt", "flagged_no_review", "very_large"],
     });
   });
 });

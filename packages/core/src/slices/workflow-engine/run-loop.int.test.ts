@@ -376,7 +376,7 @@ describe("run loop: done_when", () => {
     // The question says what Approve does: this last step commits.
     expect(asked).toMatchObject({ detail: "builder changed 2 files in a worktree of orders-api. Nothing is committed until you approve. Request changes sends your note to builder for another run." });
     expect(asked.choices[0]?.label).toBe("Approve and commit");
-    expect(asked.change).toEqual({ files: 2, added: 2, removed: 1 });
+    expect(asked.change).toEqual({ files: 2, added: 2, removed: 1, flags: [] });
     expect(diff.value.files.map((f) => [f.path, f.status, f.added, f.removed])).toEqual([
       ["app.txt", "modified", 1, 1],
       ["notes.txt", "added", 1, 0],
@@ -389,6 +389,44 @@ describe("run loop: done_when", () => {
     expect(await plain(repo.path, "rev-parse", `${commit}^{tree}`)).toBe(asked.tree);
     // The question is answered: its diff is no longer served.
     expect(await loop.decisionDiff(id, asked.id)).toMatchObject({ ok: false, error: { code: "stale_decision" } });
+  });
+
+  it("you approve: the question carries the flags of the staged tree, and the diff can be cut to one flag", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits({ ...FIXED, "src/total.ts": "// @ts-ignore\nexport const total = 1;\n", "src/total.test.ts": "it.skip('total', () => {});\n" })]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const asked = openDecision(id)!;
+    expect(asked.change?.flags).toEqual([
+      { kind: "checks_off", count: 1, paths: ["src/total.ts"], more: 0 },
+      { kind: "tests_skipped", count: 1, paths: ["src/total.test.ts"], more: 0 },
+    ]);
+
+    const lines = await loop.decisionDiff(id, asked.id, "checks_off");
+    if (!lines.ok) throw new Error(lines.error.message);
+    expect(lines.value.files.map((f) => [f.path, f.flagged])).toEqual([["src/total.ts", [1]]]);
+    const none = await loop.decisionDiff(id, asked.id, "ci");
+    expect(none).toMatchObject({ ok: true, value: { files: [], moreFiles: 0 } });
+
+    await answer(loop, id, "approve");
+    expect(item(id).outcome?.change?.flags?.map((flag) => flag.kind)).toEqual(["checks_off", "tests_skipped"]);
+    const ended = await loop.itemDiff(id, "tests_skipped");
+    if (!ended.ok || ended.value.kind !== "worktree") throw new Error("expected the worktree diff");
+    expect(ended.value.files.map((f) => [f.path, f.flagged])).toEqual([["src/total.test.ts", [1]]]);
+  });
+
+  it("you approve: the flag filter shows the lines of a flagged file even when the files before it use up the size limits of the diff", SLOW, async () => {
+    // 40 files of 900 lines are far past the 256 KiB of hunks one reply holds; the flagged file comes last in git's order.
+    const big = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`src/big${String(i).padStart(2, "0")}.ts`, Array.from({ length: 900 }, (_, line) => `export const value${i}x${line} = ${line};\n`).join("")]));
+    const loop = engine(fakeRuntime([edits({ ...big, "src/zz.ts": "// @ts-ignore\nexport const z = 1;\n" })]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const asked = openDecision(id)!;
+    expect(asked.change?.flags?.map((flag) => [flag.kind, flag.paths])).toEqual([["checks_off", ["src/zz.ts"]]]);
+    const whole = await loop.decisionDiff(id, asked.id);
+    if (!whole.ok) throw new Error(whole.error.message);
+    expect(whole.value.files.find((f) => f.path === "src/zz.ts")?.hunks ?? []).toEqual([]);
+
+    const lines = await loop.decisionDiff(id, asked.id, "checks_off");
+    if (!lines.ok) throw new Error(lines.error.message);
+    expect(lines.value.files.map((f) => [f.path, f.flagged, f.hunks.length > 0, f.cut])).toEqual([["src/zz.ts", [1], true, false]]);
   });
 
   it("you approve: Request changes runs the step again with your note; the attempt limit applies as usual", SLOW, async () => {
@@ -427,12 +465,14 @@ describe("run loop: done_when", () => {
     expect(await plain(repo.path, "show", `${item(id).outcome?.commits?.[0]?.commit}:app.txt`)).toBe("fixed");
   });
 
-  it("you approve: the question and the item's end carry what the change comes to, as counts without paths", SLOW, async () => {
+  it("you approve: the question and the item's end carry what the change comes to, with its flags", SLOW, async () => {
     const files = { "app.txt": "fixed\nmore\n", Dockerfile: "FROM node\n", "db/migrations/001.sql": "select 1;\n", "src/total.test.ts": "x\n" };
     const loop = engine(fakeRuntime([edits(files)]));
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     const asked = openDecision(id)!;
-    const counts = { files: 4, added: 5, removed: 1, touches: [{ kind: "migrations", files: 1 }, { kind: "infrastructure", files: 1 }, { kind: "tests_added", files: 1 }] };
+    const counts = { files: 4, added: 5, removed: 1, touches: [{ kind: "migrations", files: 1 }, { kind: "infrastructure", files: 1 }, { kind: "tests_added", files: 1 }],
+      flags: [{ kind: "migrations", count: 1, paths: ["db/migrations/001.sql"], more: 0 }, { kind: "infrastructure", count: 1, paths: ["Dockerfile"], more: 0 }],
+    };
     expect(asked.change).toEqual(counts);
     await answer(loop, id, "approve");
     expect(item(id).outcome?.change).toEqual(counts);
@@ -443,9 +483,9 @@ describe("run loop: done_when", () => {
   it("you approve: a change of binary files only is recorded as unreadable, and an item that changed nothing as no files", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ "logo.bin": "a\0b\n" }), says("Nothing to change.")]));
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
-    expect(openDecision(id)!.change).toEqual({ files: 1, unreadable: "binary_only" });
+    expect(openDecision(id)!.change).toEqual({ files: 1, unreadable: "binary_only", flags: [] });
     await answer(loop, id, "approve");
-    expect(item(id).outcome?.change).toEqual({ files: 1, unreadable: "binary_only" });
+    expect(item(id).outcome?.change).toEqual({ files: 1, unreadable: "binary_only", flags: [] });
     const quiet = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     expect(openDecision(quiet)!.change).toEqual({ files: 0 });
     await answer(loop, quiet, "approve");
@@ -456,7 +496,7 @@ describe("run loop: done_when", () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([BUILD_CHECKED]));
     const committed = item(id).outcome?.commits?.[0]?.commit;
-    expect(item(id).outcome?.change).toEqual({ files: 1, added: 1, removed: 1 });
+    expect(item(id).outcome?.change).toEqual({ files: 1, added: 1, removed: 1, flags: [] });
     expect(item(id).outcome?.tree).toBe(await plain(repo.path, "rev-parse", `${committed}^{tree}`));
     expect(item(id).outcome?.tree).toBe(item(id).steps[0]?.attempts.findLast((a) => a.result === "passed")?.tree);
   });

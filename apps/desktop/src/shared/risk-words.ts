@@ -79,8 +79,8 @@ function reasonText(reason: RiskReason, change: ChangeSummary | undefined): stri
       return "more than 150 changed lines and no second agent reviewed";
     case "no_review_last_attempt":
       return "the checks passed only on the last allowed attempt and no second agent reviewed";
-    case "protected_change":
-      return "you approved a change to a protected file";
+    case "flagged_no_review":
+      return "checks switched off, tests deleted, new packages or CI changed, and no second agent reviewed";
     case "very_large":
       return "more than 30 files or 800 changed lines";
     case "small_checked_reviewed":
@@ -105,8 +105,8 @@ function shortReason(reason: RiskReason, change: ChangeSummary | undefined): str
       return "large change, no review";
     case "no_review_last_attempt":
       return "checks passed on the last attempt, no review";
-    case "protected_change":
-      return "you approved a protected file";
+    case "flagged_no_review":
+      return "flagged change, no review";
     case "very_large":
       return "very large change";
     case "small_checked_reviewed":

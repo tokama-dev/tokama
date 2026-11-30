@@ -1,6 +1,7 @@
 // Public surface of the integrity slice.
 export { baseCategory, patternCategory, type ProtectedCategory } from "./protected.js";
-export { readChange, summarizeChange } from "./change.js";
+export { filterByFlag, readChange, summarizeChange, type ChangeContext } from "./change.js";
+export { approvedPlanFiles } from "./flags.js";
 export { risk, type RiskFacts } from "./risk.js";
 export {
   protectedSet,

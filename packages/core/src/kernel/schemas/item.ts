@@ -163,9 +163,53 @@ export const SaidSchema = z.strictObject({
 export const TouchKindSchema = z.enum(["dependencies", "migrations", "ci", "infrastructure", "secrets", "sign_in", "tests_added", "tests_edited"]);
 
 /**
+ * What Tokama measured on a change, each kind at most once, risk-raising first (the order of this
+ * list). `checks_off` and `tests_skipped` count added lines; the others count files, and
+ * `new_packages` counts the names it lists.
+ */
+export const FlagKindSchema = z.enum([
+  "checks_off",
+  "tests_deleted",
+  "new_packages",
+  "ci",
+  "tests_skipped",
+  "deps_manifest_only",
+  "deps_lockfile_only",
+  "deps",
+  "tests_edited",
+  "snapshots",
+  "test_config",
+  "tokama_files",
+  "git_attributes",
+  "migrations",
+  "infrastructure",
+  "secrets",
+  "sign_in",
+  "outside_plan",
+]);
+
+/** The most paths and package names one flag carries; `more` counts the paths past them. */
+export const FLAG_LIMITS = { paths: 20, names: 10 } as const;
+
+export const FlagSchema = z.strictObject({
+  kind: FlagKindSchema,
+  count: z.int().positive(),
+  /** The first files the flag is about, in the order git lists them. */
+  paths: z.array(z.string().min(1).max(4096)).max(FLAG_LIMITS.paths),
+  /** Files past `paths`. */
+  more: z.int().nonnegative(),
+  /** `new_packages` only: "name version" of each package new in a manifest. */
+  names: z.array(z.string().min(1).max(300)).max(FLAG_LIMITS.names).optional(),
+});
+
+/**
  * What a change to a repo comes to, as counted from one `git diff --numstat`: files and lines,
- * and how many files of each kind. Counts only, never paths. `unreadable` says the lines could not
- * be counted: only binary files, too many files to count, or (`unknown`) git did not give the files.
+ * and how many files of each kind. `touches` are counts only; `flags` name the files.
+ * `unreadable` says the lines could not be counted: only binary files, too many files to count,
+ * or (`unknown`) git did not give the files. `linesScanned` is false when the patch was too large
+ * to look for flagged lines, or git showed no lines for a file (a `-diff` attribute): the file
+ * flags are complete, the line flags may miss lines. `packagesScanned` is false when a changed
+ * `package.json` was not read (too many, too large or unreadable): `new_packages` may miss packages.
  */
 export const ChangeSummarySchema = z.strictObject({
   files: z.int().nonnegative(),
@@ -173,6 +217,9 @@ export const ChangeSummarySchema = z.strictObject({
   removed: z.int().nonnegative().optional(),
   touches: z.array(z.strictObject({ kind: TouchKindSchema, files: z.int().positive() })).max(8).optional(),
   unreadable: z.enum(["binary_only", "too_large", "unknown"]).optional(),
+  flags: z.array(FlagSchema).max(FlagKindSchema.options.length).optional(),
+  linesScanned: z.boolean().optional(),
+  packagesScanned: z.boolean().optional(),
 });
 
 /** Why an item is rated as it is; the words belong to the clients. */
@@ -182,7 +229,7 @@ export const RiskReasonSchema = z.enum([
   "no_review_sensitive",
   "no_review_large",
   "no_review_last_attempt",
-  "protected_change",
+  "flagged_no_review",
   "very_large",
   "small_checked_reviewed",
   "small_checked",
@@ -490,6 +537,8 @@ export type ReachKind = z.output<typeof ReachKindSchema>;
 export type SetupFailed = z.output<typeof SetupFailedSchema>;
 export type TouchKind = z.output<typeof TouchKindSchema>;
 export type ChangeSummary = z.output<typeof ChangeSummarySchema>;
+export type FlagKind = z.output<typeof FlagKindSchema>;
+export type Flag = z.output<typeof FlagSchema>;
 export type RiskReason = z.output<typeof RiskReasonSchema>;
 export type Risk = z.output<typeof RiskSchema>;
 export type Stage = z.output<typeof StageSchema>;
