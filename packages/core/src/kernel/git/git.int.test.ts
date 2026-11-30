@@ -914,7 +914,7 @@ describe("API on a real repo", () => {
   it("on a git older than 2.41 the tree diffs run without --attr-source, and read an unreadable version the same way", SLOW, async () => {
     const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
     for (const version of ["git version 2.40.4", "not git"]) {
-      const argvs: string[][] = [];
+      const argvs: (readonly string[])[] = [];
       const old = createGit({
         runner: {
           run: (request) => {
