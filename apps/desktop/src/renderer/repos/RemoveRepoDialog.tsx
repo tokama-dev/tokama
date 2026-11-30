@@ -45,7 +45,7 @@ export function RemoveRepoDialog({ name, waiting = 0, onRemove, onClose }: Remov
         onClose={onClose}
         footer={
           <>
-            <Button variant="secondary" autoFocus onClick={onClose}>
+            <Button variant="secondary" autoFocus data-autofocus="" onClick={onClose}>
               {TEXT.keep}
             </Button>
             <Button variant="danger" disabled={busy} onClick={() => void remove()}>

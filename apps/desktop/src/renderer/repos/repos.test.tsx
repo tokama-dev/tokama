@@ -556,6 +556,22 @@ describe("repo row menu", () => {
     expect(text).toContain(`${waiting} ${waiting === 1 ? "item waits" : "items wait"} for you in it.`);
   });
 
+  it("starts on Keep even where showModal() puts focus on the ✕ first, as the real dialog does", async () => {
+    const showModal = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      showModal.call(this);
+      this.querySelector<HTMLElement>(".dlg-close")?.focus();
+    };
+    try {
+      await mountWith();
+      await click(menuButton());
+      await click(menuItem("Remove…"));
+      expect(document.activeElement?.textContent).toBe("Keep");
+    } finally {
+      HTMLDialogElement.prototype.showModal = showModal;
+    }
+  });
+
   it("moves focus to + Add repo once the removed repo's row is gone", async () => {
     let removed = false;
     const fake = await mountWith({ setup: () => (removed ? { ok: true, data: { ...setup, repos: setup.repos.filter((repo) => repo.id !== "orders-api") } } : undefined) });
