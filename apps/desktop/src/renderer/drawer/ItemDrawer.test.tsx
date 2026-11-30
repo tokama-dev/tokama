@@ -1621,7 +1621,7 @@ describe("item drawer: the result card of an ended item", () => {
     const lines = withSaid(said({ source: "first_lines", headline: "I updated the tax helper.", points: ["All tests pass now."], bodyBytes: 310 }));
     await renderDrawer(fakeBridge([lines]).bridge, lines.id);
     expect(text(".rc-who")).toBe("First lines of Architect's output");
-    expect($$(".rc-lines span").map((el) => el.textContent)).toEqual(["I updated the tax helper.", "All tests pass now."]);
+    expect($$(".rc-lines .st-para").map((el) => el.textContent)).toEqual(["I updated the tax helper.\nAll tests pass now."]);
     expect(button("Read more · 310 B →")).toBeDefined();
 
     const fake = fakeBridge([finishable]);
@@ -1631,8 +1631,40 @@ describe("item drawer: the result card of an ended item", () => {
     );
     await renderDrawer(fake.bridge, finishable.id);
     expect(text(".rc-who")).toBe("First lines of Architect's output");
-    expect($$(".rc-lines span").map((el) => el.textContent)).toEqual(["Added GET /orders/export.", "Checked the date range."]);
+    expect($$(".rc-lines .st-para").map((el) => el.textContent)).toEqual(["Added GET /orders/export.\nChecked the date range."]);
     expect(button("Read more · 1.5 KB →")).toBeDefined();
+  });
+
+  it("draws the raw first lines of an old item's output (bold, code, bullets) in the normal font, and HTML as characters", async () => {
+    const fake = fakeBridge([finishable]);
+    const base = fake.query.getMockImplementation()!;
+    const lines = ["Here is what I did:", "- **Sky and fog:** edited `sky.ts`", "- <b>raw</b> <script>alert(1)</script>"];
+    fake.query.mockImplementation(async (q: { type: string; itemId?: string; attempt?: number }) =>
+      q.type === "step_output" ? { ok: true as const, data: { attempt: q.attempt ?? 2, text: lines.join("\n"), truncated: false, summary: { kind: "lines", format: "none", lines } } } : base(q),
+    );
+    await renderDrawer(fake.bridge, finishable.id);
+    expect($(".rc-lines")?.classList.contains("mono")).toBe(false);
+    expect($$(".rc-lines li strong").map((el) => el.textContent)).toEqual(["Sky and fog:"]);
+    expect($$(".rc-lines li code").map((el) => el.textContent)).toEqual(["sky.ts"]);
+    expect($$(".rc-lines li").map((el) => el.textContent)).toEqual(["Sky and fog: edited sky.ts", "<b>raw</b> <script>alert(1)</script>"]);
+    expect($(".rc-lines b, .rc-lines script")).toBeNull();
+    expect($(".rc-lines")?.textContent).not.toContain("**");
+  });
+
+  it("keeps the stars of file globs in what the engine recorded of the agent's words", async () => {
+    // The engine has already removed bold marks and backticks, so a glob arrives with its single stars.
+    const item = withSaid(said({ headline: "Updated src/*.ts and lib/*.ts to the new logger", points: ["Removed *.orig files and the /*.bak rule"], bodyBytes: 900 }));
+    await renderDrawer(fakeBridge([item]).bridge, item.id);
+    expect(text(".rc-headline")).toBe("Updated src/*.ts and lib/*.ts to the new logger");
+    expect(text(".rc-points")).toBe("Removed *.orig files and the /*.bak rule");
+    expect($(".result-card em")).toBeNull();
+  });
+
+  it("keeps the stars of file globs in said first lines", async () => {
+    const lines = withSaid(said({ source: "first_lines", headline: "Updated src/*.ts and lib/*.ts", points: ["Removed *.orig files"], bodyBytes: 310 }));
+    await renderDrawer(fakeBridge([lines]).bridge, lines.id);
+    expect($(".rc-lines")?.textContent).toBe("Updated src/*.ts and lib/*.ts\nRemoved *.orig files");
+    expect($(".result-card em")).toBeNull();
   });
 
   it("shows agent text as text only", async () => {
@@ -2312,10 +2344,14 @@ describe("the card of a step that stopped", () => {
   });
 
   it("an output in an unknown format shows its first lines as written", async () => {
-    const lines = ["Looks mostly fine. Two things:", "1) the fade timing feels off", "2) <img src=x onerror=alert(1)>"];
+    const lines = ["Looks **mostly** fine. Two things:", "1) the `fade` timing feels off", "2) <img src=x onerror=alert(1)> <script>alert(2)</script>"];
     const { bridge } = withOutput({ ok: true, data: { attempt: 1, text: lines.join("\n"), truncated: false, summary: { kind: "lines", format: "no_verdict", lines } } });
     await renderDrawer(bridge, stoppedReview.id);
-    expect($$(".stopped-lines > div").map((el) => el.textContent)).toEqual(lines);
+    expect($(".stopped-lines")?.classList.contains("mono")).toBe(false);
+    expect($$(".stopped-lines strong").map((el) => el.textContent)).toEqual(["mostly"]);
+    expect($$(".stopped-lines code").map((el) => el.textContent)).toEqual(["fade"]);
+    expect($(".stopped-lines")?.textContent).toContain("<img src=x onerror=alert(1)> <script>alert(2)</script>");
+    expect($(".stopped-lines script")).toBeNull();
     expect(text(".stopped-lines + .stopped-note")).toBe("First lines, as written. Tokama found no verdict in this output.");
     expect($(".stopped img")).toBeNull();
   });

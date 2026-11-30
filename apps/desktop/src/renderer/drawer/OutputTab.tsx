@@ -19,7 +19,7 @@ import { type OutputState, StepOutput, useStepOutput } from "./StepOutput.js";
 import { useNow } from "../useNow.js";
 import { AgentName } from "../ui/agent.js";
 import type { Mark } from "../ui/status.js";
-import { blocksOf } from "../ui/Markdown.js";
+import { blocksOf, Inline } from "../ui/Markdown.js";
 import { Button } from "../ui/Button.js";
 import { Placeholder } from "../ui/EmptyState.js";
 import { CopyButton, toClipboard } from "../ui/CopyButton.js";
@@ -178,7 +178,7 @@ function OutputStep({ bridge, item, setup, index, attempt, mark, full, onOpenAge
       state={mark}
       facts={facts.text}
       spokenFacts={facts.spoken}
-      summary={line}
+      summary={line === undefined ? undefined : <Inline text={line} />}
       open={open}
       onToggle={onToggle}
     >

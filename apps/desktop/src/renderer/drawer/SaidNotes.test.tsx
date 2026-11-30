@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findingsView, reviewView } from "../../shared/said-summary.js";
-import { InShort } from "./SaidBlock.js";
+import { InShort, SaidLine } from "./SaidBlock.js";
 import { FindingsParts, NotesFold, ReviewSummary } from "./SaidNotes.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,6 +56,24 @@ describe("FindingsParts", () => {
     expect($("img, b, script, i")).toBeNull();
     expect($(".sn-where")?.textContent).toBe("<img src=x onerror=alert(1)>");
     expect($(".sn-next")?.textContent).toBe("<i>next</i>");
+  });
+});
+
+describe("SaidLine and InShort show the engine's plain words as they are", () => {
+  // The engine has removed bold marks and backticks already: globs keep their single stars, HTML stays characters.
+  const plain = { source: "headline", headline: "Updated src/*.ts and lib/*.ts <b>x</b>", points: ["Removed *.orig files"], morePoints: 0, bodyBytes: 10 } as Said;
+
+  it("in Builder says", async () => {
+    await show(<SaidLine said={plain} agent="Builder" />);
+    expect($(".said-headline")?.textContent).toBe("Updated src/*.ts and lib/*.ts <b>x</b>");
+    expect($(".said-headline b, .said-headline em")).toBeNull();
+  });
+
+  it("in In short", async () => {
+    await show(<InShort said={plain} />);
+    expect($(".said-headline")?.textContent).toBe("Updated src/*.ts and lib/*.ts <b>x</b>");
+    expect($(".said-points")?.textContent).toBe("Removed *.orig files");
+    expect($("em")).toBeNull();
   });
 });
 

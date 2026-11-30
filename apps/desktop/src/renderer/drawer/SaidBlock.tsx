@@ -5,6 +5,7 @@
 import type { Said } from "@tokama/core";
 import { readTag } from "../../shared/item-said.js";
 import { leadingFindings } from "../../shared/said-summary.js";
+import { Inline } from "../ui/Markdown.js";
 import { Pill } from "../ui/Pill.js";
 import { FindingsParts } from "./SaidNotes.js";
 
@@ -20,7 +21,9 @@ export function SaidLine({ said, agent }: { readonly said: Said; readonly agent:
   return (
     <p className="said-line">
       <span className="said-who">{TEXT.says(agent ?? "The agent")}</span>
-      <span className="said-headline">{said.headline}</span>
+      <span className="said-headline">
+        <Inline text={said.headline} />
+      </span>
       {tag !== undefined && <Pill>{tag}</Pill>}
     </p>
   );
@@ -33,11 +36,15 @@ export function InShort({ said }: { readonly said: Said }) {
   return (
     <section className="said-short" aria-label={TEXT.inShort}>
       <h3 className="said-short-title">{TEXT.inShort}</h3>
-      <p className="said-headline">{said.headline}</p>
+      <p className="said-headline">
+        <Inline text={said.headline} />
+      </p>
       {said.points.length > 0 && (
         <ul className="said-points">
           {said.points.map((point, index) => (
-            <li key={index}>{point}</li>
+            <li key={index}>
+              <Inline text={point} />
+            </li>
           ))}
         </ul>
       )}

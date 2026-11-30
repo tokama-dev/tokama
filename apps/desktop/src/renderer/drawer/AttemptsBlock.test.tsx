@@ -79,11 +79,11 @@ describe("the attempts block", () => {
   });
 
   it("renders the agent's words as text, never as markup", () => {
-    const hostile = { ...wholeItem, steps: wholeItem.steps.map((step) => (step.name === "Build" ? { ...step, attempts: step.attempts!.map((attempt) => ({ ...attempt, said: { ...attempt.said!, since: undefined, headline: "<img src=x onerror=alert(1)> **bold**" } })) } : step)) } as unknown as ItemRecord;
+    const hostile = { ...wholeItem, steps: wholeItem.steps.map((step) => (step.name === "Build" ? { ...step, attempts: step.attempts!.map((attempt) => ({ ...attempt, said: { ...attempt.said!, since: undefined, headline: "<img src=x onerror=alert(1)> src/*.ts and lib/*.ts" } })) } : step)) } as unknown as ItemRecord;
     show(true, hostile);
     expect($(".att-says img")).toBeNull();
-    expect($(".att-says b, .att-says strong")).toBeNull();
-    expect($$(".att-says")[1]!.textContent).toContain("<img src=x onerror=alert(1)> **bold**");
+    expect($(".att-says b, .att-says em")).toBeNull();
+    expect($$(".att-says")[1]!.textContent).toContain("<img src=x onerror=alert(1)> src/*.ts and lib/*.ts");
   });
 
   it("makes a run that failed a grey row that says so, with its mark and word", () => {

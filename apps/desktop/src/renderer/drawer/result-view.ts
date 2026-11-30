@@ -141,7 +141,7 @@ function wordsOf(item: ItemRecord, setup: Setup | undefined): ResultWords | unde
   return step === undefined ? undefined : { kind: "fetch", agent: stepAgent(item.steps[step.stepIndex]!, agents).name, ...step };
 }
 
-function checkedRow(item: ItemRecord, described: boolean): ResultRow | undefined {
+function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boolean): ResultRow | undefined {
   const label = "Checked";
   // The item waits on a setup that failed before the checks: they were not run, which is neither passed nor failed.
   const notRun = item.decision?.setupFailed;
@@ -174,7 +174,12 @@ function checkedRow(item: ItemRecord, described: boolean): ResultRow | undefined
   }
   // An item that ended early with nothing to change has nothing to check.
   if (item.outcome?.kind === "no_action_needed") return undefined;
-  const workflowRuns = item.steps.some((step) => step.doneWhen === "checks pass");
+  // A workflow whose last step you approve commits (the item does not record a template that finishes without a commit), and runs the repo's check commands before it asks; a repo with none says so, and offers to add some.
+  if (item.steps.at(-1)?.doneWhen === "you approve") {
+    const repo = setup?.repos.find((candidate) => candidate.id === item.repoIds[0]);
+    if (repo !== undefined && repo.checks.length === 0) return { key: "checked", label, mark: MARKS.warn, text: "No checks ran · this repo has no check commands", addChecks: true };
+  }
+  const workflowRuns = item.steps.some((step) => step.doneWhen === "checks pass") || item.steps.at(-1)?.doneWhen === "you approve";
   if (!workflowRuns) return { key: "checked", label, mark: MARKS.warn, text: "This workflow runs no checks" };
   return item.state === "done" ? { key: "checked", label, mark: MARKS.warn, text: "No checks ran" } : { key: "checked", label, mark: MARKS.none, text: "Checks did not run" };
 }
@@ -311,6 +316,6 @@ export function resultView(item: ItemRecord, setup: Setup | undefined): ResultVi
     failureMark: stopped ? markOf("stopped") : MARKS.fail,
     // What an item that did not finish says is what its agent wrote, not the first lines of its output.
     words: failure !== undefined && !(words?.kind === "said") ? undefined : words,
-    rows: [readRow(item), checkedRow(item, described), reviewedRow(item, setup, described), changedRow(item, described), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),
+    rows: [readRow(item), checkedRow(item, setup, described), reviewedRow(item, setup, described), changedRow(item, described), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),
   };
 }

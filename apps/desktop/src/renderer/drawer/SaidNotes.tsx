@@ -7,6 +7,7 @@ import { type ReactNode, useId } from "react";
 import { type EvidenceSpread, type ItemRead, spreadOf } from "../../shared/item-reads.js";
 import { type FindingsView, type ReviewView, approvedWithMustLine } from "../../shared/said-summary.js";
 import { Button } from "../ui/Button.js";
+import { Inline } from "../ui/Markdown.js";
 import { ChevronIcon } from "../ui/icons.js";
 import { markOf, StatusMark } from "../ui/status.js";
 
@@ -103,7 +104,7 @@ export function ReviewSummary({ view, agent, headline, next, notes, notesFacts, 
   return (
     <div className="sn-card">
       <VerdictHead view={view} />
-      {headline !== undefined && <p className="sn-headline">{headline}</p>}
+      {headline !== undefined && <p className="sn-headline"><Inline text={headline} /></p>}
       {view.approvedWithMust && <p className="sn-grey">{approvedWithMustLine(next)}</p>}
       {view.notesOpen && <p className="sn-grey">{TEXT.unlisted(agent)}</p>}
       <MustFix view={view} />

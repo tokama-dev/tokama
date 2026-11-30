@@ -12,6 +12,7 @@ import { shownAttempt } from "./OutputTab.js";
 import { useStepOutput } from "./StepOutput.js";
 import { saidLabel, saidOf, stoppedLink, stoppedTitle, thenLine } from "./stopped-view.js";
 import { Button } from "../ui/Button.js";
+import { Markdown } from "../ui/Markdown.js";
 import { StatusMark } from "../ui/status.js";
 
 const TEXT = {
@@ -126,10 +127,8 @@ function Said({ said }: { readonly said: ReturnType<typeof saidOf> }) {
 
 function Lines({ lines }: { readonly lines: readonly string[] }) {
   return (
-    <div className="stopped-lines mono">
-      {lines.map((line, index) => (
-        <div key={index}>{line}</div>
-      ))}
+    <div className="stopped-lines">
+      <Markdown text={lines.join("\n")} />
     </div>
   );
 }

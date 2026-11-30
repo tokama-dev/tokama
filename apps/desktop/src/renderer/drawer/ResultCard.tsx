@@ -8,6 +8,7 @@ import { useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { answeredNoChange } from "../../shared/item-said.js";
 import { Button } from "../ui/Button.js";
+import { Inline, Markdown } from "../ui/Markdown.js";
 import { Pill } from "../ui/Pill.js";
 import { AttemptsBlock } from "./AttemptsBlock.js";
 import type { ChecksAt } from "./attempts-view.js";
@@ -25,7 +26,7 @@ const TEXT = {
   measured: "Tokama measured",
   addChecks: "Add checks in Settings › Repos",
   says: (agent: string, scope: SaidWords["scope"]) => `${agent} says${scope === "whole" ? " · the whole change" : scope === "last_run" ? " · about its last run" : ""}`,
-  said: (agent: string, headline: string) => `${agent} said: ${headline}`,
+  said: (agent: string) => `${agent} said: `,
   firstLines: (agent: string) => `First lines of ${agent}'s output`,
   readMore: (size: string) => `Read more · ${size} →`,
   readWriteUp: "Read the write-up",
@@ -55,11 +56,13 @@ export interface ResultCardProps {
   readonly onShowChecksAt: (at: ChecksAt) => void;
   /** A flag: the Diff tab cut to its files and lines. */
   readonly onShowFlag: (flag: FlagKind) => void;
+  /** The "Add checks" link of a Checked row that says the repo has no check commands. Without it the row has no such link. */
+  readonly onAddChecks?: (() => void) | undefined;
   /** An Ask answer's "Start work from this…": New work opens with the question and the answer, and no workflow. Without it the card has no such link. */
   readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly noRepo?: true; readonly text: string }) => void) | undefined;
 }
 
-export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onStartFrom }: ResultCardProps) {
+export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onAddChecks, onStartFrom }: ResultCardProps) {
   const { failure, failureMark, words, rows, heading } = resultView(item, setup);
   // The item's one filled button is Finish while it is offered; the write-up button is then plain.
   // Without a commit only Discard is offered, and that is never the item's main action.
@@ -81,7 +84,12 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
               <Mark mark={failureMark} />
               {failure}
             </p>
-            {words?.kind === "said" && <p className="rc-agent-said">{TEXT.said(words.agent, words.headline)}</p>}
+            {words?.kind === "said" && (
+              <p className="rc-agent-said">
+                {TEXT.said(words.agent)}
+                <Inline text={words.headline} />
+              </p>
+            )}
           </>
         )}
         {failure === undefined && words?.kind === "said" && <Said words={words} reads={item.reads} filled={!finishOffered} answer={answer} onReadMore={onReadMore} onRead={onRead} onStartFrom={startFrom} />}
@@ -93,7 +101,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
           <h3 className="rc-label">{TEXT.measured}</h3>
           <dl className="rc-facts">
             {rows.map((row) => (
-              <Row key={row.key} row={row} onShowChecks={onShowChecks} />
+              <Row key={row.key} row={row} onShowChecks={onShowChecks} onAddChecks={onAddChecks} />
             ))}
           </dl>
           {item.state === "done" && item.change !== undefined && item.change.files > 0 && !answeredNoChange(item) && <FlagsBlock change={item.change} onSelect={onShowFlag} />}
@@ -127,11 +135,15 @@ function Said({
         <span>{TEXT.says(words.agent, words.scope)}</span>
         {words.read !== undefined && <Pill>{words.read}</Pill>}
       </p>
-      <p className="rc-headline">{words.headline}</p>
+      <p className="rc-headline">
+        <Inline text={words.headline} />
+      </p>
       {words.points.length > 0 && (
         <ul className="rc-points">
           {words.points.map((point, index) => (
-            <li key={index}>{point}</li>
+            <li key={index}>
+              <Inline text={point} />
+            </li>
           ))}
         </ul>
       )}
@@ -162,11 +174,9 @@ function Lines({ words, onReadMore }: { readonly words: Omit<LinesWords, "kind">
   return (
     <>
       <p className="rc-who">{TEXT.firstLines(words.agent)}</p>
-      <p className="rc-lines mono">
-        {words.lines.map((line, index) => (
-          <span key={index}>{line}</span>
-        ))}
-      </p>
+      <div className="rc-lines">
+        <Markdown text={words.lines.join("\n")} />
+      </div>
       {words.more !== undefined && (
         <Button variant="link" className="rc-action" onClick={() => onReadMore(words.stepIndex)}>
           {TEXT.readMore(words.more)}
