@@ -7,7 +7,7 @@ import { connect, type EngineClient } from "@tokama/client";
 import { API_VERSION, type CheckTrial, createProcessRunner, type EngineEvent, type ProcessTable, systemClock } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
-import { rawConnect, tempEngineDir, waitFor } from "../testing/helpers.js";
+import { rawConnect, tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
 import type { HealthChecks } from "./health.js";
 
 const SLOW = 40_000;
@@ -74,7 +74,7 @@ async function engine(options: { commits?: boolean; prepare?: (paths: { home: st
     signalGroup: (pgid, signal) => void signals.push([pgid, signal]),
   };
   const dir = tempEngineDir(cleanups);
-  const started = await startEngine({ dir, home: paths.home, clock: systemClock, processTable: table, checks: healthy, recoveryGraceMs: 0, planSources: {} });
+  const started = await startEngine({ dir, home: paths.home, clock: systemClock, processTable: table, checks: healthy, recoveryGraceMs: 0, planSources: {}, approver: testApprover.publicKey });
   if (!started.ok) throw new Error(started.error.message);
   let stopped = false;
   const stop = async () => {
@@ -82,7 +82,7 @@ async function engine(options: { commits?: boolean; prepare?: (paths: { home: st
     stopped = true;
   };
   cleanups.push(stop);
-  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
   if (!connected.ok) throw new Error(connected.error.message);
   cleanups.push(() => connected.value.close());
   const events: EngineEvent[] = [];

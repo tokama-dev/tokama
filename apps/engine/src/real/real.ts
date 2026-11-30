@@ -301,16 +301,17 @@ export class RealEngine {
     return suggestFrom(startable, text);
   }
 
-  async command(command: ItemCommand): Promise<Result<CommandResult<ItemCommand["type"]>, CommandError>> {
+  /** `approver`: the id of the key that signed the command, written into the record of a decision and of a Finish action. */
+  async command(command: ItemCommand, approver?: string): Promise<Result<CommandResult<ItemCommand["type"]>, CommandError>> {
     switch (command.type) {
       case "start_item":
         return this.startItem(command);
       case "resolve_decision":
-        return this.loop.resolveDecision(command.itemId, command.decisionId, command.choice, command.note);
+        return this.loop.resolveDecision(command.itemId, command.decisionId, command.choice, command.note, approver);
       case "stop_item":
         return this.loop.stopItem(command.itemId);
       case "finish_item":
-        return this.loop.finishItem(command.itemId, command.action);
+        return this.loop.finishItem(command.itemId, command.action, approver);
       case "accept_git_changes":
         return this.loop.acceptGitChanges(command.itemId);
     }

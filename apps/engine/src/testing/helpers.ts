@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Clock, type ItemRecord, LineDecoder, parseItemRecord, systemClock } from "@tokama/core";
+import { type Clock, createApprover, generateApproverKey, type ItemRecord, LineDecoder, parseItemRecord, systemClock } from "@tokama/core";
+
+/** An approval key for the engine tests: start the engine with its `publicKey` as `approver`, and connect with it to sign. */
+export const testApprover = createApprover(generateApproverKey());
 
 /** A clock that always reads `at` and keeps real timers: a test that must not depend on the hour it runs at. */
 export function pinnedClock(at: number): Clock {

@@ -60,10 +60,27 @@ export function engineStale(engine: Pick<EngineInfo, "apiVersion" | "engineVersi
  * busy it is used until it is found idle. An engine that did not say how many items it runs
  * counts as busy. A packaged app compares plain releases only, and a dev app compares only
  * with a dev engine, so neither replaces an engine it cannot compare.
+ * `otherApprover`: the engine of this API runs with another approval key than the app's, or none
+ * (`EngineClient.approval` is `other_engine`); it cannot take the app's approvals, so it counts as
+ * stale, but only where the app may compare itself with it (`sameKind`): a dev app and an installed
+ * app that share an engine folder must not replace each other's engine again and again.
  */
-export function engineAction(engine: Pick<EngineInfo, "apiVersion" | "engineVersion" | "startedAt" | "runningItems">, app: EngineApp): EngineAction {
+export function engineAction(engine: Pick<EngineInfo, "apiVersion" | "engineVersion" | "startedAt" | "runningItems">, app: EngineApp, otherApprover = false): EngineAction {
   if (engine.apiVersion > app.apiVersion) return "newer";
   const idle = engine.runningItems === 0;
   if (engine.apiVersion < app.apiVersion) return idle ? "replace" : "ask";
-  return engineStale(engine, app) && idle ? "replace" : "use";
+  return engineOutdated(engine, app, otherApprover) && idle ? "replace" : "use";
+}
+
+/**
+ * True when the engine speaks this app's API and is stale (`engineStale`), or runs with an approval
+ * key the app cannot use (`otherApprover`) and is of the kind the app may replace.
+ */
+export function engineOutdated(engine: Pick<EngineInfo, "apiVersion" | "engineVersion" | "startedAt">, app: EngineApp, otherApprover: boolean): boolean {
+  return engineStale(engine, app) || (otherApprover && engine.apiVersion === app.apiVersion && sameKind(engine, app));
+}
+
+/** A packaged app (it has a version) and an engine of a plain release, or a dev app and a dev engine. */
+function sameKind(engine: Pick<EngineInfo, "engineVersion">, app: EngineApp): boolean {
+  return app.appVersion !== undefined ? release(engine.engineVersion) !== undefined : engine.engineVersion === DEV_ENGINE_VERSION;
 }

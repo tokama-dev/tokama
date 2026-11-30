@@ -12,6 +12,10 @@
 // the consumer re-runs its queries. Requests in flight when the connection drops fail with
 // `disconnected`; they are never resent, because commands are not idempotent.
 //
+// A client that has an approval key starts its engine with the key's public half, and sends each
+// command that needs approval (merge, push, pull request, discard, an answer to a decision, a
+// consent) as a command signed for the engine and the connection it has at that moment.
+//
 // A started engine's output goes to `engine.log` in the engine dir. If it exits before a
 // connection with a code other than 3 ("an engine already runs", so another one won), the client
 // gives up at once and names the exit code and the log.
@@ -20,6 +24,8 @@ import { connect as connectSocket, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import {
+  type Approver,
+  approverKeyId,
   API_VERSION,
   checkEngineDir,
   type ChildProcess,
@@ -36,8 +42,10 @@ import {
   type EngineEvent,
   err,
   LineDecoder,
+  needsApproval,
   ok,
   parseClientMessage,
+  parseCommand,
   parseCommandResult,
   isUnknownEvent,
   parseHandshakeReply,
@@ -79,6 +87,12 @@ export interface ConnectOptions {
   readonly requestTimeoutMs?: number;
   /** Reconnect after a lost connection. Default true. */
   readonly reconnect?: boolean;
+  /**
+   * The approval key of the app that owns this client. An engine this client starts gets its public
+   * key (`--approver`), and a command that needs approval (see `needsApproval`) goes out signed.
+   * Without it the client sends such commands plain and the engine refuses them.
+   */
+  readonly approver?: Pick<Approver, "publicKey" | "sign">;
 }
 
 export type ConnectErrorCode =
@@ -131,9 +145,17 @@ export interface RequestOptions {
   readonly timeoutMs?: number;
 }
 
+/**
+ * Whether the engine will take this client's approvals: `ready` when the engine runs with this
+ * client's approval key, `other_engine` when it has another key or none, `none` when the client has no key.
+ */
+export type ApprovalState = "ready" | "other_engine" | "none";
+
 export interface EngineClient {
   /** The engine this client is connected to, or was connected to last. */
   readonly engineId: string;
+  /** Whether this engine takes this client's approvals; as of the connection it has now, or had last. */
+  readonly approval: ApprovalState;
   /** The handshake of the connection it has now, or had last. */
   readonly engine: EngineInfo;
   query<Q extends QueryInput>(query: Q, options?: RequestOptions): Promise<QueryReply<Q["type"]>>;
@@ -172,6 +194,10 @@ interface Session {
   readonly socket: Socket;
   readonly engineId: string;
   readonly engine: EngineInfo;
+  /** This connection's nonce, which an approved command is signed for. */
+  readonly nonce?: string;
+  /** The id of the approval key the engine runs with. */
+  readonly approver?: string;
 }
 
 interface Subscriber {
@@ -182,6 +208,8 @@ interface Subscriber {
 class Client implements EngineClient {
   engineId = "";
   engine: EngineInfo = { apiVersion: API_VERSION };
+  approval: ApprovalState = "none";
+  private nonce: string | undefined;
   private socket: Socket | undefined;
   private readonly pending = new Map<string, (result: RequestResult) => void>();
   private readonly subscribers = new Set<Subscriber>();
@@ -225,7 +253,7 @@ class Client implements EngineClient {
   }
 
   async command<C extends CommandInput>(command: C, options?: RequestOptions): Promise<CommandReply<C["type"]>> {
-    const reply = await this.request({ apiVersion: API_VERSION, kind: "command", requestId: this.requestId(), command }, options);
+    const reply = await this.request(this.commandMessage(command), options);
     if (!reply.ok) return reply;
     const data = parseCommandResult<C["type"]>(command.type, reply.data);
     if (data.ok) return { ok: true, data: data.value };
@@ -284,6 +312,20 @@ class Client implements EngineClient {
 
   private requestId(): string {
     return `r${++this.nextRequest}`;
+  }
+
+  /**
+   * The message that sends a command: signed when it needs approval and this client has a key, so
+   * for the engine and the connection it has now. Otherwise plain; the engine refuses a plain
+   * command that needs approval, and says so.
+   */
+  private commandMessage(command: CommandInput): ClientMessageInput {
+    const requestId = this.requestId();
+    const parsed = parseCommand(command);
+    const approver = this.options.approver;
+    if (!parsed.ok || !needsApproval(parsed.value) || approver === undefined || this.nonce === undefined) return { apiVersion: API_VERSION, kind: "command", requestId, command };
+    const signed = JSON.stringify({ engineId: this.engineId, nonce: this.nonce, requestId, command: parsed.value });
+    return { apiVersion: API_VERSION, kind: "approved_command", requestId, signed, signature: approver.sign(signed) };
   }
 
   private request(message: ClientMessageInput, options: RequestOptions | undefined): Promise<RequestResult> {
@@ -349,6 +391,9 @@ class Client implements EngineClient {
       this.socket = session.value.socket;
       this.engineId = session.value.engineId;
       this.engine = session.value.engine;
+      this.nonce = session.value.nonce;
+      const own = this.options.approver;
+      this.approval = own === undefined ? "none" : session.value.approver === approverKeyId(own.publicKey) ? "ready" : "other_engine";
       this.child = undefined;
       this.drainDelayMs = 50;
       return { kind: "done", result: ok(undefined) };
@@ -385,7 +430,10 @@ class Client implements EngineClient {
     const check = checkEngineDir(dir);
     if (!check.ok) return err({ code: "unsafe_dir", message: check.error.message });
     // Detached and unreferenced: the engine keeps running when this client exits.
-    const started = spawnDetached({ command: start.command, args: start.args, env: start.env ?? process.env, logPath });
+    const approver = this.options.approver;
+    // One argument, with `=`: a base64url key may start with `-`, which the engine's argument parser would take for a flag.
+    const args = approver === undefined ? start.args : [...start.args, `--approver=${approver.publicKey}`];
+    const started = spawnDetached({ command: start.command, args, env: start.env ?? process.env, logPath });
     if (!started.ok) return err({ code: "start_failed", message: started.error.message });
     const child = started.value;
     this.child = child;
@@ -567,7 +615,7 @@ function openSession(files: SocketFiles, timeoutMs: number, handlers: SessionHan
         if (reply.value.apiVersion !== API_VERSION) {
           return settle(err({ code: "unsupported_version", message: `engine speaks API version ${reply.value.apiVersion}`, engine }));
         }
-        session = { socket, engineId: reply.value.engineId, engine };
+        session = { socket, engineId: reply.value.engineId, engine, ...(reply.value.nonce !== undefined && { nonce: reply.value.nonce }), ...(reply.value.approver !== undefined && { approver: reply.value.approver }) };
         settle(ok(session));
       }
     });

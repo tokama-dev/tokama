@@ -28,7 +28,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 32;
+export const API_VERSION = 33;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -184,6 +184,49 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // agent call on. Refused for a CLI this engine cannot run agents on. Replies with the value now set.
   z.strictObject({ type: z.literal("set_ai_cli_own_setup"), cliId: AiCliIdSchema, ownSetup: z.boolean() }),
 ]);
+
+/**
+ * Which commands need the desktop app's signature. `always`: merge, push, pull request, discard,
+ * every answer to a decision, the acceptance of git changes, and every command that stores or runs
+ * a command line or changes what the engine runs for the user (a repo's entry, checks, setup and base
+ * branch, a trial of checks, an agent's tool, shell and web switches). A function: only when this command gives a consent
+ * (data goes to a cloud agent, sharing diagnostics starts, or an AI CLI runs with the user's own
+ * setup, whose hooks and settings Tokama does not control). `never`: reversible commands, and
+ * those that only make things safer; the engine token alone opens them, as it opens every query.
+ * A new command does not compile until it is listed here.
+ * What `never` leaves open is starting and stopping items; the agent walls cover those.
+ */
+type ApprovalRule<C> = "always" | "never" | ((command: C) => boolean);
+const APPROVAL_RULES: { readonly [K in z.output<typeof CommandSchema>["type"]]: ApprovalRule<Extract<z.output<typeof CommandSchema>, { type: K }>> } = {
+  start_item: "never",
+  resolve_decision: "always",
+  stop_item: "never",
+  finish_item: "always",
+  accept_git_changes: "always",
+  add_repo: "always",
+  init_repo: "never",
+  first_commit: "never",
+  update_repo: "always",
+  remove_repo: "always",
+  diagnostics_delete: "never",
+  diagnostics_settings: (command) => command.sharing === "share" || command.includeEarlier === true,
+  diagnostics_mark_sent: "never",
+  report_diagnostic: "never",
+  run_helper: (command) => command.cloud === "accepted",
+  cancel_helper: "never",
+  try_checks: "always",
+  cancel_check_trial: "never",
+  set_agent_tool: "always",
+  set_agent_limits: "always",
+  reset_agent: "always",
+  set_ai_cli_own_setup: (command) => command.ownSetup,
+};
+
+/** Whether the engine runs this command only when the desktop app signed it. */
+export function needsApproval(command: z.output<typeof CommandSchema>): boolean {
+  const rule = APPROVAL_RULES[command.type] as ApprovalRule<typeof command>;
+  return typeof rule === "function" ? rule(command) : rule === "always";
+}
 
 /** One attempt of one step: the step by index, as the item record lists steps. */
 const attemptKey = { itemId: ItemIdSchema, stepIndex: z.int().nonnegative().max(1000), attempt: z.int().min(1).max(10_000) };
@@ -508,11 +551,38 @@ export const COMMAND_ERROR_CODES = [
   "read_repo_unusable",
   /** A repo in `readRepoIds` keeps its code on this machine and a step of the workflow runs on a cloud agent. */
   "read_repo_local_only",
+  /** A command that needs the desktop app's signature came without one, or this engine has no approver. */
+  "approval_required",
+  /** The signature, engine id, nonce or request id of an approved command is wrong, or the message was used before. */
+  "approval_invalid",
 ] as const;
 
 export const CommandMessageSchema = z.strictObject({
   apiVersion,
   kind: z.literal("command"),
+  requestId,
+  command: CommandSchema,
+});
+
+/** The most characters of the signed text of an approved command; as many as a message may hold. */
+const MAX_SIGNED_CHARS = 1024 * 1024;
+
+/**
+ * A command the desktop app signed. `signed` is the JSON text of an `ApprovalPayloadSchema` object,
+ * `signature` the base64 Ed25519 signature (64 bytes) of that exact text with the approval prefix.
+ */
+export const ApprovedCommandMessageSchema = z.strictObject({
+  apiVersion,
+  kind: z.literal("approved_command"),
+  requestId,
+  signed: z.string().min(2).max(MAX_SIGNED_CHARS),
+  signature: z.string().regex(/^[A-Za-z0-9+/]{86}==$/),
+});
+
+/** What the app signs for one command: valid on one connection of one engine start, once. */
+export const ApprovalPayloadSchema = z.strictObject({
+  engineId: z.string().min(1).max(128),
+  nonce: z.string().min(1).max(128),
   requestId,
   command: CommandSchema,
 });
@@ -591,6 +661,10 @@ export const WelcomeMessageSchema = z.object({
   runningItems,
   /** The engine's process id; an engine older than the lock rewrite does not send it. */
   pid: enginePid,
+  /** New for each connection: an approved command is signed for this nonce only. */
+  nonce: z.string().min(1).max(128).optional(),
+  /** The id of the approval key this engine was started with; absent when it has none. */
+  approver: z.string().regex(/^[0-9a-f]{16}$/).optional(),
 });
 
 /**
@@ -658,11 +732,12 @@ export function isUnknownEvent(input: unknown): boolean {
 }
 
 /** What a client sends; the engine parses with this. */
-export const ClientMessageSchema = z.discriminatedUnion("kind", [CommandMessageSchema, QueryMessageSchema]);
+export const ClientMessageSchema = z.discriminatedUnion("kind", [CommandMessageSchema, ApprovedCommandMessageSchema, QueryMessageSchema]);
 /** What the engine sends; a client parses with this. */
 export const ServerMessageSchema = z.discriminatedUnion("kind", [ReplyMessageSchema, EventMessageSchema]);
 export const EngineMessageSchema = z.discriminatedUnion("kind", [
   CommandMessageSchema,
+  ApprovedCommandMessageSchema,
   QueryMessageSchema,
   ReplyMessageSchema,
   EventMessageSchema,
@@ -672,6 +747,8 @@ export type Command = z.output<typeof CommandSchema>;
 export type Query = z.output<typeof QuerySchema>;
 export type EngineEvent = z.output<typeof EventSchema>;
 export type CommandMessage = z.output<typeof CommandMessageSchema>;
+export type ApprovedCommandMessage = z.output<typeof ApprovedCommandMessageSchema>;
+export type ApprovalPayload = z.output<typeof ApprovalPayloadSchema>;
 export type QueryMessage = z.output<typeof QueryMessageSchema>;
 export type ReplyMessage = z.output<typeof ReplyMessageSchema>;
 export type EventMessage = z.output<typeof EventMessageSchema>;

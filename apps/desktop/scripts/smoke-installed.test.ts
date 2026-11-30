@@ -1,8 +1,8 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { crashCount, expectedEngineCommands, installDirProblem, parseLock, parseSmokeArgs, reducedEnv, sandboxProblem } from "./smoke-installed.js";
+import { crashCount, expectedEngineCommands, installDirProblem, lastLines, listFiles, parseLock, parseSmokeArgs, processTree, reducedEnv, redactApprover, sandboxProblem, withoutApprover } from "./smoke-installed.js";
 
 describe("sandboxProblem", () => {
   const ps = (...lines: string[]) => `${lines.join("\n")}\n`;
@@ -58,6 +58,74 @@ describe("expectedEngineCommands", () => {
       expect(commands).toHaveLength(2);
       expect(commands[1]).toMatch(/--dir \S+ --home \S+$/);
       expect(commands[1]).toContain(realpathSync(dir));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("withoutApprover", () => {
+  const key = "A".repeat(43);
+  it("drops the approval key the app adds at the end of the engine's command line", () => {
+    expect(withoutApprover(`/engine/tokama-engine /engine/dist/main.js --dir /run --home /home --approver=${key}`)).toBe("/engine/tokama-engine /engine/dist/main.js --dir /run --home /home");
+  });
+  it("leaves a command line without it, or with the flag anywhere but the end, as it is", () => {
+    expect(withoutApprover("/engine/dist/main.js --dir /run")).toBe("/engine/dist/main.js --dir /run");
+    expect(withoutApprover(`/engine/dist/main.js --approver=${key} --dir /run`)).toBe(`/engine/dist/main.js --approver=${key} --dir /run`);
+    expect(withoutApprover("/engine/dist/main.js --dir /run --approver=short")).toBe("/engine/dist/main.js --dir /run --approver=short");
+  });
+});
+
+describe("failure diagnostics", () => {
+  const listing = [
+    "  PID  PPID STAT     ELAPSED COMMAND",
+    "    1     0 Ss    05:00:00 /sbin/launchd",
+    "  100     1 S        00:20 /Applications/Tokama.app/Contents/MacOS/Tokama",
+    "  101   100 S        00:19 /Applications/Tokama.app/Contents/Frameworks/Helper (GPU) --type=gpu-process",
+    "  102   101 U        00:18 /Applications/Tokama.app/Contents/Frameworks/Helper --type=utility",
+    "  200     1 S        00:15 /Applications/Tokama.app/Contents/Resources/engine/tokama-engine /x/main.js --dir /d --home /h --approver=AbC_-0123456789AbC_-0123456789AbC_-012345",
+    "  300     1 S        00:10 /usr/bin/other",
+  ].join("\n");
+
+  it("lists the app, what descends from it and the engine, and nothing else", () => {
+    const tree = processTree(listing, [100, 200]).split("\n");
+    expect(tree[0]).toContain("PID  PPID STAT");
+    expect(tree.map((line) => line.trim().split(/\s+/)[0])).toEqual(["PID", "100", "101", "102", "200"]);
+  });
+
+  it("keeps the stat column, which tells a stuck process (U) from a sleeping one", () => {
+    expect(processTree(listing, [100])).toMatch(/102 {3}101 U {8}00:18/);
+  });
+
+  it("shows only the header for a pid that is gone", () => {
+    expect(processTree(listing, [999])).toBe("  PID  PPID STAT     ELAPSED COMMAND");
+  });
+
+  it("never prints the engine's approval key", () => {
+    expect(processTree(listing, [200])).toContain("--approver=<public key>");
+    expect(processTree(listing, [200])).not.toContain("AbC_-0123456789");
+    expect(redactApprover("a --approver=xyz b --approver=uvw")).toBe("a --approver=<public key> b --approver=<public key>");
+    // Redacting twice (the tree, then the section that prints it) changes nothing more.
+    expect(redactApprover(redactApprover("a --approver=xyz"))).toBe("a --approver=<public key>");
+  });
+
+  it("keeps the end of a long log, by lines and by characters", () => {
+    expect(lastLines("a\nb\nc\nd\n", 2)).toBe("c\nd");
+    expect(lastLines("short", 10)).toBe("short");
+    expect(lastLines("x".repeat(50), 10, 8)).toBe("x".repeat(8));
+  });
+
+  it("lists files with their sizes, to a depth and a count, and skips what it cannot read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "tk-smoke-list-"));
+    try {
+      mkdirSync(join(dir, "a", "b", "c"), { recursive: true });
+      writeFileSync(join(dir, "top.log"), "12345");
+      writeFileSync(join(dir, "a", "mid.txt"), "12");
+      writeFileSync(join(dir, "a", "b", "c", "deep.txt"), "1");
+      expect(listFiles(dir, 5, 10).map(({ path, size }) => `${path}:${size}`).sort()).toEqual(["a/b/c/deep.txt:1", "a/mid.txt:2", "top.log:5"]);
+      expect(listFiles(dir, 1, 10).map(({ path }) => path).sort()).toEqual(["a/mid.txt", "top.log"]);
+      expect(listFiles(dir, 5, 1)).toHaveLength(1);
+      expect(listFiles(join(dir, "missing"), 5, 10)).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

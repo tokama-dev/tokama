@@ -16,7 +16,7 @@
 // `--home` runs against a folder that is kept, so a second run can read what the first left.
 // Logs go to --out (default apps/desktop/smoke-output). Exit 1 names the failed step.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { accessSync, closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, type Dirent, closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -73,9 +73,14 @@ export function parseLock(text: string): { readonly pid: number; readonly engine
   return match?.[1] === undefined || match[2] === undefined ? undefined : { pid: Number(match[1]), engineId: match[2] };
 }
 
-/** The command line the desktop starts its engine with. `engine` is the app's engine folder (Contents/Resources/engine in the macOS app, /opt/Tokama/resources/engine on Linux). `dirs` and `homes` list the engine dir and the Tokama home as given and as the system resolves them (/tmp is /private/tmp), since either may show in `ps`. The desktop passes no other flag in a normal run. */
+/** The command line the desktop starts its engine with. `engine` is the app's engine folder (Contents/Resources/engine in the macOS app, /opt/Tokama/resources/engine on Linux). `dirs` and `homes` list the engine dir and the Tokama home as given and as the system resolves them (/tmp is /private/tmp), since either may show in `ps`. The desktop passes no other flag in a normal run, except `--approver=<key>` at the end (see `withoutApprover`). */
 export function expectedEngineCommands(engine: string, dirs: readonly string[], homes: readonly string[]): string[] {
   return dirs.flatMap((dir) => homes.map((home) => `${join(engine, "tokama-engine")} ${join(engine, "dist", "main.js")} --dir ${dir} --home ${home}`));
+}
+
+/** An engine command line without the `--approver=<public key>` the app adds at its end; the key is new for each install. */
+export function withoutApprover(command: string): string {
+  return command.replace(/ --approver=[A-Za-z0-9_-]{43}$/, "");
 }
 
 /** The whole environment of the app: its HOME, a PATH without node, and a few variables every login has. Nothing of Tokama's, Electron's or Node's switches passes. */
@@ -101,6 +106,99 @@ export function sandboxProblem(processes: string, root: string): string | undefi
   if (lines.length === 0) return `no process runs from ${root}`;
   const off = lines.filter((line) => /(^|\s)--no-sandbox(\s|$)/.test(line));
   return off.length === 0 ? undefined : `${off.length} process(es) run with --no-sandbox, e.g. ${off[0]?.slice(0, 200) ?? ""}`;
+}
+
+// ---- What a failed run prints ----
+
+/** The public key an app gives its engine is no secret, but a log never carries key text. */
+export function redactApprover(text: string): string {
+  return text.replace(/--approver=(?!<public key>)\S+/g, "--approver=<public key>");
+}
+
+/** The last `maxLines` lines of `text`, and of those no more than the last `maxChars` characters. */
+export function lastLines(text: string, maxLines: number, maxChars = 20_000): string {
+  const kept = text.replace(/\n+$/, "").split("\n").slice(-maxLines).join("\n");
+  return kept.length > maxChars ? kept.slice(-maxChars) : kept;
+}
+
+/** The header and the rows of a `ps -axww -o pid,ppid,stat,etime,command` listing for the `roots` and all that descend from them. */
+export function processTree(listing: string, roots: readonly number[]): string {
+  const [header = "", ...rows] = listing.split("\n");
+  const parsed = rows.flatMap((row) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+\S+\s+\S+\s+.*$/.exec(row);
+    return match?.[1] === undefined || match[2] === undefined ? [] : [{ row, pid: Number(match[1]), ppid: Number(match[2]) }];
+  });
+  const wanted = new Set(roots);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const { pid, ppid } of parsed) {
+      if (!wanted.has(pid) && wanted.has(ppid)) {
+        wanted.add(pid);
+        grew = true;
+      }
+    }
+  }
+  return [header, ...parsed.filter(({ pid }) => wanted.has(pid)).map(({ row }) => redactApprover(row))].join("\n");
+}
+
+/** The files under `root` (path relative to it, size), down to `depth` folders and at most `max` of them; a folder it cannot read is skipped. */
+export function listFiles(root: string, depth: number, max: number): { readonly path: string; readonly size: number }[] {
+  const found: { path: string; size: number }[] = [];
+  const walk = (dir: string, left: number): void => {
+    let names: Dirent[];
+    try {
+      names = readdirSync(join(root, dir), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of names) {
+      if (found.length >= max) return;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (left > 0) walk(path, left - 1);
+      } else if (entry.isFile()) {
+        found.push({ path, size: statSync(join(root, path)).size });
+      }
+    }
+  };
+  walk("", depth);
+  return found;
+}
+
+/** Prints what shows why a step failed: the app's output and log files, the engine log, the process tree and, for a live app on macOS, a 3 s sample of it. Never throws; prints no environment and reads no key file. */
+function printDiagnostics(state: Run): void {
+  const section = (title: string, body: string) => process.stderr.write(`\n----- smoke diagnostics: ${title} -----\n${redactApprover(body)}\n`);
+  const show = (title: string, body: () => string) => {
+    try {
+      section(title, body());
+    } catch (error) {
+      section(title, `not available: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  const appPid = state.app?.pid;
+  const appAlive = appPid !== undefined && state.appExit === undefined && alive(appPid);
+  section("run", `${subject(state)}: pid ${appPid ?? "none"}, ${state.appExit ?? "no exit seen"}, ${appAlive ? "still alive" : "not alive"}`);
+  for (const name of ["app.stdout.log", "app.stderr.log"]) show(name, () => lastLines(readFileSync(join(state.args.out, name), "utf8"), 200) || "(empty)");
+  const home = state.home;
+  if (home !== undefined) {
+    show("engine.log", () => lastLines(readFileSync(join(engineDir(home), "engine.log"), "utf8"), 100) || "(empty)");
+    const files = listFiles(home, 5, 300);
+    show("files under the smoke home (names and sizes)", () => files.map(({ path, size }) => `${String(size).padStart(9)}  ${path}`).join("\n") || "(none)");
+    // The app's own log files in its data folders (never the key file: only *.log is read).
+    for (const { path } of files.filter(({ path: file }) => file.endsWith(".log") && !file.endsWith("engine.log")).slice(0, 6)) show(path, () => lastLines(readFileSync(join(home, path), "utf8"), 100) || "(empty)");
+  }
+  show("process tree of the app and the engine (pid ppid stat etime command)", () => {
+    const roots = [...(appPid === undefined ? [] : [appPid])];
+    const lock = home === undefined ? undefined : readEngineLock(lockFileOf(home));
+    if (lock !== undefined) roots.push(lock.pid);
+    return processTree(run("ps", ["-axww", "-o", "pid,ppid,stat,etime,command"]).stdout, roots);
+  });
+  if (appAlive && process.platform === "darwin") {
+    show(`sample ${appPid} 3`, () => {
+      const sampled = spawnSync("sample", [String(appPid), "3"], { encoding: "utf8", timeout: 30_000 });
+      return `${sampled.stdout ?? ""}${sampled.stderr ?? ""}`.split("\n").slice(0, 400).join("\n").slice(0, 60_000);
+    });
+  }
 }
 
 // ---- The run ----
@@ -215,6 +313,8 @@ async function main(): Promise<void> {
   } catch (error) {
     if (!(error instanceof StepFailure)) throw error;
     process.stderr.write(`smoke: FAILED at step ${error.step} (${error.stepName}): ${error.message}\n`);
+    // Before the cleanup, which kills the app: a hung app is sampled while it hangs.
+    printDiagnostics(state);
     process.exitCode = 1;
   } finally {
     cleanUp(state);
@@ -365,7 +465,7 @@ async function engineProcess(state: Run): Promise<void> {
   });
   const tokamaHome = join(home, ".tokama");
   const expected = expectedEngineCommands(engine, [...new Set([dir, realpathSync(dir)])], [...new Set([tokamaHome, realpathSync(tokamaHome)])]);
-  if (!expected.includes(command)) throw new Error(`the engine runs\n  ${command}\nexpected\n  ${expected.join("\n  or ")}`);
+  if (!expected.includes(withoutApprover(command))) throw new Error(`the engine runs\n  ${command}\nexpected\n  ${expected.join("\n  or ")} (and its --approver key)`);
   process.stdout.write(`engine pid ${lock.pid}: ${command}\n`);
 }
 

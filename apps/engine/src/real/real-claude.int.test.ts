@@ -9,7 +9,7 @@ import { connect } from "@tokama/client";
 import { type Agent, type AgentRuntime, BUILTIN_HELPERS, cleanCliText, createProcessRunner, type HelperRun, type ItemRecord, type ProcessRunner, readAnswer } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
-import { tempEngineDir } from "../testing/helpers.js";
+import { tempEngineDir, testApprover } from "../testing/helpers.js";
 import { defaultRuntime } from "./real.js";
 
 const enabled = process.env["TOKAMA_REAL_CLAUDE"] === "1";
@@ -133,10 +133,10 @@ describe.skipIf(!enabled)("real mode against the real Claude Code CLI", () => {
           },
         };
       };
-      const started = await startEngine({ dir, home, planSources: {}, runtime });
+      const started = await startEngine({ dir, home, planSources: {}, runtime, approver: testApprover.publicKey });
       if (!started.ok) throw new Error(started.error.message);
       cleanups.push(() => started.value.close());
-      const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+      const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
       if (!connected.ok) throw new Error(connected.error.message);
       const client = connected.value;
       cleanups.push(() => client.close());

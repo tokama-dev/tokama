@@ -199,8 +199,8 @@ export interface RunLoop {
   /** Settles once restart recovery is done and the items it left are picked up again. */
   readonly ready: Promise<readonly RecoveredItem[]>;
   startItem(input: StartItemInput): Promise<Result<ItemId, CommandError>>;
-  /** `note` goes only with Request changes: the words the step's next attempt gets. */
-  resolveDecision(itemId: ItemId, decisionId: string, choice: string, note?: string): Promise<Result<null, CommandError>>;
+  /** `note` goes only with Request changes: the words the step's next attempt gets. `approver`: the id of the key that signed the answer, for the record. */
+  resolveDecision(itemId: ItemId, decisionId: string, choice: string, note?: string, approver?: string): Promise<Result<null, CommandError>>;
   /** The change an open decision about a step you approve shows: the base commit to the tree it would commit. With `flag`: only the files that flag counts. */
   decisionDiff(itemId: ItemId, decisionId: string, flag?: FlagKind): Promise<Result<ItemDiff, CommandError>>;
   /**
@@ -227,9 +227,10 @@ export interface RunLoop {
   stopItem(itemId: ItemId): Promise<Result<null, CommandError>>;
   /**
    * A finish action on a done item (merge, open a pull request, discard), on the engineer's
-   * command. Replies once the start is recorded; the result comes as item events.
+   * command. Replies once the start is recorded; the result comes as item events. `approver`: the
+   * id of the key that signed the command, for the record.
    */
-  finishItem(itemId: ItemId, action: FinishAction): Promise<Result<null, CommandError>>;
+  finishItem(itemId: ItemId, action: FinishAction, approver?: string): Promise<Result<null, CommandError>>;
   /** After a Finish action was refused for changed git config or hooks: the engineer made them. */
   acceptGitChanges(itemId: ItemId): Promise<Result<null, CommandError>>;
   /** Settles when the item's loop waits for the engineer or has ended, and its finish action has ended. */
@@ -2204,7 +2205,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       return ok(created.value.id);
     },
 
-    async resolveDecision(itemId, decisionId, chosen, note) {
+    async resolveDecision(itemId, decisionId, chosen, note, approver) {
       await ready;
       if (noCommands) return closed();
       const item = liveItem(itemId);
@@ -2216,7 +2217,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (words !== "" && chosen !== REQUEST_CHANGES.id) return failure("invalid_request", "Only Request changes takes a note.");
       // Build anyway runs the step again, and with no note the agent would only say the same.
       if (words === "" && chosen === REQUEST_CHANGES.id && asked.proposes === "no_change") return failure("invalid_request", "Build anyway needs a note that says what should be built.");
-      const appended = store.append(itemId, [{ type: "decision_resolved", decisionId: asked.id, choice: chosen, ...(words !== "" && { note: words }) }]);
+      const appended = store.append(itemId, [{ type: "decision_resolved", decisionId: asked.id, choice: chosen, ...(words !== "" && { note: words }), ...(approver !== undefined && { approver }) }]);
       if (!appended.ok) return failure("invalid_state", appended.error.message);
       let latest = appended.value;
       if (chosen === SEND_SETUP_OUTPUT_ID && asked.setupFailed !== undefined && openDecisions(latest).length === 0) latest = await closeAttemptWithSetupOutput(latest, asked);
@@ -2403,10 +2404,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       return ok({ path: worktree.path, where: "worktree" as const });
     },
 
-    async finishItem(itemId, action) {
+    async finishItem(itemId, action, approver) {
       await ready;
       if (noCommands) return closed();
-      return finisher.start(itemId, action);
+      return finisher.start(itemId, action, approver);
     },
 
     async acceptGitChanges(itemId) {

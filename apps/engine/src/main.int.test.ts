@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
-import { markStoppedByApp, readEngineLock, STOPPED_BY_APP_FILE, tokenPathOf } from "@tokama/core";
+import { createApprover, generateApproverKey, markStoppedByApp, readEngineLock, STOPPED_BY_APP_FILE, tokenPathOf } from "@tokama/core";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { tempEngineDir, waitFor } from "./testing/helpers.js";
 
@@ -220,6 +220,21 @@ describe("engine process", () => {
       const done = await Promise.all(runs);
       expect(done.every((result) => result.code === 3 || result.code === 0), `round ${round}`).toBe(true);
     }
+  });
+
+  it("takes the app's approval key as --approver=<key>, also a key that starts with a dash, and refuses a malformed one with exit 2", { timeout: 40_000 }, async () => {
+    // One key in 64 starts with `-`, which a parser would take for a flag when it stands alone.
+    let dashed = createApprover(generateApproverKey());
+    while (!dashed.publicKey.startsWith("-")) dashed = createApprover(generateApproverKey());
+    const dir = tempEngineDir(cleanups);
+    killEngineAfter(dir);
+    const connected = await connect({ dir, lockPath: lockOf(dir), start: command(dir), approver: dashed, startTimeoutMs: 15_000 });
+    if (!connected.ok) throw new Error(`${connected.error.code}: ${connected.error.message}`);
+    cleanups.push(() => connected.value.close());
+    expect(connected.value.approval).toBe("ready");
+
+    const bad = command(tempEngineDir(cleanups), "--approver=short");
+    expect(spawnSync(process.execPath, bad.args, { encoding: "utf8", timeout: 15_000, env: bad.env }).status).toBe(2);
   });
 
   it("serves the sample data set with --sample", { timeout: 30_000 }, async () => {

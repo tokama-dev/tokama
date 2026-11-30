@@ -5,7 +5,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { API_VERSION, parseClientMessage, probeSocket, tokenPathOf, type CommandMessageInput, type QueryMessageInput } from "@tokama/core";
+import { API_VERSION, createApprover, generateApproverKey, parseClientMessage, probeSocket, tokenPathOf, verifyApproval, type CommandMessageInput, type QueryMessageInput } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { connect, requestShutdown, stopEngine, type ConnectOptions } from "./index.js";
 
@@ -477,5 +477,85 @@ describe("@tokama/client", () => {
   it("reports a protocol error when the engine does not answer the hello", async () => {
     const fake = await fakeEngine(answering("hello there\n"));
     expect(await open(fake)).toMatchObject({ ok: false, error: { code: "protocol_error" } });
+  });
+
+  describe("approvals", () => {
+    const approver = createApprover(generateApproverKey());
+    const itemId = "item_0b9f3c1e-6a2d-4f7b-9c1a-2e3d4f5a6b7c";
+    const decisionId = "decision_2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a";
+
+    it("starts the engine with the public half of its approval key, after the engine's own arguments", async () => {
+      const dir = `${tempDir()}/run`;
+      const marker = join(tempDir(), "argv");
+      // `--` keeps node from reading the engine's flags as its own.
+      const start = { command: process.execPath, args: ["-e", `require("fs").writeFileSync(process.env.MARKER, process.argv.slice(1).join(" "))`, "--", "--dir", dir], env: { ...process.env, MARKER: marker } };
+      await connect({ dir, lockPath: join(dir, "engine.lock"), start, approver, startTimeoutMs: 10_000 });
+      expect(readFileSync(marker, "utf8")).toBe(`--dir ${dir} --approver=${approver.publicKey}`);
+    });
+
+    it("tells whether the engine runs with its key: ready, another engine (other key, or none), or no key of its own", async () => {
+      const state = async (engineApprover: string | undefined, own: typeof approver | undefined) => {
+        const fake = await fakeEngine((socket) => socket.once("data", () => socket.write(welcome("e1", { nonce: "n1", ...(engineApprover !== undefined && { approver: engineApprover }) }))));
+        const connected = await open(fake, { ...(own !== undefined && { approver: own }) });
+        if (!connected.ok) throw new Error(connected.error.message);
+        cleanups.push(() => connected.value.close());
+        return connected.value.approval;
+      };
+      expect(await state(approver.keyId, approver)).toBe("ready");
+      expect(await state(createApprover(generateApproverKey()).keyId, approver)).toBe("other_engine");
+      expect(await state(undefined, approver)).toBe("other_engine");
+      expect(await state(approver.keyId, undefined)).toBe("none");
+    });
+
+    /** A fake engine that welcomes with a nonce, records every line after the hello and answers each request with `null`. */
+    async function recording() {
+      const lines: Record<string, unknown>[] = [];
+      const fake = await fakeEngine((socket) => {
+        let hello = true;
+        socket.on("data", (chunk) => {
+          for (const line of chunk.toString().split("\n").filter(Boolean)) {
+            if (hello) {
+              hello = false;
+              socket.write(welcome("e1", { nonce: "n1", approver: approver.keyId }));
+              continue;
+            }
+            const message = JSON.parse(line) as Record<string, unknown>;
+            lines.push(message);
+            socket.write(`${JSON.stringify({ apiVersion: API_VERSION, kind: "reply", requestId: message["requestId"], result: { ok: true, data: null } })}\n`);
+          }
+        });
+      });
+      return { fake, lines };
+    }
+
+    it("sends a command that needs approval as an approved_command signed for this engine, this connection and this request", async () => {
+      const { fake, lines } = await recording();
+      const connected = await open(fake, { approver });
+      if (!connected.ok) throw new Error(connected.error.message);
+      cleanups.push(() => connected.value.close());
+      expect(await connected.value.command({ type: "resolve_decision", itemId, decisionId, choice: "approve" })).toEqual({ ok: true, data: null });
+      const [message] = lines as [{ kind: string; requestId: string; signed: string; signature: string }];
+      expect(message).toMatchObject({ kind: "approved_command", apiVersion: API_VERSION });
+      expect(verifyApproval(approver.publicKey, message.signed, message.signature)).toBe(true);
+      expect(JSON.parse(message.signed)).toEqual({ engineId: "e1", nonce: "n1", requestId: message.requestId, command: { type: "resolve_decision", itemId, decisionId, choice: "approve" } });
+    });
+
+    it("sends commands the token opens, and queries, as they are; and sends a command that needs approval plain when it has no key", async () => {
+      const { fake, lines } = await recording();
+      const withKey = await open(fake, { approver });
+      const withoutKey = await open(fake);
+      if (!withKey.ok || !withoutKey.ok) throw new Error("not connected");
+      cleanups.push(() => withKey.value.close(), () => withoutKey.value.close());
+      await withKey.value.command({ type: "stop_item", itemId });
+      await withKey.value.command({ type: "diagnostics_settings", collect: true });
+      await withKey.value.query({ type: "board" });
+      await withoutKey.value.command({ type: "finish_item", itemId, action: "merge" });
+      expect(lines.map((line) => [line["kind"], (line["command"] as { type: string } | undefined)?.type])).toEqual([
+        ["command", "stop_item"],
+        ["command", "diagnostics_settings"],
+        ["query", undefined],
+        ["command", "finish_item"],
+      ]);
+    });
   });
 });

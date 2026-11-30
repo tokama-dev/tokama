@@ -2,6 +2,7 @@
 export {
   connect,
   requestShutdown,
+  type ApprovalState,
   type ClientEvent,
   type CommandReply,
   type ConnectError,
@@ -16,4 +17,4 @@ export {
   type SocketFiles,
 } from "./client.js";
 export { stopEngine, type StopOptions, type StopResult } from "./stop.js";
-export { engineAction, engineStale, olderBuild, type EngineAction, type EngineApp } from "./version.js";
+export { engineAction, engineOutdated, engineStale, olderBuild, type EngineAction, type EngineApp } from "./version.js";

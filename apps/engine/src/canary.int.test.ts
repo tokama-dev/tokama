@@ -16,7 +16,7 @@ import { sharingSender } from "../../desktop/src/main/sharing-send.js";
 import { startEngine } from "./engine.js";
 import type { HealthChecks } from "./real/health.js";
 import { MemoryItemStore } from "./store.js";
-import { tempEngineDir } from "./testing/helpers.js";
+import { tempEngineDir, testApprover } from "./testing/helpers.js";
 
 const SLOW = { timeout: 60_000 };
 const MARKER = "zyxcanary";
@@ -195,10 +195,10 @@ describe("the canary: no private word leaves", () => {
   it("keeps the marker out of the stored files, the list reply, the body and the headers", SLOW, async () => {
     const dir = tempEngineDir(cleanups);
     const store = new FailingStore();
-    const started = await startEngine({ dir, home, store, processTable: table, runtime: () => talkative, checks: healthy, recoveryGraceMs: 0, planSources: {}, userHome: join(root, "user"), engineVersion: "0.2.0" });
+    const started = await startEngine({ dir, home, store, processTable: table, runtime: () => talkative, checks: healthy, recoveryGraceMs: 0, planSources: {}, userHome: join(root, "user"), engineVersion: "0.2.0", approver: testApprover.publicKey });
     if (!started.ok) throw new Error(started.error.message);
     cleanups.push(() => started.value.close());
-    const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+    const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
     if (!connected.ok) throw new Error(connected.error.message);
     const client: EngineClient = connected.value;
     cleanups.push(() => client.close());

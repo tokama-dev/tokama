@@ -7,7 +7,7 @@
 // older engine of another API version that runs items stays until the user picks Restart engine
 // now (the running steps stop and wait at Retry step / Stop) or Try again. A newer engine of
 // another API version is never stopped.
-import { type ConnectError, type EngineApp, type EngineClient, type EngineInfo, engineAction, engineStale, type StopResult } from "@tokama/client";
+import { type ConnectError, type EngineApp, type EngineClient, type EngineInfo, engineAction, engineOutdated, type StopResult } from "@tokama/client";
 import type { Result } from "@tokama/core";
 import type { BridgeEvent, ConnectionState, OlderEngine } from "../shared/bridge.js";
 
@@ -101,7 +101,8 @@ export function watchConnection(options: WatchOptions): ConnectionWatch {
     const newestBuildAt = options.newestBuildAt?.();
     return { apiVersion: options.apiVersion, ...(options.appVersion !== undefined && { appVersion: options.appVersion }), ...(newestBuildAt !== undefined && { newestBuildAt }) };
   };
-  const action = (engine: EngineInfo, current = app()) => engineAction(engine, current);
+  // An engine with another approval key (or none) cannot take this app's approvals, so it is replaced like an older build.
+  const action = (engine: EngineInfo, otherApprover = false, current = app()) => engineAction(engine, current, otherApprover);
   // The check that reads the running count of a stale engine on a second connection, with whether an event came meanwhile. It belongs to one attempt.
   let checking: { readonly mine: number; again: boolean } | undefined;
 
@@ -165,7 +166,8 @@ export function watchConnection(options: WatchOptions): ConnectionWatch {
     // it speaks this API, so there is nothing to ask.
     // One reading of the build files for both decisions below.
     const current = app();
-    if (stopEngine !== undefined && !replaced && action(connected.engine, current) === "replace") {
+    const otherApprover = connected.approval === "other_engine";
+    if (stopEngine !== undefined && !replaced && action(connected.engine, otherApprover, current) === "replace") {
       // Closed first: a client left open would reconnect, and start an engine, while the old one stops.
       await connected.close();
       if (closed || mine !== attempt) return;
@@ -180,7 +182,7 @@ export function watchConnection(options: WatchOptions): ConnectionWatch {
     // engine that refused the stop (`kept`) is still checked; a new one is not asked about again.
     // Checks run on item events only, so a refusal cannot loop.
     const engineId = client.engineId;
-    let stale = stopEngine !== undefined && (!replaced || kept) && engineStale(connected.engine, current);
+    let stale = stopEngine !== undefined && (!replaced || kept) && engineOutdated(connected.engine, current, otherApprover);
     set({ status: "connected", engineId, ...(stale && { staleEngine: true as const }) });
     for await (const event of events) {
       if (mine !== attempt) break;
@@ -218,7 +220,7 @@ export function watchConnection(options: WatchOptions): ConnectionWatch {
         if (!result.ok) return;
         await result.value.close();
         if (closed || mine !== attempt) return;
-        if (action(result.value.engine) === "replace") return again("ask");
+        if (action(result.value.engine, result.value.approval === "other_engine") === "replace") return again("ask");
       } while (own.again);
     } catch {
       // The check is only a hope of replacing early; the next connect looks again.

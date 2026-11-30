@@ -227,12 +227,16 @@ const DecisionOpenedSchema = z.strictObject({
   /** For a setup command that did not pass: how it ended, for the card. */
   setupFailed: SetupFailedSchema.optional(),
 });
+/** The id of the approval key whose signature the engine checked before it took the command: the first 16 hex characters of the SHA-256 of the public key. */
+const ApproverIdSchema = z.string().regex(/^[0-9a-f]{16}$/);
 const DecisionResolvedSchema = z.strictObject({
   type: z.literal("decision_resolved"),
   decisionId: DecisionIdSchema,
   choice: z.string().min(1).max(64),
   /** The engineer's words with the answer: what to change, for Request changes. */
   note: z.string().min(1).max(MAX_NOTE_CHARS).optional(),
+  /** Who signed the answer; absent in older logs. */
+  approver: ApproverIdSchema.optional(),
 });
 /** A commit Tokama made on an item branch. */
 const ItemCommitSchema = z.strictObject({ repoId: RepoIdSchema, commit: GIT_ID });
@@ -255,7 +259,7 @@ const UsageRecordedSchema = z.strictObject({ type: z.literal("usage_recorded"), 
  * Finish actions on a done item, each one a change outside the worktree that the engineer starts.
  * `finish_started` comes first; exactly one of the result events ends it.
  */
-const FinishStartedSchema = z.strictObject({ type: z.literal("finish_started"), action: FinishActionSchema });
+const FinishStartedSchema = z.strictObject({ type: z.literal("finish_started"), action: FinishActionSchema, approver: ApproverIdSchema.optional() });
 /** The item's commit is in the base branch of the engineer's checkout. */
 const MergedSchema = z.strictObject({
   type: z.literal("merged"),
