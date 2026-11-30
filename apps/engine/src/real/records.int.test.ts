@@ -550,7 +550,7 @@ describe("toItemRecord", () => {
 
     it("keeps the words of a tamper, a cloud summary and a change outside the worktree", () => {
       const ask = (kind: string) => toItemRecord(append(created(), [{ type: "step_started", stepId: FIX }, { type: "decision_opened", decisionId: DECISION, kind, stepId: FIX, choices: [{ id: "approve", label: "Approve" }, { id: "stop", label: "Stop" }], detail: "Why." } as never]))!.decision!.question;
-      expect(ask("tamper")).toBe("Files that steer Tokama changed. Approve them?");
+      expect(ask("tamper")).toBe("The change is not the one that was checked. How do you want to go on?");
       expect(ask("cloud_summary")).toBe("Send this summary to the cloud agent?");
       expect(ask("outside_change")).toBe("Allow this change outside the worktree?");
     });

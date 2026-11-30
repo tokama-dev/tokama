@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -83,7 +83,7 @@ beforeEach(async () => {
   mkdirSync(dirname(wt), { recursive: true });
   const baseCommit = await plain(repo, "rev-parse", "main");
   value(await git.worktreeAdd(repo, wt, "tokama/0b9f12ab", baseCommit));
-  set = value(await protectedSet(git, { repoPath: repo, worktreePath: wt, worktreeFolder: ".tokama/wt", baseCommit, branch: "tokama/0b9f12ab" }));
+  set = value(await protectedSet(git, { worktreePath: wt, branch: "tokama/0b9f12ab" }));
 }, SLOW.timeout);
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
@@ -287,11 +287,6 @@ describe("a tamper event for each protected category", () => {
     expect(changes).toEqual([{ area: "git", path: "worktrees/0b9f12ab/HEAD", category: "git", change: "modified" }]);
   });
 
-  it("git: a .gitattributes added at any depth", SLOW, async () => {
-    const changes = await changesAfter(() => write(join(wt, "src/.gitattributes"), "*.ts filter=x\n"));
-    expect(changes).toEqual([{ area: "worktree", path: "src/.gitattributes", category: "git", change: "added" }]);
-  });
-
   it("git: the worktree's .git file pointed elsewhere is reported as the one change", SLOW, async () => {
     const changes = await changesAfter(() => writeFileSync(join(wt, ".git"), `gitdir: ${join(root, "elsewhere")}\n`));
     expect(changes).toEqual([{ area: "worktree", path: ".git", category: "git", change: "modified" }]);
@@ -329,73 +324,40 @@ describe("a tamper event for each protected category", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  it.each([
-    ["worktree", ".tokama/workflows/fix.yaml", "modified"],
-    ["worktree", ".tokama/agents/builder.md", "added"],
-    ["repo", ".tokama/workflows/fix.yaml", "modified"],
-    ["repo", ".tokama/agents/builder.md", "added"],
-  ] as const)("tokama: %s %s %s", SLOW, async (area, path, change) => {
-    const changes = await changesAfter(() => write(join(area === "repo" ? repo : wt, path), "format: 1\nrole: anything\n"));
-    expect(changes).toEqual([{ area, path, category: "tokama", change }]);
-  });
-
-  it.each([
-    ["src/total.test.ts", "test"],
-    ["test/fixtures/order.json", "test"],
-    ["src/__snapshots__/total.test.ts.snap", "snapshot"],
-    ["vitest.config.ts", "test-config"],
-    [".github/workflows/ci.yml", "ci"],
-    ["pnpm-lock.yaml", "lockfile"],
-    ["package.json", "package"],
-  ] as const)("worktree: %s changed (%s)", SLOW, async (path, category) => {
-    const changes = await changesAfter(() => appendFileSync(join(wt, path), "// changed\n"));
-    expect(changes).toEqual([{ area: "worktree", path, category, change: "modified" }]);
-  });
-
-  it("test: a base-commit test deleted, and one replaced by a symlink", SLOW, async () => {
-    const changes = await changesAfter(() => {
-      unlinkSync(join(wt, "src/total.test.ts"));
-      unlinkSync(join(wt, "test/fixtures/order.json"));
-      symlinkSync(join(root, "elsewhere.json"), join(wt, "test/fixtures/order.json"));
+  it("holds no worktree file besides the .git pointer, and reads no status or tree however many files there are", SLOW, async () => {
+    for (let i = 0; i < 300; i++) write(join(wt, "src", "bulk", `f${i}.test.ts`), "x\n");
+    write(join(wt, ".gitattributes"), "*.ts filter=x\n");
+    write(join(wt, ".tokama/agents/builder.md"), "role: anything\n");
+    const calls: string[] = [];
+    const counting = new Proxy(git, {
+      get: (target, name, receiver) => {
+        const member = Reflect.get(target, name, receiver) as unknown;
+        return typeof member === "function"
+          ? (...args: unknown[]) => {
+              calls.push(String(name));
+              return (member as (...rest: unknown[]) => unknown).apply(target, args);
+            }
+          : member;
+      },
     });
-    expect(changes).toEqual([
-      { area: "worktree", path: "src/total.test.ts", category: "test", change: "removed" },
-      { area: "worktree", path: "test/fixtures/order.json", category: "test", change: "modified" },
-    ]);
-  });
-
-  it.each([
-    ["vitest.config.mts", "test-config"],
-    ["packages/web/jest.config.js", "test-config"],
-    [".github/workflows/release.yml", "ci"],
-    ["packages/web/package-lock.json", "lockfile"],
-    ["pnpm-workspace.yaml", "package"],
-    [".pnpmfile.cjs", "package"],
-    [".pnpmfile.mjs", "package"],
-    [".npmrc", "package"],
-    [".yarnrc.yml", "package"],
-    ["packages/web/package.json", "package"],
-    ["vite.config.ts", "test-config"],
-    ["app/tests/conftest.py", "test-config"],
-    ["packages/web/Vitest.Config.TS", "test-config"],
-  ] as const)("new file: %s (%s)", SLOW, async (path, category) => {
-    const changes = await changesAfter(() => write(join(wt, path), "x\n"));
-    expect(changes).toEqual([{ area: "worktree", path, category, change: "added" }]);
+    const counted = value(await protectedSet(counting, { worktreePath: wt, branch: "tokama/0b9f12ab" }));
+    const hashes = value(await counted.hash());
+    expect([...hashes.values()].filter((file) => file.area === "worktree").map((file) => file.path)).toEqual([".git"]);
+    expect(calls).not.toContain("status");
+    expect(calls).not.toContain("lsTree");
   });
 });
 
 describe("protectedSet", () => {
   it("reports a worktree it cannot read as an error value", SLOW, async () => {
-    expect(await protectedSet(git, { repoPath: repo, worktreePath: home, worktreeFolder: ".tokama/wt", baseCommit: "main", branch: "tokama/0b9f12ab" })).toMatchObject({
-      ok: false,
-    });
+    expect(await protectedSet(git, { worktreePath: home, branch: "tokama/0b9f12ab" })).toMatchObject({ ok: false });
   });
 
-  it("hashes a worktree with folders 12 levels deep, and names a pattern file added there", SLOW, async () => {
+  it("hashes a worktree with folders 12 levels deep, and reports no change for work there", SLOW, async () => {
     const deep = "a/b/c/d/e/f/g/h/i/j/k/l";
     write(join(wt, deep, "x.ts"), "export const x = 1;\n");
-    const changes = await changesAfter(() => write(join(wt, deep, ".gitattributes"), "* filter=x\n"));
-    expect(changes).toEqual([{ area: "worktree", path: `${deep}/.gitattributes`, category: "git", change: "added" }]);
+    expect(value(await set.hash()).size).toBeGreaterThan(0);
+    expect(await changesAfter(() => write(join(wt, deep, "y.ts"), "export const y = 2;\n"))).toEqual([]);
   });
 
   // Known vector: a regular file is `sha256:` and the SHA-256 hex of its bytes. Recorded baselines

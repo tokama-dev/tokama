@@ -6,12 +6,14 @@
 // log. After a restart, recovery turns a step that was running into a run_failure decision; items
 // that were starting or finishing pick up where they were.
 //
-// Protection (protect.ts): the files that steer Tokama are hashed once, after setup passed at
-// Start, and compared after every agent call, setup and check run, at each attempt start and before
-// the commit; any change stops the item. Recovery and resume use that recorded baseline. Every tree Tokama stages is judged against the base commit
-// before checks run on it and before it is committed; protected changes the engineer has not
-// approved ask. One tree flows through: the checks pass on it, the reviewer sees its diff, Finish
-// commits it. For `checks pass`: remove ignored files, run setup again, stage, judge, then check.
+// Protection (protect.ts): the shared git config and hooks are hashed once, after setup passed at
+// Start, for the Finish check. During the item only two things stop it, checked after every agent
+// call, setup and check run, at each attempt start and before the commit: the worktree's `.git`
+// file no longer points to this repo, or the item branch moved off its base commit. Every tree
+// Tokama stages is compared with the base commit and the protected paths it changes are listed in
+// the item's files; nothing asks. One tree flows through: the checks pass on it, the reviewer sees
+// its diff, Finish commits it. For `checks pass`: remove ignored files, run setup again, stage,
+// record, then check.
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
@@ -39,7 +41,6 @@ import {
   type ChangeSummary,
   type CommandErrorCode,
   type AgentCallProblem,
-  type CoveredPath,
   type DecisionChoice,
   type DecisionKind,
   type FinishAction,
@@ -68,7 +69,7 @@ import {
 import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
-import { approvedPlanFiles, filterByFlag, protectedSet, readChange, sharedGitSettings, summarizeChange, type ProtectedSet } from "../integrity/index.js";
+import { approvedPlanFiles, filterByFlag, protectedSet, readChange, sharedGitSettings, summarizeChange } from "../integrity/index.js";
 import { countedAttempts, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, runsInCloud, type StepResults } from "../prompting/index.js";
 import { builtinWorkflowVersion } from "../workflows/index.js";
@@ -101,18 +102,7 @@ import { createFinisher, GIT_SETTINGS_FILE } from "./finish.js";
 import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./moved-refs.js";
 import { sandboxFor } from "./sandbox.js";
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
-import {
-  APPROVE_ID,
-  describeChanges,
-  describeFindings,
-  digestOf,
-  protectedInTree,
-  steeringChanges,
-  steeringEntries,
-  steers,
-  unapproved,
-  type SteeringEntry,
-} from "./protect.js";
+import { describeFindings, digestOf, protectedInTree, steeringEntries } from "./protect.js";
 import { FINDINGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, findingsCoverage, planCoverage, saidOf } from "./headline.js";
 import { parseHeadline, parseHeadlineOfTail, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
@@ -259,6 +249,7 @@ const ONE_MORE_ROUND = choice(ONE_MORE_ROUND_ID, "Run one more round");
 const NO_ACTION = choice("no_action_needed", "End: no action needed");
 /** The detail of an item that ended on an answer that needs no change. */
 const NO_CHANGE_DETAIL = "No change needed: the answer is the result.";
+const APPROVE_ID = "approve";
 const APPROVE = choice(APPROVE_ID, "Approve");
 const APPROVE_AND_COMMIT = choice(APPROVE_ID, "Approve and commit");
 const REQUEST_CHANGES = choice(REQUEST_CHANGES_ID, "Request changes");
@@ -288,14 +279,13 @@ const SETUP_FEEDBACK_READ_BYTES = 128 * 1024;
 /** How much of the end of a cut step output the loop reads for its verdict. */
 const OUTPUT_TAIL_BYTES = 16 * 1024;
 const TITLE_MAX = 200;
-const COVERS_MAX = 200;
 const BASELINE_FILE = "baseline.json";
 
 /** What the loop does next. */
 type Next =
   | { readonly kind: "begin" }
   | { readonly kind: "attempt"; readonly stepId: StepId }
-  /** Go on with the open attempt of a checks step after the engineer approved its protected changes. */
+  /** Go on with the open attempt of a checks step after the engineer answered a question about its tree. */
   | { readonly kind: "after_agent"; readonly stepId: StepId; readonly attempt: number }
   | { readonly kind: "pass"; readonly stepId: StepId }
   /** The step sends the work back to the step its rule names: a new round there. */
@@ -383,7 +373,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     ...(deps.sshAuthSock !== undefined && { sshAuthSock: deps.sshAuthSock }),
     ...(deps.localOnly !== undefined && { localOnly: deps.localOnly }),
   });
-  const protectedSets = new Map<ItemId, ProtectedSet>();
 
   // Events may sync later: their words never hold this machine's paths. Error messages from git,
   // the file system or a CLI can, so every detail is written with those folders replaced.
@@ -421,7 +410,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** An ended item keeps nothing in memory. */
   const forget = (itemId: ItemId) => {
     live.delete(itemId);
-    protectedSets.delete(itemId);
     roots.delete(itemId);
     refWatches.get(itemId)?.watch.close();
     refWatches.delete(itemId);
@@ -482,7 +470,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     stepId: StepId | undefined,
     choices: readonly DecisionChoice[],
     text: string,
-    extra: { covers?: readonly CoveredPath[]; tree?: string; change?: ChangeSummary; proposes?: "no_change"; setupFailed?: SetupFailed } = {},
+    extra: { tree?: string; change?: ChangeSummary; proposes?: "no_change"; setupFailed?: SetupFailed } = {},
   ): ItemEventBody => ({
     type: "decision_opened",
     decisionId: DecisionIdSchema.parse(newId("decision", clock.now())),
@@ -490,7 +478,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     ...(stepId !== undefined && { stepId }),
     choices: [...choices],
     detail: detail(text),
-    ...(extra.covers !== undefined && { covers: extra.covers.map(({ path, mode, blob }) => ({ path, mode, blob })) }),
     ...(extra.tree !== undefined && { tree: extra.tree }),
     ...(extra.change !== undefined && { change: extra.change }),
     ...(extra.proposes !== undefined && { proposes: extra.proposes }),
@@ -796,7 +783,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /**
    * After an item ended stopped or failed: records once what its worktree still holds (commits
    * and files not committed), for the question Discard asks. Git runs in the worktree only while
-   * the files that steer it are as they were at Start, as in `itemDiff`; otherwise nothing is recorded.
+   * its `.git` file points to this repo, as in `itemDiff`; otherwise nothing is recorded.
    */
   const noteLeftovers = async (itemId: ItemId): Promise<void> => {
     try {
@@ -806,17 +793,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const repo = deps.repo(item.repoIds[0]!);
       const worktree = repo === undefined ? undefined : worktreeOf({ item, repo });
       if (repo === undefined || worktree === undefined || !existsSync(worktree.path)) return;
-      if (worktree.protectedDigest === undefined) return;
-      // The set and its hash run git in the worktree: only when `.git` is still the pointer git
-      // wrote. An agent may have redirected it to a repo whose config runs commands (a filter).
-      // Nothing is recorded then, and the next start looks at the file again, which costs no git.
+      // Git runs in the worktree only when `.git` is still the pointer git wrote. An agent may
+      // have redirected it to a repo whose config runs commands (a filter). Nothing is recorded
+      // then, and the next start looks at the file again, which costs no git.
       if (!(await pointsHome(git, repo.path, worktree.path))) {
         deps.log?.(`item ${itemId}: what the worktree holds was not read: its .git file does not point to this repo`);
         return;
       }
-      const set = await protectedSet(git, { repoPath: repo.path, worktreePath: worktree.path, worktreeFolder: repo.worktreeFolder, baseCommit: worktree.baseCommit, branch: worktree.branch });
-      const hashes = set.ok ? await set.value.hash() : undefined;
-      if (hashes === undefined || !hashes.ok || digestOf(steeringEntries(hashes.value, worktree.branch)) !== worktree.protectedDigest) return;
       const tip = await git.revParse(repo.path, `refs/heads/${worktree.branch}`);
       const commits = tip.ok ? await git.revListCount(repo.path, worktree.baseCommit, tip.value) : undefined;
       const status = await git.status(worktree.path);
@@ -854,44 +837,28 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   // ---- protection -------------------------------------------------------------------------
 
-  const steeringNow = async (itemId: ItemId, repo: Repo, worktree: Worktree): Promise<Result<SteeringEntry[], string>> => {
-    let set = protectedSets.get(itemId);
-    if (set === undefined) {
-      const made = await protectedSet(git, { repoPath: repo.path, worktreePath: worktree.path, worktreeFolder: repo.worktreeFolder, baseCommit: worktree.baseCommit, branch: worktree.branch });
-      if (!made.ok) return err(made.error.message);
-      protectedSets.set(itemId, (set = made.value));
-    }
-    const hashes = await set.hash();
-    return hashes.ok ? ok(steeringEntries(hashes.value, worktree.branch)) : err(hashes.error.message);
-  };
-
-  /** Hashes the steering files after setup at Start: the item's baseline, kept beside the log. */
+  /** Hashes git's config and hooks after setup at Start: the item's baseline for Finish, kept beside the log. */
   const baselineOf = async (itemId: ItemId, repo: Repo, worktree: Worktree): Promise<Result<string, string>> => {
-    const entries = await steeringNow(itemId, repo, worktree);
-    if (!entries.ok) return entries;
-    writeItemFile(itemId, BASELINE_FILE, `${JSON.stringify(entries.value)}\n`);
+    const set = await protectedSet(git, { worktreePath: worktree.path, branch: worktree.branch });
+    if (!set.ok) return err(set.error.message);
+    const hashes = await set.value.hash();
+    if (!hashes.ok) return err(hashes.error.message);
+    const entries = steeringEntries(hashes.value, worktree.branch);
+    writeItemFile(itemId, BASELINE_FILE, `${JSON.stringify(entries)}\n`);
     // The settings and hook texts behind the git entries, so a later change can be shown by name.
     const settings = await sharedGitSettings(git, repo.path);
     if (settings.ok) writeItemFile(itemId, GIT_SETTINGS_FILE, `${JSON.stringify(settings.value)}\n`);
-    return ok(digestOf(entries.value));
+    return ok(digestOf(entries));
   };
 
   /**
-   * Stops the item when a file that steers Tokama differs from the baseline, or the item branch
-   * moved off its base commit. Unreadable files fail closed.
+   * Stops the item when the worktree's `.git` file no longer points to this repo, or the item
+   * branch moved off its base commit. Git config and hooks may change during the item: Finish
+   * lists those changes. The pointer is read before any git call runs in the worktree.
    */
   const intact = async (ctx: Context, worktree: Worktree, options: { branchMayMove?: boolean } = {}): Promise<Next | undefined> => {
     const stop = (text: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${text}` });
-    if (worktree.protectedDigest === undefined) return stop("the item has no recorded baseline of the files that steer Tokama.");
-    const now = await steeringNow(ctx.item.id, ctx.repo, worktree);
-    if (!now.ok) return stop(`the files that steer Tokama could not be read (${now.error}).`);
-    if (digestOf(now.value) !== worktree.protectedDigest) {
-      const saved = await readItemFile(ctx.item.id, BASELINE_FILE);
-      const baseline = saved === undefined ? undefined : (JSON.parse(saved) as SteeringEntry[]);
-      const changes = baseline !== undefined && digestOf(baseline) === worktree.protectedDigest ? steeringChanges(baseline, now.value) : [];
-      writeItemFile(ctx.item.id, "tamper.txt", `${describeChanges(changes)}\n`);
-      return stop(`files that steer Tokama changed (all in tamper.txt):\n${changes.length > 0 ? describeChanges(changes) : "(the baseline file is missing or changed)"}`);
-    }
+    if (!(await pointsHome(git, ctx.repo.path, worktree.path))) return stop("the worktree's .git file no longer points to this repo.");
     if (options.branchMayMove !== true) {
       const tip = await git.revParse(worktree.path, `refs/heads/${worktree.branch}`);
       if (!tip.ok || tip.value !== worktree.baseCommit) return stop(`the item branch ${worktree.branch} moved off its base commit.`);
@@ -926,21 +893,15 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
-   * Judges a staged tree against the base commit: Tokama's own files stop the item, protected
-   * changes the engineer has not approved ask (covering exactly this content).
+   * Compares a staged tree with the base commit and writes the protected paths it changes to the
+   * item's files. Nothing asks and nothing stops; only a diff that cannot be read fails.
    */
-  const judgeTree = async (ctx: Context, worktree: Worktree, tree: string, stepId: StepId | undefined, fail: (text: string) => Next): Promise<Next | undefined> => {
+  const recordTree = async (ctx: Context, worktree: Worktree, tree: string, fail: (text: string) => Next): Promise<Next | undefined> => {
     const changes = await git.diffTreeRaw(worktree.path, worktree.baseCommit, tree);
     if (!changes.ok) return fail(`Cannot compare the changes with the base commit: ${changes.error.message}`);
     const findings = protectedInTree(changes.value);
-    const hard = findings.filter((f) => steers(f.category));
-    if (hard.length > 0) return { kind: "end", outcome: "failed", detail: `Stopped: the changes touch files that steer Tokama.\n${describeFindings(hard)}` };
-    const asks = unapproved(ctx.item, findings).slice(0, COVERS_MAX);
-    if (asks.length === 0) return undefined;
-    writeItemFile(ctx.item.id, `tamper-${tree.slice(0, 12)}.txt`, `${describeFindings(asks)}\n`);
-    const text = `${asks.length} protected file${asks.length === 1 ? "" : "s"} changed:\n${describeFindings(asks)}\nApprove covers exactly this content.`;
-    append(ctx.item.id, [decision("tamper", stepId, [choice(APPROVE_ID, "Approve and continue"), STOP], text, { covers: asks })]);
-    return WAIT;
+    if (findings.length > 0) writeItemFile(ctx.item.id, `protected-${tree.slice(0, 12)}.txt`, `${describeFindings(findings)}\n`);
+    return undefined;
   };
 
   /** The engineer answered a question about exactly this tree with this choice. */
@@ -1026,7 +987,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!recorded) {
       // After setup, so what setup writes (husky's core.hooksPath, an install's files) is part of it.
       const digest = await baselineOf(item.id, repo, worktree);
-      if (!digest.ok) return askRunFailure(current.item, `Cannot read the files that steer Tokama: ${digest.error}`);
+      if (!digest.ok) return askRunFailure(current.item, `Cannot read the repo's git config and hooks: ${digest.error}`);
       current = { ...current, item: append(item.id, [{ type: "baseline_recorded", repoId: repo.id, protectedDigest: digest.value }]) };
       worktree = { ...worktree, protectedDigest: digest.value };
       // Setup may not move the item branch.
@@ -1071,8 +1032,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!staged.ok) return askRunFailure(ctx.item, `Cannot stage the changes for the review: ${staged.error.message}`);
     const recorded = lastTree(ctx.item)?.tree;
     if (recorded === undefined) {
-      const judged = await judgeTree(ctx, worktree, staged.value, stepId, (text) => askRunFailure(ctx.item, text));
-      return judged ?? staged.value;
+      return (await recordTree(ctx, worktree, staged.value, (text) => askRunFailure(ctx.item, text))) ?? staged.value;
     }
     if (staged.value !== recorded && !treeAnswered(ctx.item, staged.value, USE_RECORDED.id)) {
       const text = `The worktree changed after the checks; the reviewer reviews only the checked tree. Changed:\n${await changedPaths(worktree, recorded, staged.value)}`;
@@ -1288,7 +1248,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     writeItemFile(item.id, `${dir}/call.json`, `${JSON.stringify({ prompt: prompt.value.record, end: call.end, guard: call.guard }, null, 2)}\n`);
     if (signal.aborted) return WAIT;
 
-    // Whatever the call's end, a change to the files that steer Tokama stops the item first.
+    // Whatever the call's end, a moved `.git` pointer or item branch stops the item first.
     const current = store.get(item.id)!;
     const after = await intact({ ...ctx, item: current }, worktree);
     if (after !== undefined) return after;
@@ -1373,8 +1333,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (worktree === undefined) return fail("The item has no worktree with a recorded base commit.");
     const staged = await stageItem(git, worktree.path);
     if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
-    const judged = await judgeTree(ctx, worktree, staged.value, step.id, fail);
-    if (judged !== undefined) return judged;
+    const unread = await recordTree(ctx, worktree, staged.value, fail);
+    if (unread !== undefined) return unread;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
     if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
     const found = deps.agent(ctx.repo, step.agentId, ctx.workflow);
@@ -1463,7 +1423,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     makeItemSubdir(item.id, dir);
     const setupCommand = setupOf(ctx);
     if (setupCommand !== undefined) {
-      // Only git settings, hooks and the files under .tokama are checked here. A change to the lockfile, package.json or the setup script is judged after setup, when the tree is staged.
+      // Only the `.git` pointer and the item branch are checked here. A change to the lockfile, package.json or the setup script is listed after setup, when the tree is staged.
       const before = await intact(ctx, worktree);
       if (before !== undefined) return before;
       reportActivity(item, stepId, attempt, "tokama", commandActivity(setupCommand));
@@ -1482,8 +1442,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     const tree = await stageItem(git, worktree.path);
     if (!tree.ok) return fail(`Cannot stage the changes: ${tree.error.message}`);
-    const judged = await judgeTree(ctx, worktree, tree.value, stepId, fail);
-    if (judged !== undefined) return judged;
+    const unread = await recordTree(ctx, worktree, tree.value, fail);
+    if (unread !== undefined) return unread;
 
     const failures: CheckResult[] = [];
     for (const [index, command] of checkCommands(ctx, stepDef(ctx.workflow, stepId)).entries()) {
@@ -1504,7 +1464,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       append(item.id, [{ type: "check_result", stepId, attempt, command, exitCode: result.exitCode, passed, outputFile, durationMs: Math.max(0, Math.round(result.durationMs)) }]);
       if (!passed) failures.push(result);
     }
-    // A check that wrote to the files that steer Tokama stops the item, pass or fail.
+    // A check that moved the `.git` pointer or the item branch stops the item, pass or fail.
     const gate = await intact(ctx, worktree);
     if (gate !== undefined) return gate;
     const checkRefs = await refsMoved(item, stepId, attempt);
@@ -1587,8 +1547,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const { item } = ctx;
     const staged = await stageItem(git, worktree.path);
     if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
-    const judged = await judgeTree(ctx, worktree, staged.value, undefined, fail);
-    if (judged !== undefined) return judged;
+    const unread = await recordTree(ctx, worktree, staged.value, fail);
+    if (unread !== undefined) return unread;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
     if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
     // A commit the agent made itself stops the item, as on a workflow that commits.
@@ -1671,8 +1631,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         return WAIT;
       }
     }
-    const judged = await judgeTree(ctx, worktree, tree, undefined, fail);
-    if (judged !== undefined) return judged;
+    const unread = await recordTree(ctx, worktree, tree, fail);
+    if (unread !== undefined) return unread;
 
     // The reviewed tree, the checked tree and the committed tree are one tree.
     const reviewers = new Set(ctx.workflow.steps.filter((s) => s.doneWhen === "reviewer approves").map((s) => s.id));
@@ -2026,12 +1986,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       }
       const worktree = worktreeOf({ item, repo });
       if (worktree === undefined || !existsSync(worktree.path)) return ok({ kind: "none" });
-      // As in the loop, git runs in the worktree only while the files that steer it are as they
-      // were at Start. The check reads; it records nothing and keeps nothing in memory.
-      const set = await protectedSet(git, { repoPath: repo.path, worktreePath: worktree.path, worktreeFolder: repo.worktreeFolder, baseCommit: worktree.baseCommit, branch: worktree.branch });
-      const hashes = set.ok ? await set.value.hash() : undefined;
-      if (worktree.protectedDigest === undefined || hashes === undefined || !hashes.ok || digestOf(steeringEntries(hashes.value, worktree.branch)) !== worktree.protectedDigest) {
-        return failure("invalid_state", "The git config, hooks or attributes of the item's worktree changed since it started, so Tokama does not read it.");
+      // As in the loop, git runs in the worktree only while its `.git` file points to this repo.
+      if (!(await pointsHome(git, repo.path, worktree.path))) {
+        return failure("invalid_state", "The worktree's .git file no longer points to this repo, so Tokama does not read it.");
       }
       // A temp index: the worktree's own index is left as it is.
       const snapshot = await git.snapshotTree(worktree.path);

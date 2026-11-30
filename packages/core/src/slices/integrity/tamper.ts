@@ -1,34 +1,29 @@
-// Tamper checks: hash the protected files before a step and again after it; any difference is a
-// tamper event that names the files. Protected:
-// - git: the shared git dir's config, config.worktree, hooks/ and info/ attributes and exclude,
-//   the worktree's config.worktree and HEAD, the item branch's commit, and the worktree's `.git`
+// Tamper checks: hash the files that steer git before a step and again after it; any difference
+// is a tamper event that names the files. Hashed:
+// - the shared git dir's config, config.worktree, hooks/ and info/ attributes and exclude, the
+//   worktree's config.worktree and HEAD, the item branch's commit, and the worktree's `.git`
 //   file. These steer Tokama's own git calls and what gets committed; a commit or checkout made
 //   by an agent or a check moves HEAD or the branch. The config files count by the entries git
 //   reads from them, in file order, without the remote and tracking keys a `git push -u` or
 //   `git remote set-url` writes (IGNORED_KEYS); every other key counts. Files they include count
 //   by content. The rest by content.
-// - tokama: `.tokama/` in the worktree and in the main repo (minus the worktree folder).
-// - in the worktree, see protected.ts: base-commit tests and snapshots, test config, package
-//   config, CI files, lockfiles, .gitattributes. Pattern files are found in the base commit, in
-//   `git status`, and in the CI and `.tokama` folders. A pattern file that git ignores and the
-//   base commit does not hold is not found.
+// No file of the worktree is read besides the `.git` pointer, so the cost does not grow with the
+// checkout.
 // Symlinks are hashed by their target string and never followed. Records hold no absolute paths:
 // each file is an area plus a path relative to it.
 import { constants, type Dirent } from "node:fs";
 import { lstat, open, readdir, readlink } from "node:fs/promises";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { readTextFile } from "../../kernel/fs-safe/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import { sha256Hex } from "../../kernel/hash/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import { baseCategory, CI_DIRS, patternCategory, type ProtectedCategory, TOKAMA_DIR } from "./protected.js";
+import type { ProtectedCategory } from "./protected.js";
 import { errnoCode } from "../../kernel/errno/index.js";
 
 export type ProtectedArea =
   /** Relative to the shared (common) git dir. */
   | "git"
-  /** Relative to the main repo folder. */
-  | "repo"
   /** Relative to the item's worktree. */
   | "worktree";
 
@@ -47,20 +42,15 @@ export interface TamperChange extends ProtectedFile {
 export type ProtectedHashes = ReadonlyMap<string, ProtectedFile & { readonly hash: string }>;
 
 export interface ProtectedSetInput {
-  readonly repoPath: string;
   readonly worktreePath: string;
-  /** The repo's worktree folder, relative to the repo; skipped in the repo's `.tokama/`. */
-  readonly worktreeFolder: string;
-  /** The commit the item branch started from: its test files and snapshots are protected. */
-  readonly baseCommit: string;
   /** The item branch, e.g. `tokama/0b9f12ab`. */
   readonly branch: string;
 }
 
 export interface ProtectedSet {
   /**
-   * Hashes every protected file as it is now. An error when the set cannot be read whole (git
-   * status fails, e.g. after the `.git` file changed): never compare it; retry or treat it as tamper.
+   * Hashes every protected file as it is now. An error when the set cannot be read whole (a git
+   * config cannot be parsed): never compare it; retry or treat it as tamper.
    */
   hash(): Promise<Result<ProtectedHashes, IntegrityError>>;
 }
@@ -228,32 +218,21 @@ async function walk(root: string, dir: string, skip: string | undefined): Promis
 }
 
 /**
- * Resolves what to protect for one item's worktree: its git dirs (once, before an agent can
- * redirect the `.git` file) and the base commit's test files.
+ * Resolves what to protect for one item's worktree: its git dirs, once, before an agent can
+ * redirect the `.git` file.
  */
 export async function protectedSet(git: Git, input: ProtectedSetInput): Promise<Result<ProtectedSet, IntegrityError>> {
   const dirs = await git.gitDirs(input.worktreePath);
   if (!dirs.ok) return err({ message: `cannot find the worktree's git dirs: ${dirs.error.message}` });
-  const listed = await git.lsTree(input.worktreePath, input.baseCommit);
-  if (!listed.ok) return err({ message: `cannot list the base commit's files: ${listed.error.message}` });
   const { commonDir, gitDir } = dirs.value;
   const worktreeGitDir = toPosix(relative(commonDir, gitDir));
-  const baseTree = listed.value;
-  const baseFiles = baseTree.flatMap((path) => {
-    const category = baseCategory(path);
-    return category === undefined ? [] : [{ path, category }];
-  });
-  const worktreeFolder = posix.normalize(input.worktreeFolder.replaceAll("\\", "/")).replace(/^\.\/|\/+$/g, "");
 
   const worktreeGitPrefix = worktreeGitDir === "" ? "" : `${worktreeGitDir}/`;
   const branchRef = `refs/heads/${input.branch}`;
   // Hashed by the entries git reads from them, not their bytes.
   const configs = new Set(["config", "config.worktree", ...(worktreeGitDir === "" ? [] : [`${worktreeGitPrefix}config.worktree`])]);
 
-  // The pointer as it is when the set is made: a set made at Start sees the real one, a set made
-  // later (a diff request, an engine restart) sees whatever an agent left, so only the later
-  // comparison of the hashes against the recorded baseline reports that. In either case git's
-  // `status` below never enters a nested repo, so a redirected pointer cannot run its filters.
+  // The pointer as it is when the set is made.
   const pointerPath = join(input.worktreePath, ".git");
   const basePointer = await hashPath(pointerPath);
 
@@ -262,12 +241,6 @@ export async function protectedSet(git: Git, input: ProtectedSetInput): Promise<
     // with its own config. The change is reported (the pointer's hash differs); git then runs
     // only where the pointer is not read.
     const intact = (await hashPath(pointerPath)) === basePointer;
-    let changed: string[] = [];
-    if (intact) {
-      const status = await git.status(input.worktreePath);
-      if (!status.ok) return err({ message: `cannot read the worktree's status: ${status.error.message}` });
-      changed = status.value.map((entry) => entry.path);
-    }
 
     const files = new Map<string, ProtectedFile>();
     const add = (area: ProtectedArea, path: string, category: ProtectedCategory) => files.set(`${area}:${path}`, { area, path, category });
@@ -278,21 +251,7 @@ export async function protectedSet(git: Git, input: ProtectedSetInput): Promise<
     add("git", `${worktreeGitPrefix}HEAD`, "git");
     add("worktree", ".git", "git");
 
-    for (const path of await walk(input.repoPath, TOKAMA_DIR, worktreeFolder)) add("repo", path, "tokama");
-
-    for (const { path, category } of baseFiles) add("worktree", path, category);
-    // Pattern files wherever they are now: tracked in the base commit, changed or untracked (git
-    // status), or in the CI and `.tokama` folders, read whole.
-    const candidates = [...baseTree, ...changed];
-    for (const dir of [...CI_DIRS, TOKAMA_DIR]) candidates.push(...(await walk(input.worktreePath, dir, undefined)));
-    for (const path of candidates) {
-      // Installed dependencies, not the repo's own config.
-      if (path.split("/").includes("node_modules")) continue;
-      const category = patternCategory(path);
-      if (category !== undefined) add("worktree", path, category);
-    }
-
-    const roots: Record<ProtectedArea, string> = { git: commonDir, repo: input.repoPath, worktree: input.worktreePath };
+    const roots: Record<ProtectedArea, string> = { git: commonDir, worktree: input.worktreePath };
     const hashes = new Map<string, ProtectedFile & { hash: string }>();
     for (const [key, file] of files) {
       const path = join(roots[file.area], ...file.path.split("/"));

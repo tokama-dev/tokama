@@ -264,7 +264,6 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         askedAt: event.at,
         choices: event.choices,
         ...(event.detail !== undefined && { detail: event.detail }),
-        ...(event.covers !== undefined && { covers: event.covers }),
         ...(event.tree !== undefined && { tree: event.tree }),
         ...(event.change !== undefined && { change: event.change }),
         ...(event.proposes !== undefined && { proposes: event.proposes }),
