@@ -205,7 +205,7 @@ describe("the canary: no private word leaves", () => {
 
     const { url, posted } = await receiver();
     const logged: string[] = [];
-    const sender = sharingSender({ client: () => client, urls: { events: new URL("/v2/events", url), forget: new URL("/v2/forget", url) }, enabled: true, localOnly: () => false, log: (message) => logged.push(message) });
+    const sender = sharingSender({ client: () => client, urls: { events: new URL("/v2/events", url), forget: new URL("/v2/forget", url) }, enabled: true, log: (message) => logged.push(message) });
     await client.command({ type: "report_diagnostic", report: { type: "usage", action: "expand_view" }, appVersion: "0.2.0" });
     expect(await sender.setAnswer("share")).toEqual({ ok: true });
     // The setup reads every repo's agent files, the local model's included.

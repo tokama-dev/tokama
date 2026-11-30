@@ -71,7 +71,7 @@ function setup(overrides: Partial<SharingSenderOptions> = {}) {
     if (options.expect === "ok") return ok<PostReply | null>(null);
     return ok<PostReply | null>({ id: `r_${posts.length}`, accepted: (JSON.parse(options.text) as { events: unknown[] }).events.length, dropped: 0 });
   };
-  const sender = sharingSender({ client: () => state.client, urls: TELEMETRY_URLS, enabled: true, localOnly: () => false, clock, post: post as never, ...overrides });
+  const sender = sharingSender({ client: () => state.client, urls: TELEMETRY_URLS, enabled: true, clock, post: post as never, ...overrides });
   const events = () => posts.filter((call) => call.url === TELEMETRY_URLS.events.href);
   const forgets = () => posts.filter((call) => call.url === TELEMETRY_URLS.forget.href);
   return { sender, post, posts, events, forgets, fake, state };
@@ -190,7 +190,6 @@ describe("the conditions", () => {
   const cases: [string, Partial<SharingSenderOptions>][] = [
     ["this build has no receiver address", { urls: undefined }],
     ["TOKAMA_TELEMETRY=0", { enabled: false }],
-    ["a local-only rule applies", { localOnly: () => true }],
   ];
   it.each(cases)("posts nothing while %s", async (_name, overrides) => {
     const { sender, post } = setup(overrides);
@@ -221,22 +220,6 @@ describe("the conditions", () => {
     record(2);
     await advance(FIRST_SEND_MS);
     expect(post).not.toHaveBeenCalled();
-  });
-
-  it("reads the conditions again right before each post", async () => {
-    let localOnly = false;
-    const { sender, post } = setup({ localOnly: () => localOnly });
-    await share(sender);
-    sender.connected();
-    const start = clock.now();
-    record(2);
-    await advanceTo(start + FIRST_SEND_MS - 1);
-    localOnly = true;
-    await advanceTo(start + FIRST_SEND_MS);
-    expect(post).not.toHaveBeenCalled();
-    localOnly = false;
-    await advance(SEND_INTERVAL_MS);
-    expect(post).toHaveBeenCalledTimes(1);
   });
 
   it("waits for an engine that is not connected, and tries again a minute later", async () => {

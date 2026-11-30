@@ -9,7 +9,7 @@
 //
 // A send happens only when every condition holds, and they are read again before every post:
 // the answer is Share for the current list, the build has a receiver address, TOKAMA_TELEMETRY is
-// not 0 and no local-only rule applies. Nothing is posted before an answer. Electron-free, so it
+// not 0. Nothing is posted before an answer. Electron-free, so it
 // is tested with a fake client, a fake post and a manual clock.
 import type { EngineClient } from "@tokama/client";
 import { type Clock, type DiagnosticId, type DiagnosticsSettings, entryText, eventsBatchText, type PostFailure, postGzipJson, SHARING_LIST_VERSION, systemClock, type TimerHandle } from "@tokama/core";
@@ -43,8 +43,6 @@ export interface SharingSenderOptions {
   readonly urls: TelemetryUrls | undefined;
   /** False when TOKAMA_TELEMETRY=0. */
   readonly enabled: boolean;
-  /** Whether a local-only rule forbids sending. Tokama has no app-wide switch for it; this is where one would plug in. */
-  readonly localOnly: () => boolean;
   readonly clock?: Clock;
   /** Default: postGzipJson. */
   readonly post?: typeof postGzipJson;
@@ -240,7 +238,7 @@ export function sharingSender(options: SharingSenderOptions): SharingSender {
         sendDue = clock.now() + NO_ENGINE_RETRY_MS;
         return { ok: false, reason: "not_connected" };
       }
-      if (urls === undefined || options.localOnly() || !sharesNow(settings.data) || settings.data.supportId === null) {
+      if (urls === undefined || !sharesNow(settings.data) || settings.data.supportId === null) {
         sendDue = clock.now() + SEND_INTERVAL_MS;
         return { ok: false, reason: "sharing_off" };
       }

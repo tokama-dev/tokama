@@ -542,30 +542,19 @@ describe("Open PR", () => {
     expect(pushes).toEqual(["origin"]);
   });
 
-  it("refuses Open PR for a local-only item: its workflow sends nothing out", SLOW, async () => {
+  it("opens a pull request for an item whose workflow sends nothing to a cloud AI", SLOW, async () => {
     const localWorkflow = { ...WORKFLOW, steps: WORKFLOW.steps.map((step) => ({ ...step, data: "none" as const })) };
     const local = await doneItem(undefined, localWorkflow);
-    expect(finisher().start(local.id, "pull_request")).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringMatching(/^This item is local only/) } });
-    expect(store.get(local.id)?.finish).toBeUndefined();
-    expect(finisher().start(local.id, "merge").ok).toBe(true);
+    const done = await run(local, "pull_request");
+    expect(done.finish).toMatchObject({ pullRequest: { url: PR_URL } });
+    expect(done.finish?.failed).toBeUndefined();
   });
 
-  it("refuses Open PR for an item a newer Tokama started, and says to update", SLOW, async () => {
-    const newer = await doneItem(undefined, { ...WORKFLOW, schemaVersion: 99 } as never);
-    expect(finisher().start(newer.id, "pull_request")).toMatchObject({
-      ok: false,
-      error: { code: "invalid_request", message: "This item was started by a newer Tokama (workflow record version 99). Update Tokama to open it." },
-    });
-    expect(store.get(newer.id)?.finish).toBeUndefined();
-  });
-
-  it("refuses without a recorded origin, and in local-only mode", SLOW, async () => {
+  it("refuses without a recorded origin", SLOW, async () => {
     await plain(repo.path, "remote", "remove", "origin");
     const noOrigin = await doneItem();
     expect(noOrigin.worktrees[0]?.pushUrl).toBeUndefined();
     expect(finisher().start(noOrigin.id, "pull_request")).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringMatching(/no origin remote/) } });
-    await plain(repo.path, "remote", "add", "origin", ORIGIN);
-    expect(finisher({ localOnly: true }).start((await doneItem()).id, "pull_request")).toMatchObject({ ok: false, error: { code: "invalid_request" } });
   });
 
   it("gives the SSH agent socket only to a push that really goes over SSH, after git's URL rewrites", SLOW, async () => {

@@ -152,7 +152,7 @@ describe("finishView: the offer", () => {
     expect(offer(finishView({ ...finishable, outcome: { kind: "done" } }, setup)).main).toMatchObject({ label: "Discard…", action: "discard", tone: "danger" });
   });
 
-  it("turns Open PR off with the reason and the fix: gh missing, logged out, no origin, local only", () => {
+  it("turns Open PR off with the reason and the fix: gh missing, logged out, no origin; a no-cloud-AI item keeps it on", () => {
     const pr = (item: ItemRecord, s: Setup) => offer(finishView(item, s)).rows[1]!;
     const missing = pr(finishable, withGh({ installed: false, loggedIn: false }));
     expect([flat(missing.text), flat(missing.off!.status), missing.off!.recheck, missing.button.disabled]).toEqual(["Needs the GitHub CLI (gh). It was not found on your PATH.", "✕ gh not found · install it from cli.github.com", true, true]);
@@ -160,8 +160,9 @@ describe("finishView: the offer", () => {
     expect([flat(out.text), flat(out.off!.status)]).toEqual(["gh is installed but not logged in.", "✕ logged out · run gh auth login in a terminal"]);
     const noOrigin = pr(withFinish({ pushTarget: undefined }), setup);
     expect([flat(noOrigin.text), noOrigin.off!.recheck]).toEqual(["The repo had no GitHub remote named origin when the item started.", false]);
+    // A workflow that sends nothing to a cloud AI does not turn Open PR off.
     const local = pr({ ...finishable, privacy: "local_only" }, setup);
-    expect([flat(local.text), flat(local.off!.status), local.button.disabled]).toEqual(["This item is local only: its workflow lets nothing leave this machine.", "✕ local only", true]);
+    expect([local.off, local.button.disabled]).toEqual([undefined, false]);
     // A conflict's Open PR instead is off too when Open PR is.
     expect(offer(finishView(withFinish({ pushTarget: undefined, failed: { action: "merge", reason: "conflict", detail: "x" } }), setup)).rows[0]!.button.disabled).toBe(true);
   });
