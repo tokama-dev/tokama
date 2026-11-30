@@ -1,0 +1,133 @@
+import type { ItemRecord } from "@tokama/core";
+import { describe, expect, it } from "vitest";
+import { retryUsage, wholeItem } from "../testing/attempts.js";
+import { setup } from "../testing/drawer.js";
+import { attemptsView, MAX_ROWS_SHOWN, shownRows } from "./attempts-view.js";
+
+/** The item with one step's attempts replaced. */
+const withAttempts = (stepName: string, attempts: object[]): ItemRecord => ({ ...wholeItem, steps: wholeItem.steps.map((step) => (step.name === stepName ? { ...step, attempts } : step)) }) as unknown as ItemRecord;
+const view = (item: ItemRecord = wholeItem) => attemptsView(item, setup, retryUsage)!;
+
+describe("the line of an item that ran a step more than once", () => {
+  it("counts the attempts and reviews, tells which checks failed and when, the time, and the share of tokens that went to retries", () => {
+    expect(view().line).toBe("3 Build attempts · 2 reviews · checks failed on attempt 1, passed on 2 and 3 · 14 m · 42 % of the tokens went to retries");
+  });
+
+  it("is absent when every step ran once", () => {
+    expect(attemptsView({ ...wholeItem, steps: wholeItem.steps.map((step) => ({ ...step, attempts: step.attempts!.slice(0, 1) })) } as unknown as ItemRecord, setup, retryUsage)).toBeUndefined();
+  });
+
+  it("says nothing about the tokens when the usage has no retries, and names a run of failed checks", () => {
+    const failing = withAttempts("Build", [wholeItem.steps[1]!.attempts![0]!, { ...wholeItem.steps[1]!.attempts![0]!, attempt: 2, startedAt: 3_000, why: "checks_failed" }]);
+    expect(attemptsView(failing, setup, undefined)!.line).toBe("2 Build attempts · 2 reviews · checks failed on both · 13 m");
+  });
+});
+
+describe("the rows", () => {
+  it("are one per ended attempt, oldest first, each with why it ran", () => {
+    expect(view().rows.map((row) => [row.name, row.why])).toEqual([
+      ["Plan 1", "first run"],
+      ["Build 1", "first run"],
+      ["Build 2", "checks failed"],
+      ["Review 1", "after Build 2"],
+      ["Build 3", "Reviewer asked for changes"],
+      ["Review 2", "after Build 3"],
+    ]);
+  });
+
+  it("show the agent's first headline, then its SINCE line; a review says what it asked for or that it approved", () => {
+    expect(view().rows.map((row) => row.says?.text)).toEqual([
+      "A plan with 2 choices.",
+      "Added the state mark to the Finish line, with tests.",
+      "Fixed the type error in finish-view.test.ts.",
+      "Asked for 1 change: the write-up button loses its fill",
+      "Kept the write-up button filled; one test added.",
+      "Approved.",
+    ]);
+    expect(view().rows[1]!.says?.agent).toBe("Local builder");
+  });
+
+  it("count the checks of each attempt and name the failed and the not-run commands, with a mark that has a word", () => {
+    const [, build1, build2] = view().rows;
+    expect(build1!.checks).toMatchObject({ mark: { symbol: "✕", word: "failed" }, text: "1 of 2 check commands passed · pnpm typecheck failed · pnpm test not run", at: { stepIndex: 1, attempt: 1 } });
+    expect(build2!.checks).toMatchObject({ mark: { symbol: "✓", word: "passed" }, text: "3 of 3 check commands passed" });
+  });
+
+  it("count what each attempt changed against the base branch first, then since the attempt that changed files; no file is 'no files changed'", () => {
+    expect(view().rows.map((row) => row.changed)).toEqual([
+      "no files changed",
+      "5 files +48 −10 · against main",
+      "1 file +3 −2 · since Build 1",
+      undefined,
+      "2 files +7 −3 · since Build 2",
+      undefined,
+    ]);
+  });
+
+  it("say that a review runs no checks and changes no files", () => {
+    expect(view().rows[3]!.reviewNote).toBe("a review runs no checks and changes no files");
+    expect(view().rows[3]!.checks).toBeUndefined();
+  });
+
+  it("never show binary-only or too-large changes as 0", () => {
+    const binary = withAttempts("Build", wholeItem.steps[1]!.attempts!.map((attempt, index) => (index === 0 ? { ...attempt, delta: { files: 2, unreadable: "binary_only" } } : index === 1 ? { ...attempt, delta: { files: 400, unreadable: "too_large" } } : attempt)));
+    expect(view(binary).rows.map((row) => row.changed).slice(1, 3)).toEqual(["2 files · binary, no line counts · against main", "400 files · too many files to count lines · since Build 1"]);
+  });
+
+  it("make a run that failed a grey row that says it did not count", () => {
+    const crashed = withAttempts("Build", [{ ...wholeItem.steps[1]!.attempts![0]!, result: "run_failed", failure: "crash", detail: "usage limit reached", delta: undefined, checks: [], said: undefined }, ...wholeItem.steps[1]!.attempts!.slice(1).map((attempt) => ({ ...attempt, why: attempt.why === "checks_failed" ? "first" : attempt.why }))]);
+    const row = view(crashed).rows[1]!;
+    expect(row).toMatchObject({ name: "Build 1", runFailed: { mark: { symbol: "!", word: "run failed" }, text: "run failed: usage limit reached · does not count as an attempt" } });
+    expect(row.checks).toBeUndefined();
+    expect(view(crashed).line).toContain("2 Build attempts");
+  });
+
+  it("take the checks of a step of their own that follows the agent's step", () => {
+    const separate = {
+      ...wholeItem,
+      steps: [
+        wholeItem.steps[0],
+        { ...wholeItem.steps[1], doneWhen: "agent finishes", attempts: wholeItem.steps[1]!.attempts!.map((attempt) => ({ ...attempt, checks: [] })) },
+        { name: "Run checks", stage: "verifying", state: "passed", data: "none", doneWhen: "checks pass", attempts: wholeItem.steps[1]!.attempts!.map((attempt) => ({ attempt: attempt.attempt, result: attempt.result, checks: attempt.checks })) },
+        wholeItem.steps[2],
+      ],
+    } as unknown as ItemRecord;
+    const rows = view(separate).rows;
+    expect(rows[1]!.checks).toMatchObject({ text: "1 of 2 check commands passed · pnpm typecheck failed · pnpm test not run", at: { stepIndex: 2, attempt: 1 } });
+  });
+});
+
+describe("the checks grid", () => {
+  it("has a row for each check command and a column for each attempt that ran checks, each mark with its word", () => {
+    const grid = view().grid!;
+    expect(grid.columns.map((column) => column.name)).toEqual(["Build 1", "Build 2", "Build 3"]);
+    expect(grid.rows.map((row) => [row.command, row.cells.map((cell) => `${cell.mark.symbol} ${cell.mark.word}`)])).toEqual([
+      ["pnpm typecheck", ["✕ failed", "✓ passed", "✓ passed"]],
+      ["pnpm lint", ["✓ passed", "✓ passed", "✓ passed"]],
+      ["pnpm test", ["– not run", "✓ passed", "✓ passed"]],
+    ]);
+  });
+
+  it("opens the Checks tab at the attempt of a cell; a command that did not run has no place to open", () => {
+    const [typecheck, , test] = view().grid!.rows;
+    expect(typecheck!.cells[0]!.at).toEqual({ stepIndex: 1, attempt: 1 });
+    expect(test!.cells[0]!.at).toBeUndefined();
+  });
+
+  it("is absent with fewer than two attempts that ran checks", () => {
+    expect(view(withAttempts("Build", [wholeItem.steps[1]!.attempts![1]!])).grid).toBeUndefined();
+  });
+});
+
+describe("shownRows", () => {
+  const rows = Array.from({ length: 9 }, (_, index) => index + 1);
+  it("shows every row up to six", () => {
+    expect(shownRows(rows.slice(0, MAX_ROWS_SHOWN), false)).toEqual({ head: rows.slice(0, 6), hidden: 0, tail: [] });
+  });
+  it("shows the first, the last four and how many are between with more than six", () => {
+    expect(shownRows(rows, false)).toEqual({ head: [1], hidden: 4, tail: [6, 7, 8, 9] });
+  });
+  it("shows all of them once asked", () => {
+    expect(shownRows(rows, true)).toEqual({ head: rows, hidden: 0, tail: [] });
+  });
+});

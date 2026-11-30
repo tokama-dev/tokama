@@ -40,9 +40,9 @@ describe("the facts of a done item", () => {
     ]);
   });
 
-  it("says on which attempt the checks passed when it was not the first", () => {
+  it("says who ran the checks and after which attempt when it was not the first", () => {
     const retried = { ...checks, maxAttempts: 3, attempts: [attempt({ checks: [check("pnpm test", false)], result: "failed" }), attempt({ attempt: 2, result: "failed", checks: [check("pnpm test", false)] }), attempt({ attempt: 3, checks: [check("pnpm test")] })] };
-    expect(rowsOf(item([plan, build, retried, review]))[0]).toEqual(["checked", "✓", "1 of 1 check command passed, on attempt 3 of 3", "pnpm test"]);
+    expect(rowsOf(item([plan, build, retried, review]))[0]).toEqual(["checked", "✓", `1 of 1 check command passed · run by Tokama after ${checks.name} 3`, "pnpm test"]);
   });
 
   it("counts only the latest attempt of each step, and names the check that failed with its exit code", () => {
@@ -360,5 +360,25 @@ describe("an Ask item that read several repos", () => {
     expect(rows(one).read).toBeUndefined();
     expect(rows(one).changed?.text).toBe("Nothing: read-only");
     expect(rows(one).sent?.repoLines).toBeUndefined();
+  });
+});
+
+describe("the agent's side of an item whose step ran again", () => {
+  const scopeOf = (attempts: object[]) => {
+    const words = resultView(item([plan, { ...build, attempts }, checks, review]), setup).words;
+    return words?.kind === "said" ? [words.scope, words.headline] : undefined;
+  };
+
+  it("is about the whole change when the last attempt wrote its SINCE line", () => {
+    expect(scopeOf([attempt({ why: "first", said: said() }), attempt({ attempt: 2, why: "checks_failed", said: said({ headline: "Receipt total includes tax and rounds half up.", since: "Fixed the rounding." }) })])).toEqual(["whole", "Receipt total includes tax and rounds half up."]);
+  });
+
+  it("is only about its last run when the attempt was asked for the whole change and left the line out", () => {
+    expect(scopeOf([attempt({ why: "first", said: said() }), attempt({ attempt: 2, why: "changes_requested", said: said({ headline: "Fixed the lint error in root-install.ts." }) })])).toEqual(["last_run", "Fixed the lint error in root-install.ts."]);
+  });
+
+  it("has no label of its own for a first attempt", () => {
+    expect(scopeOf([attempt({ why: "first", said: said() })])).toEqual([undefined, "Receipt total now includes tax."]);
+    expect(scopeOf([attempt({ said: said() })])).toEqual([undefined, "Receipt total now includes tax."]);
   });
 });

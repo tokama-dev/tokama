@@ -10,6 +10,7 @@ import {
   MAX_POINT_CHARS,
   MAX_POINTS,
   MAX_RISKS,
+  MAX_SINCE_CHARS,
   MAX_SUMMARY_ITEMS,
   MAX_SUMMARY_LINE_CHARS,
   type FindingsSaid,
@@ -22,7 +23,7 @@ import {
   type ReviewSaid,
 } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
-import { extraLabelOf, isBlockLine, labelOf, plain, type ExtraLabel } from "./headline.js";
+import { type BlockKind, extraLabelOf, isBlockLine, labelOf, plain, type ExtraLabel } from "./headline.js";
 import { parseVerdict } from "./verdict.js";
 
 /** First lines shown for a step without a verdict format; a verdict step that broke it shows more. */
@@ -153,6 +154,8 @@ export interface ParsedHeadline {
   readonly review: ReviewSaid;
   /** The EVIDENCE and NEXT lines of the block; empty when there are none. */
   readonly findings: FindingsSaid;
+  /** The SINCE line of the block, read only for a step that edits; absent when there is none. */
+  readonly since?: string | undefined;
 }
 
 /**
@@ -160,7 +163,7 @@ export interface ParsedHeadline {
  * lines, with the `POINT:` and `READ:` lines after it. Without one the first lines of the reply
  * stand in. Undefined when the reply says nothing. Never throws.
  */
-export function parseHeadline(text: string, planAsked = false, asked?: "review" | "findings"): ParsedHeadline | undefined {
+export function parseHeadline(text: string, planAsked = false, asked?: BlockKind): ParsedHeadline | undefined {
   try {
     return parse(text, planAsked, asked);
   } catch {
@@ -175,7 +178,7 @@ export function parseHeadline(text: string, planAsked = false, asked?: "review" 
  * and a reply that is only the block comes back as its headline and points. `planAsked` and `asked` are the
  * step's, as for `parseHeadline`, so the block is found where the card finds it.
  */
-export function withoutHeadlineBlock(text: string, planAsked = false, asked?: "review" | "findings"): string {
+export function withoutHeadlineBlock(text: string, planAsked = false, asked?: BlockKind): string {
   const lines = text.split(/\r?\n/);
   const { head } = findHeadline(lines, extraLineIndices(lines, planAsked, asked));
   if (head === undefined || labelOf(lines[head]!)!.value === "") return text;
@@ -201,7 +204,7 @@ function findHeadline(lines: readonly string[], skip: readonly number[]): { read
  * of the file. Only a block counts: without one the first lines would be a piece from the middle
  * of the reply, so there is none. The size of the body is the file's size less the block; its words follow at the tail's rate.
  */
-export function parseHeadlineOfTail(tail: string, totalBytes: number, planAsked = false, asked?: "review" | "findings"): ParsedHeadline | undefined {
+export function parseHeadlineOfTail(tail: string, totalBytes: number, planAsked = false, asked?: BlockKind): ParsedHeadline | undefined {
   const parsed = parseHeadline(tail, planAsked, asked);
   if (parsed?.source !== "headline") return undefined;
   // Everything the tail does not hold is body, so the size is the file's less the block; the words follow at the tail's rate.
@@ -209,7 +212,7 @@ export function parseHeadlineOfTail(tail: string, totalBytes: number, planAsked 
   return { ...parsed, bodyBytes, words: Math.round((parsed.words * bodyBytes) / Math.max(1, parsed.bodyBytes)) };
 }
 
-function parse(text: string, planAsked: boolean, asked: "review" | "findings" | undefined): ParsedHeadline | undefined {
+function parse(text: string, planAsked: boolean, asked: BlockKind): ParsedHeadline | undefined {
   const lines = text.split(/\r?\n/);
   // Only a step that was asked for the plan, review or findings lines reads them; for any other step they are text of the reply.
   const planLines = extraLineIndices(lines, planAsked, asked);
@@ -217,6 +220,8 @@ function parse(text: string, planAsked: boolean, asked: "review" | "findings" | 
   const plan = parsePlan(extras);
   const review = parseReview(extras);
   const findings = parseFindings(extras);
+  const sinceLine = extras.findLast((found) => found.label === "SINCE" && found.value !== "");
+  const since = sinceLine === undefined ? undefined : cutText(sinceLine.value, MAX_SINCE_CHARS);
   const planUnread = planAsked && planLines.length === 0 && planLabelsUnread(lines);
   // The plan, review and findings lines do not count toward the window the headline is looked for in.
   const { head, window } = findHeadline(lines, planLines);
@@ -236,6 +241,7 @@ function parse(text: string, planAsked: boolean, asked: "review" | "findings" | 
       ...result,
       readFlag: after.some((found) => found?.label === "READ" && /^yes\b/i.test(found.value)),
       noChange: after.some((found) => found?.label === "NO_CHANGE" && found.block),
+      ...(since !== undefined && { since }),
       plan,
       planUnread,
       review,
@@ -296,11 +302,11 @@ const REACH_KINDS: Readonly<Record<string, ReachKind>> = {
  * that was asked for it: plan labels for `planAsked`, `MUST:` for a reviewer step (`asked`),
  * `EVIDENCE:` and `NEXT:` for the findings step.
  */
-function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: "review" | "findings" | undefined): number[] {
+function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: BlockKind): number[] {
   const counts = (line: string): boolean => {
     const label = extraLabelOf(line)?.label;
     if (label === undefined) return false;
-    return label === "MUST" ? asked === "review" : label === "EVIDENCE" || label === "NEXT" ? asked === "findings" : planAsked;
+    return label === "MUST" ? asked === "review" : label === "EVIDENCE" || label === "NEXT" ? asked === "findings" : label === "SINCE" ? asked === "whole" : planAsked;
   };
   const head = lastHeadline(lines);
   if (head === undefined) return [];

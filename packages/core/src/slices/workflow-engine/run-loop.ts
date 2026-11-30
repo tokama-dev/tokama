@@ -36,7 +36,9 @@ import {
   REQUEST_CHANGES_ID,
   parseWorkflowRecord,
   type AttemptChecksResult,
+  type AttemptDelta,
   type AttemptFile,
+  type AttemptWhy,
   type AttemptLogResult,
   type AttemptRecord,
   type ChangeSummary,
@@ -106,7 +108,8 @@ import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./move
 import { sandboxFor } from "./sandbox.js";
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { describeFindings, digestOf, protectedInTree, steeringEntries } from "./protect.js";
-import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, findingsCoverage, planCoverage, saidOf } from "./headline.js";
+import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, WHOLE_RULE, type BlockKind, findingsCoverage, planCoverage, saidOf } from "./headline.js";
+import { deltaOf } from "./attempt-delta.js";
 import { parseHeadline, parseHeadlineOfTail, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
 
@@ -360,11 +363,17 @@ export const plansWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): bo
 /**
  * Which lines after the headline a step's agent is asked for besides the plan: MUST lines on a
  * reviewer step, EVIDENCE and NEXT lines on the last step of a workflow that finishes with
- * findings. A document finish and every other step get none.
+ * findings, a SINCE line (from its second attempt on) on a step that builds. A document finish
+ * and every other step get none; a step that asks you to approve a plan writes a plan, not a change.
  */
-type BlockKind = "review" | "findings" | undefined;
 export const blockKindOf = (workflow: WorkflowRecord, step: WorkflowStepDef): BlockKind =>
-  step.doneWhen === "reviewer approves" ? "review" : workflow.steps.at(-1)?.id === step.id && workflow.finish.includes("findings") ? "findings" : undefined;
+  step.doneWhen === "reviewer approves"
+    ? "review"
+    : workflow.steps.at(-1)?.id === step.id && workflow.finish.includes("findings")
+      ? "findings"
+      : readsOnly(workflow) || plansWanted(workflow, step)
+        ? undefined
+        : "whole";
 
 /**
  * Whether a step's agent may say that no change is needed: a step you approve with a step after
@@ -488,10 +497,22 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return cutAttempts.delete(cutKey(itemId, event.stepId, event.attempt)) ? { ...event, outputCut: true } : event;
   };
 
+  /** What an attempt of a step that edits changed, measured when its agent finished, until its end is recorded. */
+  const endings = new Map<string, { endTree: string; delta?: AttemptDelta }>();
+
+  /** An ended attempt records the tree its agent left and what that changed since the attempt before. */
+  const withEnding = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
+    if (event.type !== "attempt_ended") return event;
+    const key = cutKey(itemId, event.stepId, event.attempt);
+    const found = endings.get(key);
+    endings.delete(key);
+    return found === undefined ? event : { ...event, ...found };
+  };
+
   const append = (itemId: ItemId, events: readonly ItemEventBody[]): StoredItem => {
     const appended = store.append(
       itemId,
-      events.map((event) => withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event)))),
+      events.map((event) => withEnding(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event))))),
     );
     if (!appended.ok) throw new Error(`cannot record ${events.map((e) => e.type).join(", ")}: ${appended.error.message}`);
     return appended.value;
@@ -1091,15 +1112,57 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   // ---- one attempt --------------------------------------------------------------------------
 
-  /** The work feedback for the next attempt: what the latest finished attempt of the item said, if it failed its work. */
-  const feedbackFor = async (ctx: Context): Promise<{ lastCheckOutput?: string; feedback?: { fromStepId: StepId; text: string } } | undefined> => {
+  /** The latest attempt of the item that ended and whose run did not fail: its result is what the next attempt starts from. */
+  const latestJudged = (item: StoredItem): { step: StoredStep; attempt: AttemptRecord } | undefined => {
     let latest: { step: StoredStep; attempt: AttemptRecord } | undefined;
-    for (const step of ctx.item.steps) {
+    for (const step of item.steps) {
       for (const attempt of step.attempts) {
         if (attempt.endedAt === undefined || attempt.result === "run_failed") continue;
         if (latest === undefined || attempt.endedAt >= latest.attempt.endedAt!) latest = { step, attempt };
       }
     }
+    return latest;
+  };
+
+  /**
+   * Why the step's next attempt runs, from what feedback it is given: its first counted run, failed
+   * checks, a reviewer's changes or the engineer's Request changes note. Absent when none of them
+   * explains it (a retry the engineer asked for).
+   */
+  const whyOf = (ctx: Context, stepId: StepId): AttemptWhy | undefined => {
+    if (!storedStep(ctx.item, stepId).attempts.some((attempt) => attempt.result !== "run_failed")) return "first";
+    const latest = latestJudged(ctx.item);
+    if (latest === undefined) return undefined;
+    if (latest.attempt.result === "passed") return changesAsked(ctx.item, latest.step.id, latest.attempt) === undefined ? undefined : "your_note";
+    if (latest.attempt.result !== "failed") return undefined;
+    return stepDef(ctx.workflow, latest.step.id).doneWhen === "reviewer approves" ? "changes_requested" : "checks_failed";
+  };
+
+  /**
+   * The tree the agent of an attempt left, and what it changed since the latest attempt before it
+   * that recorded a tree (the base commit when there is none). This is accounting: a tree or a
+   * diff that cannot be read leaves the figure out and never fails the attempt.
+   */
+  const measureEnd = async (ctx: Context, stepId: StepId, attempt: number): Promise<void> => {
+    const worktree = worktreeOf(ctx);
+    if (worktree === undefined) return;
+    const staged = await stage(ctx.item.id, worktree);
+    if (!staged.ok) {
+      deps.log?.(`item ${ctx.item.id}: the tree of step ${stepId} attempt ${attempt} was not read: ${staged.error.message}`);
+      return;
+    }
+    let before: AttemptRecord | undefined;
+    for (const attemptRecord of ctx.item.steps.flatMap((s) => s.attempts)) {
+      if (attemptRecord.endTree !== undefined && attemptRecord.endedAt !== undefined && (before === undefined || attemptRecord.endedAt >= before.endedAt!)) before = attemptRecord;
+    }
+    const changes = await git.diffFiles(worktree.path, before?.endTree ?? worktree.baseCommit, staged.value);
+    if (!changes.ok) deps.log?.(`item ${ctx.item.id}: the change of step ${stepId} attempt ${attempt} was not counted: ${changes.error.message}`);
+    endings.set(cutKey(ctx.item.id, stepId, attempt), { endTree: staged.value, ...(changes.ok && { delta: deltaOf(changes.value) }) });
+  };
+
+  /** The work feedback for the next attempt: what the latest finished attempt of the item said, if it failed its work. */
+  const feedbackFor = async (ctx: Context): Promise<{ lastCheckOutput?: string; feedback?: { fromStepId: StepId; text: string } } | undefined> => {
+    const latest = latestJudged(ctx.item);
     if (latest === undefined) return undefined;
     if (latest.attempt.result === "passed") {
       const note = changesAsked(ctx.item, latest.step.id, latest.attempt);
@@ -1178,7 +1241,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const runAttempt = async (ctx: Context, stepId: StepId, signal: AbortSignal, reviewed?: string): Promise<Next> => {
     const step = stepDef(ctx.workflow, stepId);
     const attempt = storedStep(ctx.item, stepId).attempts.length + 1;
-    const item = append(ctx.item.id, [{ type: "attempt_started", stepId, attempt }]);
+    const why = whyOf(ctx, stepId);
+    const item = append(ctx.item.id, [{ type: "attempt_started", stepId, attempt, ...(why !== undefined && { why }) }]);
     const worktree = worktreeOf(ctx);
     if (worktree === undefined) return runFailed(item, stepId, attempt, "crash", "The item has no worktree with a recorded base commit.");
     const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
@@ -1237,7 +1301,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const kind = blockKindOf(ctx.workflow, step);
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + VERDICT_RULE
-      : HEADLINE_RULE + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "");
+      : (kind === "whole" && why !== "first" ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "");
     const workflow = { ...ctx.workflow, steps: ctx.workflow.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
     const prompt = buildPrompt({
       workflow,
@@ -1373,10 +1437,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const reply = whole ?? "";
     const asked = plansWanted(ctx.workflow, step);
     const kind = blockKindOf(ctx.workflow, step);
+    // The attempt's own record says whether it was asked for the whole change; it survives a restart.
+    const sinceAsked = kind === "whole" && storedStep(item, stepId).attempts.find((a) => a.attempt === attempt)?.why !== "first";
+    if (kind === "whole") await measureEnd(ctx, stepId, attempt);
     const parsed = whole === undefined ? await headlineOfLongReply(item.id, replyFile, asked, kind) : parseHeadline(whole, asked, kind);
     const document = ctx.workflow.steps.at(-1)?.id === stepId && ctx.workflow.finish.some((finish) => finish === "findings" || finish === "document");
     const said = (approvesText = false, noChangeOffered = false): Said | undefined =>
-      saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.workflow, step), reviewAsked: kind === "review", findingsAsked: kind === "findings" });
+      saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.workflow, step), reviewAsked: kind === "review", findingsAsked: kind === "findings", sinceAsked });
     // How often agents leave the findings lines out is read from the log, whatever ends the step; nothing is asked again.
     if (kind === "findings") deps.log?.(`item ${item.id}: findings block of step ${step.id}: ${findingsCoverage(said())}`);
     switch (step.doneWhen) {

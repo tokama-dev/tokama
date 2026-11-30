@@ -8,6 +8,14 @@ HEADLINE: <one line, at most 140 characters: the most important thing you did or
 POINT: <optional; up to 3 such lines, each at most 160 characters: what else the engineer must know, such as what is not done, what you assumed, what you are unsure about>
 READ: yes   <only when the engineer must read your full reply to use this work: a design, findings, a plan with choices>`;
 
+export const WHOLE = `
+
+End your reply with this block, exactly in this form:
+HEADLINE: <one line, at most 140 characters: what the whole change does now, for someone who has not seen the earlier runs>
+SINCE: <one line, at most 160 characters: what you changed in this run, compared with the run before>
+POINT: <optional; up to 3 such lines, each at most 160 characters: what else the engineer must know, such as what is not done, what you assumed, what you are unsure about>
+READ: yes   <only when the engineer must read your full reply to use this work: a design, findings, a plan with choices>`;
+
 export const PLAN = `
 When your reply is a plan the engineer approves, also write these lines in the block, after HEADLINE:
 CHOICE: <what was open> | <what you picked> | <what that means, optional>   <up to 7 lines: each thing the task did not settle that you decided; start the second part with "Unsure: " when you are not sure>

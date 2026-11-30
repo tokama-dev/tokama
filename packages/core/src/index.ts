@@ -369,6 +369,8 @@ export {
   type HelloMessage,
   type AttemptRecord,
   type AttemptSummary,
+  type AttemptDelta,
+  type AttemptWhy,
   type Said,
   type PlanSummary,
   type PlanChoice,

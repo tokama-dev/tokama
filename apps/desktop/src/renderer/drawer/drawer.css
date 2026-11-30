@@ -815,6 +815,111 @@
   color: var(--muted);
 }
 
+/* How it got here: one measured line under the card, and behind "Show attempts" the rows and the checks grid. */
+.how {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-6);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.how-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+}
+
+.how-measured {
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.how-line {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.how-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  width: 100%;
+  min-width: 0;
+}
+
+.how-body[hidden] {
+  display: none;
+}
+
+.att-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.att-head {
+  display: none;
+}
+
+.att-row,
+.att-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) 0;
+  border-top: 1px solid var(--hairline);
+  color: var(--text-2);
+}
+
+.att-step {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.att-why,
+.att-who {
+  color: var(--muted);
+}
+
+.att-row[data-run-failed] {
+  color: var(--muted);
+}
+
+.att-changed {
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+
+.att-grid [data-tone] {
+  white-space: nowrap;
+}
+
+/* With room, the rows are a table: a heading line, then one line of columns per attempt. */
+.expanded .att-head,
+.expanded .att-row {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1.4fr) minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: var(--space-14);
+}
+
+.expanded .att-head {
+  padding-bottom: var(--space-4);
+  font-size: var(--text-xs);
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.expanded .att-failed {
+  grid-column: 2 / -1;
+}
+
 /* Reads: the repos a running item reads, one line each with where and what is sent. */
 
 .reads {

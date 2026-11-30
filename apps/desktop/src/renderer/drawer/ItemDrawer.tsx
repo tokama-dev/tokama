@@ -194,6 +194,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     setDiscardAsks(0);
     setLogOf(undefined);
     setNotesOf(undefined);
+    setChecksOf(undefined);
   }, [itemId]);
   // Focus follows the item into the full view and back into the drawer when the button that
   // switched it went away; focus elsewhere (the rail button that changed the page) stays.
@@ -378,6 +379,12 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     else setLogOf((last) => ({ stepIndex, seq: (last?.seq ?? 0) + 1 }));
     showTab(to)();
   };
+  // A cell of the checks grid: the Checks tab with that step's attempt open.
+  const [checksOf, setChecksOf] = useState<{ readonly stepIndex: number; readonly attempt: number; readonly seq: number } | undefined>(undefined);
+  const showChecksAt = ({ stepIndex, attempt }: { readonly stepIndex: number; readonly attempt: number }) => {
+    setChecksOf((last) => ({ stepIndex, attempt, seq: (last?.seq ?? 0) + 1 }));
+    showTab("Checks")();
+  };
   const stoppedDecision = item?.state === "needs_you" && item.decision?.stopped !== undefined ? { ...item.decision, stopped: item.decision.stopped } : undefined;
   // A failed setup's "Edit the setup command…" opens Edit repo on the item's repo, unless it is a sample repo or the
   // command that failed is not the repo's (a workflow's own setup replaces it, and Edit repo cannot change that).
@@ -397,6 +404,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   useEffect(() => {
     if (shown !== "Log") setLogOf(undefined);
     if (shown !== "Output") setNotesOf(undefined);
+    if (shown !== "Checks") setChecksOf(undefined);
   }, [shown]);
   // ⤢ on the diff inside the drawer: the full view on the Diff tab.
   const expandTo = onExpand === undefined || full ? undefined : (to: Tab) => () => {
@@ -487,7 +495,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
       )}
 
       {stoppedDecision !== undefined && item !== undefined && (
-        <StoppedCard bridge={bridge} item={item} setup={setup} decision={stoppedDecision} busy={busy} full={full} onChoose={resolve} onShow={showStopped} />
+        <StoppedCard bridge={bridge} item={item} setup={setup} usage={usage} decision={stoppedDecision} busy={busy} full={full} onChoose={resolve} onShow={showStopped} onShowChecksAt={showChecksAt} />
       )}
       {item?.state === "needs_you" && stoppedDecision === undefined && (
         <NeedsYou
@@ -518,10 +526,13 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           bridge={bridge}
           item={item}
           setup={setup}
+          usage={usage}
+          full={full}
           columns={expanded?.wide === true}
           onReadMore={(stepIndex) => showStopped("Output", stepIndex)}
           onRead={(stepIndex) => (onRead === undefined ? showStopped("Output", stepIndex) : onRead(stepIndex))}
           onShowChecks={showTab("Checks")}
+          onShowChecksAt={showChecksAt}
           onShowFlag={showFlag}
           onStartFrom={onStartFrom}
         />
@@ -556,7 +567,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
                 ) : shown === "Output" ? (
                   <OutputTab bridge={bridge} item={item} setup={setup} full={full} onOpenAgent={onOpenAgent} focus={notesOf} />
                 ) : shown === "Checks" ? (
-                  <ChecksTab bridge={bridge} item={item} setup={setup} full={full} />
+                  <ChecksTab bridge={bridge} item={item} setup={setup} full={full} focus={checksOf} />
                 ) : shown === "Log" ? (
                   <LogTab bridge={bridge} item={item} usage={usage} setup={setup} full={full} focus={logOf} />
                 ) : change !== undefined ? (

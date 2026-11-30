@@ -1,0 +1,40 @@
+/* A small data table (ui/Table.tsx): hairline rows, muted column headings, cells that keep their words together. */
+.ui-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ui-table {
+  border-collapse: collapse;
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.ui-table-caption {
+  padding-bottom: var(--space-6);
+  text-align: left;
+  font-size: var(--text-xs);
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ui-table th,
+.ui-table td {
+  padding: var(--space-4) var(--space-14) var(--space-4) 0;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ui-table thead th {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ui-table tbody th {
+  font-weight: 400;
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  color: var(--text);
+}

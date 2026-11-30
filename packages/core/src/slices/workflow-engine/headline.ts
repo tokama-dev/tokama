@@ -1,16 +1,35 @@
 // The headline an agent writes at the end of its reply, and what the run loop makes of it. The
 // rule is added to the instructions of every agent step of a workflow; helpers and Tokama's own
 // steps never get it. Reading the block back is in summary.ts.
-import { MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, type Said } from "../../kernel/schemas/index.js";
+import { MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type Said } from "../../kernel/schemas/index.js";
 import type { ParsedHeadline } from "./summary.js";
+
+/**
+ * Which lines after the headline a step's agent is asked for besides the plan: MUST lines on a
+ * reviewer step, EVIDENCE and NEXT lines on the last step of a workflow that finishes with
+ * findings, a SINCE line on a step that edits (it is asked for from the second attempt on).
+ */
+export type BlockKind = "review" | "findings" | "whole" | undefined;
+
+const POINT_AND_READ = `
+POINT: <optional; up to ${MAX_POINTS} such lines, each at most ${MAX_POINT_CHARS} characters: what else the engineer must know, such as what is not done, what you assumed, what you are unsure about>
+READ: yes   <only when the engineer must read your full reply to use this work: a design, findings, a plan with choices>`;
 
 /** Added to an agent step's instructions; a reviewer's `VERDICT_RULE` comes after it, so the verdict stays the last line. */
 export const HEADLINE_RULE = `
 
 End your reply with this block, exactly in this form:
-HEADLINE: <one line, at most ${MAX_HEADLINE_CHARS} characters: the most important thing you did or found>
-POINT: <optional; up to ${MAX_POINTS} such lines, each at most ${MAX_POINT_CHARS} characters: what else the engineer must know, such as what is not done, what you assumed, what you are unsure about>
-READ: yes   <only when the engineer must read your full reply to use this work: a design, findings, a plan with choices>`;
+HEADLINE: <one line, at most ${MAX_HEADLINE_CHARS} characters: the most important thing you did or found>${POINT_AND_READ}`;
+
+/**
+ * Added in place of `HEADLINE_RULE` from the second attempt of a step that edits: the headline is
+ * about the whole change, whatever the earlier runs did, and one more line says what this run changed.
+ */
+export const WHOLE_RULE = `
+
+End your reply with this block, exactly in this form:
+HEADLINE: <one line, at most ${MAX_HEADLINE_CHARS} characters: what the whole change does now, for someone who has not seen the earlier runs>
+SINCE: <one line, at most ${MAX_SINCE_CHARS} characters: what you changed in this run, compared with the run before>${POINT_AND_READ}`;
 
 /**
  * Added after `HEADLINE_RULE` on a step you approve that a step follows: its reply is a plan the
@@ -89,11 +108,11 @@ export const isBlockLine = (line: string): boolean => labelOf(line)?.block === t
 // The labels of the lines after the headline (plan, review and findings), read with the same
 // tolerance as the block labels but apart from them: a prose line such as "- Risk: the cache" must
 // stay a line of the reply for the readers of `BLOCK_LABEL`.
-const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUST|EVIDENCE|NEXT)(?:\*\*|__)?\s*:([\s\S]*)$/i;
+const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUST|EVIDENCE|NEXT|SINCE)(?:\*\*|__)?\s*:([\s\S]*)$/i;
 
-export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT";
+export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT" | "SINCE";
 
-/** The label of a plan, review or findings line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`) and its plain value; undefined for any other line. */
+/** The label of a plan, review, findings or since line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`) and its plain value; undefined for any other line. */
 export function extraLabelOf(line: string): { label: ExtraLabel; value: string } | undefined {
   const match = EXTRA_LABEL.exec(line);
   return match === null ? undefined : { label: match[1]!.toUpperCase() as ExtraLabel, value: plain(match[2]!) };
@@ -116,6 +135,8 @@ export interface ReadContext {
   readonly planAsked?: boolean;
   /** The step is a reviewer step and was told to write MUST lines (`MUST_RULE`). */
   readonly reviewAsked?: boolean;
+  /** The attempt was told to write a SINCE line and a headline about the whole change (`WHOLE_RULE`). */
+  readonly sinceAsked?: boolean;
   /** The step is the last of a findings workflow and was told to write EVIDENCE and NEXT lines (`FINDINGS_RULE`). */
   readonly findingsAsked?: boolean;
 }
@@ -158,6 +179,8 @@ export function saidOf(parsed: ParsedHeadline | undefined, context: ReadContext)
     morePoints: parsed.morePoints,
     bodyBytes: parsed.bodyBytes,
     ...(mustRead && { readMinutes: readMinutesOf(parsed.words) }),
+    // Asked for: a reply without the line says the agent left it out.
+    ...(context.sinceAsked === true && parsed.source === "headline" && parsed.since !== undefined && { since: parsed.since }),
     ...(context.noChangeOffered === true && parsed.noChange && { noChange: true as const }),
     // Asked for and nothing changed: an empty summary says the agent left the block out.
     ...(context.planAsked === true && context.approvesText && { plan: parsed.plan }),
