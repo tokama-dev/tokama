@@ -1,4 +1,4 @@
-import { chmodSync,existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync,existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -761,6 +761,56 @@ describe("API on a real repo", () => {
     expect(value(await git.catBlob(repo, tree, "a.txt", 3))).toEqual({ text: "two", cut: true });
     expect(await git.catBlob(repo, tree, "missing.txt", 1000)).toMatchObject({ ok: false });
     expect(await git.catBlob(repo, "--output=x", "a.txt", 1000)).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+  });
+
+  it("catBlob fails for a folder and a nested-repo entry, gives the text of a symlink without following it, and runs no filter or textconv driver", SLOW, async () => {
+    const inner = join(repo, "inner");
+    mkdirSync(inner);
+    await plain(inner, "init", "-q", "-b", "main");
+    await plain(inner, "config", "user.name", "Test");
+    await plain(inner, "config", "user.email", "test@example.com");
+    write(join(inner, "f"), "1\n");
+    await plain(inner, "add", "-A");
+    await plain(inner, "commit", "-q", "-m", "1");
+    mkdirSync(join(repo, "dir"));
+    write(join(repo, "dir", "b.txt"), "b\n");
+    symlinkSync("/etc/hosts", join(repo, "link"));
+    write(join(repo, "c.dat"), "plain\n");
+    write(join(repo, ".gitattributes"), "c.dat filter=evil diff=evil\n");
+    await plain(repo, "config", "filter.evil.smudge", trap("blob-smudge"));
+    await plain(repo, "config", "filter.evil.clean", trap("blob-clean"));
+    await plain(repo, "config", "diff.evil.textconv", trap("blob-textconv"));
+    clearMarker("blob-clean");
+    // `add` itself would run the clean filter; the tree is built with the filter off, as plain data.
+    await plain(repo, "-c", "filter.evil.clean=cat", "add", "-A");
+    const tree = value(await git.writeTree(repo));
+    clearMarker("blob-clean");
+    expect(await git.catBlob(repo, tree, "dir", 1000)).toMatchObject({ ok: false });
+    expect(await git.catBlob(repo, tree, "inner", 1000)).toMatchObject({ ok: false });
+    expect(value(await git.catBlob(repo, tree, "link", 1000))).toEqual({ text: "/etc/hosts", cut: false });
+    expect(value(await git.catBlob(repo, tree, "c.dat", 1000))).toEqual({ text: "plain\n", cut: false });
+    for (const name of ["blob-smudge", "blob-clean", "blob-textconv"]) expect(ran(name), name).toBe(false);
+  });
+
+  it("diffPatch writes an empty context line with its leading space, whatever diff.suppressBlankEmpty says, and can be limited to paths", SLOW, async () => {
+    write(join(repo, "a.txt"), "one\n\ntwo\n");
+    write(join(repo, "b.txt"), "x\n");
+    value(await git.addAll(repo));
+    await plain(repo, "commit", "-q", "-m", "more");
+    const from = value(await git.revParse(repo, "HEAD^{tree}"));
+    write(join(repo, "a.txt"), "one\n\ntwo\nthree\n");
+    write(join(repo, "b.txt"), "y\n");
+    value(await git.addAll(repo));
+    const tree = value(await git.writeTree(repo));
+    await plain(repo, "config", "diff.suppressBlankEmpty", "true");
+    const all = value(await git.diffPatch(repo, from, tree, 100_000)).text;
+    expect(all.split("\n")).toContain(" ");
+    expect(all).toContain("diff --git a/b.txt b/b.txt");
+    const only = value(await git.diffPatch(repo, from, tree, 100_000, ["b.txt"])).text;
+    expect(only).toContain("diff --git a/b.txt b/b.txt");
+    expect(only).not.toContain("a.txt");
+    // A pathspec is taken as a literal name: a star or a magic prefix selects nothing else.
+    expect(value(await git.diffPatch(repo, from, tree, 100_000, ["*.txt"])).text).toBe("");
   });
 
   it("tree diffs list a changed nested-repo pointer whatever the submodule-ignore settings say", SLOW, async () => {

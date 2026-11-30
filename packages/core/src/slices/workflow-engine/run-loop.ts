@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
 import { appendTextSync, isThere, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
-import type { Git } from "../../kernel/git/index.js";
+import type { DiffEntry, Git } from "../../kernel/git/index.js";
 import type { AgentRuntime, ToolLimits } from "../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
@@ -25,6 +25,7 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   CallIdSchema,
   DecisionIdSchema,
+  DIFF_LIMITS,
   MAX_NOTE_CHARS,
   MAX_STEP_OUTPUT_BYTES,
   newId,
@@ -62,6 +63,7 @@ import {
   type RunFailure,
   type SetupFailed,
   terminalText,
+  type TreeDiff,
 } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, Repo } from "../config/index.js";
@@ -84,6 +86,7 @@ import {
   readCopyPath,
   removeItemFolder,
   removeReadCopy,
+  buildDiff,
   stageItem,
   treeDiff,
   worktreePath,
@@ -1348,9 +1351,15 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   /** The change between two trees, cut to the files of one flag when `flag` is given. */
   const diffOf = async (item: StoredItem, dir: string, from: string, to: string, flag: FlagKind | undefined) => {
-    const diff = await treeDiff(git, dir, from, to);
-    if (flag === undefined || !diff.ok) return diff;
-    return filterByFlag(git, dir, from, to, diff.value, flag, { planFiles: approvedPlanFiles(item.steps) });
+    if (flag === undefined) return treeDiff(git, dir, from, to);
+    // The patch is asked for the flagged files only, so a large change does not use the size limits up before them.
+    const build = async (entries: readonly DiffEntry[]): Promise<Result<TreeDiff, { message: string }>> => {
+      if (entries.length === 0) return ok({ files: [], moreFiles: 0, cut: false });
+      const paths = entries.flatMap((entry) => (entry.oldPath === undefined ? [entry.path] : [entry.oldPath, entry.path]));
+      const patch = await git.diffPatch(dir, from, to, DIFF_LIMITS.patchBytes, paths);
+      return patch.ok ? ok(buildDiff(entries, patch.value)) : err({ message: patch.error.message });
+    };
+    return filterByFlag(git, dir, from, to, flag, build, { planFiles: approvedPlanFiles(item.steps) });
   };
 
   /**
@@ -1375,7 +1384,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!baseTree.ok) return fail(`Cannot read the base commit's tree: ${baseTree.error.message}`);
     const unchanged = staged.value === baseTree.value;
     const shown = unchanged ? 0 : Math.max(1, files.value.length);
-    const change = unchanged ? { files: 0 } : { ...(await summarizeChange(git, worktree.path, worktree.baseCommit, files.value, staged.value, { planFiles: approvedPlanFiles(item.steps) })), files: shown };
+    const change = unchanged ? { files: 0 } : { ...(await summarizeChange(git, worktree.path, worktree.baseCommit, files.value, staged.value, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) })), files: shown };
     const changed = files.value.length === 0 ? "files the file list cannot show" : `${files.value.length} file${files.value.length === 1 ? "" : "s"}`;
     // Approve ends the item with a commit when this is the last step and the workflow commits.
     const commits = ctx.workflow.steps.at(-1)?.id === step.id && ctx.workflow.finish.includes("commit");
@@ -1677,7 +1686,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
 
     const done = async (commit: string): Promise<Next> => {
-      const change = await readChange(git, worktree.path, worktree.baseCommit, commit, { planFiles: approvedPlanFiles(item.steps) });
+      const change = await readChange(git, worktree.path, worktree.baseCommit, commit, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) });
       append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`Committed ${commit.slice(0, 12)} on ${worktree.branch}.`), commits: [{ repoId: ctx.repo.id, commit }], change, tree }]);
       return WAIT;
     };

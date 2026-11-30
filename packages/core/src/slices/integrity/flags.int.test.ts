@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createGit, type Git } from "../../kernel/git/index.js";
+import { createGit, type DiffEntry, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import type { TreeDiff } from "../../kernel/schemas/index.js";
 import { filterByFlag, readChange, summarizeChange } from "./index.js";
@@ -116,14 +116,67 @@ describe("flags of a real change", () => {
     write(join(repo, "src/other.ts"), "export const other = 1;\n");
     write(join(repo, ".github/workflows/ci.yml"), "on: pull_request\n");
     const tree = await stagedTree();
-    // The files a diff lists, without hunks: the filter reads the flags from the trees, not from the hunks.
-    const listed = value(await git.diffFiles(repo, base, tree));
-    const diff: TreeDiff = { files: listed.map((found) => ({ path: found.path, status: "modified", added: found.added, removed: found.removed, binary: false, hunks: [], cut: false })), moreFiles: 0, cut: false };
-    expect(diff.files.map((file) => file.path)).toEqual([".github/workflows/ci.yml", "src/other.ts", "src/total.ts"]);
-    const lines = value(await filterByFlag(git, repo, base, tree, diff, "checks_off"));
+    const lines = value(await filterByFlag(git, repo, base, tree, "checks_off", withoutHunks));
     expect(lines.files.map((file) => [file.path, file.flagged])).toEqual([["src/total.ts", [2]]]);
-    const ci = value(await filterByFlag(git, repo, base, tree, diff, "ci"));
+    const ci = value(await filterByFlag(git, repo, base, tree, "ci", withoutHunks));
     expect(ci.files.map((file) => [file.path, file.flagged])).toEqual([[".github/workflows/ci.yml", undefined]]);
-    expect(value(await filterByFlag(git, repo, base, tree, diff, "tests_deleted"))).toEqual({ files: [], moreFiles: 0, cut: false });
+    expect(value(await filterByFlag(git, repo, base, tree, "tests_deleted", withoutHunks))).toEqual({ files: [], moreFiles: 0, cut: false });
+  });
+
+  it("a test or CI file renamed to another name is a deleted test and a CI change, and the filter finds the file", SLOW, async () => {
+    await plain(repo, "mv", "src/total.test.ts", "src/total.test.ts.disabled");
+    await plain(repo, "mv", ".github/workflows/ci.yml", "old-ci.yml.txt");
+    const tree = await stagedTree();
+    const summary = await summarizeChange(git, repo, base, value(await git.diffFiles(repo, base, tree)), tree);
+    expect(summary.flags).toEqual([
+      { kind: "tests_deleted", count: 1, paths: ["src/total.test.ts"], more: 0 },
+      { kind: "ci", count: 1, paths: [".github/workflows/ci.yml"], more: 0 },
+    ]);
+    expect(value(await filterByFlag(git, repo, base, tree, "tests_deleted", withoutHunks)).files.map((file) => file.path)).toEqual(["src/total.test.ts.disabled"]);
+  });
+
+  it("a new package in the 25th changed package.json is found", SLOW, async () => {
+    for (let i = 0; i < 25; i++) write(join(repo, `packages/p${i}/package.json`), JSON.stringify({ version: "1.0.0" }));
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "packages");
+    const from = await plain(repo, "rev-parse", "HEAD");
+    for (let i = 0; i < 25; i++) write(join(repo, `packages/p${i}/package.json`), JSON.stringify({ version: "1.0.1", ...(i === 24 && { dependencies: { "left-pad": "1.3.0" } }) }));
+    const tree = await stagedTree();
+    const summary = await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, tree)), tree);
+    expect(summary.flags?.find((flag) => flag.kind === "new_packages")).toMatchObject({ paths: ["packages/p24/package.json"], names: ["left-pad 1.3.0"] });
+    expect(summary.packagesScanned).toBeUndefined();
+  });
+
+  it("a file with a -diff attribute is not scanned, and the summary says so; the changed .gitattributes is flagged", SLOW, async () => {
+    write(join(repo, ".gitattributes"), "src/gen/** -diff\n");
+    write(join(repo, "src/gen/x.ts"), "export const x = 1;\n");
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "generated");
+    const from = await plain(repo, "rev-parse", "HEAD");
+    write(join(repo, "src/gen/x.ts"), "// @ts-ignore\nexport const x = 2;\n");
+    const tree = await stagedTree();
+    const hidden = await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, tree)), tree);
+    expect(hidden).toMatchObject({ flags: [], linesScanned: false });
+    write(join(repo, ".gitattributes"), "");
+    const changed = await stagedTree();
+    expect((await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, changed)), changed)).flags?.map((flag) => flag.kind)).toEqual(["checks_off", "git_attributes"]);
+  });
+
+  it("numbers the flagged line right when git is set to write an empty context line without its space", SLOW, async () => {
+    write(join(repo, "src/total.ts"), "a\n\nb\n\nc\nd\ne\n");
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "lines");
+    const from = await plain(repo, "rev-parse", "HEAD");
+    await plain(repo, "config", "diff.suppressBlankEmpty", "true");
+    write(join(repo, "src/total.ts"), "a\n\nb\n\nc // @ts-ignore\nd\ne\n");
+    const tree = await stagedTree();
+    const lines = value(await filterByFlag(git, repo, from, tree, "checks_off", withoutHunks));
+    expect(lines.files.map((file) => [file.path, file.flagged])).toEqual([["src/total.ts", [5]]]);
   });
 });
+
+/** The files an `entries` list gives, without hunks: the filter reads the flags from the trees, not from the hunks. */
+const withoutHunks = async (entries: readonly DiffEntry[]) => {
+  const files = entries.map((found): TreeDiff["files"][number] => ({ path: found.path, status: "modified", added: found.added, removed: found.removed, binary: false, hunks: [], cut: false }));
+  return { ok: true, value: { files, moreFiles: 0, cut: false } } as const;
+};

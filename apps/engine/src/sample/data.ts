@@ -5,8 +5,30 @@
 import type { AgentAccess, CliHealth, FlagKind } from "@tokama/core";
 import { agentTool } from "../real/clis.js";
 
-/** The files of the sample diffs that a flag counts, for a diff query that asks for one flag; a flag not listed counts none. */
-export const sampleFlagFiles: Partial<Record<FlagKind, readonly string[]>> = { tests_edited: ["src/sync/worker.test.ts"] };
+/**
+ * The files of the sample diffs that a flag counts, for a diff query that asks for one flag; a flag
+ * not listed counts none. A line flag lists the numbers of its flagged lines in each file, a file flag `null`.
+ */
+export const sampleFlagFiles: Partial<Record<FlagKind, Readonly<Record<string, readonly number[] | null>>>> = {
+  checks_off: { "src/sync/worker.ts": [45] },
+  tests_skipped: { "src/sync/worker.test.ts": [94] },
+  tests_edited: { "src/sync/worker.test.ts": null },
+  outside_plan: { "docs/sync-dashboard.png": null, "fixtures/warehouses.json": null },
+};
+
+/** What the Quick change item's waiting change comes to: four flags, on the files of `sampleDiff`. */
+export const quickChangeSummary = {
+  files: 4,
+  added: 1214,
+  removed: 311,
+  touches: [{ kind: "tests_edited", files: 1 }],
+  flags: [
+    { kind: "checks_off", count: 1, paths: ["src/sync/worker.ts"], more: 0 },
+    { kind: "tests_skipped", count: 1, paths: ["src/sync/worker.test.ts"], more: 0 },
+    { kind: "tests_edited", count: 1, paths: ["src/sync/worker.test.ts"], more: 0 },
+    { kind: "outside_plan", count: 2, paths: ["docs/sync-dashboard.png", "fixtures/warehouses.json"], more: 0 },
+  ],
+};
 
 export const DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6c";
 /** The Quick change item's question: approve the diff it shows. */
@@ -812,6 +834,7 @@ function rawItems(now: number): RawItem[] {
       state: "needs_you",
       createdAt: ago(now, 9),
       cardLine: "Commit this change?",
+      change: quickChangeSummary,
       decision: {
         id: DIFF_DECISION_ID,
         askedAt: ago(now, 7),
@@ -1201,19 +1224,20 @@ export const sampleDiff = {
     {
       path: "src/sync/worker.ts",
       status: "modified",
-      added: 2,
+      added: 3,
       removed: 1,
       binary: false,
       cut: false,
       hunks: [
         {
-          header: "@@ -41,7 +41,8 @@ export async function syncWarehouse(warehouse: Warehouse) {",
+          header: "@@ -41,7 +41,9 @@ export async function syncWarehouse(warehouse: Warehouse) {",
           lines: [
             "   try {",
             "     await pushStock(warehouse);",
             "   } catch (error) {",
             '-    log.error("inventory sync failed", { error });',
             '+    log.error("inventory sync failed", { error, warehouseId: warehouse.id });',
+            "+    // eslint-disable-next-line @typescript-eslint/no-unsafe-argument",
             "+    metrics.increment(\"sync.failed\", { warehouse: warehouse.id });",
             "     throw error;",
             "   }",
@@ -1225,13 +1249,13 @@ export const sampleDiff = {
     {
       path: "src/sync/worker.test.ts",
       status: "modified",
-      added: 6,
+      added: 7,
       removed: 0,
       binary: false,
       cut: false,
       hunks: [
         {
-          header: "@@ -88,3 +88,9 @@ describe(\"syncWarehouse\", () => {",
+          header: "@@ -88,3 +88,10 @@ describe(\"syncWarehouse\", () => {",
           lines: [
             "   });",
             "+",
@@ -1239,6 +1263,7 @@ export const sampleDiff = {
             "+    await expect(syncWarehouse(failing)).rejects.toThrow();",
             '+    expect(log.error).toHaveBeenCalledWith("inventory sync failed", expect.objectContaining({ warehouseId: "wh-7" }));',
             "+  });",
+            '+  it.skip("retries the push before it logs", () => {});',
             " });",
           ],
         },

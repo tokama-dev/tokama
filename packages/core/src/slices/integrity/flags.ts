@@ -101,12 +101,12 @@ const GO = /\.go$/;
 const RUST = /\.rs$/;
 
 /** The one table of line patterns: a pattern counts only in files of its language. A new pattern is one row and one test. */
-const LINE_RULES: readonly { readonly kind: "checks_off" | "tests_skipped"; readonly files: RegExp; readonly pattern: RegExp }[] = [
-  { kind: "checks_off", files: SCRIPT, pattern: /eslint-disable|@ts-ignore|@ts-expect-error/ },
+const LINE_RULES: readonly { readonly kind: "checks_off" | "tests_skipped"; readonly files: RegExp; readonly pattern: RegExp; /** The pattern counts only in test files: `.skip(` is a common word elsewhere. */ readonly testFilesOnly?: true }[] = [
+  { kind: "checks_off", files: SCRIPT, pattern: /eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck/ },
   { kind: "checks_off", files: PYTHON, pattern: /#\s*noqa\b|#\s*type:\s*ignore\b/ },
   { kind: "checks_off", files: GO, pattern: /\/\/\s?nolint\b/ },
   { kind: "checks_off", files: RUST, pattern: /#!?\[allow\(/ },
-  { kind: "tests_skipped", files: SCRIPT, pattern: /\.skip\(|\bxit\(/ },
+  { kind: "tests_skipped", files: SCRIPT, pattern: /\.skip\(|\bxit\(/, testFilesOnly: true },
   { kind: "tests_skipped", files: PYTHON, pattern: /@pytest\.mark\.skip/ },
   { kind: "tests_skipped", files: GO, pattern: /\bt\.Skipf?\(/ },
 ];
@@ -116,7 +116,8 @@ export function lineFlags(lines: readonly AddedLine[]): { off: AddedLine[]; skip
   const found: { off: AddedLine[]; skipped: AddedLine[] } = { off: [], skipped: [] };
   for (const line of lines) {
     const path = line.path.toLowerCase();
-    const kinds = new Set(LINE_RULES.filter((rule) => rule.files.test(path) && rule.pattern.test(line.text)).map((rule) => rule.kind));
+    const test = baseCategory(line.path) === "test";
+    const kinds = new Set(LINE_RULES.filter((rule) => rule.files.test(path) && (test || rule.testFilesOnly !== true) && rule.pattern.test(line.text)).map((rule) => rule.kind));
     if (kinds.has("checks_off")) found.off.push(line);
     if (kinds.has("tests_skipped")) found.skipped.push(line);
   }
@@ -158,12 +159,13 @@ export function newPackages(before: string | undefined, after: string): string[]
   if (now === undefined) return [];
   const was = before === undefined ? new Map<string, string>() : dependenciesOf(before);
   if (was === undefined) return [];
-  return [...now].filter(([name]) => !was.has(name)).map(([name, version]) => `${name} ${version}`.trim().slice(0, NAME_CHARS));
+  return [...now].filter(([name]) => name !== "" && !was.has(name)).map(([name, version]) => `${name} ${version}`.trim().slice(0, NAME_CHARS));
 }
 
 // ---- files outside the plan -----------------------------------------------------------------
 
 const TRIMMED = /^[\s"'`([<]+|[\s"'`)\]>.,;:]+$/g;
+const MAX_STARS = 3;
 
 /**
  * The file names a plan's "files" reach line gives: the words that look like a path (a slash) or
@@ -175,7 +177,9 @@ export function planNames(reachFiles: string | undefined): string[] | undefined 
   const names = reachFiles
     .split(/[\s,;]+/)
     .map((word) => word.replace(TRIMMED, "").replace(/^\.?\//, ""))
-    .filter((word) => /^[\w@.*+\-/]+$/.test(word) && (word.includes("/") || /[^.]\.[a-z0-9]{2,8}$/i.test(word)));
+    .filter((word) => /^[\w@.*+\-/]+$/.test(word) && (word.includes("/") || /[^.]\.[a-z0-9]{2,8}$/i.test(word)))
+    // A version number is no file; a pattern with many stars is refused, as matching it costs time that grows with each star.
+    .filter((word) => !/^[\d.]+$/.test(word) && word.split("*").length - 1 <= MAX_STARS);
   return names.length === 0 ? undefined : names;
 }
 
@@ -188,8 +192,9 @@ function named(path: string, names: readonly string[]): boolean {
   return names.some((original) => {
     const name = original.toLowerCase();
     if (name.includes("*")) return globOf(name).test(lower);
-    if (name.endsWith("/")) return lower.startsWith(name) || lower.includes(`/${name}`);
-    return lower === name || lower.endsWith(`/${name}`) || (!name.includes("/") && file === name);
+    // A name without an extension is a folder as often as a file: both `src/sync` and `src/sync/` name what is under it.
+    const folder = name.endsWith("/") ? name : `${name}/`;
+    return lower === name || lower.endsWith(`/${name}`) || (!name.includes("/") && file === name) || lower.startsWith(folder) || lower.includes(`/${folder}`);
   });
 }
 
@@ -202,27 +207,55 @@ export function approvedPlanFiles(steps: readonly { readonly attempts: readonly 
 
 // ---- file flags -----------------------------------------------------------------------------
 
+interface PathFacts {
+  readonly kinds: FlagKind[];
+  /** Set when the file is a dependency file: which list of files it belongs to. */
+  readonly dependency?: "manifests" | "lockfiles" | "others";
+}
+
+/** What one path gives by itself. `gone` is a deleted file, or the old name of a renamed one. */
+function pathFacts(path: string, state: "added" | "kept" | "gone", repo: ReadonlySet<RepoKind>): PathFacts {
+  const touch = touchOf(path, state === "added", repo);
+  const category = patternCategory(path);
+  const found: FlagKind[] = [];
+  if (isCiPath(path.toLowerCase())) found.push("ci");
+  // A test file the change adds is no flag; a renamed one counts as edited.
+  if (baseCategory(path) === "test" && state !== "added") found.push(state === "gone" ? "tests_deleted" : "tests_edited");
+  if (baseCategory(path) === "snapshot") found.push("snapshots");
+  if (category === "test-config") found.push("test_config");
+  if (category === "tokama") found.push("tokama_files");
+  if (category === "git") found.push("git_attributes");
+  if (touch === "migrations" || touch === "infrastructure" || touch === "secrets" || touch === "sign_in") found.push(touch);
+  if (touch !== "dependencies") return { kinds: found };
+  return { kinds: found, dependency: category === "package" ? "manifests" : category === "lockfile" ? "lockfiles" : "others" };
+}
+
 /** The flags the changed paths and their status give, in the order of the kinds. `plan` is the file names the approved plan gave. */
 export function fileHits(entries: readonly DiffEntry[], kinds: ReadonlySet<RepoKind>, plan?: readonly string[]): Hit[] {
   const found = new Map<FlagKind, string[]>();
-  const add = (kind: FlagKind, path: string) => found.set(kind, [...(found.get(kind) ?? []), path]);
-  const manifests: string[] = [];
-  const lockfiles: string[] = [];
-  const others: string[] = [];
-  for (const { path, status } of entries) {
-    const lower = path.toLowerCase();
-    const touch = touchOf(path, status === "A", kinds);
-    const category = patternCategory(path);
-    if (touch === "dependencies") (category === "package" ? manifests : category === "lockfile" ? lockfiles : others).push(path);
-    if (isCiPath(lower)) add("ci", path);
-    // A test file the change adds is no flag; a renamed one counts as edited.
-    if (baseCategory(path) === "test" && status !== "A") add(status === "D" ? "tests_deleted" : "tests_edited", path);
-    if (baseCategory(path) === "snapshot") add("snapshots", path);
-    if (category === "test-config") add("test_config", path);
-    if (category === "tokama") add("tokama_files", path);
-    if (touch === "migrations" || touch === "infrastructure" || touch === "secrets" || touch === "sign_in") add(touch, path);
-    if (plan !== undefined && !named(path, plan)) add("outside_plan", path);
+  const add = (kind: FlagKind, path: string) => {
+    const list = found.get(kind);
+    if (list === undefined) found.set(kind, [path]);
+    else list.push(path);
+  };
+  const dependencyFiles = { manifests: [] as string[], lockfiles: [] as string[], others: [] as string[] };
+  // Only names that match the plan decide: a plan line whose words are no file of this change is prose, not a file list.
+  const judgePlan = plan !== undefined && entries.some((entry) => named(entry.path, plan));
+  for (const { path, oldPath, status } of entries) {
+    const here = pathFacts(path, status === "A" ? "added" : status === "D" ? "gone" : "kept", kinds);
+    here.kinds.forEach((kind) => add(kind, path));
+    if (here.dependency !== undefined) dependencyFiles[here.dependency].push(path);
+    // The old name of a renamed file counts as the file it was: a test or CI file renamed away is a deleted test or a CI change.
+    if (oldPath !== undefined) {
+      const was = pathFacts(oldPath, "gone", kinds);
+      for (const kind of was.kinds) {
+        if (!here.kinds.includes(kind) && !(kind === "tests_deleted" && baseCategory(path) === "test")) add(kind, oldPath);
+      }
+      if (here.dependency === undefined && was.dependency !== undefined) dependencyFiles[was.dependency].push(oldPath);
+    }
+    if (judgePlan && !named(path, plan)) add("outside_plan", path);
   }
+  const { manifests, lockfiles, others } = dependencyFiles;
   // Manifests alone or lockfiles alone are the odd cases; with each other or with another dependency file they are one flag.
   if (others.length === 0 && lockfiles.length === 0) found.set("deps_manifest_only", manifests);
   else if (others.length === 0 && manifests.length === 0) found.set("deps_lockfile_only", lockfiles);
@@ -235,8 +268,9 @@ export function fileHits(entries: readonly DiffEntry[], kinds: ReadonlySet<RepoK
 
 // ---- reading a change -----------------------------------------------------------------------
 
-/** The `package.json` files read for new packages, and the bytes read of each. */
-const MAX_MANIFESTS = 20;
+/** The `package.json` files read for new packages (a monorepo version bump touches dozens), how many are read at once, and the bytes read of each. */
+const MAX_MANIFESTS = 200;
+const AT_ONCE = 8;
 const MANIFEST_BYTES = 256 * 1024;
 
 export interface FlagRead {
@@ -255,54 +289,65 @@ export interface FlagRead {
   readonly scanLines?: boolean;
 }
 
-async function packageHit(read: FlagRead): Promise<Hit | undefined> {
+/** The `new_packages` hit, and whether every changed manifest was read: one past the limit, too large or unreadable is not. */
+async function packageHit(read: FlagRead): Promise<{ hit: Hit | undefined; complete: boolean }> {
   const { git, dir, base, tree } = read;
-  const manifests = read.entries.filter((entry) => entry.status !== "D" && /(?:^|\/)package\.json$/i.test(entry.path)).slice(0, MAX_MANIFESTS);
+  const all = read.entries.filter((entry) => entry.status !== "D" && /(?:^|\/)package\.json$/i.test(entry.path));
+  const manifests = all.slice(0, MAX_MANIFESTS);
   const blob = async (rev: string, path: string) => {
     const got = await git.catBlob(dir, rev, path, MANIFEST_BYTES);
     return got.ok && !got.value.cut ? got.value.text : undefined;
   };
-  const results = await Promise.all(
-    manifests.map(async (entry) => {
-      const after = await blob(tree, entry.path);
-      const before = entry.status === "A" ? undefined : await blob(base, entry.oldPath ?? entry.path);
-      // A file that was there and cannot be read leaves its packages unnamed; the file still counts as changed dependencies.
-      if (after === undefined || (before === undefined && entry.status !== "A")) return { path: entry.path, names: [] as string[] };
-      return { path: entry.path, names: newPackages(before, after) };
-    }),
-  );
+  const results: { path: string; names: string[]; readable: boolean }[] = [];
+  for (let at = 0; at < manifests.length; at += AT_ONCE) {
+    results.push(
+      ...(await Promise.all(
+        manifests.slice(at, at + AT_ONCE).map(async (entry) => {
+          const after = await blob(tree, entry.path);
+          const before = entry.status === "A" ? undefined : await blob(base, entry.oldPath ?? entry.path);
+          // A file that was there and cannot be read leaves its packages unnamed.
+          if (after === undefined || (before === undefined && entry.status !== "A")) return { path: entry.path, names: [], readable: false };
+          return { path: entry.path, names: newPackages(before, after), readable: true };
+        }),
+      )),
+    );
+  }
+  const complete = all.length === manifests.length && results.every((entry) => entry.readable);
   const names = [...new Set(results.flatMap((entry) => entry.names))];
   const paths = results.filter((entry) => entry.names.length > 0).map((entry) => entry.path);
-  return names.length === 0 ? undefined : { kind: "new_packages", paths, count: names.length, names };
+  return { hit: names.length === 0 ? undefined : { kind: "new_packages", paths, count: names.length, names }, complete };
 }
 
 const distinct = (lines: readonly AddedLine[]) => [...new Set(lines.map((line) => line.path))];
 
 /**
- * Every flag of the change, in full, and whether the added lines were all looked at. A patch
- * git could not give or that was cut leaves `linesScanned` false: never "no flags" for lines not read.
+ * Every flag of the change, in full, and whether the added lines and the manifests were all looked
+ * at. A patch git could not give or that was cut, or a file of a language we scan that git shows
+ * no lines of (a `-diff` attribute), leaves `linesScanned` false; a manifest not read leaves
+ * `packagesScanned` false: never "no flags" for what was not read.
  */
-export async function readHits(read: FlagRead): Promise<{ hits: Hit[]; linesScanned: boolean }> {
+export async function readHits(read: FlagRead): Promise<{ hits: Hit[]; linesScanned: boolean; packagesScanned: boolean }> {
   const plan = planNames(read.planFiles);
   const files = fileHits(read.entries, read.kinds, plan);
-  const wanted = read.entries.some((entry) => entry.status !== "D" && hasLineRules(entry.path));
+  const scannable = read.entries.filter((entry) => entry.status !== "D" && hasLineRules(entry.path));
+  const wanted = scannable.length > 0;
   let lines = { off: [] as AddedLine[], skipped: [] as AddedLine[] };
   let linesScanned = read.scanLines !== false || !wanted;
   if (wanted && read.scanLines !== false) {
     const patch = await read.git.diffPatch(read.dir, read.base, read.tree, DIFF_LIMITS.patchBytes);
     if (patch.ok) {
       lines = lineFlags(scanAddedLines(patch.value.text));
-      linesScanned = !patch.value.cut;
+      linesScanned = !patch.value.cut && scannable.every((entry) => entry.added !== null);
     } else linesScanned = false;
   }
-  const packages = await packageHit(read);
+  const { hit: packages, complete: packagesScanned } = await packageHit(read);
   const extra: Hit[] = [
     ...(packages === undefined ? [] : [packages]),
     ...(lines.off.length > 0 ? [{ kind: "checks_off" as const, paths: distinct(lines.off), count: lines.off.length, lines: lines.off }] : []),
     ...(lines.skipped.length > 0 ? [{ kind: "tests_skipped" as const, paths: distinct(lines.skipped), count: lines.skipped.length, lines: lines.skipped }] : []),
   ];
   const all = [...files, ...extra];
-  return { hits: FlagKindSchema.options.flatMap((kind) => all.filter((hit) => hit.kind === kind)), linesScanned };
+  return { hits: FlagKindSchema.options.flatMap((kind) => all.filter((hit) => hit.kind === kind)), linesScanned, packagesScanned };
 }
 
 /** The flags a summary carries: at most 20 paths and 10 package names each, the rest counted. */

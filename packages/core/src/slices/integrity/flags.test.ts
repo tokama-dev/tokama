@@ -64,6 +64,62 @@ describe("file flags: one case per kind", () => {
     expect(outside(["total.ts"])).toEqual(["src/auth/session.ts", "docs/README.md", "src/auth/deep/x.ts", "src/ui/button.tsx", "src/ui/card.css"]);
     expect(outside(["src/**/*.ts"]).includes("src/auth/deep/x.ts")).toBe(false);
   });
+
+  it("a test or CI file renamed to another name counts as the file it was", () => {
+    const hits = fileHits([entry("src/total.test.ts.disabled", "R", "src/total.test.ts"), entry("old/ci.yml.txt", "R", ".github/workflows/ci.yml")], NODE);
+    expect(hits.map((hit) => [hit.kind, ...hit.paths])).toEqual([
+      ["tests_deleted", "src/total.test.ts"],
+      ["ci", ".github/workflows/ci.yml"],
+    ]);
+    // Moved to a name of the same kind, the file is edited, or still CI: no deletion.
+    expect(kindsOf([entry("src/sum.test.ts", "R", "src/total.test.ts"), entry(".github/workflows/build.yml", "R", ".github/workflows/ci.yml")])).toEqual(["ci", "tests_edited"]);
+    expect(fileHits([entry(".github/workflows/build.yml", "R", ".github/workflows/ci.yml")], NODE)[0]?.paths).toEqual([".github/workflows/build.yml"]);
+    // A snapshot or a dependency file renamed away is still that kind.
+    expect(kindsOf([entry("snap.txt", "R", "src/__snapshots__/a.test.ts.snap"), entry("package.json.bak", "R", "package.json")])).toEqual(["deps_manifest_only", "snapshots"]);
+  });
+
+  it("a changed .gitattributes is a flag: it can switch off the diff of a file", () => {
+    expect(kindsOf([entry(".gitattributes")])).toEqual(["git_attributes"]);
+    expect(kindsOf([entry("packages/web/.gitattributes", "A")])).toEqual(["git_attributes"]);
+  });
+
+  it("finds a large change's flags in time: the lists are not copied for each file", () => {
+    const entries = Array.from({ length: 40_000 }, (_, i) => entry(`node_modules/p${i}/index.ts`, "A"));
+    const started = Date.now();
+    const hits = fileHits(entries, NODE, ["src/a.ts", "node_modules/p0/index.ts"]);
+    expect(hits.find((hit) => hit.kind === "outside_plan")?.count).toBe(39_999);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe("plan text that is not a file list", () => {
+  const entries = [entry("src/sync/worker.ts"), entry("src/sync/queue.ts")];
+  const outside = (plan: string) => fileHits(entries, NODE, planNames(plan)).filter((hit) => hit.kind === "outside_plan").flatMap((hit) => hit.paths);
+
+  it.each(["src/sync", "all of src/sync (worker, queue)", "src/sync/", "src/sync/*.ts", "src/sync/worker.ts (edit), queue.ts (edit)", "./src/sync/worker.ts, src/sync/queue.ts"])("%s: no file is outside", (plan) => {
+    expect(outside(plan)).toEqual([]);
+  });
+
+  it.each(["N/A", "the sync worker and/or queue", "Node.js files in sync", "TypeScript 5.9.30 config", "see v2.1.0 and 3.0"])("%s: gives no flag, the words are no file of this change", (plan) => {
+    expect(outside(plan)).toEqual([]);
+  });
+
+  it("still flags the file the plan did not name when another file is named", () => {
+    expect(outside("src/sync/worker.ts")).toEqual(["src/sync/queue.ts"]);
+  });
+
+  it("keeps no version number as a name", () => {
+    expect(planNames("TypeScript 5.9.30 and 3.0")).toBeUndefined();
+  });
+
+  it("refuses a pattern with many stars, so matching it cannot hold the engine", () => {
+    expect(planNames("*a*a*a*a*a*a.ts")).toBeUndefined();
+    const long = [entry(`src/${"a".repeat(120)}c`)];
+    const started = Date.now();
+    expect(fileHits(long, NODE, planNames("*a*a*a*a*a*a.ts"))).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(planNames("src/*.ts")).toEqual(["src/*.ts"]);
+  });
 });
 
 describe("planNames", () => {
@@ -167,6 +223,14 @@ describe("lineFlags", () => {
     expect(skipped("src/a.ts", "const exit = 1; // taxit(")).toBe(false);
   });
 
+  it("counts `.skip(` only in test files, as it is a common word in other code; `@ts-nocheck` switches checks off", () => {
+    expect(skipped("src/cursor.ts", "const page = cursor.skip(20);")).toBe(false);
+    expect(skipped("src/stream.ts", "source.pipe(skip(2));")).toBe(false);
+    expect(skipped("src/a.test.ts", "it.skip('a', f);")).toBe(true);
+    expect(skipped("src/__tests__/helper.ts", "it.skip('a', f);")).toBe(true);
+    expect(off("src/a.ts", "// @ts-nocheck")).toBe(true);
+  });
+
   it("counts a line once per kind and sorts lines into the two kinds", () => {
     const found = lineFlags([added("a.test.ts", "it.skip('x', () => { /* eslint-disable */ });"), added("a.ts", "const ok = 1;")]);
     expect(found.off).toHaveLength(1);
@@ -187,6 +251,10 @@ describe("newPackages", () => {
     const before = manifest({ dependencies: { express: "4.19.2" }, devDependencies: { vitest: "2.0.0" } });
     const after = manifest({ dependencies: { express: "5.0.0", vitest: "2.0.0" } });
     expect(newPackages(before, after)).toEqual([]);
+  });
+
+  it("names no package with an empty name: the summary would not be valid", () => {
+    expect(newPackages(manifest({}), manifest({ dependencies: { "": "", a: "1.0.0" } }))).toEqual(["a 1.0.0"]);
   });
 
   it("names every package of a new manifest, and none for a manifest that does not parse", () => {
@@ -252,6 +320,36 @@ describe("readHits", () => {
     expect(unread.hits.map((hit) => hit.kind)).toEqual(["deps_manifest_only"]);
   });
 
+  it("reads every changed package.json of a large monorepo change, up to the limit, and says when it did not", async () => {
+    const blobs: Record<string, string> = {};
+    const entries: DiffEntry[] = [];
+    for (let i = 0; i < 25; i++) {
+      const path = `packages/p${i}/package.json`;
+      blobs[`base:${path}`] = JSON.stringify({ version: "1.0.0", dependencies: {} });
+      blobs[`tree:${path}`] = JSON.stringify({ version: "1.0.1", dependencies: i === 24 ? { "left-pad": "1.3.0" } : {} });
+      entries.push(entry(path));
+    }
+    const found = await readHits(read(fake({ blobs }).git, entries));
+    expect(found.hits.find((hit) => hit.kind === "new_packages")).toMatchObject({ paths: ["packages/p24/package.json"], names: ["left-pad 1.3.0"] });
+    expect(found.packagesScanned).toBe(true);
+    const past = Array.from({ length: 201 }, (_, i) => entry(`p${i}/package.json`));
+    const all = Object.fromEntries(past.flatMap(({ path }) => [[`base:${path}`, "{}"], [`tree:${path}`, "{}"]]));
+    expect((await readHits(read(fake({ blobs: all }).git, past.slice(0, 200)))).packagesScanned).toBe(true);
+    expect((await readHits(read(fake({ blobs: all }).git, past))).packagesScanned).toBe(false);
+  });
+
+  it("says the packages were not all scanned when a manifest cannot be read, and not when none changed", async () => {
+    expect((await readHits(read(fake().git, [entry("package.json")]))).packagesScanned).toBe(false);
+    expect((await readHits(read(fake().git, [entry("src/a.ts")]))).packagesScanned).toBe(true);
+  });
+
+  it("says the lines were not all scanned for a file git shows no lines of (a `-diff` attribute)", async () => {
+    const hidden: DiffEntry = { status: "M", path: "src/gen/x.ts", added: null, removed: null };
+    const { hits, linesScanned } = await readHits(read(fake({ patch: "" }).git, [hidden]));
+    expect(linesScanned).toBe(false);
+    expect(hits).toEqual([]);
+  });
+
   it("names the packages of a new package.json, and reads no base side for it", async () => {
     const blobs = { "tree:package.json": JSON.stringify({ dependencies: { a: "1.0.0" } }) };
     const { hits } = await readHits(read(fake({ blobs }).git, [entry("package.json", "A")]));
@@ -281,14 +379,14 @@ describe("readHits", () => {
 
   it("uses the plan's files for outside_plan only when the plan named some", async () => {
     const { git } = fake();
-    expect((await readHits(read(git, [entry("README.md")], { planFiles: "src/total.ts" }))).hits.map((hit) => hit.kind)).toEqual(["outside_plan"]);
+    expect((await readHits(read(git, [entry("README.md"), entry("src/total.ts")], { planFiles: "src/total.ts" }))).hits.map((hit) => [hit.kind, ...hit.paths])).toEqual([["outside_plan", "README.md"]]);
     expect((await readHits(read(git, [entry("README.md")], { planFiles: "the total code" }))).hits).toEqual([]);
   });
 });
 
 describe("flagsOf", () => {
   it("cuts paths at 20 and package names at 10, and says how many files are left out", () => {
-    const entries = Array.from({ length: 21 }, (_, i) => entry(`src/f${i}.ts`));
+    const entries = [...Array.from({ length: 21 }, (_, i) => entry(`src/f${i}.ts`)), entry("src/none.ts")];
     const [flag] = flagsOf(fileHits(entries, NODE, ["src/none.ts"]));
     expect(flag).toMatchObject({ kind: "outside_plan", count: 21, more: 1 });
     expect(flag!.paths).toHaveLength(20);

@@ -180,6 +180,7 @@ export const FlagKindSchema = z.enum([
   "snapshots",
   "test_config",
   "tokama_files",
+  "git_attributes",
   "migrations",
   "infrastructure",
   "secrets",
@@ -206,7 +207,9 @@ export const FlagSchema = z.strictObject({
  * and how many files of each kind. `touches` are counts only; `flags` name the files.
  * `unreadable` says the lines could not be counted: only binary files, too many files to count,
  * or (`unknown`) git did not give the files. `linesScanned` is false when the patch was too large
- * to look for flagged lines: the file flags are complete, the line flags may miss lines.
+ * to look for flagged lines, or git showed no lines for a file (a `-diff` attribute): the file
+ * flags are complete, the line flags may miss lines. `packagesScanned` is false when a changed
+ * `package.json` was not read (too many, too large or unreadable): `new_packages` may miss packages.
  */
 export const ChangeSummarySchema = z.strictObject({
   files: z.int().nonnegative(),
@@ -216,6 +219,7 @@ export const ChangeSummarySchema = z.strictObject({
   unreadable: z.enum(["binary_only", "too_large", "unknown"]).optional(),
   flags: z.array(FlagSchema).max(FlagKindSchema.options.length).optional(),
   linesScanned: z.boolean().optional(),
+  packagesScanned: z.boolean().optional(),
 });
 
 /** Why an item is rated as it is; the words belong to the clients. */

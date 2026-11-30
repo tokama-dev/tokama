@@ -53,8 +53,10 @@ import { DIFF_DECISION_ID, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItem
 /** A sample diff cut to the files one flag counts (all of it with no flag), as the real engine cuts a real change. */
 function cutToFlag<T extends object>(diff: T, flag: FlagKind | undefined): T {
   if (flag === undefined || !("files" in diff)) return diff;
-  const wanted = new Set(sampleFlagFiles[flag]);
-  const files = (diff.files as { path: string; cut: boolean }[]).filter((file) => wanted.has(file.path));
+  const wanted = sampleFlagFiles[flag] ?? {};
+  const files = (diff.files as { path: string; cut: boolean }[])
+    .filter((file) => file.path in wanted)
+    .map((file) => ({ ...file, ...(wanted[file.path] != null && { flagged: wanted[file.path] }) }));
   return { ...diff, files, moreFiles: 0, cut: files.some((file) => file.cut) } as T;
 }
 

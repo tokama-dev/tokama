@@ -14,6 +14,8 @@ type FlagGit = Pick<Git, "revParse" | "diffPatch" | "catBlob">;
 export interface ChangeContext {
   /** The "files" value of the plan the engineer approved, when it named files. */
   readonly planFiles?: string | undefined;
+  /** Where a flag read that failed says why. */
+  readonly log?: ((text: string) => void) | undefined;
 }
 
 /** The root files of `base` that name the kind of repo, as far as it has them. */
@@ -38,8 +40,11 @@ export async function summarizeChange(git: FlagGit, dir: string, base: string, e
   const tooLarge = entries.length > DIFF_LIMITS.files;
   const kinds = await kindsOf(git, dir, base, entries);
   const measured = await readHits({ git, dir, base, tree, entries, kinds, planFiles: context.planFiles, scanLines: !tooLarge }).then(
-    ({ hits, linesScanned }) => ({ flags: flagsOf(hits), ...(!linesScanned && { linesScanned: false }) }),
-    () => ({}),
+    ({ hits, linesScanned, packagesScanned }) => ({ flags: flagsOf(hits), ...(!linesScanned && { linesScanned: false }), ...(!packagesScanned && { packagesScanned: false }) }),
+    (cause: unknown) => {
+      context.log?.(`flags not measured: ${cause instanceof Error ? cause.message : String(cause)}`);
+      return {};
+    },
   );
   if (tooLarge) return { files: entries.length, unreadable: "too_large", ...measured };
   const touches = touchesOf(entries.map((entry) => ({ path: entry.path, added: entry.status === "A" })), kinds);
@@ -60,21 +65,41 @@ export async function readChange(git: FlagGit & Pick<Git, "diffFiles">, dir: str
 }
 
 /**
- * `diff` (the change from `base` to `tree`) cut to the files one flag counts: all of them, also
- * those past the files a summary lists. For the two line flags each file carries the numbers of
- * its flagged lines. The flag is read again from the same two trees, so it is the one the summary
- * showed; a read that fails is an error, never an empty list.
+ * The change from `base` to `tree` cut to the files one flag counts, with the hunks of those
+ * files only: `build` makes the diff of the entries it is given, so the size limits are spent on
+ * the flagged files and not on the files git lists before them. The files past the limit of files
+ * are counted in `moreFiles`. For the two line flags each file carries the numbers of its flagged
+ * lines. The flag is read again from the same two trees, so it is the one the summary showed. A
+ * read that fails is an error, never an empty list; a line flag read from a patch that was cut or
+ * not given is marked `cut`.
  */
-export async function filterByFlag(git: FlagGit & Pick<Git, "diffFiles">, dir: string, base: string, tree: string, diff: TreeDiff, kind: FlagKind, context: ChangeContext = {}): Promise<Result<TreeDiff, { message: string }>> {
-  const entries = await git.diffFiles(dir, base, tree);
-  if (!entries.ok) return err({ message: entries.error.message });
-  const kinds = await kindsOf(git, dir, base, entries.value);
-  const { hits } = await readHits({ git, dir, base, tree, entries: entries.value, kinds, planFiles: context.planFiles });
+export async function filterByFlag(
+  git: FlagGit & Pick<Git, "diffFiles">,
+  dir: string,
+  base: string,
+  tree: string,
+  kind: FlagKind,
+  build: (entries: readonly DiffEntry[]) => Promise<Result<TreeDiff, { message: string }>>,
+  context: ChangeContext = {},
+): Promise<Result<TreeDiff, { message: string }>> {
+  const listed = await git.diffFiles(dir, base, tree);
+  if (!listed.ok) return err({ message: listed.error.message });
+  const kinds = await kindsOf(git, dir, base, listed.value);
+  const { hits, linesScanned } = await readHits({ git, dir, base, tree, entries: listed.value, kinds, planFiles: context.planFiles });
   const hit = hits.find((found) => found.kind === kind);
-  const wanted = new Set(hit?.paths);
+  if (hit === undefined) return ok({ files: [], moreFiles: 0, cut: false });
+  const wanted = new Set(hit.paths);
+  const selected = listed.value.filter((entry) => wanted.has(entry.path) || (entry.oldPath !== undefined && wanted.has(entry.oldPath)));
+  const shown = selected.slice(0, DIFF_LIMITS.files);
+  const built = await build(shown);
+  if (!built.ok) return built;
   const flagged = new Map<string, number[]>();
-  for (const line of hit?.lines ?? []) flagged.set(line.path, [...(flagged.get(line.path) ?? []), line.line]);
-  const files = diff.files.filter((file) => wanted.has(file.path)).map((file) => (hit?.lines === undefined ? file : { ...file, flagged: (flagged.get(file.path) ?? []).slice(0, DIFF_LIMITS.fileLines) }));
-  const moreFiles = Math.max(0, wanted.size - files.length);
-  return ok({ files, moreFiles, cut: moreFiles > 0 || files.some((file) => file.cut) });
+  for (const line of hit.lines ?? []) {
+    const list = flagged.get(line.path);
+    if (list === undefined) flagged.set(line.path, [line.line]);
+    else list.push(line.line);
+  }
+  const files = built.value.files.map((file) => (hit.lines === undefined ? file : { ...file, flagged: (flagged.get(file.path) ?? []).slice(0, DIFF_LIMITS.fileLines) }));
+  const moreFiles = built.value.moreFiles + selected.length - shown.length;
+  return ok({ files, moreFiles, cut: moreFiles > 0 || files.some((file) => file.cut) || (hit.lines !== undefined && !linesScanned) });
 }

@@ -413,6 +413,22 @@ describe("run loop: done_when", () => {
     expect(ended.value.files.map((f) => [f.path, f.flagged])).toEqual([["src/total.test.ts", [1]]]);
   });
 
+  it("you approve: the flag filter shows the lines of a flagged file even when the files before it use up the size limits of the diff", SLOW, async () => {
+    // 40 files of 900 lines are far past the 256 KiB of hunks one reply holds; the flagged file comes last in git's order.
+    const big = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`src/big${String(i).padStart(2, "0")}.ts`, Array.from({ length: 900 }, (_, line) => `export const value${i}x${line} = ${line};\n`).join("")]));
+    const loop = engine(fakeRuntime([edits({ ...big, "src/zz.ts": "// @ts-ignore\nexport const z = 1;\n" })]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const asked = openDecision(id)!;
+    expect(asked.change?.flags?.map((flag) => [flag.kind, flag.paths])).toEqual([["checks_off", ["src/zz.ts"]]]);
+    const whole = await loop.decisionDiff(id, asked.id);
+    if (!whole.ok) throw new Error(whole.error.message);
+    expect(whole.value.files.find((f) => f.path === "src/zz.ts")?.hunks ?? []).toEqual([]);
+
+    const lines = await loop.decisionDiff(id, asked.id, "checks_off");
+    if (!lines.ok) throw new Error(lines.error.message);
+    expect(lines.value.files.map((f) => [f.path, f.flagged, f.hunks.length > 0, f.cut])).toEqual([["src/zz.ts", [1], true, false]]);
+  });
+
   it("you approve: Request changes runs the step again with your note; the attempt limit applies as usual", SLOW, async () => {
     const runtime = fakeRuntime([edits(WRONG), edits(FIXED)]);
     const loop = engine(runtime);
