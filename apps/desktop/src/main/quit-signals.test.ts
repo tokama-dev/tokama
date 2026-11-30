@@ -5,20 +5,14 @@ import { quitOnSignals } from "./quit-signals.js";
 function setup() {
   const source = new EventEmitter();
   const calls: string[] = [];
-  quitOnSignals(source, () => calls.push("quit"), () => calls.push("exit"));
+  quitOnSignals(source, () => calls.push("quit"));
   return { source, calls };
 }
 
 describe("quitOnSignals", () => {
-  it("SIGTERM quits the app the normal way", () => {
+  it.each(["SIGTERM", "SIGINT", "SIGHUP"])("%s quits the app the normal way", (signal) => {
     const { source, calls } = setup();
-    source.emit("SIGTERM");
-    expect(calls).toEqual(["quit"]);
-  });
-
-  it("SIGINT quits the app the normal way", () => {
-    const { source, calls } = setup();
-    source.emit("SIGINT");
+    source.emit(signal);
     expect(calls).toEqual(["quit"]);
   });
 
@@ -26,11 +20,12 @@ describe("quitOnSignals", () => {
     expect(setup().calls).toEqual([]);
   });
 
-  it("a second signal, of either kind, ends the process at once", () => {
+  it("signals after the first, of any kind, are ignored: the quit runs once", () => {
     const { source, calls } = setup();
-    source.emit("SIGTERM");
+    source.emit("SIGINT");
     source.emit("SIGINT");
     source.emit("SIGTERM");
-    expect(calls).toEqual(["quit", "exit", "exit"]);
+    source.emit("SIGHUP");
+    expect(calls).toEqual(["quit"]);
   });
 });

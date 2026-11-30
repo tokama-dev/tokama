@@ -402,6 +402,22 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   });
 }
 
+// One stop can reach the app twice (a terminal's Ctrl-C and the dev server that forwards it): the second copy must not end the app before it cleared its marker.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  flow(`an app that gets ${signal} twice in a row starts again without the crash prompt`, async (session) => {
+    const child = session.app.process();
+    if (child.pid === undefined) throw new Error("the app has no pid");
+    const exited = new Promise<void>((done) => child.once("exit", () => done()));
+    process.kill(child.pid, signal);
+    process.kill(child.pid, signal);
+    await exited;
+    const next = await session.restart();
+    await next.page.locator(".rail").waitFor();
+    await new Promise((done) => setTimeout(done, 1500));
+    expect(await prompt(next.page).count()).toBe(0);
+  });
+}
+
 flow("an app killed with SIGKILL is a crash: the next start asks", async (session) => {
   const next = await startAgainAfter(session, "SIGKILL");
   await prompt(next.page).waitFor();

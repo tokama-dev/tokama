@@ -1,24 +1,20 @@
-// A stop signal (SIGTERM from a logout, a reboot or `kill`; SIGINT from Ctrl-C) ends an Electron
-// main process at once, without `before-quit`: the run marker would stay and the next start would
-// look like a crash. This turns the signal into the normal quit.
+// Electron answers the first stop signal with the normal quit, and then restores the signal's
+// default action: a second copy of the same signal ends the app before `before-quit` has cleared
+// the run marker, and the next start looks like a crash. One stop often arrives twice (a terminal's
+// Ctrl-C plus the dev server that forwards it). Listening to the signals replaces Electron's
+// handler, so every signal after the first is ignored while the quit runs.
+export type StopSignal = "SIGTERM" | "SIGINT" | "SIGHUP";
+
 export interface SignalSource {
-  on(signal: "SIGTERM" | "SIGINT", listener: () => void): unknown;
+  on(signal: StopSignal, listener: () => void): unknown;
 }
 
-/**
- * The first stop signal quits the app the normal way. A second one means the quit is stuck (an
- * update install that holds it, a window that does not close): the process ends at once, and the
- * next start counts that as a crash, as for SIGKILL.
- */
-export function quitOnSignals(source: SignalSource, quit: () => void, exit: () => void): void {
+export function quitOnSignals(source: SignalSource, quit: () => void): void {
   let asked = false;
   const onSignal = () => {
-    if (asked) exit();
-    else {
-      asked = true;
-      quit();
-    }
+    if (asked) return;
+    asked = true;
+    quit();
   };
-  source.on("SIGTERM", onSignal);
-  source.on("SIGINT", onSignal);
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) source.on(signal, onSignal);
 }

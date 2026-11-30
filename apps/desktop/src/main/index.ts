@@ -267,8 +267,6 @@ function showWindow(window: BrowserWindow): void {
 const soundCheck = app.isPackaged && process.argv.includes("--sound-check");
 const primary = !app.isPackaged || soundCheck || app.requestSingleInstanceLock();
 if (!primary) app.quit();
-// Before the app is ready there is no run marker yet and no `before-quit` handler: the process just ends.
-quitOnSignals(process, () => (app.isReady() ? app.quit() : app.exit(0)), () => app.exit(1));
 // Set once the app is ready: shows the main window, making it again when it was closed.
 let showMain: (() => void) | undefined;
 app.on("second-instance", () => showMain?.());
@@ -618,16 +616,19 @@ void app.whenReady().then(async () => {
     install: (options) => installUpdate?.(options) ?? Promise.resolve({ ok: false, reason: "not_ready" }),
     quit: () => app.quit(),
     teardown: () => {
+      // First, so that a kill that comes during the rest of the teardown does not look like a crash.
+      marker.clear();
       stopSchedule();
       // Quitting is leaving: the next start measures the time away from here.
       away.left();
       store.flush();
-      marker.clear();
       void sharing.stop();
       void watch.close();
     },
   });
   app.on("before-quit", (event) => onBeforeQuit(event));
+  // After ready on purpose: Electron installs its own signal handler during start-up, and this one must replace it.
+  quitOnSignals(process, () => app.quit());
   Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate(process.platform, { openGetStarted: () => tellWindow(CHANNELS.openGetStarted), openDocs: () => void shell.openExternal(DOCS_URL) })));
   createWindow(store, reporter);
   showMain =() => showMainWindow({ windows: () => BrowserWindow.getAllWindows(), create: () => createWindow(store, reporter), show: showWindow });
