@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { changesRepo } from "./attempt-view.js";
 import { hasEnded } from "./describe.js";
-import { isDiscarded } from "./finish-view.js";
+import { isDiscarded, isDiscardedLeftover } from "./finish-view.js";
 import type { ItemDiffState } from "./item-diff-view.js";
 
 const LOADING: ItemDiffState = { kind: "loading" };
@@ -18,7 +18,7 @@ const LOADING: ItemDiffState = { kind: "loading" };
 export function useItemDiff(bridge: TokamaBridge, item: ItemRecord | undefined): ItemDiffState | undefined {
   const [answer, setAnswer] = useState<{ readonly for: string; readonly itemId: string; readonly state: ItemDiffState } | undefined>(undefined);
   const ended = item !== undefined && changesRepo(item) && hasEnded(item);
-  const discarded = ended && isDiscarded(item);
+  const discarded = ended && (isDiscarded(item) || isDiscardedLeftover(item));
   const itemId = item?.id;
   const key = ended && !discarded ? [item.id, item.state, item.finish?.merged?.commit, item.finish?.pullRequest?.url, item.finish?.worktreeRemoved].join("\n") : undefined;
   useEffect(() => {

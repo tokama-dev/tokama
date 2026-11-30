@@ -171,11 +171,21 @@ export class SampleEngine {
   private finishItem(itemId: ItemId, action: FinishAction): Result<null, CommandError> {
     const item = this.store.get(itemId);
     if (!item) return err({ code: "not_found", message: `no item ${itemId}` });
-    if (!finishActions(item).includes(action) || item.finish === undefined) {
+    // A stopped or failed item has only Discard, and only while something of it is on disk.
+    const leftover = action === "discard" && item.onDisk !== undefined && item.finish?.worktreeRemoved !== true;
+    if (!leftover && (!finishActions(item).includes(action) || item.finish === undefined)) {
       return err({ code: "invalid_state", message: `${action} is not available for item ${itemId} now` });
     }
     const base = this.setup.repos.find((repo) => repo.id === item.repoIds[0])?.baseBranch ?? "main";
-    const finish = { ...item.finish };
+    const finish = { ...(item.finish ?? { worktreeRemoved: false }) };
+    if (leftover) {
+      delete finish.failed;
+      finish.worktreeRemoved = true;
+      finish.readCopiesRemoved = item.onDisk?.readCopies.length ?? 0;
+      // Nothing is left on disk: the record has no `onDisk`.
+      this.store.put({ ...item, onDisk: undefined, finish } as ItemRecord);
+      return ok(null);
+    }
     delete finish.failed;
     delete finish.detail;
     let cardLine: string;
@@ -184,7 +194,7 @@ export class SampleEngine {
       Object.assign(finish, { merged: { baseBranch: base, commit }, worktreeRemoved: true });
       cardLine = `merged into ${base} · ${commit.slice(0, 7)}`;
     } else if (action === "pull_request") {
-      const url = `https://${item.finish.pushTarget ?? "github.com/northwind/orders-api"}/pull/128`;
+      const url = `https://${item.finish?.pushTarget ?? "github.com/northwind/orders-api"}/pull/128`;
       finish.pullRequest = { url };
       cardLine = `PR opened · ${url.replace(/^https:\/\//, "")}`;
     } else {

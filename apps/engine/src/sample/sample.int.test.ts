@@ -408,6 +408,18 @@ describe("fake engine mode", () => {
     expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.done, action: "discard" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
   });
 
+  it("finish_item discards a failed or stopped sample item with something on disk, once, and refuses the rest of Finish for it", async () => {
+    const { client, next } = await sampleEngine();
+    expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.askReposStopped, action: "merge" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.askReposStopped, action: "discard" })).toEqual({ ok: true, data: null });
+    const update = (await next()).item;
+    expect(update).toMatchObject({ id: ITEM_IDS.askReposStopped, state: "stopped", finish: { worktreeRemoved: true, readCopiesRemoved: 1 }, cardLine: "stopped by you" });
+    expect(update.onDisk).toBeUndefined();
+    expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.askReposStopped, action: "discard" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.failed, action: "discard" })).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({ id: ITEM_IDS.failed, finish: { worktreeRemoved: true } });
+  });
+
     it("stop_item stops a running item once, and refuses unknown or ended items", async () => {
     const { client, next } = await sampleEngine();
 

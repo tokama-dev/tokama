@@ -10,7 +10,7 @@
 // checkout. Details never hold this machine's paths or a remote's user info.
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { readTextFile, replaceTextSync } from "../../kernel/fs-safe/index.js";
+import { isThere, readTextFile, replaceTextSync } from "../../kernel/fs-safe/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
@@ -163,11 +163,16 @@ export function createFinisher(deps: FinishDeps): Finisher {
     // Only one that ended by Finish on a no-change answer: another no_action_needed item may hold changes.
     const ended = item.outcome?.kind;
     const answered = ended === "no_action_needed" && item.decisions.some((d) => d.proposes === "no_change" && d.resolved?.choice === "no_action_needed");
-    if (ended !== "done" && !(answered && action === "discard")) return fail("invalid_state", "Only a done item can be merged, opened as a pull request or discarded.");
+    // A stopped or failed item keeps its worktree and read copies; Discard is the only way out.
+    const leftover = ended === "stopped" || ended === "failed";
+    if (action !== "discard" && ended !== "done") return fail("invalid_state", "Only a done item can be merged or opened as a pull request.");
+    if (ended !== "done" && !answered && !leftover) return fail("invalid_state", "Only a done, stopped or failed item can be discarded.");
     if (item.worktrees[0] === undefined) return fail("invalid_state", "The item has no worktree.");
     const finish = item.finish;
     if (finish?.running !== undefined) return fail("invalid_state", `${LABEL[finish.running]} is still running.`);
-    if (finish?.worktreeRemoved === true) return fail("invalid_state", "The item's worktree and branch are gone already.");
+    // A read copy a Discard left is still on disk: Discard may run again for it.
+    const copiesLeft = action === "discard" && (finish?.readCopiesLeft?.length ?? 0) > 0;
+    if (finish?.worktreeRemoved === true && !copiesLeft) return fail("invalid_state", "The item's worktree and branch are gone already.");
     if (action !== "discard") {
       if ((item.outcome?.commits?.length ?? 0) === 0) return fail("invalid_state", "The item made no commit, so there is nothing to merge or push.");
       if (finish?.merged !== undefined) return fail("invalid_state", "The item is merged already.");
@@ -287,25 +292,41 @@ export function createFinisher(deps: FinishDeps): Finisher {
         return failed(pushRecord.ok ? opened.error : `${opened.error} The branch was pushed to ${pushTarget(hosted)}, but Tokama could not record it: ${pushRecord.error.message}`);
       }
       case "discard": {
-        // An item that read several repos worked in its own folder. Its read-only copies go first,
+        // The worktree and branch go first: when they cannot be removed, nothing else is touched.
+        // The worktree may be gone already (the engineer removed it): then only the copies are left to remove.
+        const write = () => discardWorktree(git, repo.path, worktree);
+        const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);
+        if (!discarded.ok) return failed(`Cannot remove the worktree and branch: ${discarded.error.message.replace(/[.\s]+$/, "")}. Nothing else was removed.`);
+        // An item that read several repos worked in its own folder. Its read-only copies go next,
         // one the agent changed too: the engineer decided, so nothing is kept as evidence now.
         const folder = dirname(worktreePath(repo.path, worktree));
+        let removed = 0;
+        const left: RepoId[] = [];
         for (const read of item.reads ?? []) {
           // A repo that cannot be reached must not keep the engineer from discarding the item: the
-          // copy then stays, and so does the folder. The next engine start with the repo back removes both.
+          // copy then stays, and so does the folder, and the event names it. The next engine start with the repo back removes both.
           const other = deps.repo(read.repoId);
           if (other === undefined) {
             deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: the repo is not set up`);
+            if (isThere(readCopyPath(folder, read.repoId))) left.push(read.repoId);
             continue;
           }
-          const removedCopy = await removeReadCopy(git, { repoPath: other.path, path: readCopyPath(folder, read.repoId) });
-          if (!removedCopy.ok) deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: ${cutText(removedCopy.error.message, 200)}`);
+          const path = readCopyPath(folder, read.repoId);
+          const existed = isThere(path);
+          // The engineer confirmed: a copy the agent switched to a branch goes too.
+          const removedCopy = await removeReadCopy(git, { repoPath: other.path, path }, { onBranch: true });
+          if (!removedCopy.ok) {
+            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: ${cutText(removedCopy.error.message, 200)}`);
+            left.push(read.repoId);
+          } else if (isThere(path)) {
+            // Counted as removed only when it is gone: git may have had no entry for the folder.
+            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: its folder is still there`);
+            left.push(read.repoId);
+          } else if (existed) removed += 1;
         }
-        const write = () => discardWorktree(git, repo.path, worktree);
-        const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);
         // The folder goes once nothing else is in it.
-        if (discarded.ok && item.reads !== undefined) await removeItemFolder(folder);
-        return discarded.ok ? { type: "discarded", repoId: repo.id } : failed(`Cannot remove the worktree and branch: ${discarded.error.message}`);
+        if (item.reads !== undefined) await removeItemFolder(folder);
+        return { type: "discarded", repoId: repo.id, readCopiesRemoved: removed, ...(left.length > 0 && { readCopiesLeft: left }) };
       }
     }
   };

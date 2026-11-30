@@ -56,6 +56,27 @@ export type FinishView =
       readonly removable: boolean;
       /** The last failure, e.g. a Remove worktree that did not finish. */
       readonly failure?: string;
+      /** After Discard: the read copies that are still there, and why. */
+      readonly left?: string;
+      /** While a copy is still there: Discard… again for it (the repo may be set up now, or the copy writable). */
+      readonly retry?: { readonly main: FinishButton; readonly question: Rich; readonly running?: string };
+    }
+  | {
+      /** A stopped or failed item: what is still on disk, with Discard… for all of it. */
+      readonly kind: "on_disk";
+      readonly worktree?: { readonly branch: string; /** What it holds: "2 commits, 3 files not committed", or "no changes"; empty when unknown. */ readonly what: string };
+      /** Each read copy Tokama kept. */
+      readonly copies: readonly { readonly repoId: string; readonly text: string }[];
+      /** "Why it is here". */
+      readonly why: string;
+      /** Discard…, danger, off while an action runs. */
+      readonly main: FinishButton;
+      /** What the question names: everything that goes. */
+      readonly question: Rich;
+      /** The running Discard, as one line. */
+      readonly running?: string;
+      /** The last Discard that did not finish. */
+      readonly failure?: string;
     };
 
 const ACTION_WORD: Record<FinishAction, string> = { merge: "Merge", pull_request: "Open PR", discard: "Discard" };
@@ -109,7 +130,98 @@ const REFUSAL_HEADLINE: Record<FinishRefusal, (base: string) => string> = {
 
 const ACCEPT: FinishButton = { label: "I made this change", action: "accept_git_changes", tone: "plain" };
 
-export function finishView(item: Pick<ItemRecord, "outcome" | "finish" | "repoIds" | "privacy"> & Partial<Pick<ItemRecord, "steps">>, setup: Setup | undefined): FinishView | undefined {
+const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/** What Discard on a stopped or failed item names, as the question says it: everything that goes. */
+function leftoverQuestion(item: Pick<ItemRecord, "onDisk" | "reads">): Rich {
+  const worktree = item.onDisk?.worktree;
+  const commits = worktree?.commits ?? 0;
+  const files = worktree?.uncommittedFiles ?? 0;
+  const held = [...(commits > 0 ? [`its ${plural(commits, "commit", "commits")}`] : []), ...(files > 0 ? [`${plural(files, "file", "files")} that ${files === 1 ? "is" : "are"} not committed`] : [])];
+  const changed = (item.onDisk?.readCopies ?? []).filter((copy) => copy.reason === "changed");
+  const clause: Rich =
+    changed.length === 0
+      ? []
+      : changed.length === 1
+        ? [", also the one of ", { code: changed[0]!.repoId }, ` that was changed${changed[0]!.files === undefined ? "" : ` (${plural(changed[0]!.files, "file", "files")})`}`]
+        : [", also the ones of ", ...changed.flatMap((copy, index) => (index === 0 ? [{ code: copy.repoId }] : [index === changed.length - 1 ? " and " : ", ", { code: copy.repoId }])), " that were changed"];
+  return [
+    "Removes the worktree and the branch ",
+    { code: worktree?.branch ?? "the item branch" },
+    ...(held.length === 0 ? [] : [` with ${held.join(" and ")}`]),
+    ...(item.reads === undefined ? [", and the item's folder"] : [", the item's folder and every read copy", ...clause]),
+    ". The item and its log stay. This can't be undone.",
+  ];
+}
+
+/** How the screen says that Discard is removing things: the copies are named when there are some. */
+const removingText = (item: Pick<ItemRecord, "onDisk">): string => {
+  const copies = item.onDisk?.readCopies.length ?? 0;
+  return copies === 0 ? "Removing the worktree and the branch" : `Removing the worktree, the branch and the ${copies === 1 ? "read copy" : "read copies"}…`;
+};
+
+/** A stopped or failed item: what is still on disk, or how Discard ended; undefined when nothing is left. */
+function leftoverView(item: Pick<ItemRecord, "outcome" | "finish" | "onDisk" | "reads">): FinishView | undefined {
+  const { finish, onDisk, outcome } = item;
+  if (finish?.worktreeRemoved === true) {
+    const removed = finish.readCopiesRemoved ?? 0;
+    const left = finish.readCopiesLeft ?? [];
+    const what = removed === 0 ? "Worktree and branch deleted" : `Worktree, branch and ${plural(removed, "read copy", "read copies")} deleted`;
+    return {
+      kind: "ended",
+      mark: markOf("discarded"),
+      title: "Discarded",
+      detail: [`${withTime(what, finish.at)} · the log is kept`],
+      removable: false,
+      ...(left.length > 0 && {
+        left: left.length === 1 ? `1 read copy of ${left[0]} is still there: the repo is not set up, or the copy could not be removed.` : `${left.length} read copies are still there, of ${left.join(", ")}: a repo is not set up, or a copy could not be removed.`,
+        retry: {
+          main: { label: "Discard…", action: "discard", tone: "danger", disabled: finish.running !== undefined },
+          question: [
+            `Removes the read ${left.length === 1 ? "copy" : "copies"} of `,
+            ...left.flatMap((repoId, index) => (index === 0 ? [{ code: repoId }] : [index === left.length - 1 ? " and " : ", ", { code: repoId }])),
+            " that the last Discard left, and the item's folder. The item and its log stay. This can't be undone.",
+          ],
+          ...(finish.running === "discard" && { running: `Removing the read ${left.length === 1 ? "copy" : "copies"}…` }),
+        },
+      }),
+    };
+  }
+  if (onDisk === undefined) return undefined;
+  const busy = finish?.running !== undefined;
+  const worktree = onDisk.worktree;
+  const held =
+    worktree === undefined || (worktree.commits === undefined && worktree.uncommittedFiles === undefined)
+      ? ""
+      : [...(worktree.commits ? [plural(worktree.commits, "commit", "commits")] : []), ...(worktree.uncommittedFiles ? [`${plural(worktree.uncommittedFiles, "file", "files")} not committed`] : [])].join(", ") || "no changes";
+  const copies = onDisk.readCopies.map((copy) => ({
+    repoId: copy.repoId as string,
+    text: copy.reason === "changed" ? `${copy.files === undefined ? "" : `${plural(copy.files, "file", "files")} `}changed during the run` : "could not be checked",
+  }));
+  const changed = onDisk.readCopies.filter((copy) => copy.reason === "changed").length;
+  const why =
+    changed === 1
+      ? "The copy was read-only, and the agent changed it. It is the only record of what was written, so Tokama keeps it until you discard."
+      : changed > 1
+        ? "The copies were read-only, and the agent changed them. They are the only record of what was written, so Tokama keeps them until you discard."
+        : `The item ${outcome?.kind === "stopped" ? "was stopped" : "failed"}, so nothing was merged. Tokama removes nothing by itself.`;
+  return {
+    kind: "on_disk",
+    ...(worktree !== undefined && { worktree: { branch: worktree.branch, what: held } }),
+    copies,
+    why,
+    main: { label: "Discard…", action: "discard", tone: "danger", disabled: busy },
+    question: leftoverQuestion(item),
+    ...(finish?.running === "discard" && { running: removingText(item) }),
+    ...(finish?.failed?.action === "discard" && finish.running === undefined && { failure: `Discard did not finish: ${finish.failed.detail}` }),
+  };
+}
+
+export function finishView(
+  item: Pick<ItemRecord, "outcome" | "finish" | "repoIds" | "privacy"> & Partial<Pick<ItemRecord, "steps" | "onDisk" | "reads">>,
+  setup: Setup | undefined,
+): FinishView | undefined {
+  if (item.outcome?.kind === "stopped" || item.outcome?.kind === "failed") return leftoverView(item);
   const finish = item.finish;
   // An item that ended on an answer with no change is shown like a done one without a commit: how it ended once its unused worktree is removed, else Discard.
   const answered = item.outcome?.kind === "no_action_needed" && item.steps !== undefined && answeredNoChange({ outcome: item.outcome, steps: item.steps });
@@ -193,7 +305,7 @@ export function finishView(item: Pick<ItemRecord, "outcome" | "finish" | "repoId
     button: { label: "Discard…", action: "discard", tone: "danger", disabled: busy },
     ...notice("discard"),
   });
-  const runningText = running === undefined ? undefined : { merge: `Merging into ${base}`, pull_request: "Pushing the branch and opening a pull request", discard: "Removing the worktree and the branch" }[running];
+  const runningText = running === undefined ? undefined : { merge: `Merging into ${base}`, pull_request: "Pushing the branch and opening a pull request", discard: removingText(item) }[running];
   return {
     kind: "offer",
     branch,
@@ -216,6 +328,10 @@ export function finishState(item: Pick<ItemRecord, "finish">): string | undefine
 /** A discarded item: its commit is gone, so it reads as discarded rather than done. An item that never had a commit lost no work. */
 export const isDiscarded = (item: Pick<ItemRecord, "finish" | "outcome">): boolean =>
   item.finish !== undefined && item.finish.worktreeRemoved && item.finish.merged === undefined && item.finish.pullRequest === undefined && hasCommit(item);
+
+/** A stopped or failed item whose worktree Discard removed: it keeps its state, and its Diff tab reads Discarded. */
+export const isDiscardedLeftover = (item: Pick<ItemRecord, "finish" | "outcome">): boolean =>
+  item.finish?.worktreeRemoved === true && (item.outcome?.kind === "stopped" || item.outcome?.kind === "failed");
 
 /** How a finished row ends in the list, with its mark; undefined before any finish action ran. */
 export function finishNote(item: Pick<ItemRecord, "finish" | "outcome">): { readonly mark: Mark; readonly text: string } | undefined {

@@ -3,6 +3,7 @@
 // huge file; and append to or replace Tokama's own files with the same guards.
 export {
   isInside,
+  isThere,
   listFiles,
   listFolders,
   readJsonFile,

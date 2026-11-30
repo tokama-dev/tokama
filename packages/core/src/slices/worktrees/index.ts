@@ -3,13 +3,14 @@ export { commitItem, commitMessage, stageItem, type CommitError, type CommitErro
 export { buildDiff, gitQuoted, treeDiff, type DiffError, type TreeDiff } from "./diff.js";
 export { createTrialWorktree, removeTrialWorktree, trialFolderName, trialWorktreePath } from "./trial.js";
 export { worktreeSnapshot, type FileSnapshot, type FileState } from "./snapshot.js";
-export { checkReadCopy, createReadCopy, readCopyPath, removeItemFolder, removeReadCopy, type ReadCopy, type ReadCopyState } from "./read-copy.js";
+export { changedFileCount, checkReadCopy, createReadCopy, readCopyPath, removeItemFolder, removeReadCopy, type ReadCopy, type ReadCopyState } from "./read-copy.js";
 export {
   checkWorktreeFolder,
   createWorktree,
   discardWorktree,
   findItemWorktree,
   itemBranch,
+  pointsHome,
   removeWorktree,
   shortItemId,
   worktreePath,

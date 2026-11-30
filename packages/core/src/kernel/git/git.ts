@@ -287,6 +287,8 @@ export interface Git {
   push(repo: string, target: string, commit: string, branch: string, options?: { readonly sshAuthSock?: string }): Promise<GitResult<void>>;
   /** `diff --name-only -z --no-renames <from> <to>`: every path that differs between two commits. */
   diffNames(repo: string, from: string, to: string): Promise<GitResult<string[]>>;
+  /** `rev-list --count <from>..<to>`: how many commits `to` has that `from` does not. */
+  revListCount(repo: string, from: string, to: string): Promise<GitResult<number>>;
   /** `rev-parse --verify <rev>`: the object id `rev` names. */
   revParse(repo: string, rev: string): Promise<GitResult<string>>;
   /**
@@ -705,6 +707,15 @@ export function createGit(options: GitOptions): Git {
     async diffNames(repo, from, to) {
       const args = ["diff", "--name-only", "-z", "--no-renames", ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
       return refuseOption(args, from, to) ?? map(git(repo, args), (out) => out.split("\0").filter((path) => path !== ""));
+    },
+    async revListCount(repo, from, to) {
+      const args = ["rev-list", "--count", `${from}..${to}`, "--"];
+      const refused = refuseOption(args, from, to);
+      if (refused !== undefined) return refused;
+      const out = await git(repo, args);
+      if (!out.ok) return out;
+      const count = Number.parseInt(out.value.trim(), 10);
+      return Number.isNaN(count) ? err({ reason: "failed", args, exitCode: null, message: `unexpected rev-list output: ${JSON.stringify(out.value.slice(0, 40))}` }) : ok(count);
     },
     async remoteResolvedPushUrl(repo, remote) {
       const args = ["remote", "get-url", "--push", remote];

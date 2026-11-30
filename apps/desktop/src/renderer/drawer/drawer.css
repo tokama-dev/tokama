@@ -850,6 +850,27 @@
   color: var(--text);
 }
 
+/* What a stopped or failed item still has on disk: one line for the worktree, one per kept read copy */
+.finish-disk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-base);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.finish-disk-what {
+  color: var(--text);
+}
+
+.finish-disk .btn-link {
+  font-size: var(--text-base);
+}
+
 .finish-ended-title,
 .finish-confirm-title {
   color: var(--text);

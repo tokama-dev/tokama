@@ -64,6 +64,7 @@ export const CHANNELS = {
   openWorkflowFile: "tokama:workflow:open",
   showWorkflowFile: "tokama:workflow:show",
   openAttemptFile: "tokama:attempt:open",
+  openReadCopy: "tokama:read-copy:open",
   getToolsPath: "tokama:engine:tools-path",
   getAboutInfo: "tokama:about:info",
   copyBuildInfo: "tokama:about:copy",
@@ -168,6 +169,12 @@ export interface AttemptFileName {
   readonly stepIndex: number;
   readonly attempt: number;
   readonly file: "transcript" | "setup" | number;
+}
+
+/** A read copy Tokama kept for an ended item, by the repo it is of. */
+export interface ReadCopyName {
+  readonly itemId: string;
+  readonly repoId: string;
 }
 
 /** Whether a file opened; the message says why not, in plain words. */
@@ -276,6 +283,11 @@ export interface TokamaBridge {
    * asks the engine where the file is and opens only `.log` and `.txt` files in that item's folder.
    */
   openAttemptFile(name: AttemptFileName): Promise<OpenResult>;
+  /**
+   * Opens the folder of a read copy Tokama kept, in the system's file manager. The main process
+   * asks the engine where the copy is and opens only a real folder named for that repo.
+   */
+  openReadCopy(name: ReadCopyName): Promise<OpenResult>;
   /** Where the engine's PATH came from: the login shell, or the PATH the app was started with. */
   getToolsPath(): Promise<ToolsPathInfo>;
   /** What About shows about this build. */

@@ -54,6 +54,15 @@ describe("engineApi.query", () => {
     expect(await mainQuery(() => client)({ type: "attempt_file", itemId: "../etc", stepIndex: 0, attempt: 1, file: 1 })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
   });
 
+  it("refuses the query for a read copy's folder from the window too", async () => {
+    const { client, query } = fakeClient();
+    const ask = { type: "read_copy_path", itemId: ITEM_ID, repoId: "payments-api" };
+    expect(await engineApi(() => client).query(ask)).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("read_copy_path") } });
+    expect(query).not.toHaveBeenCalled();
+    await mainQuery(() => client)(ask);
+    expect(query).toHaveBeenCalledWith(ask);
+  });
+
   it("answers not_connected when there is no client", async () => {
     await expect(engineApi(() => undefined).query({ type: "setup" })).resolves.toEqual({
       ok: false,

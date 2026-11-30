@@ -35,6 +35,7 @@ function fakeBridge(start: ItemRecord[], activities = new Map<string, ItemActivi
     return { ok: false, error: { code: "not_found", message: `no item ${String(q.itemId)}` } };
   });
   const command = vi.fn((c: { type: string }) => commandReply(c));
+  const openReadCopy = vi.fn<TokamaBridge["openReadCopy"]>(async () => ({ ok: true }));
   const bridge = {
     getConnection: vi.fn(async (): Promise<ConnectionState> => ({ status: "connected", engineId: "e-1" })),
     getUpdate: vi.fn(async () => ({ status: "idle" as const })),
@@ -54,6 +55,7 @@ function fakeBridge(start: ItemRecord[], activities = new Map<string, ItemActivi
     setViewedItem: vi.fn(async () => undefined),
     onOpenItem: vi.fn(() => () => undefined),
     onOpenGetStarted: vi.fn(() => () => undefined),
+    openReadCopy,
     onEvent: vi.fn((listener: (event: BridgeEvent) => void) => {
       eventListeners.add(listener);
       return () => eventListeners.delete(listener);
@@ -73,7 +75,7 @@ function fakeBridge(start: ItemRecord[], activities = new Map<string, ItemActivi
       for (const listener of connectionListeners) listener(state);
     });
   const reconnect = () => setConnection({ status: "connected", engineId: "e-2" });
-  return { bridge, query, command, push, set, replyWith, reconnect, setConnection, listeners: eventListeners };
+  return { bridge, query, command, openReadCopy, push, set, replyWith, reconnect, setConnection, listeners: eventListeners };
 }
 
 let container: HTMLElement;
@@ -2711,5 +2713,157 @@ describe("a setup that failed before the checks", () => {
     await renderDrawer(fakeBridge([atStart]).bridge, atStart.id);
     expect(button("See the whole output →")).toBeUndefined();
     expect($$(".needs-you .choices .btn").map((el) => el.textContent)).toEqual(["Run setup again", "Stop"]);
+  });
+});
+
+describe("item drawer: Discard on a stopped or failed item", () => {
+  const failedItem = {
+    ...committed,
+    id: "item_1a2b3c4d-0030-4a1b-8c1d-000000000030",
+    state: "failed",
+    outcome: { kind: "failed", at: 1_760_000_100_000 },
+    onDisk: { worktree: { branch: "tokama/date-fns", commits: 2, uncommittedFiles: 3 }, readCopies: [] },
+  } as unknown as ItemRecord;
+  const stoppedAsk = {
+    ...committed,
+    id: "item_1a2b3c4d-0031-4a1b-8c1d-000000000031",
+    state: "stopped",
+    outcome: { kind: "stopped", at: 1_760_000_100_000 },
+    reads: [
+      { repoId: "orders-api", folder: "orders-api", role: "main", branch: "main", commit: "a".repeat(40) },
+      { repoId: "payments-api", folder: "payments-api", role: "also", branch: "main", commit: "b".repeat(40) },
+    ],
+    onDisk: { worktree: { branch: "tokama/ask-customer-name", commits: 0, uncommittedFiles: 0 }, readCopies: [{ repoId: "payments-api", reason: "changed", files: 2 }] },
+  } as unknown as ItemRecord;
+  const ask = () => $$(".finish .btn").find((el) => el.textContent === "Discard…") as HTMLButtonElement | undefined;
+  const choice = (label: string) => $$(".finish-confirm .btn").find((el) => el.textContent === label) as HTMLButtonElement;
+  // Cancelable, as a real key press is: the question's Escape handler marks it handled.
+  const key = (name: string) => act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+
+  it("says what is on disk, with the worktree's contents, the kept copy and why it is here", async () => {
+    await renderDrawer(fakeBridge([failedItem]).bridge, failedItem.id);
+    expect(text(".finish-label")).toBe("Still on disk");
+    expect($$(".finish-disk li").map((li) => li.textContent)).toEqual(["Worktree tokama/date-fns · 2 commits, 3 files not committed"]);
+    expect(text(".finish > .finish-text")).toBe("Why it is here The item failed, so nothing was merged. Tokama removes nothing by itself.");
+    expect(ask()?.className).toContain("btn-danger");
+    act(() => root.unmount());
+    root = createRoot(container);
+    await renderDrawer(fakeBridge([stoppedAsk]).bridge, stoppedAsk.id);
+    expect($$(".finish-disk li").map((li) => li.textContent)).toEqual(["Worktree tokama/ask-customer-name · no changes", "Read copy payments-api · ! 2 files changed during the run · Open the folder"]);
+    expect(text(".finish > .finish-text")).toBe("Why it is here The copy was read-only, and the agent changed it. It is the only record of what was written, so Tokama keeps it until you discard.");
+  });
+
+  it("offers nothing for a failed item with nothing on disk, and nothing to merge or open as a PR", async () => {
+    const nothing = { ...failedItem, onDisk: undefined } as unknown as ItemRecord;
+    await renderDrawer(fakeBridge([nothing]).bridge, nothing.id);
+    expect($(".finish")).toBeNull();
+    await renderDrawer(fakeBridge([failedItem]).bridge, failedItem.id);
+    expect($(".finish-split")).toBeNull();
+  });
+
+  it("Open the folder asks the bridge for that copy and says when it cannot", async () => {
+    const fake = fakeBridge([stoppedAsk]);
+    await renderDrawer(fake.bridge, stoppedAsk.id);
+    await click(button("Open the folder"));
+    expect(fake.openReadCopy).toHaveBeenCalledWith({ itemId: stoppedAsk.id, repoId: "payments-api" });
+    expect($(".drawer-notice, .notice")).toBeNull();
+    fake.openReadCopy.mockResolvedValueOnce({ ok: false, message: "Tokama does not open payments-api: it is a link." });
+    await click(button("Open the folder"));
+    expect(container.textContent).toContain("Tokama does not open payments-api: it is a link.");
+  });
+
+  it("asks in place and names everything that goes: the parts of the worktree, the folder, every copy, the changed one", async () => {
+    const fake = fakeBridge([failedItem]);
+    await renderDrawer(fake.bridge, failedItem.id);
+    await click(ask());
+    expect(text(".finish-confirm-title")).toBe("Discard this work?");
+    expect(text(".finish-confirm .finish-text")).toBe("Removes the worktree and the branch tokama/date-fns with its 2 commits and 3 files that are not committed, and the item's folder. The item and its log stay. This can't be undone.");
+    expect(fake.command).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    root = createRoot(container);
+    const other = fakeBridge([stoppedAsk]);
+    await renderDrawer(other.bridge, stoppedAsk.id);
+    await click(ask());
+    expect(text(".finish-confirm .finish-text")).toBe("Removes the worktree and the branch tokama/ask-customer-name, the item's folder and every read copy, also the one of payments-api that was changed (2 files). The item and its log stay. This can't be undone.");
+  });
+
+  it("leaves out the parts of the question that do not apply", async () => {
+    const quiet = { ...stoppedAsk, onDisk: { worktree: { branch: "tokama/ask-customer-name", commits: 1, uncommittedFiles: 0 }, readCopies: [{ repoId: "payments-api", reason: "unreadable" }] } } as unknown as ItemRecord;
+    await renderDrawer(fakeBridge([quiet]).bridge, quiet.id);
+    expect($$(".finish-disk li")[1]?.textContent).toBe("Read copy payments-api · ! could not be checked · Open the folder");
+    await click(ask());
+    expect(text(".finish-confirm .finish-text")).toBe("Removes the worktree and the branch tokama/ask-customer-name with its 1 commit, the item's folder and every read copy. The item and its log stay. This can't be undone.");
+  });
+
+  it("puts focus on Keep; Keep and Escape close the question and give focus back to Discard…, and the drawer stays", async () => {
+    const fake = fakeBridge([failedItem]);
+    const onClose = await renderDrawer(fake.bridge, failedItem.id);
+    await click(ask());
+    expect(document.activeElement).toBe(choice("Keep"));
+    await key("Escape");
+    expect($(".finish-confirm")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(ask());
+    await click(ask());
+    await click(choice("Keep"));
+    expect($(".finish-confirm")).toBeNull();
+    expect(document.activeElement).toBe(ask());
+    expect(fake.command).not.toHaveBeenCalled();
+  });
+
+  it("sends Discard only from the question's own button", async () => {
+    const fake = fakeBridge([failedItem]);
+    await renderDrawer(fake.bridge, failedItem.id);
+    await click(ask());
+    await click(choice("Discard"));
+    expect(fake.command).toHaveBeenCalledWith({ type: "finish_item", itemId: failedItem.id, action: "discard" });
+    expect($(".finish-confirm")).toBeNull();
+  });
+
+  it("turns the block into one line while it removes, then says how it ended, and the copy that is left", async () => {
+    const fake = fakeBridge([stoppedAsk]);
+    await renderDrawer(fake.bridge, stoppedAsk.id);
+    await fake.push({ ...stoppedAsk, finish: { worktreeRemoved: false, running: "discard" } } as unknown as ItemRecord);
+    expect(text(".finish-running")).toContain("Removing the worktree, the branch and the read copy…");
+    expect(ask()).toBeUndefined();
+    expect($(".finish-disk")).toBeNull();
+    await fake.push({ ...stoppedAsk, onDisk: undefined, finish: { worktreeRemoved: true, readCopiesRemoved: 1, at: 1_760_000_100_500 } } as unknown as ItemRecord);
+    expect(text(".finish-ended-title")).toContain("Discarded");
+    expect(text(".finish-ended .finish-text")).toMatch(/^Worktree, branch and 1 read copy deleted · .* · the log is kept$/);
+    expect($(".finish-ended .btn")).toBeNull();
+    await fake.push({ ...stoppedAsk, finish: { worktreeRemoved: true, readCopiesRemoved: 0, readCopiesLeft: ["payments-api"], at: 1_760_000_100_500 } } as unknown as ItemRecord);
+    expect(text(".finish-ended .finish-text")).toMatch(/^Worktree and branch deleted/);
+    expect(container.textContent).toContain("1 read copy of payments-api is still there: the repo is not set up, or the copy could not be removed.");
+    // The copy is on disk: Discard… is offered again, with a question about that copy only.
+    const again = () => $$(".finish-ended .btn").find((el) => el.textContent === "Discard…") as HTMLButtonElement | undefined;
+    await click(again()!);
+    expect(text(".finish-confirm")).toContain("Removes the read copy of payments-api that the last Discard left");
+    await click(choice("Discard"));
+    expect(fake.command).toHaveBeenCalledWith({ type: "finish_item", itemId: stoppedAsk.id, action: "discard" });
+    // Once the copy is gone the line and the button go.
+    await fake.push({ ...stoppedAsk, onDisk: undefined, finish: { worktreeRemoved: true, readCopiesRemoved: 1, at: 1_760_000_100_500 } } as unknown as ItemRecord);
+    expect(container.textContent).not.toContain("is still there");
+    expect(again()).toBeUndefined();
+  });
+
+  it("keeps the button and says what failed when the removal did not finish", async () => {
+    const fake = fakeBridge([failedItem]);
+    await renderDrawer(fake.bridge, failedItem.id);
+    await fake.push({ ...failedItem, finish: { worktreeRemoved: false, failed: { action: "discard", detail: "Cannot remove the worktree and branch: the worktree is in use by another program. Nothing else was removed." } } } as unknown as ItemRecord);
+    expect(ask()).toBeDefined();
+    expect(container.textContent).toContain("Discard did not finish: Cannot remove the worktree and branch: the worktree is in use by another program. Nothing else was removed.");
+  });
+
+  it("in the full view the button sits in the header row, the block has none, and the question opens below", async () => {
+    const fake = fakeBridge([stoppedAsk]);
+    await act(async () => root.render(<ItemDrawer bridge={fake.bridge} itemId={stoppedAsk.id} setup={setup} onClose={vi.fn()} expanded={{ back: "All work", wide: true, onCollapse: vi.fn(), onShowAll: vi.fn() }} />));
+    const header = $$(".ex-header .btn-danger").find((el) => el.textContent === "Discard…") as HTMLButtonElement;
+    expect(header).toBeDefined();
+    expect(ask()).toBeUndefined();
+    await click(header);
+    expect(text(".finish-confirm-title")).toBe("Discard this work?");
+    expect(document.activeElement).toBe(choice("Keep"));
+    await key("Escape");
+    expect(document.activeElement).toBe(header);
   });
 });

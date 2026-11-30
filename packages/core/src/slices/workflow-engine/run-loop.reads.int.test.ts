@@ -1,17 +1,24 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { systemClock } from "../../kernel/clock/index.js";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
 import { HostIdSchema, WorkflowRecordSchema, type AgentId, type ItemId, type ReadRef, type RepoId, type StoredItem, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import type { Agent, Repo } from "../config/index.js";
+import { protectedSet } from "../integrity/index.js";
 import { EVENTS_FILE, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { createReadCopy, readCopyPath } from "../worktrees/index.js";
 import { createRunLoop, type RunLoop, type RunLoopDeps } from "./index.js";
 import { type Behavior, edits, fakeRuntime, type FakeRuntime, says } from "./testing/fake-runtime.js";
+
+// The real `protectedSet`, counted: one test asks whether it ran at all.
+vi.mock("../integrity/index.js", async (importActual) => {
+  const actual = await importActual<typeof import("../integrity/index.js")>();
+  return { ...actual, protectedSet: vi.fn(actual.protectedSet) };
+});
 
 // An Ask item that reads other repos: three real repos in a temp folder, a scripted agent.
 
@@ -310,6 +317,176 @@ describe("an Ask item that reads other repos", () => {
     await again.settled(id);
     expect(existsSync(folder)).toBe(false);
     expect(await plain(copy.repoPath, "worktree", "list", "--porcelain")).not.toContain(".tokama");
+  });
+
+  // A failed item: the agent wrote into a read-only copy, so the item stopped and kept the copy.
+  async function failedWithChangedCopy() {
+    const loop = engine(fakeRuntime([edits({ "payments-api/db/schema.sql": "name varchar(1)\n" })]));
+    const id = await start(loop, [await readRef("payments-api")]);
+    expect(item(id).outcome?.kind).toBe("failed");
+    await vi.waitFor(() => expect(item(id).keptWorktree).toBeDefined());
+    return { loop, id, folder: itemFolder(id) };
+  }
+  const worktreeLists = async () => {
+    const lists: string[] = [];
+    for (const name of ["orders-api", "payments-api", "inventory-service"]) lists.push(await plain(repos.get(name)!.path, "worktree", "list", "--porcelain"));
+    return lists.join("\n");
+  };
+
+  it("records a changed copy once, with what the worktree holds, and removes nothing by itself", SLOW, async () => {
+    const { id, folder } = await failedWithChangedCopy();
+    expect(item(id).keptReads).toEqual([{ repoId: "payments-api", reason: "changed", files: 1 }]);
+    expect(item(id).keptWorktree).toEqual({ commits: 0, files: 0 });
+    expect(existsSync(join(folder, "payments-api"))).toBe(true);
+    // The next engine start finds the same copy and says nothing more.
+    const again = engine(fakeRuntime([says("x")]));
+    await again.ready;
+    await again.settled(id);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(events(id).filter((event) => event.type === "read_copy_kept" || event.type === "worktree_kept")).toHaveLength(2);
+    expect(existsSync(join(folder, "payments-api"))).toBe(true);
+  });
+
+  it("Discard on a failed item refuses Merge and Open PR, then removes the worktree, the branch, the folder and every copy, the changed one too", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    expect(await worktreeLists()).toContain(".tokama");
+    expect(await loop.finishItem(id, "merge")).toMatchObject({ ok: false, error: { code: "invalid_state", message: "Only a done item can be merged or opened as a pull request." } });
+    expect(await loop.finishItem(id, "pull_request")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    expect(item(id).finish?.readCopiesLeft).toBeUndefined();
+    expect(item(id).keptReads).toBeUndefined();
+    expect(item(id).keptWorktree).toBeUndefined();
+    expect(existsSync(folder)).toBe(false);
+    expect(await worktreeLists()).not.toContain(".tokama");
+    expect(await plain(repos.get("orders-api")!.path, "branch", "--list", "tokama/*")).toBe("");
+    // The item stays, its log too; a second Discard is refused.
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+  });
+
+  it("Discard names the repo whose copy is still there, and removes it with the folder once the repo is back", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    const payments = repos.get("payments-api")!;
+    repos.delete("payments-api");
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 0, readCopiesLeft: ["payments-api"] });
+    expect(item(id).keptReads).toEqual([{ repoId: "payments-api", reason: "changed", files: 1 }]);
+    expect(existsSync(join(folder, "payments-api"))).toBe(true);
+    // Discard is offered again while the copy is there: it is allowed, and says the same.
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 0, readCopiesLeft: ["payments-api"] });
+    repos.set("payments-api", payments);
+    const again = engine(fakeRuntime([says("x")]));
+    await again.ready;
+    await again.settled(id);
+    expect(existsSync(folder)).toBe(false);
+    // The copy is gone: the log says so once, and the Discarded line stops saying it is still there.
+    await vi.waitFor(() => expect(events(id).filter((event) => event.type === "read_copy_removed")).toEqual([expect.objectContaining({ repoId: "payments-api" })]));
+    expect(item(id).finish?.readCopiesLeft).toBeUndefined();
+    expect(item(id).keptReads).toBeUndefined();
+    // Nothing is left to discard.
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+  });
+
+  it("a second Discard removes the copy the first one left and adds to its count", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    const payments = repos.get("payments-api")!;
+    repos.delete("payments-api");
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish?.readCopiesLeft).toEqual(["payments-api"]);
+    repos.set("payments-api", payments);
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    expect(item(id).finish?.readCopiesLeft).toBeUndefined();
+    expect(item(id).keptReads).toBeUndefined();
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it("Discard removes a copy the agent put on a branch, and its entry in the repo", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    await plain(join(folder, "payments-api"), "checkout", "-q", "-b", "x");
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    expect(item(id).finish?.readCopiesLeft).toBeUndefined();
+    expect(existsSync(join(folder, "payments-api"))).toBe(false);
+    expect(existsSync(folder)).toBe(false);
+    expect(await plain(repos.get("payments-api")!.path, "worktree", "list", "--porcelain")).not.toContain(".tokama");
+  });
+
+  it("names a copy that is still on disk after the removal, and does not count it as removed", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    const copy = join(folder, "payments-api");
+    // Git forgets the copy, and a folder is left at its path.
+    await plain(repos.get("payments-api")!.path, "worktree", "remove", "--force", copy);
+    mkdirSync(copy);
+    writeFileSync(join(copy, "notes.txt"), "kept\n");
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 0, readCopiesLeft: ["payments-api"] });
+    expect(readFileSync(join(copy, "notes.txt"), "utf8")).toBe("kept\n");
+  });
+
+  it("reads no git in a worktree whose .git file was redirected", SLOW, async () => {
+    const decoy = join(root, "decoy.git");
+    await plain(root, "init", "-q", "--bare", decoy);
+    const revListCount = vi.fn();
+    const loop = engine(
+      fakeRuntime([
+        async function* (call) {
+          // The redirect comes last, the way an agent could leave it. What the engine ran before
+          // does not count: only what it runs once the item has ended.
+          writeFileSync(join(call.request.cwd, "orders-api", ".git"), `gitdir: ${decoy}\n`);
+          vi.mocked(protectedSet).mockClear();
+          yield* edits({ "payments-api/db/schema.sql": "name varchar(1)\n" })(call);
+        },
+      ]),
+      "ollama",
+      { git: { ...git, revListCount: (...args) => (revListCount(...args), git.revListCount(...args)) } },
+    );
+    const id = await start(loop, [await readRef("payments-api")]);
+    expect(item(id).outcome?.kind).toMatch(/failed|stopped/);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(protectedSet).not.toHaveBeenCalled();
+    expect(revListCount).not.toHaveBeenCalled();
+    expect(item(id).keptWorktree).toBeUndefined();
+  });
+
+  it("Discard works when the item's own worktree is gone already but a copy is left", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    rmSync(join(folder, "orders-api"), { recursive: true, force: true });
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    expect(existsSync(folder)).toBe(false);
+    expect(await worktreeLists()).not.toContain(".tokama");
+  });
+
+  it("a worktree that cannot be removed fails Discard and leaves everything else, the copies and the folder included", SLOW, async () => {
+    const { loop, id, folder } = await failedWithChangedCopy();
+    await plain(repos.get("orders-api")!.path, "worktree", "lock", join(folder, "orders-api"));
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish?.worktreeRemoved).toBe(false);
+    expect(item(id).finish?.failed?.detail).toMatch(/^Cannot remove the worktree and branch: .*Nothing else was removed\.$/);
+    expect(existsSync(join(folder, "payments-api"))).toBe(true);
+    expect(item(id).keptReads).toHaveLength(1);
+    // The button stays: Discard can run again once the worktree is free.
+    await plain(repos.get("orders-api")!.path, "worktree", "unlock", join(folder, "orders-api"));
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish?.worktreeRemoved).toBe(true);
+  });
+
+  it("names the copy of a path only for a copy Tokama kept", SLOW, async () => {
+    const { loop, id } = await failedWithChangedCopy();
+    expect(await loop.readCopyPath(id, "payments-api" as RepoId)).toMatchObject({ ok: true, value: { path: join(itemFolder(id), "payments-api") } });
+    expect(await loop.readCopyPath(id, "inventory-service" as RepoId)).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 
   it("refuses a cloud agent when a repo it would read stays on this machine, and calls nothing", SLOW, async () => {

@@ -17,6 +17,98 @@ const ended = (view: FinishView | undefined) => {
 const flat = (parts: readonly (string | { code: string })[]) => parts.map((part) => (typeof part === "string" ? part : part.code)).join("");
 const AT = new Date(2026, 10, 25, 14, 58).getTime();
 
+describe("finishView: a stopped or failed item", () => {
+  const stopped = (onDisk: ItemRecord["onDisk"], extra: Partial<ItemRecord> = {}): ItemRecord => ({ ...finishable, outcome: { kind: "stopped" }, state: "stopped", finish: undefined, onDisk, ...extra }) as ItemRecord;
+  const onDisk = (view: FinishView | undefined) => {
+    if (view?.kind !== "on_disk") throw new Error(`expected what is on disk, got ${JSON.stringify(view)}`);
+    return view;
+  };
+  const tree = (commits?: number, uncommittedFiles?: number) => ({ branch: "tokama/date-fns", ...(commits !== undefined && { commits }), ...(uncommittedFiles !== undefined && { uncommittedFiles }) });
+
+  it("says what the worktree holds in words, and nothing when that is not known", () => {
+    const what = (commits?: number, files?: number) => onDisk(finishView(stopped({ worktree: tree(commits, files), readCopies: [] }), setup)).worktree?.what;
+    expect(what(2, 3)).toBe("2 commits, 3 files not committed");
+    expect(what(1, 1)).toBe("1 commit, 1 file not committed");
+    expect(what(0, 3)).toBe("3 files not committed");
+    expect(what(0, 0)).toBe("no changes");
+    expect(what()).toBe("");
+  });
+
+  it("names why it is there: failed, stopped, or a copy the agent changed", () => {
+    const why = (kind: "failed" | "stopped", readCopies: NonNullable<ItemRecord["onDisk"]>["readCopies"] = []) => onDisk(finishView(stopped({ worktree: tree(0, 0), readCopies }, { outcome: { kind } as ItemRecord["outcome"] }), setup)).why;
+    expect(why("failed")).toBe("The item failed, so nothing was merged. Tokama removes nothing by itself.");
+    expect(why("stopped")).toBe("The item was stopped, so nothing was merged. Tokama removes nothing by itself.");
+    expect(why("stopped", [{ repoId: "payments-api" as never, reason: "changed", files: 2 }])).toBe("The copy was read-only, and the agent changed it. It is the only record of what was written, so Tokama keeps it until you discard.");
+    expect(why("stopped", [{ repoId: "payments-api" as never, reason: "changed" }, { repoId: "inventory-service" as never, reason: "changed", files: 1 }])).toMatch(/^The copies were read-only/);
+    // A copy Tokama could not check is not said to be changed.
+    expect(why("failed", [{ repoId: "payments-api" as never, reason: "unreadable" }])).toMatch(/^The item failed/);
+  });
+
+  it("lists each copy with its reason and puts only Discard… on offer: no Merge, no Open PR", () => {
+    const view = onDisk(finishView(stopped({ worktree: tree(0, 0), readCopies: [{ repoId: "payments-api" as never, reason: "changed", files: 2 }, { repoId: "inventory-service" as never, reason: "unreadable" }] }), setup));
+    expect(view.copies).toEqual([
+      { repoId: "payments-api", text: "2 files changed during the run" },
+      { repoId: "inventory-service", text: "could not be checked" },
+    ]);
+    expect(view.main).toEqual({ label: "Discard…", action: "discard", tone: "danger", disabled: false });
+    expect(finishActions(stopped({ worktree: tree(0, 0), readCopies: [] }))).toEqual([]);
+  });
+
+  it("asks about everything that goes, singular and plural, with and without a changed copy", () => {
+    const question = (disk: ItemRecord["onDisk"], reads?: ItemRecord["reads"]) => flat(onDisk(finishView(stopped(disk, reads === undefined ? {} : { reads }), setup)).question);
+    const END = " The item and its log stay. This can't be undone.";
+    expect(question({ worktree: tree(2, 3), readCopies: [] })).toBe(`Removes the worktree and the branch tokama/date-fns with its 2 commits and 3 files that are not committed, and the item's folder.${END}`);
+    expect(question({ worktree: tree(1, 0), readCopies: [] })).toBe(`Removes the worktree and the branch tokama/date-fns with its 1 commit, and the item's folder.${END}`);
+    expect(question({ worktree: tree(0, 1), readCopies: [] })).toBe(`Removes the worktree and the branch tokama/date-fns with 1 file that is not committed, and the item's folder.${END}`);
+    expect(question({ worktree: tree(), readCopies: [] })).toBe(`Removes the worktree and the branch tokama/date-fns, and the item's folder.${END}`);
+    const reads = [{ repoId: "orders-api", folder: "orders-api", role: "main" }, { repoId: "payments-api", folder: "payments-api", role: "also" }] as unknown as ItemRecord["reads"];
+    expect(question({ worktree: tree(0, 0), readCopies: [{ repoId: "payments-api" as never, reason: "changed", files: 2 }] }, reads)).toBe(`Removes the worktree and the branch tokama/date-fns, the item's folder and every read copy, also the one of payments-api that was changed (2 files).${END}`);
+    expect(question({ worktree: tree(0, 0), readCopies: [{ repoId: "payments-api" as never, reason: "changed", files: 1 }, { repoId: "inventory-service" as never, reason: "changed" }] }, reads)).toBe(
+      `Removes the worktree and the branch tokama/date-fns, the item's folder and every read copy, also the ones of payments-api and inventory-service that were changed.${END}`,
+    );
+    expect(question({ worktree: tree(0, 0), readCopies: [{ repoId: "payments-api" as never, reason: "unreadable" }] }, reads)).toBe(`Removes the worktree and the branch tokama/date-fns, the item's folder and every read copy.${END}`);
+  });
+
+  it("runs as one line, and says a failed removal, keeping the button", () => {
+    const base = { worktree: tree(0, 0), readCopies: [{ repoId: "payments-api" as never, reason: "changed" as const, files: 2 }] };
+    expect(onDisk(finishView(stopped(base, { finish: { worktreeRemoved: false, running: "discard" } }), setup))).toMatchObject({ running: "Removing the worktree, the branch and the read copy…", main: { disabled: true } });
+    const many = { ...base, readCopies: [...base.readCopies, { repoId: "inventory-service" as never, reason: "unreadable" as const }] };
+    expect(onDisk(finishView(stopped(many, { finish: { worktreeRemoved: false, running: "discard" } }), setup)).running).toBe("Removing the worktree, the branch and the read copies…");
+    expect(onDisk(finishView(stopped({ worktree: tree(0, 0), readCopies: [] }, { finish: { worktreeRemoved: false, running: "discard" } }), setup)).running).toBe("Removing the worktree and the branch");
+    const failed = onDisk(finishView(stopped(base, { finish: { worktreeRemoved: false, failed: { action: "discard", detail: "the worktree is in use. Nothing else was removed." } } }), setup));
+    expect(failed.failure).toBe("Discard did not finish: the worktree is in use. Nothing else was removed.");
+    expect(failed.main.disabled).toBe(false);
+  });
+
+  it("says how Discard ended, with the copies it removed and the ones left", () => {
+    const AT_TIME = AT;
+    const discarded = (finish: Partial<NonNullable<ItemRecord["finish"]>>) => ended(finishView(stopped(undefined, { finish: { worktreeRemoved: true, at: AT_TIME, ...finish } }), setup));
+    const none = discarded({ readCopiesRemoved: 0 });
+    expect([none.title, flat(none.detail)]).toEqual(["Discarded", `Worktree and branch deleted · ${clock(AT_TIME)} · the log is kept`]);
+    expect(none.left).toBeUndefined();
+    expect(flat(discarded({ readCopiesRemoved: 1 }).detail)).toBe(`Worktree, branch and 1 read copy deleted · ${clock(AT_TIME)} · the log is kept`);
+    expect(flat(discarded({ readCopiesRemoved: 2 }).detail)).toContain("Worktree, branch and 2 read copies deleted");
+    expect(discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never] }).left).toBe("1 read copy of payments-api is still there: the repo is not set up, or the copy could not be removed.");
+    expect(discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never, "inventory-service" as never] }).left).toBe("2 read copies are still there, of payments-api, inventory-service: a repo is not set up, or a copy could not be removed.");
+  });
+
+  it("offers Discard again while a copy is left, and not once nothing is", () => {
+    const AT_TIME = AT;
+    const discarded = (finish: Partial<NonNullable<ItemRecord["finish"]>>) => ended(finishView(stopped(undefined, { finish: { worktreeRemoved: true, at: AT_TIME, ...finish } }), setup));
+    expect(discarded({ readCopiesRemoved: 1 }).retry).toBeUndefined();
+    const one = discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never] });
+    expect(one.retry?.main).toEqual({ label: "Discard…", action: "discard", tone: "danger", disabled: false });
+    expect(flat(one.retry!.question)).toBe("Removes the read copy of payments-api that the last Discard left, and the item's folder. The item and its log stay. This can't be undone.");
+    const two = discarded({ readCopiesRemoved: 0, readCopiesLeft: ["payments-api" as never, "inventory-service" as never], running: "discard" });
+    expect(flat(two.retry!.question)).toContain("Removes the read copies of payments-api and inventory-service");
+    expect(two.retry).toMatchObject({ main: { disabled: true }, running: "Removing the read copies…" });
+  });
+
+  it("offers nothing when nothing is on disk", () => {
+    expect(finishView(stopped(undefined), setup)).toBeUndefined();
+  });
+});
+
 describe("finishView: the offer", () => {
   it("names the branch, and offers Merge into the base branch, Open PR with its push target, and Discard", () => {
     const view = offer(finishView(finishable, setup));

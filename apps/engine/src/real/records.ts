@@ -161,8 +161,10 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     }),
   };
   const finish = toFinish(item);
+  const onDisk = toOnDisk(item);
   // The card of an item that ended on an answer says so in the outcome's words, not "discarded".
-  const cardLine = cut((item.outcome?.kind === "no_action_needed" ? undefined : finishLine(finish)) ?? cardLineOf(item, steps, setupLine(decision) ?? decision?.question), 120);
+  // A stopped or failed item's card keeps saying why, also once it is discarded.
+  const cardLine = cut((item.outcome?.kind === "no_action_needed" || item.outcome?.kind === "stopped" || item.outcome?.kind === "failed" ? undefined : finishLine(finish)) ?? cardLineOf(item, steps, setupLine(decision) ?? decision?.question), 120);
   const durationMs = itemMs(item);
   const { change, risk } = itemRisk(item, workflow);
   const reads = readsOf(item);
@@ -188,6 +190,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     ...(change !== undefined && { change }),
     ...(risk !== undefined && { risk }),
     ...(finish !== undefined && { finish }),
+    ...(onDisk !== undefined && { onDisk }),
   } satisfies ItemRecord;
   // The record is checked here, so a bad one is logged once instead of failing every board reply.
   const checked = parseItemRecord(record);
@@ -220,7 +223,9 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
   const worktree = item.worktrees[0];
   // An item the engineer ended with Finish on a no-change answer has one too: its unused worktree is removed, or still there to discard.
   const finished = item.outcome?.kind === "no_action_needed" && item.decisions.some((d) => d.proposes === "no_change" && d.resolved?.choice === "no_action_needed");
-  if (worktree === undefined || (item.outcome?.kind !== "done" && !finished)) return undefined;
+  // A stopped or failed item has one only once Discard ran on it.
+  const left = (item.outcome?.kind === "stopped" || item.outcome?.kind === "failed") && item.finish !== undefined;
+  if (worktree === undefined || (item.outcome?.kind !== "done" && !finished && !left)) return undefined;
   const stored = item.finish;
   const hosted = worktree.pushUrl === undefined ? undefined : hostedRepo(worktree.pushUrl);
   const failed = stored?.failed && cut(stored.failed.detail, 500);
@@ -231,6 +236,8 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
     ...(stored?.pullRequest !== undefined && { pullRequest: { url: stored.pullRequest.url } }),
     ...(stored?.pushed !== undefined && { pushed: true as const }),
     worktreeRemoved: stored?.worktreeRemoved ?? false,
+    ...(stored?.readCopiesRemoved !== undefined && { readCopiesRemoved: stored.readCopiesRemoved }),
+    ...(stored?.readCopiesLeft !== undefined && { readCopiesLeft: stored.readCopiesLeft }),
     ...(stored?.failed !== undefined &&
       failed !== undefined && {
         failed: {
@@ -243,6 +250,23 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
     ...(stored?.at !== undefined && { at: stored.at }),
     ...(detail !== undefined && { detail }),
     ...(hosted !== undefined && { pushTarget: `${hosted.host}/${hosted.owner}/${hosted.name}` }),
+  };
+}
+
+/**
+ * What a stopped or failed item still has on disk: its worktree (until Discard removes it) and the
+ * read copies Tokama kept. Undefined for any other item, and when nothing is left.
+ */
+function toOnDisk(item: StoredItem): ItemRecord["onDisk"] {
+  if (item.outcome?.kind !== "stopped" && item.outcome?.kind !== "failed") return undefined;
+  const worktree = item.worktrees[0];
+  const withWorktree = worktree !== undefined && item.finish?.worktreeRemoved !== true;
+  const readCopies = (item.keptReads ?? []).map(({ repoId, reason, files }) => ({ repoId, reason, ...(files !== undefined && { files }) }));
+  if (!withWorktree && readCopies.length === 0) return undefined;
+  const kept = item.keptWorktree;
+  return {
+    ...(withWorktree && { worktree: { branch: worktree.branch, ...(kept !== undefined && { commits: kept.commits, uncommittedFiles: kept.files }) } }),
+    readCopies,
   };
 }
 

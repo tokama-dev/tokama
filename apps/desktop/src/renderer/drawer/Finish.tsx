@@ -27,6 +27,11 @@ const TEXT = {
   after: "now",
   notYou: "If you did not make these changes, check them first: Tokama would merge or push with them in place. Discard stays available.",
   discardCancel: "Keep",
+  onDisk: "Still on disk",
+  worktree: "Worktree",
+  readCopy: "Read copy",
+  why: "Why it is here",
+  openFolder: "Open the folder",
 } as const;
 
 export interface FinishProps {
@@ -42,7 +47,12 @@ export interface FinishProps {
   readonly askDiscard?: number | undefined;
   /** The full view draws the Finish button in its header (`FinishButton`): the section leaves it out. */
   readonly buttonElsewhere?: boolean | undefined;
+  /** Open the folder of the read copy Tokama kept for this repo. */
+  readonly onOpenCopy?: ((repoId: string) => void) | undefined;
 }
+
+/** Marks the button that opens the Discard question, so closing the question can give focus back to it. */
+const ASK_ATTRIBUTE = { "data-discard-ask": "" } as const;
 
 /** Text with code parts (branches, commits) in mono; `codeClass` styles the code parts. */
 export function Text({ parts, codeClass = "mono" }: { readonly parts: Rich; readonly codeClass?: string }) {
@@ -61,11 +71,16 @@ export function Text({ parts, codeClass = "mono" }: { readonly parts: Rich; read
   );
 }
 
-export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChanges, askDiscard, buttonElsewhere }: FinishProps) {
+export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy }: FinishProps) {
   const [confirming, setConfirming] = useState(askDiscard !== undefined);
   const keep = useRef<HTMLButtonElement>(null);
   const view = finishView(item, setup);
-  const running = view?.kind === "offer" ? view.running : undefined;
+  const running = view?.kind === "offer" || view?.kind === "on_disk" ? view.running : view?.kind === "ended" ? view.retry?.running : undefined;
+  // The question closes and focus goes back to Discard…, wherever the button is (here or in the full view's header).
+  const closeQuestion = () => {
+    setConfirming(false);
+    document.querySelector<HTMLElement>("[data-discard-ask]")?.focus();
+  };
 
   useEffect(() => {
     if (askDiscard !== undefined) setConfirming(true);
@@ -85,6 +100,7 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       setConfirming(false);
+      document.querySelector<HTMLElement>("[data-discard-ask]")?.focus();
     };
     document.addEventListener("keydown", onKey, { capture: true });
     return () => document.removeEventListener("keydown", onKey, { capture: true });
@@ -93,11 +109,11 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
   if (view === undefined) return null;
   const branch = view.kind === "offer" ? view.branch : (item.outcome?.commits?.[0]?.branch ?? "the item branch");
   // Only while there is something to discard and nothing runs.
-  const confirm = confirming && running === undefined && (view.kind === "offer" || view.removable) && (
+  const confirm = confirming && running === undefined && (view.kind === "offer" || view.kind === "on_disk" || view.removable || view.retry !== undefined) && (
     <div className="finish-confirm" role="group" aria-label={TEXT.discardQuestion}>
       <p className="finish-confirm-title">{TEXT.discardQuestion}</p>
       <p className="finish-text">
-        <Text parts={TEXT.discardWhat(branch, (item.outcome?.commits?.length ?? 0) > 0)} />
+        <Text parts={view.kind === "on_disk" ? view.question : view.kind === "ended" && view.retry !== undefined ? view.retry.question : TEXT.discardWhat(branch, (item.outcome?.commits?.length ?? 0) > 0)} />
       </p>
       <div className="choices">
         <Button
@@ -110,12 +126,73 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
         >
           {TEXT.discardConfirm}
         </Button>
-        <Button variant="secondary" ref={keep} onClick={() => setConfirming(false)}>
+        <Button variant="secondary" ref={keep} onClick={closeQuestion}>
           {TEXT.discardCancel}
         </Button>
       </div>
     </div>
   );
+
+  if (view.kind === "on_disk") {
+    return (
+      <section className="finish finish-ondisk" aria-label={TEXT.onDisk}>
+        {view.running !== undefined ? (
+          <p className="finish-running" role="status">
+            <StatusMark status="running" />{" "}
+            {view.running}
+          </p>
+        ) : (
+          <>
+            <div className="finish-bar">
+              {buttonElsewhere !== true && (
+                <Button variant="danger" {...ASK_ATTRIBUTE} disabled={busy || view.main.disabled === true} onClick={() => setConfirming(true)}>
+                  {view.main.label}
+                </Button>
+              )}
+              <p className="finish-head">
+                <span className="finish-label">{TEXT.onDisk}</span>
+              </p>
+            </div>
+            <ul className="finish-disk">
+              {view.worktree !== undefined && (
+                <li>
+                  <span className="finish-disk-what">{TEXT.worktree}</span> <code className="mono">{view.worktree.branch}</code>
+                  {view.worktree.what !== "" && <span> · {view.worktree.what}</span>}
+                </li>
+              )}
+              {view.copies.map((copy) => (
+                <li key={copy.repoId}>
+                  <span className="finish-disk-what">{TEXT.readCopy}</span> <code className="mono">{copy.repoId}</code> ·{" "}
+                  <span className="mark" data-tone="warn" aria-hidden="true">
+                    !
+                  </span>{" "}
+                  {copy.text}
+                  {onOpenCopy !== undefined && (
+                    <>
+                      {" · "}
+                      <Button variant="link" onClick={() => onOpenCopy(copy.repoId)}>
+                        {TEXT.openFolder}
+                      </Button>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="finish-text">
+              <span className="finish-disk-what">{TEXT.why}</span> {view.why}
+            </p>
+          </>
+        )}
+        {view.failure !== undefined && (
+          <p className="finish-notice-body" role="status">
+            <StatusMark status="failed" />{" "}
+            {view.failure}
+          </p>
+        )}
+        {confirm}
+      </section>
+    );
+  }
 
   if (view.kind === "ended") {
     return (
@@ -137,6 +214,25 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
               <StatusMark status="failed" />{" "}
               {view.failure}
             </p>
+          )}
+          {view.left !== undefined && (
+            <p className="finish-notice-body" role="status">
+              <span className="mark" data-tone="warn" aria-hidden="true">
+                !
+              </span>{" "}
+              {view.left}
+            </p>
+          )}
+          {view.retry?.running !== undefined && (
+            <p className="finish-running" role="status">
+              <StatusMark status="running" />{" "}
+              {view.retry.running}
+            </p>
+          )}
+          {view.retry !== undefined && buttonElsewhere !== true && view.retry.running === undefined && !confirming && (
+            <Button variant="danger" {...ASK_ATTRIBUTE} disabled={busy || view.retry.main.disabled === true} onClick={() => setConfirming(true)}>
+              {view.retry.main.label}
+            </Button>
           )}
           {view.removable && !confirming && (
             <Button variant="link" disabled={busy} onClick={() => setConfirming(true)}>
@@ -189,6 +285,20 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
  */
 export function FinishButton({ item, setup, busy, onFinish, onAcceptChanges, onAskDiscard }: Pick<FinishProps, "item" | "setup" | "busy" | "onFinish"> & { readonly onAcceptChanges: (() => void) | undefined; readonly onAskDiscard: () => void }) {
   const view = finishView(item, setup);
+  if (view?.kind === "on_disk") {
+    return (
+      <Button variant="danger" {...ASK_ATTRIBUTE} disabled={busy || view.running !== undefined} onClick={onAskDiscard}>
+        {view.main.label}
+      </Button>
+    );
+  }
+  if (view?.kind === "ended" && view.retry !== undefined) {
+    return (
+      <Button variant="danger" {...ASK_ATTRIBUTE} disabled={busy || view.retry.main.disabled === true} onClick={onAskDiscard}>
+        {view.retry.main.label}
+      </Button>
+    );
+  }
   if (view?.kind !== "offer") return null;
   const waiting = busy || view.running !== undefined;
   if (view.main.action === "discard") {

@@ -540,19 +540,75 @@ describe("finish events", () => {
     expect(pushedOnly.finish?.pullRequest).toBeUndefined();
     const merged = fold([...done, start("merge"), { type: "merged", repoId: "orders-api" as never, baseBranch: "main", commit: COMMIT, worktreeRemoved: false, detail: "kept" }]);
     expect(merged.finish).toMatchObject({ merged: { baseBranch: "main", commit: COMMIT }, worktreeRemoved: false, detail: "kept" });
-    expect(fold([...done, start("merge"), { type: "merged", repoId: "orders-api" as never, baseBranch: "main", commit: COMMIT, worktreeRemoved: false }, start("discard"), { type: "discarded", repoId: "orders-api" as never }]).finish?.worktreeRemoved).toBe(true);
+    expect(fold([...done, start("merge"), { type: "merged", repoId: "orders-api" as never, baseBranch: "main", commit: COMMIT, worktreeRemoved: false }, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }]).finish?.worktreeRemoved).toBe(true);
   });
 
   it("a discard may follow an item that ended with no action needed; nothing else of Finish may", () => {
     const answered: ItemEventBody[] = [created(), worktree, { type: "item_ended", outcome: "no_action_needed" }];
-    const removed = fold([...answered, start("discard"), { type: "discarded", repoId: "orders-api" as never }]);
+    const removed = fold([...answered, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }]);
     expect(removed).toMatchObject({ state: "done", outcome: { kind: "no_action_needed" }, finish: { worktreeRemoved: true } });
     expect(fold([...answered, start("discard"), { type: "finish_failed", action: "discard", detail: "busy" }]).finish).toMatchObject({ worktreeRemoved: false, failed: { action: "discard" } });
-    // No commit, no merge or pull request; and the log of a stopped or failed item still refuses a discard.
+    // No commit, no merge or pull request.
     expect(foldError([...answered, start("merge")])).toMatch(/only once the item is done/);
     expect(foldError([...answered, start("pull_request")])).toMatch(/only once the item is done/);
     expect(foldError([...answered, start("discard"), { type: "git_changes_accepted", repoId: "orders-api" as never, protectedDigest: "1".repeat(64) }])).toMatch(/only once the item is done/);
-    expect(foldError([created(), worktree, { type: "item_ended", outcome: "failed" }, start("discard")])).toMatch(/only once the item is done/);
+  });
+
+  it("a stopped or failed item can be discarded, and nothing else of Finish may follow it", () => {
+    for (const outcome of ["stopped", "failed"] as const) {
+      const ended: ItemEventBody[] = [created(), worktree, { type: "item_ended", outcome }];
+      expect(fold([...ended, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }])).toMatchObject({ outcome: { kind: outcome }, finish: { worktreeRemoved: true, readCopiesRemoved: 0 } });
+      expect(fold([...ended, start("discard"), { type: "finish_failed", action: "discard", detail: "busy" }]).finish).toMatchObject({ worktreeRemoved: false, failed: { action: "discard" } });
+      expect(foldError([...ended, start("merge")])).toMatch(/only once the item is done/);
+      expect(foldError([...ended, start("pull_request")])).toMatch(/only once the item is done/);
+    }
+  });
+
+  it("read_copy_kept replaces the entry of a repo; Discard clears the copies it removed and keeps the ones it named", () => {
+    const [first, second, added] = readingLog();
+    const ended: ItemEventBody[] = [first!, second!, added!, { type: "item_ended", outcome: "stopped" }];
+    const payments = "payments-api" as never;
+    const kept = fold([...ended, { type: "read_copy_kept", repoId: payments, reason: "unreadable" }, { type: "read_copy_kept", repoId: payments, reason: "changed", files: 2 }]);
+    expect(kept.keptReads).toEqual([{ repoId: "payments-api", reason: "changed", files: 2 }]);
+    const keptAll: ItemEventBody[] = [...ended, { type: "read_copy_kept", repoId: payments, reason: "changed", files: 2 }, { type: "worktree_kept", commits: 1, files: 3 }];
+    expect(fold(keptAll).keptWorktree).toEqual({ commits: 1, files: 3 });
+    const discarded = fold([...keptAll, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 1 }]);
+    expect(discarded.keptReads).toBeUndefined();
+    expect(discarded.keptWorktree).toBeUndefined();
+    expect(discarded.finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    const left = fold([...keptAll, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0, readCopiesLeft: [payments] }]);
+    expect(left.keptReads).toEqual([{ repoId: "payments-api", reason: "changed", files: 2 }]);
+    expect(left.finish?.readCopiesLeft).toEqual(["payments-api"]);
+  });
+
+  it("read_copy_removed drops the repo from the kept copies and from the ones Discard left; a second Discard adds to the count", () => {
+    const [first, second, added] = readingLog();
+    const payments = "payments-api" as never;
+    const ended: ItemEventBody[] = [first!, second!, added!, { type: "item_ended", outcome: "stopped" }, { type: "read_copy_kept", repoId: payments, reason: "changed", files: 2 }];
+    const left: ItemEventBody[] = [...ended, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 1, readCopiesLeft: [payments] }];
+    const gone = fold([...left, { type: "read_copy_removed", repoId: payments }]);
+    expect(gone.keptReads).toBeUndefined();
+    expect(gone.finish?.readCopiesLeft).toBeUndefined();
+    expect(gone.finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    // Before any Discard, a kept copy that was removed is not kept any more.
+    expect(fold([...ended, { type: "read_copy_removed", repoId: payments }]).keptReads).toBeUndefined();
+    // Discard runs again while a copy is left, and its count adds to the first one's.
+    const again = fold([...left, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 1 }]);
+    expect(again.finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 2 });
+    expect(again.finish?.readCopiesLeft).toBeUndefined();
+    expect(foldError([...left, { type: "read_copy_removed", repoId: "inventory-service" as never }])).toMatch(/does not read inventory-service/);
+    expect(foldError([first!, second!, added!, { type: "read_copy_removed", repoId: payments }])).toMatch(/only once the item has ended/);
+    // With no copy left, a third Discard is refused as before.
+    expect(foldError([...left, { type: "read_copy_removed", repoId: payments }, start("discard")])).toMatch(/worktree is gone/);
+  });
+
+  it("read_copy_kept and worktree_kept follow the end of an item, not before, and not for a repo it does not read", () => {
+    const [first, second, added] = readingLog();
+    expect(foldError([first!, second!, added!, { type: "read_copy_kept", repoId: "payments-api" as never, reason: "changed" }])).toMatch(/only once the item has ended/);
+    expect(foldError([first!, second!, { type: "item_ended", outcome: "stopped" }, { type: "read_copy_kept", repoId: "inventory-service" as never, reason: "changed" }])).toMatch(/does not read inventory-service/);
+    expect(foldError([created(), { type: "item_ended", outcome: "failed" }, { type: "worktree_kept", commits: 0, files: 0 }])).toMatch(/no worktree/);
+    expect(foldError([created(), worktree, { type: "item_ended", outcome: "failed" }, start("discard"), { type: "worktree_kept", commits: 0, files: 0 }])).toMatch(/being removed or is gone/);
+    expect(foldError([first!, second!, { type: "item_ended", outcome: "stopped" }, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }, { type: "read_copy_kept", repoId: "payments-api" as never, reason: "changed" }])).toMatch(/discarded already/);
   });
 
   it("a decision keeps what it proposes; an older log has none", () => {
@@ -576,13 +632,12 @@ describe("finish events", () => {
 
   it("refuse what does not fit: an item not done, a second start, a result without its start, anything after the worktree is gone", () => {
     expect(foldError([created(), worktree, start("discard")])).toMatch(/only once the item is done/);
-    expect(foldError([created(), worktree, { type: "item_ended", outcome: "stopped" }, start("discard")])).toMatch(/only once the item is done/);
     expect(foldError([created(), { type: "item_ended", outcome: "done" }, start("discard")])).toMatch(/no worktree/);
     expect(foldError([created(), worktree, { type: "item_ended", outcome: "done" }, start("merge")])).toMatch(/no commit/);
     expect(foldError([...done, start("merge"), start("discard")])).toMatch(/merge is still running/);
-    expect(foldError([...done, { type: "discarded", repoId: "orders-api" as never }])).toMatch(/without a running discard/);
+    expect(foldError([...done, { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }])).toMatch(/without a running discard/);
     expect(foldError([...done, start("merge"), { type: "finish_failed", action: "discard", detail: "x" }])).toMatch(/without a running discard/);
-    expect(foldError([...done, start("discard"), { type: "discarded", repoId: "orders-api" as never }, start("discard")])).toMatch(/worktree is gone/);
+    expect(foldError([...done, start("discard"), { type: "discarded", repoId: "orders-api" as never, readCopiesRemoved: 0 }, start("discard")])).toMatch(/worktree is gone/);
     expect(foldError([...done, start("pull_request"), { type: "pr_opened", repoId: "orders-api" as never, url: "https://github.com/acme/orders-api/pull/7" }, start("merge")])).toMatch(/pull request/);
     expect(foldError([...done, { type: "branch_pushed", repoId: "orders-api" as never }])).toMatch(/without a running pull_request/);
     expect(foldError([...done, start("merge"), { type: "branch_pushed", repoId: "orders-api" as never }])).toMatch(/without a running pull_request/);
@@ -652,13 +707,15 @@ describe("folding a whole log on one working copy", () => {
       { type: "item_ended", outcome: "done", commits: [{ repoId, commit: COMMIT }] },
     ];
     const refused: ItemEventBody[] = [...ran, { type: "finish_started", action: "merge" }, { type: "finish_failed", action: "merge", reason: "steering_changed", detail: "changed", gitDigest: "2".repeat(64) }, { type: "git_changes_accepted", repoId, protectedDigest: "2".repeat(64) }];
-    const opened: ItemEventBody[] = [...refused, { type: "finish_started", action: "pull_request" }, { type: "branch_pushed", repoId }, { type: "pr_opened", repoId, url: "https://github.com/acme/orders-api/pull/7" }, { type: "finish_started", action: "discard" }, { type: "discarded", repoId }, { type: "tombstone" }];
+    const opened: ItemEventBody[] = [...refused, { type: "finish_started", action: "pull_request" }, { type: "branch_pushed", repoId }, { type: "pr_opened", repoId, url: "https://github.com/acme/orders-api/pull/7" }, { type: "finish_started", action: "discard" }, { type: "discarded", repoId, readCopiesRemoved: 0 }, { type: "tombstone" }];
     const merged: ItemEventBody[] = [...ran, { type: "finish_started", action: "merge" }, { type: "merged", repoId, baseBranch: "main", commit: COMMIT, worktreeRemoved: false }];
     fold(opened);
     fold(merged);
     const reading = readingLog();
     fold(reading);
-    const used = new Set([...opened, ...merged, ...reading].map((body) => body.type));
+    const keptLog: ItemEventBody[] = [...reading, { type: "item_ended", outcome: "stopped" }, { type: "read_copy_kept", repoId: "payments-api" as never, reason: "changed", files: 1 }, { type: "worktree_kept", commits: 0, files: 0 }, { type: "read_copy_removed", repoId: "payments-api" as never }];
+    fold(keptLog);
+    const used = new Set([...opened, ...merged, ...keptLog].map((body) => body.type));
     const all = ItemEventSchema.options.map((option) => option.shape.type.value);
     expect(all.filter((type) => !used.has(type))).toEqual([]);
   });
