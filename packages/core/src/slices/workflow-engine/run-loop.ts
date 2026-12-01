@@ -97,6 +97,7 @@ import {
   originPushUrl,
   pointsHome,
   readCopyPath,
+  restoreReadCopy,
   resetWorktreeIndex,
   removeItemFolder,
   removeReadCopy,
@@ -375,6 +376,8 @@ const readsOnly = (workflow: WorkflowRecord): boolean => workflow.uses.repos.pic
 
 /** The attempt's folder lists here the files a step that may not edit wrote, which Tokama put back. */
 const DISCARDED_FILE = "discarded.txt";
+/** The files of the read-only copies that a command wrote and the loop put back, one `<repo>/<path>` per line. */
+const RESTORED_COPIES_FILE = "copies-restored.txt";
 
 /**
  * The attempt's folder keeps here the tree a step that may not edit started from: the first line is its id,
@@ -910,14 +913,22 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   /**
    * Makes sure every read-only copy is there and as it was made. A copy that is gone is made again
-   * from its commit when `remake` (before work); one that changed stops the item and is kept. A
-   * problem that is not a change (the repo lost the commit) goes to `problem`.
+   * from its commit when `remake` (before work); one that changed stops the item and is kept, except
+   * with `restore` (before and after a call): the files a command wrote (a test run, a build) are put
+   * back, listed in the attempt's folder and counted in the attempt's discarded files, and the item
+   * goes on; a copy that cannot be put back still stops it. A problem that is not a change (the
+   * repo lost the commit) goes to `problem`.
    */
-  const copiesGate = async (ctx: Context, worktree: Worktree, options: { readonly remake: boolean; readonly problem: (text: string) => Next }): Promise<Next | undefined> => {
+  const copiesGate = async (
+    ctx: Context,
+    worktree: Worktree,
+    options: { readonly remake: boolean; readonly problem: (text: string) => Next; readonly restore?: { readonly stepId: StepId; readonly attempt: number } },
+  ): Promise<Next | undefined> => {
     if (ctx.item.reads === undefined) return undefined;
     const copies = copiesOf(ctx.item, worktree);
     if (!copies.ok) return options.problem(copies.error);
     const stop = (repoId: string, what: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${what} the read-only copy of ${repoId}. The copy is kept in the item's folder.` });
+    const restoredLines: string[] = [];
     for (const copy of copies.value) {
       const recorded = ctx.item.readCopies?.some((c) => c.repoId === copy.repoId) === true;
       // Made now (nothing of it was recorded: no agent has seen the path), or made again after it was deleted.
@@ -935,12 +946,27 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // One look at each recorded copy: the whole tree is hashed, so it is not done twice.
       const state = await checkReadCopy(git, copy);
       if (!state.ok) return options.problem(`Cannot check the read-only copy of ${copy.repoId}: ${detail(state.error)}`);
-      if (state.value === "changed") return stop(copy.repoId, "something changed");
+      if (state.value === "changed") {
+        const putBack = options.restore === undefined ? undefined : await restoreReadCopy(git, copy);
+        if (putBack === undefined || !putBack.ok) {
+          if (putBack !== undefined) deps.log?.(`item ${ctx.item.id}: the read-only copy of ${copy.repoId} could not be put back: ${detail(putBack.error)}`);
+          return stop(copy.repoId, "something changed");
+        }
+        for (const path of putBack.value) restoredLines.push(`${copy.repoId}/${path}\n`);
+      }
       if (state.value === "missing") {
         if (!options.remake) return stop(copy.repoId, "something removed");
         const problem = await make();
         if (problem !== undefined) return problem;
       }
+    }
+    if (options.restore !== undefined && restoredLines.length > 0) {
+      const { stepId, attempt } = options.restore;
+      const list = `${attemptDir(stepId, attempt)}/${RESTORED_COPIES_FILE}`;
+      // A gate before the call and one after it write to the same attempt: the list grows.
+      writeItemFile(ctx.item.id, list, `${(await readItemFile(ctx.item.id, list)) ?? ""}${restoredLines.join("")}`);
+      const key = cutKey(ctx.item.id, stepId, attempt);
+      discardedAttempts.set(key, (discardedAttempts.get(key) ?? 0) + restoredLines.length);
     }
     return undefined;
   };
@@ -1595,8 +1621,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     const gate = await intact({ ...ctx, item }, worktree);
     if (gate !== undefined) return gate;
-    // Copies are checked before each attempt: one deleted is made again, one changed stops the item.
-    const copyGate = await copiesGate({ ...ctx, item }, worktree, { remake: true, problem: (text) => runFailed(item, stepId, attempt, "crash", text) });
+    // Copies are checked before each attempt: one deleted is made again, files written in one (by a call that was stopped, or before a restart) are put back, one that cannot be put back stops the item.
+    const copyGate = await copiesGate({ ...ctx, item }, worktree, { remake: true, problem: (text) => runFailed(item, stepId, attempt, "crash", text), restore: { stepId, attempt } });
     if (copyGate !== undefined) return copyGate;
     const watching = await watchRefs(item, stepId, attempt, ctx.repo.path, worktree.branch);
     if (watching !== undefined) return watching;
@@ -1834,6 +1860,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         const dropped = await dropWrites(before);
         if (!dropped.ok) deps.log?.(`item ${item.id}: what step ${stepId} wrote before it was stopped was not put back: ${dropped.error}`);
       }
+      // The copies too: a file a command wrote in one is not evidence of a change, and the next attempt must not stop on it.
+      // Only while the item's own worktree is still where the engine made it: a link on the item's folder would lead the put-back elsewhere.
+      const whole = await intact({ ...ctx, item: store.get(item.id)! }, worktree);
+      const stopped = whole !== undefined ? whole : await copiesGate({ ...ctx, item: store.get(item.id)! }, worktree, { remake: false, problem: (text) => ({ kind: "end", outcome: "failed", detail: text }), restore: { stepId, attempt } });
+      if (stopped !== undefined) deps.log?.(`item ${item.id}: a read-only copy was not put back after step ${stepId} was stopped`);
       return WAIT;
     }
 
@@ -1846,8 +1877,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const dropped = await dropWrites(before);
       if (!dropped.ok) return runFailed(item, stepId, attempt, "crash", `Cannot discard what the step wrote: ${dropped.error}`);
     }
-    // No copy may have changed or gone while the agent worked: a stop, with the copy kept.
-    const copiesAfter = await copiesGate({ ...ctx, item: current }, worktree, { remake: false, problem: (text) => runFailed(item, stepId, attempt, "crash", text) });
+    // No copy may have gone while the agent worked: a stop. Files a command wrote in a copy are put back, as for the worktree; a copy that cannot be put back stops the item and is kept.
+    const copiesAfter = await copiesGate({ ...ctx, item: current }, worktree, { remake: false, problem: (text) => runFailed(item, stepId, attempt, "crash", text), restore: { stepId, attempt } });
     if (copiesAfter !== undefined) return copiesAfter;
     const refs = await refsMoved(item, stepId, attempt);
     if (refs !== undefined) return refs;

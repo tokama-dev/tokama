@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ import { protectedSet } from "../integrity/index.js";
 import { EVENTS_FILE, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { createReadCopy, readCopyPath } from "../worktrees/index.js";
 import { createRunLoop, type RunLoop, type RunLoopDeps } from "./index.js";
-import { type Behavior, edits, fakeRuntime, type FakeRuntime, says } from "./testing/fake-runtime.js";
+import { type Behavior, crashes, edits, fakeRuntime, type FakeRuntime, hangs, says } from "./testing/fake-runtime.js";
 
 // The real `protectedSet`, counted: one test asks whether it ran at all.
 vi.mock("../integrity/index.js", async (importActual) => {
@@ -135,6 +135,14 @@ const reading =
     yield { type: "end", outcome: "completed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
   };
 
+/** Writes a file in the copy of payments-api and commits it there: the copy's HEAD leaves the commit, which no restore undoes. */
+const commitsInCopy: Behavior = async function* (call) {
+  const copy = join(call.request.cwd, "payments-api");
+  writeFileSync(join(copy, "db", "schema.sql"), "name varchar(1)\n");
+  await plain(copy, "-c", "commit.gpgsign=false", "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-am", "moved");
+  yield* says("Done.")(call);
+};
+
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-reads-")));
   tokamaHome = join(root, "tokama");
@@ -202,8 +210,56 @@ describe("an Ask item that reads other repos", () => {
     expect(events(id).map((event) => JSON.stringify(event)).join("\n")).not.toContain(root);
   });
 
-  it("stops the item when the agent changes a copy, keeps the copy, and says which", SLOW, async () => {
-    const runtime = fakeRuntime([edits({ "payments-api/db/schema.sql": "name varchar(1)\n" })]);
+  it("puts back what a command wrote in a copy (a test run, a build), lists it, and finishes the item", SLOW, async () => {
+    const logs: string[] = [];
+    const runtime = fakeRuntime([edits({ "payments-api/db/schema.sql": "name varchar(1)\n", "payments-api/build/out.txt": "x\n" })]);
+    const loop = engine(runtime, "ollama", { log: (line) => logs.push(line) });
+    const id = await start(loop, [await readRef("payments-api")]);
+    expect(item(id).outcome?.kind).toBe("done");
+    // The screens say it as they say it for the worktree: the attempt counts the files put back.
+    expect(item(id).steps[0]!.attempts[0]!.discarded).toBe(2);
+    expect(readFileSync(join(tokamaHome, "items", id, "attempts", "answer-1", "copies-restored.txt"), "utf8").split("\n").sort()).toEqual(["", "payments-api/build/out.txt", "payments-api/db/schema.sql"]);
+    expect(logs.join("\n")).not.toContain("could not be put back");
+    await loop.settled(id);
+    expect(existsSync(itemFolder(id))).toBe(false);
+  });
+
+  it("puts back what a command wrote in a copy when the call is stopped, so no evidence is kept for a test run", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const writesThenHangs: Behavior = async function* (call) {
+      writeFileSync(join(call.request.cwd, "payments-api", "junit.xml"), "<x/>\n");
+      yield* hangs(() => running())(call);
+    };
+    const loop = engine(fakeRuntime([writesThenHangs]));
+    const started = await loop.startItem({ workflow: ask(), repoId: "orders-api" as RepoId, text: "Why?", reads: [await readRef("payments-api")] });
+    if (!started.ok) throw new Error(started.error.message);
+    await underWay;
+    expect((await loop.stopItem(started.value)).ok).toBe(true);
+    await loop.settled(started.value);
+    expect(item(started.value).outcome?.kind).toBe("stopped");
+    expect(item(started.value).keptReads).toBeUndefined();
+    expect(item(started.value).steps[0]!.attempts[0]!.discarded).toBe(1);
+    // The copy is as made, so it is removed with the item's end, not kept as evidence.
+    await vi.waitFor(() => expect(existsSync(join(itemFolder(started.value), "payments-api"))).toBe(false));
+  });
+
+  it("puts back a file written in a copy before the next attempt starts, so Retry step does not stop on it", SLOW, async () => {
+    const loop = engine(fakeRuntime([crashes("crash", "Claude Code stopped."), says("fine")]));
+    const id = await start(loop, [await readRef("payments-api")]);
+    const open = openDecisions(item(id));
+    expect(open).toHaveLength(1);
+    // What an engine restart leaves: a test file in the copy that no gate has looked at yet.
+    writeFileSync(join(itemFolder(id), "payments-api", "junit.xml"), "<x/>\n");
+    const resolved = await loop.resolveDecision(id, open[0]!.id, "retry_step");
+    if (!resolved.ok) throw new Error(resolved.error.message);
+    await loop.settled(id);
+    expect(item(id).outcome?.kind).toBe("done");
+    expect(item(id).steps[0]!.attempts[1]!.discarded).toBe(1);
+  });
+
+  it("stops the item when a copy cannot be put back (its HEAD moved), keeps the copy, and says which", SLOW, async () => {
+    const runtime = fakeRuntime([commitsInCopy]);
     const loop = engine(runtime);
     const id = await start(loop, [await readRef("payments-api")]);
     await loop.settled(id);
@@ -211,6 +267,25 @@ describe("an Ask item that reads other repos", () => {
     expect(readFileSync(join(itemFolder(id), "payments-api", "db", "schema.sql"), "utf8")).toBe("name varchar(1)\n");
     // The folder stays with the evidence; the unchanged copies and the repos themselves are untouched.
     expect(readFileSync(join(repos.get("payments-api")!.path, "db", "schema.sql"), "utf8")).toBe("name varchar(40)\n");
+  });
+
+  it("stops the item and leaves the engineer's checkout alone when the agent replaces a copy with a link to it", SLOW, async () => {
+    const payments = repos.get("payments-api")!.path;
+    const read = await readRef("payments-api");
+    // The engineer's own checkout is on the commit the copy shows, with uncommitted work.
+    writeFileSync(join(payments, "db", "schema.sql"), "name varchar(999)\n");
+    writeFileSync(join(payments, "notes.md"), "mine\n");
+    const swaps: Behavior = async function* (call) {
+      rmSync(join(call.request.cwd, "payments-api"), { recursive: true, force: true });
+      symlinkSync(payments, join(call.request.cwd, "payments-api"));
+      yield* says("Done.")(call);
+    };
+    const loop = engine(fakeRuntime([swaps]));
+    const id = await start(loop, [read]);
+    await loop.settled(id);
+    expect(item(id).outcome).toMatchObject({ kind: "failed", detail: expect.stringContaining("something changed the read-only copy of payments-api") });
+    expect(readFileSync(join(payments, "db", "schema.sql"), "utf8")).toBe("name varchar(999)\n");
+    expect(readFileSync(join(payments, "notes.md"), "utf8")).toBe("mine\n");
   });
 
   it("removes the copies an ended item still has when the engine starts again", SLOW, async () => {
@@ -233,7 +308,7 @@ describe("an Ask item that reads other repos", () => {
   });
 
   it("keeps a copy the agent changed when the engine starts again: it is the evidence", SLOW, async () => {
-    const loop = engine(fakeRuntime([edits({ "payments-api/db/schema.sql": "name varchar(1)\n" })]));
+    const loop = engine(fakeRuntime([commitsInCopy]));
     const id = await start(loop, [await readRef("payments-api")]);
     const other = repos.get("payments-api")!.path;
     const again = engine(fakeRuntime([says("x")]));
@@ -322,9 +397,9 @@ describe("an Ask item that reads other repos", () => {
     expect(await plain(copy.repoPath, "worktree", "list", "--porcelain")).not.toContain(".tokama");
   });
 
-  // A failed item: the agent wrote into a read-only copy, so the item stopped and kept the copy.
+  // A failed item: the agent changed a read-only copy so that it cannot be put back, so the item stopped and kept the copy.
   async function failedWithChangedCopy() {
-    const loop = engine(fakeRuntime([edits({ "payments-api/db/schema.sql": "name varchar(1)\n" })]));
+    const loop = engine(fakeRuntime([commitsInCopy]));
     const id = await start(loop, [await readRef("payments-api")]);
     expect(item(id).outcome?.kind).toBe("failed");
     await vi.waitFor(() => expect(item(id).keptWorktree).toBeDefined());

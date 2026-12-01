@@ -217,7 +217,7 @@ export class RealEngine {
         runtime,
         // Local-only mode is not built yet; the helper checks it for every call from the day it is.
         localOnly: () => false,
-        limitsProblem: (agent, call) => (call.plain ? aiCliAdapters.find((adapter) => adapter.id === agent.cliId)?.plainProblem : undefined),
+        plainProblem: (agent, call) => (call.plain ? aiCliAdapters.find((adapter) => adapter.id === agent.cliId)?.plainProblem : undefined),
         scratchDir: join(home, HELPER_FOLDER),
         // Longest first is scrubPaths' own job: the helper folder, the Tokama home and the user's home, each in both forms.
         folders: [...homes.map((path) => [join(path, HELPER_FOLDER), "~/.tokama/helper-scratch"] as const), ...homes.map((path) => [path, "~/.tokama"] as const), ...forms(homedir()).map((path) => [path, "~"] as const)],

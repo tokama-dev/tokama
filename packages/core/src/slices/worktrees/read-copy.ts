@@ -1,17 +1,18 @@
 // Read-only copies of other repos, for an item that reads several repos: a detached worktree of
 // the repo at one commit, in the item's own folder (`<item folder>/<repo id>`, next to the item's
 // worktree). The copy is made at the commit fixed at Start; nothing is fetched and no uncommitted
-// work is in it. Nothing in a copy may change: `checkReadCopy` compares it with the commit, and
-// an item whose copy changed while its agent worked is stopped. A copy is removed by its exact path and
+// work is in it. Nothing in a copy may change: `checkReadCopy` compares it with the commit. Files
+// a command wrote in it (a test run, a build) are put back by `restoreReadCopy`; an item whose copy
+// cannot be put back (its HEAD moved) is stopped. A copy is removed by its exact path and
 // only while git lists it as detached (a confirmed Discard also takes one the agent put on a
 // branch), so an item's `tokama/*` worktree is never touched by the engine's own cleanup.
-import { lstat, readdir, rm } from "node:fs/promises";
+import { lstat, readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { hasCode } from "../../kernel/errno/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { RepoIdSchema } from "../../kernel/schemas/index.js";
-import { real, removeEntries, type WorktreeError } from "./worktree.js";
+import { pointsHome, real, removeEntries, type WorktreeError } from "./worktree.js";
 
 export interface ReadCopy {
   /** The repo the copy is of (absolute path of its folder on this machine). */
@@ -79,6 +80,44 @@ export async function checkReadCopy(git: Git, copy: ReadCopy): Promise<Result<Re
   if (!tree.ok) return err(tree.error.message);
   if (!snapshot.ok) return err(snapshot.error.message);
   return ok(snapshot.value.tree === tree.value && snapshot.value.skipped.count === 0 ? "unchanged" : "changed");
+}
+
+/**
+ * Puts the files of a copy back to the commit's tree, for a step that ran commands in it (a test
+ * run or a build writes files). Only a copy whose HEAD is still the commit and whose changes are all
+ * in git's snapshot is restored: ignored files are not touched, a file past the snapshot limits or a
+ * moved HEAD is refused. Returns the paths that were put back; a restore that does not give back
+ * exactly the commit's tree is an error.
+ */
+export async function restoreReadCopy(git: Git, copy: ReadCopy): Promise<Result<string[], string>> {
+  // The path must still be the worktree git made: a link to another checkout of the repo would make the restore wipe work there.
+  try {
+    if (!(await lstat(copy.path)).isDirectory()) return err("it is not a folder");
+    // The item's folder holds the copy: a link there leads to a worktree that is not this copy.
+    if (!(await lstat(dirname(copy.path))).isDirectory()) return err("the item's folder is not a folder");
+    if (!(await pointsHome(git, copy.repoPath, copy.path))) return err("its .git does not point to its own entry in the repo");
+    const top = await git.topLevel(copy.path);
+    if (!top.ok) return err(top.error.message);
+    const [asked, found] = await Promise.all([stat(copy.path), stat(top.value)]);
+    if (asked.dev !== found.dev || asked.ino !== found.ino) return err("git does not treat it as its own work tree");
+  } catch (error) {
+    return err((error as Error).message);
+  }
+  const [head, tree, snapshot] = await Promise.all([git.revParse(copy.path, "HEAD"), git.revParse(copy.path, `${copy.commit}^{tree}`), git.snapshotTree(copy.path)]);
+  if (!head.ok) return err(head.error.message);
+  if (head.value !== copy.commit) return err("its HEAD is not the commit");
+  if (!tree.ok) return err(tree.error.message);
+  if (!snapshot.ok) return err(snapshot.error.message);
+  if (snapshot.value.skipped.count > 0) return err("a file is past the snapshot limits");
+  if (snapshot.value.tree === tree.value) return ok([]);
+  const changes = await git.diffNames(copy.path, tree.value, snapshot.value.tree);
+  if (!changes.ok) return err(changes.error.message);
+  const restored = await git.restoreTree(copy.path, snapshot.value.tree, tree.value);
+  if (!restored.ok) return err(restored.error.message);
+  const again = await git.snapshotTree(copy.path);
+  if (!again.ok) return err(again.error.message);
+  if (again.value.tree !== tree.value || again.value.skipped.count > 0) return err("the files still differ after they were put back");
+  return ok(changes.value);
 }
 
 /**

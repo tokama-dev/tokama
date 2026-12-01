@@ -69,6 +69,28 @@ describe("trial worktrees", () => {
     expect(await plain(repo.path, "branch", "--list")).toBe("* main");
   });
 
+  it("makes a push from the trial worktree fail, and leaves the repo's own push alone", SLOW, async () => {
+    const bare = join(root, "origin.git");
+    mkdirSync(bare);
+    await plain(bare, "init", "-q", "--bare");
+    await plain(repo.path, "remote", "add", "origin", bare);
+    const made = await createTrialWorktree(git, repo, TRIAL, commit);
+    if (!made.ok) throw new Error("create failed");
+    await expect(plain(made.value, "push", "origin", "HEAD:refs/heads/try")).rejects.toThrow("tokama-no-push");
+    await expect(plain(made.value, "push", `file://${bare}`, "HEAD:refs/heads/try")).rejects.toThrow("tokama-no-push");
+    expect(await plain(bare, "branch", "--list")).toBe("");
+    await plain(repo.path, "push", "origin", "HEAD:refs/heads/try");
+    expect(await plain(bare, "branch", "--list")).toBe("  try");
+  });
+
+  it("makes no trial worktree when the push block fails: it is removed again", SLOW, async () => {
+    const failing: Git = { ...git, blockPush: async () => ({ ok: false, error: { reason: "failed", args: [], exitCode: 1, message: "cannot block" } }) };
+    const made = await createTrialWorktree(failing, repo, TRIAL, commit);
+    expect(made).toMatchObject({ ok: false, error: { reason: "add", message: "cannot block" } });
+    expect((await listed()).map((entry) => entry.path)).toEqual([repo.path]);
+    expect(existsSync(trialWorktreePath(repo, TRIAL))).toBe(false);
+  });
+
   it("removes it, changes included, and prunes", SLOW, async () => {
     const made = await createTrialWorktree(git, repo, TRIAL, commit);
     if (!made.ok) throw new Error("create failed");
