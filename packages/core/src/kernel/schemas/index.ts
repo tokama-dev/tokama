@@ -3,6 +3,8 @@
 import type { Result } from "../result/index.js";
 import { upgradeLegacyItemEvent } from "./legacy-item-log.js";
 import {
+  type ApprovalPayload,
+  ApprovalPayloadSchema,
   type ClientMessage,
   ClientMessageSchema,
   type Command,
@@ -72,7 +74,9 @@ export const parseEngineMessage = (input: unknown): Result<EngineMessage, ParseE
 export const parseQuery = (input: unknown): Result<Query, ParseError> => parseWith(QuerySchema, input);
 /** Parses a command on its own, e.g. one a desktop renderer sends through the preload bridge. */
 export const parseCommand = (input: unknown): Result<Command, ParseError> => parseWith(CommandSchema, input);
-export const parseHelloMessage = (input: unknown): Result<HelloMessage, ParseError> => parseWith(HelloMessageSchema, input);
+/** Parses the text an approved command was signed over. */
+export const parseApprovalPayload = (input: unknown): Result<ApprovalPayload, ParseError> => parseWith(ApprovalPayloadSchema, input);
+export const parseHelloMessage =(input: unknown): Result<HelloMessage, ParseError> => parseWith(HelloMessageSchema, input);
 export const parseHandshakeReply = (input: unknown): Result<HandshakeReply, ParseError> => parseWith(HandshakeReplySchema, input);
 /** Parses a client's first message: a hello or a shutdown request. */
 export const parseOpeningMessage = (input: unknown): Result<OpeningMessage, ParseError> => parseWith(OpeningMessageSchema, input);

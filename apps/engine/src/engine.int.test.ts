@@ -69,7 +69,7 @@ async function handshaken(handle: EngineHandle) {
   const raw = await rawConnect(handle.endpoint.socketPath);
   cleanups.push(() => raw.destroy());
   raw.send({ kind: "hello", apiVersion: API_VERSION, token: readFileSync(handle.endpoint.tokenPath, "utf8") });
-  expect(await raw.next()).toEqual({ kind: "welcome", apiVersion: API_VERSION, engineId: handle.engineId, engineVersion: "0.0.0", startedAt: expect.any(Number), pid: process.pid, runningItems: 0 });
+  expect(await raw.next()).toEqual({ kind: "welcome", apiVersion: API_VERSION, engineId: handle.engineId, engineVersion: "0.0.0", startedAt: expect.any(Number), pid: process.pid, nonce: expect.any(String), runningItems: 0 });
   return raw;
 }
 

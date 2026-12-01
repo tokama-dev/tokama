@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "./engine.js";
-import { tempEngineDir, waitFor } from "./testing/helpers.js";
+import { tempEngineDir, testApprover, waitFor } from "./testing/helpers.js";
 
 let cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -18,10 +18,10 @@ async function setUp(options: { sample?: boolean; home?: boolean } = {}) {
   const dir = tempEngineDir(cleanups);
   const root = realpathSync(dirname(dir));
   const home = join(root, "tokama");
-  const started = await startEngine({ dir, sample: options.sample ?? true, ...(options.home === false ? {} : { home }) });
+  const started = await startEngine({ dir, sample: options.sample ?? true, approver: testApprover.publicKey, ...(options.home === false ? {} : { home }) });
   if (!started.ok) throw new Error(started.error.message);
   cleanups.push(() => started.value.close());
-  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
   if (!connected.ok) throw new Error(connected.error.message);
   cleanups.push(() => connected.value.close());
   return { root, home, client: connected.value };

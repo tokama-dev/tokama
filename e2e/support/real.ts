@@ -11,7 +11,7 @@ import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync,
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
-import type { ItemRecord } from "@tokama/core";
+import { createApprover, generateApproverKey, type ItemRecord } from "@tokama/core";
 import { expect } from "vitest";
 
 export const ENGINE_ENTRY = resolve(import.meta.dirname, "../../apps/engine/dist/main.js");
@@ -195,13 +195,16 @@ function engineLaunch(): { node: string; entry: string } {
   return { node: join(packaged, "tokama-engine"), entry: join(packaged, "dist", "main.js") };
 }
 
+/** The key of these tests' client: the engine runs with its public half, and only this client may approve and finish. */
+const approver = createApprover(generateApproverKey());
+
 /** Starts the built engine in real mode on the workspace and connects to it. */
 export async function startEngine(workspace: Workspace): Promise<RunningEngine> {
   const out = openSync(join(workspace.root, "engine.out"), "a");
   let child: ChildProcess;
   try {
     const launch = engineLaunch();
-    child = spawn(launch.node, [launch.entry, "--dir", workspace.engineDir, "--home", workspace.tokamaHome], { env: engineEnv(), stdio: ["ignore", out, out] });
+    child = spawn(launch.node, [launch.entry, "--dir", workspace.engineDir, "--home", workspace.tokamaHome, `--approver=${approver.publicKey}`], { env: engineEnv(), stdio: ["ignore", out, out] });
   } finally {
     closeSync(out);
   }
@@ -220,7 +223,7 @@ export async function startEngine(workspace: Workspace): Promise<RunningEngine> 
   try {
     for (const deadline = Date.now() + 20_000; client === undefined; await new Promise((done) => setTimeout(done, 100))) {
       if (child.exitCode !== null) throw new Error(`the engine exited with ${child.exitCode}: ${readFileSync(join(workspace.root, "engine.out"), "utf8")}`);
-      const connected = await connect({ dir: workspace.engineDir, lockPath: join(workspace.tokamaHome, "engine.lock"), startTimeoutMs: 1_000 });
+      const connected = await connect({ dir: workspace.engineDir, lockPath: join(workspace.tokamaHome, "engine.lock"), startTimeoutMs: 1_000, approver });
       if (connected.ok) client = connected.value;
       else if (Date.now() > deadline) throw new Error(`no connection to the engine: ${connected.error.message}`);
     }

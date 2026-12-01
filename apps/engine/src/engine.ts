@@ -16,6 +16,12 @@
 // welcome, the client sends commands and queries (one JSON message per line) and receives replies
 // and events.
 //
+// The token opens queries and the reversible commands. Merge, push, pull request, discard, every
+// answer to a decision and every consent (see `needsApproval`) run only as an approved command:
+// signed by the desktop app's key, whose public half the engine got at its start. The signature
+// covers the engine id, the connection's nonce and the request id, so a copy is of no use. An
+// engine without that key refuses all of them.
+//
 // A connection may start with a shutdown request (with the token) in place of the hello: a newer
 // app sends it to replace this engine, whatever its API version. With `ifIdle`, the engine stops
 // only when no item is running, queued or finishing; otherwise it answers `shutdown_refused` with
@@ -75,6 +81,12 @@ import {
   type ItemTreePathResult,
   type AttemptLogResult,
   type ClientMessage,
+  type CommandMessage,
+  type QueryMessage,
+  approverKeyId,
+  needsApproval,
+  parseApprovalPayload,
+  verifyApproval,
   type CheckTrialResult,
   type HelperRunQueryResult,
   type HelpersResult,
@@ -240,6 +252,12 @@ export interface EngineOptions {
   readonly shutdownTimeoutMs?: number;
   /** Shut down when one of these paths that exists at start is gone for two checks in a row, e.g. the app was uninstalled. Default: no check. */
   readonly selfCheck?: SelfCheckOptions;
+  /**
+   * The public key (base64url) of the desktop app's approval key. Only a command it signed may
+   * merge, push, open a pull request, discard, answer a decision or give a consent. Without it the
+   * engine refuses all of those. It is held in memory only and never changes during this run.
+   */
+  readonly approver?: string;
   readonly log?: (message: string) => void;
 }
 
@@ -520,6 +538,9 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   const connections = new Set<Socket>();
   const ready = new Set<Socket>();
   const inFlight = new Set<Promise<void>>();
+  const approverId = options.approver === undefined ? undefined : approverKeyId(options.approver);
+  // Per connection: the nonce an approved command must be signed for, and the request ids it already used.
+  const approvals = new WeakMap<Socket, { readonly nonce: string; readonly used: Set<string> }>();
   let seq = 0;
   let shuttingDown = false;
   let onAllClosed: (() => void) | undefined;
@@ -710,21 +731,21 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     };
   };
 
-  const dispatch = async (message: ClientMessage): Promise<ReplyResult> => {
+  const dispatch = async (message: CommandMessage | QueryMessage, approver: string | undefined): Promise<ReplyResult> => {
     if (message.kind === "command") await options.beforeCommand?.(message.command);
-    const result = await answer(message);
+    const result = await answer(message, approver);
     if (result.ok && message.kind === "command") diagnostics?.countCommand(message.command, (id) => store.list().find((item) => item.id === id), result.data);
     return result;
   };
 
-  const answer = async (message: ClientMessage): Promise<ReplyResult> => {
+  const answer = async (message: CommandMessage | QueryMessage, approver: string | undefined): Promise<ReplyResult> => {
     // Real mode answers once its config is read and its items are projected into the store.
     const real = await realEngine;
     if (real !== undefined) {
       if (message.kind === "command") {
         const { command } = message;
         if (!isRepoCommand(command) && !isAgentCommand(command) && !isAiCliCommand(command) && !isDiagnosticsCommand(command) && !isHelperCommand(command)) {
-          const result = await real.command(command);
+          const result = await real.command(command, approver);
           return result.ok ? { ok: true, data: result.value } : { ok: false, error: result.error };
         }
         if (command.type === "try_checks") {
@@ -1001,10 +1022,42 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       fail(socket, "unsupported_version", `engine speaks API version ${API_VERSION}, client sent ${hello.value.apiVersion}`, { ...runningItems(), engineVersion: version });
       return false;
     }
-    const welcome = encodeLine({ kind: "welcome", apiVersion: API_VERSION, engineId, engineVersion: version, startedAt, pid: process.pid, ...runningItems() });
+    const nonce = randomBytes(16).toString("base64url");
+    approvals.set(socket, { nonce, used: new Set() });
+    const welcome = encodeLine({ kind: "welcome", apiVersion: API_VERSION, engineId, engineVersion: version, startedAt, pid: process.pid, nonce, ...(approverId !== undefined && { approver: approverId }), ...runningItems() });
     if (welcome.ok) write(socket, welcome.value);
     ready.add(socket);
     return true;
+  };
+
+  /**
+   * What a client may have run: a query, a command the token alone opens, or an approved command
+   * whose signature, engine, connection and request id all check out (with the id of the key that
+   * signed it). Anything else is the reply that refuses it.
+   */
+  const checkApproval = (socket: Socket, message: ClientMessage): Result<{ request: CommandMessage | QueryMessage; approver?: string }, { code: CommandErrorCode; message: string }> => {
+    if (message.kind === "query") return ok({ request: message });
+    if (message.kind === "command") {
+      if (!needsApproval(message.command)) return ok({ request: message });
+      return err({ code: "approval_required", message: options.approver === undefined ? "This engine has no approver key, so it cannot approve or finish anything." : "This command needs the Tokama app's approval." });
+    }
+    if (options.approver === undefined || approverId === undefined) return err({ code: "approval_required", message: "This engine has no approver key, so it cannot approve or finish anything." });
+    const invalid = (why: string) => {
+      log(`refused an approved command: ${why}`);
+      return err({ code: "approval_invalid" as const, message: `The approval is not valid: ${why}.` });
+    };
+    const session = approvals.get(socket);
+    if (session === undefined || !verifyApproval(options.approver, message.signed, message.signature)) return invalid("the signature does not match");
+    const signedJson = parseJsonLine(message.signed);
+    const payload = parseApprovalPayload(signedJson.ok ? signedJson.value : undefined);
+    if (!payload.ok) return invalid("the signed text is not a command");
+    const { engineId: signedEngine, nonce, requestId, command } = payload.value;
+    if (signedEngine !== engineId) return invalid("it was signed for another engine");
+    if (nonce !== session.nonce) return invalid("it was signed for another connection");
+    if (requestId !== message.requestId) return invalid("the request id differs");
+    if (session.used.has(requestId)) return invalid("the request id was used before");
+    session.used.add(requestId);
+    return ok({ request: { apiVersion: API_VERSION, kind: "command", requestId, command }, approver: approverId });
   };
 
   const handleMessage = (socket: Socket, line: string) => {
@@ -1018,18 +1071,21 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       return reply(socket, requestId, { ok: false, error: { code: "invalid_message", message } });
     }
     // Once the engine drains, no command may start work that the stop would then cut off.
-    if (shuttingDown && parsed.value.kind === "command") {
+    if (shuttingDown && parsed.value.kind !== "query") {
       return reply(socket, parsed.value.requestId, { ok: false, error: { code: "invalid_state" satisfies CommandErrorCode, message: "The engine is shutting down." } });
     }
-    const work = dispatch(parsed.value)
+    const checked = checkApproval(socket, parsed.value);
+    if (!checked.ok) return reply(socket, parsed.value.requestId, { ok: false, error: checked.error });
+    const { request, approver } = checked.value;
+    const work = dispatch(request, approver)
       .catch((error: unknown): ReplyResult => {
         log(`request failed: ${String(error)}`);
         diagnostics?.store.error("engine", "request", error);
         return { ok: false, error: { code: "internal", message: "the engine failed to handle the request" } };
       })
-      .then((result) => reply(socket, parsed.value.requestId, result));
+      .then((result) => reply(socket, request.requestId, result));
     inFlight.add(work);
-    if (parsed.value.kind === "command") {
+    if (request.kind === "command") {
       commandsInFlight++;
       void work.finally(() => commandsInFlight--);
     }

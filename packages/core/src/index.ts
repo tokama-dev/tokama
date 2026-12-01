@@ -192,6 +192,8 @@ export {
   type RedactionContext,
 } from "./slices/diagnostics/index.js";
 export { hmacSha256Hex, sha256Hex } from "./kernel/hash/index.js";
+// The desktop app's approval key: the engine verifies with the public half, the client signs with the app's key.
+export { approverKeyId, createApprover, generateApproverKey, isApproverPublicKey, loadApproverKey, verifyApproval, type Approver, type KeyCipher, type LoadedApproverKey } from "./kernel/approval/index.js";
 // Process control and git, for the engine service to hand to the slices that need them.
 export { createProcessRunner, findOnPath, type ProcessRunner } from "./kernel/process/index.js";
 export { createGit, type Git } from "./kernel/git/index.js";
@@ -236,7 +238,9 @@ export {
   MAX_ACTIVITY_LABEL_CHARS,
   QUIET_AFTER_MS,
   quietForMs,
+  needsApproval,
   parseAgentId,
+  parseApprovalPayload,
   parseCallId,
   parseClientMessage,
   parseCommand,

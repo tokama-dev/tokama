@@ -4,7 +4,7 @@ import { connect, type EngineClient } from "@tokama/client";
 import { type CheckTrial, type EngineEvent, type HelperRun, HelperRunSchema, manualClock, type ManualClock } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
-import { tempEngineDir, waitFor } from "../testing/helpers.js";
+import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
 import { SAMPLE_KEEP_MS, SAMPLE_SLOW_MS } from "./helpers.js";
 
 const NOW = 1_780_000_000_000;
@@ -26,10 +26,10 @@ interface Fixture {
 async function sampleEngine(): Promise<Fixture> {
   const dir = tempEngineDir(cleanups);
   const clock = manualClock(NOW);
-  const started = await startEngine({ dir, sample: true, clock });
+  const started = await startEngine({ dir, sample: true, clock, approver: testApprover.publicKey });
   if (!started.ok) throw new Error(started.error.message);
   cleanups.push(() => started.value.close());
-  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
   if (!connected.ok) throw new Error(connected.error.message);
   cleanups.push(() => connected.value.close());
   const events: EngineEvent[] = [];

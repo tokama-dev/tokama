@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AI_CLI_SETTINGS_FILE } from "./ai-cli-settings.js";
 import { startEngine } from "./engine.js";
 import type { HealthChecks } from "./real/health.js";
-import { tempEngineDir, waitFor } from "./testing/helpers.js";
+import { tempEngineDir, testApprover, waitFor } from "./testing/helpers.js";
 
 const table: ProcessTable = { list: async () => [], bootTime: () => Date.UTC(2026, 10, 1), signalGroup: () => undefined };
 const healthy: HealthChecks = async () => ({ git: { ok: true, version: "git version 2.54.0" }, clis: [{ cliId: "claude-code", installed: true, loggedIn: true }] });
@@ -24,9 +24,10 @@ afterEach(async () => {
 });
 
 async function open(options: Parameters<typeof startEngine>[0]): Promise<EngineClient> {
-  const started = await startEngine(options);
+  // Turning the switch on is a consent, so the engine runs it only signed.
+  const started = await startEngine({ ...options, approver: testApprover.publicKey });
   if (!started.ok) throw new Error(started.error.message);
-  const connected = await connect({ dir: options.dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+  const connected = await connect({ dir: options.dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
   if (!connected.ok) throw new Error(connected.error.message);
   const client = connected.value;
   cleanups.push(async () => {

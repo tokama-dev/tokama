@@ -5,7 +5,8 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connect, type EngineInfo, stopEngine, type StopResult } from "@tokama/client";
 import { API_VERSION, SHARING_LIST_VERSION, createProcessRunner, launchDetached, defaultEngineDir, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, powerMonitor, screen, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, powerMonitor, safeStorage, screen, session, shell } from "electron";
+import { loadApprover } from "./approver.js";
 import { type BridgeEvent, CHANNELS, type NotificationStatus } from "../shared/bridge.js";
 import { buildInfoText } from "../shared/build-info.js";
 import { applyLayoutPatch, applyNotificationsPatch, type NoteKind } from "../shared/desktop-state.js";
@@ -16,6 +17,7 @@ import { openAttemptFile } from "./attempt-file.js";
 import { openReadCopy } from "./read-copy-folder.js";
 import { type ConnectionWatch, watchConnection } from "./connection.js";
 import { type DesktopStore, desktopStore } from "./desktop-store.js";
+import { refuseRemoteDebugging } from "./debug-switches.js";
 import { diagnosticsService, saveToFile } from "./diagnostics-send.js";
 import { TELEMETRY_URLS } from "./event-batches.js";
 import { createReporter, mainErrorReport, rateLimit, rendererErrorReport, rendererGoneKind, rendererUsageReport, type Reporter, runMarker } from "./diagnostics.js";
@@ -180,13 +182,15 @@ function startWatch(onConnected: () => void, onItemEvent: (event: BridgeEvent["e
   const runtime = engineRuntime({ platform: process.platform, isPackaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath, path: process.env["PATH"] });
   // The shell is asked now, while the window loads; the first connect waits for the answer.
   const start = toolsPath().then((tools) => engineCommand({ ...runtime, dir, ...(!sample && { home: tokamaHome }), env: engineEnv(process.env, tools, sample), sample }));
+  // The key that signs approvals and Finish actions; its public half goes to each engine this app starts.
+  const approver = loadApprover({ userData: app.getPath("userData"), store: safeStorage, platform: process.platform, isPackaged: app.isPackaged, log: (message) => console.warn(message) });
   return watchConnection({
     connect: async () => {
       const command = await start;
       if (!command.ok) return err({ code: "start_failed" as const, message: command.error });
       const lock = readEngineLock(lockPath);
       attach.connecting(lock !== undefined && (await probeSocket(lock.socketPath)) === "alive");
-      return connect({ dir, lockPath, start: command.value });
+      return connect({ dir, lockPath, start: command.value, approver: await approver });
     },
     apiVersion: API_VERSION,
     // A packaged app compares releases. A dev app (0.0.0) compares when the engine's files were built,
@@ -267,7 +271,7 @@ function showWindow(window: BrowserWindow): void {
 // One app process per user when packaged, so two windows never run two updaters. Development and the UI tests start many.
 // A sound check starts no engine and takes no lock, so it runs beside an app that is already open.
 const soundCheck = app.isPackaged && process.argv.includes("--sound-check");
-const primary = !app.isPackaged || soundCheck || app.requestSingleInstanceLock();
+const primary = !refuseRemoteDebugging(app) && (!app.isPackaged || soundCheck || app.requestSingleInstanceLock());
 if (!primary) app.quit();
 // Set once the app is ready: shows the main window, making it again when it was closed.
 let showMain: (() => void) | undefined;

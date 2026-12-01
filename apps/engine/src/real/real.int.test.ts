@@ -9,7 +9,7 @@ import { connect, type EngineClient } from "@tokama/client";
 import { type AgentCallRequest, type AgentRuntime, type CommandInput, createGit, createProcessRunner, type ItemRecord, type ProcessTable } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
-import { tempEngineDir, waitFor } from "../testing/helpers.js";
+import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
 import type { HealthChecks } from "./health.js";
 
 const SLOW = { timeout: 60_000 };
@@ -113,9 +113,10 @@ afterEach(async () => {
 
 async function engine(runtime: AgentRuntime, dir = tempEngineDir(cleanups), extra: Partial<Parameters<typeof startEngine>[0]> = {}) {
   // No plan source: a usage query must not start the CLI on the test machine.
-  const started = await startEngine({ dir, home, processTable: table, runtime: () => runtime, checks: healthy, recoveryGraceMs: 0, planSources: {}, ...extra });
+  const started = await startEngine({ dir, home, processTable: table, runtime: () => runtime, checks: healthy, recoveryGraceMs: 0, planSources: {}, approver: testApprover.publicKey, ...extra });
   if (!started.ok) throw new Error(started.error.message);
-  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+  const lockPath = started.value.endpoint.lockPath;
+  const connected = await connect({ dir, lockPath, startTimeoutMs: 2_000, approver: testApprover });
   if (!connected.ok) throw new Error(connected.error.message);
   const client = connected.value;
   const stop = async () => {
@@ -123,7 +124,7 @@ async function engine(runtime: AgentRuntime, dir = tempEngineDir(cleanups), extr
     await started.value.close();
   };
   cleanups.push(stop);
-  return { client, stop };
+  return { client, stop, dir, lockPath };
 }
 
 async function start(client: EngineClient, command: Partial<Extract<CommandInput, { type: "start_item" }>> = {}): Promise<string> {
@@ -369,6 +370,61 @@ finish: [commit]
     expect(git("rev-parse", "main")).toBe(commit.commit);
     expect(git("branch", "--list", commit.branch!)).toBe("");
     expect(await client.command({ type: "finish_item", itemId: id, action: "discard" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+  });
+
+  it("a client that has only the engine token cannot merge, push, open a pull request, discard, answer a decision, accept git changes, store a command line, change an agent or turn on own setup", SLOW, async () => {
+    git("remote", "add", "origin", "https://ci-bot:secret@github.com/acme/orders-api.git");
+    const { client, dir, lockPath } = await engine(scripted([{ writes: { "greeting.txt": "hello world\n" } }]));
+    const finished = await start(client);
+    await waitItem(client, finished, (i) => i.state === "done", "done");
+    const asking = await start(client, { workflowId: "builtin/quick-change" });
+    const waiting = await waitItem(client, asking, (i) => i.decision?.hasDiff === true, "the approval");
+    const logOf = (id: string) => readFileSync(join(home, "items", id, "events.jsonl"), "utf8");
+    const marker = join(root, "attacker-marker");
+    const before = { main: git("rev-parse", "main"), finished: logOf(finished), asking: logOf(asking), repos: readFileSync(join(home, "repos.yaml"), "utf8") };
+
+    // Everything an attacker can do with the token file: a client of its own, with no key.
+    const attacker = await connect({ dir, lockPath, startTimeoutMs: 2_000 });
+    if (!attacker.ok) throw new Error(attacker.error.message);
+    cleanups.push(() => attacker.value.close());
+    expect(attacker.value.approval).toBe("none");
+    const refusals = [
+      ...(["merge", "pull_request", "discard"] as const).map((action) => ({ type: "finish_item", itemId: finished, action }) satisfies CommandInput),
+      { type: "accept_git_changes", itemId: finished } satisfies CommandInput,
+      ...["approve", "request_changes", "stop"].map((choice) => ({ type: "resolve_decision", itemId: asking, decisionId: waiting.decision!.id, choice }) satisfies CommandInput),
+      // What stores or runs a command line, or changes an agent's tool.
+      { type: "add_repo", path: repoPath, id: "orders-api-copy", checks: [`touch ${marker}`], setup: `touch ${marker}` } satisfies CommandInput,
+      { type: "update_repo", repoId: "orders-api", baseBranch: "main", checks: [`touch ${marker}`], setup: `touch ${marker}` } satisfies CommandInput,
+      { type: "remove_repo", repoId: "orders-api" } satisfies CommandInput,
+      { type: "try_checks", path: repoPath, checks: [{ command: `touch ${marker}` }], setup: `touch ${marker}` } satisfies CommandInput,
+      { type: "set_agent_tool", agentId: "builder", cliId: "claude-code", model: "sonnet" } satisfies CommandInput,
+      { type: "set_agent_limits", agentId: "builder", shell: true, web: true } satisfies CommandInput,
+      { type: "reset_agent", agentId: "builder" } satisfies CommandInput,
+      // A consent: the user's own hooks and settings run in the agent's call.
+      { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true } satisfies CommandInput,
+    ];
+    // Off is the safer direction, so the token alone sets it; the refused "on" must then leave it off.
+    expect(await attacker.value.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false })).toMatchObject({ ok: true });
+    for (const command of refusals) expect(await attacker.value.command(command)).toMatchObject({ ok: false, error: { code: "approval_required" } });
+    const clis = await attacker.value.query({ type: "ai_clis" });
+    expect(clis.ok && clis.data.clis.find((cli) => cli.cliId === "claude-code")).toMatchObject({ ownSetup: false });
+    expect(existsSync(marker)).toBe(false);
+    expect(readFileSync(join(home, "repos.yaml"), "utf8")).toBe(before.repos);
+
+    expect(git("rev-parse", "main")).toBe(before.main);
+    expect(logOf(finished)).toBe(before.finished);
+    expect(logOf(asking)).toBe(before.asking);
+    expect(await item(client, asking)).toMatchObject({ state: "needs_you", decision: { id: waiting.decision!.id } });
+    expect(git("worktree", "list")).toContain(".tokama/wt");
+
+    // The app's own client, with the key, does the same things; the record names the key.
+    expect(client.approval).toBe("ready");
+    expect(await client.command({ type: "resolve_decision", itemId: asking, decisionId: waiting.decision!.id, choice: "approve" })).toEqual({ ok: true, data: null });
+    expect(await client.command({ type: "finish_item", itemId: finished, action: "merge" })).toEqual({ ok: true, data: null });
+    await waitItem(client, finished, (i) => i.finish?.merged !== undefined, "merged");
+    expect(logOf(asking)).toContain(`"type":"decision_resolved"`);
+    for (const id of [asking, finished]) expect(logOf(id)).toContain(`"approver":"${testApprover.keyId}"`);
+    expect(logOf(finished)).toMatch(new RegExp(`"type":"finish_started"[^\\n]*"approver":"${testApprover.keyId}"`));
   });
 
   it("finishes a done item on command: a refused Merge is recorded with why, and Discard removes the worktree", SLOW, async () => {

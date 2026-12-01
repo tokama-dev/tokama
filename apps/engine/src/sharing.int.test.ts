@@ -10,7 +10,7 @@ import type { AgentCallRequest, AgentRuntime, DiagnosticEntry, ProcessTable } fr
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type EngineOptions, startEngine } from "./engine.js";
 import type { HealthChecks } from "./real/health.js";
-import { tempEngineDir } from "./testing/helpers.js";
+import { tempEngineDir, testApprover } from "./testing/helpers.js";
 
 const SLOW = { timeout: 60_000 };
 const NO_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -92,9 +92,9 @@ afterEach(async () => {
 
 async function engine(runtime: AgentRuntime, extra: Pick<EngineOptions, "selfCheck"> = {}) {
   const dir = tempEngineDir(cleanups);
-  const started = await startEngine({ dir, home, processTable: table, runtime: () => runtime, checks: healthy, recoveryGraceMs: 0, planSources: {}, userHome: join(root, "user"), engineVersion: "0.2.0", ...extra });
+  const started = await startEngine({ dir, home, processTable: table, runtime: () => runtime, checks: healthy, recoveryGraceMs: 0, planSources: {}, userHome: join(root, "user"), engineVersion: "0.2.0", approver: testApprover.publicKey, ...extra });
   if (!started.ok) throw new Error(started.error.message);
-  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
   if (!connected.ok) throw new Error(connected.error.message);
   const { client } = { client: connected.value };
   let stopped = false;

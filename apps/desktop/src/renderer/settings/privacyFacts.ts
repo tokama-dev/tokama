@@ -184,7 +184,7 @@ export const AGENT_READ = {
   text: "An agent runs with your access. It can read any file you can read, not only the repo. Tokama does not promise that it cannot.",
   closed: "Claude's file tools and plain commands are refused in Tokama's own folder,",
   folder: "~/.tokama",
-  after: "A script can get around that. Tokama itself merges, pushes and opens pull requests only when you click. Agents' plain commit, push and pull-request commands are refused, and pushes from an item's folder fail. A script that works around this is not stopped yet.",
+  after: "A script can get around that. Tokama itself merges, pushes and opens pull requests only when you click: its engine refuses these commands unless the Tokama app signed them. Agents' plain commit, push and pull-request commands are refused, and pushes from an item's folder fail. A script that runs git itself, edits Tokama's files on disk (repos.yaml, agent and workflow files) or starts its own engine is not stopped.",
 } as const;
 export const BROWSER_NOTE ="A link you click (docs, release notes) opens in your browser, on tokama.dev.";
 

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startEngine } from "./engine.js";
 import { MemoryItemStore } from "./store.js";
 import type { HealthChecks } from "./real/health.js";
-import { tempEngineDir } from "./testing/helpers.js";
+import { tempEngineDir, testApprover } from "./testing/helpers.js";
 
 const table: ProcessTable = { list: async () => [], bootTime: () => Date.UTC(2026, 10, 1), signalGroup: () => undefined };
 const MACHINE: MachineFacts = { os: "linux", osVersion: "24.04", distro: "ubuntu", arch: "x64", cpu: { family: "AMD Ryzen 7", cores: 16 }, ramGb: "16-32", gpu: null };
@@ -51,9 +51,9 @@ function diagnosticsFiles(): string {
 
 async function engine(checks: HealthChecks = async () => ({ git: { ok: true }, clis: [{ cliId: "claude-code", installed: true, loggedIn: true, version: "2.1.331" }] }), extra: { sample?: boolean; store?: MemoryItemStore } = {}) {
   const dir = tempEngineDir(cleanups);
-  const started = await startEngine({ dir, home, processTable: table, checks, recoveryGraceMs: 0, planSources: {}, userHome: USER_HOME, machineFacts: MACHINE, engineVersion: "0.4.2", ...extra });
+  const started = await startEngine({ dir, home, processTable: table, checks, recoveryGraceMs: 0, planSources: {}, userHome: USER_HOME, machineFacts: MACHINE, engineVersion: "0.4.2", approver: testApprover.publicKey, ...extra });
   if (!started.ok) throw new Error(started.error.message);
-  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
   if (!connected.ok) throw new Error(connected.error.message);
   const client = connected.value;
   let stopped = false;

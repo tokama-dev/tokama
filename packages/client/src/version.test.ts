@@ -36,6 +36,22 @@ describe("engineAction", () => {
     expect(engineAction({ apiVersion: 15, engineVersion: "0.1.0", runningItems: 0 }, app)).toBe("replace");
   });
 
+  it("treats an engine with another approval key like an older build: replaced when idle, used when busy", () => {
+    expect(engineAction({ apiVersion: 15, engineVersion: "0.2.0", runningItems: 0 }, app, true)).toBe("replace");
+    expect(engineAction({ apiVersion: 15, engineVersion: "0.2.0", runningItems: 2 }, app, true)).toBe("use");
+    expect(engineAction({ apiVersion: 15, engineVersion: "0.2.0" }, app, true)).toBe("use");
+    expect(engineAction({ apiVersion: 16, engineVersion: "0.2.0", runningItems: 0 }, app, true)).toBe("newer");
+  });
+
+  it("replaces an engine with another approval key only where the app can compare itself with it: an installed app a plain release, a dev app a dev engine", () => {
+    const dev = { apiVersion: 15 };
+    expect(engineAction({ apiVersion: 15, engineVersion: "0.0.0", runningItems: 0 }, app, true)).toBe("use");
+    expect(engineAction({ apiVersion: 15, runningItems: 0 }, app, true)).toBe("use");
+    expect(engineAction({ apiVersion: 15, engineVersion: "0.0.0", runningItems: 0 }, dev, true)).toBe("replace");
+    expect(engineAction({ apiVersion: 15, engineVersion: "0.2.0", runningItems: 0 }, dev, true)).toBe("use");
+    expect(engineAction({ apiVersion: 15, runningItems: 0 }, dev, true)).toBe("use");
+  });
+
   it("uses a busy older engine of the same API, and one that did not say how busy it is", () => {
     expect(engineAction({ apiVersion: 15, engineVersion: "0.1.0", runningItems: 2 }, app)).toBe("use");
     expect(engineAction({ apiVersion: 15, engineVersion: "0.1.0" }, app)).toBe("use");

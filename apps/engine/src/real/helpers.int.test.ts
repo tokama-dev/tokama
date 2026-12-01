@@ -26,7 +26,7 @@ import {
 } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
-import { rawConnect, tempEngineDir, waitFor } from "../testing/helpers.js";
+import { rawConnect, tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
 import type { HealthChecks } from "./health.js";
 import type { RealEngineOptions } from "./real.js";
 
@@ -125,6 +125,7 @@ async function engine(
     checks: options.checks ?? healthy,
     recoveryGraceMs: 0,
     planSources: {},
+    approver: testApprover.publicKey,
     ...(options.runtime !== undefined && { runtime: () => options.runtime }),
     ...(options.helpers !== undefined && { helpers: options.helpers }),
     ...(options.runner !== undefined && { runner: options.runner }),
@@ -136,7 +137,7 @@ async function engine(
     stopped = true;
   };
   cleanups.push(stop);
-  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
+  const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
   if (!connected.ok) throw new Error(connected.error.message);
   cleanups.push(() => connected.value.close());
   const events: EngineEvent[] = [];

@@ -12,6 +12,7 @@ function fakeClient(engineId = "engine-1", engine: EngineInfo = { apiVersion: AP
   const client = {
     engineId,
     engine,
+    approval: "ready" as const,
     query: vi.fn(),
     command: vi.fn(),
     close: vi.fn(async () => {
@@ -221,6 +222,42 @@ describe("watchConnection", () => {
       expect(connect).toHaveBeenCalledTimes(2);
       expect(states.map((s) => s.status)).toEqual(["starting", "failed"]);
       expect(watcher.state()).toMatchObject({ status: "failed", reason: OLDER_TEXT, older: { runningItems: 2 } });
+    });
+  });
+
+  describe("an engine that runs with another approval key, or none, so it cannot take this app's approvals", () => {
+    /** A client of an engine of this API version that says its approval key is not the app's; a dev engine by default, as this watcher is a dev app. */
+    const otherKey = (engineId: string, runningItems: number, engineVersion = "0.0.0") => ({ ...fakeClient(engineId, { apiVersion: APP_API, runningItems, engineVersion }).client, approval: "other_engine" as const });
+
+    it("is replaced at once when it runs nothing", async () => {
+      const connect = vi.fn<Connect>().mockResolvedValueOnce(ok(otherKey("e-other", 0))).mockResolvedValueOnce(ok(fakeClient("engine-new", { apiVersion: APP_API, runningItems: 0 }).client));
+      const { watcher, stop } = watch(connect);
+      await vi.waitFor(() => expect(watcher.state()).toEqual({ status: "connected", engineId: "engine-new" }));
+      expect(stop).toHaveBeenCalledExactlyOnceWith({ engineId: "e-other", engine: { apiVersion: APP_API, runningItems: 0, engineVersion: "0.0.0" }, ifIdle: true });
+    });
+
+    it("is left alone, and not marked stale, when it is an installed engine and this is a dev app (two apps must not replace each other's engine again and again)", async () => {
+      const installed = otherKey("e-installed", 0, "0.2.0");
+      const { watcher, stop } = watch(async () => ok(installed));
+      await settle();
+      expect(watcher.state()).toEqual({ status: "connected", engineId: "e-installed" });
+      expect(stop).not.toHaveBeenCalled();
+    });
+
+    it("is used as it is, marked stale, when it runs items, and replaced when a later connect finds it idle", async () => {
+      const connect = vi
+        .fn<Connect>()
+        .mockResolvedValueOnce(ok(otherKey("e-other", 2)))
+        .mockResolvedValueOnce(ok(otherKey("e-other", 0)))
+        .mockResolvedValueOnce(ok(fakeClient("engine-new", { apiVersion: APP_API, runningItems: 0 }).client));
+      const { watcher, stop } = watch(connect);
+      await settle();
+      expect(watcher.state()).toEqual({ status: "connected", engineId: "e-other", staleEngine: true });
+      expect(stop).not.toHaveBeenCalled();
+      await watcher.suspend();
+      watcher.resume();
+      await vi.waitFor(() => expect(watcher.state()).toEqual({ status: "connected", engineId: "engine-new" }));
+      expect(stop).toHaveBeenCalledOnce();
     });
   });
 

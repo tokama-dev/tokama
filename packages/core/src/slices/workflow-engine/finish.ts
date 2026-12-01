@@ -45,8 +45,8 @@ export interface FinishError {
 }
 
 export interface Finisher {
-  /** Records the start and runs the action in the background; its result comes as item events. */
-  start(itemId: ItemId, action: FinishAction): Result<null, FinishError>;
+  /** Records the start (with the id of the key that signed it, when there is one) and runs the action in the background; its result comes as item events. */
+  start(itemId: ItemId, action: FinishAction, approver?: string): Result<null, FinishError>;
   /** Takes the git config and hooks a Finish action was refused for as the item's new baseline. */
   acceptGitChanges(itemId: ItemId): Promise<Result<null, FinishError>>;
   /** For a restart: actions recorded as running, on items this host owns, end as interrupted. */
@@ -322,7 +322,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
   };
 
   return {
-    start(itemId, action) {
+    start(itemId, action, approver) {
       if (closing) return fail("invalid_state", "The engine is shutting down.");
       const item = store.get(itemId);
       if (item === undefined || item.deleted) return fail("not_found", `No item ${itemId}.`);
@@ -330,7 +330,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
       const repo = repoId === undefined ? undefined : deps.repo(repoId);
       const refused = refusal(item, action, repo);
       if (refused !== undefined) return refused;
-      const started = store.append(itemId, [{ type: "finish_started", action }]);
+      const started = store.append(itemId, [{ type: "finish_started", action, ...(approver !== undefined && { approver }) }]);
       if (!started.ok) return fail("invalid_state", started.error.message);
       const chain = (repoChains.get(repo!.id) ?? Promise.resolve()).then(async () => {
         let result: ItemEventBody;

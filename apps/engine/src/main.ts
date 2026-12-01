@@ -1,6 +1,10 @@
-// Command-line entry of the engine service: `node dist/main.js [--dir <engine dir>] [--home <dir>] [--sample]`,
+// Command-line entry of the engine service: `node dist/main.js [--dir <engine dir>] [--home <dir>] [--sample] [--approver=<key>]`,
 // or `node dist/main.js --stop [--dir <engine dir>] [--home <dir>]` to stop the running engine.
 // `--home` is Tokama's home folder, where items are stored (default `~/.tokama`).
+// `--approver=<key>` is the desktop app's approval public key (base64url, written with `=` because
+// a key may start with `-`). Only a command the app signed
+// with its private half may merge, push, open a pull request, discard, answer a decision or give a
+// consent; without the flag the engine refuses all of those.
 // `--stop` asks the engine to stop with the same token-checked request the app sends, and exits 0 when
 // the engine is gone or none runs, 1 when it still runs. An uninstall script can call it.
 // The engine also stops itself when its executable, entry file, engine dir or home folder is gone
@@ -15,7 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { stopEngine } from "@tokama/client";
-import { defaultEngineDir, diagnosticsDirOf, engineLockPath, markStoppedByApp, posixEngineProcesses, unmarkStoppedByApp } from "@tokama/core";
+import { defaultEngineDir, diagnosticsDirOf, engineLockPath, isApproverPublicKey, markStoppedByApp, posixEngineProcesses, unmarkStoppedByApp } from "@tokama/core";
 import { logReader } from "./claude-logs.js";
 import { engineCodeRoots } from "./code-roots.js";
 import type { EngineDiagnostics } from "./diagnostics.js";
@@ -66,8 +70,11 @@ async function main(): Promise<number> {
   let home: string;
   let sample: boolean;
   let stopping: boolean;
+  let approver: string | undefined;
   try {
-    const { values } = parseArgs({ options: { dir: { type: "string" }, home: { type: "string" }, sample: { type: "boolean" }, stop: { type: "boolean" } }, strict: true });
+    const { values } = parseArgs({ options: { dir: { type: "string" }, home: { type: "string" }, sample: { type: "boolean" }, stop: { type: "boolean" }, approver: { type: "string" } }, strict: true });
+    if (values.approver !== undefined && !isApproverPublicKey(values.approver)) throw new Error("--approver is not an Ed25519 public key in base64url");
+    approver = values.approver;
     dir = values.dir ?? defaultEngineDir(process.env, homedir());
     home = values.home ?? join(homedir(), ".tokama");
     sample = values.sample ?? false;
@@ -100,7 +107,7 @@ async function main(): Promise<number> {
   // The interval has a floor, so a stray value cannot make the engine stat files in a tight loop.
   const intervalMs = Number.parseInt(process.env["TOKAMA_ENGINE_SELF_CHECK_MS"] ?? "", 10);
   const selfCheck = { paths: selfCheckPaths({ execPath: process.execPath, entry: process.argv[1], dir, home, sample }), ...(intervalMs > 0 && { intervalMs: Math.max(50, intervalMs) }) };
-  const started = await startEngine({ dir, home, signal: root.signal, log, sample, selfCheck, sampleHistory: history, sampleHistoryOnly: historyOnly, ...(missingCli !== undefined && { sampleMissingCli: missingCli }), ...(sampleTickMs !== undefined && { sampleTickMs }), ...(checksMaxAgeMs !== undefined && { checksMaxAgeMs }), engineVersion: engineVersion(), codeRoots, onDiagnostics: (opened) => (diagnostics = opened), ...(logsRoot !== undefined && { claudeLogs: logsRoot }) });
+  const started = await startEngine({ dir, home, signal: root.signal, log, sample, selfCheck, sampleHistory: history, sampleHistoryOnly: historyOnly, ...(approver !== undefined && { approver }), ...(missingCli !== undefined && { sampleMissingCli: missingCli }), ...(sampleTickMs !== undefined && { sampleTickMs }), ...(checksMaxAgeMs !== undefined && { checksMaxAgeMs }), engineVersion: engineVersion(), codeRoots, onDiagnostics: (opened) => (diagnostics = opened), ...(logsRoot !== undefined && { claudeLogs: logsRoot }) });
   if (!started.ok) {
     log(started.error.message);
     if (started.error.code === "stopped") return 0;
