@@ -124,6 +124,59 @@ describe("plan text that is not a file list", () => {
   });
 });
 
+describe("what the plan covers: brace lists, globs, folders and paired tests", () => {
+  const outside = (changed: string[], plan: string) => fileHits(changed.map((path) => entry(path)), NODE, planNames(plan)).filter((hit) => hit.kind === "outside_plan").flatMap((hit) => hit.paths);
+
+  it("writes a brace list out", () => {
+    expect(planNames("src/{a,b,c}.ts")).toEqual(["src/a.ts", "src/b.ts", "src/c.ts"]);
+    expect(planNames("edit src/{a, b}.ts and docs/x.md")).toEqual(["src/a.ts", "src/b.ts", "docs/x.md"]);
+    expect(planNames("src/foo{,.test}.ts")).toEqual(["src/foo.ts", "src/foo.test.ts"]);
+    expect(planNames("packages/{core,cli}/src/{a,b}.ts")).toEqual(["packages/core/src/a.ts", "packages/core/src/b.ts", "packages/cli/src/a.ts", "packages/cli/src/b.ts"]);
+    expect(planNames("src/{auth,sync}/")).toEqual(["src/auth/", "src/sync/"]);
+  });
+
+  it("does not flag files a brace list named, and flags the others", () => {
+    expect(outside(["src/a.ts", "src/b.ts", "src/c.ts"], "src/{a,b,c}.ts")).toEqual([]);
+    expect(outside(["src/a.ts", "src/d.ts"], "src/{a,b,c}.ts")).toEqual(["src/d.ts"]);
+  });
+
+  it("keeps a bounded number of names from a brace list and drops groups left open", () => {
+    // 256 names are too many to write out: the plan is not checked at all, and no named file is flagged.
+    expect(planNames("a/{1,2,3,4}{1,2,3,4}{1,2,3,4}{1,2,3,4}.ts")).toBeUndefined();
+    expect(planNames("src/{a,b,c,d,e}{e,f,g,h}{i,j,k,l}.ts x/y.ts")).toBeUndefined();
+    expect(outside(["x/y.ts", "src/aei.ts"], "src/{a,b,c,d,e}{e,f,g,h}{i,j,k,l}.ts x/y.ts")).toEqual([]);
+    expect(planNames("a/{1,2,3,4}{1,2,3}.ts")).toHaveLength(12);
+    expect(planNames("src/{a,{b,c}}.ts")).toBeUndefined();
+    expect(planNames("src/{a,b")).toBeUndefined();
+    expect(planNames("x/{a,b}{c,d}{e,f}{g,h}{i,j}.ts")).toBeUndefined();
+  });
+
+  it("reaches a file with a star pattern, `**` over any number of folders, and a folder", () => {
+    expect(outside(["src/a.ts", "src/deep/er/b.ts", "src/c.js"], "src/**/*.ts")).toEqual(["src/c.js"]);
+    expect(outside(["src/a.ts", "src/b.tsx"], "src/*.ts")).toEqual(["src/b.tsx"]);
+    expect(outside(["src/sync/a.ts", "src/sync/deep/b.ts", "src/other.ts"], "src/sync/ and src/index.ts")).toEqual(["src/other.ts"]);
+    expect(outside(["src/x/a.ts", "src/y/b.ts", "src/z/c.ts"], "src/{x,y}/")).toEqual(["src/z/c.ts"]);
+  });
+
+  it("counts the test of a named file as named", () => {
+    const tests = ["src/foo.test.ts", "src/foo.spec.ts", "src/foo.int.test.ts", "src/__tests__/foo.ts", "tests/foo.test.ts", "src/__tests__/foo.test.ts"];
+    expect(outside(tests, "src/foo.ts")).toEqual([]);
+    expect(outside(["src/foo_test.go"], "src/foo.go")).toEqual([]);
+    expect(outside(["tests/test_foo.py"], "pkg/foo.py")).toEqual([]);
+    expect(outside(["spec/a.spec.ts", "src/spec/a.spec.ts"], "src/a.ts")).toEqual([]);
+    expect(outside(["src/foo.test.ts", "src/bar.test.ts"], "src/{foo,baz}.ts")).toEqual(["src/bar.test.ts"]);
+    expect(outside(["src/foo.test.ts", "src/bar.ts"], "foo.ts")).toEqual(["src/bar.ts"]);
+  });
+
+  it("does not pair a test with a file of another name, or a plain file with a test", () => {
+    expect(outside(["src/a.ts", "src/foo.test.ts"], "src/foobar.ts and src/a.ts")).toEqual(["src/foo.test.ts"]);
+    expect(outside(["src/a.ts", "src/other/foo.test.ts"], "src/foo.ts and src/a.ts")).toEqual(["src/other/foo.test.ts"]);
+    expect(outside(["src/a.ts", "src/foo.ts"], "src/foo.test.ts and src/a.ts")).toEqual(["src/foo.ts"]);
+    // A test folder pairs a file name only inside the package that holds the folder.
+    expect(outside(["packages/b/src/a.ts", "packages/a/tests/index.test.ts", "packages/b/tests/index.test.ts"], "packages/b/src/index.ts and packages/b/src/a.ts")).toEqual(["packages/a/tests/index.test.ts"]);
+  });
+});
+
 describe("planNames", () => {
   it("keeps the words that look like a path or a file name", () => {
     expect(planNames("src/auth.ts, src/session.ts and the tests")).toEqual(["src/auth.ts", "src/session.ts"]);
@@ -215,6 +268,66 @@ describe("lineFlags", () => {
     expect(skipped("src/a.test.js", 'xit("totals", () => {')).toBe(true);
     expect(skipped("tests/test_a.py", "@pytest.mark.skip(reason='later')")).toBe(true);
     expect(skipped("a_test.go", 't.Skip("later")')).toBe(true);
+  });
+
+  it.each([
+    'test("totals", { skip: true }, () => {',
+    "test('totals', { skip: 'flaky on CI' }, async () => {",
+    'it("totals", { todo: true }, () => {',
+    'test("totals", { todo: "later" }, f);',
+    'test("totals", { skip: process.platform === "win32" }, f);',
+    'test("totals", { skip }, f);',
+    'test("totals", { timeout: 5, skip: true }, f);',
+    "  skip: true,",
+    '  todo: "later",',
+    'it.todo("totals");',
+    'test.todo("totals")',
+    'it.skipIf(isCi)("totals", f);',
+    'test.skipIf(isCi)("totals", f);',
+    'describe.skip("group", () => {',
+    'describe.skip.each([1])("group", f);',
+    'xdescribe("group", () => {',
+    'xtest("totals", f);',
+    't.skip("later");',
+    "t.todo();",
+  ])("raises tests skipped for %s", (text) => {
+    expect(skipped("src/total.test.ts", text)).toBe(true);
+  });
+
+  it.each(['test("totals", { skip: false }, f);', "const page = { skip: 20, limit: 10 };", "  skip: 0,", 'const todo = "x";', "  todos: [],", "list.todo.length", "// skip the rest", "expect(skipCount).toBe(1);", "const { skip, limit } = parse(query);", '{ id: 1, todo: "buy milk" },', "const q = { skip: offset };", "  skip: boolean;", "  skip: number,"])("raises nothing for %s", (text) => {
+    expect(skipped("src/total.test.ts", text)).toBe(false);
+  });
+
+  it.each([
+    'it("pages", async () => { await list({ skip: offset, take: 10 }) })',
+    'test("p2", async () => { await db.find({}, { skip: page * size }) })',
+    'it("parses", () => { const { skip, take } = parse(q) })',
+    'it("parses", function () { const { skip, take } = parse(q) })',
+  ])("raises nothing for a skip inside a test body: %s", (text) => {
+    expect(skipped("src/total.test.ts", text)).toBe(false);
+  });
+
+  it("still raises for the options of a call that has a callback after them, and for a long title", () => {
+    expect(skipped("src/total.test.ts", 'test("a", { skip: true }, async () => { await run() });')).toBe(true);
+    expect(skipped("src/total.test.ts", `test("${"t".repeat(100)}", { todo: "later" }, f);`)).toBe(true);
+  });
+
+  it("scans a very long line in time, and still finds a skip at its end", () => {
+    const started = Date.now();
+    expect(skipped("src/bundle.test.js", "it(,".repeat(40_000))).toBe(false);
+    expect(skipped("src/bundle.test.js", `${"it(a,b);".repeat(30_000)}test("x", { skip: true }, f);`)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("counts the option form only in test files of a script language", () => {
+    expect(skipped("src/cursor.ts", "const page = { skip: true };")).toBe(false);
+    expect(skipped("docs/guide.md", 'test("a", { skip: true }, f);')).toBe(false);
+    expect(skipped("src/__tests__/helper.ts", 'test("a", { skip: true }, f);')).toBe(true);
+  });
+
+  it("reads added lines only: a removed skip raises nothing", () => {
+    const patch = ["diff --git a/src/a.test.ts b/src/a.test.ts", "--- a/src/a.test.ts", "+++ b/src/a.test.ts", "@@ -1,2 +1,2 @@", '-test("a", { skip: true }, f);', '+test("a", f);', ""].join("\n");
+    expect(lineFlags(scanAddedLines(patch)).skipped).toEqual([]);
   });
 
   it("does not match prose, another language, or similar words", () => {
