@@ -282,6 +282,9 @@ export const RanSchema = z.strictObject({
   errors: z.int().nonnegative(),
 });
 
+/** The names, never the values, of the extra environment variables an attempt's agent call got. */
+export const PassedEnvSchema = z.array(z.string().min(1).max(100)).min(1).max(100);
+
 /** One attempt of a step: one agent session plus its checks. */
 export const AttemptSummarySchema = z.strictObject({
   attempt: z.int().min(1),
@@ -302,6 +305,8 @@ export const AttemptSummarySchema = z.strictObject({
   said: SaidSchema.optional(),
   /** A line of the agent's output was too long for Tokama to read and was skipped; absent when none was. */
   outputCut: z.literal(true).optional(),
+  /** The names of the extra environment variables the attempt's agent got, set in Settings › AI CLIs; absent when none. Never values. */
+  passedEnv: PassedEnvSchema.optional(),
   /** Why the attempt ran. */
   why: AttemptWhySchema.optional(),
   /** What the attempt changed since the attempt before; present on an attempt of a step that edits, when Tokama could read it. */

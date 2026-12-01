@@ -6,6 +6,7 @@ import type { AiCli, AiCliId, Setup } from "@tokama/core";
 import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { argLine, OWN_SETUP_BLOCK, OWN_SETUP_OFF, PERMISSION_VARIANTS, permissionRows, stateLine, stateWords } from "./aiClisText.js";
+import { AiCliExtraEnv } from "./AiCliExtraEnv.js";
 import { useAiClis } from "./useAiClis.js";
 import { INSTALL_LINKS } from "../tools.js";
 import { BackendMark } from "../ui/agent.js";
@@ -58,7 +59,7 @@ const TEXT = {
   roleVia: "Agent role: argument",
   environment: "Environment and models",
   env: "Environment passed to the CLI",
-  envHint: "Names only, never values. Everything else is dropped, including other API keys and SSH agent sockets.",
+  envHint: "Names only, never values. Everything else is dropped, including other API keys and SSH agent sockets, unless you add it below.",
   usedBy: "Used by",
   usedByNone: "No agent runs on this CLI.",
   unsupported: "Tokama cannot run this CLI yet.",
@@ -340,11 +341,14 @@ function Settings({ bridge, cli }: { readonly bridge: TokamaBridge; readonly cli
       )}
       <h3 className="ai-cli-section">{TEXT.environment}</h3>
       <Row label={TEXT.env} hint={TEXT.envHint}>
-        <ul className="ai-cli-env mono" aria-label={TEXT.env}>
-          {cli.envNames.map((name) => (
-            <li key={name}>{name}</li>
-          ))}
-        </ul>
+        <div className="ai-cli-env-block">
+          <ul className="ai-cli-env mono" aria-label={TEXT.env}>
+            {cli.envNames.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+          <AiCliExtraEnv bridge={bridge} cli={cli} />
+        </div>
       </Row>
       <Row label={TEXT.usedBy}>
         <p className="ai-cli-value">{cli.usedBy.length === 0 ? TEXT.usedByNone : cli.usedBy.join(" · ")}</p>

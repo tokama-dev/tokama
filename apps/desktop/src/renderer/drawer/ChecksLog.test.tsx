@@ -320,6 +320,23 @@ const STOPPED_CHECKS: Record<number, unknown> = {
   },
 };
 
+describe("the extra environment variables a step's agent got", () => {
+  it("Steps tab: one grey line under the step, with names only", async () => {
+    const withEnv = {
+      ...stoppedItem,
+      steps: stoppedItem.steps.map((step) => (step.name === "Build" ? { ...step, attempts: step.attempts!.map((attempt) => ({ ...attempt, passedEnv: ["AZURE_CONFIG_DIR", "KUBECONFIG"] })) } : step)),
+    } as unknown as ItemRecord;
+    await open(fakeBridge([withEnv]).bridge, withEnv, "Steps");
+    expect($$(".step-env").map((line) => line.textContent)).toEqual(["Agent got these extra environment variables: AZURE_CONFIG_DIR, KUBECONFIG"]);
+    expect($$(".step").map((step) => step.querySelector(".step-env") !== null)).toEqual([false, true, false]);
+  });
+
+  it("Steps tab: no line when the agent got none", async () => {
+    await open(fakeBridge([stoppedItem]).bridge, stoppedItem, "Steps");
+    expect($(".step-env")).toBeNull();
+  });
+});
+
 describe("what Tokama stopped that a step left running", () => {
   const fire = (target: Element, type: string) => act(() => void target.dispatchEvent(new Event(type, { bubbles: true })));
 

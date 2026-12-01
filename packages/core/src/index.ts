@@ -4,7 +4,7 @@ export const packageName = "@tokama/core";
 // Engine API messages and the records they carry, for the engine service and its clients.
 export { err, ok, type Result } from "./kernel/result/index.js";
 // The child-process env allowlist, so clients that start the engine reduce its env the same way.
-export { buildEnv, ENV_ALLOWLIST } from "./kernel/process/env.js";
+export { buildEnv, ENV_ALLOWLIST, EXTRA_ENV_NAME, MAX_EXTRA_ENV, MAX_EXTRA_ENV_VALUE, refusedEnvName, resolveExtraEnv, type ExtraEnvEntry } from "./kernel/process/env.js";
 // The PATH of the user's login shell, for a client that starts the engine from the Finder.
 export { resolveToolsPath, type ToolsPath, type ToolsPathSource } from "./kernel/process/login-path.js";
 export { spawnDetached, type ChildProcess, type DetachedService } from "./kernel/process/detached.js";
@@ -447,6 +447,8 @@ export {
   type AgentsList,
   type AgentsListResult,
   type AiCli,
+  type AiCliEnvRow,
+  type AiCliEnvVar,
   type AiCliModel,
   type AiCliState,
   type AiClisResult,
@@ -506,6 +508,7 @@ export {
   type TreeDiff,
   addTokens,
   AgentCallUsageSchema,
+  AiCliEnvVarSchema,
   AiCliIdSchema,
   CheckTrialSchema,
   PlanReadingSchema,
@@ -542,6 +545,7 @@ export {
   type ResetAgentResult,
   type SetAgentLimitsResult,
   type SetAgentToolResult,
+  type SetAiCliEnvResult,
   type SetAiCliOwnSetupResult,
 } from "./kernel/schemas/index.js";
 // Workflow files for the Workflows page: the validator, for the engine service's sample

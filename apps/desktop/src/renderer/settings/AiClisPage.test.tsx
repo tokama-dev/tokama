@@ -47,6 +47,7 @@ const CLAUDE = {
   promptVia: "stdin",
   roleArgs: ["--append-system-prompt={role}"],
   envNames: ["PATH", "HOME", "USER"],
+  extraEnv: [],
   ownSetup: true,
   ownSetupPaths: ["~/.claude/"],
   usedBy: ["Architect", "Builder <b>x</b>"],
@@ -197,6 +198,98 @@ describe("Settings > AI CLIs", () => {
       await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
       expect(switchEl().getAttribute("aria-checked")).toBe("true");
       expect(detail()).toContain("Use your own Codex CLI setup");
+    });
+  });
+
+  describe("extra variables for agents", () => {
+    const sent = (fake: { bridge: TokamaBridge }) => (fake.bridge.command as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((call) => call[0]);
+    const nameInput = () => $('input[aria-label="Variable name"]')!;
+    const valueInput = () => $('input[aria-label="Value (optional)"]')!;
+    const addButton = () => $$(".ai-cli-extra-add button")[0] as HTMLButtonElement;
+    const rows = () => $$(".ai-cli-extra-list li").map((li) => li.textContent);
+    const withRows = (extraEnv: object[], commandReply: () => Reply = () => ({ ok: true, data: {} })) => withClis(() => ({ ok: true, data: answer({ ...CLAUDE, extraEnv }) }), commandReply);
+
+    it("sits under the default names, says what it is and gives the example, and starts empty", async () => {
+      await open(withClis());
+      expect($(".ai-cli-env-block .ai-cli-extra")).not.toBeNull();
+      expect($(".ai-cli-extra-title")?.textContent).toBe("Extra variables for agents");
+      expect($(".ai-cli-extra")?.textContent).toContain("AZURE_CONFIG_DIR=~/.azure-reader gives investigations a Reader-only login");
+      expect($(".ai-cli-extra")?.textContent).toContain("Without a value, Tokama passes the variable from its own environment at each launch");
+      expect($(".ai-cli-extra-none")?.textContent).toBe("None. Agents get only the variables above.");
+      expect($(".ai-cli-extra-list")).toBeNull();
+      // The default names stay the only items of their own list.
+      expect($$(".ai-cli-env li").map((el) => el.textContent)).toEqual(["PATH", "HOME", "USER"]);
+    });
+
+    it("lists each name with a word for where its value comes from, and never a value", async () => {
+      await open(withRows([{ name: "AZURE_CONFIG_DIR", typed: true, set: true }, { name: "KUBECONFIG", typed: false, set: true }, { name: "HTTPS_PROXY", typed: false, set: false }]));
+      expect(rows()).toEqual([
+        "AZURE_CONFIG_DIRvalue setRemove",
+        "KUBECONFIGfrom Tokama's environmentRemove",
+        "HTTPS_PROXY! not set in Tokama's environment: nothing is passedRemove",
+      ]);
+    });
+
+    it("removes a name with one command", async () => {
+      const fake = withRows([{ name: "KUBECONFIG", typed: false, set: true }]);
+      await open(fake);
+      await click($('button[aria-label="Remove KUBECONFIG"]'));
+      expect(sent(fake)).toEqual([{ type: "set_ai_cli_env", cliId: "claude-code", remove: "KUBECONFIG" }]);
+    });
+
+    it("adds a name with a typed value, then clears the fields; a blank value is left out", async () => {
+      const fake = withClis(undefined, () => ({ ok: true, data: {} }));
+      await open(fake);
+      expect(addButton().disabled).toBe(true);
+      await type(nameInput(), "AZURE_CONFIG_DIR");
+      await type(valueInput(), "~/.azure-reader");
+      await click(addButton());
+      expect(sent(fake)).toEqual([{ type: "set_ai_cli_env", cliId: "claude-code", set: { name: "AZURE_CONFIG_DIR", value: "~/.azure-reader" } }]);
+      expect((nameInput() as HTMLInputElement).value).toBe("");
+      expect((valueInput() as HTMLInputElement).value).toBe("");
+      await type(nameInput(), " KUBECONFIG ");
+      await click(addButton());
+      expect(sent(fake).at(-1)).toEqual({ type: "set_ai_cli_env", cliId: "claude-code", set: { name: "KUBECONFIG" } });
+    });
+
+    it("refuses a value of only spaces, and never turns a typed name into a name-only one", async () => {
+      const fake = withRows([{ name: "AZURE_CONFIG_DIR", typed: true, set: true }]);
+      await open(fake);
+      await type(nameInput(), "KUBECONFIG");
+      await type(valueInput(), "   ");
+      await click(addButton());
+      expect($(".ai-cli-extra [role='alert']")?.textContent).toContain("A value of only spaces is not accepted");
+      await type(nameInput(), "AZURE_CONFIG_DIR");
+      await type(valueInput(), "");
+      await click(addButton());
+      expect($(".ai-cli-extra [role='alert']")?.textContent).toContain("AZURE_CONFIG_DIR already has a value");
+      expect(sent(fake)).toEqual([]);
+    });
+
+    it("shows the engine's reason for a name it refuses, and keeps the name typed", async () => {
+      const fake = withClis(undefined, () => ({ ok: false, error: { code: "invalid_request", message: "TOKAMA_RUN_ID is one of Tokama's own variables (TOKAMA_*), which never reach an agent." } }));
+      await open(fake);
+      await type(nameInput(), "TOKAMA_RUN_ID");
+      await click(addButton());
+      expect($(".ai-cli-extra [role='alert']")?.textContent).toContain("Tokama's own variables (TOKAMA_*), which never reach an agent.");
+      expect((nameInput() as HTMLInputElement).value).toBe("TOKAMA_RUN_ID");
+    });
+
+    it("keeps the fields and shows the engine's reason when saving fails", async () => {
+      const fake = withClis(undefined, () => ({ ok: false, error: { code: "write_failed", message: "disk full" } }));
+      await open(fake);
+      await type(nameInput(), "KUBECONFIG");
+      await click(addButton());
+      expect($(".ai-cli-extra [role='alert']")?.textContent).toContain("Could not save that. disk full");
+      expect((nameInput() as HTMLInputElement).value).toBe("KUBECONFIG");
+    });
+
+    it("shows the list of the CLI that is picked", async () => {
+      const claude = { ...CLAUDE, extraEnv: [{ name: "KUBECONFIG", typed: false, set: true }] };
+      await open(withClis(() => ({ ok: true, data: { clis: [claude, CODEX] } as unknown as AiClisResult })));
+      await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
+      expect($(".ai-cli-extra-list")).toBeNull();
+      expect($(".ai-cli-extra-none")).not.toBeNull();
     });
   });
 

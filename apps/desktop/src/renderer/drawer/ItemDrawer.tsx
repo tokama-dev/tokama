@@ -19,7 +19,7 @@ import { ExpandButton } from "../ui/ExpandButton.js";
 import { LinkedText } from "../ui/LinkedText.js";
 import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { RepoDialog } from "../repos/RepoDialog.js";
-import { changesRepo, stepStoppedLine } from "./attempt-view.js";
+import { changesRepo, stepEnvLine, stepStoppedLine } from "./attempt-view.js";
 import { ChecksTab } from "./ChecksTab.js";
 import { attemptLine, hasEnded, KIND, outcomeLine, PRIVACY, stepAgent, stepPosition, workflowOf, whereLine } from "./describe.js";
 import { rowLine, rowMark, timeOf } from "../model.js";
@@ -785,6 +785,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
         const tip = agentInfo(item, index, setup);
         const unfolded = index === unfold ? shownAttempt(step) : undefined;
         const stopped = stepStoppedLine(step);
+        const envLine = stepEnvLine(step);
         return (
           <li key={index} className="step" data-state={step.state}>
             <div className="step-body">
@@ -816,6 +817,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
               </div>
               {(step.detail !== undefined || stepTimes(step).length > 0) && <p className="step-detail mono"><LinkedText text={[...(step.detail === undefined ? [] : [step.detail]), ...stepTimes(step)].join(" · ")} /></p>}
               {stopped !== undefined && <p className="step-stopped">{stopped}</p>}
+              {envLine !== undefined && <p className="step-env mono">{envLine}</p>}
               {step.attempts !== undefined && step.attempts.length > 0 && (
                 <ol className="step-attempts" aria-label={`${step.name}: ${TEXT.attempts}`}>
                   {step.attempts.map((attempt) => {

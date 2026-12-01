@@ -60,8 +60,38 @@ describe("agentTool", () => {
   });
 });
 
+describe("set_ai_cli_env", () => {
+  const parse = (change: Record<string, unknown>) => CommandSchema.safeParse({ type: "set_ai_cli_env", cliId: "claude-code", ...change });
+
+  it("takes one step: a name with or without a typed value to set, or a name to remove", () => {
+    expect(parse({ set: { name: "AZURE_CONFIG_DIR", value: "~/.azure-reader" } }).success).toBe(true);
+    expect(parse({ set: { name: "KUBECONFIG" } }).success).toBe(true);
+    expect(parse({ set: { name: "NO_PROXY", value: "" } }).success).toBe(true);
+    expect(parse({ remove: "KUBECONFIG" }).success).toBe(true);
+  });
+
+  it("takes exactly one of set and remove", () => {
+    expect(parse({}).success).toBe(false);
+    expect(parse({ set: { name: "A" }, remove: "A" }).success).toBe(false);
+  });
+
+  it("refuses a name that is no variable name, a value with a NUL and an unknown key", () => {
+    expect(parse({ set: { name: "A=B" } }).success).toBe(false);
+    expect(parse({ set: { name: "1A" } }).success).toBe(false);
+    expect(parse({ remove: "A B" }).success).toBe(false);
+    expect(parse({ set: { name: "A", value: "x\u0000y" } }).success).toBe(false);
+    expect(parse({ set: { name: "A", secret: true } }).success).toBe(false);
+    expect(parse({ vars: [{ name: "A" }] }).success).toBe(false);
+  });
+
+  it("answers with names and flags, never a value", () => {
+    expect(parseCommandResult("set_ai_cli_env", { cliId: "claude-code", extraEnv: [{ name: "KUBECONFIG", typed: false, set: true }] })).toMatchObject({ ok: true });
+    expect(parseCommandResult("set_ai_cli_env", { cliId: "claude-code", extraEnv: [{ name: "KUBECONFIG", typed: true, set: true, value: "x" }] }).ok).toBe(false);
+  });
+});
+
 describe("ai_clis models", () => {
-  const row = { supported: true, cliId: "codex-cli", name: "Codex CLI", description: "x", state: "needs_fix", message: "Too old.", loginCommand: "codex login", command: "codex", headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], envNames: [], ownSetup: true, ownSetupPaths: ["~/.codex/config.toml"], usedBy: [] };
+  const row = { supported: true, cliId: "codex-cli", name: "Codex CLI", description: "x", state: "needs_fix", message: "Too old.", loginCommand: "codex login", command: "codex", headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], envNames: [], extraEnv: [], ownSetup: true, ownSetupPaths: ["~/.codex/config.toml"], usedBy: [] };
 
   it("lists the models, the default and the reason a list is missing; needs_fix is a state", () => {
     expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { id: "x" }], defaultModel: "gpt-6.2-sol" }] }).success).toBe(true);

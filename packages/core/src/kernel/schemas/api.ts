@@ -20,7 +20,8 @@ import { FinishActionSchema, FlagKindSchema, ItemRecordSchema, OutputSummarySche
 import { ItemUsageSchema, UsageReportSchema, UsageWindowSchema } from "./usage.js";
 import { ItemActivitySchema } from "./activity.js";
 import { AgentsListSchema } from "./agents.js";
-import { AiCliListSchema } from "./ai-clis.js";
+import { AiCliEnvRowSchema, AiCliEnvVarSchema, AiCliListSchema } from "./ai-clis.js";
+import { EXTRA_ENV_NAME, MAX_EXTRA_ENV } from "../process/env.js";
 import { AttemptChecksSchema, AttemptFileSchema, AttemptLogSchema } from "./attempt-files.js";
 import { AttemptLinesSchema, MAX_LINES_PAGE } from "./attempt-lines.js";
 import { ItemChangeSchema, ItemDiffSchema } from "./diff.js";
@@ -29,7 +30,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 36;
+export const API_VERSION = 40;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -190,13 +191,25 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // Turns "Use my own setup" on or off for one AI CLI, and keeps the choice. It counts from the next
   // agent call on. Refused for a CLI this engine cannot run agents on. Replies with the value now set.
   z.strictObject({ type: z.literal("set_ai_cli_own_setup"), cliId: AiCliIdSchema, ownSetup: z.boolean() }),
+  // Changes the extra environment variables the agents of one AI CLI get, on top of the engine's
+  // default list, by one step: `set` adds a variable at the end of the list or replaces the one of
+  // that name where it stands (a name with a typed value, or without one: the value of the engine's
+  // own environment at each launch); `remove` takes a name out (no error when it is not there).
+  // Exactly one of the two. The engine never sends a typed value back, so a client changes the list
+  // by these steps and never by resending it. It counts from the next agent call on. Refused for a
+  // CLI this engine cannot run agents on, a name that never reaches an agent (`TOKAMA_*`, the
+  // engine's own) and a list over the limit. Replies with the list now set, by name.
+  z
+    .strictObject({ type: z.literal("set_ai_cli_env"), cliId: AiCliIdSchema, set: AiCliEnvVarSchema.optional(), remove: z.string().regex(EXTRA_ENV_NAME).optional() })
+    .refine((command) => (command.set === undefined) !== (command.remove === undefined), { message: "give exactly one of set and remove", path: ["set"] }),
 ]);
 
 /**
  * Which commands need the desktop app's signature. `always`: merge, push, pull request, discard,
  * every answer to a decision, the acceptance of git changes, and every command that stores or runs
  * a command line or changes what the engine runs for the user (a repo's entry, checks, setup and base
- * branch, a trial of checks, an agent's tool, shell and web switches). A function: only when this command gives a consent
+ * branch, a trial of checks, an agent's tool, shell and web switches, the extra environment an AI
+ * CLI's agents get). A function: only when this command gives a consent
  * (data goes to a cloud agent, sharing diagnostics starts, or an AI CLI runs with the user's own
  * setup, whose hooks and settings Tokama does not control). `never`: reversible commands, and
  * those that only make things safer; the engine token alone opens them, as it opens every query.
@@ -227,6 +240,7 @@ const APPROVAL_RULES: { readonly [K in z.output<typeof CommandSchema>["type"]]: 
   set_agent_limits: "always",
   reset_agent: "always",
   set_ai_cli_own_setup: (command) => command.ownSetup,
+  set_ai_cli_env: "always",
 };
 
 /** Whether the engine runs this command only when the desktop app signed it. */
@@ -536,6 +550,7 @@ export const CommandResultSchemas = {
   set_agent_limits: z.strictObject({ source: z.string().min(1).max(300) }),
   reset_agent: z.strictObject({}),
   set_ai_cli_own_setup: z.strictObject({ cliId: AiCliIdSchema, ownSetup: z.boolean() }),
+  set_ai_cli_env: z.strictObject({ cliId: AiCliIdSchema, extraEnv: z.array(AiCliEnvRowSchema).max(MAX_EXTRA_ENV) }),
 } as const satisfies Record<z.output<typeof CommandSchema>["type"], z.ZodType>;
 
 /** The codes this engine sends in a command's error reply. Clients accept any code. */
@@ -828,4 +843,5 @@ export type SetAgentToolResult = CommandResult<"set_agent_tool">;
 export type SetAgentLimitsResult = CommandResult<"set_agent_limits">;
 export type ResetAgentResult = CommandResult<"reset_agent">;
 export type SetAiCliOwnSetupResult = CommandResult<"set_ai_cli_own_setup">;
+export type SetAiCliEnvResult = CommandResult<"set_ai_cli_env">;
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];

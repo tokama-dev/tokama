@@ -37,6 +37,11 @@ export interface CodexArgsOptions {
   readonly closedDirs?: readonly string[];
   /** False: the call does not load the person's own config; the repo's `AGENTS.md` and `.codex/` still load. Default: true. */
   readonly ownSetup?: boolean;
+  /**
+   * True: the commands the agent runs keep variables whose names contain KEY, SECRET or TOKEN, which Codex drops by default.
+   * The call's environment is only the allowlist plus the person's extras, so this passes the extras and nothing else.
+   */
+  readonly keepSecretNames?: boolean;
 }
 
 /** The argv of `buildArgs`, by what each part is for. Flattened in this order, it is the argv. */
@@ -94,6 +99,7 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
     [`permissions.${PROFILE}.filesystem`, { ...Object.fromEntries(closed.value.map((path) => [path, "none"])), ...(limits.shell && { ":slash_tmp": "read" }) }],
     [`permissions.${PROFILE}.network.enabled`, limits.shell],
     ["web_search", limits.web ? "live" : "disabled"],
+    ...(options.keepSecretNames === true ? ([["shell_environment_policy.ignore_default_excludes", true]] as const) : []),
   ]);
   if (!permission.ok) return permission;
   const role = request.role !== undefined && request.role !== "" ? overrides([["developer_instructions", request.role]]) : ok<string[]>([]);

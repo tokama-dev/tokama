@@ -96,6 +96,12 @@ export interface AiCliAdapter {
      * skills and MCP servers for this CLI. False: only the repo's own setup. Absent: true.
      */
     ownSetup?: () => boolean;
+    /**
+     * Read at each call: the extra variables, with their values, that the agents of this CLI get on
+     * top of the allowlisted environment. The runtime's own variables win over them, and a plain
+     * call (a helper) gets none. Absent: none.
+     */
+    extraEnv?: () => Readonly<Record<string, string>>;
   }): AgentRuntime;
   /** Installed and logged in, read-only. `signal` ends a check that is still running, which then cleans up after itself. A stopped check reports the CLI as not answering (`timedOut: true`), never as missing or logged out. */
   status(options: { runner: ProcessRunner; timeoutMs: number; signal?: AbortSignal }): Promise<CliHealth>;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attemptMs, capNote, checkSteps, discardedLine, discardedWords, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts } from "./attempt-view.js";
+import { attemptMs, capNote, checkSteps, discardedLine, discardedWords, plannedChecks, sizeFact, spokenDuration, spokenSize, stepEnvLine, stepFacts } from "./attempt-view.js";
 
 const ended = (extra: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed" as const, checks: [], ...extra });
 
@@ -84,6 +84,23 @@ describe("discardedLine", () => {
   it("is undefined when the step wrote nothing, or has no attempt", () => {
     expect(discardedLine({ name: "Ask", attempts: [ended()] } as never)).toBeUndefined();
     expect(discardedLine({ name: "Ask" } as never)).toBeUndefined();
+  });
+});
+
+describe("stepEnvLine", () => {
+  it("names the extra variables of the latest attempt's agent", () => {
+    expect(stepEnvLine({ attempts: [ended({ passedEnv: ["KUBECONFIG"] }), ended({ attempt: 2, passedEnv: ["AZURE_CONFIG_DIR", "KUBECONFIG"] })] })).toBe("Agent got these extra environment variables: AZURE_CONFIG_DIR, KUBECONFIG");
+  });
+
+  it("says nothing when the latest attempt got none, even if an earlier one did", () => {
+    expect(stepEnvLine({ attempts: [ended({ passedEnv: ["KUBECONFIG"] }), ended({ attempt: 2 })] })).toBeUndefined();
+    expect(stepEnvLine({ attempts: [] })).toBeUndefined();
+    expect(stepEnvLine({})).toBeUndefined();
+  });
+
+  it("spells out the first eight names and counts the rest", () => {
+    const names = Array.from({ length: 11 }, (_, index) => `VAR_${index + 1}`);
+    expect(stepEnvLine({ attempts: [ended({ passedEnv: names })] })).toBe(`Agent got these extra environment variables: ${names.slice(0, 8).join(", ")} and 3 more`);
   });
 });
 

@@ -165,7 +165,7 @@ export class SampleEngine {
   }
 
   /** Item commands; repo, diagnostics and helper commands are answered elsewhere. */
-  command(command: Exclude<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" | "set_agent_tool" | "set_agent_limits" | "reset_agent" | "set_ai_cli_own_setup" | "diagnostics_delete" | "diagnostics_settings" | "diagnostics_mark_sent" | "report_diagnostic" | HelperCommand["type"] }>): Result<CommandResult<Command["type"]>, CommandError> {
+  command(command: Exclude<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" | "set_agent_tool" | "set_agent_limits" | "reset_agent" | "set_ai_cli_own_setup" | "set_ai_cli_env" | "diagnostics_delete" | "diagnostics_settings" | "diagnostics_mark_sent" | "report_diagnostic" | HelperCommand["type"] }>): Result<CommandResult<Command["type"]>, CommandError> {
     switch (command.type) {
       case "start_item":
         return this.startItem(command);

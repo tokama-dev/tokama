@@ -17,6 +17,10 @@ flow("shows the Checks and Log tabs in the drawer: commands per attempt, a faile
   // The failed item left its worktree: Diff shows what it changed.
   await expect.poll(() => panel.getByRole("tab").allInnerTexts(), { message: "the drawer's tabs" }).toEqual(["Steps", "Output", "Diff", "Checks", "Log"]);
 
+  // The sample's agent got two extra variables: the Steps tab names them, never their values.
+  await panel.getByRole("tab", { name: "Steps" }).click();
+  expect(await panel.locator(".step-env").allInnerTexts()).toEqual(["Agent got these extra environment variables: AZURE_CONFIG_DIR, KUBECONFIG"]);
+
   await panel.getByRole("tab", { name: "Checks" }).click();
   const attempts = panel.locator(".ck > .sec-wrap > .sec-list > .sec");
   await expect.poll(() => attempts.count(), { message: "three attempts" }).toBe(3);

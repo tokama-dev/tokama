@@ -3364,6 +3364,20 @@ describe("run loop: processes a step left running", () => {
     });
   });
 
+  describe("extra environment variables of the agent call", () => {
+    it("records their names, and only names, on the attempt that ended after the call", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([edits(FIXED)], ["AZURE_CONFIG_DIR", "KUBECONFIG"])), workflow([BUILD_CHECKED]));
+      expect(item(id).state).toBe("done");
+      expect(log(id).filter((event) => event.type === "attempt_ended")).toEqual([expect.objectContaining({ result: "passed", passedEnv: ["AZURE_CONFIG_DIR", "KUBECONFIG"] })]);
+      expect(item(id).steps[0]?.attempts[0]?.passedEnv).toEqual(["AZURE_CONFIG_DIR", "KUBECONFIG"]);
+    });
+
+    it("leaves a call without any out of the record", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
+      expect(item(id).steps[0]?.attempts[0]).not.toHaveProperty("passedEnv");
+    });
+  });
+
   describe("a line of the agent's output was cut", () => {
     it("records outputCut on the attempt that ended after a call that reported it", SLOW, async () => {
       const loop = engine(fakeRuntime([editsThenCutLine(FIXED)]));

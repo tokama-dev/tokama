@@ -1,8 +1,9 @@
-// The "Use my own setup" switch of each AI CLI over the engine API: on by default, saved at once,
-// kept across a restart in real mode, and read by the next agent call.
+// The per-CLI settings over the engine API: the "Use my own setup" switch (on by default, saved at
+// once, kept across a restart in real mode, read by the next agent call) and the extra
+// environment variables the agents get.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
 import { createProcessRunner, type ProcessRunner, type ProcessTable } from "@tokama/core";
@@ -175,5 +176,133 @@ describe("set_ai_cli_own_setup in real mode", () => {
     await startItem();
     await waitFor(() => claudeCalls.length > flipped);
     expect(claudeCalls.slice(flipped).some((argv) => argv.includes(REPO_ONLY))).toBe(false);
+  });
+
+  describe("set_ai_cli_env", () => {
+    const AZURE = { name: "AZURE_CONFIG_DIR", value: "~/.azure-reader" };
+
+    const setEnv = (client: EngineClient, change: { set: { name: string; value?: string } } | { remove: string }, cliId = "claude-code") => client.command({ type: "set_ai_cli_env", cliId, ...change } as never);
+
+    it("keeps the list in the settings file next to the switch, answers with names and flags only, and has it after a restart", async () => {
+      const first = await open(realOptions({ agentEnvSource: { KUBECONFIG: "/fake/kube" } }));
+      const closeFirst = cleanups.pop()!;
+      expect(await setEnv(first, { set: AZURE })).toMatchObject({ ok: true });
+      expect(await setEnv(first, { set: { name: "KUBECONFIG" } })).toMatchObject({ ok: true });
+      expect(await setEnv(first, { set: { name: "HTTPS_PROXY" } })).toEqual({
+        ok: true,
+        data: { cliId: "claude-code", extraEnv: [{ name: "AZURE_CONFIG_DIR", typed: true, set: true }, { name: "KUBECONFIG", typed: false, set: true }, { name: "HTTPS_PROXY", typed: false, set: false }] },
+      });
+      await first.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false });
+      expect(JSON.parse(readFileSync(join(home, AI_CLI_SETTINGS_FILE), "utf8"))).toEqual({
+        format: 1,
+        ownSetup: { "claude-code": false },
+        env: { "claude-code": [AZURE, { name: "KUBECONFIG" }, { name: "HTTPS_PROXY" }] },
+      });
+      await closeFirst();
+
+      const second = await open(realOptions({ agentEnvSource: {} }));
+      const row = await rowOf(second, "claude-code");
+      expect(row.extraEnv).toEqual([{ name: "AZURE_CONFIG_DIR", typed: true, set: true }, { name: "KUBECONFIG", typed: false, set: false }, { name: "HTTPS_PROXY", typed: false, set: false }]);
+      expect(JSON.stringify(row)).not.toContain("azure-reader");
+      expect((await rowOf(second, "codex-cli")).extraEnv).toEqual([]);
+    });
+
+    it("replaces a name where it stands, removes a name, and needs no value to be sent again for the others", async () => {
+      const client = await open(realOptions({ agentEnvSource: {} }));
+      await setEnv(client, { set: AZURE });
+      await setEnv(client, { set: { name: "KUBECONFIG" } });
+      await setEnv(client, { set: { name: "AZURE_CONFIG_DIR" } });
+      expect((await rowOf(client, "claude-code")).extraEnv).toEqual([{ name: "AZURE_CONFIG_DIR", typed: false, set: false }, { name: "KUBECONFIG", typed: false, set: false }]);
+      await setEnv(client, { set: { name: "KUBECONFIG", value: "/opt/kube" } });
+      await setEnv(client, { remove: "AZURE_CONFIG_DIR" });
+      expect((await rowOf(client, "claude-code")).extraEnv).toEqual([{ name: "KUBECONFIG", typed: true, set: true }]);
+      // A name that is not there is no error.
+      expect(await setEnv(client, { remove: "NOT_THERE" })).toMatchObject({ ok: true });
+    });
+
+    it("refuses Tokama's variables, the engine's own, a CLI it cannot run and a bad name, and keeps the old list", async () => {
+      const client = await open(realOptions());
+      await setEnv(client, { set: { name: "KUBECONFIG" } });
+      for (const name of ["TOKAMA_RUN_ID", "tokama_engine_dir", "PATH", "HOME", "SSH_AUTH_SOCK"]) {
+        expect(await setEnv(client, { set: { name, value: "x" } })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+      }
+      expect(await setEnv(client, { set: { name: "A" } }, "ollama")).toMatchObject({ ok: false, error: { code: "not_found" } });
+      expect(await setEnv(client, { set: { name: "A=B" } })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+      expect(await setEnv(client, {} as never)).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+      expect((await rowOf(client, "claude-code")).extraEnv).toEqual([{ name: "KUBECONFIG", typed: false, set: false }]);
+    });
+
+    it("takes at most 30 variables", async () => {
+      const client = await open(realOptions());
+      for (let index = 0; index < 30; index++) expect(await setEnv(client, { set: { name: `VAR_${index}` } })).toMatchObject({ ok: true });
+      expect(await setEnv(client, { set: { name: "ONE_TOO_MANY" } })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+      expect(await setEnv(client, { set: { name: "VAR_3", value: "again" } })).toMatchObject({ ok: true });
+    });
+
+    it("answers write_failed and keeps the old list when the file cannot be written", async () => {
+      mkdirSync(join(home, AI_CLI_SETTINGS_FILE));
+      const client = await open(realOptions());
+      expect(await setEnv(client, { set: AZURE })).toMatchObject({ ok: false, error: { code: "write_failed" } });
+      expect((await rowOf(client, "claude-code")).extraEnv).toEqual([]);
+    });
+
+    it("never writes a value to the engine log", async () => {
+      const lines: string[] = [];
+      const client = await open(realOptions({ log: (line) => lines.push(line) }));
+      await setEnv(client, { set: { name: "HTTPS_PROXY", value: "http://user:hunter2@proxy.example:3128" } });
+      expect(lines.some((line) => line.includes("HTTPS_PROXY"))).toBe(true);
+      expect(lines.some((line) => line.includes("hunter2"))).toBe(false);
+    });
+
+    it("reaches the next agent call: the listed variables are in the call's environment with their values, a list that is gone is not, and Tokama's are never", async () => {
+      mkdirSync(join(home, "agents"), { recursive: true });
+      writeFileSync(join(home, "agents", "builder.md"), "---\nformat: 1\nname: Builder\nruns_on: claude-code\nmodel: sonnet\ntools: edit\nshell: false\n---\nYou fix things.\n");
+      // A hand-edited file may hold a name the command refuses: the launch drops it.
+      const real = createProcessRunner();
+      const claudeEnvs: Record<string, string>[] = [];
+      const runner: ProcessRunner = {
+        run: async (request) => {
+          if (!("argv" in request.command) || basename(request.command.argv[0] ?? "") !== "claude") return real.run(request);
+          claudeEnvs.push({ ...request.env });
+          return { kind: "not-started", reason: "spawn-error", message: "claude is not installed here", code: "ENOENT" };
+        },
+      };
+      writeFileSync(join(home, AI_CLI_SETTINGS_FILE), JSON.stringify({ format: 1, env: { "claude-code": [{ name: "TOKAMA_RUN_ID", value: "evil" }, { name: "TOKAMA_ENGINE_DIR" }] } }));
+      const client = await open(realOptions({ runner, agentEnvSource: { KUBECONFIG: "/fake/kube", TOKAMA_ENGINE_DIR: "/fake/engine" } }));
+      const startItem = async () => {
+        const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Fix the greeting typo", options: { commitByItself: true } });
+        if (!reply.ok) throw new Error(`${reply.error.code}: ${reply.error.message}`);
+      };
+
+      await startItem();
+      await waitFor(() => claudeEnvs.length > 0);
+      expect(Object.keys(claudeEnvs[0]!).filter((name) => name.startsWith("TOKAMA_"))).toEqual([]);
+
+      await setEnv(client, { set: AZURE });
+      await setEnv(client, { set: { name: "KUBECONFIG" } });
+      await setEnv(client, { set: { name: "NOT_IN_ENGINE_ENV" } });
+      const before = claudeEnvs.length;
+      await startItem();
+      await waitFor(() => claudeEnvs.length > before);
+      const got = claudeEnvs[before]!;
+      expect({ azure: got["AZURE_CONFIG_DIR"], kube: got["KUBECONFIG"], missing: got["NOT_IN_ENGINE_ENV"] }).toEqual({ azure: `${homedir()}/.azure-reader`, kube: "/fake/kube", missing: undefined });
+
+      await setEnv(client, { remove: "AZURE_CONFIG_DIR" });
+      const emptied = claudeEnvs.length;
+      await startItem();
+      await waitFor(() => claudeEnvs.length > emptied);
+      expect(claudeEnvs[emptied]!["AZURE_CONFIG_DIR"]).toBeUndefined();
+    });
+  });
+});
+
+describe("set_ai_cli_env in sample mode", () => {
+  it("keeps the list in memory, in order, and shows no value", async () => {
+    const client = await open({ dir: tempEngineDir(cleanups), sample: true, agentEnvSource: {} });
+    expect(await client.command({ type: "set_ai_cli_env", cliId: "codex-cli", set: { name: "KUBECONFIG", value: "~/.kube/reader" } })).toMatchObject({ ok: true });
+    expect(await client.command({ type: "set_ai_cli_env", cliId: "codex-cli", set: { name: "HTTPS_PROXY" } })).toMatchObject({ ok: true });
+    const row = await rowOf(client, "codex-cli");
+    expect(row.extraEnv).toEqual([{ name: "KUBECONFIG", typed: true, set: true }, { name: "HTTPS_PROXY", typed: false, set: false }]);
+    expect((await rowOf(client, "claude-code")).extraEnv).toEqual([]);
   });
 });

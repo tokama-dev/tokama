@@ -51,9 +51,29 @@ flow("shows the launch settings of Claude Code and Codex CLI from the engine", a
   await screenshot("11-ai-clis-1024");
   await resize(1200, 800);
 
-  // The only control besides the filter is the switch for the CLI's own setup.
-  expect(await page.locator(".ai-clis input:not([aria-label='Filter CLIs']), .ai-clis textarea, .ai-clis select").count()).toBe(0);
+  // The controls besides the filter: the switch for the CLI's own setup and the two fields that add an extra variable.
+  const fields = page.locator(".ai-clis input:not([aria-label='Filter CLIs']), .ai-clis textarea, .ai-clis select");
+  expect(await fields.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")))).toEqual(["Variable name", "Value (optional)"]);
   expect(await page.locator(".ai-clis [role='switch']").count()).toBe(1);
+
+  // Extra variables for agents: add one with a value and one without, see them listed by name only, then remove them.
+  const extra = detail.locator(".ai-cli-extra");
+  await extra.getByLabel("Variable name").fill("AZURE_CONFIG_DIR");
+  await extra.getByLabel("Value (optional)").fill("~/.azure-reader");
+  await extra.getByRole("button", { name: "Add" }).click();
+  await extra.getByLabel("Variable name").fill("KUBECONFIG");
+  await extra.getByRole("button", { name: "Add" }).click();
+  const listed = extra.locator(".ai-cli-extra-list li");
+  await listed.nth(1).waitFor();
+  const lines = await listed.allInnerTexts();
+  expect(lines[0]).toContain("AZURE_CONFIG_DIR");
+  expect(lines[0]).toContain("value set");
+  expect(lines[0]).not.toContain("azure-reader");
+  expect(lines[1]).toContain("KUBECONFIG");
+  await screenshot("11-ai-clis-extra-env");
+  await extra.getByRole("button", { name: "Remove AZURE_CONFIG_DIR" }).click();
+  await extra.getByRole("button", { name: "Remove KUBECONFIG" }).click();
+  await extra.locator(".ai-cli-extra-none").waitFor();
   await page.getByRole("button", { name: "← Back" }).click();
   await page.locator(".settings").waitFor({ state: "detached" });
 });

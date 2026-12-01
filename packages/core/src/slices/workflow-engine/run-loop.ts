@@ -523,6 +523,18 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return cutAttempts.delete(cutKey(itemId, event.stepId, event.attempt)) ? { ...event, outputCut: true } : event;
   };
 
+  /** The names of the extra environment variables each attempt's agent call got, until its end is recorded. */
+  const passedEnvAttempts = new Map<string, readonly string[]>();
+
+  /** An ended attempt says which extra environment variables its agent got, by name. */
+  const withPassedEnv = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
+    if (event.type !== "attempt_ended") return event;
+    const key = cutKey(itemId, event.stepId, event.attempt);
+    const names = passedEnvAttempts.get(key);
+    passedEnvAttempts.delete(key);
+    return names === undefined ? event : { ...event, passedEnv: [...names] };
+  };
+
   /** What an attempt of a step that edits changed, measured when its agent finished, until its end is recorded. */
   const endings = new Map<string, { endTree: string; delta?: AttemptDelta }>();
 
@@ -602,7 +614,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (before !== undefined) for (const event of events) if (event.type === "attempt_ended") writeEventLines(before, event);
     const appended = store.append(
       itemId,
-      events.map((event) => withRan(itemId, withDiscarded(itemId, withEnding(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event))))))),
+      events.map((event) => withRan(itemId, withDiscarded(itemId, withEnding(itemId, withPassedEnv(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event)))))))),
     );
     if (!appended.ok) throw new Error(`cannot record ${events.map((e) => e.type).join(", ")}: ${appended.error.message}`);
     for (const event of events) if (event.type !== "attempt_ended") writeEventLines(appended.value, event);
@@ -1530,6 +1542,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             deps.log?.(`item ${item.id}: a log line of step ${stepId} attempt ${attempt} was not saved: ${String(error)}`);
           }
           // Written at once: a restart matches the process by this start time.
+          if (event.type === "started" && event.envNames !== undefined) passedEnvAttempts.set(cutKey(item.id, stepId, attempt), event.envNames);
           if (event.type === "started" && event.pid >= 2) {
             append(item.id, [{ type: "process_started", stepId, attempt, role: "agent", pid: event.pid, bootTime: deps.processes.bootTime(), pgid: event.pid }]);
           }

@@ -52,14 +52,20 @@ import {
   type SetAgentLimitsResult,
   setAgentTool,
   type SetAgentToolResult,
+  type SetAiCliEnvResult,
   type SetAiCliOwnSetupResult,
   type WorkflowRecord,
   type AddRepoResult,
   type UpdateRepoResult,
   type AgentsListResult,
   aiCliAdapters,
+  type AiCliEnvRow,
+  type AiCliId,
   type AiClisResult,
   API_VERSION,
+  MAX_EXTRA_ENV,
+  refusedEnvName,
+  resolveExtraEnv,
   BOARD_COUNT_DAYS,
   type BoardResult,
   type ItemListResult,
@@ -234,6 +240,8 @@ export interface EngineOptions {
   readonly claudeLogs?: string;
   /** Real mode: argv that starts gh for Open PR and its check. Default: `["gh"]`. */
   readonly ghCommand?: readonly [string, ...string[]];
+  /** The environment an extra variable without a typed value is read from, at each agent call. Default: the engine process's own. Tests give a fake map. */
+  readonly agentEnvSource?: Readonly<Record<string, string | undefined>>;
   /** Default: the system clock. */
   readonly clock?: Clock;
   /** The build version diagnostics entries and the handshake carry. Default "0.0.0". */
@@ -459,6 +467,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           ...(options.checksMaxAgeMs !== undefined && { checksMaxAgeMs: options.checksMaxAgeMs }),
           ...(options.runtime !== undefined && { runtime: options.runtime }),
           ownSetup: (cliId) => cliSettings.ownSetup(cliId),
+          extraEnv: (cliId) => resolveExtraEnv(cliSettings.extraEnv(cliId), options.agentEnvSource ?? process.env, homedir()).env,
           ...(options.recoveryGraceMs !== undefined && { recoveryGraceMs: options.recoveryGraceMs }),
           ...(options.ghCommand !== undefined && { ghCommand: options.ghCommand }),
           ...(options.helpers !== undefined && { helpers: options.helpers }),
@@ -670,12 +679,37 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     }
   };
 
-  const isAiCliCommand = (command: Command): command is Extract<Command, { type: "set_ai_cli_own_setup" }> => command.type === "set_ai_cli_own_setup";
+  /** What the page lists of a CLI's extra variables: no typed value, only whether there is one and whether a value exists now. */
+  const envRows = (cliId: AiCliId): AiCliEnvRow[] =>
+    cliSettings.extraEnv(cliId).map((entry) => ({ name: entry.name, typed: entry.value !== undefined, set: entry.value !== undefined || (options.agentEnvSource ?? process.env)[entry.name] !== undefined }));
 
-  // The switch is saved before the reply, and the agent runtime reads it at each call, so it counts from the next step on.
-  const aiCliCommand = (command: Extract<Command, { type: "set_ai_cli_own_setup" }>): ReplyResult => {
+  const isAiCliCommand = (command: Command): command is Extract<Command, { type: "set_ai_cli_own_setup" | "set_ai_cli_env" }> => command.type === "set_ai_cli_own_setup" || command.type === "set_ai_cli_env";
+
+  // The setting is saved before the reply, and the agent runtime reads it at each call, so it counts from the next step on.
+  const aiCliCommand = (command: Extract<Command, { type: "set_ai_cli_own_setup" | "set_ai_cli_env" }>): ReplyResult => {
     if (!aiCliAdapters.some((adapter) => adapter.id === command.cliId)) {
       return { ok: false, error: { code: "not_found" satisfies CommandErrorCode, message: `Tokama cannot run ${command.cliId} agents, so it has no setting for it.` } };
+    }
+    if (command.type === "set_ai_cli_env") {
+      const current = cliSettings.extraEnv(command.cliId);
+      const change = command.set;
+      if (change !== undefined) {
+        const refused = refusedEnvName(change.name);
+        if (refused !== undefined) return { ok: false, error: { code: "invalid_request" satisfies CommandErrorCode, message: refused } };
+      }
+      const next =
+        change === undefined
+          ? current.filter((entry) => entry.name !== command.remove)
+          : current.some((entry) => entry.name === change.name)
+            ? current.map((entry) => (entry.name === change.name ? change : entry))
+            : [...current, change];
+      if (next.length > MAX_EXTRA_ENV) return { ok: false, error: { code: "invalid_request" satisfies CommandErrorCode, message: `A CLI takes at most ${MAX_EXTRA_ENV} extra environment variables.` } };
+      const savedEnv = cliSettings.setExtraEnv(command.cliId, next);
+      if (!savedEnv.ok) return { ok: false, error: { code: "write_failed" satisfies CommandErrorCode, message: `Tokama could not save the setting: ${savedEnv.error}` } };
+      broadcast({ type: "setup_changed" });
+      // The name only: a value may be a password.
+      log(`${change === undefined ? `removed ${command.remove}` : `set ${change.name}`} in the extra environment variables of ${command.cliId} agents`);
+      return { ok: true, data: { cliId: command.cliId, extraEnv: envRows(command.cliId) } satisfies SetAiCliEnvResult };
     }
     const saved = cliSettings.setOwnSetup(command.cliId, command.ownSetup);
     if (!saved.ok) return { ok: false, error: { code: "write_failed" satisfies CommandErrorCode, message: `Tokama could not save the setting: ${saved.error}` } };
@@ -947,7 +981,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       case "ai_clis": {
         // The same checks and agents as the setup, so the page and the rest of the app agree.
         const current = real === undefined ? await setup() : await real.setup();
-        return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models, ownSetup: (cliId) => cliSettings.ownSetup(cliId) })) satisfies AiClisResult };
+        return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models, ownSetup: (cliId) => cliSettings.ownSetup(cliId), extraEnv: envRows })) satisfies AiClisResult };
       }
       case "workflows":
         return { ok: true, data: { workflows: workflowEntries(await workflowFiles()) } satisfies WorkflowsResult };

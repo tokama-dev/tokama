@@ -895,6 +895,7 @@ function rawItems(now: number): RawItem[] {
           attempt,
           result: "failed",
           detail: "`pnpm test` exited 1.",
+          passedEnv: ["AZURE_CONFIG_DIR", "KUBECONFIG"],
           checks: [{ command: "pnpm test", passed: false, exitCode: 1 }, { command: "pnpm lint", passed: true, exitCode: 0 }],
           ...(attempt === 3 && {
             stopped: [

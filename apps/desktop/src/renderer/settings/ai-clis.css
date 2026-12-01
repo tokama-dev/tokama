@@ -286,6 +286,82 @@
   color: var(--text-2);
 }
 
+/* The default names above and the person's extra variables below, one block in the row. */
+.ai-cli-env-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.ai-cli-extra {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.ai-cli-extra-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.ai-cli-extra-hint,
+.ai-cli-extra-none {
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.ai-cli-extra-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-cli-extra-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.ai-cli-extra-name {
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.ai-cli-extra-state {
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.ai-cli-extra-state[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.ai-cli-extra-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.ai-cli-extra-input {
+  flex: 1 1 180px;
+  min-height: 34px;
+  padding: 0 var(--space-10);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--input);
+  color: var(--text);
+  font-size: var(--text-md);
+}
+
 .ai-clis-note {
   max-width: 820px;
   margin: 0 auto var(--space-18);
