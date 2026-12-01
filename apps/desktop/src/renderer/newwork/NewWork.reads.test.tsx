@@ -25,7 +25,7 @@ afterEach(() => {
   container.remove();
 });
 
-const ask = { id: "builtin/ask", name: "Ask", icon: "circle-question", color: "sand", kind: "investigation", start: { needs: ["text", "repo"], askBeforeCloud: false }, warnings: [], connections: [], steps: [{ name: "Answer", stage: "working", agentId: "architect", data: "repo-and-diff" }] };
+const ask = { id: "builtin/ask", name: "Ask", icon: "circle-question", color: "sand", kind: "investigation", start: { needs: ["text", "repo"], askBeforeCloud: false, readsRepos: true }, warnings: [], connections: [], steps: [{ name: "Answer", stage: "working", agentId: "architect", data: "repo-and-diff" }] };
 const repos = [
   { id: "orders-api", baseBranch: "main", checks: [], path: "~/code/orders-api" },
   { id: "payments-api", baseBranch: "main", checks: [] },
@@ -132,7 +132,7 @@ describe("Also read", () => {
     await pickWorkflow("Plan and build");
     expect(trigger("Also read").disabled).toBe(true);
     expect(trigger("Also read").textContent).toBe("Also readoff▾");
-    expect($(".np-reads-off")?.textContent).toBe("Also read is for Ask only. Plan and build changes code, and works in one repo. payments-api and inventory-service will not be read. Switching back to Ask brings them back.");
+    expect($(".np-reads-off")?.textContent).toBe("Also read is for workflows that only read. Plan and build changes code, and works in one repo. payments-api and inventory-service will not be read. Switching back to a workflow that only reads brings them back.");
     expect($(".np-reads")).toBeNull();
     await pickWorkflow("Ask");
     expect(trigger("Also read").textContent).toBe("Also read2 repos▾");
@@ -142,10 +142,24 @@ describe("Also read", () => {
     expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/plan-and-build", repoIds: ["orders-api"], text: QUESTION });
   });
 
-  it("says a read-only workflow other than Ask works in one repo, without 'changes code'", async () => {
-    await mount(setupWith());
+  it("offers Also read for a read-only workflow other than Ask, and sends the picks", async () => {
+    // The sample's Review code runs on a reviewer that is not on Claude Code, which refuses reads for its own reason; this one runs on Claude Code.
+    const review = { ...ask, id: "builtin/review-only", name: "Review code" };
+    const { command } = await mount(setupWith({ workflows: [ask, review, ...sample.workflows.filter((workflow) => workflow.id !== review.id)] }));
     await pickWorkflow("Review code");
-    expect($(".np-reads-off")?.textContent).toBe("Also read is for Ask only. Review code works in one repo.");
+    expect($(".np-reads-off")).toBeNull();
+    expect(trigger("Also read").disabled).toBe(false);
+    await choose("payments-api");
+    await click(start());
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/review-only", repoIds: ["orders-api"], readRepoIds: ["payments-api"], text: QUESTION });
+  });
+
+  it("says a workflow that does not mark itself as only reading works in one repo, without 'changes code' for a read-only kind", async () => {
+    const noReads = { ...ask, id: "orders-api/notes", name: "Notes", start: { needs: ["text", "repo"], askBeforeCloud: false } };
+    await mount(setupWith({ workflows: [ask, noReads, ...sample.workflows] }));
+    await pickWorkflow("Notes");
+    expect(trigger("Also read").disabled).toBe(true);
+    expect($(".np-reads-off")?.textContent).toBe("Also read is for workflows that only read. Notes works in one repo.");
   });
 
   it("drops a pick when the same repo is chosen as Repo", async () => {

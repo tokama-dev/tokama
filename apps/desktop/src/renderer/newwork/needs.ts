@@ -162,8 +162,8 @@ export const ASK_ID = "builtin/ask";
 /** The most repos an item reads besides its own. */
 export const MAX_READS = 2;
 
-/** Whether the workflow may read other repos, read-only: in the alpha only Ask. */
-export const readsAllowed = (workflow: Pick<WorkflowSummary, "id"> | undefined): boolean => workflow?.id === ASK_ID;
+/** Whether the workflow may read other repos: the engine says so for every workflow whose steps only read. */
+export const readsAllowed = (workflow: Pick<WorkflowSummary, "start"> | undefined): boolean => workflow?.start.readsRepos === true;
 
 /** Who reads the code of the chosen repos, and where that agent runs. */
 export interface Reader {

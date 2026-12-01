@@ -30,7 +30,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 50;
+export const API_VERSION = 51;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -52,7 +52,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     repoIds: z.array(RepoIdSchema).max(20),
     /**
      * Other repos the item reads, read-only, at the last commit of each one's base branch: only
-     * for a workflow that reads (the built-in Ask). Distinct, and not the item's own repo.
+     * for a workflow that only reads (`start.readsRepos` in its setup summary). Distinct, and not the item's own repo.
      * Refusal codes: `reads_not_allowed`, `too_many_reads`, `read_repo_unknown`,
      * `read_repo_unusable`, `read_repo_local_only`.
      */
