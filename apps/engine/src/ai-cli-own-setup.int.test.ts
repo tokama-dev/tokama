@@ -48,7 +48,7 @@ const rowOf = async (client: EngineClient, cliId: string) => {
   return row;
 };
 
-describe("set_ai_cli_own_setup in sample mode", () => {
+describe("set_ai_cli_own_setup in sample mode", SLOW, () => {
   it("is off for each CLI at first, with the paths the CLI reads of the person's own setup", async () => {
     const client = await open({ dir: tempEngineDir(cleanups), sample: true });
     expect(await rowOf(client, "claude-code")).toMatchObject({ ownSetup: false, ownSetupPaths: ["~/.claude/"] });
@@ -85,7 +85,7 @@ describe("set_ai_cli_own_setup in sample mode", () => {
   });
 });
 
-describe("set_ai_cli_own_setup in real mode", () => {
+describe("set_ai_cli_own_setup in real mode", SLOW, () => {
   let root: string;
   let home: string;
   let repoPath: string;
@@ -259,7 +259,7 @@ describe("set_ai_cli_own_setup in real mode", () => {
       expect(lines.some((line) => line.includes("hunter2"))).toBe(false);
     });
 
-    it("reaches the next agent call: the listed variables are in the call's environment with their values, a list that is gone is not, and Tokama's are never", SLOW, async () => {
+    it("reaches the next agent call: the listed variables are in the call's environment with their values, a list that is gone is not, and Tokama's are never", async () => {
       mkdirSync(join(home, "agents"), { recursive: true });
       writeFileSync(join(home, "agents", "builder.md"), "---\nformat: 1\nname: Builder\nruns_on: claude-code\nmodel: sonnet\ntools: edit\nshell: false\n---\nYou fix things.\n");
       // A hand-edited file may hold a name the command refuses: the launch drops it.
@@ -301,7 +301,7 @@ describe("set_ai_cli_own_setup in real mode", () => {
   });
 });
 
-describe("set_ai_cli_env in sample mode", () => {
+describe("set_ai_cli_env in sample mode", SLOW, () => {
   it("keeps the list in memory, in order, and shows no value", async () => {
     const client = await open({ dir: tempEngineDir(cleanups), sample: true, agentEnvSource: {} });
     expect(await client.command({ type: "set_ai_cli_env", cliId: "codex-cli", set: { name: "KUBECONFIG", value: "~/.kube/reader" } })).toMatchObject({ ok: true });
