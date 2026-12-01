@@ -255,15 +255,15 @@ export class SampleEngine {
     }
   }
 
-  /** Ticks every SAMPLE_TICK_MS, and moves the agents on every SAMPLE_ACTION_MS, until the returned function is called. */
-  startTicking(): () => void {
+  /** Ticks every `tickMs`, and moves the agents on every SAMPLE_ACTION_MS, until the returned function is called. */
+  startTicking(tickMs = SAMPLE_TICK_MS): () => void {
     let timer: TimerHandle | undefined;
     let actions: TimerHandle | undefined;
     const schedule = () => {
       timer = this.clock.setTimeout(() => {
         this.tick();
         schedule();
-      }, SAMPLE_TICK_MS);
+      }, tickMs);
     };
     const scheduleActions = () => {
       actions = this.clock.setTimeout(() => {

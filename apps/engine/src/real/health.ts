@@ -29,7 +29,7 @@ export function machineChecks(runner: ProcessRunner, ghCommand?: readonly [strin
   };
 }
 
-/** Runs the checks at most once per `maxAgeMs`; callers share a run in progress. `stop` ends the run in progress and waits until it has cleaned up. */
+/** Runs the checks at most once per `maxAgeMs`, and callers within that time share the run or its answer; with 0, every ask 1 ms or more after the last starts a new run, even while one is in progress. `stop` ends the run in progress and waits until it has cleaned up. */
 export function cachedChecks(checks: HealthChecks, now: () => number, maxAgeMs = 5_000, list: readonly AiCliAdapter[] = aiCliAdapters): { get(): Promise<Omit<Health, "config">>; stop(): Promise<void> } {
   let last: { at: number; result: Promise<Omit<Health, "config">> } | undefined;
   const stopping = new AbortController();

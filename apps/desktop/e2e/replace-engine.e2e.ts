@@ -124,8 +124,15 @@ async function startStuckEngine(dir: string, options: { alive: boolean }): Promi
           socket.end(JSON.stringify({ kind: "connection_error", apiVersion: Number(process.env.OLD_API), code: "unsupported_version", message: "old", runningItems: 0 }) + "\\n");
         }
       });
-    }).listen(process.env.SOCK, () => console.log("ready"));`;
-  const child = spawn(process.execPath, ["-e", script], { env: { ...process.env, SOCK: socketPath, OLD_API: String(OLD_API) }, stdio: ["ignore", "pipe", "ignore"] });
+    }).listen(process.env.SOCK, () => console.log("ready"));
+    // Like an engine on SIGTERM: it ends and releases its lock. Without this the app, which waits for the lock to go, waits out its whole 15 s.
+    process.on("SIGTERM", () => {
+      try {
+        require("fs").unlinkSync(process.env.LOCK);
+      } catch {}
+      process.exit(0);
+    });`;
+  const child = spawn(process.execPath, ["-e", script], { env: { ...process.env, SOCK: socketPath, LOCK: join(dir, "engine.lock"), OLD_API: String(OLD_API) }, stdio: ["ignore", "pipe", "ignore"] });
   await new Promise<void>((resolve) => child.stdout?.once("data", () => resolve()));
   if (options.alive) {
     writeFileSync(join(dir, "engine.lock"), `${child.pid} old-${child.pid} ${socketPath}\n`, { mode: 0o600 });
@@ -221,6 +228,7 @@ flow(
 flow(
   "force-stops an idle older engine that holds its socket open and never answers the shutdown request",
   async ({ connection }) => {
+    // About 5 s: the stuck engine never answers the shutdown request, and the app waits that request out before it signals.
     await expect.poll(async () => (await connection()).status, { timeout: 60_000 }).toBe("connected");
     // The app signalled it, because its socket accepted and its lock named it: the process is gone.
     await expect.poll(() => alive(stuck?.child.pid), { timeout: 30_000 }).toBe(false);

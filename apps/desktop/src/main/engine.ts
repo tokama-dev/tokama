@@ -88,7 +88,9 @@ export function engineDirFor(baseDir: string, sample: boolean): string {
  * `toolsPath` when there is one. The SSH agent socket reaches the engine for Open PR's push to an
  * SSH remote; the engine's process runner drops it again for every agent, check and other git call.
  * In sample mode, TOKAMA_SAMPLE_HISTORY reaches the engine too (a long history for trying the work
- * list), and so does TOKAMA_SAMPLE_ONLY_HISTORY (the history without the sample's own items).
+ * list), and so do TOKAMA_SAMPLE_ONLY_HISTORY (the history without the sample's own items) and
+ * TOKAMA_SAMPLE_TICK_MS (how often the sample's working items move on). In a UI test run
+ * (TOKAMA_E2E=1), TOKAMA_ENGINE_CHECKS_MAX_AGE_MS reaches it as well, in any mode.
  */
 export function engineEnv(parent: Readonly<Record<string, string | undefined>>, toolsPath: ToolsPath | undefined, sample: boolean): Record<string, string> {
   return buildEnv(parent, {
@@ -96,6 +98,8 @@ export function engineEnv(parent: Readonly<Record<string, string | undefined>>, 
     ...(parent["SSH_AUTH_SOCK"] !== undefined && { SSH_AUTH_SOCK: parent["SSH_AUTH_SOCK"] }),
     ...(sample && parent["TOKAMA_SAMPLE_HISTORY"] !== undefined && { TOKAMA_SAMPLE_HISTORY: parent["TOKAMA_SAMPLE_HISTORY"] }),
     ...(sample && parent["TOKAMA_SAMPLE_ONLY_HISTORY"] !== undefined && { TOKAMA_SAMPLE_ONLY_HISTORY: parent["TOKAMA_SAMPLE_ONLY_HISTORY"] }),
+    ...(sample && parent["TOKAMA_SAMPLE_TICK_MS"] !== undefined && { TOKAMA_SAMPLE_TICK_MS: parent["TOKAMA_SAMPLE_TICK_MS"] }),
+    ...(parent["TOKAMA_E2E"] === "1" && parent["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"] !== undefined && { TOKAMA_ENGINE_CHECKS_MAX_AGE_MS: parent["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"] }),
   });
 }
 
