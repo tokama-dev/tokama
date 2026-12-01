@@ -30,7 +30,7 @@ export interface ListRequest {
 
 export interface GroupPage {
   readonly request: ListRequest;
-  /** In the engine's order, newest start first. */
+  /** In the engine's order, newest first by end time (start time for a live item). */
   readonly items: readonly ItemRecord[];
   /** Every matching item, loaded or not; undefined until the first page is in. */
   readonly total: number | undefined;

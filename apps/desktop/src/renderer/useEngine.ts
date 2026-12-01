@@ -16,7 +16,7 @@ export interface EngineData {
   readonly setup: Setup;
   /** The open items by id, in board order, with items started later at the end. */
   readonly items: ReadonlyMap<string, ItemRecord>;
-  /** The done and failed items, counted by start day, workflow and repos. */
+  /** The done and failed items, counted by the day they ended, workflow and repos. */
   readonly counts: readonly BoardCount[];
 }
 

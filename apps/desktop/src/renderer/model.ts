@@ -7,7 +7,7 @@ import { BACKEND_IDS, backendOf } from "./brand/backends/index.js";
 import { itemMark, stepAgent, type StepAgent, stepMark } from "./drawer/describe.js";
 import { itemTotal, runningAttempt } from "./drawer/progress-view.js";
 import { formatDuration } from "./format/duration.js";
-import { clock, dayLabel, daysBefore, localDay, sameDay, shortDate } from "./format/time.js";
+import { clock, dayLabel, daysBefore, dayStart, localDay, sameDay, shortDate } from "./format/time.js";
 import type { StatusCount } from "./ui/Badge.js";
 import { type Mark, markOf } from "./ui/status.js";
 
@@ -77,12 +77,16 @@ export const effectiveRange = (filter: Filter): Range => (listsFinished(filter.s
 /** The first local day of a range, as the engine filters by; undefined for all time. */
 export const sinceOf = (range: Range, now: number): string | undefined => (range === "all" ? undefined : daysBefore(now, RANGE_DAYS[range]));
 
-/** Whether the item was created within the range (local calendar days; the engine records no end time). */
-export function inRange(item: Pick<ItemRecord, "createdAt">, range: Range, now: number): boolean {
+/** The time a list dates and sorts an item by: when a finished item ended, else when it started (also for a finished item with no end time recorded). */
+export const listTime = (item: Pick<ItemRecord, "createdAt" | "outcome">): number => item.outcome?.at ?? item.createdAt;
+
+/** The local day (`YYYY-MM-DD`) a list puts an item under: for the range, the counts, the day headers and the row's date. */
+export const listDay = (item: Pick<ItemRecord, "createdAt" | "outcome">): string => localDay(listTime(item));
+
+/** Whether the item's list day is within the range (local calendar days). */
+export function inRange(item: Pick<ItemRecord, "createdAt" | "outcome">, range: Range, now: number): boolean {
   if (range === "all") return true;
-  const today = new Date(now);
-  const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - RANGE_DAYS[range]);
-  return item.createdAt >= from.getTime();
+  return listTime(item) >= dayStart(now, RANGE_DAYS[range]);
 }
 
 /** Whether an item has ended, however: done, failed or stopped. */
@@ -91,7 +95,7 @@ const isEnded = (item: Pick<ItemRecord, "state">): boolean => !isOpen(item);
 /** Whether an item waits for you, runs or waits to run: the board holds these in full. */
 export const isOpen = (item: Pick<ItemRecord, "state">): boolean => bucketOf(item) === "active" || bucketOf(item) === "needs";
 
-/** The done, failed and stopped items of the board's counts that started within the range. */
+/** The done, failed and stopped items of the board's counts that ended within the range. */
 export function finishedIn(counts: readonly BoardCount[], range: Range, now: number): { readonly done: number; readonly failed: number; readonly stopped: number } {
   const since = sinceOf(range, now);
   let done = 0;
@@ -126,7 +130,7 @@ export function hiddenByRange(counts: readonly BoardCount[], status: StatusFilte
 export const showAllTime = (status: StatusFilter): Partial<Filter> => (listsFinished(status) ? { range: "all" } : { status: "all", range: "all" });
 
 /** Whether an item shows under a status filter. Live items always show; finished ones only within the range. */
-export function matches(item: Pick<ItemRecord, "state" | "createdAt">, status: StatusFilter, range: Range, now: number): boolean {
+export function matches(item: Pick<ItemRecord, "state" | "createdAt" | "outcome">, status: StatusFilter, range: Range, now: number): boolean {
   const bucket = bucketOf(item);
   switch (status) {
     case "active":
@@ -182,10 +186,10 @@ export function listEntries(items: readonly ItemRecord[], days: ReadonlyMap<stri
   const entries: ListEntry[] = [];
   let last: string | undefined;
   for (const item of items) {
-    const day = localDay(item.createdAt);
+    const day = listDay(item);
     if (day !== last) {
       last = day;
-      entries.push({ kind: "day", day, label: dayLabel(day, now), count: days.get(day) ?? items.filter((other) => localDay(other.createdAt) === day).length });
+      entries.push({ kind: "day", day, label: dayLabel(day, now), count: days.get(day) ?? items.filter((other) => listDay(other) === day).length });
     }
     entries.push({ kind: "item", item });
   }
@@ -217,7 +221,7 @@ export const GROUPS_OF: Readonly<Record<StatusFilter, readonly GroupKey[]>> = {
 export function groupItems(items: readonly ItemRecord[], filter: Filter, now: number): ItemGroup[] {
   const shown = visibleItems(items, filter, now);
   const words = RANGE_WORDS[effectiveRange(filter)];
-  const newestFirst = (a: ItemRecord, b: ItemRecord) => b.createdAt - a.createdAt;
+  const newestFirst = (a: ItemRecord, b: ItemRecord) => listTime(b) - listTime(a);
   const by: Record<GroupKey, { name: string; items: ItemRecord[] }> = {
     needs: { name: "Needs you", items: shown.filter((item) => bucketOf(item) === "needs") },
     running: {
@@ -332,14 +336,15 @@ export interface ItemTime {
 
 /**
  * The row's time. An item that waits shows how long ago it started ("14 m", "1 h 35 m"); a finished one
- * shows its start as a clock time today or a date earlier, and its agent and check time after it
+ * shows its list time (when it ended, else when it started) as a clock time today or a date earlier, and its agent and check time after it
  * ("17:57 · 12 m"), without the time it waited for you. A running item shows how long it has run, to the second.
  */
-export function timeOf(item: Pick<ItemRecord, "state" | "createdAt" | "durationMs">, now: number): ItemTime {
-  const start = item.createdAt;
+export function timeOf(item: Pick<ItemRecord, "state" | "createdAt" | "outcome" | "durationMs">, now: number): ItemTime {
+  const ended = isEnded(item);
+  const start = ended ? listTime(item) : item.createdAt;
   const today = sameDay(start, now);
-  const title = `started ${today ? clock(start) : `${shortDate(start)} ${clock(start)}`}`;
-  if (isEnded(item)) {
+  const title = `${ended && item.outcome?.at !== undefined ? "ended" : "started"} ${today ? clock(start) : `${shortDate(start)} ${clock(start)}`}`;
+  if (ended) {
     const text = today ? clock(start) : shortDate(start);
     const total = itemTotal(item);
     return total === undefined ? { text, title } : { text: `${text} · ${total}`, title: `${title} · ${total} of agent and check time` };
@@ -350,7 +355,7 @@ export function timeOf(item: Pick<ItemRecord, "state" | "createdAt" | "durationM
 
 /** The time of a stopped item's row in the on-disk group: when it stopped, as a clock time today and a date on an older day. */
 export function stoppedTimeOf(item: Pick<ItemRecord, "createdAt" | "outcome">, now: number): ItemTime {
-  const at = item.outcome?.at ?? item.createdAt;
+  const at = listTime(item);
   const today = sameDay(at, now);
   return { text: today ? clock(at) : shortDate(at), title: `stopped ${today ? clock(at) : `${shortDate(at)} ${clock(at)}`}` };
 }

@@ -1,6 +1,6 @@
 // The work list, as pure functions over the engine's item records, in real and sample mode alike.
 // `listPage` answers the item_list query: one group, a range of local days, the sidebar's repo or
-// workflow, a search, and pages newest start first, keyed on (start time, id) so a page boundary
+// workflow, a search, and pages newest first by end time (start time for a live item), keyed on (that time, id) so a page boundary
 // inside one millisecond loses no row. `boardCounts` counts the done, failed and stopped items for the
 // board query, which serves only the open items in full. Both read the whole array on each call.
 // The `on_disk` group lists the stopped items that still have files, whatever their age.
@@ -33,12 +33,18 @@ export function groupOf(state: ItemState): ListGroup {
   }
 }
 
+/** The time a list dates and sorts an item by: when a finished item ended, else when it started (also for a finished item with no end time recorded). */
+export const listTime = (item: Pick<ItemRecord, "createdAt" | "outcome">): number => item.outcome?.at ?? item.createdAt;
+
+/** The local day (`YYYY-MM-DD`) a list puts an item under: for the range, the counts and the day headers. */
+export const listDay = (item: Pick<ItemRecord, "createdAt" | "outcome">): string => localDate(listTime(item));
+
 /** Whether the item is stopped and still has a worktree, a branch or a kept read copy. */
 export const keptOnDisk = (item: Pick<ItemRecord, "state" | "onDisk">): boolean => item.state === "stopped" && item.onDisk !== undefined;
 
 export interface ListQuery {
   readonly group: ListGroup;
-  /** The first local day (`YYYY-MM-DD`) of done and failed items; live groups ignore it. */
+  /** The first local day (`YYYY-MM-DD`) on which finished items ended (started, when no end time was recorded); live groups ignore it. */
   readonly since?: string | undefined;
   /** Done and failed items that ended at or after this time (epoch ms), whenever they started; live groups ignore it. */
   readonly endedAfter?: number | undefined;
@@ -99,35 +105,34 @@ export function listPage(items: readonly ItemRecord[], query: ListQuery, names: 
   const matching = items.filter(
     (item) =>
       (query.group === "on_disk" ? keptOnDisk(item) : groupOf(item.state) === query.group) &&
-      !(finished && query.since !== undefined && localDate(item.createdAt) < query.since) &&
+      !(finished && query.since !== undefined && listDay(item) < query.since) &&
       !(finished && query.endedAfter !== undefined && (item.outcome?.at ?? -1) < query.endedAfter) &&
       (query.repo === undefined || (item.repoIds as readonly string[]).includes(query.repo)) &&
       (query.workflow === undefined || item.workflowId === query.workflow) &&
       (text === "" || matchesSearch(item, text, names)),
   );
-  // Rows come newest first by start time; the on-disk group shows the time each item stopped, so it sorts by that.
-  const keyOf = (item: ItemRecord): number => (query.group === "on_disk" ? (item.outcome?.at ?? item.createdAt) : item.createdAt);
-  matching.sort((a, b) => keyOf(b) - keyOf(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+  // Rows come newest first by list time: the end time of a finished item, the start time of a live one.
+  matching.sort((a, b) => listTime(b) - listTime(a) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 
   const cursor = CURSOR.exec(query.before ?? "");
-  const rest = cursor === null ? matching : matching.filter((item) => keyOf(item) < Number(cursor[1]) || (keyOf(item) === Number(cursor[1]) && item.id < cursor[2]!));
+  const rest = cursor === null ? matching : matching.filter((item) => listTime(item) < Number(cursor[1]) || (listTime(item) === Number(cursor[1]) && item.id < cursor[2]!));
   const more = rest.length > query.limit;
   const shown = rest.slice(0, query.limit);
   const last = shown.at(-1);
 
   let days: { day: string; count: number }[] = [];
   if (shown.length > 0 && finished) {
-    const onPage = new Set(shown.map((item) => localDate(item.createdAt)));
+    const onPage = new Set(shown.map(listDay));
     const counted = new Map<string, number>();
     for (const item of matching) {
-      const day = localDate(item.createdAt);
+      const day = listDay(item);
       if (onPage.has(day)) counted.set(day, (counted.get(day) ?? 0) + 1);
     }
     days = [...counted].map(([day, count]) => ({ day, count })).sort((a, b) => (a.day < b.day ? 1 : -1));
   }
   return {
     ids: shown.map((item) => item.id),
-    nextCursor: more && last !== undefined ? `${keyOf(last)}:${last.id}` : null,
+    nextCursor: more && last !== undefined ? `${listTime(last)}:${last.id}` : null,
     total: matching.length,
     days,
   };
@@ -136,7 +141,8 @@ export function listPage(items: readonly ItemRecord[], query: ListQuery, names: 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * The done and failed items counted by start day, workflow and repos. Items that started before
+ * The done, failed and stopped items counted by the day they ended (the day they started when no end
+ * time was recorded), workflow and repos. Items that ended before
  * `firstDay` are counted together, under a null day. The rows stay within the budget: when they
  * are too many or too long, the oldest days join the null-day rows, as many days as needed.
  */
@@ -145,8 +151,8 @@ export function boardCounts(items: readonly ItemRecord[], firstDay: string, budg
   for (const item of items) {
     const group = groupOf(item.state);
     if (group !== "done" && group !== "failed" && group !== "stopped") continue;
-    const started = localDate(item.createdAt);
-    const day = started >= firstDay ? started : null;
+    const listed = listDay(item);
+    const day = listed >= firstDay ? listed : null;
     const key = `${day ?? ""}\t${item.workflowId}\t${item.repoIds.join("\n")}`;
     let row = rows.get(key);
     if (row === undefined) {

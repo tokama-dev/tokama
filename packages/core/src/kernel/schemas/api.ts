@@ -260,7 +260,7 @@ const attemptKey = { itemId: ItemIdSchema, stepIndex: z.int().nonnegative().max(
 export const ListGroupSchema = z.enum(["needs", "running", "done", "failed", "stopped", "on_disk"]);
 /** A local calendar day, `YYYY-MM-DD`. */
 export const LocalDaySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-/** Where a page of the work list ended: the last row's start time and id. Opaque to clients. */
+/** Where a page of the work list ended: the last row's list time (end time of a finished item, else start time) and id. Opaque to clients. */
 export const ListCursorSchema = z.string().max(200).regex(/^\d{1,16}:item_[0-9a-f-]{36}$/);
 /** The most rows one page of the work list may ask for. */
 export const MAX_LIST_PAGE = 1000;
@@ -271,8 +271,8 @@ export const BOARD_COUNT_DAYS = 31;
 /** The most count rows one board reply holds. */
 export const MAX_BOARD_COUNTS = 10_000;
 /**
- * Finished items of one start day, workflow and set of repos: `day` is null for the days before
- * the last `BOARD_COUNT_DAYS`.
+ * Finished items of one day, workflow and set of repos: `day` is the day the items ended (the day
+ * they started, when no end time was recorded), and null for the days before the last `BOARD_COUNT_DAYS`.
  */
 export const BoardCountSchema = z.strictObject({
   day: LocalDaySchema.nullable(),
@@ -291,9 +291,9 @@ export const QuerySchema = z.discriminatedUnion("type", [
   /** The open items (needs you, running, queued) in board order, and the finished ones as counts; item_list pages the finished rows. */
   z.strictObject({ type: z.literal("board") }),
   /**
-   * One page of one group of the work list, newest start first, scoped like the sidebar view
-   * (`repo` or `workflow`). `since` (a local day) limits done and failed items to those started
-   * on or after it; live groups and `on_disk` ignore it. `endedAfter` (epoch ms) limits done and failed items to
+   * One page of one group of the work list, newest first by end time (start time for a live item), scoped like the sidebar view
+   * (`repo` or `workflow`). `since` (a local day) limits finished items to those that ended
+   * on or after it (started, when no end time was recorded); live groups and `on_disk` ignore it. `endedAfter` (epoch ms) limits done and failed items to
    * those that ended at or after it, whenever they started; an item with no end time is left out,
    * and live groups and `on_disk` ignore it. `q` matches the title, a repo id, the workflow's name,
    * and the id or name of any step's agent, ignoring case. `before` is the `nextCursor` of the

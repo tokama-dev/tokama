@@ -166,7 +166,7 @@ import { listAgents } from "./agents-list.js";
 import { aiClis, modelLists } from "./ai-clis.js";
 import { AI_CLI_SETTINGS_FILE, AiCliSettings } from "./ai-cli-settings.js";
 import { ItemIndex } from "./item-index.js";
-import { boardCounts, COUNTS_BUDGET, groupOf, listPage, nameHits } from "./item-list.js";
+import { boardCounts, COUNTS_BUDGET, groupOf, listDay, listPage, listTime, nameHits } from "./item-list.js";
 import { type HealthChecks, machineChecks } from "./real/health.js";
 import { runningGroups } from "./machine.js";
 import type { HelperRuns } from "./real/helpers.js";
@@ -904,8 +904,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           items.push(item);
         }
         const last = items.at(-1);
-        const nextCursor = cut && last !== undefined ? `${last.createdAt}:${last.id}` : page.nextCursor;
-        const shownDays = new Set(items.map((item) => localDate(item.createdAt)));
+        const nextCursor = cut && last !== undefined ? `${listTime(last)}:${last.id}` : page.nextCursor;
+        const shownDays = new Set(items.map(listDay));
         const days = page.days.filter((day) => shownDays.has(day.day));
         return { ok: true, data: { items, nextCursor, total: page.total, days } satisfies ItemListResult };
       }
