@@ -23,7 +23,7 @@ const STOP_ID = "stop";
 const NO_ACTION_ID = "no_action_needed";
 
 /** The choices a decision's card shows: a change approval shows its two answers only. */
-const shownChoices = (decision: Decision) => (decision.hasDiff === true ? decision.choices.filter((choice) => choice.id === APPROVE_ID || choice.id === REQUEST_CHANGES_ID) : decision.choices);
+const shownChoices = (decision: Decision) => (decision.hasDiff === true && decision.kind === "plan_approval" ? decision.choices.filter((choice) => choice.id === APPROVE_ID || choice.id === REQUEST_CHANGES_ID) : decision.choices);
 
 /** The card of this decision has a Stop button, so the drawer's own Stop would be a second one. */
 export const cardOffersStop = (decision: Decision): boolean => shownChoices(decision).some((choice) => choice.id === STOP_ID);

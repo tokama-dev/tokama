@@ -35,10 +35,13 @@ function collect(client: EngineClient): ClientEvent[] {
   return events;
 }
 
-function gitRepo(root: string, name: string, options: { commit?: boolean } = {}): string {
+function gitRepo(root: string, name: string, options: { commit?: boolean; identity?: boolean } = {}): string {
   const path = join(root, name);
   mkdirSync(path);
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: path });
+  // The engine's git reads the repo's own config: a bare machine (CI) has no global identity, and add_repo then warns.
+  if (options.identity !== false) execFileSync("git", ["config", "user.name", "t"], { cwd: path });
+  if (options.identity !== false) execFileSync("git", ["config", "user.email", "t@example.com"], { cwd: path });
   if (options.commit !== false) execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "first"], { cwd: path });
   writeFileSync(join(path, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
   writeFileSync(join(path, "pnpm-lock.yaml"), "");
@@ -87,6 +90,20 @@ describe("repo commands", () => {
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "first", "--allow-empty"], { cwd: path });
     expect(await client.query({ type: "suggest_repo", path })).toMatchObject({ ok: true, data: { hasCommits: true, problem: null } });
     expect(await client.command({ type: "add_repo", path })).toMatchObject({ ok: true });
+  });
+
+  it("adds a repo while git does not know who commits, and says so in the suggestion and the add result", async () => {
+    const { root, client } = await setUp({ sample: false });
+    // No name, no email, and no guessing one from the host name: the engine's git reads only HOME.
+    const oldHome = process.env["HOME"];
+    writeFileSync(join(root, ".gitconfig"), "[user]\n\tuseConfigOnly = true\n");
+    process.env["HOME"] = root;
+    cleanups.push(() => void (oldHome === undefined ? delete process.env["HOME"] : (process.env["HOME"] = oldHome)));
+    const path = gitRepo(root, "billing-api", { identity: false });
+    const warning = `git doesn't know who you are. Run git config --global user.name "Your Name" and git config --global user.email "you@example.com" before you start work that commits.`;
+    expect(await client.query({ type: "suggest_repo", path })).toMatchObject({ ok: true, data: { problem: null, warning } });
+    expect(await client.command({ type: "add_repo", path })).toEqual({ ok: true, data: { repo: { id: "billing-api", baseBranch: "main", checks: [] }, warning } });
+    expect(await repoIds(client)).toEqual(["billing-api"]);
   });
 
   it("sets up git in a plain folder over the API, then adds it", async () => {

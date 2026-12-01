@@ -23,6 +23,8 @@ export const DecisionKindSchema = z.enum([
   "outside_change",
   "after_failure",
   "run_failure",
+  /** The commit of an approved change failed (git has no author, say): the change is kept, and Commit again tries once more. */
+  "commit_failure",
   "budget",
   "tamper",
   "agent_question",
@@ -461,7 +463,7 @@ export const DecisionSchema = z.strictObject({
   why: z.string().min(1).max(500).optional(),
   /** For a cloud-step approval: the exact text that would leave the machine. */
   summaryText: z.string().min(1).max(20_000).optional(),
-  /** For a step you approve: the engine serves the change to approve through `decision_diff`. */
+  /** For a step you approve, and for a commit that failed: the engine serves the change through `decision_diff`. */
   hasDiff: z.boolean().optional(),
   /** For a step you approve: the attempt (of the step at `stepIndex`) whose check commands all passed on exactly the tree the question is about; absent when no check ran on it. */
   checked: z.strictObject({ stepIndex: z.int().nonnegative(), attempt: z.int().positive() }).optional(),

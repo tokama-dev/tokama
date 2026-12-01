@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { systemClock, type Clock } from "../../kernel/clock/index.js";
 import { createGit, SNAPSHOT_LIMITS, type Git } from "../../kernel/git/index.js";
 import type { AgentRuntime } from "../../kernel/ports/index.js";
+import { err } from "../../kernel/result/index.js";
 import { createProcessRunner, posixOrphanTable, type ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
 import {
@@ -4363,5 +4364,116 @@ describe("run loop: the built-in Investigate incident workflow", () => {
     expect(item(id).outcome?.commits).toBeUndefined();
     expect(await mainTip()).toBe(before);
     expect(await plain(repo.path, "branch", "--list", item(id).worktrees[0]!.branch)).toBe("");
+  });
+});
+
+describe("run loop: git does not know who commits", () => {
+  // The fixture's own git ignores the developer's config; the engine's git reads the empty HOME of the test.
+  const NO_GLOBAL = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const config = (...args: string[]) => plainWith(NO_GLOBAL, repo.path, "config", ...args);
+  /** A fresh machine: no name, no email, and no guessing one from the host name (as Linux has no domain to guess from). */
+  async function forgetWho(): Promise<void> {
+    await config("--unset", "user.name");
+    await config("--unset", "user.email");
+    await config("user.useConfigOnly", "true");
+  }
+  const knowWho = async () => {
+    await config("user.name", "Test");
+    await config("user.email", "test@example.com");
+  };
+  const APPROVED = workflow([{ id: "build", doneWhen: "you approve" }]);
+
+  it("git var names the problem in git's own words", SLOW, async () => {
+    expect((await git.identity(repo.path)).ok).toBe(true);
+    await forgetWho();
+    const who = await git.identity(repo.path);
+    expect(who.ok).toBe(false);
+    expect(!who.ok && who.error.message).toMatch(/identity unknown/i);
+  });
+
+  it("does not start a workflow that commits, and says how to fix it; a workflow that reads starts", SLOW, async () => {
+    await forgetWho();
+    const loop = engine(fakeRuntime([says("It rounds down.\nHEADLINE: It rounds down.")]));
+    const refused = await loop.startItem({ workflow: APPROVED, repoId: repo.id, text: "Fix the app" });
+    expect(refused).toEqual({
+      ok: false,
+      error: {
+        code: "invalid_request",
+        message: `git doesn't know who you are, so Quick fix could not commit. Run git config --global user.name "Your Name" and git config --global user.email "you@example.com", then start it again.`,
+      },
+    });
+    expect(store.list()).toEqual([]);
+    const reads = await loop.startItem({ workflow: workflow([{ id: "answer" }], { uses: { repos: { picked: "read", named: [] }, connections: [] }, finish: ["findings"] }), repoId: repo.id, text: "Why?" });
+    expect(reads.ok).toBe(true);
+    if (reads.ok) await loop.settled(reads.value);
+    await knowWho();
+    expect((await loop.startItem({ workflow: APPROVED, repoId: repo.id, text: "Fix the app" })).ok).toBe(true);
+    await loop.close();
+  });
+
+  it("also refuses an editing workflow whose finish words do not say commit, as finish() commits for it too", SLOW, async () => {
+    await forgetWho();
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const refused = await loop.startItem({ workflow: workflow([{ id: "build", doneWhen: "you approve" }], { finish: ["pull-request"] }), repoId: repo.id, text: "Fix the app" });
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("git doesn't know who you are") } });
+    expect(store.list()).toEqual([]);
+    await loop.close();
+  });
+
+  it("a commit that fails after the approval asks in plain words, keeps the diff, and Commit again commits with no agent run", SLOW, async () => {
+    const runtime = fakeRuntime([edits(FIXED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, APPROVED);
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval" });
+    // The machine loses its identity between Start and the approval.
+    await forgetWho();
+    await answer(loop, id, "approve");
+
+    expect(item(id).state).toBe("needs_you");
+    const asked = openDecision(id)!;
+    expect(asked).toMatchObject({ kind: "commit_failure", choices: [{ id: "commit_again", label: "Commit again" }, { id: "stop" }] });
+    expect(asked.stepId).toBeUndefined();
+    expect(asked.detail).toBe(`Couldn't commit: git doesn't know who you are.\nRun git config --global user.name "Your Name" and git config --global user.email "you@example.com", then choose Commit again.`);
+    expect(asked.detail).not.toMatch(/Please tell me|fatal|\*\*\*/);
+    expect(story(id).slice(-2)).toEqual(["step_ended build passed", "decision commit_failure"]);
+    expect(story(id)).not.toContain("decision run_failure");
+    expect(story(id)).not.toContain("item_ended failed");
+    // The Diff tab keeps the change that was approved.
+    const diff = await loop.decisionDiff(id, asked.id);
+    expect(diff.ok && diff.value.files.map((file) => file.path)).toEqual(["app.txt", "check-output.txt"]);
+    expect(await plain(repo.path, "rev-list", "--count", "main")).toBe("1");
+
+    // The engineer sets who they are; Commit again commits the same tree.
+    await knowWho();
+    await answer(loop, id, "commit_again");
+    const done = item(id);
+    expect(done.state).toBe("done");
+    expect(done.outcome?.commits).toHaveLength(1);
+    expect(runtime.calls).toHaveLength(1);
+    expect(await plain(repo.path, "show", `${done.outcome!.commits![0]!.commit}:app.txt`)).toBe("fixed");
+  });
+
+  it("Commit again with the identity still missing asks again, and Stop ends the item as stopped", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const id = await start(loop, APPROVED);
+    await forgetWho();
+    await answer(loop, id, "approve");
+    await answer(loop, id, "commit_again");
+    expect(item(id).decisions.filter((d) => d.kind === "commit_failure")).toHaveLength(2);
+    expect(openDecision(id)).toMatchObject({ kind: "commit_failure" });
+    await answer(loop, id, "stop");
+    expect(item(id).state).toBe("stopped");
+  });
+
+  it("another git failure is told in one plain line, not as git's raw text", SLOW, async () => {
+    const failing: Git = { ...git, commitTree: async () => err({ reason: "failed", args: ["commit-tree"], exitCode: 128, message: "fatal: unable to write the object\nsecond line of git's text" }) };
+    const loop = engine(fakeRuntime([edits(FIXED)]), { git: failing });
+    const id = await start(loop, APPROVED);
+    await answer(loop, id, "approve");
+    const asked = openDecision(id)!;
+    expect(asked.kind).toBe("commit_failure");
+    const [first, rest] = asked.detail!.split("\n");
+    expect(first).toBe("Couldn't commit: unable to write the object");
+    expect(rest).toBe("Fix that, then choose Commit again, or stop.");
   });
 });

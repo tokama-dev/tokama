@@ -247,6 +247,15 @@ describe("Add repo warnings", () => {
     expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "add_repo", checks: ["node --check src/main.js"] }));
   });
 
+  it("shows that git has no author yet, and still lets the repo be added", async () => {
+    const warning = `git doesn't know who you are. Run git config --global user.name "Your Name" and git config --global user.email "you@example.com" before you start work that commits.`;
+    const fake = await mountWith({ suggestion: { ok: true, data: { ...NONE, warning } } });
+    await click(buttonByText("+ Add repo"));
+    expect($(".repo-problem")?.textContent).toContain(warning);
+    await click(buttonByText("Add repo"));
+    expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "add_repo" }));
+  });
+
   it("explains checks without a fallback button when none fits, and not when checks are set", async () => {
     await mountWith({ suggestion: { ok: true, data: NONE } });
     await click(buttonByText("+ Add repo"));

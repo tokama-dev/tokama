@@ -647,7 +647,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     log(`${{ add_repo: "added", update_repo: "updated", remove_repo: "removed" }[command.type]} repo ${result.value.id}`);
     if (command.type === "remove_repo") return { ok: true, data: null };
     const repo = { id: result.value.id, baseBranch: result.value.baseBranch, checks: [...result.value.checks], ...(result.value.setup === undefined ? {} : { setup: result.value.setup }) };
-    return { ok: true, data: command.type === "add_repo" ? ({ repo } satisfies AddRepoResult) : ({ repo } satisfies UpdateRepoResult) };
+    const warning = "warning" in result.value && typeof result.value.warning === "string" ? result.value.warning : undefined;
+    return { ok: true, data: command.type === "add_repo" ? ({ repo, ...(warning === undefined ? {} : { warning }) } satisfies AddRepoResult) : ({ repo } satisfies UpdateRepoResult) };
   };
 
   // The models of each AI CLI, asked once for a CLI file and version.
@@ -960,8 +961,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         if (options.home === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine has no Tokama home folder for repos.yaml" } };
         const suggested = await suggestRepo(repoOptions(options.home), query.path);
         if (!suggested.ok) return { ok: false, error: suggested.error };
-        const { path, displayPath, gitRepo, hasCommits, branch, id, checks, checksFrom, setup, setupFrom, defaultBranch, branches, moreBranches, fallbackCheck, fallbackFromPackage, firstCommit, problem } = suggested.value;
-        return { ok: true, data: { path, displayPath, gitRepo, hasCommits, branch: branch ?? null, id: id ?? null, checks: [...checks], checksFrom: [...checksFrom], setup: setup ?? null, setupFrom: setupFrom ?? null, defaultBranch: defaultBranch ?? null, branches: branches.map((entry) => ({ ...entry })), moreBranches, fallbackCheck: fallbackCheck ?? null, fallbackFromPackage, firstCommit: firstCommit === undefined ? null : { files: firstCommit.files, bytes: firstCommit.bytes, sample: firstCommit.sample.map((file) => ({ ...file })), more: [...firstCommit.more], addsGitignore: firstCommit.addsGitignore, leftOut: firstCommit.leftOut.map((entry) => ({ ...entry })), refusal: firstCommit.refusal ?? null }, problem: problem ?? null } satisfies SuggestRepoResult };
+        const { path, displayPath, gitRepo, hasCommits, branch, id, checks, checksFrom, setup, setupFrom, defaultBranch, branches, moreBranches, fallbackCheck, fallbackFromPackage, firstCommit, problem, warning } = suggested.value;
+        return { ok: true, data: { path, displayPath, gitRepo, hasCommits, branch: branch ?? null, id: id ?? null, checks: [...checks], checksFrom: [...checksFrom], setup: setup ?? null, setupFrom: setupFrom ?? null, defaultBranch: defaultBranch ?? null, branches: branches.map((entry) => ({ ...entry })), moreBranches, fallbackCheck: fallbackCheck ?? null, fallbackFromPackage, firstCommit: firstCommit === undefined ? null : { files: firstCommit.files, bytes: firstCommit.bytes, sample: firstCommit.sample.map((file) => ({ ...file })), more: [...firstCommit.more], addsGitignore: firstCommit.addsGitignore, leftOut: firstCommit.leftOut.map((entry) => ({ ...entry })), refusal: firstCommit.refusal ?? null }, problem: problem ?? null, ...(warning === undefined ? {} : { warning }) } satisfies SuggestRepoResult };
       }
       case "repo_branches": {
         // A sample repo has no folder: its base branch is the only choice.

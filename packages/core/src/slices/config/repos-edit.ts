@@ -12,7 +12,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { readJsonFile, readTextHead, replaceTextSync } from "../../kernel/fs-safe/index.js";
-import type { Git, GitError } from "../../kernel/git/index.js";
+import { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage, type Git, type GitError } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { MAX_CHECK_CHARS, RESERVED_REPO_IDS, type RepoId, RepoIdSchema } from "../../kernel/schemas/index.js";
 import { displayPath } from "../../kernel/text/index.js";
@@ -32,7 +32,7 @@ export interface RepoEditError {
 
 export interface RepoEditOptions extends LoadReposOptions {
   /** Tells whether a folder is a git repo's top folder, and its branch. */
-  readonly git: Pick<Git, "worktreeList" | "revParse" | "topLevel" | "branches" | "remoteHead" | "currentRef" | "init" | "addAll" | "diffCachedNumstat" | "commit">;
+  readonly git: Pick<Git, "worktreeList" | "revParse" | "topLevel" | "branches" | "remoteHead" | "currentRef" | "init" | "addAll" | "diffCachedNumstat" | "commit" | "identity">;
   /** Ids a new repo can't take though repos.yaml doesn't hold them, such as the sample engine's repos. */
   readonly reservedIds?: readonly string[];
 }
@@ -72,6 +72,8 @@ export interface RepoSuggestion {
   readonly firstCommit: FirstCommitPreview | undefined;
   /** Why the folder can't be added as it is, in plain words. */
   readonly problem: string | undefined;
+  /** What to fix before work that commits can start here (git has no author); the folder can be added anyway. */
+  readonly warning: string | undefined;
 }
 
 export interface AddRepoInput {
@@ -103,7 +105,9 @@ export async function suggestRepo(options: RepoEditOptions, path: string): Promi
   const fallback = checks.commands.length === 0 ? await suggestFallbackCheck(folder.value.path, checks) : undefined;
   const choices = folder.value.gitProblem === undefined ? await readBranchChoices(options.git, folder.value.path, folder.value.branch) : NO_BRANCH_CHOICES;
   const setup = await suggestSetup(folder.value.path);
+  const warning = folder.value.gitProblem === undefined && folder.value.hasCommits ? await identityWarning(options.git, folder.value.path) : undefined;
   return ok({
+    warning,
     setup: setup?.command,
     setupFrom: setup?.from,
     path: folder.value.path,
@@ -124,7 +128,10 @@ export async function suggestRepo(options: RepoEditOptions, path: string): Promi
   });
 }
 
-export async function addRepo(options: RepoEditOptions, input: AddRepoInput): Promise<Result<Repo, RepoEditError>> {
+/** The added repo, with `warning` when git has no author yet. */
+export type AddedRepo = Repo & { readonly warning?: string };
+
+export async function addRepo(options: RepoEditOptions, input: AddRepoInput): Promise<Result<AddedRepo, RepoEditError>> {
   const folder = await inspectFolder(options.git, input.path);
   if (!folder.ok) return folder;
   if (folder.value.gitProblem !== undefined) return invalid(folder.value.gitProblem);
@@ -158,7 +165,15 @@ export async function addRepo(options: RepoEditOptions, input: AddRepoInput): Pr
   list.items.push(doc.createNode(entry));
   const written = await write(file.value.path, doc);
   if (!written.ok) return written;
-  return ok({ id: id as RepoId, path: folder.value.path, baseBranch, worktreeFolder: DEFAULT_WORKTREE_FOLDER, checks, ...(setup === undefined ? {} : { setup }) });
+  // The repo is added either way: work that only reads needs no author. Work that commits is refused at Start until git knows one.
+  const warning = await identityWarning(options.git, folder.value.path);
+  return ok({ id: id as RepoId, path: folder.value.path, baseBranch, worktreeFolder: DEFAULT_WORKTREE_FOLDER, checks, ...(setup === undefined ? {} : { setup }), ...(warning === undefined ? {} : { warning }) });
+}
+
+/** What to tell the engineer when git cannot name the author of a commit in this folder; undefined when it can, or when the check itself failed. */
+async function identityWarning(git: Pick<Git, "identity">, path: string): Promise<string | undefined> {
+  const who = await git.identity(path);
+  return !who.ok && isIdentityMessage(who.error.message) ? `${IDENTITY_UNKNOWN}. Run ${IDENTITY_FIX} before you start work that commits.` : undefined;
 }
 
 export interface UpdateRepoInput {
@@ -298,7 +313,7 @@ async function realDisplayPath(path: string, home: string | undefined): Promise<
 
 /** Why a git call failed, in plain words; the identity problem gets its fix. */
 function gitReason(error: GitError): string {
-  if (/identity unknown|user\.name|user\.email/i.test(error.message)) return "git doesn't know who you are. Set user.name and user.email in your git config, then try again.";
+  if (isIdentityMessage(error.message)) return `${IDENTITY_UNKNOWN}. Run ${IDENTITY_FIX}, then try again.`;
   if (/nothing to commit|nothing added/i.test(error.message)) return "git ignores every file in this folder, so there is nothing to commit.";
   const first = error.message.split("\n").find((line) => line.trim() !== "") ?? error.reason;
   return clean(first.replace(/^fatal:\s*/, ""), 200);

@@ -60,6 +60,9 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
   git(repo, "init", "-q", "-b", "main");
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "seed");
+  // The engine's git reads the repo's own config: a bare machine (CI) has no global identity, and Start refuses to commit without one.
+  git(repo, "config", "user.name", "Test");
+  git(repo, "config", "user.email", "test@example.com");
   const tokamaHome = join(home, ".tokama");
   mkdirSync(tokamaHome, { recursive: true });
   writeFileSync(join(tokamaHome, "repos.yaml"), `format: 1\nrepos:\n  - id: orders-api\n    path: ${repo}\n    base_branch: main\n`);
