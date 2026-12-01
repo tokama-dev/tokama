@@ -1,6 +1,6 @@
 // A bridge over the test data for renderer tests: `setup` and `item` answer from it, and `board`
 // (open items and counts) and `item_list` from it plus the items pushed since (a simple stand-in for the engine's index: group,
-// start day, repo, workflow and a title search). Connection changes and events are pushed by hand
+// end day, repo, workflow and a title search). Connection changes and events are pushed by hand
 // inside React's act().
 import type { BoardCount, ItemRecord } from "@tokama/core";
 import { act } from "react";
@@ -8,8 +8,7 @@ import { vi } from "vitest";
 import type { AboutInfo, BridgeEvent, ConnectionState, DiagnosticsLoad, DiagnosticsSaveResult, DiagnosticsSendResult, EditorChoices, EditorOption, OpenInEditorResult, OpenResult, SharingAnswerResult, SharingInfo, SharingSendResult, SharingStatus, ToolsPathInfo, TokamaBridge, WhatsNewInfo } from "../../shared/bridge.js";
 import { type AwayInfo, DEFAULT_DESKTOP_STATE, type DesktopState } from "../../shared/desktop-state.js";
 import type { InstallResult, UpdateState } from "../../shared/update.js";
-import { localDay } from "../format/time.js";
-import { bucketOf, isOpen } from "../model.js";
+import { bucketOf, isOpen, listDay, listTime } from "../model.js";
 import { items, setup } from "./sample.js";
 
 export type Reply = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } };
@@ -215,7 +214,7 @@ export function board(all: readonly ItemRecord[]): { items: ItemRecord[]; counts
   for (const item of all) {
     const bucket = bucketOf(item);
     if (bucket !== "done" && bucket !== "failed" && bucket !== "stopped") continue;
-    const day = localDay(item.createdAt);
+    const day = listDay(item);
     const key = JSON.stringify([day, item.workflowId, item.repoIds]);
     const row = counts.get(key) ?? { day, workflowId: item.workflowId, repoIds: item.repoIds, done: 0, failed: 0, stopped: 0, stoppedOnDisk: 0 };
     counts.set(key, { ...row, [bucket]: row[bucket] + 1, stoppedOnDisk: row.stoppedOnDisk + (keptOnDisk(item) ? 1 : 0) });
@@ -230,21 +229,21 @@ export function itemList(all: readonly ItemRecord[], query: ListQuery) {
   const finished = query.group === "done" || query.group === "failed" || query.group === "stopped";
   const matching = all
     .filter((item) => (query.group === "on_disk" ? keptOnDisk(item) : groupOf(item) === query.group))
-    .filter((item) => !finished || query.since === undefined || localDay(item.createdAt) >= query.since)
+    .filter((item) => !finished || query.since === undefined || listDay(item) >= query.since)
     .filter((item) => !finished || query.endedAfter === undefined || (item.outcome?.at ?? -1) >= query.endedAfter)
     .filter((item) => query.repo === undefined || (item.repoIds as readonly string[]).includes(query.repo))
     .filter((item) => query.workflow === undefined || item.workflowId === query.workflow)
     .filter((item) => text === "" || item.title.toLowerCase().includes(text))
-    .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1));
-  const key = (item: ItemRecord) => `${item.createdAt}:${item.id}`;
+    .sort((a, b) => listTime(b) - listTime(a) || (a.id < b.id ? 1 : -1));
+  const key = (item: ItemRecord) => `${listTime(item)}:${item.id}`;
   const start = query.before === undefined ? 0 : matching.findIndex((item) => key(item) === query.before) + 1;
   const page = matching.slice(start, start + query.limit);
   const more = start + query.limit < matching.length;
-  const onPage = [...new Set(page.map((item) => localDay(item.createdAt)))];
+  const onPage = [...new Set(page.map(listDay))];
   return {
     items: page,
     nextCursor: more ? key(page.at(-1)!) : null,
     total: matching.length,
-    days: finished ? onPage.map((day) => ({ day, count: matching.filter((item) => localDay(item.createdAt) === day).length })) : [],
+    days: finished ? onPage.map((day) => ({ day, count: matching.filter((item) => listDay(item) === day).length })) : [],
   };
 }

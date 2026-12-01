@@ -152,6 +152,42 @@ describe("engine service", () => {
     expect(seen.size).toBe(600);
   });
 
+  it("cuts an item_list page by list time: no finished row is skipped when runs end in another order than they started", async () => {
+    const dir = tempEngineDir(cleanups);
+    const handle = await engine(dir);
+    const engineClient = await client(dir);
+    // 600 items of about 4.5 KB: the first page is cut. The one that started first ended last, so the order by end time is the reverse of the order by start.
+    for (let n = 1; n <= 600; n++) {
+      const id = `item_00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+      const createdAt = 1_760_000_000_000 + n;
+      handle.store.put({ ...sampleItem(`Item ${n}`), id, state: "done", text: "x".repeat(4000), createdAt, outcome: { kind: "done", at: createdAt + (601 - n) * 1000 } } as never);
+    }
+    const seen: string[] = [];
+    let before: string | undefined;
+    let pages = 0;
+    do {
+      const page = await engineClient.query({ type: "item_list", group: "done", limit: 1000, ...(before !== undefined && { before }) });
+      if (!page.ok) throw new Error(page.error.message);
+      seen.push(...page.data.items.map((item) => item.id));
+      before = page.data.nextCursor ?? undefined;
+      pages++;
+    } while (before !== undefined && pages < 10);
+    // The first page was cut, so "Load older" stayed, and every row came once.
+    expect(pages).toBeGreaterThan(1);
+    expect(seen).toHaveLength(600);
+    expect(new Set(seen).size).toBe(600);
+  });
+
+  it("serves the day counts of a run that ended after midnight under the day it ended", async () => {
+    const dir = tempEngineDir(cleanups);
+    const handle = await engine(dir);
+    const engineClient = await client(dir);
+    // Local time: 23:54 on 25 Nov to 00:06 on 26 Nov.
+    handle.store.put({ ...sampleItem("Crossing midnight"), state: "done", createdAt: new Date(2026, 10, 25, 23, 54).getTime(), outcome: { kind: "done", at: new Date(2026, 10, 26, 0, 6).getTime() } } as never);
+    const page = await engineClient.query({ type: "item_list", group: "done", since: "2026-11-26", limit: 50 });
+    expect(page.ok && page.data.days).toEqual([{ day: "2026-11-26", count: 1 }]);
+  });
+
   it("answers the board with the open items and counts of the finished ones, also with 5,000 items", async () => {
     const dir = tempEngineDir(cleanups);
     // Local noon, so the days below hold in any time zone.

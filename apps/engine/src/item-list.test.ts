@@ -34,7 +34,7 @@ describe("work list", () => {
     expect((["needs_you", "queued", "running", "done", "stopped", "failed"] as const).map(groupOf)).toEqual(["needs", "running", "running", "done", "stopped", "failed"]);
   });
 
-  it("filters by group, start day, repo and workflow, newest start first", () => {
+  it("filters by group, list day, repo and workflow, newest first", () => {
     const items = [
       item(1, { createdAt: at(20) }),
       item(2, { createdAt: at(22), repoIds: ["checkout-web"] }),
@@ -140,7 +140,7 @@ describe("work list", () => {
     expect(page(items, { group: "done", q: "cache", repo: "checkout-web" }).total).toBe(1);
   });
 
-  it("counts done, failed and stopped items by start day, workflow and repos, older days together", () => {
+  it("counts done, failed and stopped items by list day, workflow and repos, older days together", () => {
     const items = [
       item(1, { createdAt: at(24) }),
       item(2, { createdAt: at(24, 9), state: "stopped" }),
