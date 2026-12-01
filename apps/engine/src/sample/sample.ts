@@ -357,7 +357,7 @@ export class SampleEngine {
       this.store.put({
         ...again,
         steps: again.steps.map((step, i) =>
-          i === index ? { ...step, replyNote: note, runs: (step.runs ?? 0) + 1, attempts: (step.attempts ?? []).map((attempt, n, all) => (n === all.length - 1 ? { ...attempt, reply: { toAttempt: asked, sameSession: item.decision?.asks?.session === "same" } } : attempt)) } : step,
+          i === index ? { ...step, replyNote: note, runs: (step.runs ?? 0) + 1, attempts: (step.attempts ?? []).map((attempt, n, all) => (n === all.length - 1 ? { ...attempt, reply: { toAttempt: asked, sameSession: item.decision?.asks?.session !== "new" } } : attempt)) } : step,
         ),
       });
       this.live.add(item.id);
@@ -367,6 +367,12 @@ export class SampleEngine {
       const step = item.steps[item.decision.stepIndex];
       const detail = `Stopped at ${step?.name ?? "the step"}: ${this.agent(step!)?.name ?? "The agent"} asked a question and got no answer.`;
       this.store.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() } });
+      return ok(null);
+    }
+    if (command.choice === "stop" && item.decision.kind === "nothing_changed") {
+      const step = item.steps[item.decision.stepIndex];
+      const detail = `Nothing changed · ended at ${step?.name ?? "the step"}`;
+      this.store.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() }, finish: { worktreeRemoved: true } });
       return ok(null);
     }
     if (command.note !== undefined && command.note.trim() !== "" && command.choice !== REQUEST_CHANGES_ID) return err({ code: "invalid_request", message: "Only Request changes and a reply take a note." });

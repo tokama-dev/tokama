@@ -14,12 +14,12 @@ import { stepAgent } from "./describe.js";
 export const MAX_ROWS_SHOWN = 6;
 const LAST_ROWS_SHOWN = 4;
 
-const MARKS = { passed: markOf("passed"), failed: markOf("failed"), notRun: markOf("unknown", "not run"), runFailed: markOf("run_failed"), asked: markOf("asked") } as const;
+const MARKS = { passed: markOf("passed"), failed: markOf("failed"), notRun: markOf("unknown", "not run"), runFailed: markOf("run_failed"), asked: markOf("asked"), noChange: markOf("no_change") } as const;
 
 const list = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const isReviewer = (step: Pick<StepRecord, "doneWhen">): boolean => step.doneWhen === "reviewer approves";
-const counted = (attempt: AttemptSummary): boolean => attempt.result !== "run_failed" && attempt.result !== "asked";
+const counted = (attempt: AttemptSummary): boolean => attempt.result !== "run_failed" && attempt.result !== "asked" && attempt.result !== "no_change";
 
 /** Where a check result is shown in full: the Checks tab, on that step's attempt. */
 export interface ChecksAt {
@@ -177,7 +177,8 @@ function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | 
   const share = retryShare(usage);
   const runFailures = entries.filter((entry) => entry.attempt.result === "run_failed").length;
   const questions = entries.filter((entry) => entry.attempt.result === "asked").length;
-  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, questions > 0 ? plural(questions, "question") : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
+  const empty = entries.filter((entry) => entry.attempt.result === "no_change").length;
+  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, questions > 0 ? plural(questions, "question") : undefined, empty > 0 ? `${plural(empty, "run")} changed nothing` : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
 }
 
 /** What an item that ran a step more than once shows under its result: the line, the attempts and the grid. Undefined when no step ran twice. */
@@ -209,6 +210,10 @@ export function attemptsView(item: ItemRecord, setup: Setup | undefined, usage: 
     if (entry.attempt.result === "asked") {
       const question = entry.attempt.said?.asks?.question;
       rows.push({ key, name: entry.name, why, ...(question !== undefined && { asks: { agent, text: question } }), runFailed: { mark: MARKS.asked, text: "asked a question · changed no file · does not count as an attempt" } });
+      return;
+    }
+    if (entry.attempt.result === "no_change") {
+      rows.push({ key, name: entry.name, why, runFailed: { mark: MARKS.noChange, text: "changed nothing · no checks ran · does not count as an attempt" } });
       return;
     }
     if (!counted(entry.attempt)) {

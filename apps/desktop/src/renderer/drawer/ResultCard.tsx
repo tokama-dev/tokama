@@ -18,7 +18,7 @@ import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
 import { ASK_ID } from "../newwork/needs.js";
-import { type FetchWords, followUpText, hasFindings, type LinesWords, type ResultRow, type ReviewerWords, type SaidWords, resultView, unansweredQuestion } from "./result-view.js";
+import { endedNothingChanged, type FetchWords, followUpText, hasFindings, type LinesWords, type ResultRow, type ReviewerWords, type SaidWords, resultView, unansweredQuestion } from "./result-view.js";
 import { FindingsParts } from "./SaidNotes.js";
 import { useStepOutput } from "./StepOutput.js";
 
@@ -81,6 +81,8 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
   const startFrom = onStartFrom === undefined || text === undefined ? undefined : () => onStartFrom({ ...(repoId !== undefined && { repoId }), ...(item.reads !== undefined && { noRepo: true as const }), text });
   // An item that ended because its agent asked and nobody answered keeps the question and can start new work from it.
   const unanswered = unansweredQuestion(item, setup);
+  // An item that ended because its agent changed nothing can start new work from what the agent said.
+  const empty = endedNothingChanged(item, setup);
   return (
     <section className="result-card" aria-label={TEXT.label} data-columns={columns || undefined}>
       <div className="rc-main">
@@ -92,10 +94,26 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
               {failure}
             </p>
             {words?.kind === "said" && (
-              <p className="rc-agent-said">
-                {TEXT.said(words.agent)}
-                <Inline text={words.headline} />
-              </p>
+              <>
+                <p className="rc-agent-said">
+                  {TEXT.said(words.agent)}
+                  <Inline text={words.headline} />
+                </p>
+                {words.points.length > 0 && (
+                  <ul className="rc-points">
+                    {words.points.map((point, index) => (
+                      <li key={index}>
+                        <Inline text={point} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+            {empty !== undefined && onStartFrom !== undefined && (
+              <Button variant="link" className="rc-action" onClick={() => onStartFrom({ ...(repoId !== undefined && { repoId }), ...(item.reads !== undefined && { noRepo: true as const }), text: empty.start })}>
+                {TEXT.startFrom}
+              </Button>
             )}
             {unanswered !== undefined && (
               <div className="rc-question">

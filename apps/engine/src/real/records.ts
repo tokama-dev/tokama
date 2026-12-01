@@ -45,6 +45,7 @@ const QUESTIONS: Readonly<Record<DecisionKind, string>> = {
   budget: "The item used its time budget. Continue?",
   tamper: "Files changed after they were checked or approved. How do you want to go on?",
   agent_question: "The agent asks a question. Answer it, or end the item?",
+  nothing_changed: "The agent changed nothing. Send it a note, or end the item?",
 };
 
 /** Step names that read as a command, so "Build it this way?" makes sense; any other name is asked as "Go on to <name> this way?". */
@@ -97,6 +98,9 @@ export function questionOf(open: StoredDecision, workflow: WorkflowRecord | unde
     case "agent_question":
       // "Builder asks: <question>": the row line and the notification say it as the run loop recorded it.
       return cut(open.detail, 120) ?? QUESTIONS.agent_question;
+    case "nothing_changed":
+      // "Builder changed nothing.": never "Fix failed".
+      return cut(open.detail, 120) ?? QUESTIONS.nothing_changed;
     default:
       return QUESTIONS[open.kind];
   }
@@ -292,7 +296,7 @@ function finishLine(finish: ItemRecord["finish"], committed: boolean): string | 
 function answerTo(item: StoredItem, stepId: string, askingAttempt: number): string | undefined {
   const asking = item.steps.find((step) => step.id === stepId)?.attempts.find((attempt) => attempt.attempt === askingAttempt);
   if (asking?.endedAt === undefined) return undefined;
-  const decision = item.decisions.find((d) => d.kind === "agent_question" && d.stepId === stepId && d.askedAt >= asking.endedAt!);
+  const decision = item.decisions.find((d) => (d.kind === "agent_question" || d.kind === "nothing_changed") && d.stepId === stepId && d.askedAt >= asking.endedAt!);
   return decision?.resolved?.choice === REPLY_ID ? cut(decision.resolved.note, 2000) : undefined;
 }
 
@@ -352,7 +356,7 @@ function changesNoteOf(item: StoredItem, stepId: string): string | undefined {
 /** The reply to the agent's question, when it is the step's latest answer: the step runs again with it. */
 function replyNoteOf(item: StoredItem, stepId: string): string | undefined {
   const last = item.decisions.findLast((d) => d.stepId === stepId && d.resolved !== undefined);
-  return last?.kind === "agent_question" && last.resolved?.choice === REPLY_ID ? last.resolved.note : undefined;
+  return (last?.kind === "agent_question" || last?.kind === "nothing_changed") && last.resolved?.choice === REPLY_ID ? last.resolved.note : undefined;
 }
 
 /** The latest attempt whose checks all passed on exactly this tree: the same rule as the risk's "checked". Absent when no check ran on the tree. */
@@ -373,8 +377,8 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
   const at = [open.stepId, item.currentStepId].map((id) => item.steps.findIndex((step) => step.id === id)).find((index) => index >= 0);
   const pending = item.steps.findIndex((step) => step.state !== "passed");
   // A failed setup's card has its own rows for what ran and how it ended: only the data-rule sentence is a reason.
-  // An agent's question says it in the question already.
-  const why = (open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "")) || open.kind === "agent_question" ? undefined : cut(open.detail, 500);
+  // An agent's question, and "changed nothing", say it in the question already.
+  const why = (open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "")) || open.kind === "agent_question" || open.kind === "nothing_changed" ? undefined : cut(open.detail, 500);
   const stopped = explainStop(item, open, workflow);
   const stepIndex = at ?? (pending >= 0 ? pending : item.steps.length - 1);
   const stored = item.steps.find((step) => step.id === open.stepId);

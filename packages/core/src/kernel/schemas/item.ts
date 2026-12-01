@@ -26,6 +26,7 @@ export const DecisionKindSchema = z.enum([
   "budget",
   "tamper",
   "agent_question",
+  "nothing_changed",
 ]);
 
 /** How an item ended. `no_action_needed` ends it early without failing. */
@@ -35,8 +36,10 @@ export const ItemOutcomeSchema = z.enum(["done", "no_action_needed", "failed", "
  * How an attempt ended. `run_failed` means the run failed, not the work (quota, rate limit, CLI
  * crash, timeout, a silent agent, engine restart); it does not count as an attempt. `asked` means
  * the agent changed no file and asked a question: no check ran, and it does not count either.
+ * `no_change` means an attempt of a step that may edit files ended with the item still as it was
+ * at its base commit: it is not a pass, no check ran, no retry follows and it does not count.
  */
-export const AttemptResultSchema = z.enum(["passed", "failed", "run_failed", "stopped", "asked"]);
+export const AttemptResultSchema = z.enum(["passed", "failed", "run_failed", "stopped", "asked", "no_change"]);
 
 /** The choice that answers an agent's question with the engineer's reply; it needs a note. */
 export const REPLY_ID = "reply";

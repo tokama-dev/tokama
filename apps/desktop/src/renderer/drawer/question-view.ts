@@ -16,6 +16,13 @@ const TEXT = {
   newSession: (step: string, agent: string) => `${step} runs again in a new session. ${agent} gets its question and your answer.`,
   attempts: (used: number, max: number | undefined) => `a question does not use one up · ${used}${max === undefined ? "" : ` of ${max}`} used`,
   send: (agent: string) => `Send to ${agent}`,
+  endAsked: "End without answering",
+  replyAsked: (agent: string) => `Your reply to ${agent}`,
+  emptyTitle: (agent: string) => `${agent} changed nothing`,
+  emptyThen: (step: string) => `${step} runs again with your note.`,
+  emptyAttempts: (used: number, max: number | undefined) => `an attempt that changed nothing does not use one up · ${used}${max === undefined ? "" : ` of ${max}`} used`,
+  emptyEnd: "End without a change",
+  emptyReply: (agent: string) => `Your note to ${agent}`,
   more: (count: number) => `${count} more suggested ${count === 1 ? "answer was" : "answers were"} left out`,
 } as const;
 
@@ -32,15 +39,35 @@ export interface QuestionView {
   readonly then: string;
   readonly attempts: string;
   readonly send: string;
+  /** The label of the reply box, and of the answer that ends the item. */
+  readonly replyLabel: string;
+  readonly end: string;
 }
 
-/** The card's words for an open question. Undefined when the decision carries no question. */
-export function questionView(decision: Pick<Decision, "asks">, step: Pick<StepRecord, "name" | "runs" | "maxAttempts"> | undefined, agent: string | undefined): QuestionView | undefined {
+/** The card's words for an open question, or for an attempt that changed nothing. Undefined when the decision carries neither. */
+export function questionView(decision: Partial<Pick<Decision, "asks" | "kind">>, step: Pick<StepRecord, "name" | "runs" | "maxAttempts"> | undefined, agent: string | undefined): QuestionView | undefined {
   const asks = decision.asks;
-  if (asks === undefined) return undefined;
   const who = agent ?? TEXT.fallbackAgent;
   const stepName = step?.name ?? "The step";
+  if (decision.kind === "nothing_changed") {
+    return {
+      title: TEXT.emptyTitle(who),
+      question: "",
+      options: [],
+      moreOptions: undefined,
+      count: undefined,
+      countNote: undefined,
+      then: TEXT.emptyThen(stepName),
+      attempts: TEXT.emptyAttempts(step?.runs ?? 0, step?.maxAttempts),
+      send: TEXT.send(who),
+      replyLabel: TEXT.emptyReply(who),
+      end: TEXT.emptyEnd,
+    };
+  }
+  if (asks === undefined) return undefined;
   return {
+    replyLabel: TEXT.replyAsked(who),
+    end: TEXT.endAsked,
     title: TEXT.title(who),
     question: asks.question,
     options: asks.options,

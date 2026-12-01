@@ -1,6 +1,6 @@
 // What an item's agent said about its work, for the one line a done row, a card or a banner
 // shows. Type imports only: the renderer and the main process both use this file.
-import type { ItemRecord, Said, StepRecord } from "@tokama/core";
+import type { AttemptSummary, ItemRecord, Said, StepRecord } from "@tokama/core";
 
 /** What the agent said, and where: the step and the attempt of the agent that said it. */
 export interface ItemSaid {
@@ -67,6 +67,21 @@ export function noChangeLine(item: Pick<ItemRecord, "outcome" | "steps">): strin
   const found = noChangeSaidOf(item);
   const step = found === undefined ? undefined : item.steps[found.stepIndex];
   return found === undefined || step === undefined ? undefined : `no change needed · ended at ${step.name}, step ${found.stepIndex + 1} of ${item.steps.length}`;
+}
+
+/** The attempt that ran last in the item, with its step and the step's place in the item. */
+export function latestAttemptOf(item: Pick<ItemRecord, "steps">): { readonly step: StepRecord; readonly stepIndex: number; readonly attempt: AttemptSummary } | undefined {
+  return item.steps
+    .flatMap((step, stepIndex) => (step.attempts ?? []).map((attempt) => ({ step, stepIndex, attempt })))
+    .filter(({ attempt }) => attempt.endedAt !== undefined || attempt.result !== undefined)
+    .sort((a, b) => (a.attempt.startedAt ?? 0) - (b.attempt.startedAt ?? 0) || a.attempt.attempt - b.attempt.attempt)
+    .at(-1);
+}
+
+/** "nothing changed · ended at Change, step 1 of 1" for a stopped item whose last attempt changed nothing, so its row says why it did not go on. */
+export function nothingChangedLine(item: Pick<ItemRecord, "state" | "steps">): string | undefined {
+  const latest = item.state === "stopped" ? latestAttemptOf(item) : undefined;
+  return latest?.attempt.result === "no_change" ? `nothing changed · ended at ${latest.step.name}, step ${latest.stepIndex + 1} of ${item.steps.length}` : undefined;
 }
 
 /** The tag of a must-read: "read · 6 min". */

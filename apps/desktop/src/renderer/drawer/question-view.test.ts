@@ -23,6 +23,24 @@ describe("questionView", () => {
       then: "Fix runs again with your answer, in the same session",
       attempts: "a question does not use one up · 0 of 3 used",
       send: "Send to Builder",
+      replyLabel: "Your reply to Builder",
+      end: "End without answering",
+    });
+  });
+
+  it("an attempt that changed nothing has its own words: no question, no suggestions, a note, and ending without a change", () => {
+    expect(questionView({ kind: "nothing_changed" }, step, "Builder")).toEqual({
+      title: "Builder changed nothing",
+      question: "",
+      options: [],
+      moreOptions: undefined,
+      count: undefined,
+      countNote: undefined,
+      then: "Fix runs again with your note.",
+      attempts: "an attempt that changed nothing does not use one up · 0 of 3 used",
+      send: "Send to Builder",
+      replyLabel: "Your note to Builder",
+      end: "End without a change",
     });
   });
 

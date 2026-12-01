@@ -5,7 +5,7 @@ import { type CommandInput, type EngineEvent, type ItemRecord, itemStage, manual
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
 import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
-import { DECISION_ID, DIFF_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
+import { DECISION_ID, DIFF_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, NOTHING_CHANGED_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
 import { SAMPLE_TICK_MS } from "./sample.js";
 
 const NOW = 1_780_000_000_000;
@@ -129,7 +129,7 @@ describe("fake engine mode", () => {
     expect(new Set(items.map(itemStage))).toEqual(new Set(["queued", "working", "review", "done"]));
     expect(new Set(items.map((entry) => entry.kind))).toEqual(new Set(["task", "investigation"]));
     expect(new Set(items.map((entry) => entry.privacy))).toEqual(new Set(["local_only", "local_and_cloud"]));
-    expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.planNoLines, ITEM_IDS.setupFailed, ITEM_IDS.agentQuestion]);
+    expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.planNoLines, ITEM_IDS.setupFailed, ITEM_IDS.agentQuestion, ITEM_IDS.nothingChanged]);
     expect(items.filter((entry) => entry.state === "failed").map((entry) => entry.id)).toEqual([ITEM_IDS.failed]);
     // Every card has its line, and every step that has started has a detail line.
     expect(items.every((entry) => entry.cardLine !== undefined)).toBe(true);
@@ -423,6 +423,27 @@ describe("fake engine mode", () => {
     const { client, next } = await sampleEngine();
     expect(await client.command({ type: "resolve_decision", itemId: ITEM_IDS.agentQuestion, decisionId: QUESTION_DECISION_ID, choice: "stop" })).toEqual({ ok: true, data: null });
     expect((await next()).item).toMatchObject({ id: ITEM_IDS.agentQuestion, state: "stopped", outcome: { kind: "stopped", detail: "Stopped at Change: Local builder asked a question and got no answer." } });
+  });
+
+  it("serves an attempt that changed nothing: no Approve, a blank note is refused, a note runs the step again, and ending stops the item with its worktree removed", async () => {
+    const { client, next } = await sampleEngine();
+    expect(await item(client, ITEM_IDS.nothingChanged)).toMatchObject({
+      state: "needs_you",
+      decision: { id: NOTHING_CHANGED_DECISION_ID, kind: "nothing_changed", choices: [{ id: "reply", label: "Send to Local builder" }, { id: "stop", label: "End without a change" }] },
+      steps: [{ attempts: [{ result: "no_change" }] }],
+    });
+    expect(await item(client, ITEM_IDS.nothingChangedEnded)).toMatchObject({ state: "stopped", outcome: { kind: "stopped", detail: "Nothing changed · ended at Change" }, finish: { worktreeRemoved: true } });
+    const base = { type: "resolve_decision", itemId: ITEM_IDS.nothingChanged, decisionId: NOTHING_CHANGED_DECISION_ID } as const;
+    expect(await client.command({ ...base, choice: "reply", note: "  " })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(await client.command({ ...base, choice: "approve" })).toMatchObject({ ok: false, error: { code: "invalid_choice" } });
+    expect(await client.command({ ...base, choice: "stop" })).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({ id: ITEM_IDS.nothingChanged, state: "stopped", outcome: { kind: "stopped", detail: "Nothing changed · ended at Change" }, finish: { worktreeRemoved: true } });
+  });
+
+  it("a note after an attempt that changed nothing runs the step again with the note", async () => {
+    const { client, next } = await sampleEngine();
+    expect(await client.command({ type: "resolve_decision", itemId: ITEM_IDS.nothingChanged, decisionId: NOTHING_CHANGED_DECISION_ID, choice: "reply", note: "Speed up the orders list." })).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({ id: ITEM_IDS.nothingChanged, state: "running", steps: [{ replyNote: "Speed up the orders list.", attempts: [{ result: "no_change" }, { attempt: 2, reply: { toAttempt: 1 } }] }] });
   });
 
   it("serves what ended items changed: the done item's branch, then the commit Merge made; the failed item's worktree; nothing for others", async () => {
