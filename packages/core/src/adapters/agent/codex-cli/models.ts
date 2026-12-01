@@ -53,7 +53,12 @@ export function parseCodexModels(text: string): CodexModelsResult {
     });
   const [first] = shown;
   if (first === undefined) return { problem: "Codex CLI lists no models to pick from. You can still type a model name in the agent's file." };
-  return { models: shown, defaultModel: first.id };
+  // A model family is named by its ending (`-astra` strong, `-luna` light), so a new version of
+  // the CLI needs no change here. A tier without a match is left out; the default stands for `standard`.
+  const ending = (suffix: string) => shown.find((model) => model.id.endsWith(suffix))?.id;
+  const strong = ending("-astra");
+  const light = ending("-luna");
+  return { models: shown, defaultModel: first.id, tiers: { ...(strong === undefined ? {} : { strong }), standard: first.id, ...(light === undefined ? {} : { light }) } };
 }
 
 export interface CodexModelsOptions {

@@ -121,11 +121,12 @@ describe("aiClis", () => {
   });
 
   it("lists the models of each CLI with the default, or the reason there are none", async () => {
-    const models: ModelsOf = async (adapter) => (adapter.id === "claude-code" ? { models: [{ id: "opus", label: "Opus" }, { id: "sonnet" }], defaultModel: "sonnet" } : { problem: "Codex CLI did not answer." });
+    const models: ModelsOf = async (adapter) =>
+      adapter.id === "claude-code" ? { models: [{ id: "opus", label: "Opus" }, { id: "sonnet" }], defaultModel: "sonnet", tiers: { strong: "opus", standard: "sonnet" } } : { problem: "Codex CLI did not answer." };
     const [claude, codex] = (await aiClis({ clis: [READY], agents: [], env: {}, models, ownSetup: ON })).clis;
-    expect(claude).toMatchObject({ models: [{ id: "opus", label: "Opus" }, { id: "sonnet" }], defaultModel: "sonnet" });
+    expect(claude).toMatchObject({ models: [{ id: "opus", label: "Opus" }, { id: "sonnet" }], defaultModel: "sonnet", tiers: { strong: "opus", standard: "sonnet" } });
     expect(claude).not.toHaveProperty("modelsProblem");
-    expect(codex).toMatchObject({ models: [], modelsProblem: "Codex CLI did not answer." });
+    expect(codex).toMatchObject({ models: [], tiers: {}, modelsProblem: "Codex CLI did not answer." });
     expect(codex).not.toHaveProperty("defaultModel");
   });
 });
@@ -137,7 +138,7 @@ describe("modelLists", () => {
     const calls = { count: 0 };
     return { ...fakeAiCli(), calls, models: () => answers[Math.min(calls.count++, answers.length - 1)]!() };
   };
-  const list = { models: [{ id: "m1" }], defaultModel: "m1" };
+  const list = { models: [{ id: "m1" }], defaultModel: "m1", tiers: { standard: "m1" } };
 
   it("asks once for the same CLI file and version, and again when the version changes", async () => {
     const cli = adapter([async () => list]);

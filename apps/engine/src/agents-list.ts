@@ -6,6 +6,7 @@ import {
   type AgentOwner,
   type AgentsListResult,
   BUILTIN_AGENT_IDS,
+  BUILTIN_AGENT_TIERS,
   type BrokenAgent,
   type BrokenAgentDetail,
   type ConfigProblem,
@@ -36,6 +37,7 @@ const replacesBuiltin = (owner: AgentOwner, id: string): boolean => owner.kind !
 
 function detail(agent: Agent): AgentDetail {
   const roleCut = agent.role.length > MAX_ROLE_CHARS;
+  const tier = BUILTIN_AGENT_TIERS.get(agent.id);
   return {
     id: agent.id,
     name: agent.name,
@@ -45,6 +47,7 @@ function detail(agent: Agent): AgentDetail {
     runsOn: agent.cliId === "ollama" ? "local" : "cloud",
     limits: { edit: agent.limits.edit, shell: agent.limits.shell, web: agent.limits.web },
     ...(agent.icon === undefined ? {} : { icon: agent.icon }),
+    ...(tier === undefined ? {} : { tier }),
     role: roleCut ? agent.role.slice(0, MAX_ROLE_CHARS) : agent.role,
     roleCut,
     owner: agent.owner,

@@ -4,6 +4,7 @@ import { offersCommitByItself, withCommitByItself } from "./commit-by-itself.js"
 import { loadBuiltins, type AgentLocation } from "./index.js";
 
 const AGENTS: ReadonlyMap<string, AgentLocation> = new Map([
+  ["analyst", { cloud: true }],
   ["architect", { cloud: true }],
   ["builder", { cloud: true }],
   ["investigator", { cloud: true }],

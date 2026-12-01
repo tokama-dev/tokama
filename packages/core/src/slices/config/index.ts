@@ -1,6 +1,7 @@
 // Public surface of the config slice.
 export {
   BUILTIN_AGENT_IDS,
+  BUILTIN_AGENT_TIERS,
   loadAgents,
   type Agent,
   type AgentOwner,

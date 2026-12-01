@@ -36,7 +36,7 @@ case " $* " in
     if [ "$mode" = logged-out ]; then echo "Not logged in" >&2; exit 1; fi
     echo "Logged in" ;;
   *" debug models "*)
-    echo '{"models":[{"slug":"hidden-model","visibility":"hide","priority":0},{"slug":"gpt-5-codex","display_name":"GPT-5 Codex","visibility":"list","priority":1},{"slug":"gpt-5","visibility":"list","priority":2},{"slug":"gpt-5-mini","display_name":"GPT-5 mini","visibility":"list","priority":3}]}' ;;
+    echo '{"models":[{"slug":"hidden-model","visibility":"hide","priority":0},{"slug":"gpt-5-codex","display_name":"GPT-5 Codex","visibility":"list","priority":1},{"slug":"gpt-5","visibility":"list","priority":2},{"slug":"gpt-5-mini","display_name":"GPT-5 mini","visibility":"list","priority":3},{"slug":"gpt-5-astra","display_name":"GPT-5 Astra","visibility":"list","priority":4}]}' ;;
   *" sandbox "*)
     while [ "$1" != "--" ]; do shift; done
     shift

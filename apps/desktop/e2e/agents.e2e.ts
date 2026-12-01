@@ -31,13 +31,14 @@ flow("lists the built-in and personal agents, and a file that does not load with
   await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Agents" }).click();
   const rows = page.locator(".agents-list .agent-row");
   await rows.first().waitFor();
-  expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Architect", "Builder", "Helper", "Investigator", "Reviewer", "Scribe", "✕ brokentriager"]);
-  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· opus", "· sonnet", "· haiku no shell no web", "· opus", "· opus", "· sonnet", "agents/triager.md"]);
-  expect(await rows.locator(".agent-row-line img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(Array(6).fill("Claude Code"));
+  expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Analyst", "Architect", "Builder", "Helper", "Investigator", "Reviewer", "Scribe", "✕ brokentriager"]);
+  // Planning and review on the strong model, building and answering on the standard one, helpers on the light one.
+  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· sonnet", "· opus", "· sonnet", "· haiku no shell no web", "· opus", "· opus", "· sonnet", "agents/triager.md"]);
+  expect(await rows.locator(".agent-row-line img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(Array(7).fill("Claude Code"));
 
   const detail = page.locator(".agent-detail");
-  expect(await detail.getByRole("heading", { name: "Architect", level: 2 }).count()).toBe(1);
-  expect(await detail.innerText()).toContain("builtin/architect.md");
+  expect(await detail.getByRole("heading", { name: "Analyst", level: 2 }).count()).toBe(1);
+  expect(await detail.innerText()).toContain("builtin/analyst.md");
   await screenshot("10-agents");
 
   // The Investigator: a built-in like the others, with its tool, model, and both switches on.
@@ -96,7 +97,7 @@ flow(
     // Saved at once, as the person's own copy; the built-in is unchanged.
     await detail.locator(".agent-saved").waitFor();
     expect(await detail.locator(".agent-saved").innerText()).toContain("Saved as your own copy. The built-in Builder is unchanged.");
-    expect(await detail.locator(".agent-saved").innerText()).toContain("Model set to gpt-5-codex, the default of Codex CLI.");
+    expect(await detail.locator(".agent-saved").innerText()).toContain("Model set to gpt-5-codex, Codex CLI’s model for building and answering.");
     expect(existsSync(file)).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     const text = readFileSync(file, "utf8");
@@ -126,6 +127,36 @@ flow(
     await expect.poll(() => detail.locator(".agent-was-reset").innerText()).toContain("Builder is the built-in again");
     expect(await detail.locator(".agent-saved").count()).toBe(0);
     expect(await detail.locator(".agent-stored").innerText()).toContain("Built-in");
+  },
+  "real",
+  (_home, tmp) => {
+    setClaude(tmp, "ready");
+    setCodex(tmp, "ready");
+  },
+  { env: fakeToolsEnv },
+);
+
+flow(
+  "gives the Reviewer the strong model of Codex CLI, and says why",
+  async ({ page, home, screenshot }) => {
+    const file = join(home, ".tokama", "agents", "reviewer.md");
+    await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Agents" }).click();
+    const rows = page.locator(".agents-list .agent-row");
+    await rows.first().waitFor();
+    await rows.filter({ hasText: "Reviewer" }).click();
+    const detail = page.locator(".agent-detail");
+    const toolField = detail.locator(".agent-field").first().locator("button.combobox-trigger");
+    await toolField.waitFor({ timeout: 30_000 });
+    await toolField.click();
+    const codex = page.getByRole("option", { name: /Codex CLI/ });
+    await expect.poll(() => codex.getAttribute("aria-disabled"), { message: "Codex CLI can be picked", timeout: 25_000 }).not.toBe("true");
+    await codex.click();
+
+    await detail.locator(".agent-saved").waitFor();
+    expect(await detail.locator(".agent-saved").innerText()).toContain("Model set to gpt-5-astra, Codex CLI’s model for planning and review.");
+    expect(readFileSync(file, "utf8")).toContain("model: gpt-5-astra");
+    await screenshot("10-agents-codex-tier");
   },
   "real",
   (_home, tmp) => {

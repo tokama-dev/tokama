@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
+import { aiCliAdapters, type ProcessRunner } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "./engine.js";
 import { tempEngineDir, testApprover } from "./testing/helpers.js";
@@ -45,14 +46,39 @@ describe("agents_list", () => {
     const { client } = await setUp();
     const { agents, broken, problems } = await list(client);
     expect(agents.map((agent) => [agent.id, agent.owner, agent.source, agent.cliId, agent.model, agent.runsOn, agent.limits.edit])).toEqual([
+      ["analyst", { kind: "builtin" }, "builtin/analyst.md", "claude-code", "sonnet", "cloud", false],
       ["architect", { kind: "builtin" }, "builtin/architect.md", "claude-code", "opus", "cloud", false],
       ["builder", { kind: "builtin" }, "builtin/builder.md", "claude-code", "sonnet", "cloud", true],
       ["helper", { kind: "builtin" }, "builtin/helper.md", "claude-code", "haiku", "cloud", false],
       ["investigator", { kind: "builtin" }, "builtin/investigator.md", "claude-code", "opus", "cloud", false],
       ["reviewer",{ kind: "builtin" }, "builtin/reviewer.md", "claude-code", "opus", "cloud", false],
     ]);
-    expect(agents[1]).toMatchObject({ replacesBuiltin: false, name: "Builder", icon: "hammer", roleCut: false, role: expect.stringContaining("worktree") });
+    expect(agents[2]).toMatchObject({ replacesBuiltin: false, name: "Builder", icon: "hammer", roleCut: false, role: expect.stringContaining("worktree") });
     expect([broken, problems]).toEqual([[], []]);
+  });
+
+  it("gives each built-in agent its tier, also in a personal copy, and its file names the Claude Code model of that tier", async () => {
+    const { home, client } = await setUp();
+    write(join(home, "agents"), "reviewer.md", agentFile("My reviewer", { runs_on: "codex-cli", model: "gpt-6.2-sol" }));
+    write(join(home, "agents"), "scribe.md", agentFile("Scribe"));
+    const { agents } = await list(client);
+    expect(agents.map((agent) => [agent.id, agent.tier])).toEqual([
+      ["analyst", "standard"],
+      ["architect", "strong"],
+      ["builder", "standard"],
+      ["helper", "light"],
+      ["investigator", "strong"],
+      ["reviewer", "strong"],
+      ["scribe", undefined],
+    ]);
+
+    const claude = aiCliAdapters.find((adapter) => adapter.id === "claude-code");
+    const runner: ProcessRunner = { run: () => Promise.reject(new Error("no process runs here")) };
+    const models = await claude?.models?.({ runner });
+    if (models === undefined || "problem" in models) throw new Error("Claude Code gives no model list");
+    for (const agent of agents.filter((entry) => entry.owner.kind === "builtin")) {
+      expect(agent.model, agent.id).toBe(models.tiers[agent.tier!]);
+    }
   });
 
   it("lists personal and each repo's shared agents with their owners, and broken files with their problems", async () => {
@@ -73,6 +99,7 @@ describe("agents_list", () => {
 
     const { agents, broken, problems } = await list(client);
     expect(agents.map((agent) => [agent.id, agent.name, agent.owner, agent.source])).toEqual([
+      ["analyst", "Analyst", { kind: "builtin" }, "builtin/analyst.md"],
       ["architect", "Architect", { kind: "builtin" }, "builtin/architect.md"],
       ["builder", "Builder", { kind: "builtin" }, "builtin/builder.md"],
       ["helper", "Helper", { kind: "builtin" }, "builtin/helper.md"],
@@ -140,7 +167,7 @@ describe("agents_list", () => {
     write(join(home, "agents"), "builder.md", agentFile("Bad builder", { runs_on: "claud-code" }));
     write(join(home, "agents"), "scribe.md", agentFile("Scribe"));
     const data = await list(client);
-    expect(data.agents.map((agent) => [agent.id, agent.replacesBuiltin])).toEqual([["architect", false], ["helper", false], ["investigator", false], ["reviewer", true], ["scribe", false]]);
+    expect(data.agents.map((agent) => [agent.id, agent.replacesBuiltin])).toEqual([["analyst", false], ["architect", false], ["helper", false], ["investigator", false], ["reviewer", true], ["scribe", false]]);
     expect(data.broken.map((entry) => [entry.id, entry.replacesBuiltin])).toEqual([["builder", true]]);
   });
 

@@ -7,6 +7,7 @@ import { BUILTIN_WORKFLOWS, loadBuiltins, loadWorkflows, workflowJsonSchema, typ
 import type { AgentLocation } from "./validate.js";
 
 const AGENTS: ReadonlyMap<string, AgentLocation> = new Map([
+  ["analyst", { cloud: true }],
   ["architect", { cloud: true }],
   ["builder", { cloud: true }],
   ["investigator", { cloud: true }],

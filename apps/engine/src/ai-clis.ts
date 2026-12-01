@@ -75,7 +75,9 @@ async function supportedRow(adapter: AiCliAdapter, input: AiClisInput): Promise<
     resumeArgs: [...launch.resumeArgs],
     envNames: [...launch.envNames],
     extraEnv: (input.extraEnv?.(adapter.id) ?? []).map((row) => ({ ...row })),
-    ...("problem" in models ? { models: [], modelsProblem: models.problem.slice(0, 500) } : { models: models.models.map((model) => ({ ...model })), defaultModel: models.defaultModel }),
+    ...("problem" in models
+      ? { models: [], tiers: {}, modelsProblem: models.problem.slice(0, 500) }
+      : { models: models.models.map((model) => ({ ...model })), defaultModel: models.defaultModel, tiers: { ...models.tiers } }),
     ownSetup: input.ownSetup(adapter.id),
     ownSetupPaths: [...(adapter.ownSetupPaths ?? [])],
     usedBy: input.agents.filter((agent) => agent.cliId === adapter.id).map((agent) => agent.name).slice(0, MAX_USED_BY),
