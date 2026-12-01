@@ -200,6 +200,8 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         ...(event.pgid !== undefined && { pgid: event.pgid }),
         hostId: event.hostId,
       });
+      // An attempt can start two agent processes (a resumed session, then a new one): the last one is what it ran with.
+      if (event.launch !== undefined) running.launch = event.launch;
       break;
     }
 

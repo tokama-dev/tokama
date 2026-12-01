@@ -323,6 +323,7 @@ function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): At
     ...(attempt.said !== undefined && { said: attempt.said }),
     ...(attempt.outputCut !== undefined && { outputCut: attempt.outputCut }),
     ...(attempt.passedEnv !== undefined && { passedEnv: attempt.passedEnv }),
+    ...(attempt.launch !== undefined && { launch: attempt.launch }),
     ...(attempt.why !== undefined && { why: attempt.why }),
     ...(attempt.reply !== undefined && { reply: { ...attempt.reply, ...(answer !== undefined && { note: answer }) } }),
     ...(attempt.delta !== undefined && { delta: attempt.delta }),

@@ -197,7 +197,8 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
           signal: backstop.signal,
           onSpawn: (spawned) => {
             pid = spawned;
-            events.push({ type: "started", pid: spawned, ownSetup, ...(extraNames.length > 0 && { envNames: extraNames }) });
+            // Codex cannot take its shell away: with the shell off the agent still runs with it on.
+            events.push({ type: "started", pid: spawned, ownSetup, access: { shell: true, web: limits.web, ...(!limits.shell && { shellForcedOn: true as const }) }, ...(extraNames.length > 0 && { envNames: extraNames }) });
             // An abort that came while the process started.
             if (signal.aborted) stopTree("abort");
           },

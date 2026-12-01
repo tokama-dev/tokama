@@ -2,7 +2,7 @@
 // owns it and what it may do. The workflow step carries what the engine resolved for it (the same
 // agent the step runs); the setup's agent list fills in what that lacks.
 import type { AiCliId, ItemRecord, Setup } from "@tokama/core";
-import { type StepAgent, stepAgent } from "../drawer/describe.js";
+import { launchOf, type StepAgent, stepAgent } from "../drawer/describe.js";
 import { currentStep, rowMark } from "../model.js";
 
 export interface AgentInfo {
@@ -40,17 +40,27 @@ export function agentInfo(item: Pick<ItemRecord, "workflowId" | "steps">, index:
   const listed = agents.find((agent) => agent.id === step.agentId);
   const workflowStep = setup?.workflows.find((workflow) => workflow.id === item.workflowId)?.steps[index];
   const resolved = workflowStep?.agentId === step.agentId ? workflowStep.agentAccess : undefined;
+  // What the step's latest attempt ran with beats what the agent's file says now; only a step that never started follows the file.
+  const ran = launchOf(step);
   return {
     id: step.agentId,
     name: resolved?.name ?? stepAgent(step, agents).name,
     hue: stepAgent(step, agents).hue,
     icon: listed?.icon,
-    model: resolved?.model ?? listed?.model,
-    cliId: resolved?.cliId ?? listed?.cliId,
+    model: ran?.model ?? resolved?.model ?? listed?.model,
+    cliId: ran?.cliId ?? resolved?.cliId ?? listed?.cliId,
     access:
       resolved === undefined
         ? undefined
-        : { owner: resolved.owner, repoId: resolved.repoId, role: resolved.role, edit: resolved.edit, shell: resolved.shell, shellForcedOn: resolved.shellForcedOn, web: resolved.web },
+        : {
+            owner: resolved.owner,
+            repoId: resolved.repoId,
+            role: resolved.role,
+            edit: resolved.edit,
+            shell: ran?.shell ?? resolved.shell,
+            shellForcedOn: ran === undefined ? resolved.shellForcedOn : ran.shellForcedOn,
+            web: ran?.web ?? resolved.web,
+          },
   };
 }
 

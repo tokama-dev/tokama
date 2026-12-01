@@ -226,6 +226,25 @@ describe("toItemRecord", () => {
     expect(parseItemRecord(record).ok).toBe(true);
   });
 
+  it("sends what the attempt's agent ran with, from its process start; an attempt recorded without it sends none", () => {
+    const launch = { cliId: "codex-cli" as const, model: "gpt-5", shell: true, shellForcedOn: true as const, web: false };
+    const record = toItemRecord(
+      append(created(), [
+        { type: "step_started", stepId: FIX },
+        { type: "attempt_started", stepId: FIX, attempt: 1 },
+        { type: "process_started", stepId: FIX, attempt: 1, role: "agent", pid: 4242, bootTime: T0, launch },
+        { type: "attempt_ended", stepId: FIX, attempt: 1, result: "failed" },
+        { type: "attempt_started", stepId: FIX, attempt: 2 },
+        { type: "process_started", stepId: FIX, attempt: 2, role: "agent", pid: 4243, bootTime: T0 },
+        { type: "attempt_ended", stepId: FIX, attempt: 2, result: "failed" },
+      ]),
+    )!;
+    const [one, two] = record.steps[0]!.attempts!;
+    expect(one?.launch).toEqual(launch);
+    expect(two).not.toHaveProperty("launch");
+    expect(parseItemRecord(record).ok).toBe(true);
+  });
+
   it("sends what the agent said on its ended attempt; an attempt recorded without it sends none", () => {
     const plan = { choices: [{ open: "Port", picked: "8080" }], moreChoices: 0, reach: [{ kind: "deps" as const, none: true as const }], risks: ["Slow."], moreRisks: 0 };
     const said = { source: "headline" as const, headline: "Fixed the greeting.", points: ["Not run on Windows."], morePoints: 0, bodyBytes: 240, readMinutes: 2, plan };

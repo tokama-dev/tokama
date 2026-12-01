@@ -93,13 +93,19 @@ export function stepAgent(step: Pick<StepRecord, "agentId" | "data">, agents: re
   return { name: agent.name, hue: agentHue(agent.id, agents), runsOn: agent.runsOn, cliId: agent.cliId, ...(agent.icon !== undefined && { icon: agent.icon }) };
 }
 
+/** What the step's latest attempt that recorded it ran with; undefined for a step that never started and for older items. */
+export const launchOf = (step: Pick<StepRecord, "attempts">): AttemptSummary["launch"] => step.attempts?.findLast((attempt) => attempt.launch !== undefined)?.launch;
+
 /**
  * Where a step runs and what it sees: "local", "local · App Insights (query), Postgres (read-only)"
  * (each connection by its connector type), or, for a cloud step, what its data rule lets leave the
  * machine.
  */
-export function whereLine(step: Pick<StepRecord, "agentId" | "data" | "uses">, agents: readonly AgentSummary[], connections: readonly ConnectionSummary[]): string {
-  if (stepAgent(step, agents).runsOn === "cloud") {
+export function whereLine(step: Pick<StepRecord, "agentId" | "data" | "uses" | "attempts">, agents: readonly AgentSummary[], connections: readonly ConnectionSummary[]): string {
+  // A step that ran went where its tool sent it, whatever its agent runs on now.
+  const ran = launchOf(step);
+  const runsOn = ran === undefined ? stepAgent(step, agents).runsOn : ran.cliId === "ollama" ? "local" : "cloud";
+  if (runsOn === "cloud") {
     if (step.data === "summary-after-approval") return "cloud · sees your approved summary only";
     if (step.data === "repo-and-diff") return "cloud · sees the repo and the diff";
     return "cloud";

@@ -1760,7 +1760,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           if (event.type === "started") ownSetup = event.ownSetup;
           if (event.type === "started" && event.envNames !== undefined) passedEnvAttempts.set(cutKey(item.id, stepId, attempt), event.envNames);
           if (event.type === "started" && event.pid >= 2) {
-            append(item.id, [{ type: "process_started", stepId, attempt, role: "agent", pid: event.pid, bootTime: deps.processes.bootTime(), pgid: event.pid }]);
+            // What the agent ran with is kept here, at the start, so a running step shows it too; the agent's file may change before the call ends.
+            const launch = event.access === undefined ? undefined : { cliId: agent.cliId, model: agent.model, ...event.access };
+            append(item.id, [{ type: "process_started", stepId, attempt, role: "agent", pid: event.pid, bootTime: deps.processes.bootTime(), pgid: event.pid, ...(launch !== undefined && { launch }) }]);
           }
           if (event.type === "text") {
             lastText = event.text;
