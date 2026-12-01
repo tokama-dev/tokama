@@ -31,14 +31,23 @@ flow("lists the built-in and personal agents, and a file that does not load with
   await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Agents" }).click();
   const rows = page.locator(".agents-list .agent-row");
   await rows.first().waitFor();
-  expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Architect", "Builder", "Helper", "Reviewer", "Scribe", "✕ brokentriager"]);
-  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· opus", "· sonnet", "· haiku no shell no web", "· opus", "· sonnet", "agents/triager.md"]);
-  expect(await rows.locator(".agent-row-line img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(Array(5).fill("Claude Code"));
+  expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Architect", "Builder", "Helper", "Investigator", "Reviewer", "Scribe", "✕ brokentriager"]);
+  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· opus", "· sonnet", "· haiku no shell no web", "· opus", "· opus", "· sonnet", "agents/triager.md"]);
+  expect(await rows.locator(".agent-row-line img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(Array(6).fill("Claude Code"));
 
   const detail = page.locator(".agent-detail");
   expect(await detail.getByRole("heading", { name: "Architect", level: 2 }).count()).toBe(1);
   expect(await detail.innerText()).toContain("builtin/architect.md");
   await screenshot("10-agents");
+
+  // The Investigator: a built-in like the others, with its tool, model, and both switches on.
+  await rows.filter({ hasText: "Investigator" }).click();
+  expect(await detail.getByRole("heading", { name: "Investigator", level: 2 }).count()).toBe(1);
+  expect(await detail.innerText()).toContain("builtin/investigator.md");
+  expect(await detail.innerText()).toContain("Find the cause of an incident from evidence");
+  expect(await detail.getByRole("switch", { name: "Runs commands with your access" }).getAttribute("aria-checked")).toBe("true");
+  expect(await detail.getByRole("switch", { name: "Searches and opens web pages" }).getAttribute("aria-checked")).toBe("true");
+  await screenshot("10-agents-investigator");
 
   await rows.filter({ hasText: "Scribe" }).click();
   expect(await detail.innerText()).toContain("agents/scribe.md");

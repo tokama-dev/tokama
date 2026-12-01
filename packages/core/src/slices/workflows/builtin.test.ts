@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { WorkflowRecordSchema } from "../../kernel/schemas/index.js";
 import { BUILTIN_WORKFLOWS, loadBuiltins, workflowWarnings, validateWorkflow, type AgentLocation } from "./index.js";
 
-const AGENT_IDS = ["architect", "builder", "reviewer"];
+const AGENT_IDS = ["architect", "builder", "investigator", "reviewer"];
 const agents = (cloud: boolean): ReadonlyMap<string, AgentLocation> => new Map(AGENT_IDS.map((id) => [id, { cloud }]));
 
 async function load(id: string, cloud: boolean) {
@@ -55,6 +55,29 @@ describe.each([true, false])("built-in workflows, every agent in the cloud: %s",
     const { workflow } = await load("ask", cloud);
     expect(workflow).toMatchObject({ ref: "builtin/ask", name: "Ask", icon: "circle-question", color: "sand", start: { needs: ["text", "repo"] }, uses: { repos: { picked: "read", named: [] } }, finish: ["findings"] });
     expect(workflow.steps.map((step) => [step.id, step.agentId, step.doneWhen])).toEqual([["answer", "architect", "agent finishes"]]);
+  });
+
+  it("Investigate incident: the Investigator finds the cause, then tries to prove it wrong; nothing is committed", async () => {
+    const { workflow } = await load("investigate-incident", cloud);
+    expect(workflow).toMatchObject({
+      ref: "builtin/investigate-incident",
+      name: "Investigate incident",
+      icon: "magnifying-glass",
+      start: { needs: ["text", "repo"], notify: true },
+      uses: { repos: { picked: "read", named: [] } },
+      budget: { timeMinutes: 45 },
+      finish: ["findings"],
+    });
+    expect(workflow.steps.map((step) => [step.id, step.agentId, step.doneWhen, step.sees, step.maxAttempts])).toEqual([
+      ["investigate", "investigator", "agent finishes", [], 1],
+      ["challenge", "investigator", "you approve", ["investigate"], 3],
+    ]);
+    const [investigate, challenge] = workflow.steps.map((step) => step.instructions.text.replace(/\s+/g, " "));
+    expect(investigate).toContain("Find the cause.");
+    expect(challenge).toContain("Try to prove the report below wrong.");
+    expect(challenge).toContain("{{ investigate.summary }}");
+    // The text names no cloud or tool: it works for any platform.
+    expect(`${investigate} ${challenge}`).not.toMatch(/azure|aws|gcp|kql|\baz\b/i);
   });
 
   it("Ask: says that evidence outside the repo is a complete answer", async () => {

@@ -48,6 +48,7 @@ describe("agents_list", () => {
       ["architect", { kind: "builtin" }, "builtin/architect.md", "claude-code", "opus", "cloud", false],
       ["builder", { kind: "builtin" }, "builtin/builder.md", "claude-code", "sonnet", "cloud", true],
       ["helper", { kind: "builtin" }, "builtin/helper.md", "claude-code", "haiku", "cloud", false],
+      ["investigator", { kind: "builtin" }, "builtin/investigator.md", "claude-code", "opus", "cloud", false],
       ["reviewer",{ kind: "builtin" }, "builtin/reviewer.md", "claude-code", "opus", "cloud", false],
     ]);
     expect(agents[1]).toMatchObject({ replacesBuiltin: false, name: "Builder", icon: "hammer", roleCut: false, role: expect.stringContaining("worktree") });
@@ -75,6 +76,7 @@ describe("agents_list", () => {
       ["architect", "Architect", { kind: "builtin" }, "builtin/architect.md"],
       ["builder", "Builder", { kind: "builtin" }, "builtin/builder.md"],
       ["helper", "Helper", { kind: "builtin" }, "builtin/helper.md"],
+      ["investigator", "Investigator", { kind: "builtin" }, "builtin/investigator.md"],
       ["reviewer", "My reviewer", { kind: "personal" }, "agents/reviewer.md"],
       ["scribe", "Scribe", { kind: "personal" }, "agents/scribe.md"],
       ["triager", "Triager", { kind: "repo", repoId: "ledger-api" }, "ledger-api/.tokama/agents/triager.md"],
@@ -138,7 +140,7 @@ describe("agents_list", () => {
     write(join(home, "agents"), "builder.md", agentFile("Bad builder", { runs_on: "claud-code" }));
     write(join(home, "agents"), "scribe.md", agentFile("Scribe"));
     const data = await list(client);
-    expect(data.agents.map((agent) => [agent.id, agent.replacesBuiltin])).toEqual([["architect", false], ["helper", false], ["reviewer", true], ["scribe", false]]);
+    expect(data.agents.map((agent) => [agent.id, agent.replacesBuiltin])).toEqual([["architect", false], ["helper", false], ["investigator", false], ["reviewer", true], ["scribe", false]]);
     expect(data.broken.map((entry) => [entry.id, entry.replacesBuiltin])).toEqual([["builder", true]]);
   });
 

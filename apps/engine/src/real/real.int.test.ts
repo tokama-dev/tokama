@@ -161,7 +161,7 @@ describe("real mode", () => {
     expect(reply.data.repos).toEqual([{ id: "orders-api", baseBranch: "main", checks: ["sh check.sh"], path: repoPath }]);
     expect(reply.data.agents).toContainEqual({ id: "builder", name: "Builder", cliId: "claude-code", model: "sonnet", runsOn: "cloud", icon: "hammer" });
     expect(reply.data.agents.find((agent) => agent.id === "architect")?.icon).toBe("compass");
-    expect(reply.data.workflows.map((t) => t.id)).toEqual(["orders-api/careful-fix", "builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only"]);
+    expect(reply.data.workflows.map((t) => t.id)).toEqual(["orders-api/careful-fix", "builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only", "builtin/investigate-incident"]);
     expect(reply.data.workflows[1]).toMatchObject({
       kind: "task",
       start: { needs: ["text", "repo"], askBeforeCloud: false, commitByItself: true },
@@ -659,7 +659,7 @@ finish: [commit]
       file: "repos.yaml",
       message: 'The repo id "builtin" is reserved: workflow names start with builtin/ and personal/, so this repo\'s workflows are not loaded. Rename the repo in repos.yaml.',
     });
-    expect(setup.data.workflows.map((t) => t.id)).toEqual(["builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only"]);
+    expect(setup.data.workflows.map((t) => t.id)).toEqual(["builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only", "builtin/investigate-incident"]);
   });
 
   it("starts an Ask that reads two more repos at their last commits, and refuses each case with its code", SLOW, async () => {

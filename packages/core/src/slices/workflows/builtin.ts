@@ -123,12 +123,57 @@ steps:
 finish: [findings]
 `;
 
+const INVESTIGATE_INCIDENT = `# Finds the cause of an incident from logs, telemetry and code, with your own command-line logins, and
+# changes nothing. A second step tries to prove the report wrong. You approve it or ask for another go.
+format: 1
+name: Investigate incident
+icon: magnifying-glass
+color: clay
+uses:
+  repos: read
+start:
+  needs: [text, repo]
+  notify: true
+budget:
+  time: 45m
+steps:
+  - id: investigate
+    name: Investigate
+    agent: investigator
+    instructions: |
+      The text below is a complaint or alert about a live system, as it was posted. Find the cause.
+      Change nothing: only read. You have the engineer's own command-line logins in the shell.
+      Write the report with these sections: Summary, Impact, Evidence (each query or command and its key rows),
+      Root cause (with file and line when the cause is in code), Recommended fix, Prevention.
+      If you found no cause, say what you ruled out and what access is missing.
+    done_when: agent finishes
+    data: repo-and-diff
+  - id: challenge
+    name: Challenge
+    agent: investigator
+    instructions: |
+      Try to prove the report below wrong. Run its two strongest queries or commands again, and one that
+      would show a different cause. Read the code line it names, if it names one. Do not repeat the
+      whole investigation. Change nothing.
+      Then write the final report in the same sections: keep what holds, correct what does not,
+      and start each evidence line, in the report and in the closing block, with "checked again:" or "not checked:".
+
+      The report:
+      {{ investigate.summary }}
+    sees: [investigate]
+    done_when: you approve
+    max_attempts: 3
+    data: repo-and-diff
+finish: [findings]
+`;
+
 /** Built-in workflows by id; their refs are `builtin/<id>`. */
 export const BUILTIN_WORKFLOWS: ReadonlyMap<string, string> = new Map([
   ["quick-change", QUICK_CHANGE],
   ["plan-and-build", PLAN_AND_BUILD],
   ["ask", ASK],
   ["review-only", REVIEW_ONLY],
+  ["investigate-incident", INVESTIGATE_INCIDENT],
 ]);
 
 /** The version of a built-in workflow: 8 hex of a hash of its file in this build; undefined for an id that does not ship. */
