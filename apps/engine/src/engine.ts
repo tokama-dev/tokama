@@ -179,6 +179,8 @@ export interface EngineOptions {
   readonly sampleHistoryOnly?: boolean;
   /** Fake engine mode only: the id of an AI CLI the sample machine does not have (`claude-code` or `codex-cli`), so a step that needs it shows its missing tool. */
   readonly sampleMissingCli?: string;
+  /** Fake engine mode only: how often a working item moves on by one step (20 s by default); the UI flow tests shorten it. */
+  readonly sampleTickMs?: number;
   /**
    * Tokama's home folder (`~/.tokama`): item logs in `items/`, the usage database in `tokama.db`, and
    * `repos.yaml`. Without it nothing is stored; in sample mode only repos.yaml is.
@@ -192,6 +194,8 @@ export interface EngineOptions {
   readonly runtime?: (agent: Agent) => AgentRuntime | undefined;
   /** Real mode: the startup checks. Default: git's version and Claude Code's login, on this machine. */
   readonly checks?: HealthChecks;
+  /** How long the answer of the health checks is reused (default 5 s); 0 runs them at every ask. */
+  readonly checksMaxAgeMs?: number;
   /** Real mode: the helpers this engine offers and how their inputs are collected. Default: the built-in list, with the repo gatherer. */
   readonly helpers?: RealEngineOptions["helpers"];
   /** Real mode: time between SIGTERM and SIGKILL for a leftover agent tree at start. */
@@ -427,6 +431,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           processes: options.processTable ?? posixProcessTable,
           runner,
           checks: options.checks ?? machineChecks(runner, options.ghCommand),
+          ...(options.checksMaxAgeMs !== undefined && { checksMaxAgeMs: options.checksMaxAgeMs }),
           ...(options.runtime !== undefined && { runtime: options.runtime }),
           ownSetup: (cliId) => cliSettings.ownSetup(cliId),
           ...(options.recoveryGraceMs !== undefined && { recoveryGraceMs: options.recoveryGraceMs }),
@@ -1110,7 +1115,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   entriesChanged = () => broadcast({ type: "diagnostics_changed" });
   helperEvent = broadcast;
 
-  const stopTicking = sample?.startTicking();
+  const stopTicking = sample?.startTicking(options.sampleTickMs);
 
   let resolveClosed = () => {};
   const closed = new Promise<void>((resolve) => (resolveClosed = resolve));

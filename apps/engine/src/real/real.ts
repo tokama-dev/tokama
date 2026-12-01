@@ -92,6 +92,8 @@ export interface RealEngineOptions {
   readonly processes: ProcessTable;
   readonly runner: ProcessRunner;
   readonly checks: HealthChecks;
+  /** How long the answer of the health checks is reused. Default 5 s; the UI flow tests set 0 so a click on Check again runs them. */
+  readonly checksMaxAgeMs?: number;
   /** The runtime for an agent. Default: Claude Code for claude-code agents, none for others. */
   readonly runtime?: (agent: Agent) => AgentRuntime | undefined;
   /** Whether the agents of a CLI load the person's own setup; read at each agent call. Default: always. Not used with a `runtime`. */
@@ -152,7 +154,7 @@ export class RealEngine {
     private config: Config,
   ) {
     const { items, store, log } = options;
-    this.health = cachedChecks(options.checks, () => options.clock.now());
+    this.health = cachedChecks(options.checks, () => options.clock.now(), options.checksMaxAgeMs);
     const project = (item: StoredItem) => {
       try {
         const record = toItemRecord(item);

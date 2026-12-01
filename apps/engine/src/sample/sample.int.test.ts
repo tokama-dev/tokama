@@ -26,10 +26,10 @@ interface Fixture {
   next(): Promise<{ seq: number; item: ItemRecord }>;
 }
 
-async function sampleEngine(): Promise<Fixture> {
+async function sampleEngine(sampleTickMs?: number): Promise<Fixture> {
   const dir = tempEngineDir(cleanups);
   const clock = manualClock(NOW);
-  const started = await startEngine({ dir, sample: true, clock });
+  const started = await startEngine({ dir, sample: true, clock, ...(sampleTickMs !== undefined && { sampleTickMs }) });
   if (!started.ok) throw new Error(started.error.message);
   cleanups.push(() => started.value.close());
   const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
@@ -468,6 +468,14 @@ describe("fake engine mode", () => {
     // A queued item can be stopped too; its event follows the first with no gap.
     await client.command({ type: "stop_item", itemId: ITEM_IDS.queued });
     expect(await next()).toMatchObject({ seq: 1, item: { id: ITEM_IDS.queued, state: "stopped" } });
+  });
+
+  it("moves the looping item on the tick the engine was given instead of the default", async () => {
+    const { clock, next } = await sampleEngine(1_000);
+    clock.advance(1_000);
+    const first = await next();
+    expect(first).toMatchObject({ item: { id: ITEM_IDS.working, state: "running" } });
+    expect(first.item.steps.map((step) => step.state)).toEqual(["passed", "passed", "running", "pending"]);
   });
 
   it("moves the looping item and started items on each tick, and keeps every stage on the board", async () => {

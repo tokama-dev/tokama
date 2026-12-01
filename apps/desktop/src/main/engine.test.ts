@@ -91,6 +91,18 @@ describe("engineEnv", () => {
     expect(engineEnv(only, login, true)["TOKAMA_SAMPLE_ONLY_HISTORY"]).toBe("1");
     expect(engineEnv(only, login, false)["TOKAMA_SAMPLE_ONLY_HISTORY"]).toBeUndefined();
   });
+
+  it("passes the sample tick in sample mode only", () => {
+    const fast = { ...parent, TOKAMA_SAMPLE_TICK_MS: "2000" };
+    expect(engineEnv(fast, login, true)["TOKAMA_SAMPLE_TICK_MS"]).toBe("2000");
+    expect(engineEnv(fast, login, false)["TOKAMA_SAMPLE_TICK_MS"]).toBeUndefined();
+  });
+
+  it("passes the health check cache age in a UI test run only", () => {
+    const fresh = { ...parent, TOKAMA_ENGINE_CHECKS_MAX_AGE_MS: "0" };
+    expect(engineEnv({ ...fresh, TOKAMA_E2E: "1" }, login, false)["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"]).toBe("0");
+    expect(engineEnv(fresh, login, false)["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"]).toBeUndefined();
+  });
 });
 
 describe("attachTracker", () => {

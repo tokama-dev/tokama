@@ -69,7 +69,7 @@ flow(
     expect(await page.evaluate(() => (globalThis as unknown as { copied: string[] }).copied)).toEqual(["claude auth login"]);
     await screenshot("20-gs-6-copied", row(page, "ai-cli"));
 
-    // 3. Logged in: step 1 turns ✓ by itself.
+    // 3. Logged in: step 1 turns ✓ by itself, with no click: this is the one wait on the list's own 10 s poll (about 5 s on average), so it stays.
     setClaude(tmp, "ready");
     await expect.poll(() => words(page).then((all) => all[0]), { message: "ready, without a click", timeout: CHECK_TIMEOUT_MS }).toBe("Ready");
     expect(await count(page)).toBe("2 of 4 done");
@@ -146,12 +146,14 @@ flow(
 
     // An older Claude Code is still ready: Tokama sets no minimum version for it.
     setClaude(tmp, "old");
+    await list(page).getByRole("button", { name: "Check again" }).click();
     await expect.poll(() => words(page).then((all) => all[0]), { message: "an older Claude Code is ready", timeout: CHECK_TIMEOUT_MS }).toBe("Ready");
     expect(await page.locator(".new-work").getAttribute("aria-disabled")).toBeNull();
     await screenshot("20-gs-6-older-claude", row(page, "ai-cli"));
 
     // Logged out stops all work, and the sidebar says why.
     setClaude(tmp, "logged-out");
+    await list(page).getByRole("button", { name: "Check again" }).click();
     await expect.poll(() => words(page).then((all) => all[0]), { message: "logged out", timeout: CHECK_TIMEOUT_MS }).toBe("Logged out");
     expect(await page.locator(".new-work").getAttribute("aria-disabled")).toBe("true");
     await page.locator(".new-work").focus();

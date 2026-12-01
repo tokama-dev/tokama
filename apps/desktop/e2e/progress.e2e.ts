@@ -6,6 +6,12 @@ import { drawer, openRow, flow, row, segment, sidebarRow } from "./harness.js";
 
 /** The looping investigation: its agent acts every 2 s and its step moves on every 20 s. */
 const LOOPING = "Checkout latency spike";
+/**
+ * Its step moves on every 12 s here, counted from the engine's start. The test reads the second step
+ * before the first tick and the third after it; 12 s leaves room for both on a busy runner, and the
+ * flow takes about 13 s instead of waiting out 20 s.
+ */
+const LOOPING_TICK = { TOKAMA_SAMPLE_TICK_MS: "12000" };
 /** Its agent last acted 3 minutes ago, with no command running. */
 const QUIET = "Paginate the orders list";
 /** Tokama runs a long command for it: no event for over a minute, and still not quiet. */
@@ -39,7 +45,7 @@ flow("drives a running item through its step track with a live activity line, an
 
   // The sample engine moves the step on: the track follows.
   await expect
-    .poll(() => track.getAttribute("aria-label"), { message: "the track after the tick", timeout: 30_000 })
+    .poll(() => track.getAttribute("aria-label"), { message: "the track after the tick", timeout: 15_000 })
     .toBe("Steps: Triage done, Query logs, metrics and slow traces done, Find the cause running, Propose a fix next");
 
   // Quiet: grey words after the last action, while no command runs.
@@ -55,7 +61,7 @@ flow("drives a running item through its step track with a live activity line, an
   await expect.poll(() => panel.locator(".activity").textContent()).toMatch(/^◐checkingTokama·running pnpm test·\d+ m \d\d s$/);
   expect(await panel.locator(".activity .ag-badge").count()).toBe(0);
   expect(await panel.locator(".activity-quiet").count()).toBe(0);
-});
+}, "sample", undefined, { env: LOOPING_TICK });
 
 flow("shows a done item's step, attempt and total times, with the time it waited for you apart", async ({ page }) => {
   await segment(page, "Done").click();

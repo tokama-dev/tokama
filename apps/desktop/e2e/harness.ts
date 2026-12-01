@@ -353,11 +353,14 @@ async function launch(tmp: string, baseDir: string, output: string[], mode: Engi
   // The developer's own editor must never open from a test; a flow that needs one sets these itself.
   delete env["VISUAL"];
   delete env["EDITOR"];
+  delete env["TOKAMA_SAMPLE_TICK_MS"];
   env["TOKAMA_ENGINE_DIR"] = baseDir;
   // No Dock icon, no focus: the app stays in the background while the developer works.
   env["TOKAMA_E2E"] = "1";
   // No release notes unless the flow names a folder of them.
   env["TOKAMA_E2E_WHATS_NEW_DIR"] = whatsNewFixture("none");
+  // The engine runs its health checks at every ask, not once per 5 s: a click on Check again sees what a test just changed.
+  env["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"] = "0";
   Object.assign(env, typeof extraEnv === "function" ? extraEnv(tmp) : extraEnv);
   // The engine keeps its items, its lock and repos.yaml in `~/.tokama`: that is a folder of this test.
   env["HOME"] = homeOf(tmp);

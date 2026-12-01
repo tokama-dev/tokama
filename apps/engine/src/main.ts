@@ -90,11 +90,17 @@ async function main(): Promise<number> {
   const historyOnly = sample && process.env["TOKAMA_SAMPLE_ONLY_HISTORY"] === "1";
   // TOKAMA_SAMPLE_MISSING_CLI=codex-cli (or claude-code) shows that AI CLI as not installed on the sample machine.
   const missingCli = sample && ["claude-code", "codex-cli"].includes(process.env["TOKAMA_SAMPLE_MISSING_CLI"] ?? "") ? process.env["TOKAMA_SAMPLE_MISSING_CLI"] : undefined;
+  // TOKAMA_SAMPLE_TICK_MS=2000 moves the sample's working items on every 2 s instead of every 20 s, so a UI test does not wait out the tick.
+  const tickMs = Number.parseInt(process.env["TOKAMA_SAMPLE_TICK_MS"] ?? "", 10);
+  const sampleTickMs = sample && tickMs >= 500 && tickMs <= 600_000 ? tickMs : undefined;
+  // TOKAMA_ENGINE_CHECKS_MAX_AGE_MS=0 runs the health checks at every ask instead of reusing an answer for 5 s, so a UI test sees a change at once.
+  const checksAge = Number.parseInt(process.env["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"] ?? "", 10);
+  const checksMaxAgeMs = checksAge >= 0 && checksAge <= 3_600_000 ? checksAge : undefined;
   const codeRoots = engineCodeRoots(import.meta.dirname, (path) => statSync(path, { throwIfNoEntry: false })?.isFile() === true);
   // The interval has a floor, so a stray value cannot make the engine stat files in a tight loop.
   const intervalMs = Number.parseInt(process.env["TOKAMA_ENGINE_SELF_CHECK_MS"] ?? "", 10);
   const selfCheck = { paths: selfCheckPaths({ execPath: process.execPath, entry: process.argv[1], dir, home, sample }), ...(intervalMs > 0 && { intervalMs: Math.max(50, intervalMs) }) };
-  const started = await startEngine({ dir, home, signal: root.signal, log, sample, selfCheck, sampleHistory: history, sampleHistoryOnly: historyOnly, ...(missingCli !== undefined && { sampleMissingCli: missingCli }), engineVersion: engineVersion(), codeRoots, onDiagnostics: (opened) => (diagnostics = opened), ...(logsRoot !== undefined && { claudeLogs: logsRoot }) });
+  const started = await startEngine({ dir, home, signal: root.signal, log, sample, selfCheck, sampleHistory: history, sampleHistoryOnly: historyOnly, ...(missingCli !== undefined && { sampleMissingCli: missingCli }), ...(sampleTickMs !== undefined && { sampleTickMs }), ...(checksMaxAgeMs !== undefined && { checksMaxAgeMs }), engineVersion: engineVersion(), codeRoots, onDiagnostics: (opened) => (diagnostics = opened), ...(logsRoot !== undefined && { claudeLogs: logsRoot }) });
   if (!started.ok) {
     log(started.error.message);
     if (started.error.code === "stopped") return 0;

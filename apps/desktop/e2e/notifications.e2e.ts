@@ -23,6 +23,8 @@ type Hooked = { __tokamaNotifications?: (Recorded & { click: () => void })[]; __
 
 /** Banners get their sound from the app's own player on macOS and Linux. */
 const PLAYER_WAY = process.platform === "darwin" || process.platform === "linux";
+/** A started item reaches its first question at the sample engine's next tick (20 s by default); here it comes within a second or two. */
+const FAST_TICK = { TOKAMA_SAMPLE_TICK_MS: "1000" };
 const HINT = "Change how Tokama notifies you in Settings → Notifications";
 
 const recorded = (app: ElectronApplication): Promise<Recorded[]> =>
@@ -133,7 +135,7 @@ flow("an item that needs you shows a notification with the hint on the first one
     list.find((candidate) => candidate.title.includes("Notify me about the export endpoint"))?.click();
   });
   await drawer(page).getByRole("heading", { name: text }).waitFor();
-});
+}, "sample", undefined, { env: FAST_TICK });
 
 flow(
   "Sound only plays the sound and shows no banner",
@@ -145,6 +147,7 @@ flow(
   },
   "sample",
   seedDesktop({ needsYou: "sound", finished: "off", failed: "off", sounds: "tokama" }),
+  { env: FAST_TICK },
 );
 
 flow(
@@ -161,6 +164,7 @@ flow(
   },
   "sample",
   seedDesktop({ needsYou: true, finished: false, failed: true, sound: true }),
+  { env: FAST_TICK },
 );
 
 // macOS keeps the app running with no window; other systems quit when the last window closes.
@@ -177,4 +181,4 @@ flow("clicking a notification brings the window back when it was closed", async 
   });
   const next = await reopened;
   await drawer(next).getByRole("heading", { name: text }).waitFor();
-});
+}, "sample", undefined, { env: FAST_TICK });
