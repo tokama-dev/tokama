@@ -92,7 +92,7 @@ describe("the agent's lines from what an agent CLI's parser gives", () => {
       ["error", "Edit failed\nString to replace not found in file.", undefined],
       ["edit", "src/a.ts", { tab: "diff", path: "src/a.ts" }],
     ]);
-    expect(log.ran()).toEqual({ commands: 0, files: 1, questions: 0, errors: 1 });
+    expect(log.ran()).toMatchObject({ commands: 0, files: 1, questions: 0, errors: 1 });
   });
 
   it("writes a command that was stopped by a signal with no exit code, and a failed tool that is no command as an error", () => {
@@ -134,7 +134,7 @@ describe("a failed command, by one rule for the lines and for what the attempt r
   ] as const)("counts a piped command that exited 0 but wrote an error (%s: %s)", (via, command, output) => {
     const { kinds, ran } = ranOf(piped(command, output, via));
     expect(kinds).toEqual(["run", "error"]);
-    expect(ran).toEqual({ commands: 1, files: 0, questions: 0, errors: 1 });
+    expect(ran).toMatchObject({ commands: 1, files: 0, questions: 0, errors: 1 });
   });
 
   it.each([
@@ -208,7 +208,7 @@ describe("a line log", () => {
     expect(told).toEqual([1, 2, 3, 4, 5, 6]);
     expect(log.last()).toBe(6);
     // Two different files, not three edits.
-    expect(log.ran()).toEqual({ commands: 1, files: 2, questions: 1, errors: 1 });
+    expect(log.ran()).toEqual({ commands: 1, files: 2, questions: 1, errors: 1, read: 0, outsideFiles: 0, outsideCommands: 0 });
   });
 
   it("continues the numbers of a log that exists when the engine starts again", () => {

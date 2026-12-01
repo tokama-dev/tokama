@@ -18,7 +18,7 @@ import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
 import { ASK_ID } from "../newwork/needs.js";
-import { endedNothingChanged, type FetchWords, followUpText, hasFindings, type LinesWords, type ResultRow, type ReviewerWords, type SaidWords, resultView, unansweredQuestion } from "./result-view.js";
+import { endedNothingChanged, type FetchWords, followUpText, hasFindings, type LinesWords, MARKS, type ResultRow, type ReviewerWords, type SaidWords, resultView, unansweredQuestion } from "./result-view.js";
 import { FindingsParts } from "./SaidNotes.js";
 import { useStepOutput } from "./StepOutput.js";
 
@@ -325,6 +325,12 @@ export function Row({ row, onShowChecks, onAddChecks }: { readonly row: ResultRo
         {row.repoLines?.map((line) => (
           <span key={line} className="rc-detail">
             {line}
+          </span>
+        ))}
+        {row.points?.map((point) => (
+          <span key={point} className="rc-detail">
+            <Mark mark={MARKS.warn} />
+            {point}
           </span>
         ))}
       </dd>

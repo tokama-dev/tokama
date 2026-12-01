@@ -81,6 +81,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     name: z.string().min(1),
     kind: z.enum(["edit", "command", "other"]),
     input: z.record(z.string(), z.json()),
+    /** Every path the call names outside the worktree is a system, tool or temp path or a file the CLI wrote itself, none is the person's own data. */
+    notUserData: z.literal(true).optional(),
   }),
   /**
    * A tool call ended: the CLI sent back the tool's result. `id` is the `tool_call` event's id. A

@@ -327,5 +327,22 @@ describe("Claude Code stream parser: stored hash format", () => {
     const parser = createStreamParser("/tmp/repo", "/home/nobody");
     const events = parser.line(line({ type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/Users/someone/.ssh/config" } }] } }));
     expect(events).toContainEqual(expect.objectContaining({ type: "tool_call", input: { file_path: "outside:52ac51c7fcad9fbe" } }));
+    expect(events.find((event) => event.type === "tool_call")).not.toHaveProperty("notUserData");
+  });
+
+  it("marks a call whose outside paths are all system, temp or the CLI's own files, and no other", () => {
+    const parser = createStreamParser("/work/repo", "/Users/sam");
+    const call = (id: string, input: Record<string, unknown>) => parser.line(line({ type: "assistant", message: { id: `m${id}`, content: [{ type: "tool_use", id, name: "Read", input }] } })).find((event) => event.type === "tool_call");
+    expect(call("a", { file_path: "/tmp/x" })).toHaveProperty("notUserData", true);
+    expect(call("b", { file_path: "/etc/hosts" })).toHaveProperty("notUserData", true);
+    expect(call("c", { file_path: "/Users/sam/.claude/projects/-work-repo/s1/tool-results/out.txt" })).toHaveProperty("notUserData", true);
+    expect(call("d", { file_path: "/Users/sam/notes/today.md" })).not.toHaveProperty("notUserData");
+    expect(call("e", { file_path: "/work/repo/src/a.ts" })).not.toHaveProperty("notUserData");
+    // A relative path that leaves the worktree is the folder of another worktree or of the person's notes: it counts.
+    expect(call("f", { file_path: "../item2/secret.md" })).not.toHaveProperty("notUserData");
+    expect(call("g", { pattern: "x", path: "../../notes" })).not.toHaveProperty("notUserData");
+    // A path nothing classifies counts too; one that resolves into a system folder does not.
+    expect(call("h", { file_path: "/data/shared/a.md" })).not.toHaveProperty("notUserData");
+    expect(call("i", { file_path: "../../tmp/x" })).toHaveProperty("notUserData", true);
   });
 });
