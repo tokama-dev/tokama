@@ -17,14 +17,14 @@ export const COMMANDS = {
   brewGit: "brew install git",
 } as const;
 
-/** The first task Start a Quick fix puts in New work. */
+/** The first task Start a Quick change puts in New work. */
 export const SAMPLE_TASK = "Fix typos and unclear sentences in README.md";
 
 export const TITLES = {
   aiCli: "Set up an AI CLI",
   git: `Install git ${GIT_MIN} or newer`,
   repo: "Add your first repo",
-  quickFix: "Start a Quick fix",
+  quickChange: "Start a Quick change",
 } as const;
 
 export const WORDS = {
@@ -83,13 +83,8 @@ export const TEXT = {
   quickLocked: "Try one small change on your repo. Finish the three steps above first.",
   quickReady: "Opens New work with a sample task you can change:",
   quickReadyAfter: "Tokama works on its own branch. At the end you merge, open a PR or discard.",
-  quickStart: "Start a Quick fix",
-  quickToolMissing: "Quick fix can’t start yet.",
-  quickNoChecksBefore: "Quick fix runs your checks after the change, and",
-  quickNoChecksAfter: "has none yet. Try Quick change instead: you look at the change and approve it yourself. Or",
-  quickNoChecksEnd: "first.",
-  quickAddCheck: "add a check",
-  quickChange: "Start a Quick change",
+  quickStart: "Start a Quick change",
+  quickToolMissing: "Quick change can’t start yet.",
   quickFirstRunAfter: "was your first run.",
   quickFirstRun: "Your first work has started.",
 
@@ -98,7 +93,7 @@ export const TEXT = {
   safetyLink: "Settings › Privacy",
 
   line: "Setup done",
-  /** `what` is the workflow's name ("Quick fix"), or "work" when the item is not known yet. */
+  /** `what` is the workflow's name ("Quick change"), or "work" when the item is not known yet. */
   lineText: (what: string) => `Your first ${what} is running. When it finishes, you choose: merge it, open a PR or discard it. This list is under`,
   lineWork: "work",
   closeLine: "Close",

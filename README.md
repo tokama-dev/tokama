@@ -54,10 +54,9 @@ In the sidebar choose **+ Add repo**, then pick the top folder of a git repo. To
 
 ## Built-in workflows
 
-Five workflows ship with Tokama:
+Four workflows ship with Tokama:
 
-- **Quick fix**: a builder makes the change, Tokama runs the repo's checks and sends back what fails, up to three attempts. Then it commits.
-- **Quick change**: for repos without checks. You read the diff and approve it or ask for changes. Then it commits.
+- **Quick change**: a builder makes the change and Tokama runs the repo's checks, if it has any. You read the diff and the check results, then approve it or ask for changes. Then it commits. Turn on **Commit by itself when the checks pass** in New work and Tokama asks nothing: it sends a failed check back to the builder (up to three attempts), and commits when the checks pass. The switch is off by default, and New work remembers your last choice for each repo. In the API, the start option is `commitByItself`.
 - **Plan and build**: an architect writes a plan and you approve it. A builder implements it until the checks pass, and a reviewer checks the change against the plan. Then it commits.
 - **Ask**: an agent answers a question about the repo. It changes no file.
 - **Review code**: a reviewer reads the code you point at and reports findings. It changes no file.
@@ -65,7 +64,7 @@ Five workflows ship with Tokama:
 ## Agents and workflows
 
 - Agents are files named `<id>.md` in `~/.tokama/agents/` (yours) or `.tokama/agents/` in a repo (shared with the team): YAML front matter, then the role text. **Settings > Agents** lists them, with the problems of any file that does not load.
-- Workflows are YAML files in `.tokama/workflows/` in a repo. You can write your own or copy the built-in ones as a start. A workflow whose repo is `repos: read` gets no edit tools for its agents, and nothing is committed.
+- Workflows are YAML files in `.tokama/workflows/` in a repo. You can write your own or copy the built-in ones as a start. A workflow whose repo is `repos: read` gets no edit tools for its agents, and nothing is committed. A workflow whose last step has `done_when: you approve` and that finishes with `commit` gets the switch **Commit by itself when the checks pass** in New work: on, that step runs as `done_when: checks pass` with `checks: from-repo` (or the step's own `checks` list) and `if_failed: retry`.
 
 ## Build from source
 

@@ -30,7 +30,7 @@ const TOKENS = { input: 1200, output: 340, cacheRead: 5000, cacheWrite: 800 };
 const GUARD = { stop: null, turns: 14, turnsAfterLastChange: 0, msAfterLastChange: 0, lastChangeAt: null, wastedMs: 0, loop: false } as const;
 
 let known: Awaited<ReturnType<typeof knownWorkflows>>;
-let quickFix: WorkflowRecord;
+let quickChange: WorkflowRecord;
 let planAndBuild: WorkflowRecord;
 beforeAll(async () => {
   known = await knownWorkflows();
@@ -40,7 +40,7 @@ beforeAll(async () => {
     if (load === undefined || !load.ok) throw new Error(`no built-in ${id}`);
     return load.workflow;
   };
-  quickFix = find("quick-fix");
+  quickChange = find("quick-change");
   planAndBuild = find("plan-and-build");
 });
 
@@ -75,8 +75,8 @@ const callOf = (over: { end?: Partial<Extract<Call["end"], { outcome: string }>>
 
 const fact = (over: Partial<AgentCallFact> = {}): AgentCallFact => ({
   itemId: "item_0190a000-0000-7000-8000-000000000001" as ItemId,
-  workflow: quickFix,
-  stepId: quickFix.steps[0]!.id,
+  workflow: quickChange,
+  stepId: quickChange.steps[0]!.id,
   attempt: 1,
   agent: agent(),
   call: callOf(),
@@ -87,7 +87,7 @@ const reasonOf = (over: Partial<AgentCallFact>): AgentCallReason | undefined => 
 
 describe("knownWorkflows", () => {
   it("lists the workflows that ship with Tokama with an 8-hex version and their steps in order", () => {
-    expect(known.map((workflow) => workflow.id).sort()).toEqual(["ask", "plan-and-build", "quick-change", "quick-fix", "review-only"]);
+    expect(known.map((workflow) => workflow.id).sort()).toEqual(["ask", "plan-and-build", "quick-change", "review-only"]);
     for (const workflow of known) expect(workflow.version).toMatch(/^[0-9a-f]{8}$/);
     // The version an item records at start is the one the list names.
     for (const workflow of known) expect(builtinWorkflowVersion(workflow.id)).toBe(workflow.version);
@@ -141,8 +141,8 @@ describe("agentCallFields: what a field holds", () => {
     expect(fields).toEqual({
       item: "0123456789abcdef",
       itemKind: "task",
-      workflow: { kind: "builtin", id: "quick-fix", version: known.find((workflow) => workflow.id === "quick-fix")!.version },
-      step: { id: "fix", index: 1, of: 1, role: "builder" },
+      workflow: { kind: "builtin", id: "quick-change", version: known.find((workflow) => workflow.id === "quick-change")!.version },
+      step: { id: "change", index: 1, of: 1, role: "builder" },
       attempt: 1,
       cli: { id: "claude-code", version: "2.1.331" },
       model: "claude-sonnet-5-5",
@@ -161,8 +161,8 @@ describe("agentCallFields: what a field holds", () => {
   });
 
   it("names the version the item started with, not the shipped one; an item with none gets the shipped version", () => {
-    expect(agentCallFields(fact({ workflowVersion: "0badc0de" }), context())?.workflow).toEqual({ kind: "builtin", id: "quick-fix", version: "0badc0de" });
-    expect(agentCallFields(fact(), context())?.workflow).toEqual({ kind: "builtin", id: "quick-fix", version: known.find((workflow) => workflow.id === "quick-fix")!.version });
+    expect(agentCallFields(fact({ workflowVersion: "0badc0de" }), context())?.workflow).toEqual({ kind: "builtin", id: "quick-change", version: "0badc0de" });
+    expect(agentCallFields(fact(), context())?.workflow).toEqual({ kind: "builtin", id: "quick-change", version: known.find((workflow) => workflow.id === "quick-change")!.version });
   });
 
   it("counts the step from 1 in a workflow of several steps", () => {
@@ -177,7 +177,7 @@ describe("agentCallFields: what a field holds", () => {
 
   it("sends a workflow of the user's own as a code, with the built-in it was copied from, and its steps without ids", () => {
     const copy = parseWorkflowRecord({
-      ...quickFix,
+      ...quickChange,
       ref: "orders-api/northwind-refunds",
       id: "northwind-refunds",
       name: "Northwind refunds",
@@ -186,18 +186,18 @@ describe("agentCallFields: what a field holds", () => {
     if (!copy.ok) throw new Error(JSON.stringify(copy.error));
     const asked: string[] = [];
     const fields = agentCallFields(fact({ workflow: copy.value }), context({ workflowCode: (ref) => (asked.push(ref), "fedcba9876543210") }));
-    expect(fields).toMatchObject({ workflow: { kind: "custom", code: "fedcba9876543210", basedOn: "quick-fix" }, step: { id: null, role: "builder" } });
+    expect(fields).toMatchObject({ workflow: { kind: "custom", code: "fedcba9876543210", basedOn: "quick-change" }, step: { id: null, role: "builder" } });
     expect(asked).toEqual(["orders-api/northwind-refunds"]);
     expect(JSON.stringify(fields)).not.toMatch(/northwind|refunds/i);
   });
 
   it("sends the role of an agent the user wrote as custom, and a workflow that matches no built-in with no basedOn", () => {
     const own = parseWorkflowRecord({
-      ...quickFix,
+      ...quickChange,
       ref: "orders-api/secret-flow",
       id: "secret-flow",
       source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/secret-flow.yaml" },
-      steps: quickFix.steps.map((step) => ({ ...step, id: "contoso-quarterly", agentId: "contoso-agent" })),
+      steps: quickChange.steps.map((step) => ({ ...step, id: "contoso-quarterly", agentId: "contoso-agent" })),
     });
     if (!own.ok) throw new Error(JSON.stringify(own.error));
     const fields = agentCallFields(fact({ workflow: own.value, stepId: "contoso-quarterly" as AgentCallFact["stepId"], agent: agent({ id: "contoso-agent" as Agent["id"], name: "Contoso agent" }) }), context());
@@ -206,7 +206,7 @@ describe("agentCallFields: what a field holds", () => {
   });
 
   it("a built-in workflow that is not on the shipped list is a code and sends no step id", () => {
-    const fields = agentCallFields(fact({ workflow: { ...quickFix, id: "invented" as WorkflowRecord["id"] } }), context());
+    const fields = agentCallFields(fact({ workflow: { ...quickChange, id: "invented" as WorkflowRecord["id"] } }), context());
     expect(fields).toMatchObject({ workflow: { kind: "custom" }, step: { id: null } });
   });
 
@@ -256,9 +256,9 @@ describe("itemOutcomeFields", () => {
   const ended = (outcome: "done" | "failed" | "stopped" | "no_action_needed"): ((item: ItemId) => ItemEventBody) => () => ({ type: "item_ended", outcome });
 
   it("is a done item with its calls, checks, tokens and time", () => {
-    const step = fix(quickFix);
+    const step = fix(quickChange);
     const item = history(
-      quickFix,
+      quickChange,
       ...started(step),
       () => ({ type: "usage_recorded", usage: usage(step, 1) as never }),
       () => ({ type: "check_result", stepId: step as never, attempt: 1, command: "pnpm test", exitCode: 1, passed: false }),
@@ -271,10 +271,10 @@ describe("itemOutcomeFields", () => {
     expect(fields).toEqual({
       item: "0123456789abcdef",
       itemKind: "task",
-      workflow: { kind: "builtin", id: "quick-fix", version: known.find((workflow) => workflow.id === "quick-fix")!.version },
+      workflow: { kind: "builtin", id: "quick-change", version: known.find((workflow) => workflow.id === "quick-change")!.version },
       outcome: "done",
       reason: null,
-      endedAt: { id: "fix", index: 1, of: 1 },
+      endedAt: { id: "change", index: 1, of: 1 },
       agentCalls: 1,
       attempts: 1,
       durationMs: 8000,
@@ -287,12 +287,12 @@ describe("itemOutcomeFields", () => {
   });
 
   it("counts the time a question waited, also one still open when the item ended", () => {
-    const step = fix(quickFix);
+    const step = fix(quickChange);
     const first = decisionId();
     const second = decisionId();
     const choices = [{ id: "retry_step", label: "Retry step" }, { id: "stop", label: "Stop" }];
     const item = history(
-      quickFix,
+      quickChange,
       ...started(step),
       () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "run_failed", failure: "quota" }),
       () => ({ type: "decision_opened", decisionId: first as never, kind: "run_failure", stepId: step as never, choices }),
@@ -307,12 +307,12 @@ describe("itemOutcomeFields", () => {
   });
 
   it("counts the time two questions waited at once only once", () => {
-    const step = fix(quickFix);
+    const step = fix(quickChange);
     const first = decisionId();
     const second = decisionId();
     const choices = [{ id: "retry_step", label: "Retry step" }, { id: "stop", label: "Stop" }];
     const item = history(
-      quickFix,
+      quickChange,
       ...started(step),
       () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "run_failed", failure: "quota" }),
       () => ({ type: "decision_opened", decisionId: first as never, kind: "run_failure", stepId: step as never, choices }),
@@ -329,47 +329,49 @@ describe("itemOutcomeFields", () => {
   });
 
   const failure = (kind: "quota" | "rate_limit" | "auth" | "crash" | "timeout" | "silent" | "tool_silent" | "engine_restart") =>
-    history(quickFix, ...started(fix(quickFix)), () => ({ type: "attempt_ended", stepId: fix(quickFix) as never, attempt: 1, result: "run_failed", failure: kind }), ended("stopped"));
+    history(quickChange, ...started(fix(quickChange)), () => ({ type: "attempt_ended", stepId: fix(quickChange) as never, attempt: 1, result: "run_failed", failure: kind }), ended("stopped"));
 
   it.each(["quota", "rate_limit", "auth", "crash", "timeout", "silent", "tool_silent", "engine_restart"] as const)("the run of the last attempt failed: %s", (kind) => {
     expect(itemOutcomeFields(failure(kind), context())).toMatchObject({ outcome: "stopped", reason: kind satisfies ItemEndReason });
   });
 
   it.each(["sandbox_refused", "cli_missing", "output_unreadable"] as const)("a crash the runtime named ends as %s, and the event passes its schema", (problem) => {
-    const step = fix(quickFix);
-    const item = history(quickFix, ...started(step), () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "run_failed", failure: "crash", problem }), ended("stopped"));
+    const step = fix(quickChange);
+    const item = history(quickChange, ...started(step), () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "run_failed", failure: "crash", problem }), ended("stopped"));
     const fields = itemOutcomeFields(item, context());
     expect(fields).toMatchObject({ outcome: "stopped", reason: problem });
     expect(ItemOutcomeFieldsSchema.safeParse(fields).success).toBe(true);
   });
 
   it("names the version the item started with, and the shipped one for an item logged without it", () => {
-    const created = store.create({ workflow: quickFix, workflowVersion: "0badc0de", title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
+    const created = store.create({ workflow: quickChange, workflowVersion: "0badc0de", title: "A task", text: "Fix the thing", repoIds: ["orders-api" as never] });
     if (!created.ok) throw new Error(created.error.message);
     const over = store.append(created.value.id, [{ type: "item_ended", outcome: "failed" }]);
     if (!over.ok) throw new Error(over.error.message);
-    expect(itemOutcomeFields(over.value, context())?.workflow).toEqual({ kind: "builtin", id: "quick-fix", version: "0badc0de" });
-    expect(itemOutcomeFields(history(quickFix, ended("failed")), context())?.workflow).toMatchObject({ kind: "builtin", version: known.find((workflow) => workflow.id === "quick-fix")!.version });
+    expect(itemOutcomeFields(over.value, context())?.workflow).toEqual({ kind: "builtin", id: "quick-change", version: "0badc0de" });
+    expect(itemOutcomeFields(history(quickChange, ended("failed")), context())?.workflow).toMatchObject({ kind: "builtin", version: known.find((workflow) => workflow.id === "quick-change")!.version });
   });
 
   it("ends as checks_failed when the last attempt of a step that runs checks failed", () => {
-    const step = fix(quickFix);
-    const item = history(quickFix, ...started(step), () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "failed" }), ended("failed"));
+    // Quick change with Commit by itself on: its step waits for the checks.
+    const checked: WorkflowRecord = { ...quickChange, steps: quickChange.steps.map((s) => ({ ...s, doneWhen: "checks pass" as const, checks: { from: "repo" as const }, ifFailed: { action: "retry" as const } })) };
+    const step = fix(checked);
+    const item = history(checked, ...started(step), () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "failed" }), ended("failed"));
     expect(itemOutcomeFields(item, context())).toMatchObject({ outcome: "failed", reason: "checks_failed" });
   });
 
   it("ends as user_stopped when the engineer stopped the attempt, and as other for a failure with no cause", () => {
-    const step = fix(quickFix);
-    const stopped = history(quickFix, ...started(step), () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "stopped" }), ended("stopped"));
+    const step = fix(quickChange);
+    const stopped = history(quickChange, ...started(step), () => ({ type: "attempt_ended", stepId: step as never, attempt: 1, result: "stopped" }), ended("stopped"));
     expect(itemOutcomeFields(stopped, context())).toMatchObject({ outcome: "stopped", reason: "user_stopped" });
-    expect(itemOutcomeFields(history(quickFix, ended("failed")), context())).toMatchObject({ outcome: "failed", reason: "other", endedAt: null, attempts: 0 });
-    expect(itemOutcomeFields(history(quickFix, ended("stopped")), context())).toMatchObject({ outcome: "stopped", reason: "user_stopped" });
+    expect(itemOutcomeFields(history(quickChange, ended("failed")), context())).toMatchObject({ outcome: "failed", reason: "other", endedAt: null, attempts: 0 });
+    expect(itemOutcomeFields(history(quickChange, ended("stopped")), context())).toMatchObject({ outcome: "stopped", reason: "user_stopped" });
   });
 
   it("ends as setup_failed when the repo setup failed before the step began, and sends the word only", () => {
     const id = decisionId();
     const item = history(
-      quickFix,
+      quickChange,
       () => ({
         type: "decision_opened",
         decisionId: id as never,
@@ -386,10 +388,10 @@ describe("itemOutcomeFields", () => {
   });
 
   it("ends as setup_failed only while the setup question is the newest thing: an attempt that began after it decides instead", () => {
-    const step = fix(quickFix);
+    const step = fix(quickChange);
     const id = decisionId();
     const item = history(
-      quickFix,
+      quickChange,
       ...started(step),
       () => ({
         type: "decision_opened",
@@ -406,7 +408,7 @@ describe("itemOutcomeFields", () => {
     // Before checks: the attempt began, then the setup failed, so the question is the newest.
     expect(itemOutcomeFields(item, context())).toMatchObject({ reason: "setup_failed" });
     const later = history(
-      quickFix,
+      quickChange,
       ...started(step),
       () => ({
         type: "decision_opened",
@@ -428,8 +430,8 @@ describe("itemOutcomeFields", () => {
   });
 
   it("is undefined for an item that has not ended, and for one whose own copy of the workflow does not load", () => {
-    expect(itemOutcomeFields(history(quickFix), context())).toBeUndefined();
-    const broken = history(quickFix, ended("failed"));
+    expect(itemOutcomeFields(history(quickChange), context())).toBeUndefined();
+    const broken = history(quickChange, ended("failed"));
     expect(itemOutcomeFields({ ...broken, workflow: { ...broken.workflow, record: {} } }, context())).toBeUndefined();
   });
 });

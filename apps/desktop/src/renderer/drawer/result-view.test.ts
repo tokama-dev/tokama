@@ -65,6 +65,12 @@ describe("the facts of a done item", () => {
       expect([row.key, row.mark?.symbol, row.text, row.addChecks]).toEqual(["checked", "!", "No checks ran · this repo has no check commands", true]);
     });
 
+    it("says it too for an item with Commit by itself on, whose last step waits for checks", () => {
+      const waits = { name: "Change", stage: "review", state: "passed", agentId: "local-builder", data: "none", doneWhen: "checks pass", attempts: [attempt()] };
+      const row = resultView(item([waits], { commitByItself: true }), bare).rows[0]!;
+      expect([row.text, row.addChecks]).toEqual(["No checks ran · this repo has no check commands", true]);
+    });
+
     it("never says the workflow runs no checks, also when the repo has some that left no record", () => {
       const row = resultView(item(quick), setup).rows[0]!;
       expect([row.text, row.addChecks]).toEqual(["No checks ran", undefined]);

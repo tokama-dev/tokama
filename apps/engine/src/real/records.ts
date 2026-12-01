@@ -178,6 +178,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     text: item.text,
     repoIds: item.repoIds,
     ...(reads !== undefined && { reads }),
+    ...(item.commitByItself === true && { commitByItself: true as const }),
     // An unreadable snapshot tells nothing about what may leave the machine: say it may.
     privacy: workflow ? privacyOf(workflow.steps) : "local_and_cloud",
     state: item.state,

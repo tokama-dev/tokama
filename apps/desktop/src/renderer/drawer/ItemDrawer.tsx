@@ -56,6 +56,7 @@ import { Tabs } from "../ui/Tabs.js";
 import { Placeholder } from "../ui/EmptyState.js";
 
 const TEXT = {
+  commitsByItself: "commits by itself",
   drawer: "Item",
   close: "Close",
   loading: "Loading the item",
@@ -507,7 +508,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
         <div className="drawer-heading">
           <p className="drawer-kind">
             {KIND[item.kind].symbol} {KIND[item.kind].word} · <WorkflowIcon icon={workflow?.icon} color={workflow?.color} />
-            {workflow?.name ?? item.workflowId} · {PRIVACY[item.privacy]}
+            {workflow?.name ?? item.workflowId}
+            {item.commitByItself === true && ` · ${TEXT.commitsByItself}`} · {PRIVACY[item.privacy]}
           </p>
           <h2 id={titleId}>{item.title}</h2>
           <StateLine item={item} usage={usage} />
@@ -805,6 +807,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
                 )}
                 {" "}
                 <span>· {whereLine(step, agents, connections)}</span>
+                {item.commitByItself === true && index === item.steps.length - 1 && <span className="step-commit"> · {TEXT.commitsByItself}</span>}
                 {tip?.access?.shellForcedOn === true && (
                   <span className="step-warn" title={CODEX_SHELL_WARNING}>
                     <StatusMark status={markOf("warning")} className="symbol" /> {TEXT.shellForced}

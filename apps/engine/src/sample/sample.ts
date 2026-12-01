@@ -292,6 +292,9 @@ export class SampleEngine {
     if (workflow.kind === "task" && command.repoIds.length === 0) {
       return err({ code: "invalid_request", message: "a task needs at least one repo" });
     }
+    if (command.options?.commitByItself === true && workflow.start.commitByItself !== true) {
+      return err({ code: "invalid_request", message: `${workflow.name} has no commit question to skip: its last step does not wait for you.` });
+    }
     const mainId = command.repoIds[0];
     let reads: ItemRecord["reads"];
     if (command.readRepoIds !== undefined && mainId !== undefined) {
@@ -321,6 +324,7 @@ export class SampleEngine {
       text: command.text,
       repoIds: [...new Set(command.repoIds)],
       ...(reads !== undefined && { reads }),
+      ...(command.options?.commitByItself === true && { commitByItself: true as const }),
       privacy: workflow.steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud",
       state: "queued",
       createdAt: this.clock.now(),

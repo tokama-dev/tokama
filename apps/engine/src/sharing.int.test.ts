@@ -112,7 +112,7 @@ async function engine(runtime: AgentRuntime, extra: Pick<EngineOptions, "selfChe
 const report = (client: EngineClient, appVersion: string) => client.command({ type: "report_diagnostic", report: { type: "usage", action: "expand_view" }, appVersion });
 
 async function start(client: EngineClient): Promise<string> {
-  const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: TASK });
+  const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: TASK, options: { commitByItself: true } });
   if (!reply.ok) throw new Error(`${reply.error.code}: ${reply.error.message}`);
   return reply.data.itemId;
 }
@@ -160,8 +160,8 @@ describe("usage events through the real engine", () => {
     expect(ofType("agent_call")).toEqual([
       expect.objectContaining({
         itemKind: "task",
-        workflow: { kind: "builtin", id: "quick-fix", version: expect.stringMatching(/^[0-9a-f]{8}$/) },
-        step: { id: "fix", index: 1, of: 1, role: "builder" },
+        workflow: { kind: "builtin", id: "quick-change", version: expect.stringMatching(/^[0-9a-f]{8}$/) },
+        step: { id: "change", index: 1, of: 1, role: "builder" },
         attempt: 1,
         cli: { id: "claude-code", version: "2.1.331" },
         runsOn: "cloud",
@@ -176,7 +176,7 @@ describe("usage events through the real engine", () => {
     const call = ofType("agent_call")[0]!;
     expect(call.firstOutputMs).toEqual(expect.any(Number));
     expect(ofType("item_outcome")).toEqual([
-      expect.objectContaining({ item: call.item, outcome: "done", reason: null, endedAt: { id: "fix", index: 1, of: 1 }, agentCalls: 1, attempts: 1, checks: { run: 1, failed: 0 }, repos: 1, waitedOnUserMs: 0 }),
+      expect.objectContaining({ item: call.item, outcome: "done", reason: null, endedAt: { id: "change", index: 1, of: 1 }, agentCalls: 1, attempts: 1, checks: { run: 1, failed: 0 }, repos: 1, waitedOnUserMs: 0 }),
     ]);
     // A home that never ran before, and a client that reported its version.
     expect(ofType("session_start")).toEqual([

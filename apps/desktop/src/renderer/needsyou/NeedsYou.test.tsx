@@ -606,7 +606,7 @@ describe("the Needs you page", () => {
   });
 
   it("keeps New work working from the page, and returns to the board when it starts an item", async () => {
-    const started = { ...ITEMS.queued, id: "item_1a2b3c4d-0098-4a1b-8c1d-000000000098", title: "Fix the retry loop", workflowId: "builtin/quick-fix", repoIds: ["orders-api"] } as ItemRecord;
+    const started = { ...ITEMS.queued, id: "item_1a2b3c4d-0098-4a1b-8c1d-000000000098", title: "Fix the retry loop", workflowId: "builtin/quick-change", repoIds: ["orders-api"] } as ItemRecord;
     const fake = fakeBridge(CONNECTED, {
       boardItems: items,
       reply: (q) => ((q as { itemId?: string }).itemId === started.id ? { ok: true, data: { item: started } } : undefined),
@@ -618,7 +618,7 @@ describe("the Needs you page", () => {
     expect($(".np-body")).not.toBeNull();
     const trigger = (label: string) => $$(".np-trigger").find((el) => el.querySelector(".np-trigger-label")?.textContent === label)!;
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix")));
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change")));
     await click(trigger("Repos"));
     await click($$('[role="option"]')[0]);
     await act(async () => {
@@ -627,7 +627,7 @@ describe("the Needs you page", () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await click($(".np-start"));
-    expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "start_item", workflowId: "builtin/quick-fix", text: "Fix the retry loop" }));
+    expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "start_item", workflowId: "builtin/quick-change", text: "Fix the retry loop" }));
     await wait(0);
     expect(text("main h1")).toBe("All work");
     expect($(".drawer h2")?.textContent).toBe("Fix the retry loop");
@@ -636,8 +636,8 @@ describe("the Needs you page", () => {
   it("leaves the page when a sidebar view is chosen, and closes it when About opens", async () => {
     await render(fakeBridge(CONNECTED, { boardItems: items }).bridge);
     await openPage();
-    await click($$(".sb-main").find((el) => el.textContent?.startsWith("Quick fix")));
-    expect(text("main h1")).toBe("Quick fix");
+    await click($$(".sb-main").find((el) => el.textContent?.startsWith("Quick change")));
+    expect(text("main h1")).toBe("Quick change");
     await openPage();
     await click(railButton(/^About/));
     expect(text("main h1")).toBe("About");

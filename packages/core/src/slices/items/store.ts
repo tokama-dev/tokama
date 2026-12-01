@@ -48,6 +48,8 @@ export interface CreateItem {
   readonly repoIds: readonly RepoId[];
   /** The repos the item reads besides its own, each with the commit fixed now. */
   readonly reads?: readonly ReadRef[];
+  /** The item starts with "Commit by itself when the checks pass" on; `workflow` is then the copy that waits for checks. */
+  readonly commitByItself?: boolean;
 }
 
 export interface StoreError {
@@ -133,6 +135,7 @@ export class ItemStore {
       text: input.text,
       repoIds: [...input.repoIds],
       ...(input.reads !== undefined && input.reads.length > 0 && { reads: input.reads.map((read) => ({ ...read })) }),
+      ...(input.commitByItself === true && { commitByItself: true as const }),
       steps: input.workflow.steps.map((step) => ({ id: step.id })),
     };
     const events = this.envelop(itemId, -1, [body], now);

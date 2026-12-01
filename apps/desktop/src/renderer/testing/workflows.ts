@@ -62,7 +62,7 @@ export const flakyEntry = {
   openable: false,
 } as unknown as WorkflowEntry;
 
-export const builtinEntry = { origin: "builtin", file: "builtin/quick-fix", ref: "builtin/quick-fix", name: "Quick fix", icon: "screwdriver-wrench", color: "sky", problemCount: 0, openable: false } as unknown as WorkflowEntry;
+export const builtinEntry = { origin: "builtin", file: "builtin/quick-change", ref: "builtin/quick-change", name: "Quick change", icon: "bolt", color: "rose", problemCount: 0, openable: false } as unknown as WorkflowEntry;
 
 export const planDetail = {
   entry: planEntry,

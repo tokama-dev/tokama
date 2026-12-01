@@ -27,7 +27,7 @@ With the [YAML extension](https://marketplace.visualstudio.com/items?itemName=re
 ```yaml
 # yaml-language-server: $schema=https://tokama.dev/schema/workflow-1.json
 format: 1
-name: Quick fix
+name: Quick change
 ```
 
 To cover every workflow in the repo at once, add this to the repo's `.vscode/settings.json`

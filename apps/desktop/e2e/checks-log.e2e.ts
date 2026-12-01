@@ -21,7 +21,7 @@ flow("shows the Checks and Log tabs in the drawer: commands per attempt, a faile
   const attempts = panel.locator(".ck > .sec-wrap > .sec-list > .sec");
   await expect.poll(() => attempts.count(), { message: "three attempts" }).toBe(3);
   const lines = attempts.locator(":scope > .sec-h > .sec-head");
-  expect(await lines.locator(".sec-name").allInnerTexts()).toEqual(["Attempt 1", "Attempt 2", "Attempt 3"]);
+  expect(await lines.locator(".sec-name").allInnerTexts()).toEqual(["Attempt 1", "Attempt 2 · fresh session", "Attempt 3 · fresh session"]);
   // The newest attempt that has results is open; the older ones are folded lines.
   expect(await lines.evaluateAll((all) => all.map((line) => line.getAttribute("aria-expanded")))).toEqual(["false", "false", "true"]);
   const first = attempts.first();

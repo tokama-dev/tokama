@@ -63,6 +63,7 @@ export function applyEvent(item: StoredItem | undefined, event: ItemEvent): Resu
       repoIds: event.repoIds,
       worktrees: [],
       ...(event.reads !== undefined && { reads: event.reads }),
+      ...(event.commitByItself === true && { commitByItself: true as const }),
       state: "queued",
       steps: event.steps.map((step) => ({ id: step.id, state: "pending", attempts: [] })),
       decisions: [],

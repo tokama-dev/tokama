@@ -3064,8 +3064,8 @@ describe("run loop: agent calls that ended", () => {
 
   it("records the built-in workflow's shipped version at start and tells it with each call; a workflow that does not ship has none", SLOW, async () => {
     const { loop, facts } = watched(fakeRuntime([edits(FIXED)]));
-    const id = await start(loop, workflow([BUILD_CHECKED]));
-    expect(item(id).workflowVersion).toBe(builtinWorkflowVersion("quick-fix"));
+    const id = await start(loop, workflow([BUILD_CHECKED], { id: "quick-change" }));
+    expect(item(id).workflowVersion).toBe(builtinWorkflowVersion("quick-change"));
     expect(item(id).workflowVersion).toMatch(/^[0-9a-f]{8}$/);
     expect(facts[0]?.fact.workflowVersion).toBe(item(id).workflowVersion);
 
@@ -3611,5 +3611,102 @@ describe("run loop: a reviewer sees the facts", () => {
     // Cut by Tokama before the prompt builder: the builder's own cut took nothing.
     expect(block.cutFromBytes).toBeUndefined();
     expect(block.bytes).toBeLessThanOrEqual(16 * 1024);
+  });
+});
+
+describe("run loop: Commit by itself when the checks pass", () => {
+  const CHANGE: StepInput = { id: "change", doneWhen: "you approve", maxAttempts: 3 };
+  /** Starts the item with the switch on or off; the loop's start refusal comes back as it is. */
+  const begin = async (loop: RunLoop, flow: WorkflowRecord, commitByItself: boolean) => {
+    const started = await loop.startItem({ workflow: flow, repoId: repo.id, text: "Fix the app", ...(commitByItself && { commitByItself }) });
+    if (started.ok) await loop.settled(started.value);
+    return started;
+  };
+
+  it("off: the checks run, then the commit question comes and nothing is committed until Approve", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const started = await begin(loop, workflow([CHANGE]), false);
+    if (!started.ok) throw new Error(started.error.message);
+    const id = started.value;
+    expect(item(id).state).toBe("needs_you");
+    expect(item(id).commitByItself).toBeUndefined();
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "change" });
+    expect(story(id)).toContain("check sh check.sh passed");
+    expect(item(id).outcome).toBeUndefined();
+    await answer(loop, id, "approve");
+    expect(item(id).state).toBe("done");
+  });
+
+  it("on: a pass commits the checked tree with no question, and the item and its snapshot say so", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const started = await begin(loop, workflow([CHANGE]), true);
+    if (!started.ok) throw new Error(started.error.message);
+    const id = started.value;
+    expect(story(id)).toEqual([
+      "item_created",
+      "worktree_added",
+      "baseline_recorded",
+      "step_started change",
+      "attempt change#1",
+      "process_started",
+      "usage_recorded",
+      "process_started",
+      "check sh check.sh passed",
+      "attempt_ended change#1 passed",
+      "step_ended change passed",
+      "item_ended done",
+    ]);
+    const done = item(id);
+    expect(done).toMatchObject({ state: "done", commitByItself: true });
+    expect(log(id)[0]).toMatchObject({ type: "item_created", commitByItself: true });
+    const snapshot = parseWorkflowRecord(done.workflow.record);
+    expect(snapshot.ok && snapshot.value.steps[0]).toMatchObject({ doneWhen: "checks pass", checks: { from: "repo" }, ifFailed: { action: "retry" }, maxAttempts: 3 });
+    const commit = done.outcome?.commits?.[0]?.commit;
+    expect(await plain(repo.path, "show", `${commit}:app.txt`)).toBe("fixed");
+  });
+
+  it("on: a failed check goes back to the agent with its output; the same failure twice asks", SLOW, async () => {
+    const runtime = fakeRuntime([edits(WRONG), edits(FIXED)]);
+    const loop = engine(runtime);
+    const started = await begin(loop, workflow([CHANGE]), true);
+    if (!started.ok) throw new Error(started.error.message);
+    const id = started.value;
+    expect(story(id).filter((line) => line.startsWith("attempt") || line.startsWith("check"))).toEqual([
+      "attempt change#1",
+      "check sh check.sh exit 3",
+      "attempt_ended change#1 failed",
+      "attempt change#2",
+      "check sh check.sh passed",
+      "attempt_ended change#2 passed",
+    ]);
+    expect(runtime.calls[1]?.request.prompt).toContain("$ sh check.sh (exit 3)");
+    expect(item(id).state).toBe("done");
+
+    // The same failure twice asks before the limit, as for any step that retries.
+    const stuck = await begin(engine(fakeRuntime([edits(WRONG), edits({ "app.txt": "still broken 2\n" }), edits({ "app.txt": "still broken 3\n" })])), workflow([CHANGE]), true);
+    if (!stuck.ok) throw new Error(stuck.error.message);
+    expect(item(stuck.value).state).toBe("needs_you");
+    expect(item(stuck.value).steps[0]?.attempts).toHaveLength(2);
+    expect(openDecision(stuck.value)).toMatchObject({ kind: "after_failure" });
+    expect(item(stuck.value).outcome).toBeUndefined();
+  });
+
+  it("on: a repo with no checks commits right after the agent", SLOW, async () => {
+    repo = { ...repo, checks: [] };
+    const loop = engine(fakeRuntime([edits(FIXED)]));
+    const started = await begin(loop, workflow([CHANGE]), true);
+    if (!started.ok) throw new Error(started.error.message);
+    const id = started.value;
+    expect(openDecision(id)).toBeUndefined();
+    expect(item(id).state).toBe("done");
+    expect(story(id).filter((line) => line.startsWith("check"))).toEqual([]);
+    expect(await plain(repo.path, "show", `${item(id).outcome?.commits?.[0]?.commit}:app.txt`)).toBe("fixed");
+  });
+
+  it("is refused for a workflow whose last step does not wait for you", SLOW, async () => {
+    const loop = engine(fakeRuntime([]));
+    const refused = await begin(loop, workflow([BUILD_CHECKED]), true);
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(store.list()).toEqual([]);
   });
 });

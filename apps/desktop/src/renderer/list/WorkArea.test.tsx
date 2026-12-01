@@ -314,7 +314,7 @@ describe("long work list", () => {
     // 120 done items, all from today (the default range), more than the two pages the kanban loads.
     const today = history(120).map((item, index) => ({ ...item, createdAt: NOW - (index + 1) * 60_000 }) as ItemRecord);
     await mount(fakeBridge(CONNECTED, { boardItems: [...items, ...today] }));
-    await click($$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === "Quick fix"));
+    await click($$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === "Quick change"));
     await click($$('[aria-label="Layout"] button').find((el) => el.textContent?.includes("Board")));
     await click(segment("Done"));
     const done = $$(".column").find((el) => el.querySelector(".column-name")?.textContent === "Done")!;

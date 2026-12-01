@@ -389,12 +389,10 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
         onCheckAgain={() => void checkAgain()}
         onAddRepo={() => void pickRepoFolder()}
         onStart={(prefill) => openComposer({ ...(prefill.workflowId !== undefined && { workflowId: prefill.workflowId }), repoId: prefill.repoId, text: prefill.text })}
-        onAct={(id) => {
-          if (id === "open-privacy") {
-            setSettingsPage("privacy");
-            setSettingsAgent(undefined);
-            setPage("settings");
-          } else setEditingRepo(setup.repos[0]?.id);
+        onAct={() => {
+          setSettingsPage("privacy");
+          setSettingsAgent(undefined);
+          setPage("settings");
         }}
         onOpenAgent={openAgent}
         onClose={setupDone ? () => setHelpOpen(false) : undefined}

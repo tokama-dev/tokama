@@ -186,9 +186,9 @@ describe("Machine tab: running now, by item", () => {
   it("lists the items by memory: an item with one agent is one row; checks or a second row go under the item; then the engine and the total", async () => {
     await render(serve());
     expect(cells()).toEqual([
-      ["Fix rounding in invoice totalsQuick fix · Run checks", "14.2%", "1.1 GB"],
+      ["Fix rounding in invoice totalsQuick change · Run checks", "14.2%", "1.1 GB"],
       ["Checks5 processes", "14.2%", "1.1 GB"],
-      ["Stock sync drops <b>items</b>Quick fix · Fix", "8.2%", "448 MB"],
+      ["Stock sync drops <b>items</b>Quick change · Fix", "8.2%", "448 MB"],
       ["Local builderClaude Code · 3 processes", "7.2%", "412 MB"],
       ["Checks1 process", "1.0%", "36 MB"],
       ["Checkout p95 latency spikeLocal builderEmergency investigator · Query logs · Claude Code · 1 process", "4.9%", "395 MB"],
@@ -243,7 +243,7 @@ describe("Machine tab: running now, by item", () => {
     const stock = machineReport.items[1]!;
     await render(serve({ ...machineReport, items: [stock, { ...stock, memoryBytes: 100 * 1024 ** 2 }] }));
     expect(cells().slice(0, 3)).toEqual([
-      ["Stock sync drops <b>items</b>Quick fix · Fix", "14.4%", "512 MB"],
+      ["Stock sync drops <b>items</b>Quick change · Fix", "14.4%", "512 MB"],
       ["Local builderClaude Code · 3 processes", "7.2%", "412 MB"],
       ["Local builderClaude Code · 3 processes", "7.2%", "100 MB"],
     ]);

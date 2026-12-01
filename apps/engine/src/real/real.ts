@@ -411,7 +411,7 @@ export class RealEngine {
     if (tools.length > 0) return fail("invalid_request", tools.join(" "));
     const reads = await this.readsFor(command, workflow, repoId, agents, config, health.git.version ?? "");
     if (!reads.ok) return reads;
-    const started = await this.loop.startItem({ workflow, repoId, text: command.text, ...(reads.value.length > 0 && { reads: reads.value }) });
+    const started = await this.loop.startItem({ workflow, repoId, text: command.text, ...(reads.value.length > 0 && { reads: reads.value }), ...(command.options?.commitByItself === true && { commitByItself: true }) });
     return started.ok ? ok({ itemId: started.value }) : started;
   }
 

@@ -92,6 +92,8 @@ const ItemCreatedSchema = z.strictObject({
   repoIds: z.array(RepoIdSchema).max(20),
   /** The repos the item reads besides its own (read-only), distinct and not the item's own; absent for an item of one repo. */
   reads: z.array(ReadRefSchema).min(1).max(MAX_READ_REPOS).optional(),
+  /** Started with "Commit by itself when the checks pass" on: `workflow` is the copy that waits for checks, not for you. Absent when off. */
+  commitByItself: z.literal(true).optional(),
   /** The workflow's steps in order. */
   steps: z.array(z.strictObject({ id: StepIdSchema })).min(1).max(20),
 });
@@ -503,6 +505,8 @@ export const StoredItemSchema = z.strictObject({
   ),
   /** The repos the item reads besides its own, with the commit fixed at Start; absent for an item of one repo. */
   reads: z.array(ReadRefSchema).optional(),
+  /** Started with "Commit by itself when the checks pass" on. */
+  commitByItself: z.literal(true).optional(),
   /** The read-only copies made so far, by repo; the folder is relative to the item's own repo. */
   readCopies: z.array(z.strictObject({ repoId: RepoIdSchema, dir: RepoDirSchema })).optional(),
   /** The read copies an ended item keeps, by repo, with why; Discard clears the ones it removes. */

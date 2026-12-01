@@ -7,7 +7,7 @@ const SAMPLE_AT = 1_800_000_000_000;
 const SAMPLE_SESSION = "session_0197a3b0-0000-7000-8000-000000000001";
 const SAMPLE_TOKENS = { input: 1200, output: 340, cacheRead: 5000, cacheWrite: 800 };
 const SAMPLE_STEP = { id: "build", index: 2, of: 3 };
-const SAMPLE_WORKFLOW = { kind: "builtin", id: "quick-fix", version: "3f9a1c7e" };
+const SAMPLE_WORKFLOW = { kind: "builtin", id: "quick-change", version: "3f9a1c7e" };
 
 export const SAMPLE_MACHINE: MachineFacts = { os: "linux", osVersion: "24.04", distro: "ubuntu", arch: "x64", cpu: { family: "AMD Ryzen 7", cores: 16 }, ramGb: "16-32", gpu: null };
 
@@ -43,7 +43,7 @@ export function sampleEvents(): DiagnosticEntry[] {
       type: "agent_call",
       item: "0123456789abcdef",
       itemKind: "task",
-      workflow: { kind: "custom", code: "fedcba9876543210", basedOn: "quick-fix" },
+      workflow: { kind: "custom", code: "fedcba9876543210", basedOn: "quick-change" },
       step: { id: null, index: 1, of: 1, role: "custom" },
       attempt: 2,
       cli: { id: "ollama", version: null },

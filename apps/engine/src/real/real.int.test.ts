@@ -127,8 +127,11 @@ async function engine(runtime: AgentRuntime, dir = tempEngineDir(cleanups), extr
   return { client, stop, dir, lockPath };
 }
 
+/** Starts Quick change with Commit by itself on (the checks decide, nothing asks), unless `command` says otherwise. */
 async function start(client: EngineClient, command: Partial<Extract<CommandInput, { type: "start_item" }>> = {}): Promise<string> {
-  const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix the greeting typo", ...command });
+  const workflowId = command.workflowId ?? "builtin/quick-change";
+  const options = workflowId === "builtin/quick-change" ? { commitByItself: true } : undefined;
+  const reply = await client.command({ type: "start_item", workflowId, repoIds: ["orders-api"], text: "Fix the greeting typo", ...(options && { options }), ...command });
   if (!reply.ok) throw new Error(`${reply.error.code}: ${reply.error.message}`);
   return reply.data.itemId;
 }
@@ -158,11 +161,11 @@ describe("real mode", () => {
     expect(reply.data.repos).toEqual([{ id: "orders-api", baseBranch: "main", checks: ["sh check.sh"], path: repoPath }]);
     expect(reply.data.agents).toContainEqual({ id: "builder", name: "Builder", cliId: "claude-code", model: "sonnet", runsOn: "cloud", icon: "hammer" });
     expect(reply.data.agents.find((agent) => agent.id === "architect")?.icon).toBe("compass");
-    expect(reply.data.workflows.map((t) => t.id)).toEqual(["orders-api/careful-fix", "builtin/quick-fix", "builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only"]);
+    expect(reply.data.workflows.map((t) => t.id)).toEqual(["orders-api/careful-fix", "builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only"]);
     expect(reply.data.workflows[1]).toMatchObject({
       kind: "task",
-      start: { needs: ["text", "repo"], askBeforeCloud: false },
-      steps: [{ name: "Fix", agentId: "builder", data: "repo-and-diff", checks: { from: "repo" } }],
+      start: { needs: ["text", "repo"], askBeforeCloud: false, commitByItself: true },
+      steps: [{ name: "Change", agentId: "builder", data: "repo-and-diff" }],
       warnings: [],
     });
     expect(reply.data.health).toEqual({ crashWaiting: false, git: { ok: true, version: "git version 2.54.0" }, clis: [{ cliId: "claude-code", installed: true, loggedIn: true }], config: [] });
@@ -199,39 +202,39 @@ describe("real mode", () => {
     expect(Date.now() - began).toBeLessThan(2_500);
   });
 
-  it("runs Quick fix: the agent edits, the repo's checks pass, and Tokama commits on the item branch", SLOW, async () => {
+  it("runs Quick change with Commit by itself on: the agent edits, the repo's checks pass, and Tokama commits on the item branch", SLOW, async () => {
     const runtime = scripted([{ writes: { "greeting.txt": "hello world\n" } }]);
     const { client } = await engine(runtime);
     const id = await start(client);
     const done = await waitItem(client, id, (i) => i.state === "done", "done");
     const commit = done.outcome?.commits?.[0];
-    expect(done).toMatchObject({ workflowId: "builtin/quick-fix", kind: "task", privacy: "local_and_cloud", title: "Fix the greeting typo", outcome: { kind: "done" } });
-    expect(done.steps[0]).toMatchObject({ name: "Fix", state: "passed", detail: "passed on attempt 1", attempts: [{ attempt: 1, result: "passed", checks: [{ command: "sh check.sh", passed: true, exitCode: 0 }] }] });
+    expect(done).toMatchObject({ workflowId: "builtin/quick-change", commitByItself: true, kind: "task", privacy: "local_and_cloud", title: "Fix the greeting typo", outcome: { kind: "done" } });
+    expect(done.steps[0]).toMatchObject({ name: "Change", doneWhen: "checks pass", state: "passed", detail: "passed on attempt 1", attempts: [{ attempt: 1, result: "passed", checks: [{ command: "sh check.sh", passed: true, exitCode: 0 }] }] });
     expect(commit?.branch).toMatch(/^tokama\//);
     expect(done.cardLine).toBe(`commit ${commit?.commit.slice(0, 7)} · ${commit?.branch}`);
     expect(git("show", `${commit?.commit}:greeting.txt`)).toBe("hello world");
     // The step's role reached the call; the board counts the done item and item_list lists it.
     expect(runtime.requests[0]?.role).toContain("Builder");
     const board = await client.query({ type: "board" });
-    expect(board.ok && board.data).toEqual({ items: [], counts: [{ day: expect.any(String), workflowId: "builtin/quick-fix", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0, stoppedOnDisk: 0 }] });
+    expect(board.ok && board.data).toEqual({ items: [], counts: [{ day: expect.any(String), workflowId: "builtin/quick-change", repoIds: ["orders-api"], done: 1, failed: 0, stopped: 0, stoppedOnDisk: 0 }] });
     const listed = await client.query({ type: "item_list", group: "done", limit: 50 });
     expect(listed.ok && listed.data.items.map((i) => i.id)).toEqual([id]);
     // The call's usage is in the usage report: today's items and the weekly step rows.
     const usage = await client.query({ type: "usage" });
     if (!usage.ok) throw new Error(usage.error.message);
     expect(usage.data.today).toEqual([expect.objectContaining({ cliId: "claude-code", items: [expect.objectContaining({ itemId: id, title: "Fix the greeting typo", agents: ["builder"] })] })]);
-    expect(usage.data.week?.steps).toEqual([expect.objectContaining({ workflowId: "builtin/quick-fix", stepName: "Fix", cliId: "claude-code", runs: 1, itemCount: 1 })]);
+    expect(usage.data.week?.steps).toEqual([expect.objectContaining({ workflowId: "builtin/quick-change", stepName: "Change", cliId: "claude-code", runs: 1, itemCount: 1 })]);
   });
 
   it("runs Quick change on a repo with no checks: you see the diff, ask for changes with a note, approve, and get a commit", SLOW, async () => {
     writeFileSync(join(home, "repos.yaml"), `format: 1\nrepos:\n  - id: orders-api\n    path: ${repoPath}\n    base_branch: main\n    checks: []\n`);
-    const runtime = scripted([{ writes: { "greeting.txt": "hello wrld\n" } }, { writes: { "greeting.txt": "hello world\n" } }]);
+    const runtime = scripted([{ writes: { "greeting.txt": "hello world\n" } }, { writes: { "greeting.txt": "hello wrld\n" } }, { writes: { "greeting.txt": "hello world\n" } }]);
     const { client } = await engine(runtime);
-    // Quick fix cannot run here: the repo lists no checks.
-    const quickFix = await start(client);
-    expect(await waitItem(client, quickFix, (i) => i.state === "needs_you", "Quick fix asks")).toMatchObject({ decision: { kind: "run_failure", why: expect.stringContaining("lists none") } });
+    // With Commit by itself on, a repo with no checks commits right after the builder.
+    const alone = await start(client);
+    expect(await waitItem(client, alone, (i) => i.state === "done", "commits at once")).toMatchObject({ commitByItself: true, outcome: { kind: "done" } });
 
-    const id = await start(client, { workflowId: "builtin/quick-change" });
+    const id = await start(client, { options: {} });
     const diffOf = async () => {
       const waiting = await waitItem(client, id, (i) => i.decision?.hasDiff === true, "the approval");
       const reply = await client.query({ type: "decision_diff", itemId: id, decisionId: waiting.decision!.id });
@@ -255,7 +258,7 @@ describe("real mode", () => {
     const second = await waitItem(client, id, (i) => i.decision?.hasDiff === true && i.decision.id !== first.waiting.decision!.id, "the second approval");
     // While it ran again, the step carried the note; at the question it carries none.
     expect(second.steps[0]?.changesNote).toBeUndefined();
-    expect(runtime.requests[1]?.prompt).toContain("Spell world right.");
+    expect(runtime.requests[2]?.prompt).toContain("Spell world right.");
     expect(await client.query({ type: "step_output", itemId: id, stepIndex: 0 })).toMatchObject({ ok: true, data: { attempt: 2 } });
 
     expect(await client.command({ type: "resolve_decision", itemId: id, decisionId: second.decision!.id, choice: "approve" })).toEqual({ ok: true, data: null });
@@ -328,14 +331,14 @@ finish: [commit]
     expect(JSON.stringify([checks, log])).not.toContain(root);
 
     // Only Open the file gets a path: the saved file in the item's folder.
-    expect(await client.query({ type: "attempt_file", itemId: id, stepIndex: 0, attempt: 1, file: "transcript" })).toEqual({ ok: true, data: { path: join(home, "items", id, "attempts", "fix-1", "transcript.txt") } });
-    expect(await client.query({ type: "attempt_file", itemId: id, stepIndex: 0, attempt: 1, file: 2 })).toEqual({ ok: true, data: { path: join(home, "items", id, "attempts", "fix-1", "check-2.log") } });
+    expect(await client.query({ type: "attempt_file", itemId: id, stepIndex: 0, attempt: 1, file: "transcript" })).toEqual({ ok: true, data: { path: join(home, "items", id, "attempts", "change-1", "transcript.txt") } });
+    expect(await client.query({ type: "attempt_file", itemId: id, stepIndex: 0, attempt: 1, file: 2 })).toEqual({ ok: true, data: { path: join(home, "items", id, "attempts", "change-1", "check-2.log") } });
     expect(await client.query({ type: "attempt_file", itemId: id, stepIndex: 0, attempt: 1, file: 3 })).toMatchObject({ ok: false, error: { code: "not_found" } });
     expect(await client.query({ type: "attempt_checks", itemId: id, stepIndex: 0, attempt: 2 })).toMatchObject({ ok: false, error: { code: "not_found" } });
 
     // A file that is gone reads as not saved.
-    rmSync(join(home, "items", id, "attempts", "fix-1", "transcript.txt"));
-    rmSync(join(home, "items", id, "attempts", "fix-1", "check-1.log"));
+    rmSync(join(home, "items", id, "attempts", "change-1", "transcript.txt"));
+    rmSync(join(home, "items", id, "attempts", "change-1", "check-1.log"));
     expect(await client.query({ type: "attempt_log", itemId: id, stepIndex: 0, attempt: 1 })).toMatchObject({ ok: true, data: { transcript: null, final: { text: "Done." } } });
     expect(await client.query({ type: "attempt_checks", itemId: id, stepIndex: 0, attempt: 1 })).toMatchObject({ ok: true, data: { checks: [{ output: null, summary: "" }, { state: "passed" }] } });
   });
@@ -377,7 +380,7 @@ finish: [commit]
     const { client, dir, lockPath } = await engine(scripted([{ writes: { "greeting.txt": "hello world\n" } }]));
     const finished = await start(client);
     await waitItem(client, finished, (i) => i.state === "done", "done");
-    const asking = await start(client, { workflowId: "builtin/quick-change" });
+    const asking = await start(client, { options: {} });
     const waiting = await waitItem(client, asking, (i) => i.decision?.hasDiff === true, "the approval");
     const logOf = (id: string) => readFileSync(join(home, "items", id, "events.jsonl"), "utf8");
     const marker = join(root, "attacker-marker");
@@ -511,8 +514,8 @@ finish: [commit]
     const setup = await client.query({ type: "setup" });
     if (!setup.ok) throw new Error(setup.error.message);
     const steps = (ref: string) => setup.data.workflows.find((t) => t.id === ref)?.steps[0]?.agentAccess;
-    expect(steps("builtin/quick-fix")).toMatchObject({ name: "Builder", owner: "builtin", cliId: "claude-code", model: "sonnet", edit: true, shell: true, web: true });
-    expect(steps("builtin/quick-fix")?.role?.length).toBeGreaterThan(0);
+    expect(steps("builtin/quick-change")).toMatchObject({ name: "Builder", owner: "builtin", cliId: "claude-code", model: "sonnet", edit: true, shell: true, web: true });
+    expect(steps("builtin/quick-change")?.role?.length).toBeGreaterThan(0);
     // A repo's own workflow does get the repo's agent, and New work is told so.
     expect(steps("orders-api/careful-fix")).toEqual({
       name: "Builder",
@@ -541,7 +544,7 @@ finish: [commit]
     const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000 });
     if (!connected.ok) throw new Error(connected.error.message);
     cleanups.push(() => connected.value.close());
-    const reply = await connected.value.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix it" });
+    const reply = await connected.value.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Fix it", options: { commitByItself: true } });
     expect(reply).toEqual({ ok: false, error: { code: "invalid_request", message: "git 2.38 or newer is required; found: git version 2.37.0" } });
     const setup = await connected.value.query({ type: "setup" });
     expect(setup.ok && setup.data.health.git).toEqual({ ok: false, message: "git 2.38 or newer is required; found: git version 2.37.0" });
@@ -572,9 +575,9 @@ finish: [commit]
       );
     });
 
-    /** Starts Quick fix in `repoId`; the reply is an error message, or the item's final state. */
+    /** Starts Quick change in `repoId`; the reply is an error message, or the item's final state. */
     async function startIn(client: EngineClient, repoId: string): Promise<string> {
-      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: [repoId], text: "Fix the greeting typo" });
+      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: [repoId], text: "Fix the greeting typo", options: { commitByItself: true } });
       if (!reply.ok) return reply.error.message;
       return (await waitItem(client, reply.data.itemId, (i) => i.state === "done", "done")).state;
     }
@@ -642,7 +645,7 @@ finish: [commit]
     expect(await client.command({ type: "remove_repo", repoId: "orders-api" })).toEqual({ ok: true, data: null });
     const setup = await client.query({ type: "setup" });
     expect(setup.ok && setup.data.repos).toEqual([]);
-    const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix it" });
+    const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Fix it", options: { commitByItself: true } });
     expect(reply).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 
@@ -656,7 +659,7 @@ finish: [commit]
       file: "repos.yaml",
       message: 'The repo id "builtin" is reserved: workflow names start with builtin/ and personal/, so this repo\'s workflows are not loaded. Rename the repo in repos.yaml.',
     });
-    expect(setup.data.workflows.map((t) => t.id)).toEqual(["builtin/quick-fix", "builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only"]);
+    expect(setup.data.workflows.map((t) => t.id)).toEqual(["builtin/quick-change", "builtin/plan-and-build", "builtin/ask", "builtin/review-only"]);
   });
 
   it("starts an Ask that reads two more repos at their last commits, and refuses each case with its code", SLOW, async () => {
@@ -682,7 +685,7 @@ finish: [commit]
       const reply = await client.command({ type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "Why is the name cut?", ...command });
       return reply.ok ? "started" : reply.error.code;
     };
-    expect(await code({ workflowId: "builtin/quick-fix", readRepoIds: ["payments-api" as never] })).toBe("reads_not_allowed");
+    expect(await code({ workflowId: "builtin/quick-change", readRepoIds: ["payments-api" as never] })).toBe("reads_not_allowed");
     expect(await code({ readRepoIds: ["payments-api", "inventory-service", "archive-api"] as never })).toBe("too_many_reads");
     expect(await code({ readRepoIds: ["billing" as never] })).toBe("read_repo_unknown");
     expect(await code({ readRepoIds: ["archive-api" as never] })).toBe("read_repo_unusable");
@@ -717,7 +720,7 @@ finish: [commit]
   it("refuses what D0 cannot run, with a reason, and starts nothing", SLOW, async () => {
     const { client } = await engine(scripted([{ writes: {} }]));
     const refused = async (command: Partial<Extract<CommandInput, { type: "start_item" }>>) => {
-      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix it", ...command });
+      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Fix it", options: { commitByItself: true }, ...command });
       return reply.ok ? "started" : `${reply.error.code}: ${reply.error.message}`;
     };
     expect(await refused({ options: { askBeforeCloud: true } })).toMatch(/^invalid_request: Ask before cloud steps is not available yet/);
@@ -729,12 +732,12 @@ finish: [commit]
     // An ollama agent and a broken agent file: the workflows still list, with a warning, and refuse to start.
     mkdirSync(join(home, "agents"));
     writeFileSync(join(home, "agents", "builder.md"), "---\nformat: 1\nname: Builder\nruns_on: ollama\ndriven_by: claude-code\nmodel: qwen3-coder\ntools: edit\n---\nYou fix things.\n");
-    expect(await refused({})).toMatch(/^invalid_request: Step Fix cannot run: builder runs on ollama/);
+    expect(await refused({})).toMatch(/^invalid_request: Step Change cannot run: builder runs on ollama/);
     writeFileSync(join(home, "agents", "builder.md"), "---\nformat: 1\nname: Builder\nruns_on: claude-code\nmodel: sonnet\ntools: everything\n---\n");
-    expect(await refused({})).toMatch(/^invalid_request: Step Fix cannot run: agents\/builder.md line \d+/);
+    expect(await refused({})).toMatch(/^invalid_request: Step Change cannot run: agents\/builder.md line \d+/);
     const setup = await client.query({ type: "setup" });
     if (!setup.ok) throw new Error(setup.error.message);
-    expect(setup.data.workflows.find((t) => t.id === "builtin/quick-fix")?.warnings).toEqual([expect.stringMatching(/^Step Fix cannot run: agents\/builder.md/)]);
+    expect(setup.data.workflows.find((t) => t.id === "builtin/quick-change")?.warnings).toEqual([expect.stringMatching(/^Step Change cannot run: agents\/builder.md/)]);
     expect(setup.data.health.config).toContainEqual({ file: "agents/builder.md", message: expect.stringMatching(/^agents\/builder.md line \d+/) });
     const board = await client.query({ type: "board" });
     expect(board.ok && board.data.items).toEqual([]);
@@ -752,16 +755,16 @@ describe("the tool of each step", () => {
     mkdirSync(join(home, "agents"), { recursive: true });
     writeFileSync(join(home, "agents", "builder.md"), `---\nformat: 1\nname: Builder\nruns_on: ${cliId}\nmodel: ${model}\ntools: edit\n---\nYou fix things.\n`);
   };
-  const startQuickFix = (client: EngineClient) => client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix the greeting typo" });
+  const startQuickFix = (client: EngineClient) => client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Fix the greeting typo", options: { commitByItself: true } });
 
   it("names the tool of each step in the setup and in the workflow detail", SLOW, async () => {
     personalBuilder("codex-cli", "gpt-6.2-sol");
     const { client } = await engine(scripted([{ writes: {} }]), undefined, { checks: checksWith([claudeReady, codexReady]) });
     const setup = await client.query({ type: "setup" });
     if (!setup.ok) throw new Error(setup.error.message);
-    const steps = setup.data.workflows.find((t) => t.id === "builtin/quick-fix")?.steps ?? [];
+    const steps = setup.data.workflows.find((t) => t.id === "builtin/quick-change")?.steps ?? [];
     expect(steps[0]?.agentTool).toEqual({ cliId: "codex-cli", state: "ready" });
-    const detail = await client.query({ type: "workflow_detail", origin: "builtin", file: "builtin/quick-fix" });
+    const detail = await client.query({ type: "workflow_detail", origin: "builtin", file: "builtin/quick-change" });
     if (!detail.ok) throw new Error(detail.error.message);
     expect(detail.data.workflow?.steps[0]?.agentTool).toEqual({ cliId: "codex-cli", state: "ready" });
   });
@@ -770,7 +773,7 @@ describe("the tool of each step", () => {
     const { client } = await engine(scripted([{ writes: {} }]), undefined, { checks: checksWith([{ cliId: "claude-code", installed: true, loggedIn: false }]) });
     expect(await startQuickFix(client)).toEqual({ ok: false, error: { code: "invalid_request", message: "Builder runs on Claude Code, which is not logged in." } });
     const setup = await client.query({ type: "setup" });
-    expect(setup.ok && setup.data.workflows.find((t) => t.id === "builtin/quick-fix")?.steps[0]?.agentTool).toEqual({ cliId: "claude-code", state: "not_logged_in", problem: "Builder runs on Claude Code, which is not logged in." });
+    expect(setup.ok && setup.data.workflows.find((t) => t.id === "builtin/quick-change")?.steps[0]?.agentTool).toEqual({ cliId: "claude-code", state: "not_logged_in", problem: "Builder runs on Claude Code, which is not logged in." });
     const board = await client.query({ type: "board" });
     expect(board.ok && board.data.items).toEqual([]);
   });
@@ -803,9 +806,9 @@ describe("the tool of each step", () => {
     writeFileSync(join(home, "agents", "builder.md"), "---\nformat: 1\nname: Builder\nruns_on: codex-cli\nmodel: gpt-6.2-sol\ntools: edit\nshell: false\n---\nYou fix things.\n");
     const runtime = scripted([{ writes: { "greeting.txt": "hello world\n" } }]);
     const { client } = await engine(runtime, undefined, { checks: checksWith([claudeReady, codexReady]) });
-    const detail = await client.query({ type: "workflow_detail", origin: "builtin", file: "builtin/quick-fix" });
+    const detail = await client.query({ type: "workflow_detail", origin: "builtin", file: "builtin/quick-change" });
     if (!detail.ok) throw new Error(detail.error.message);
-    expect(detail.data.warnings).toContain("Step Fix: Codex CLI can't turn its shell off. This agent will run with shell on.");
+    expect(detail.data.warnings).toContain("Step Change: Codex CLI can't turn its shell off. This agent will run with shell on.");
     expect(detail.data.workflow?.steps[0]?.agentAccess).toMatchObject({ cliId: "codex-cli", shell: true });
 
     const started = await startQuickFix(client);

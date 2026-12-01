@@ -7,11 +7,13 @@ import { type FormEvent, type KeyboardEvent, type Ref, useEffect, useId, useImpe
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
 import { ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, runsCommands, stepSegments, toolProblems, toolsMissing, usesOf, wayOut } from "./needs.js";
 import { Picker } from "./Picker.js";
+import { useCommitChoice } from "./useCommitChoice.js";
 import { useSuggestion } from "./useSuggestion.js";
 import { type AgentTarget, CODEX_SHELL_WARNING } from "../settings/describe.js";
 import { toolName } from "../tools.js";
 import { Button } from "../ui/Button.js";
 import { ToolMark } from "../ui/agent.js";
+import { Switch } from "../ui/Switch.js";
 import { ToolProblemLine } from "../ui/ToolProblem.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { Pill } from "../ui/Pill.js";
@@ -61,6 +63,8 @@ const TEXT = {
   failed: (message: string) => `Could not start the work: ${message}`,
   instead: (name: string) => `${name} lets you review the diff yourself instead.`,
   use: (name: string) => `Use ${name}`,
+  commitSwitch: "Commit by itself when the checks pass",
+  noChecksNote: (repo: string) => `${repo} has no checks: switched on, it commits right after the builder.`,
   question: (name: string) => `Reads like a question. ${name} answers it and changes no file.`,
 } as const;
 
@@ -162,6 +166,10 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const repos = reposFor(shown, setup.repos);
   const chosenRepos = repos.filter((repo) => repoIds.includes(repo.id)).map((repo) => repo.id);
   const blocked = noChecks(shown, setup.repos, chosenRepos, setup.workflows);
+  // The switch is for a workflow that offers it, on one repo; the choice is kept per repo.
+  const offersCommit = shown?.start.commitByItself === true;
+  const commit = useCommitChoice(bridge, offersCommit && chosenRepos.length === 1 ? chosenRepos[0] : undefined);
+  const bareRepo = offersCommit && chosenRepos.length === 1 ? setup.repos.find((repo) => repo.id === chosenRepos[0] && repo.checks.length === 0) : undefined;
   // A tool that cannot run an agent of the workflow is said before Start, and Start waits: the engine would refuse it too.
   const problems = shown === undefined ? [] : toolProblems(shown);
   const baseReason = missing({ workflow, text, repoIds: chosenRepos }) ?? blocked?.reason ?? (problems.length > 0 ? toolsMissing(problems.length) : undefined);
@@ -233,8 +241,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
     setBusy(true);
     setError(undefined);
     setRefusal(undefined);
-    // No options: the engine decides their defaults.
-    const command = { type: "start_item", workflowId: workflow.id, repoIds: chosenRepos, ...(readRepoIds.length > 0 && { readRepoIds: [...readRepoIds] }), text: text.trim() } as const;
+    // Only the switch is sent, and only when it is on: the engine decides every other default.
+    const command = { type: "start_item", workflowId: workflow.id, repoIds: chosenRepos, ...(readRepoIds.length > 0 && { readRepoIds: [...readRepoIds] }), text: text.trim(), ...(offersCommit && commit.on && { options: { commitByItself: true } }) } as const;
     const reply = await bridge.command(command).catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
     setBusy(false);
     if (!reply.ok) {
@@ -242,6 +250,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
       else setError(reply.error.code === BRIDGE_ERROR_CODES.notConnected ? TEXT.notConnected : TEXT.failed(reply.error.message));
       return;
     }
+    if (offersCommit) commit.remember();
     setText("");
     setPicked(undefined);
     setPicks(undefined);
@@ -525,6 +534,12 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                   {TEXT.use(blocked.instead.name)}
                 </Button>
               </p>
+            )}
+            {offersCommit && (
+              <div className="np-row np-commit">
+                <Switch label={TEXT.commitSwitch} on={commit.on} disabled={chosenRepos.length !== 1} onFlip={commit.flip} />
+                {bareRepo !== undefined && <span className="np-muted">{TEXT.noChecksNote(bareRepo.id)}</span>}
+              </div>
             )}
             <div className="np-row np-foot">
               <span id={reasonId} className="np-reason">

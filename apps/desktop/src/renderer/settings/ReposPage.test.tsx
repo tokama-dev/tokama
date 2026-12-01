@@ -160,7 +160,7 @@ describe("Repos page", () => {
     expect(detail()).toContain("Checks no checks");
     expect($$(".rp-note").map((el) => el.textContent)).toEqual([
       "None. The checks run in the worktree as it comes from git.",
-      "Quick fix needs at least one check. Workflows where you approve the change, like Quick change, work without checks.",
+      "Plan and build needs at least one check. Quick change works without checks: you approve the change, or it commits right after the builder.",
     ]);
     expect($(".rp-checks")).toBeNull();
   });

@@ -3,7 +3,7 @@
 // finish, and the fact rows Checked, Reviewed and Sent out, each from the item's own record. A
 // fact that is normal is grey text; only ✕ and ! carry a colour, and every mark has a word for
 // screen readers. A row with nothing to say is left out, except where its absence is the news
-// ("– Quick fix has no review step"). Pure functions, tested without React.
+// ("– Quick change has no review step"). Pure functions, tested without React.
 import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { checkAttempts, checksOf, failureLine, stoppedLine } from "../../shared/item-facts.js";
 import { openedText, shortCommit } from "../../shared/item-reads.js";
@@ -175,7 +175,8 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
   // An item that ended early with nothing to change has nothing to check.
   if (item.outcome?.kind === "no_action_needed") return undefined;
   // A workflow whose last step you approve commits (the item does not record a template that finishes without a commit), and runs the repo's check commands before it asks; a repo with none says so, and offers to add some.
-  if (item.steps.at(-1)?.doneWhen === "you approve") {
+  // With "Commit by itself" on, the last step waits for checks instead, and a repo with none commits right after the agent.
+  if (item.steps.at(-1)?.doneWhen === "you approve" || (item.commitByItself === true && item.steps.at(-1)?.doneWhen === "checks pass")) {
     const repo = setup?.repos.find((candidate) => candidate.id === item.repoIds[0]);
     if (repo !== undefined && repo.checks.length === 0) return { key: "checked", label, mark: MARKS.warn, text: "No checks ran · this repo has no check commands", addChecks: true };
   }

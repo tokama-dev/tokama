@@ -33,7 +33,7 @@ export function Card({ item, agents, selected, onSelect, now }: CardProps) {
       {status?.live === true && <span className="card-edge" aria-hidden="true" />}
       <span className="card-meta">
         <span className="ellipsis mono">{item.repoIds.length > 0 ? item.repoIds.join(", ") : ""}</span>
-        <span className="card-privacy">{PRIVACY[item.privacy]}</span>
+        <span className="card-privacy">{item.commitByItself === true ? `${PRIVACY[item.privacy]} · commits by itself` : PRIVACY[item.privacy]}</span>
       </span>
       {status?.live === true && (
         <span className="card-flag card-working">

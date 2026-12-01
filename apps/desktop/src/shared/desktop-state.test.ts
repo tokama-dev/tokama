@@ -117,6 +117,17 @@ describe("parseDesktopState", () => {
     expect(applyLayoutPatch(agreed, { helperConsent: ["gemini"] as never })).not.toHaveProperty("helperConsent");
   });
 
+  it("remembers the repos whose Commit by itself switch was on: valid ids once each, kept by other patches, replaced as a whole list", () => {
+    expect(parseDesktopState({ commitByItself: ["orders-api", "Bad Id", "orders-api", 7, "checkout-web"] }).commitByItself).toEqual(["orders-api", "checkout-web"]);
+    expect(parseDesktopState({ commitByItself: "orders-api" })).toEqual(DEFAULT_DESKTOP_STATE);
+    expect(parseDesktopState({ commitByItself: [] })).not.toHaveProperty("commitByItself");
+    expect(parseDesktopState({ commitByItself: Array.from({ length: 300 }, (_, index) => `repo-${index}`) }).commitByItself).toHaveLength(200);
+    const on = applyLayoutPatch(DEFAULT_DESKTOP_STATE, { commitByItself: ["orders-api"] });
+    expect(on.commitByItself).toEqual(["orders-api"]);
+    expect(applyLayoutPatch(on, { usageTool: "ollama" }).commitByItself).toEqual(["orders-api"]);
+    expect(applyLayoutPatch(on, { commitByItself: [] })).not.toHaveProperty("commitByItself");
+  });
+
   it("limits the length of ids and folders", () => {
     const state = parseDesktopState({ lastView: { kind: "repo", id: "x".repeat(600) }, lastRepoFolder: "/".repeat(600) });
     expect(state.lastView).toEqual({ kind: "all" });

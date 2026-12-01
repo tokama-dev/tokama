@@ -29,7 +29,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 34;
+export const API_VERSION = 36;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -66,6 +66,12 @@ export const CommandSchema = z.discriminatedUnion("type", [
         askBeforeCloud: z.boolean().optional(),
         /** Send a desktop notification when the item needs you or ends. */
         notify: z.boolean().optional(),
+        /**
+         * Only for a workflow that offers it (`start.commitByItself` in the setup; the built-in
+         * Quick change): when the checks pass, Tokama commits without asking, and a failed check
+         * goes back to the agent. Default: off. Refused for a workflow that does not offer it.
+         */
+        commitByItself: z.boolean().optional(),
       })
       .optional(),
   }),

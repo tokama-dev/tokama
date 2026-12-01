@@ -106,8 +106,11 @@ export const WorkflowSummarySchema = z.strictObject({
   /** The connections the workflow may use, with the access it asks for ("query", "read-only"). */
   connections: ConnectionUsesSchema,
   steps: z.array(WorkflowStepSchema).min(1),
-  /** What New work asks for, and whether the workflow waits for approval before cloud steps. */
-  start: z.strictObject({ needs: z.array(StartNeedSchema).max(3), askBeforeCloud: z.boolean() }),
+  /**
+   * What New work asks for, and whether the workflow waits for approval before cloud steps.
+   * `commitByItself`: New work offers the switch "Commit by itself when the checks pass"; absent when it does not.
+   */
+  start: z.strictObject({ needs: z.array(StartNeedSchema).max(3), askBeforeCloud: z.boolean(), commitByItself: z.literal(true).optional() }),
   /** Runs in the item's new worktree before the first step, with the engineer's rights. */
   setup: command.optional(),
   /** Things the workflow does that the engineer may not expect, or why a step cannot run now. */

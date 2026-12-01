@@ -77,7 +77,7 @@ const TEXT = {
   inWorktree: (branch: string) => (branch === "" ? "in a temporary worktree at the base branch" : `in a temporary worktree at ${branch}`),
   folderUntouched: "Your folder is not touched. The worktree is removed when the run ends.",
   freshWorktree: "The run used a fresh worktree, as every item does. Things that are not in git, such as installed packages or a build folder, can be missing there.",
-  failingOk: (editing: boolean) => ` You can ${editing ? "save" : "add"} the repo with a failing check; Quick fix will stop on it until it passes.`,
+  failingOk: (editing: boolean) => ` You can ${editing ? "save" : "add"} the repo with a failing check; Quick change with Commit by itself on will stop on it until it passes.`,
   outputHead: "Output, last 2,000 characters",
   output: "Output",
   changedSince: "the checks changed since this run",

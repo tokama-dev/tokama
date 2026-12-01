@@ -2,32 +2,11 @@
 // validator as repo workflows, and can be copied into a repo's `.tokama/workflows/` as they are.
 import { sha256Hex } from "../../kernel/hash/index.js";
 
-const QUICK_FIX = `format: 1
-name: Quick fix
-icon: screwdriver-wrench
-color: sky
-uses:
-  repos: edit
-start:
-  needs: [text, repo]
-steps:
-  - id: fix
-    name: Fix
-    agent: builder
-    instructions: |
-      Make the change described below in this repository, keeping the diff small.
-      When you finish, Tokama runs the repo's checks and sends you what fails.
-    done_when: checks pass
-    checks: from-repo
-    if_failed: retry
-    max_attempts: 3
-    data: repo-and-diff
-finish: [commit]
-`;
-
 const QUICK_CHANGE = `# You review the change yourself. Tokama runs the repo's checks first, when it has any, and shows
 # what failed with the diff. Approve commits the diff you saw; Request changes runs the step again
-# with your note and the output of a failed check.
+# with your note and the output of a failed check. With "Commit by itself when the checks pass" on
+# at Start, Tokama asks nothing: a failed check goes back to the builder (up to 3 attempts), and a
+# pass commits.
 format: 1
 name: Quick change
 icon: bolt
@@ -41,8 +20,8 @@ steps:
     name: Change
     agent: builder
     instructions: |
-      Make the change described below in this repository, keeping the diff small.
-      The engineer reads the diff before it is committed: change only what the task needs.
+      Make the change described below in this repository, keeping the diff small: change only what the task needs.
+      When you finish, Tokama runs the repo's checks. If one fails, it sends you the output.
     done_when: you approve
     max_attempts: 3
     data: repo-and-diff
@@ -146,7 +125,6 @@ finish: [findings]
 
 /** Built-in workflows by id; their refs are `builtin/<id>`. */
 export const BUILTIN_WORKFLOWS: ReadonlyMap<string, string> = new Map([
-  ["quick-fix", QUICK_FIX],
   ["quick-change", QUICK_CHANGE],
   ["plan-and-build", PLAN_AND_BUILD],
   ["ask", ASK],
