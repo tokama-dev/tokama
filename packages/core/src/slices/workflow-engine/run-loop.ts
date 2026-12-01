@@ -6,8 +6,9 @@
 // log. After a restart, recovery turns a step that was running into a run_failure decision; items
 // that were starting or finishing pick up where they were.
 //
-// Protection (protect.ts): the shared git config and hooks are hashed once, after setup passed at
-// Start, for the Finish check. During the item only two things stop it, checked after every agent
+// Protection (protect.ts): the shared git config and hooks are hashed once, before setup runs at
+// Start, for the Finish check; what setup changes in them is said on the item and listed at Finish.
+// The files setup writes at Start are kept out of the item's tree while they stay as setup left them. During the item only two things stop it, checked after every agent
 // call, setup and check run, at each attempt start and before the commit: the worktree's `.git`
 // file no longer points to this repo, or the item branch moved off its base commit. Every tree
 // Tokama stages is compared with the base commit and the protected paths it changes are listed in
@@ -19,7 +20,7 @@ import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
 import { appendTextSync, isThere, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
-import type { DiffEntry, Git } from "../../kernel/git/index.js";
+import type { DiffEntry, Git, TreeChange } from "../../kernel/git/index.js";
 import type { AgentRuntime, ToolLimits } from "../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
@@ -54,6 +55,7 @@ import {
   type DecisionKind,
   type FinishAction,
   type FlagKind,
+  type GitChange,
   type ItemActivity,
   type ItemEventBody,
   type ItemChange,
@@ -72,13 +74,14 @@ import {
   type WorkflowStepDef,
   type RunFailure,
   type SetupFailed,
+  type SetupWrote,
   terminalText,
   type TreeDiff,
 } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
-import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitSettings, summarizeChange } from "../integrity/index.js";
+import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitHashes, sharedGitSettings, summarizeChange } from "../integrity/index.js";
 import { countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, runsInCloud, scrubPromptText, type StepResults } from "../prompting/index.js";
 import { builtinWorkflowVersion, offersCommitByItself, withCommitByItself } from "../workflows/index.js";
@@ -105,15 +108,17 @@ import {
   type CommitError,
   type ItemWorktree,
   type ReadCopy,
+  type SetupFile,
 } from "../worktrees/index.js";
 import { countOpened, MAX_OPENED_LINES, OPENED_FILE, openedEntry, readFolders } from "./reads.js";
 import { attemptChecks, attemptLog, toolLine } from "./attempt-files.js";
 import { createAgentLines, createLineLog, type LineLog, linesForEvent, readLines } from "./attempt-lines.js";
 import { minutes } from "./explain.js";
-import { createFinisher, GIT_SETTINGS_FILE } from "./finish.js";
+import { createFinisher, describeGitChanges, GIT_SETTINGS_FILE, scrubGitChanges, type GitSettings } from "./finish.js";
 import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./moved-refs.js";
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
-import { describeFindings, digestOf, protectedInTree, steeringEntries } from "./protect.js";
+import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
+import { describeFindings, digestOf, protectedInTree, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { ASK_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, WHOLE_RULE, type BlockKind, findingsCoverage, planCoverage, saidOf } from "./headline.js";
 import { deltaOf } from "./attempt-delta.js";
 import { parseHeadline, parseHeadlineOfTail, withoutHeadlineBlock, type ParsedHeadline } from "./summary.js";
@@ -284,6 +289,9 @@ const END_UNANSWERED = choice(STOP.id, "End without answering");
 const USE_RECORDED = choice("use_recorded_tree", "Review the checked tree");
 const COMMIT_CHECKED = choice("commit_checked_tree", "Commit the checked tree");
 const COMMIT_ANYWAY = choice("commit_anyway", "Commit anyway");
+/** An item with no change of its own, though setup wrote files: they stay out of the commit unless the engineer says so. */
+const INCLUDE_SETUP = choice("include_setup_files", "Include setup's files in the commit");
+const LEAVE_SETUP = choice("leave_setup_files", "Finish with no change");
 
 /**
  * Check output reaches an agent only through the next prompt: a local agent always gets it; a
@@ -311,7 +319,10 @@ const MIN_CHECK_TAIL_BYTES = 256;
 const OUTPUT_TAIL_BYTES = 16 * 1024;
 const TITLE_MAX = 200;
 const BASELINE_FILE = "baseline.json";
+const BASELINE_MAX_BYTES = 4 * 1024 * 1024;
 const INDEX_BITS_FILE = "index-bits.json";
+/** How many of the files setup wrote the item's record names; the rest are counted. */
+const SETUP_FILES_LISTED = 30;
 const INDEX_BITS_MAX_BYTES = 256 * 1024 * 1024;
 
 /** What the loop does next. */
@@ -1038,26 +1049,74 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   // ---- protection -------------------------------------------------------------------------
 
-  /** Hashes git's config and hooks after setup at Start: the item's baseline for Finish, kept beside the log. */
-  const baselineOf = async (itemId: ItemId, repo: Repo, worktree: Worktree): Promise<Result<string, string>> => {
+  /**
+   * Git's config and hooks before setup runs at Start: the item's baseline for Finish, kept beside
+   * the log, so what setup changes in them is listed there. Taken once: a setup that failed and
+   * runs again finds the first one, which the failed run had not touched.
+   */
+  const baselineBeforeSetup = async (itemId: ItemId, repo: Repo, worktree: Worktree): Promise<Result<{ entries: SteeringEntry[]; settings: GitSettings | undefined }, string>> => {
+    const kept = await readTextFile(itemPath(itemId, BASELINE_FILE), { maxBytes: BASELINE_MAX_BYTES });
+    if (kept.ok) {
+      const entries = parseJsonLine(kept.value.trim());
+      const settingsText = await readTextFile(itemPath(itemId, GIT_SETTINGS_FILE), { maxBytes: BASELINE_MAX_BYTES });
+      const settings = settingsText.ok ? parseJsonLine(settingsText.value.trim()) : undefined;
+      if (entries.ok && Array.isArray(entries.value)) return ok({ entries: entries.value as SteeringEntry[], settings: settings?.ok === true ? (settings.value as GitSettings) : undefined });
+    }
     const set = await protectedSet(git, { worktreePath: worktree.path, branch: worktree.branch });
     if (!set.ok) return err(set.error.message);
     const hashes = await set.value.hash();
     if (!hashes.ok) return err(hashes.error.message);
     const entries = steeringEntries(hashes.value, worktree.branch);
+    // The settings and hook texts behind the git entries, so a later change can be shown by name. Written first: the baseline file is what says both are there.
+    const settings = await sharedGitSettings(git, repo.path);
+    if (settings.ok) writeItemFile(itemId, GIT_SETTINGS_FILE, `${JSON.stringify(settings.value)}\n`);
     writeItemFile(itemId, BASELINE_FILE, `${JSON.stringify(entries)}\n`);
+    return ok({ entries, settings: settings.ok ? settings.value : undefined });
+  };
+
+  /**
+   * After setup passed at Start: records the index flags, and what setup did that is not the
+   * agent's work. Nothing but setup has run in the worktree, so every file it differs from the base
+   * commit by is setup's; each is kept with the blob setup left, so `stage` takes it out of the
+   * item's tree for as long as it is still that. The shared git config and hooks setup changed are
+   * listed as Finish lists them. Undefined when setup did neither.
+   */
+  const setupWork = async (itemId: ItemId, repo: Repo, worktree: Worktree, before: { entries: SteeringEntry[]; settings: GitSettings | undefined }): Promise<Result<SetupWrote | undefined, string>> => {
     // The paths git's index flags hide from `add` at Start (a sparse checkout, say): staging keeps those as the base commit has them while no file is there.
     const flagged = await git.indexBits(worktree.path);
     if (!flagged.ok) return err(flagged.error.message);
     writeItemFile(itemId, INDEX_BITS_FILE, `${JSON.stringify(flagged.value)}\n`);
-    // The settings and hook texts behind the git entries, so a later change can be shown by name.
-    const settings = await sharedGitSettings(git, repo.path);
-    if (settings.ok) writeItemFile(itemId, GIT_SETTINGS_FILE, `${JSON.stringify(settings.value)}\n`);
-    return ok(digestOf(entries));
+    const hashes = await sharedGitHashes(git, repo.path);
+    if (!hashes.ok) return err(hashes.error.message);
+    const changed = steeringChanges(sharedEntries(before.entries), sharedEntries(steeringEntries(hashes.value, worktree.branch)));
+    let gitChanges: GitChange[] = [];
+    if (changed.length > 0) {
+      const after = await sharedGitSettings(git, repo.path);
+      gitChanges = scrubGitChanges(describeGitChanges(changed, before.settings, after.ok ? after.value : undefined), repo);
+    }
+    // A tree that cannot be staged or read here is not an error of its own: the item stages again before it uses a tree, and says why then.
+    let written: TreeChange[] = [];
+    const staged = await stage(itemId, worktree, { setupFiles: false });
+    if (!staged.ok) deps.log?.(`item ${itemId}: cannot tell what setup wrote: ${staged.error.message}`);
+    else {
+      const changes = await git.diffTreeRaw(worktree.path, worktree.baseCommit, staged.value);
+      if (changes.ok) written = changes.value;
+      else deps.log?.(`item ${itemId}: cannot tell what setup wrote: ${changes.error.message}`);
+    }
+    writeItemFile(itemId, SETUP_FILES_FILE, `${JSON.stringify(written.map((w) => [w.path, w.newMode, w.newBlob]))}\n`);
+    if (written.length === 0 && gitChanges.length === 0) return ok(undefined);
+    const files = written.slice(0, SETUP_FILES_LISTED).map((w) => cutText(w.path, 300));
+    return ok({ files, ...(written.length > files.length && { moreFiles: written.length - files.length }), git: gitChanges.slice(0, 30) });
   };
 
-  /** `stageItem` with the paths that were flagged at Start; the item's own record of them, never the worktree's. */
-  const stage = async (itemId: ItemId, worktree: Worktree): Promise<Result<string, CommitError>> => {
+  /** The files setup wrote at Start, by path; none when the item has no record of them. */
+  const setupFilesOf = (itemId: ItemId): Promise<Map<string, SetupFile>> => readSetupFiles(itemPath(itemId, SETUP_FILES_FILE), (text) => deps.log?.(`item ${itemId}: ${text}`));
+
+  /**
+   * `stageItem` with the paths that were flagged at Start and the files setup wrote; the item's own
+   * record of them, never the worktree's.
+   */
+  const stage = async (itemId: ItemId, worktree: Worktree, options: { setupFiles?: boolean } = {}): Promise<Result<string, CommitError>> => {
     // A repo that was sparse at Start can list a very large number of paths: no small cap here.
     const read = await readTextFile(itemPath(itemId, INDEX_BITS_FILE), { maxBytes: INDEX_BITS_MAX_BYTES });
     const parsed = read.ok ? parseJsonLine(read.value.trim()) : undefined;
@@ -1065,7 +1124,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!Array.isArray(flagged) || !flagged.every((path) => typeof path === "string")) {
       return err({ reason: "index-bits", message: "the item has no readable record of the index flags it started with, and a retry cannot make one: stop this item and start it again" });
     }
-    return stageItem(git, worktree.path, worktree.baseCommit, new Set(flagged as string[]));
+    return stageItem(git, worktree.path, worktree.baseCommit, new Set(flagged as string[]), options.setupFiles === false ? undefined : await setupFilesOf(itemId));
   };
 
   /**
@@ -1206,6 +1265,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const before = await intact(current, worktree);
       if (before !== undefined) return before;
     }
+    // Before setup, so what setup writes in git's config (husky's core.hooksPath) is told apart from what the agent does later.
+    let before: { entries: SteeringEntry[]; settings: GitSettings | undefined } | undefined;
+    if (!recorded) {
+      const taken = await baselineBeforeSetup(item.id, repo, worktree);
+      if (!taken.ok) return askRunFailure(current.item, `Cannot read the repo's git config and hooks: ${taken.error}`);
+      before = taken.value;
+    }
     const setupCommand = setupOf(current);
     if (setupCommand !== undefined) {
       const setupLog = nextSetupLog(item.id, "");
@@ -1225,12 +1291,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         return WAIT;
       }
     }
-    if (!recorded) {
-      // After setup, so what setup writes (husky's core.hooksPath, an install's files) is part of it.
-      const digest = await baselineOf(item.id, repo, worktree);
-      if (!digest.ok) return askRunFailure(current.item, `Cannot read the repo's git config and hooks: ${digest.error}`);
-      current = { ...current, item: append(item.id, [{ type: "baseline_recorded", repoId: repo.id, protectedDigest: digest.value }]) };
-      worktree = { ...worktree, protectedDigest: digest.value };
+    if (before !== undefined) {
+      // After setup, so what it wrote (an install's lockfile) and changed (husky's core.hooksPath) is told apart from the agent's work, and said once.
+      const wrote = await setupWork(item.id, repo, worktree, before);
+      if (!wrote.ok) return askRunFailure(current.item, `Cannot read the repo's git config and hooks: ${wrote.error}`);
+      const digest = digestOf(before.entries);
+      current = { ...current, item: append(item.id, [{ type: "baseline_recorded", repoId: repo.id, protectedDigest: digest, ...(wrote.value !== undefined && { setup: wrote.value }) }]) };
+      worktree = { ...worktree, protectedDigest: digest };
       // Setup may not move the item branch.
       const settled = await intact(current, worktree);
       if (settled !== undefined) return settled;
@@ -2194,8 +2261,32 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       }
       return { kind: "end", outcome: "failed", detail: `Stopped: the item branch ${worktree.branch} moved off its base commit.` };
     }
-    const commit = await refLedger.around(ctx.repo.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: item.title, text: item.text, tree }, (text) => deps.log?.(`item ${item.id}: ${text}`)));
+    const commitTree = (toCommit: string) =>
+      refLedger.around(ctx.repo.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: item.title, text: item.text, tree: toCommit }, (text) => deps.log?.(`item ${item.id}: ${text}`)));
+    const commit = await commitTree(tree);
     if (!commit.ok && commit.error.reason === "nothing-to-commit") {
+      // Setup's own files are not the item's change; when they are all there is, the engineer can still commit them.
+      const full = await stage(item.id, worktree, { setupFiles: false });
+      const setupPaths = full.ok && full.value !== tree ? await git.diffTreeRaw(worktree.path, tree, full.value) : undefined;
+      const setupFiles = setupPaths?.ok === true ? await setupFilesOf(item.id) : undefined;
+      // Only when nothing but setup's own files differs: a file planted after an approval is not setup's to commit.
+      if (full.ok && setupPaths?.ok === true && setupFiles !== undefined && setupPaths.value.length > 0 && setupPaths.value.every((c) => setupFiles.get(c.path)?.blob === c.newBlob && setupFiles.get(c.path)?.mode === c.newMode)) {
+        const named = setupPaths.value.map((c) => c.path);
+        const said = `Setup wrote ${named.slice(0, 5).join(", ")}${named.length > 5 ? ` and ${named.length - 5} more` : ""}; they are not in the commit.`;
+        if (treeAnswered(item, full.value, INCLUDE_SETUP.id)) {
+          const unread = await recordTree(ctx, worktree, full.value, fail);
+          if (unread !== undefined) return unread;
+          const included = await commitTree(full.value);
+          if (!included.ok) return fail(`Cannot commit: ${included.error.message}`);
+          return done(included.value);
+        }
+        if (!treeAnswered(item, full.value, LEAVE_SETUP.id)) {
+          append(item.id, [decision("tamper", undefined, [INCLUDE_SETUP, LEAVE_SETUP], `The item made no changes of its own. ${said}`, { tree: full.value })]);
+          return WAIT;
+        }
+        append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`The item made no changes, so there is nothing to commit. ${said}`), change: { files: 0 } }]);
+        return WAIT;
+      }
       append(item.id, [{ type: "item_ended", outcome: "done", detail: "The item made no changes, so there is nothing to commit.", change: { files: 0 } }]);
       return WAIT;
     }

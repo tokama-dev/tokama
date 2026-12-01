@@ -19,8 +19,9 @@ import { cutText, scrubPaths } from "../../kernel/text/index.js";
 import type { Repo } from "../config/index.js";
 import { sharedGitHashes, sharedGitSettings, type GitSetting, type TamperChange } from "../integrity/index.js";
 import type { ItemStore } from "../items/index.js";
-import { digestOf, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
+import { digestOf, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { branchRef } from "./moved-refs.js";
+import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
 import { discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, readCopyPath, removeItemFolder, removeReadCopy, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
 
 export interface FinishDeps {
@@ -64,7 +65,7 @@ export const GIT_SETTINGS_FILE = "baseline-git.json";
 const VALUE_MAX = 160;
 const CHANGES_MAX = 30;
 
-type GitSettings = { readonly settings: readonly GitSetting[]; readonly hooks: Readonly<Record<string, string>> };
+export type GitSettings = { readonly settings: readonly GitSetting[]; readonly hooks: Readonly<Record<string, string>> };
 interface SteeringRefusal {
   readonly detail: string;
   readonly reason?: FinishRefusal;
@@ -126,13 +127,13 @@ export function describeGitChanges(changed: readonly TamperChange[], before: Git
   return out.length > CHANGES_MAX ? [...out.slice(0, CHANGES_MAX - 1), { what: `and ${out.length - CHANGES_MAX + 1} more changes` }] : out;
 }
 
-/**
- * The entries of the shared git dir: its config, info files and hooks. They steer a merge and a
- * push in the engineer's checkout as much as Tokama's own calls; the worktree's own entries are
- * left out, since the worktree may be gone by now.
- */
-const shared = (entries: readonly SteeringEntry[]) =>
-  entries.filter((e) => e.area === "git" && e.category === "git" && e.path !== "HEAD" && !e.path.startsWith("worktrees/") && !e.path.startsWith("refs/"));
+/** A listed change with this machine's folders and any password in a URL taken out, so it can be written to the log. */
+export function scrubGitChanges(changes: readonly GitChange[], repo: Repo): GitChange[] {
+  const roots: [string, string][] = [[repo.path, `<repo ${repo.id}>`], [tmpdir(), "<tmp>"], [homedir(), "~"]];
+  const clean = (text: string) => scrubPaths(withoutUserInfo(text), { roots });
+  return changes.map((c) => ({ what: c.what, ...(c.before !== undefined && { before: clean(c.before) }), ...(c.after !== undefined && { after: clean(c.after) }) }));
+}
+
 const LABEL: Record<FinishAction, string> = { merge: "Merge", pull_request: "Open PR", discard: "Discard" };
 
 export function createFinisher(deps: FinishDeps): Finisher {
@@ -211,14 +212,20 @@ export function createFinisher(deps: FinishDeps): Finisher {
     }
     const hashes = await sharedGitHashes(git, repo.path);
     if (!hashes.ok) return { detail: `Cannot read the repo's git config and hooks: ${hashes.error.message}` };
-    const now = shared(steeringEntries(hashes.value, worktree.branch));
-    const changed = steeringChanges(shared(baseline.entries), now);
+    const now = sharedEntries(steeringEntries(hashes.value, worktree.branch));
+    const changed = steeringChanges(sharedEntries(baseline.entries), now);
     if (changed.length === 0) return undefined;
     const settings = await sharedGitSettings(git, repo.path);
+    const changes = describeGitChanges(changed, baseline.settings, settings.ok ? settings.value : undefined);
+    // What the repo's own setup command changed when the item started is among them: said, so it is not taken for the agent's.
+    // Only a change with the same value counts: the agent that sets the same key to another value, or rewrites a hook setup wrote, made that change itself.
+    const key = (c: GitChange) => JSON.stringify([c.what, c.before, c.after]);
+    const bySetup = new Set(item.setupWrote?.git.map(key));
+    const setupMade = scrubGitChanges(changes, repo).filter((c) => bySetup.has(key(c))).length;
     return {
-      detail: "The repo's git config or hooks changed since the item started (a step's install can do this, for example husky). Tokama merges or pushes only with the ones it started with, or with changes you say you made.",
+      detail: `The repo's git config or hooks changed since the item started (a step's install can do this, for example husky). Tokama merges or pushes only with the ones it started with, or with changes you say you made.${setupMade === 0 ? "" : ` The repo's setup command made ${setupMade === changes.length ? "all of them" : `${setupMade} of them`} when the item started.`}`,
       reason: "steering_changed",
-      changes: describeGitChanges(changed, baseline.settings, settings.ok ? settings.value : undefined),
+      changes,
       gitDigest: digestOf(now),
     };
   };
@@ -233,7 +240,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
       action,
       detail: scrub(detail, repo),
       ...(reason !== undefined && { reason }),
-      ...(extra.changes !== undefined && { changes: extra.changes.map((c) => ({ what: c.what, ...(c.before !== undefined && { before: scrub(c.before, repo) }), ...(c.after !== undefined && { after: scrub(c.after, repo) }) })) }),
+      ...(extra.changes !== undefined && { changes: scrubGitChanges(extra.changes, repo) }),
       ...(extra.gitDigest !== undefined && { gitDigest: extra.gitDigest }),
     });
     if (action !== "discard") {
@@ -247,7 +254,8 @@ export function createFinisher(deps: FinishDeps): Finisher {
     }
     switch (action) {
       case "merge": {
-        const write = () => mergeItem(git, repo, worktree, { id: item.id, title: item.title, commit: commit! });
+        const setupFiles = await readSetupFiles(join(store.itemDir(item.id), SETUP_FILES_FILE), (text) => deps.log?.(`item ${item.id}: ${text}`));
+        const write = () => mergeItem(git, repo, worktree, { id: item.id, title: item.title, commit: commit! }, setupFiles);
         const merged = await deps.aroundRefs(repo.path, [branchRef(repo.baseBranch), branchRef(worktree.branch)], write);
         if (!merged.ok) return failed(merged.error.message, merged.error.reason);
         const { detail } = merged.value;
@@ -371,10 +379,10 @@ export function createFinisher(deps: FinishDeps): Finisher {
       const [baseline, hashes, settings] = await Promise.all([loadBaseline(item), sharedGitHashes(git, repo.path), sharedGitSettings(git, repo.path)]);
       if (baseline === undefined) return fail("invalid_state", "Tokama has no readable record of the item's baseline.");
       if (!hashes.ok || !settings.ok) return fail("invalid_state", `Cannot read the repo's git config and hooks: ${(hashes.ok ? (settings as { error: { message: string } }).error : hashes.error).message}`);
-      const now = shared(steeringEntries(hashes.value, recorded.branch));
+      const now = sharedEntries(steeringEntries(hashes.value, recorded.branch));
       // What the engineer saw is what they accept: a later change is listed first.
       if (digestOf(now) !== failure.gitDigest) return fail("stale_decision", "The git config or hooks changed again since Tokama listed them. Try the action again to see what changed.");
-      const sharedKeys = new Set(shared(baseline.entries).map((e) => e.key));
+      const sharedKeys = new Set(sharedEntries(baseline.entries).map((e) => e.key));
       const entries = [...baseline.entries.filter((e) => !sharedKeys.has(e.key)), ...now].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
       const digest = digestOf(entries);
       const dir = store.itemDir(itemId);

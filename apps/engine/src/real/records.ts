@@ -197,6 +197,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     ...(outcome && { outcome }),
     ...(change !== undefined && { change }),
     ...(risk !== undefined && { risk }),
+    ...(item.setupWrote !== undefined && { setupWrote: item.setupWrote }),
     ...(finish !== undefined && { finish }),
     ...(onDisk !== undefined && { onDisk }),
   } satisfies ItemRecord;

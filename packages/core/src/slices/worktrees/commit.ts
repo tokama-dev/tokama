@@ -96,13 +96,15 @@ async function absentPaths(worktreePath: string, flaggedAtStart: ReadonlySet<str
  * On Linux it first removes the placeholders a killed sandboxed call left behind. `flaggedAtStart`
  * is the set of paths that `indexBits` listed when the item started; those with no file now stay in
  * the tree as the base commit has them. A flagged path that has a file now is staged like any other
- * path, so no refusal is needed for it.
+ * path, so no refusal is needed for it. `setupFiles` are the files the repo's setup command wrote at
+ * Start: those still as setup left them are put back to the base commit's in the tree.
  */
 export async function stageItem(
   git: Git,
   worktreePath: string,
   baseCommit: string,
   flaggedAtStart: ReadonlySet<string> = new Set(),
+  setupFiles: ReadonlyMap<string, SetupFile> = new Map(),
 ): Promise<Result<string, CommitError>> {
   await removeSandboxPlaceholders(git, worktreePath);
   // `add -A` would record a new repo inside the worktree (git lists it as an untracked folder) as a
@@ -113,7 +115,32 @@ export async function stageItem(
   if (staged.value.kind === "embedded") {
     return err({ reason: "embedded-repo", message: `the worktree has a new repo inside it (${staged.value.paths.join(", ")}): remove it or ignore it` });
   }
-  return ok(staged.value.tree);
+  return withoutSetupFiles(git, worktreePath, baseCommit, staged.value.tree, setupFiles);
+}
+
+/** A file the repo's setup command wrote at Start: its mode and blob then (null blob: it removed the file). */
+export interface SetupFile {
+  readonly mode: string;
+  readonly blob: string | null;
+}
+
+/**
+ * The tree with the files setup wrote taken back to the base commit's, so they are not the item's
+ * change. A path counts as setup's only while the tree still has exactly what setup left there:
+ * a file the agent edited since, or that a later setup run wrote differently because the agent
+ * changed what it installs from, stays in the change.
+ */
+async function withoutSetupFiles(git: Git, worktreePath: string, baseCommit: string, tree: string, setupFiles: ReadonlyMap<string, SetupFile>): Promise<Result<string, CommitError>> {
+  if (setupFiles.size === 0) return ok(tree);
+  const changes = await git.diffTreeRaw(worktreePath, baseCommit, tree);
+  if (!changes.ok) return gitFailure(changes.error);
+  const theirs = changes.value.filter((c) => {
+    const wrote = setupFiles.get(c.path);
+    return wrote !== undefined && wrote.blob === c.newBlob && wrote.mode === c.newMode;
+  });
+  if (theirs.length === 0) return ok(tree);
+  const undone = await git.undoChanges(worktreePath, tree, theirs);
+  return undone.ok ? ok(undone.value) : gitFailure(undone.error);
 }
 
 /**

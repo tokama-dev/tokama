@@ -84,6 +84,17 @@ export const GitChangeSchema = z.strictObject({
   after: z.string().max(300).optional(),
 });
 
+/**
+ * What the repo's own setup command did at Start, reported and never counted as the agent's work:
+ * the files it wrote (kept out of the change, its flags and its risk; `moreFiles` past the first
+ * 30) and the shared git config or hooks it changed (the same listing Finish shows).
+ */
+export const SetupWroteSchema = z.strictObject({
+  files: z.array(z.string().min(1).max(300)).max(30),
+  moreFiles: z.int().positive().optional(),
+  git: z.array(GitChangeSchema).max(30),
+});
+
 /** A remote URL as Tokama records it: no spaces or control characters, no password in it. */
 export const PushUrlSchema = z
   .string()
@@ -545,6 +556,8 @@ export const ItemRecordSchema = z.strictObject({
   change: ChangeSummarySchema.optional(),
   /** Rated from the change and the item's checks and reviews, each time it is read; absent when nothing was changed. */
   risk: RiskSchema.optional(),
+  /** What the repo's setup command wrote and changed at Start; absent when it did neither. */
+  setupWrote: SetupWroteSchema.optional(),
   /** A done item's worktree and what was done with it. Present once a done item has a worktree. */
   finish: z
     .strictObject({
@@ -600,6 +613,7 @@ export type DecisionKind = z.output<typeof DecisionKindSchema>;
 export type FinishAction = z.output<typeof FinishActionSchema>;
 export type FinishRefusal = z.output<typeof FinishRefusalSchema>;
 export type GitChange = z.output<typeof GitChangeSchema>;
+export type SetupWrote = z.output<typeof SetupWroteSchema>;
 export type ItemOutcome = z.output<typeof ItemOutcomeSchema>;
 export type AttemptResult = z.output<typeof AttemptResultSchema>;
 export type RunFailure = z.output<typeof RunFailureSchema>;

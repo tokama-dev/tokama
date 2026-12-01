@@ -32,7 +32,7 @@ export const MARKS = {
 } as const;
 
 export interface ResultRow {
-  readonly key: "read" | "checked" | "reviewed" | "changed" | "sent" | "risk" | "ran";
+  readonly key: "read" | "checked" | "reviewed" | "changed" | "setup" | "sent" | "risk" | "ran";
   readonly label: string;
   readonly mark?: Mark;
   readonly text: string;
@@ -318,6 +318,29 @@ function changedRow(item: ItemRecord, described: boolean): ResultRow | undefined
   return { key: "changed", label, text: [changeText(change), ...parts, ...discarded].join(" · ") };
 }
 
+/**
+ * What the repo's own setup command did at Start: the files it wrote, which are not counted in
+ * the change, its flags or its risk, and the shared git config or hooks it changed. A setup that
+ * did neither has no row.
+ */
+export function setupRow(item: Pick<ItemRecord, "setupWrote">): ResultRow | undefined {
+  const wrote = item.setupWrote;
+  if (wrote === undefined) return undefined;
+  const count = wrote.files.length + (wrote.moreFiles ?? 0);
+  const named = wrote.moreFiles === undefined ? list.format(wrote.files) : `${wrote.files.join(", ")} and ${wrote.moreFiles} more`;
+  const gitLines = wrote.git.map((change) => {
+    const values = change.before !== undefined && change.after !== undefined ? `${change.before} → ${change.after}` : change.after !== undefined ? `→ ${change.after}` : change.before !== undefined ? `was ${change.before}` : "";
+    return `Changed git config or hooks: ${change.what}${values === "" ? "" : ` ${values}`}`;
+  });
+  return {
+    key: "setup",
+    label: "Setup",
+    text: count > 0 ? `Wrote ${count === 1 ? "1 file" : `${count} files`} (${named}) · counted in the change only where the agent changed it too` : "Changed the repo's git config or hooks · not the agent's work",
+    ...(gitLines.length > 0 && { repoLines: gitLines }),
+    help: "The repo's own setup command ran before the agent. What it wrote is reported here and is not counted as the agent's work, unless the agent changed the same file afterwards. What it changed in git's config or hooks is listed as setup's.",
+  };
+}
+
 /** How far to trust the change: low, or high or not rated with their reasons. An item that changed nothing has no row. */
 export function riskRow(item: Pick<ItemRecord, "risk" | "change">): ResultRow | undefined {
   const words = riskWords(item);
@@ -376,6 +399,6 @@ export function resultView(item: ItemRecord, setup: Setup | undefined): ResultVi
     // What an item that did not finish says is what its agent wrote, not the first lines of its output.
     words: failure !== undefined && !(words?.kind === "said") ? undefined : words,
     reviewer: reviewer !== undefined && words?.kind === "said" && words.stepIndex === reviewer.stepIndex ? undefined : reviewer,
-    rows: [readRow(item), checkedRow(item, setup, described), reviewedRow(item, setup, described), changedRow(item, described), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),
+    rows: [readRow(item), checkedRow(item, setup, described), reviewedRow(item, setup, described), changedRow(item, described), setupRow(item), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),
   };
 }

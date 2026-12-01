@@ -372,6 +372,7 @@ export {
   type FinishAction,
   type FinishRefusal,
   type GitChange,
+  type SetupWrote,
   type EventMessage,
   type HandshakeReply,
   type HelloMessage,

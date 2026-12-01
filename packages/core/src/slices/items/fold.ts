@@ -151,6 +151,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (worktree === undefined) return fail(`the item has no worktree for ${event.repoId}`);
       if (worktree.protectedDigest !== undefined) return fail(`the worktree for ${event.repoId} already has a baseline`);
       worktree.protectedDigest = event.protectedDigest;
+      if (event.setup !== undefined) next.setupWrote = event.setup;
       break;
     }
 
