@@ -48,6 +48,21 @@ describe("cutText", () => {
     expect(cutText("abécd", 5, { keep: "tail" })).toBe("…écd");
   });
 
+  it("cuts after a whole word with words: true, and never past max", () => {
+    // Room for 9 units: "Fix the bu" would be cut in the word "bug".
+    expect(cutText("Fix the bug in the parser", 10)).toBe("Fix the b…");
+    expect(cutText("Fix the bug in the parser", 10, { words: true })).toBe("Fix the…");
+    // A cut that already falls between words stays.
+    expect(cutText("Fix the bug in the parser", 9, { words: true })).toBe("Fix the…");
+    expect(cutText("Fix the bug in the parser", 4, { words: true })).toBe("Fix…");
+    expect(cutText("Fix the bug", 11, { words: true })).toBe("Fix the bug");
+  });
+
+  it("with words: true, cuts a path after a slash, and keeps the cut when a word break would lose more than half", () => {
+    expect(cutText("src/renderer/drawer/SaidNotes.tsx", 22, { words: true })).toBe("src/renderer/drawer/…");
+    expect(cutText("extraordinarilylongword and more", 10, { words: true })).toBe("extraordi…");
+  });
+
   it("never leaves a lone surrogate, at either end", () => {
     const text = "x\u{1F600}y\u{1F601}z\u{1F602}".repeat(7);
     for (let max = 1; max <= text.length; max++) {

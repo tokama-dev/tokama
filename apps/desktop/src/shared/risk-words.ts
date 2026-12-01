@@ -95,6 +95,33 @@ function reasonText(reason: RiskReason, change: ChangeSummary | undefined): stri
   }
 }
 
+/** What a no-review reason names besides the missing review: "changes dependencies", "more than 150 changed lines". */
+function reviewCause(reason: RiskReason, change: ChangeSummary | undefined): string | undefined {
+  switch (reason) {
+    case "no_review_sensitive":
+      return `changes ${sensitiveText(change)}`;
+    case "no_review_large":
+      return "more than 150 changed lines";
+    case "no_review_last_attempt":
+      return "the checks passed only on the last allowed attempt";
+    case "flagged_no_review":
+      return raisingText(change);
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The reasons in full, in the order given. Reasons that each end in "no second agent reviewed"
+ * become one, at the place of the first: "changes dependencies, more than 150 changed lines and no second agent reviewed".
+ */
+function reasonsText(reasons: readonly RiskReason[], change: ChangeSummary | undefined): string[] {
+  const causes = reasons.flatMap((reason) => reviewCause(reason, change) ?? []);
+  if (causes.length < 2) return reasons.map((reason) => reasonText(reason, change));
+  const merged = list.format([...causes, "no second agent reviewed"]);
+  return reasons.flatMap((reason) => (reviewCause(reason, change) === undefined ? [reasonText(reason, change)] : reason === reasons.find((r) => reviewCause(r, change) !== undefined) ? [merged] : []));
+}
+
 /** A reason in a few words, for a row and a banner. */
 function shortReason(reason: RiskReason, change: ChangeSummary | undefined): string {
   switch (reason) {
@@ -137,7 +164,7 @@ export interface RiskWords {
 export function riskWords(item: ChangeItem & Pick<ItemRecord, "risk">): RiskWords | undefined {
   const { risk, change } = item;
   if (risk === undefined) return undefined;
-  const reasons = risk.reasons.map((reason) => reasonText(reason, change));
+  const reasons = reasonsText(risk.reasons, change);
   return {
     level: risk.level,
     word: risk.level === "low" ? "Low" : risk.level === "high" ? "High" : "Not rated",

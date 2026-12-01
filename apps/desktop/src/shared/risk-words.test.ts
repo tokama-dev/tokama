@@ -71,19 +71,27 @@ describe("riskWords", () => {
     expect(words.first).toBe("no checks ran");
   });
 
+  it("says \"no second agent reviewed\" once when two reasons share it", () => {
+    const words = riskWords(rated({ level: "high", reasons: ["no_checks", "no_review_sensitive", "no_review_large"] }, DEPENDENCIES))!;
+    expect(words.shown).toEqual(["no checks ran on these changes", "changes dependencies, more than 150 changed lines, and no second agent reviewed"]);
+    expect(words.more).toEqual([]);
+  });
+
   it("says every reason in words", () => {
     const reasons = ["no_checks", "review_asked_changes", "no_review_sensitive", "no_review_large", "no_review_last_attempt", "flagged_no_review", "flagged_reviewed", "very_large"] as const;
     const words = riskWords(rated({ level: "high", reasons: [...reasons] }, DEPENDENCIES))!;
+    // The reasons that end in "no second agent reviewed" are one, said once.
     expect([...words.shown, ...words.more]).toEqual([
       "no checks ran on these changes",
       "the last review asked for changes",
-      "changes dependencies and no second agent reviewed",
-      "more than 150 changed lines and no second agent reviewed",
-      "the checks passed only on the last allowed attempt and no second agent reviewed",
-      "flagged changes, with no second agent's review",
+      "changes dependencies, more than 150 changed lines, the checks passed only on the last allowed attempt, flagged changes, and no second agent reviewed",
       "Reviewer approved; flags not cleared by review",
       "more than 30 files or 800 changed lines",
     ]);
+    for (const reason of ["no_review_sensitive", "no_review_large", "no_review_last_attempt"] as const) {
+      expect(riskWords(rated({ level: "high", reasons: [reason] }, DEPENDENCIES))!.shown[0]).toMatch(/ and no second agent reviewed$/);
+    }
+    expect(riskWords(rated({ level: "high", reasons: ["flagged_no_review"] }, DEPENDENCIES))!.shown).toEqual(["flagged changes, with no second agent's review"]);
     expect(reasons.map((reason) => riskWords(rated({ level: "high", reasons: [reason] }, DEPENDENCIES))?.first)).toEqual([
       "no checks ran",
       "review asked for changes",

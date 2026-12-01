@@ -25,9 +25,12 @@ import {
   type ReachKind,
   type ReviewSaid,
 } from "../../kernel/schemas/index.js";
-import { cutText } from "../../kernel/text/index.js";
+import { cutText as cutTextAt } from "../../kernel/text/index.js";
 import { type BlockKind, extraLabelOf, isBlockLine, labelOf, plain, type ExtraLabel } from "./headline.js";
 import { parseVerdict, VERDICT_START } from "./verdict.js";
+
+/** Every text of a summary is cut after a whole word, so a headline or a path never ends in half a word. */
+const cutText = (text: string, max: number): string => cutTextAt(text, max, { words: true });
 
 /** First lines shown for a step without a verdict format; a verdict step that broke it shows more. */
 const PLAIN_LINES = 2;

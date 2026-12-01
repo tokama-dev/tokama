@@ -72,7 +72,7 @@ describe("a done row's third line", () => {
   it("tags a must-read with its read time, and never shortens its headline in the data", async () => {
     const long = "A design with three choices: " + "x".repeat(110);
     await render([withSaid(said(long, { readMinutes: 6, points: ["a"] }))]);
-    expect(third()?.querySelector(".pl-said-tag")?.textContent).toBe("read · 6 min");
+    expect(third()?.querySelector(".pl-said-tag")?.textContent).toBe("6 min read");
     expect(third()?.querySelector(".pl-said-text")?.textContent).toBe(long);
   });
 

@@ -59,7 +59,7 @@ export interface SaidWords {
   readonly points: readonly string[];
   /** Points the agent wrote past the ones carried. */
   readonly morePoints: number;
-  /** A must-read: "read · 6 min". The card then offers the reader and does not shorten anything. */
+  /** A must-read: "6 min read". The card then offers the reader and does not shorten anything. */
   readonly read: string | undefined;
   /** The size of the output ("2.4 KB") when there is more than the card shows. */
   readonly more: string | undefined;

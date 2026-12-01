@@ -94,7 +94,8 @@ export const TEXT = {
 
   line: "Setup done",
   /** `what` is the workflow's name ("Quick change"), or "work" when the item is not known yet. */
-  lineText: (what: string) => `Your first ${what} is running. When it finishes, you choose: merge it, open a PR or discard it. This list is under`,
+  lineText: (what: string, state: "queued" | "running" | "needs_you") =>
+    `Your first ${what} ${state === "needs_you" ? "is waiting for you" : state === "queued" ? "is queued" : "is running"}. When it finishes, you choose: merge it, open a PR or discard it. This list is under`,
   lineWork: "work",
   closeLine: "Close",
   lineHelp: "Help › Get started",

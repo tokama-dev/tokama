@@ -162,11 +162,20 @@ describe("parseHeadline", () => {
     ["a quote mark", "> HEADLINE: Fixed it.\n> POINT: One thing.", "Fixed it.", ["One thing."]],
     ["bold around the label", "**HEADLINE:** Fixed it.\n**POINT**: One thing.", "Fixed it.", ["One thing."]],
     ["bold and code in the value", "HEADLINE: **Fixed** `it`.\nPOINT: ## One   thing.", "Fixed it.", ["One thing."]],
-    ["control and invisible characters", "HEADLINE: Fi\u001b[31mxed‮ it.​\nPOINT: One\tthing.", "Fi [31mxed it.", ["One thing."]],
-    ["a line separator in the value", "HEADLINE: Fixed it.\nPOINT: One thing.", "Fixed it.", ["One thing."]],
+    ["control and invisible characters", "HEADLINE: Fi\u001b[31mxed‮ it.​\nPOINT: One\tthing.", "Fixed it.", ["One thing."]],    ["a line separator in the value", "HEADLINE: Fixed it.\nPOINT: One thing.", "Fixed it.", ["One thing."]],
     ["Windows line ends", "HEADLINE: Fixed it.\r\nPOINT: One thing.\r\n", "Fixed it.", ["One thing."]],
   ])("reads a block written with %s", (_label, text, headline, points) => {
     expect(parseHeadline(text)).toMatchObject({ source: "headline", headline, points });
+  });
+
+  it("cuts a long headline after a whole word, not inside one", () => {
+    const parsed = parseHeadline(`HEADLINE: ${"alpha ".repeat(40)}`);
+    expect(parsed?.headline).toMatch(/^(alpha )+alpha…$/);
+    expect(parsed?.headline.length).toBeLessThanOrEqual(140);
+  });
+
+  it("drops terminal escape codes from the first lines of a reply with no headline", () => {
+    expect(parseHeadline("\u001b[32mDone.\u001b[0m The typo is fixed.\n\u001b[1mSecond\u001b[0m line.")).toMatchObject({ source: "first_lines", headline: "Done. The typo is fixed.", points: ["Second line."] });
   });
 
   it("takes the last HEADLINE of the last 30 lines, and only the points after it", () => {

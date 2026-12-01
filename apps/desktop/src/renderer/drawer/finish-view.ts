@@ -113,7 +113,7 @@ const withTime = (text: string, at: number | undefined): string => (at === undef
 /** Why Open PR is off: nowhere to push, or gh missing or logged out. */
 function prOff(item: Pick<ItemRecord, "finish">, setup: Setup | undefined): { readonly why: string; readonly status: Rich; readonly recheck: boolean } | undefined {
   if (item.finish?.pushTarget === undefined) {
-    return { why: "The repo had no GitHub remote named origin when the item started.", status: [`${FAIL} no origin · add one with `, { code: "git remote add origin …" }, " for the next item"], recheck: false };
+    return { why: "The repo had no GitHub remote named origin when the item started.", status: ["The repo has no remote, which is fine for local work. To open PRs from the next item, add one with ", { code: "git remote add origin …" }], recheck: false };
   }
   const gh = setup?.health.gh;
   if (gh !== undefined && !gh.installed) return { why: "Needs the GitHub CLI (gh). It was not found on your PATH.", status: [`${FAIL} gh not found · install it from cli.github.com`], recheck: true };

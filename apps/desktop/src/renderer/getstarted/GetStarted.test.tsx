@@ -207,6 +207,13 @@ describe("SetupDoneLine", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("says the first item waits for you or is queued, not that it runs", () => {
+    act(() => root.render(<SetupDoneLine workflow="Quick change" state="needs_you" onClose={() => undefined} />));
+    expect(text(".gs-line-text")).toContain("Your first Quick change is waiting for you. When it finishes");
+    act(() => root.render(<SetupDoneLine workflow="Quick change" state="queued" onClose={() => undefined} />));
+    expect(text(".gs-line-text")).toContain("Your first Quick change is queued.");
+  });
+
   it("names work in general while the first item is not known", () => {
     act(() => root.render(<SetupDoneLine workflow={undefined} onClose={() => undefined} />));
     expect(text(".gs-line-text")).toContain("Your first work is running.");

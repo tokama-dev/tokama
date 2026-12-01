@@ -45,7 +45,7 @@ const shortRef = (ref: string) => ref.replace(/^refs\/heads\//, "");
 /** The merge commit's message: `Merge tokama/<id>: <title>` plus the `Tokama-Item` trailer. */
 export function mergeMessage(itemId: ItemId, branch: string, title: string): string {
   const oneLine = title.replace(/[\s\p{Cc}]+/gu, " ").trim();
-  const subject = cutText(oneLine, SUBJECT_MAX);
+  const subject = cutText(oneLine, SUBJECT_MAX, { words: true });
   return `Merge ${branch}${subject === "" ? "" : `: ${subject}`}\n\nTokama-Item: ${itemId}\n`;
 }
 

@@ -9,6 +9,7 @@ import { type FindingsView, type ReviewView, approvedWithMustLine } from "../../
 import { Button } from "../ui/Button.js";
 import { Inline } from "../ui/Markdown.js";
 import { ChevronIcon } from "../ui/icons.js";
+import { PathText } from "../ui/PathText.js";
 import { markOf, StatusMark } from "../ui/status.js";
 
 const TEXT = {
@@ -40,12 +41,12 @@ export function NoteRows({ rows, className, placed }: { readonly rows: readonly 
           {row.where !== undefined && (
             <code className="sn-where mono">
               {placed?.[index] === undefined ? (
-                row.where
+                <PathText path={row.where} />
               ) : (
                 <>
                   <span className="sn-repo">{placed[index].repoId}</span>
                   {" · "}
-                  {placed[index].rest}
+                  <PathText path={placed[index].rest} />
                 </>
               )}
             </code>

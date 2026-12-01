@@ -33,6 +33,11 @@ describe("commitMessage", () => {
     expect(commitMessage(ID, "", "  \n \n")).toBe(`tokama: ${ID}\n\n${trailer}`);
   });
 
+  it("cuts a long subject after a whole word", () => {
+    const title = "Make the receipt total include the delivery fee when the order ships to another country";
+    expect(subjectOf(commitMessage(ID, title, "x"))).toBe("tokama: Make the receipt total include the delivery fee when the order…");
+  });
+
   it("cuts on a character boundary: never inside a surrogate pair or a combining sequence", () => {
     // 62 letters leave room for one more UTF-16 unit before the ellipsis.
     const pair = commitMessage(ID, `${"a".repeat(62)}\u{1F600}\u{1F600}\u{1F600}`, "x");

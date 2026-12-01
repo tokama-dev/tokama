@@ -360,7 +360,7 @@ function cut(text: string): string {
 /** The first line of the text, on one line, as the item's title. */
 export function titleFrom(text: string): string {
   const line = text.split(/\r?\n/).find((l) => l.trim() !== "")?.replace(/[\s\p{Cc}]+/gu, " ").trim() ?? "Untitled";
-  return cutText(line, TITLE_MAX);
+  return cutText(line, TITLE_MAX, { words: true });
 }
 
 /** What git has no author for, in words for the engineer: the first line is the question, the rest says what to do. */

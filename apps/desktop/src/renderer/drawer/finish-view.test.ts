@@ -160,6 +160,8 @@ describe("finishView: the offer", () => {
     expect([flat(out.text), flat(out.off!.status)]).toEqual(["gh is installed but not logged in.", "✕ logged out · run gh auth login in a terminal"]);
     const noOrigin = pr(withFinish({ pushTarget: undefined }), setup);
     expect([flat(noOrigin.text), noOrigin.off!.recheck]).toEqual(["The repo had no GitHub remote named origin when the item started.", false]);
+    // A repo with no remote on purpose is not a failure: no ✕ mark.
+    expect(flat(noOrigin.off!.status)).toBe("The repo has no remote, which is fine for local work. To open PRs from the next item, add one with git remote add origin …");
     // A workflow that sends nothing to a cloud AI does not turn Open PR off.
     const local = pr({ ...finishable, privacy: "local_only" }, setup);
     expect([local.off, local.button.disabled]).toEqual([undefined, false]);
