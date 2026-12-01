@@ -27,6 +27,14 @@ describe("Claude Code stream parser", () => {
     expect(events).toContainEqual({ type: "tool_call", id: "call_va0yxsz1", name: "Bash", kind: "command", input: { command: "python3 hello.py" } });
   });
 
+  it("hands over exit code 0 and the error text of a piped command whose first part failed, which the log's failure rule reads", () => {
+    const { events } = parse([
+      line({ type: "assistant", message: { id: "m1", role: "assistant", content: [{ type: "tool_use", id: "call_pipe", name: "Bash", input: { command: "cat missing.txt | head -5" } }] } }),
+      line({ type: "user", message: { role: "user", content: [{ tool_use_id: "call_pipe", type: "tool_result", content: "cat: missing.txt: No such file or directory", is_error: false }] } }),
+    ]);
+    expect(events.at(-1)).toEqual({ type: "tool_result", id: "call_pipe", isError: false, exitCode: 0, output: "cat: missing.txt: No such file or directory" });
+  });
+
   it("keeps the session id and sums tokens by type from modelUsage", () => {
     const { state } = parse(fixture("success"));
     expect(state.sessionId).toBe("d4bc8b9c-641c-40df-bc38-952463fb9366");

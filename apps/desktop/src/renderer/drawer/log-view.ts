@@ -69,7 +69,8 @@ const linesOf = (text: string): string[] => (text === "" ? [] : text.split("\n")
 
 /** The words under a command's output: "exit 0 · 6.1 s". */
 function endFacts(line: LogLine): string {
-  const exit = line.exitCode === undefined ? undefined : line.exitCode === null ? "stopped" : `exit ${line.exitCode}`;
+  // An error row with exit 0 is a command with several parts, one of which wrote an error line.
+  const exit = line.exitCode === undefined ? undefined : line.exitCode === null ? "stopped" : line.kind === "error" && line.exitCode === 0 ? "exit 0, but a part of it wrote an error" : `exit ${line.exitCode}`;
   return [exit, line.durationMs === undefined ? undefined : tookText(line.durationMs)].filter((part): part is string => part !== undefined).join(" · ");
 }
 

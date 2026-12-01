@@ -35,6 +35,11 @@ describe("rowsOf", () => {
     expect(stopped?.end?.facts).toBe("stopped");
   });
 
+  it("says why an error row with exit 0 is an error", () => {
+    const [, failed] = rowsOf([attempt([line(1, "run", "cat x | tee y"), line(2, "error", "cat: x: No such file or directory", { of: 1, exitCode: 0, durationMs: 400 })])], T, none);
+    expect(failed?.end?.facts).toBe("exit 0, but a part of it wrote an error · 0.4 s");
+  });
+
   it("says how long a command that has not ended has run, only while its attempt runs", () => {
     const run = [line(1, "run", "pnpm test")];
     expect(rowsOf([attempt(run, { running: true })], T + 65_000, none)[0]?.runningFor).toBe("1 m 04 s");

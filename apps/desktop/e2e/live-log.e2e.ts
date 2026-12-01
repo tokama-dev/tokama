@@ -158,6 +158,9 @@ const working = (): AgentRuntime => ({
     yield { type: "tool_result", id: "c1", isError: true, exitCode: 1, output: OUTPUT, more: 3 };
     yield { type: "tool_call", id: "c2", name: "Bash", kind: "command", input: { command: "pnpm test" } };
     yield { type: "tool_result", id: "c2", isError: false, exitCode: 0, output: "2 passed" };
+    // A piped command exits with the code of its last part: this one failed and still says 0.
+    yield { type: "tool_call", id: "c3", name: "Bash", kind: "command", input: { command: "cat missing.txt 2>&1 | tee /dev/null" } };
+    yield { type: "tool_result", id: "c3", isError: false, exitCode: 0, output: "cat: missing.txt: No such file or directory" };
     yield { type: "text", text: "\u001b[32mDone.\u001b[0m The <b>typo</b> is fixed." };
     yield { type: "end", outcome: "completed", usage: NO_TOKENS };
   },
@@ -214,7 +217,7 @@ flow(
     await openRow(page, REAL);
     const panel = drawer(page);
     const ran = panel.getByRole("region", { name: "What ran" });
-    await expect.poll(() => ran.locator(".how-line").innerText(), { message: "the What ran line" }).toBe("2 commands · 1 file changed · 1 error · Open the log →");
+    await expect.poll(() => ran.locator(".how-line").innerText(), { message: "the What ran line" }).toBe("3 commands · 1 file changed · 2 errors · Open the log →");
     await screenshot("live-log-real-result-card", ran);
 
     await ran.getByRole("button", { name: "Open the log →" }).click();
@@ -222,7 +225,14 @@ flow(
     await expect.poll(() => log.locator(".term-row").count(), { message: "the saved lines" }).toBeGreaterThan(7);
     const words = (await log.locator(".term-word").allInnerTexts()).filter((word) => word !== "");
     expect(words.slice(0, 7)).toEqual(["tokama", "says", "read", "± edit", "$ run", "✕ error", "$ run"]);
-    expect(await log.locator('.term-row[data-tone="run"] .term-text').allInnerTexts()).toEqual(["pnpm test", "pnpm test"]);
+    expect(await log.locator('.term-row[data-tone="run"] .term-text').allInnerTexts()).toEqual(["pnpm test", "pnpm test", "cat missing.txt 2>&1 | tee /dev/null"]);
+    // The count on the card is the count of error rows in the log, the piped failure and `/dev/null` as written included.
+    expect(await log.locator('.term-row[data-tone="error"]').count()).toBe(2);
+    expect(await log.locator('.term-row[data-tone="error"]').last().locator(".term-text").innerText()).toContain("cat: missing.txt: No such file or directory");
+    // An error row with exit 0 says why; the failed `pnpm test` keeps its own exit code.
+    const notes = await log.locator(".term-note").allInnerTexts();
+    expect(notes).toContainEqual(expect.stringMatching(/exit 0, but a part of it wrote an error(?: · [\d.]+ m?s)?$/));
+    expect(notes).toContainEqual(expect.stringMatching(/exit 1(?: · [\d.]+ m?s)?/));
 
     // The failed command: its first lines, the markup as characters, the colour code gone, the rest folded.
     const failed = log.locator('.term-row[data-tone="error"]').first();
