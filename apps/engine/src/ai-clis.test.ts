@@ -1,9 +1,9 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AiCliAdapter, aiCliAdapters, type CliHealth, type ProcessRunner } from "@tokama/core";
+import { type AgentCallUsage, type AiCliAdapter, aiCliAdapters, type CliHealth, type ProcessRunner } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { aiClis, type ModelsOf, modelLists } from "./ai-clis.js";
+import { aiClis, type ModelsOf, modelLists, ownSetupTokens } from "./ai-clis.js";
 import { KNOWN } from "./real/clis.js";
 import { fakeAiCli } from "./testing/fake-ai-cli.js";
 
@@ -115,6 +115,13 @@ describe("aiClis", () => {
     expect(row).toMatchObject({ ownSetup: true, ownSetupPaths: [] });
   });
 
+  it("lists what the own setup adds, measured from the calls with and without it", async () => {
+    const calls = [...Array.from({ length: 3 }, (_, i) => call(i, true, 22_000)), ...Array.from({ length: 3 }, (_, i) => call(i + 3, false, 10_400))];
+    const [claude, codex] = (await aiClis({ clis: [READY], agents: [], env: {}, models: NO_MODELS, ownSetup: ON, calls: () => calls })).clis;
+    expect(claude).toMatchObject({ ownSetupTokens: 12_000 });
+    expect(codex).not.toHaveProperty("ownSetupTokens");
+  });
+
   it("caps the names under a CLI at the schema's limit", async () => {
     const agents = Array.from({ length: 250 }, (_, i) => ({ name: `Agent ${i}`, cliId: "claude-code" as const }));
     expect((await claudeOf([READY], {}, agents)).usedBy).toHaveLength(200);
@@ -128,6 +135,60 @@ describe("aiClis", () => {
     expect(claude).not.toHaveProperty("modelsProblem");
     expect(codex).toMatchObject({ models: [], tiers: {}, modelsProblem: "Codex CLI did not answer." });
     expect(codex).not.toHaveProperty("defaultModel");
+  });
+});
+
+/** A completed Claude Code call whose input (plain, cache read and cache write together) is `input` tokens. */
+const call = (at: number, ownSetup: boolean | undefined, input: number, outcome: AgentCallUsage["outcome"] = "completed", agentId = "builder"): AgentCallUsage => ({
+  callId: `call_${at}` as AgentCallUsage["callId"],
+  stepId: "build" as AgentCallUsage["stepId"],
+  attempt: 1,
+  agentId: agentId as AgentCallUsage["agentId"],
+  cliId: "claude-code",
+  model: "sonnet",
+  outcome,
+  startedAt: at,
+  endedAt: at + 1,
+  tokens: { input: 100, output: 50, cacheRead: input - 600, cacheWrite: 500 },
+  ...(ownSetup !== undefined && { ownSetup }),
+});
+
+describe("ownSetupTokens", () => {
+  it("is the difference of the average input, rounded to thousands", () => {
+    const calls = [call(1, true, 21_000), call(2, true, 23_000), call(3, true, 22_000), call(4, false, 10_000), call(5, false, 10_500), call(6, false, 9_500)];
+    expect(ownSetupTokens(calls, "claude-code")).toBe(12_000);
+  });
+
+  it("needs three calls on each side, and skips calls that did not complete or did not say", () => {
+    const few = [call(1, true, 22_000), call(2, true, 22_000), call(3, false, 10_000), call(4, false, 10_000), call(5, false, 10_000)];
+    expect(ownSetupTokens(few, "claude-code")).toBeUndefined();
+    const noisy = [...few, call(6, true, 22_000, "failed"), call(7, undefined, 22_000)];
+    expect(ownSetupTokens(noisy, "claude-code")).toBeUndefined();
+  });
+
+  it("is an average per call, so calls of different length move it: it is a rough figure, not the setup's size", () => {
+    // The same 10k setup is read on every turn: 2 turns make 40k of input with the setup and 20k without; 6 turns make 120k and 60k.
+    const callsOf = (turns: number) => [1, 2, 3].flatMap((at) => [call(at, true, turns * 20_000), call(at + 10, false, turns * 10_000)]);
+    expect(ownSetupTokens(callsOf(2), "claude-code")).toBe(20_000);
+    expect(ownSetupTokens(callsOf(6), "claude-code")).toBe(60_000);
+  });
+
+  it("sets calls of one agent against its own only: a big agent with the setup on and small agents with it off is no measure", () => {
+    const builderOn = [1, 2, 3].map((at) => call(at, true, 2_000_000, "completed", "builder"));
+    const askOff = [11, 12, 13].map((at) => call(at, false, 400_000, "completed", "analyst"));
+    expect(ownSetupTokens([...builderOn, ...askOff], "claude-code")).toBeUndefined();
+    // Where an agent has both sides, its own difference counts, and the mean of the agents' differences is the answer.
+    const builderOff = [21, 22, 23].map((at) => call(at, false, 1_980_000, "completed", "builder"));
+    const analystOn = [31, 32, 33].map((at) => call(at, true, 420_000, "completed", "analyst"));
+    expect(ownSetupTokens([...builderOn, ...builderOff, ...askOff, ...analystOn], "claude-code")).toBe(20_000);
+  });
+
+  it("reads the newest calls only, and says nothing when the setup added less than a thousand or nothing", () => {
+    const old = Array.from({ length: 10 }, (_, i) => call(i, true, 40_000));
+    const recent = [...Array.from({ length: 10 }, (_, i) => call(100 + i, true, 11_000)), ...Array.from({ length: 3 }, (_, i) => call(200 + i, false, 10_000))];
+    expect(ownSetupTokens([...old, ...recent], "claude-code")).toBe(1_000);
+    expect(ownSetupTokens([call(1, true, 10_300), call(2, true, 10_300), call(3, true, 10_300), call(4, false, 10_000), call(5, false, 10_000), call(6, false, 10_000)], "claude-code")).toBeUndefined();
+    expect(ownSetupTokens([call(1, true, 9_000), call(2, true, 9_000), call(3, true, 9_000), call(4, false, 10_000), call(5, false, 10_000), call(6, false, 10_000)], "claude-code")).toBeUndefined();
   });
 });
 

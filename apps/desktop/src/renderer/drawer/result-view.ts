@@ -32,7 +32,7 @@ export const MARKS = {
 } as const;
 
 export interface ResultRow {
-  readonly key: "read" | "checked" | "reviewed" | "changed" | "setup" | "sent" | "risk" | "ran";
+  readonly key: "read" | "checked" | "reviewed" | "changed" | "setup" | "sent" | "ownSetup" | "risk" | "ran";
   readonly label: string;
   readonly mark?: Mark;
   readonly text: string;
@@ -257,6 +257,16 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
   return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · "), ...(repoLines !== undefined && { repoLines }) };
 }
 
+/** Whether the agents loaded the person's own setup, when the attempts recorded it: a result under your own hooks and skills reads differently from one under the repo's setup alone. */
+function ownSetupRow(item: ItemRecord): ResultRow | undefined {
+  const recorded = item.steps.flatMap((step) => (step.attempts ?? []).flatMap((attempt) => attempt.ownSetup ?? []));
+  if (recorded.length === 0) return undefined;
+  const on = recorded.filter(Boolean).length;
+  // Some attempts on and some off: say how many, so one attempt under your setup does not read as the whole item.
+  const text = on === 0 ? "Repo setup only: your own setup was off" : on === recorded.length ? "Your own setup was on" : `Your own setup was on for ${on} of ${recorded.length} attempts`;
+  return { key: "ownSetup", label: "Agent setup", text };
+}
+
 /** The repos an item read, with the branch and commit of each; undefined for an item of one repo. */
 function readRow(item: ItemRecord): ResultRow | undefined {
   if (item.reads === undefined) return undefined;
@@ -394,11 +404,11 @@ export function unansweredQuestion(item: ItemRecord, setup: Setup | undefined): 
 
 /** The card of an item that has ended: done, failed or stopped. */
 export function resultView(item: ItemRecord, setup: Setup | undefined): ResultView {
-  if (answeredNoChange(item)) return { failure: undefined, failureMark: MARKS.fail, words: wordsOf(item, setup), heading: "Done · no change needed", rows: [...noChangeRows(item), sentRow(item, setup)] };
+  if (answeredNoChange(item)) return { failure: undefined, failureMark: MARKS.fail, words: wordsOf(item, setup), heading: "Done · no change needed", rows: [...noChangeRows(item), sentRow(item, setup), ownSetupRow(item)].filter((row) => row !== undefined) };
   // An item ended after its agent changed nothing: stopped, never done. No check ran and nothing was reviewed, so there is no Checked, Reviewed or Risk row.
   if (endedNothingChanged(item, setup) !== undefined) {
     const words = wordsOf(item, setup);
-    return { failure: item.outcome?.detail ?? "Nothing changed.", failureMark: markOf("stopped"), words: words?.kind === "said" ? words : undefined, heading: "Ended · nothing changed", rows: [...noChangeRows(item), sentRow(item, setup)] };
+    return { failure: item.outcome?.detail ?? "Nothing changed.", failureMark: markOf("stopped"), words: words?.kind === "said" ? words : undefined, heading: "Ended · nothing changed", rows: [...noChangeRows(item), sentRow(item, setup), ownSetupRow(item)].filter((row) => row !== undefined) };
   }
   // Without the workflow's own words for its steps (a record the snapshot does not describe), what a workflow lacks cannot be said.
   const described = item.steps.some((step) => step.doneWhen !== undefined);
@@ -413,6 +423,6 @@ export function resultView(item: ItemRecord, setup: Setup | undefined): ResultVi
     // What an item that did not finish says is what its agent wrote, not the first lines of its output.
     words: failure !== undefined && !(words?.kind === "said") ? undefined : words,
     reviewer: reviewer !== undefined && words?.kind === "said" && words.stepIndex === reviewer.stepIndex ? undefined : reviewer,
-    rows: [readRow(item), checkedRow(item, setup, described), reviewedRow(item, setup, described), changedRow(item, described), setupRow(item), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),
+    rows: [readRow(item), checkedRow(item, setup, described), reviewedRow(item, setup, described), changedRow(item, described), setupRow(item), sentRow(item, setup), ownSetupRow(item), riskRow(item)].filter((row) => row !== undefined),
   };
 }

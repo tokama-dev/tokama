@@ -308,6 +308,8 @@ function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): At
   const detail = cut(attempt.detail, 500);
   const answer = attempt.reply === undefined ? undefined : answerTo(item, stepId, attempt.reply.toAttempt);
   const durationMs = attemptMs(item, attempt);
+  // An attempt can make two calls (a resume, then a new session): the last one is what the attempt ended with.
+  const ownSetup = item.calls?.findLast((call) => call.stepId === stepId && call.attempt === attempt.attempt)?.ownSetup;
   return {
     attempt: attempt.attempt,
     startedAt: attempt.startedAt,
@@ -326,6 +328,7 @@ function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): At
     ...(attempt.delta !== undefined && { delta: attempt.delta }),
     ...(attempt.discarded !== undefined && { discarded: attempt.discarded }),
     ...(attempt.ran !== undefined && { ran: attempt.ran }),
+    ...(ownSetup !== undefined && { ownSetup }),
     checks: attempt.checks.slice(-MAX_CHECKS_SHOWN).map(({ command, passed, exitCode }) => ({ command, passed, exitCode })),
     ...(attempt.setup !== undefined && { setup: { command: attempt.setup.command, passed: attempt.setup.passed, exitCode: attempt.setup.exitCode } }),
     ...(attempt.stopped !== undefined && { stopped: attempt.stopped.slice(-MAX_STOPPED_SHOWN) }),

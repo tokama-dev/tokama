@@ -404,6 +404,15 @@ describe("run loop: done_when", () => {
     expect(logged[0]).toMatchObject({ hostId: HOST, itemId: id });
   });
 
+  it("records in each call's usage the own setup the runtime says the call started with; none when the runtime does not say", SLOW, async () => {
+    const on = engine(fakeRuntime([edits(FIXED)], { ownSetup: true }));
+    expect(item(await start(on, workflow([{ id: "build" }]))).calls?.[0]?.ownSetup).toBe(true);
+    const off = engine(fakeRuntime([edits(FIXED)], { ownSetup: false }));
+    expect(item(await start(off, workflow([{ id: "build" }]))).calls?.[0]?.ownSetup).toBe(false);
+    const silent = engine(fakeRuntime([edits(FIXED)]));
+    expect(item(await start(silent, workflow([{ id: "build" }]))).calls?.[0]).not.toHaveProperty("ownSetup");
+  });
+
   it("you approve: waits on plan_approval; Approve passes the step", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve" }]));

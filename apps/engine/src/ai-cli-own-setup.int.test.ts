@@ -1,4 +1,4 @@
-// The per-CLI settings over the engine API: the "Use my own setup" switch (on by default, saved at
+// The per-CLI settings over the engine API: the "Use my own setup" switch (off by default, saved at
 // once, kept across a restart in real mode, read by the next agent call) and the extra
 // environment variables the agents get.
 import { spawnSync } from "node:child_process";
@@ -12,6 +12,8 @@ import { AI_CLI_SETTINGS_FILE } from "./ai-cli-settings.js";
 import { startEngine } from "./engine.js";
 import type { HealthChecks } from "./real/health.js";
 import { tempEngineDir, testApprover, waitFor } from "./testing/helpers.js";
+
+const SLOW = { timeout: 60_000 };
 
 const table: ProcessTable = { list: async () => [], bootTime: () => Date.UTC(2026, 10, 1), signalGroup: () => undefined };
 const healthy: HealthChecks = async () => ({ git: { ok: true, version: "git version 2.54.0" }, clis: [{ cliId: "claude-code", installed: true, loggedIn: true }] });
@@ -47,19 +49,19 @@ const rowOf = async (client: EngineClient, cliId: string) => {
 };
 
 describe("set_ai_cli_own_setup in sample mode", () => {
-  it("is on for each CLI at first, with the paths the CLI reads of the person's own setup", async () => {
+  it("is off for each CLI at first, with the paths the CLI reads of the person's own setup", async () => {
     const client = await open({ dir: tempEngineDir(cleanups), sample: true });
-    expect(await rowOf(client, "claude-code")).toMatchObject({ ownSetup: true, ownSetupPaths: ["~/.claude/"] });
-    expect(await rowOf(client, "codex-cli")).toMatchObject({ ownSetup: true, ownSetupPaths: ["~/.codex/config.toml"] });
+    expect(await rowOf(client, "claude-code")).toMatchObject({ ownSetup: false, ownSetupPaths: ["~/.claude/"] });
+    expect(await rowOf(client, "codex-cli")).toMatchObject({ ownSetup: false, ownSetupPaths: ["~/.codex/config.toml"] });
   });
 
-  it("sets one CLI off and on again, and leaves the other alone", async () => {
+  it("sets one CLI on and off again, and leaves the other alone", async () => {
     const client = await open({ dir: tempEngineDir(cleanups), sample: true });
-    expect(await client.command({ type: "set_ai_cli_own_setup", cliId: "codex-cli", ownSetup: false })).toEqual({ ok: true, data: { cliId: "codex-cli", ownSetup: false } });
-    expect((await rowOf(client, "codex-cli")).ownSetup).toBe(false);
-    expect((await rowOf(client, "claude-code")).ownSetup).toBe(true);
     expect(await client.command({ type: "set_ai_cli_own_setup", cliId: "codex-cli", ownSetup: true })).toEqual({ ok: true, data: { cliId: "codex-cli", ownSetup: true } });
     expect((await rowOf(client, "codex-cli")).ownSetup).toBe(true);
+    expect((await rowOf(client, "claude-code")).ownSetup).toBe(false);
+    expect(await client.command({ type: "set_ai_cli_own_setup", cliId: "codex-cli", ownSetup: false })).toEqual({ ok: true, data: { cliId: "codex-cli", ownSetup: false } });
+    expect((await rowOf(client, "codex-cli")).ownSetup).toBe(false);
   });
 
   it("keeps the choice in memory only: a sample engine with a home folder writes nothing there", async () => {
@@ -67,19 +69,19 @@ describe("set_ai_cli_own_setup in sample mode", () => {
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     const home = join(root, "home");
     const client = await open({ dir: tempEngineDir(cleanups), sample: true, home });
-    await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false });
+    await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true });
     expect(existsSync(join(home, AI_CLI_SETTINGS_FILE))).toBe(false);
   });
 
   it("refuses a CLI this engine cannot run agents on, and a name that is no CLI", async () => {
     const client = await open({ dir: tempEngineDir(cleanups), sample: true });
-    const local = await client.command({ type: "set_ai_cli_own_setup", cliId: "ollama", ownSetup: false });
+    const local = await client.command({ type: "set_ai_cli_own_setup", cliId: "ollama", ownSetup: true });
     expect(local).toMatchObject({ ok: false, error: { code: "not_found" } });
-    const unknown = await client.command({ type: "set_ai_cli_own_setup", cliId: "gemini-cli", ownSetup: false } as never);
+    const unknown = await client.command({ type: "set_ai_cli_own_setup", cliId: "gemini-cli", ownSetup: true } as never);
     expect(unknown).toMatchObject({ ok: false, error: { code: "invalid_request" } });
-    const notBoolean = await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: "no" } as never);
+    const notBoolean = await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: "yes" } as never);
     expect(notBoolean).toMatchObject({ ok: false, error: { code: "invalid_request" } });
-    expect((await rowOf(client, "claude-code")).ownSetup).toBe(true);
+    expect((await rowOf(client, "claude-code")).ownSetup).toBe(false);
   });
 });
 
@@ -114,35 +116,35 @@ describe("set_ai_cli_own_setup in real mode", () => {
     const first = await open(realOptions());
     // The engine closes on its own here; the folders stay for the second one.
     const closeFirst = cleanups.pop()!;
-    expect((await rowOf(first, "claude-code")).ownSetup).toBe(true);
-    expect(await first.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false })).toMatchObject({ ok: true });
-    expect(JSON.parse(readFileSync(join(home, AI_CLI_SETTINGS_FILE), "utf8"))).toEqual({ format: 1, ownSetup: { "claude-code": false } });
+    expect((await rowOf(first, "claude-code")).ownSetup).toBe(false);
+    expect(await first.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true })).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(join(home, AI_CLI_SETTINGS_FILE), "utf8"))).toEqual({ format: 2, ownSetup: { "claude-code": true } });
     await closeFirst();
 
     const second = await open(realOptions());
-    expect((await rowOf(second, "claude-code")).ownSetup).toBe(false);
-    expect((await rowOf(second, "codex-cli")).ownSetup).toBe(true);
-    await second.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true });
-    expect(JSON.parse(readFileSync(join(home, AI_CLI_SETTINGS_FILE), "utf8"))).toEqual({ format: 1, ownSetup: {} });
+    expect((await rowOf(second, "claude-code")).ownSetup).toBe(true);
+    expect((await rowOf(second, "codex-cli")).ownSetup).toBe(false);
+    await second.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false });
+    expect(JSON.parse(readFileSync(join(home, AI_CLI_SETTINGS_FILE), "utf8"))).toEqual({ format: 2, ownSetup: {} });
   });
 
-  it("starts with every switch on when the settings file does not load, and says so in the log", async () => {
+  it("starts with every switch off when the settings file does not load, and says so in the log", async () => {
     writeFileSync(join(home, AI_CLI_SETTINGS_FILE), "{ not json");
     const lines: string[] = [];
     const client = await open(realOptions({ log: (line) => lines.push(line) }));
-    expect((await rowOf(client, "claude-code")).ownSetup).toBe(true);
+    expect((await rowOf(client, "claude-code")).ownSetup).toBe(false);
     expect(lines.some((line) => line.includes("AI CLI settings do not load"))).toBe(true);
-    await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false });
-    expect(JSON.parse(readFileSync(join(home, AI_CLI_SETTINGS_FILE), "utf8"))).toEqual({ format: 1, ownSetup: { "claude-code": false } });
+    await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true });
+    expect(JSON.parse(readFileSync(join(home, AI_CLI_SETTINGS_FILE), "utf8"))).toEqual({ format: 2, ownSetup: { "claude-code": true } });
   });
 
   it("answers write_failed and keeps the old value when the file cannot be written", async () => {
     // A folder where the file belongs: the write is refused.
     mkdirSync(join(home, AI_CLI_SETTINGS_FILE));
     const client = await open(realOptions());
-    const reply = await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false });
+    const reply = await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true });
     expect(reply).toMatchObject({ ok: false, error: { code: "write_failed" } });
-    expect((await rowOf(client, "claude-code")).ownSetup).toBe(true);
+    expect((await rowOf(client, "claude-code")).ownSetup).toBe(false);
   });
 
   it("applies a change to the next agent call: the launch of a step with no shell carries safe mode only while the switch is off", async () => {
@@ -167,18 +169,18 @@ describe("set_ai_cli_own_setup in real mode", () => {
 
     await startItem();
     await waitFor(() => claudeCalls.length > 0);
-    expect(claudeCalls.every((argv) => !argv.includes(REPO_ONLY))).toBe(true);
-
-    await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false });
-    const before = claudeCalls.length;
-    await startItem();
-    await waitFor(() => claudeCalls.slice(before).some((argv) => argv.includes(REPO_ONLY)));
+    expect(claudeCalls.every((argv) => argv.includes(REPO_ONLY))).toBe(true);
 
     await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true });
+    const before = claudeCalls.length;
+    await startItem();
+    await waitFor(() => claudeCalls.length > before);
+    expect(claudeCalls.slice(before).some((argv) => argv.includes(REPO_ONLY))).toBe(false);
+
+    await client.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false });
     const flipped = claudeCalls.length;
     await startItem();
-    await waitFor(() => claudeCalls.length > flipped);
-    expect(claudeCalls.slice(flipped).some((argv) => argv.includes(REPO_ONLY))).toBe(false);
+    await waitFor(() => claudeCalls.slice(flipped).some((argv) => argv.includes(REPO_ONLY)));
   });
 
   describe("set_ai_cli_env", () => {
@@ -195,10 +197,10 @@ describe("set_ai_cli_own_setup in real mode", () => {
         ok: true,
         data: { cliId: "claude-code", extraEnv: [{ name: "AZURE_CONFIG_DIR", typed: true, set: true }, { name: "KUBECONFIG", typed: false, set: true }, { name: "HTTPS_PROXY", typed: false, set: false }] },
       });
-      await first.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false });
+      await first.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true });
       expect(JSON.parse(readFileSync(join(home, AI_CLI_SETTINGS_FILE), "utf8"))).toEqual({
-        format: 1,
-        ownSetup: { "claude-code": false },
+        format: 2,
+        ownSetup: { "claude-code": true },
         env: { "claude-code": [AZURE, { name: "KUBECONFIG" }, { name: "HTTPS_PROXY" }] },
       });
       await closeFirst();
@@ -257,7 +259,7 @@ describe("set_ai_cli_own_setup in real mode", () => {
       expect(lines.some((line) => line.includes("hunter2"))).toBe(false);
     });
 
-    it("reaches the next agent call: the listed variables are in the call's environment with their values, a list that is gone is not, and Tokama's are never", async () => {
+    it("reaches the next agent call: the listed variables are in the call's environment with their values, a list that is gone is not, and Tokama's are never", SLOW, async () => {
       mkdirSync(join(home, "agents"), { recursive: true });
       writeFileSync(join(home, "agents", "builder.md"), "---\nformat: 1\nname: Builder\nruns_on: claude-code\nmodel: sonnet\ntools: edit\nshell: false\n---\nYou fix things.\n");
       // A hand-edited file may hold a name the command refuses: the launch drops it.

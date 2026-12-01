@@ -200,6 +200,32 @@ describe("toItemRecord", () => {
     expect(parseItemRecord(record).ok).toBe(true);
   });
 
+  it("sends whether the attempt's agent loaded the own setup, read from its call's usage; an attempt whose call did not say sends none", () => {
+    const usage = (attempt: number, ownSetup?: boolean) => ({
+      type: "usage_recorded" as const,
+      usage: {
+        callId: `call_0190a000-0000-7000-8000-00000000010${attempt}` as never,
+        stepId: FIX,
+        attempt,
+        agentId: "builder" as never,
+        cliId: "claude-code" as const,
+        model: "sonnet",
+        outcome: "completed" as const,
+        startedAt: T0,
+        endedAt: T0 + 1,
+        tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+        ...(ownSetup !== undefined && { ownSetup }),
+      },
+    });
+    const ended = (attempt: number) => [{ type: "attempt_started" as const, stepId: FIX, attempt }, usage(attempt, attempt === 3 ? undefined : attempt === 1), { type: "attempt_ended" as const, stepId: FIX, attempt, result: "failed" as const }];
+    const record = toItemRecord(append(created(), [{ type: "step_started", stepId: FIX }, ...ended(1), ...ended(2), ...ended(3)]))!;
+    const [one, two, three] = record.steps[0]!.attempts!;
+    expect(one?.ownSetup).toBe(true);
+    expect(two?.ownSetup).toBe(false);
+    expect(three).not.toHaveProperty("ownSetup");
+    expect(parseItemRecord(record).ok).toBe(true);
+  });
+
   it("sends what the agent said on its ended attempt; an attempt recorded without it sends none", () => {
     const plan = { choices: [{ open: "Port", picked: "8080" }], moreChoices: 0, reach: [{ kind: "deps" as const, none: true as const }], risks: ["Slow."], moreRisks: 0 };
     const said = { source: "headline" as const, headline: "Fixed the greeting.", points: ["Not run on Windows."], morePoints: 0, bodyBytes: 240, readMinutes: 2, plan };

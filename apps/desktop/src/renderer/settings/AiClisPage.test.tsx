@@ -49,7 +49,7 @@ const CLAUDE = {
   resumeArgs: ["--resume={session}"],
   envNames: ["PATH", "HOME", "USER"],
   extraEnv: [],
-  ownSetup: true,
+  ownSetup: false,
   ownSetupPaths: ["~/.claude/"],
   usedBy: ["Architect", "Builder <b>x</b>"],
 } as const;
@@ -150,55 +150,65 @@ describe("Settings > AI CLIs", () => {
     const switchEl = () => $(".ai-cli-detail [role='switch']") as HTMLButtonElement;
     const sent = (fake: { bridge: TokamaBridge }) => (fake.bridge.command as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((call) => call[0]);
 
-    it("is on by default, with the word On, and saves at once when pressed", async () => {
+    it("is off by default, with the word Off, and saves at once when pressed", async () => {
       const fake = withClis();
       await open(fake);
-      expect(switchEl().getAttribute("aria-checked")).toBe("true");
-      expect(switchEl().textContent).toContain("On");
+      expect(switchEl().getAttribute("aria-checked")).toBe("false");
+      expect(switchEl().textContent).toContain("Off");
       expect(switchEl().getAttribute("aria-labelledby")).toBeTruthy();
       expect(detail()).toContain("Use your own Claude Code setup");
-      expect(detail()).not.toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      expect(detail()).toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
       await click(switchEl());
-      expect(sent(fake)).toEqual([{ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false }]);
+      expect(sent(fake)).toEqual([{ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true }]);
     });
 
-    it("shows Off with the line for it once saved, and turns on again", async () => {
+    it("shows On without the line for Off once saved, and turns off again", async () => {
       const fake = withClis(undefined, () => ({ ok: true, data: {} }));
       await open(fake);
       await click(switchEl());
-      expect(switchEl().getAttribute("aria-checked")).toBe("false");
-      expect(switchEl().textContent).toContain("Off");
-      expect(detail()).toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      expect(switchEl().getAttribute("aria-checked")).toBe("true");
+      expect(switchEl().textContent).toContain("On");
+      expect(detail()).not.toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
       await click(switchEl());
       expect(sent(fake)).toEqual([
-        { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false },
         { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true },
+        { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false },
       ]);
-      expect(switchEl().getAttribute("aria-checked")).toBe("true");
+      expect(switchEl().getAttribute("aria-checked")).toBe("false");
     });
 
     it("keeps the state and shows the error when saving fails", async () => {
       const fake = withClis(undefined, () => ({ ok: false, error: { code: "internal", message: "disk full" } }));
       await open(fake);
       await click(switchEl());
-      expect(switchEl().getAttribute("aria-checked")).toBe("true");
+      expect(switchEl().getAttribute("aria-checked")).toBe("false");
       expect($(".ai-cli-setup-failed")?.getAttribute("role")).toBe("alert");
       expect($(".ai-cli-setup-failed")?.textContent).toContain("Could not save that. disk full");
     });
 
     it("reflects what the engine says after a reload, per CLI", async () => {
-      let off = false;
-      const fake = withClis(() => ({ ok: true, data: { clis: [{ ...CLAUDE, ownSetup: !off }, CODEX] } as unknown as AiClisResult }));
+      let on = false;
+      const fake = withClis(() => ({ ok: true, data: { clis: [{ ...CLAUDE, ownSetup: on }, CODEX] } as unknown as AiClisResult }));
       await open(fake);
-      expect(switchEl().getAttribute("aria-checked")).toBe("true");
-      off = true;
-      await fake.pushEvent({ type: "setup_changed" });
       expect(switchEl().getAttribute("aria-checked")).toBe("false");
-      expect(detail()).toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
-      // The other CLI keeps its own switch, still on.
-      await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
+      on = true;
+      await fake.pushEvent({ type: "setup_changed" });
       expect(switchEl().getAttribute("aria-checked")).toBe("true");
+      expect(detail()).not.toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      // The other CLI keeps its own switch, still off.
+      await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
+      expect(switchEl().getAttribute("aria-checked")).toBe("false");
       expect(detail()).toContain("Use your own Codex CLI setup");
+    });
+
+    it("says next to the switch what the own setup costs, as a note while the engine has no measure", async () => {
+      await open(withClis());
+      expect($(".ai-cli-setup-cost")?.textContent).toBe("Adds your CLAUDE.md, skills and MCP servers to every turn of an agent call; usually about 10k tokens a turn.");
+    });
+
+    it("says the measured cost once the engine has one", async () => {
+      await open(withClis(() => ({ ok: true, data: { clis: [{ ...CLAUDE, ownSetupTokens: 11_800 }, CODEX] } as unknown as AiClisResult })));
+      expect($(".ai-cli-setup-cost")?.textContent).toBe("Adds about 12k tokens to an agent call on average, roughly: your recent calls of the same agents with it, less without it.");
     });
   });
 

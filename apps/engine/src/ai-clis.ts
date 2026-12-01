@@ -2,11 +2,46 @@
 // The arguments and environment names come from the adapter's own description of a call, and the
 // state from the same health checks as the setup. Environment variable names only, never values.
 // Each supported CLI also lists the models an agent can pick on it.
-import { type AgentSummary, type AiCli, type AiCliAdapter, type AiCliEnvRow, type AiCliId, aiCliAdapters, type AiCliModelList, type AiClisResult, type CliHealth, findOnPath, type ProcessRunner } from "@tokama/core";
+import { type AgentCallUsage, type AgentSummary, type AiCli, type AiCliAdapter, type AiCliEnvRow, type AiCliId, aiCliAdapters, type AiCliModelList, type AiClisResult, type CliHealth, findOnPath, type ProcessRunner } from "@tokama/core";
 import { cliState, KNOWN } from "./real/clis.js";
 
 /** The schema's limit on names listed under one CLI. */
 const MAX_USED_BY = 200;
+
+/** The newest calls read per side (with and without own setup), and the fewest per side that make a measure. */
+const MEASURE_CALLS = 10;
+const MEASURE_MIN_CALLS = 3;
+const ROUND_TOKENS = 1000;
+
+const inputOf = (call: AgentCallUsage): number => call.tokens.input + call.tokens.cacheRead + call.tokens.cacheWrite;
+const average = (calls: readonly AgentCallUsage[]): number => calls.reduce((sum, call) => sum + inputOf(call), 0) / calls.length;
+
+/**
+ * What the own setup adds to a call of a CLI, roughly: for each agent that has enough completed
+ * calls both with it and without it, the average input tokens (plain, cache read and cache write)
+ * of its newest calls with it, less those without; then the mean of those differences. Calls of
+ * different agents are never set against each other. A call counts what it read over all its
+ * turns, so the figure grows with the number of turns: it says how much larger a call is, not the
+ * setup's size. Rounded to thousands; absent when no agent has enough calls on both sides or the
+ * result is under a thousand.
+ */
+export function ownSetupTokens(calls: readonly AgentCallUsage[], cliId: AiCliId): number | undefined {
+  const ofCli = calls.filter((call) => call.cliId === cliId && call.outcome === "completed" && call.ownSetup !== undefined);
+  const differences: number[] = [];
+  for (const agentId of new Set(ofCli.map((call) => call.agentId))) {
+    const recent = (own: boolean) =>
+      ofCli
+        .filter((call) => call.agentId === agentId && call.ownSetup === own)
+        .sort((a, b) => b.endedAt - a.endedAt)
+        .slice(0, MEASURE_CALLS);
+    const on = recent(true);
+    const off = recent(false);
+    if (on.length >= MEASURE_MIN_CALLS && off.length >= MEASURE_MIN_CALLS) differences.push(average(on) - average(off));
+  }
+  if (differences.length === 0) return undefined;
+  const added = Math.round(differences.reduce((sum, difference) => sum + difference, 0) / differences.length / ROUND_TOKENS) * ROUND_TOKENS;
+  return added > 0 ? added : undefined;
+}
 
 /** A CLI's models, or why Tokama has none to list. */
 export type ModelsAnswer = AiCliModelList | { readonly problem: string };
@@ -25,6 +60,8 @@ export interface AiClisInput {
   readonly ownSetup: (cliId: AiCliId) => boolean;
   /** The extra environment variables the person set for a CLI, by name; never their values. Default: none. */
   readonly extraEnv?: (cliId: AiCliId) => readonly AiCliEnvRow[];
+  /** The agent calls of the items, to measure what the own setup adds. Default: none. */
+  readonly calls?: () => readonly AgentCallUsage[];
 }
 
 /**
@@ -56,6 +93,7 @@ async function supportedRow(adapter: AiCliAdapter, input: AiClisInput): Promise<
   const health = input.clis.find((cli) => cli.cliId === adapter.id);
   const path = findOnPath(launch.command, input.env);
   const models = await input.models(adapter, health, path);
+  const added = ownSetupTokens(input.calls?.() ?? [], adapter.id);
   return {
     supported: true,
     cliId: adapter.id,
@@ -79,6 +117,7 @@ async function supportedRow(adapter: AiCliAdapter, input: AiClisInput): Promise<
       ? { models: [], tiers: {}, modelsProblem: models.problem.slice(0, 500) }
       : { models: models.models.map((model) => ({ ...model })), defaultModel: models.defaultModel, tiers: { ...models.tiers } }),
     ownSetup: input.ownSetup(adapter.id),
+    ...(added !== undefined && { ownSetupTokens: added }),
     ownSetupPaths: [...(adapter.ownSetupPaths ?? [])],
     usedBy: input.agents.filter((agent) => agent.cliId === adapter.id).map((agent) => agent.name).slice(0, MAX_USED_BY),
   };

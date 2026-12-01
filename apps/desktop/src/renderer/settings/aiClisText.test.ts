@@ -1,6 +1,6 @@
 import type { AiCli } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { argLine, permissionRows, stateLine, stateWords } from "./aiClisText.js";
+import { argLine, OWN_SETUP_OFF, ownSetupCost, permissionRows, stateLine, stateWords } from "./aiClisText.js";
 
 const supported = (state: "ready" | "needs_fix" | "not_logged_in" | "not_installed" | "no_answer" | "not_checked") => ({ supported: true, state }) as unknown as AiCli;
 
@@ -70,6 +70,27 @@ describe("stateLine", () => {
   it("says installed and logged in as two facts", () => {
     expect(stateLine("ready")).toBe("Installed · Logged in");
     expect(stateLine("not_installed")).toBe("Not found");
+  });
+});
+
+describe("OWN_SETUP_OFF", () => {
+  it("says that a login or provider kept only in the person's own settings is skipped too", () => {
+    expect(OWN_SETUP_OFF).toContain("A login or provider you set only in your own settings (an API key helper, a base URL, a custom provider) is skipped too");
+  });
+});
+
+describe("ownSetupCost", () => {
+  it("rounds a measure to thousands of tokens", () => {
+    expect(ownSetupCost("claude-code", 11_600)).toBe("Adds about 12k tokens to an agent call on average, roughly: your recent calls of the same agents with it, less without it.");
+  });
+
+  it("writes a big measure with the shared token format, never as thousands of thousands", () => {
+    expect(ownSetupCost("claude-code", 1_600_000)).toContain("Adds about 1.60M tokens");
+  });
+
+  it("names what each CLI adds when nothing was measured", () => {
+    expect(ownSetupCost("claude-code", undefined)).toBe("Adds your CLAUDE.md, skills and MCP servers to every turn of an agent call; usually about 10k tokens a turn.");
+    expect(ownSetupCost("codex-cli", undefined)).toBe("Adds your AGENTS.md, skills and MCP servers to every turn of an agent call; usually about 10k tokens a turn.");
   });
 });
 

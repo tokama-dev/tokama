@@ -982,7 +982,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       case "ai_clis": {
         // The same checks and agents as the setup, so the page and the rest of the app agree.
         const current = real === undefined ? await setup() : await real.setup();
-        return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models, ownSetup: (cliId) => cliSettings.ownSetup(cliId), extraEnv: envRows })) satisfies AiClisResult };
+        return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models, ownSetup: (cliId) => cliSettings.ownSetup(cliId), extraEnv: envRows, calls: () => (storage === undefined ? [] : storage.items.list().flatMap((item) => item.calls ?? [])) })) satisfies AiClisResult };
       }
       case "workflows":
         return { ok: true, data: { workflows: workflowEntries(await workflowFiles()) } satisfies WorkflowsResult };

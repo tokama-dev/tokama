@@ -2,6 +2,7 @@
 // line a person could type, and the permission rows, read from the argument list itself so the
 // rows and the call cannot drift apart.
 import type { AiCli, AiCliId, AiCliState } from "@tokama/core";
+import { formatTokens } from "../insights/usage-model.js";
 import { type Mark, markOf } from "../ui/status.js";
 
 /** A different shape per kind, so the colour is never the only signal. */
@@ -140,7 +141,22 @@ export const PERMISSION_VARIANTS: Readonly<Partial<Record<AiCliId, string>>> = {
 };
 
 /** The text of the switch in "Your setup", for each state. */
-export const OWN_SETUP_OFF = "Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.";
+export const OWN_SETUP_OFF = "Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup. A login or provider you set only in your own settings (an API key helper, a base URL, a custom provider) is skipped too: turn the switch on if you sign in that way.";
+
+/** What the own setup puts into every turn of an agent call, for the cost line when nothing was measured. */
+const OWN_SETUP_ADDS: Readonly<Partial<Record<AiCliId, string>>> = {
+  "claude-code": "CLAUDE.md, skills and MCP servers",
+  "codex-cli": "AGENTS.md, skills and MCP servers",
+};
+
+/**
+ * Next to the switch: what the own setup costs. Measured, it is a whole call (all its turns) of the
+ * same agent, with it less without it; the note says what one turn carries.
+ */
+export function ownSetupCost(cliId: AiCliId, measured: number | undefined): string {
+  if (measured !== undefined) return `Adds about ${formatTokens(measured)} tokens to an agent call on average, roughly: your recent calls of the same agents with it, less without it.`;
+  return `Adds your ${OWN_SETUP_ADDS[cliId] ?? "settings"} to every turn of an agent call; usually about 10k tokens a turn.`;
+}
 
 /** The "Your own setup" block: what the repo adds, what applies, and what is different for this CLI. */
 export const OWN_SETUP_BLOCK: Readonly<Partial<Record<AiCliId, { readonly repo: readonly string[]; readonly notes: readonly string[] }>>> = {

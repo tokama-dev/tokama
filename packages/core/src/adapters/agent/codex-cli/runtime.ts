@@ -131,7 +131,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         passed.add(passKey);
       }
 
-      const ownSetup = options.ownSetup?.() ?? true;
+      const ownSetup = options.ownSetup?.() ?? false;
       // What Tokama sets itself wins over the person's extra variables.
       const extra = options.extraEnv?.() ?? {};
       const extraNames = Object.keys(extra).filter((name) => name !== "TMPDIR" && options.env?.[name] === undefined);
@@ -197,7 +197,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
           signal: backstop.signal,
           onSpawn: (spawned) => {
             pid = spawned;
-            events.push({ type: "started", pid: spawned, ...(extraNames.length > 0 && { envNames: extraNames }) });
+            events.push({ type: "started", pid: spawned, ownSetup, ...(extraNames.length > 0 && { envNames: extraNames }) });
             // An abort that came while the process started.
             if (signal.aborted) stopTree("abort");
           },
@@ -247,13 +247,20 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, reaso
   return result.kind === "finished" && result.stdoutCut && !end.error?.includes(LINE_CUT_EXPLANATION) ? { ...end, outputCut: true } : end;
 }
 
-/** An error that names the person's own config or the model it routes: it may be theirs, not Tokama's. */
-const CONFIG_ERROR = /\bconfig(?:uration)?\b|unknown (?:configuration )?(?:field|variant|key)|\bmodel\b/i;
+/** An error that names the person's own config, its provider, or a model that is not there: it may be theirs, not Tokama's. A model named in passing ("the model's context window") is not one. */
+const CONFIG_ERROR = /\bconfig(?:uration)?\b|unknown (?:configuration )?(?:field|variant|key)|\bprovider\b|\bmodel\b[^\n]{0,80}\b(?:not (?:available|found|supported)|unavailable|does not exist)\b/i;
 export const OWN_CONFIG_NOTE = "Codex CLI loads your own config (~/.codex/config.toml).";
+export const OWN_SETUP_OFF_NOTE = "Your Codex CLI setup is off for Tokama; if you sign in or choose a provider in its config, turn on 'Use my own setup' in Settings › AI CLIs.";
 
 function withConfigNote(end: EndEvent, ownSetup: boolean): EndEvent {
-  if (!ownSetup || end.outcome !== "failed" || end.errorKind !== "crash" || end.error === undefined || !CONFIG_ERROR.test(end.error)) return end;
-  return { ...end, error: `${end.error} ${OWN_CONFIG_NOTE}`.slice(0, ERROR_CHARS) };
+  if (end.outcome !== "failed" || end.error === undefined) return end;
+  if (ownSetup) {
+    if (end.errorKind !== "crash" || !CONFIG_ERROR.test(end.error)) return end;
+    return { ...end, error: `${end.error} ${OWN_CONFIG_NOTE}`.slice(0, ERROR_CHARS) };
+  }
+  // Off: a custom `model_provider` in config.toml is not loaded, so a login, key or model error may be the switch.
+  if (end.errorKind !== "auth" && !(end.errorKind === "crash" && CONFIG_ERROR.test(end.error))) return end;
+  return { ...end, error: `${end.error.slice(0, ERROR_CHARS - OWN_SETUP_OFF_NOTE.length - 1)} ${OWN_SETUP_OFF_NOTE}` };
 }
 
 function endOf(result: RunResult, parser: StreamParser, stderr: string, reason: StopReason | undefined, timeoutMs: number, cwd: string, ownSetup: boolean): EndEvent {

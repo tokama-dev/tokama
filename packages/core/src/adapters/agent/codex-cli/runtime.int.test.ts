@@ -7,7 +7,7 @@ import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
 import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
-import { createCodexCliRuntime, OWN_CONFIG_NOTE, type CodexCliOptions } from "./runtime.js";
+import { createCodexCliRuntime, OWN_CONFIG_NOTE, OWN_SETUP_OFF_NOTE, type CodexCliOptions } from "./runtime.js";
 import { UPDATE_COMMAND } from "./version.js";
 
 // Runs the adapter against testing/fake-codex.ts through the real process runner and the real
@@ -23,6 +23,8 @@ const runtime = (env?: Record<string, string>, extra: Partial<CodexCliOptions> =
     runner: createProcessRunner({ killGraceMs: 200, drainMs: 500 }),
     stopGraceMs: 400,
     sandboxCheck: READY,
+    // On, as most of these tests expect; the cases for the switch say otherwise.
+    ownSetup: () => true,
     ...(env !== undefined && { env }),
     ...extra,
   });
@@ -183,9 +185,18 @@ describe("createCodexCliRuntime: calls", () => {
   });
 
   describe("the person's own setup", () => {
-    it("is on by default and when on: the CLI loads the person's config", SLOW, async () => {
-      for (const options of [{}, { ownSetup: () => true }]) {
-        expect(seenBy(await run(runtime(undefined, options), request("echo"))).argv).not.toContain("--ignore-user-config");
+    it("is on when asked: the CLI loads the person's config", SLOW, async () => {
+      expect(seenBy(await run(runtime(undefined, { ownSetup: () => true }), request("echo"))).argv).not.toContain("--ignore-user-config");
+    });
+
+    it("is off when the runtime is given no hook", SLOW, async () => {
+      const unhooked = createCodexCliRuntime({ command: [process.execPath, FAKE], runner: createProcessRunner({ killGraceMs: 200, drainMs: 500 }), stopGraceMs: 400, sandboxCheck: READY });
+      expect(seenBy(await run(unhooked, request("echo"))).argv).toContain("--ignore-user-config");
+    });
+
+    it("is told in the started event as the call used it", SLOW, async () => {
+      for (const own of [true, false]) {
+        expect((await run(runtime(undefined, { ownSetup: () => own }), request("echo"))).find((event) => event.type === "started")).toMatchObject({ ownSetup: own });
       }
     });
 
@@ -203,9 +214,19 @@ describe("createCodexCliRuntime: calls", () => {
       expect(OWN_CONFIG_NOTE).toBe("Codex CLI loads your own config (~/.codex/config.toml).");
     });
 
-    it("does not add the note when the setup is off", SLOW, async () => {
-      const end = endOf(await run(runtime(undefined, { ownSetup: () => false }), request("crash-model")));
-      expect(end).toMatchObject({ outcome: "failed", errorKind: "crash", error: "Error: model gpt-6.2-sol is not available on this account" });
+    it("adds the sentence naming the switch instead, when the setup is off and the error is a model, config, login or key error", SLOW, async () => {
+      const off = runtime(undefined, { ownSetup: () => false });
+      expect(endOf(await run(off, request("crash-model")))).toMatchObject({ outcome: "failed", errorKind: "crash", error: `Error: model gpt-6.2-sol is not available on this account ${OWN_SETUP_OFF_NOTE}` });
+      expect(endOf(await run(off, request("auth-failed")))).toMatchObject({ errorKind: "auth", error: expect.stringContaining(OWN_SETUP_OFF_NOTE) });
+      expect(OWN_SETUP_OFF_NOTE).toBe("Your Codex CLI setup is off for Tokama; if you sign in or choose a provider in its config, turn on 'Use my own setup' in Settings › AI CLIs.");
+      // Neither a quota error nor an error that names neither is explained by the switch.
+      expect((endOf(await run(off, request("quota"))).error ?? "")).not.toContain(OWN_SETUP_OFF_NOTE);
+      expect(endOf(await run(off, request("crash")))).toMatchObject({ error: "Error: something broke" });
+      // A model named in passing is not a model that is missing.
+      expect(endOf(await run(off, request("crash-context")))).toMatchObject({ errorKind: "crash", error: "Error: ran out of room in the model's context window" });
+      expect(endOf(await run(runtime(), request("crash-context")))).toMatchObject({ error: "Error: ran out of room in the model's context window" });
+      // On, the note about the loaded config is the one that shows, never the other.
+      expect(endOf(await run(runtime(), request("crash-model"))).error).not.toContain(OWN_SETUP_OFF_NOTE);
     });
 
     it("does not add the note to a crash that names neither", SLOW, async () => {

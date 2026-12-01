@@ -55,6 +55,10 @@ flow("shows the launch settings of Claude Code and Codex CLI from the engine", a
   const fields = page.locator(".ai-clis input:not([aria-label='Filter CLIs']), .ai-clis textarea, .ai-clis select");
   expect(await fields.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")))).toEqual(["Variable name", "Value (optional)"]);
   expect(await page.locator(".ai-clis [role='switch']").count()).toBe(1);
+  // The switch starts off, and next to it the page says what the own setup costs and what else it skips.
+  expect(await page.locator(".ai-clis [role='switch']").getAttribute("aria-checked")).toBe("false");
+  expect(await detail.locator(".ai-cli-setup-cost").innerText()).toContain("to every turn of an agent call; usually about 10k tokens a turn.");
+  expect(await detail.locator(".ai-cli-setup-off").innerText()).toContain("A login or provider you set only in your own settings");
 
   // Extra variables for agents: add one with a value and one without, see them listed by name only, then remove them.
   const extra = detail.locator(".ai-cli-extra");

@@ -38,6 +38,13 @@ describe("callUsage", () => {
     expect(AgentCallUsageSchema.safeParse(usage).success).toBe(true);
   });
 
+  it("records whether the call loaded the own setup, and nothing when that is not known", () => {
+    expect(callUsage({ ...input, call: call({}), ownSetup: true }).ownSetup).toBe(true);
+    expect(callUsage({ ...input, call: call({}), ownSetup: false }).ownSetup).toBe(false);
+    expect(callUsage({ ...input, call: call({}) })).not.toHaveProperty("ownSetup");
+    expect(AgentCallUsageSchema.safeParse(callUsage({ ...input, call: call({}), ownSetup: false })).success).toBe(true);
+  });
+
   it("leaves out models when the CLI reported none, and keeps the end at or after the start", () => {
     const usage = callUsage({ ...input, call: { ...call({ modelUsage: {} }), endedAt: T0 - 1 } });
     expect(usage.models).toBeUndefined();

@@ -97,7 +97,7 @@ export interface RealEngineOptions {
   readonly checksMaxAgeMs?: number;
   /** The runtime for an agent. Default: Claude Code for claude-code agents, none for others. */
   readonly runtime?: (agent: Agent) => AgentRuntime | undefined;
-  /** Whether the agents of a CLI load the person's own setup; read at each agent call. Default: always. Not used with a `runtime`. */
+  /** Whether the agents of a CLI load the person's own setup; read at each agent call. Default: never. Not used with a `runtime`. */
   readonly ownSetup?: (cliId: AiCliId) => boolean;
   /** The extra environment variables the agents of a CLI get, with their values; read at each agent call. Default: none. Not used with a `runtime`. */
   readonly extraEnv?: (cliId: AiCliId) => Readonly<Record<string, string>>;
@@ -478,7 +478,7 @@ export class RealEngine {
 }
 
 /** The runtime of the adapter for the CLI the agent runs on, made once per CLI. Keyed on where the agent runs, never on the CLI that drives a local model. */
-export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, ownSetup: (cliId: AiCliId) => boolean = () => true, extraEnv: (cliId: AiCliId) => Readonly<Record<string, string>> = () => ({})): (agent: Agent) => AgentRuntime | undefined {
+export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, ownSetup: (cliId: AiCliId) => boolean = () => false, extraEnv: (cliId: AiCliId) => Readonly<Record<string, string>> = () => ({})): (agent: Agent) => AgentRuntime | undefined {
   const runtimes = new Map<AiCliId, AgentRuntime>();
   return (agent) => {
     const adapter = list.find((candidate) => candidate.id === agent.cliId);
