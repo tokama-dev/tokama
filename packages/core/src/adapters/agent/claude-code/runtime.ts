@@ -71,7 +71,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         return;
       }
       const timeoutMs = request.timeoutMs;
-      const ownSetup = options.ownSetup?.() ?? true;
+      const ownSetup = options.ownSetup?.() ?? false;
       const start = startCommand();
       if ("problem" in start) {
         yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: start.problem, errorKind: "crash" };
@@ -119,7 +119,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
           sweepOrphans: true,
           timeoutMs,
           signal: AbortSignal.any([signal, stop.signal]),
-          onSpawn: (pid) => events.push({ type: "started", pid, ...(passed.length > 0 && { envNames: passed }) }),
+          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, ...(passed.length > 0 && { envNames: passed }) }),
           stdout: { onLine },
           stderr: {
             onLine: (line) => {
@@ -130,7 +130,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         })
         .then(
           (result) => {
-            const end = endEvent(result, parser, stderr.join("\n"), signal, timeoutMs, request.cwd);
+            const end = endEvent(result, parser, stderr.join("\n"), signal, timeoutMs, request.cwd, !ownSetup && request.plain !== true);
             return { ...end, ...sweepFields(result) };
           },
           (error: unknown) => failed(parser.state(), `the call failed: ${String(error)}`, "crash"),
@@ -155,9 +155,17 @@ type EndEvent = Extract<AgentCallEvent, { type: "end" }>;
 const UPDATE_CLAUDE = `Update Claude Code (for example with \`${UPDATE_COMMAND}\`), then try again.`;
 
 /** The call's end, marked when a line of its output was cut and the end does not already say so (the no-result failure does). */
-function endEvent(result: RunResult, parser: StreamParser, stderr: string, signal: AbortSignal, timeoutMs: number, cwd: string): EndEvent {
-  const end = endOf(result, parser, stderr, signal, timeoutMs, cwd);
+function endEvent(result: RunResult, parser: StreamParser, stderr: string, signal: AbortSignal, timeoutMs: number, cwd: string, ownSetupOff: boolean): EndEvent {
+  const end = withOffNote(endOf(result, parser, stderr, signal, timeoutMs, cwd), ownSetupOff);
   return result.kind === "finished" && result.stdoutCut && !end.error?.includes(LINE_CUT_EXPLANATION) ? { ...end, outputCut: true } : end;
+}
+
+export const OWN_SETUP_OFF_NOTE = "Your Claude Code setup is off for Tokama; if you sign in through its settings, turn on 'Use my own setup' in Settings › AI CLIs.";
+
+/** A login or key error with the person's own setup off: a login kept in their settings.json (`env`, `apiKeyHelper`) is not loaded, so the cause may be the switch. */
+function withOffNote(end: EndEvent, ownSetupOff: boolean): EndEvent {
+  if (!ownSetupOff || end.outcome !== "failed" || end.errorKind !== "auth" || end.error === undefined) return end;
+  return { ...end, error: `${end.error.slice(0, ERROR_CHARS - OWN_SETUP_OFF_NOTE.length - 1)} ${OWN_SETUP_OFF_NOTE}` };
 }
 
 function endOf(result: RunResult, parser: StreamParser, stderr: string, signal: AbortSignal, timeoutMs: number, cwd: string): EndEvent {

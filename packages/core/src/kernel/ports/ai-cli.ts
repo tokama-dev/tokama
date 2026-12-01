@@ -96,7 +96,7 @@ export interface AiCliAdapter {
     closedDirs: readonly string[];
     /**
      * Read at each call: whether the agents load the person's own settings, instruction file, hooks,
-     * skills and MCP servers for this CLI. False: only the repo's own setup. Absent: true.
+     * skills and MCP servers for this CLI. False: only the repo's own setup. Absent: false.
      */
     ownSetup?: () => boolean;
     /**

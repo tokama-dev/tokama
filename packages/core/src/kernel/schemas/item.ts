@@ -356,6 +356,8 @@ export const AttemptSummarySchema = z.strictObject({
   discarded: z.int().positive().optional(),
   /** What the attempt ran, once it ended; absent when its log lines were not kept and on attempts recorded before the log existed. */
   ran: RanSchema.optional(),
+  /** Whether the attempt's agent loaded the person's own setup; absent when its call was not recorded or did not say. */
+  ownSetup: z.boolean().optional(),
   checks: z.array(z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() })).max(20),
   /** The setup that ran before this attempt's checks (the latest run); never counted among `checks`. */
   setup: z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() }).optional(),

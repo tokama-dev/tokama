@@ -422,6 +422,7 @@
   padding-top: var(--space-6);
 }
 
+.ai-cli-setup-cost,
 .ai-cli-setup-off,
 .ai-cli-setup-failed {
   margin: 0;

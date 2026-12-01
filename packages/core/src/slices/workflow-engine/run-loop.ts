@@ -1709,6 +1709,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     };
     const agentLines = createAgentLines(lineLogOf(item.id, stepId, attempt), () => clock.now());
     const callWith = async (text: string, resume: { readonly sessionId: string } | undefined): Promise<GuardedCallResult> => {
+    // What the runtime says it used for this call: it reads the person's switch itself when the call starts.
+    let ownSetup: boolean | undefined;
     const call = await runGuardedCall(
       runtime,
       {
@@ -1735,6 +1737,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             deps.log?.(`item ${item.id}: a log line of step ${stepId} attempt ${attempt} was not saved: ${String(error)}`);
           }
           // Written at once: a restart matches the process by this start time.
+          if (event.type === "started") ownSetup = event.ownSetup;
           if (event.type === "started" && event.envNames !== undefined) passedEnvAttempts.set(cutKey(item.id, stepId, attempt), event.envNames);
           if (event.type === "started" && event.pid >= 2) {
             append(item.id, [{ type: "process_started", stepId, attempt, role: "agent", pid: event.pid, bootTime: deps.processes.bootTime(), pgid: event.pid }]);
@@ -1758,7 +1761,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const recorded = store.append(item.id, [
       {
         type: "usage_recorded",
-        usage: callUsage({ callId: CallIdSchema.parse(newId("call", call.startedAt)), stepId, attempt, agentId: agent.id, cliId: agent.cliId, model: agent.model, call }),
+        usage: callUsage({ callId: CallIdSchema.parse(newId("call", call.startedAt)), stepId, attempt, agentId: agent.id, cliId: agent.cliId, model: agent.model, call, ...(ownSetup !== undefined && { ownSetup }) }),
       },
     ]);
     if (!recorded.ok) deps.log?.(`item ${item.id}: the usage of step ${stepId} attempt ${attempt} was not recorded: ${recorded.error.message}`);

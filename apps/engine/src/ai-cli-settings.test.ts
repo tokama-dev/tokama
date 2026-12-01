@@ -17,39 +17,50 @@ const fileIn = (text?: string): string => {
 };
 
 describe("AiCliSettings", () => {
-  it("has every switch on when there is no file, and logs nothing for that", async () => {
+  it("has every switch off when there is no file, and logs nothing for that", async () => {
     const lines: string[] = [];
     const settings = await AiCliSettings.open(fileIn(), (line) => lines.push(line));
-    expect([settings.ownSetup("claude-code"), settings.ownSetup("codex-cli")]).toEqual([true, true]);
+    expect([settings.ownSetup("claude-code"), settings.ownSetup("codex-cli")]).toEqual([false, false]);
     expect(lines).toEqual([]);
   });
 
-  it("reads off values, and ignores an unknown CLI and a value that is not false", async () => {
-    const settings = await AiCliSettings.open(fileIn(JSON.stringify({ format: 1, ownSetup: { "claude-code": false, "codex-cli": "no", "other-cli": false } })), () => {});
-    expect([settings.ownSetup("claude-code"), settings.ownSetup("codex-cli")]).toEqual([false, true]);
+  it("reads on values, and ignores an unknown CLI and a value that is not true", async () => {
+    const settings = await AiCliSettings.open(fileIn(JSON.stringify({ format: 2, ownSetup: { "claude-code": true, "codex-cli": "yes", "other-cli": true } })), () => {});
+    expect([settings.ownSetup("claude-code"), settings.ownSetup("codex-cli")]).toEqual([true, false]);
   });
 
-  it("treats a file of another format as missing, and says so", async () => {
+  it("counts the switches of the old format as never set, so off, and keeps its extra variables", async () => {
     const lines: string[] = [];
-    const settings = await AiCliSettings.open(fileIn(JSON.stringify({ format: 2, ownSetup: { "claude-code": false } })), (line) => lines.push(line));
-    expect(settings.ownSetup("claude-code")).toBe(true);
+    const old = JSON.stringify({ format: 1, ownSetup: { "codex-cli": false, "claude-code": true }, env: { "claude-code": [{ name: "KUBECONFIG" }] } });
+    const settings = await AiCliSettings.open(fileIn(old), (line) => lines.push(line));
+    expect([settings.ownSetup("claude-code"), settings.ownSetup("codex-cli")]).toEqual([false, false]);
+    expect(settings.extraEnv("claude-code")).toEqual([{ name: "KUBECONFIG" }]);
+    expect(lines).toEqual([]);
+  });
+
+  it("treats a file of an unknown format as missing, and says so", async () => {
+    const lines: string[] = [];
+    const settings = await AiCliSettings.open(fileIn(JSON.stringify({ format: 3, ownSetup: { "claude-code": true } })), (line) => lines.push(line));
+    expect(settings.ownSetup("claude-code")).toBe(false);
     expect(lines).toHaveLength(1);
   });
 
   it("keeps the value in memory only without a file", async () => {
     const settings = await AiCliSettings.open(undefined, () => {});
-    expect(settings.setOwnSetup("codex-cli", false)).toEqual({ ok: true, value: undefined });
-    expect(settings.ownSetup("codex-cli")).toBe(false);
+    expect(settings.setOwnSetup("codex-cli", true)).toEqual({ ok: true, value: undefined });
+    expect(settings.ownSetup("codex-cli")).toBe(true);
   });
 
   it("writes the file at each change, and a value that was not written does not count", async () => {
     const file = fileIn();
     const settings = await AiCliSettings.open(file, () => {});
+    settings.setOwnSetup("codex-cli", true);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 2, ownSetup: { "codex-cli": true } });
     settings.setOwnSetup("codex-cli", false);
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 1, ownSetup: { "codex-cli": false } });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 2, ownSetup: {} });
     const broken = await AiCliSettings.open(join(file, "inside-a-file", "x.json"), () => {});
-    expect(broken.setOwnSetup("codex-cli", false).ok).toBe(false);
-    expect(broken.ownSetup("codex-cli")).toBe(true);
+    expect(broken.setOwnSetup("codex-cli", true).ok).toBe(false);
+    expect(broken.ownSetup("codex-cli")).toBe(false);
   });
 
   describe("extra environment variables", () => {
@@ -74,10 +85,10 @@ describe("AiCliSettings", () => {
       const file = fileIn();
       const settings = await AiCliSettings.open(file, () => {});
       settings.setExtraEnv("claude-code", vars);
-      settings.setOwnSetup("claude-code", false);
-      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 1, ownSetup: { "claude-code": false }, env: { "claude-code": vars } });
+      settings.setOwnSetup("claude-code", true);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 2, ownSetup: { "claude-code": true }, env: { "claude-code": vars } });
       settings.setExtraEnv("claude-code", []);
-      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 1, ownSetup: { "claude-code": false } });
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 2, ownSetup: { "claude-code": true } });
     });
 
     it("leaves out an entry or a CLI that does not fit, not the whole file", async () => {
@@ -95,7 +106,7 @@ describe("AiCliSettings", () => {
     it("refuses to write a file larger than it reads, and keeps the old list and the other settings", async () => {
       const file = fileIn();
       const settings = await AiCliSettings.open(file, () => {});
-      settings.setOwnSetup("claude-code", false);
+      settings.setOwnSetup("claude-code", true);
       const long = "é".repeat(2000);
       const vars = Array.from({ length: 30 }, (_, index) => ({ name: `V${index}`, value: long }));
       expect(settings.setExtraEnv("claude-code", vars)).toEqual({ ok: true, value: undefined });
@@ -103,7 +114,7 @@ describe("AiCliSettings", () => {
       expect(result.ok).toBe(false);
       expect(settings.extraEnv("codex-cli")).toEqual([]);
       const again = await AiCliSettings.open(file, () => {});
-      expect(again.ownSetup("claude-code")).toBe(false);
+      expect(again.ownSetup("claude-code")).toBe(true);
       expect(again.extraEnv("claude-code")).toHaveLength(30);
     });
 

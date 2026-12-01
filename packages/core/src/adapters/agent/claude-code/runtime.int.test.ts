@@ -8,6 +8,7 @@ import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
 import { createClaudeCodeRuntime, type ClaudeCodeOptions } from "./index.js";
+import { OWN_SETUP_OFF_NOTE } from "./runtime.js";
 
 // Runs the adapter against testing/fake-claude.ts through the real process runner. Kill cases
 // ported from ai-pipeline tests/test_claude_call.py (timeout, stop, background tools).
@@ -19,9 +20,14 @@ const runtime = (env?: Record<string, string>, extra: Partial<ClaudeCodeOptions>
     command: [process.execPath, FAKE],
     // A short grace keeps the stop tests fast.
     runner: createProcessRunner({ killGraceMs: 200, drainMs: 500 }),
+    // On, as most of these tests expect; the cases for the switch say otherwise.
+    ownSetup: () => true,
     ...(env !== undefined && { env }),
     ...extra,
   });
+
+/** A runtime that is given no hook for the switch. */
+const unhooked = (): AgentRuntime => createClaudeCodeRuntime({ command: [process.execPath, FAKE], runner: createProcessRunner({ killGraceMs: 200, drainMs: 500 }) });
 
 let dir: string;
 const tracked: number[] = [];
@@ -156,14 +162,28 @@ describe("Claude Code runtime", SLOW, () => {
 
   describe("the person's own setup", () => {
     const echoWith = async (ownSetup: (() => boolean) | undefined, extra: Partial<AgentCallRequest> = {}) =>
-      echoOf(await collect(runtime(undefined, { ...(ownSetup !== undefined && { ownSetup }) }).launch(request("echo", { limits: { edit: true, shell: true, web: true }, ...extra }), new AbortController().signal)));
+      echoOf(await collect((ownSetup === undefined ? unhooked() : runtime(undefined, { ownSetup })).launch(request("echo", { limits: { edit: true, shell: true, web: true }, ...extra }), new AbortController().signal)));
 
-    it("is on by default: no setting-sources flag, no connector switch", async () => {
-      for (const echo of [await echoWith(undefined), await echoWith(() => true)]) {
-        expect(echo.argv.some((word) => word.startsWith("--setting-sources"))).toBe(false);
-        expect(echo.env).not.toContain("ENABLE_CLAUDEAI_MCP_SERVERS");
-        expect(echo.connectors).toBeNull();
-      }
+    it("is on when asked: no setting-sources flag, no connector switch", async () => {
+      const echo = await echoWith(() => true);
+      expect(echo.argv.some((word) => word.startsWith("--setting-sources"))).toBe(false);
+      expect(echo.env).not.toContain("ENABLE_CLAUDEAI_MCP_SERVERS");
+      expect(echo.connectors).toBeNull();
+    });
+
+    it("is off when the runtime is given no hook", async () => {
+      expect((await echoWith(undefined)).argv).toContain("--setting-sources=project,local");
+    });
+
+    it("adds a sentence naming the switch to a login failure while off, and to none while on", async () => {
+      const failure = async (own: boolean, prompt: string) => end(await collect(runtime(undefined, { ownSetup: () => own }).launch(request(prompt), new AbortController().signal)));
+      const off = await failure(false, "logged-out");
+      expect(off).toMatchObject({ outcome: "failed", errorKind: "auth", error: `Not logged in · Please run /login ${OWN_SETUP_OFF_NOTE}` });
+      expect(OWN_SETUP_OFF_NOTE).toBe("Your Claude Code setup is off for Tokama; if you sign in through its settings, turn on 'Use my own setup' in Settings › AI CLIs.");
+      expect(await failure(true, "logged-out")).toMatchObject({ error: "Not logged in · Please run /login" });
+      // Only a login or key error is explained by the switch.
+      expect((await failure(false, "quota")).error).not.toContain("Use my own setup");
+      expect((await failure(false, "crash")).error).not.toContain("Use my own setup");
     });
 
     it("when off, limits the settings to the repo's and turns the account's connectors off", async () => {
@@ -188,6 +208,12 @@ describe("Claude Code runtime", SLOW, () => {
     it("keeps the connector switch next to the variables the caller added", async () => {
       const echo = echoOf(await collect(runtime({ EXTRA_VAR: "1" }, { ownSetup: () => false }).launch(request("echo", { limits: { edit: true, shell: true, web: true } }), new AbortController().signal)));
       expect(echo.env).toEqual(expect.arrayContaining(["EXTRA_VAR", "ENABLE_CLAUDEAI_MCP_SERVERS"]));
+    });
+
+    it("is told in the started event as the call used it", async () => {
+      const startedOf = async (own: (() => boolean) | undefined) => (await collect(runtime(undefined, { ...(own !== undefined && { ownSetup: own }) }).launch(request("echo", { limits: { edit: true, shell: true, web: true } }), new AbortController().signal))).find((event) => event.type === "started");
+      expect(await startedOf(() => false)).toMatchObject({ ownSetup: false });
+      expect(await startedOf(() => true)).toMatchObject({ ownSetup: true });
     });
 
     it("is read at each call", async () => {
@@ -411,7 +437,7 @@ describe("Claude Code runtime", SLOW, () => {
   /** Runs `prompt` with the stop-after-result grace on a manual clock that a real interval advances. */
   async function withGrace(prompt: string) {
     const clock = manualClock();
-    const graced = createClaudeCodeRuntime({ command: [process.execPath, FAKE], clock, resultGraceMs: 10_000, runner: createProcessRunner({ killGraceMs: 200, drainMs: 500 }) });
+    const graced = createClaudeCodeRuntime({ command: [process.execPath, FAKE], clock, resultGraceMs: 10_000, ownSetup: () => true, runner: createProcessRunner({ killGraceMs: 200, drainMs: 500 }) });
     const ticker = setInterval(() => clock.advance(1_000), 5);
     try {
       return await collect(graced.launch(request(prompt, { timeoutMs: 600_000 }), new AbortController().signal));

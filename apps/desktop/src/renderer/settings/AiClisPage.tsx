@@ -5,7 +5,7 @@
 import type { AiCli, AiCliId, Setup } from "@tokama/core";
 import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
-import { argLine, OWN_SETUP_BLOCK, OWN_SETUP_OFF, PERMISSION_VARIANTS, permissionRows, stateLine, stateWords } from "./aiClisText.js";
+import { argLine, OWN_SETUP_BLOCK, OWN_SETUP_OFF, ownSetupCost, PERMISSION_VARIANTS, permissionRows, stateLine, stateWords } from "./aiClisText.js";
 import { AiCliExtraEnv } from "./AiCliExtraEnv.js";
 import { useAiClis } from "./useAiClis.js";
 import { INSTALL_LINKS } from "../tools.js";
@@ -237,6 +237,7 @@ function OwnSetupSwitch({ bridge, cli }: { readonly bridge: TokamaBridge; readon
   return (
     <div className="ai-cli-setup">
       <Switch label={TEXT.useOwn(cli.name)} on={on} pending={pending} onFlip={() => void flip()} />
+      <p className="ai-cli-setup-cost">{ownSetupCost(cli.cliId, cli.ownSetupTokens)}</p>
       {!on && <p className="ai-cli-setup-off">{OWN_SETUP_OFF}</p>}
       {failed !== undefined && (
         <p className="ai-cli-setup-failed" role="alert">

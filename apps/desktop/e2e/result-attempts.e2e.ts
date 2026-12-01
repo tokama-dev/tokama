@@ -27,6 +27,8 @@ flow("a card that ran Build three times says so in one line; the attempts open f
   expect(await reviewer.locator(".rc-headline").innerText()).toBe("The change is complete and approved, with two follow-ups.");
   expect(await reviewer.locator(".rc-points li").allInnerTexts()).toEqual(["The write-up button keeps its fill when an item has no commit.", "No test covers an item that has two commits."]);
   expect((await card.locator(".rc-row").filter({ hasText: /^Risk/ }).innerText()).replace(/\s+/g, " ").trim()).toBe("Risk ! warning: High · Reviewer approved; flags not cleared by review");
+  // The sample's Plan attempt recorded that the agent ran without the person's own setup; the card says so.
+  expect((await card.locator(".rc-row").filter({ hasText: /^Agent setup/ }).innerText()).replace(/\s+/g, " ").trim()).toBe("Agent setup Repo setup only: your own setup was off");
   await screenshot("result-card-reviewer-says");
   expect((await card.locator(".rc-row").first().innerText()).replace(/\s+/g, " ").trim()).toContain("run by Tokama after Build 3");
   const how = card.getByRole("region", { name: "How it got here" });

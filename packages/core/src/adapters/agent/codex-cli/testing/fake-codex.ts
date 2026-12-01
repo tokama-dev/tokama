@@ -95,6 +95,12 @@ function run(prompt: string): void {
       process.stderr.write("Error: model gpt-6.2-sol is not available on this account\n");
       process.exitCode = 1;
       return;
+    case "crash-context":
+      // A crash that only mentions the model in passing: nothing the person's setup could cause.
+      start();
+      process.stderr.write("Error: ran out of room in the model's context window\n");
+      process.exitCode = 1;
+      return;
     case "error-before-turn":
       replay("error-before-turn");
       hang();

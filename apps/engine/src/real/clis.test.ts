@@ -164,11 +164,11 @@ describe("defaultRuntime", () => {
     expect(asked?.()).toBe(true);
   });
 
-  it("leaves the switch on when nothing says otherwise", () => {
+  it("leaves the switch off when nothing says otherwise", () => {
     let asked: (() => boolean) | undefined;
     const adapter: AiCliAdapter = { ...fakeAiCli(), createRuntime: (options) => ((asked = options.ownSetup), { launch: () => (async function* () {})() }) };
     defaultRuntime(runner, "/tokama-home", undefined, [adapter])(agent("codex-cli"));
-    expect(asked?.()).toBe(true);
+    expect(asked?.()).toBe(false);
   });
 
   it("gives the Claude Code agent a runtime from the built-in list", () => {

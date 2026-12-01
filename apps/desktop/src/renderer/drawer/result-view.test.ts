@@ -138,6 +138,16 @@ describe("the facts of a done item", () => {
     expect(rowsOf(item([plan, summary])).at(-1)?.[2]).toBe("Code and diffs to Claude Code · The summary you approved to Codex CLI");
   });
 
+  it("says which setup the agents ran with, once an attempt recorded it, and says nothing for an older record", () => {
+    const withSetup = (ownSetup: boolean) => ({ ...build, attempts: [attempt({ said: said(), ownSetup })] });
+    expect(rowsOf(item([plan, build])).map(([key]) => key)).not.toContain("ownSetup");
+    expect(rowsOf(item([plan, withSetup(true)])).find(([key]) => key === "ownSetup")?.[2]).toBe("Your own setup was on");
+    expect(rowsOf(item([plan, withSetup(false)])).find(([key]) => key === "ownSetup")?.[2]).toBe("Repo setup only: your own setup was off");
+    expect(rowsOf(item([{ ...plan, attempts: [attempt({ ownSetup: true })] }, withSetup(true)])).find(([key]) => key === "ownSetup")?.[2]).toBe("Your own setup was on");
+    // One attempt on among several off is not "was on".
+    expect(rowsOf(item([{ ...plan, attempts: [attempt({ ownSetup: false }), attempt({ ownSetup: false }), attempt({ ownSetup: false })] }, { ...build, attempts: [attempt({ ownSetup: true }), attempt({ ownSetup: false }), attempt({ ownSetup: false })] }])).find(([key]) => key === "ownSetup")?.[2]).toBe("Your own setup was on for 1 of 6 attempts");
+  });
+
   it("lists no local agent, whatever its data rule allows: it ran on this machine", () => {
     const local = { ...build, data: "repo-and-diff" };
     expect(rowsOf(item([{ ...plan, data: "none" }, local])).at(-1)).toEqual(["sent", "", "Nothing: local only", ""]);

@@ -48,6 +48,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     pid: z.int().positive(),
     /** Names, never values, of the extra environment variables the call got on top of the allowlist; absent when none. */
     envNames: z.array(z.string().min(1).max(100)).min(1).max(100).optional(),
+    /** Whether this call loaded the person's own setup, as the runtime decided it for the call; absent when the runtime does not say. */
+    ownSetup: z.boolean().optional(),
   }),
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   /**
@@ -164,6 +166,8 @@ export const AgentCallUsageSchema = z
     models: z.record(modelName, TokenUsageSchema).optional(),
     /** The CLI's own list-price estimate, in US dollars. */
     reportedCostUsd: z.number().nonnegative().optional(),
+    /** Whether the call loaded the person's own setup (settings, instruction file, hooks, skills, MCP servers); absent when the call did not say. */
+    ownSetup: z.boolean().optional(),
     plan: PlanSnapshotSchema.optional(),
   })
   .refine((usage) => usage.endedAt >= usage.startedAt, { message: "endedAt is before startedAt", path: ["endedAt"] });
