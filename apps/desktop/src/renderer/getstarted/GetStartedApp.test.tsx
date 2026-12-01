@@ -190,7 +190,7 @@ describe("the first item", () => {
     await mount(fake, { initial: rememberedFirst(ITEMS.queued.id) });
     expect($(".gs-line-done")).not.toBeNull();
     // It names the workflow of the item, whatever the user started.
-    expect(text(".gs-line-text")).toContain("Your first Plan and build is running.");
+    expect(text(".gs-line-text")).toContain("Your first Plan and build is queued.");
     await fake.pushItem({ ...ITEMS.queued, state: "done" } as ItemRecord);
     expect($(".gs-line-done")).toBeNull();
     expect(fake.saveLayout).toHaveBeenLastCalledWith({ getStarted: { done: true, lineClosed: true, firstItemId: ITEMS.queued.id } });

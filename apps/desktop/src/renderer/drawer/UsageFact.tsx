@@ -1,7 +1,7 @@
 // The fact after an item's time in its header: what the item used. On a plan it is the part of the
 // weekly limit it took ("~1.2% of weekly limit"; with two tools, one fact each, never added);
-// without a share, its tokens; with an API key, the real cost. Never an estimated dollar figure on a
-// plan. Nothing for an item with no recorded calls.
+// with an API key, the real cost. Its tokens always follow, so every tool shows the same fact. Never
+// an estimated dollar figure on a plan. Nothing for an item with no recorded calls.
 import type { AiCliId, ItemUsage } from "@tokama/core";
 import { formatCost, formatTokens, limitShare } from "../insights/usage-model.js";
 import { ToolMark } from "../ui/agent.js";
@@ -15,8 +15,9 @@ export function usageFacts(usage: ItemUsage): readonly { readonly text: string; 
     shares.length === 1 && cost.length === 0
       ? [{ text: `${limitShare(shares[0]!.sharePercent)} of weekly limit` }]
       : shares.map((share) => ({ text: `${limitShare(share.sharePercent)} of weekly limit`, cliId: share.cliId }));
-  if (parts.length + cost.length > 0) return [...parts, ...cost];
-  return usage.tokens > 0 ? [{ text: `${formatTokens(usage.tokens)} tokens` }] : [];
+  // The tokens come last in every case, so a tool with no share (Codex CLI) and one with a share read alike.
+  const tokens = usage.tokens > 0 ? [{ text: `${formatTokens(usage.tokens)} tokens` }] : [];
+  return [...parts, ...cost, ...tokens];
 }
 
 export function UsageFact({ usage }: { readonly usage: ItemUsage | undefined }) {

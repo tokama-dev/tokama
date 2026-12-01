@@ -1,7 +1,7 @@
 // The headline an agent writes at the end of its reply, and what the run loop makes of it. The
 // rule is added to the instructions of every agent step of a workflow; helpers and Tokama's own
 // steps never get it. Reading the block back is in summary.ts.
-import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type Said } from "../../kernel/schemas/index.js";
+import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type Said, terminalText } from "../../kernel/schemas/index.js";
 import type { ParsedHeadline } from "./summary.js";
 
 /**
@@ -89,9 +89,9 @@ const BLOCK_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(HEADLINE|POINT|READ|N
 // Control, invisible formatting and line-break characters, as a notification's text drops them.
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
 
-/** One line of plain text: no control characters, no Markdown marks, spaces folded. */
+/** One line of plain text: no escape sequences or control characters, no Markdown marks, spaces folded. */
 export const plain = (text: string): string =>
-  text
+  terminalText(text)
     .replace(INVISIBLE, " ")
     .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ")

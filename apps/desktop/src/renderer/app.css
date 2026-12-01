@@ -872,7 +872,7 @@
   color: var(--warn);
 }
 
-/* A done row's third line: what the step's agent said, then its tag ("+3 points", "read · 6 min"). */
+/* A done row's third line: what the step's agent said, then its tag ("+3 points", "6 min read"). */
 .pl-said {
   display: flex;
   align-items: baseline;

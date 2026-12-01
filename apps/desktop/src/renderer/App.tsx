@@ -691,7 +691,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           onStoppedClosed={closeStopped}
           composer={composerNode}
           checklist={checklistNode === undefined ? undefined : { node: setupDone ? <div className="gs-above">{checklistNode}</div> : checklistNode, where: setupDone ? "above" : "instead" }}
-          doneLine={showLine ? <SetupDoneLine workflow={setup?.workflows.find((workflow) => workflow.id === firstOpen?.workflowId)?.name} onClose={() => saveStarted({ ...started, lineClosed: true })} /> : undefined}
+          doneLine={showLine ? <SetupDoneLine workflow={setup?.workflows.find((workflow) => workflow.id === firstOpen?.workflowId)?.name} state={firstOpen?.state === "needs_you" || firstOpen?.state === "queued" ? firstOpen.state : "running"} onClose={() => saveStarted({ ...started, lineClosed: true })} /> : undefined}
         />
       )}
       {addingRepo !== undefined && (

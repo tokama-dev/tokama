@@ -1570,7 +1570,7 @@ describe("item drawer: the result card of an ended item", () => {
     const item = withSaid(said({ headline: "Three ways to split the orders table by customer; I recommend a schema per customer.", bodyBytes: 3480, readMinutes: 6 }));
     const onRead = vi.fn();
     await act(async () => root.render(<ItemDrawer bridge={fakeBridge([item]).bridge} itemId={item.id} setup={setup} onClose={vi.fn()} onRead={onRead} />));
-    expect(text(".rc-who")).toBe("Architect saysread · 6 min");
+    expect(text(".rc-who")).toBe("Architect says6 min read");
     expect(text(".rc-headline")).toBe("Three ways to split the orders table by customer; I recommend a schema per customer.");
     expect(button("Read more · 3.4 KB →")).toBeUndefined();
     // Finish is offered: it is the one filled button, so the write-up button is plain.
@@ -2067,7 +2067,7 @@ describe("ItemDrawer full view", () => {
     it("opens the question card with 'Architect says', the headline in full and its read time, above the plan", async () => {
       const { bridge } = bridgeFor([sayer]);
       await show(bridge, sayer.id, { setup });
-      expect(text(".needs-you .said-line")).toBe("Architect saysUse a lookup table, not a join <b>per row</b>.read · 2 min");
+      expect(text(".needs-you .said-line")).toBe("Architect saysUse a lookup table, not a join <b>per row</b>.2 min read");
       expect($(".needs-you .said-line b")).toBeNull();
       const order = $$(".needs-you .said-line, .needs-you .step-output").map((el) => el.className.split(" ")[0]);
       expect(order).toEqual(["said-line", "step-output"]);
@@ -2637,7 +2637,7 @@ describe("ItemDrawer usage", () => {
 
   it("says what the item took of the weekly limit on a plan, and never a dollar figure", async () => {
     await renderDrawer(withUsage({ tokens: 212_000, shares: [{ cliId: "claude-code", sharePercent: 1.2 }] }).bridge, stoppedReview.id);
-    expect(fact()).toContain("· ~1.2% of weekly limit");
+    expect(fact()).toContain("· ~1.2% of weekly limit · 212k tokens");
     expect(fact()).not.toContain("$");
   });
 

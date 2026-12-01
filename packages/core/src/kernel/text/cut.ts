@@ -8,6 +8,8 @@ export const CUT_MARK = "…";
 export interface CutOptions {
   /** Which end stays: `head` (the default) keeps the start, `tail` keeps the end. */
   readonly keep?: "head" | "tail";
+  /** With `keep: "head"`: cut after a whole word (or path part), not in the middle of one. */
+  readonly words?: boolean;
 }
 
 /** `text` as it is when it has at most `max` UTF-16 units; otherwise cut to at most `max`, the `…` mark included. */
@@ -23,5 +25,19 @@ export function cutText(text: string, max: number, options: CutOptions = {}): st
     return `${CUT_MARK}${text.slice(start)}`;
   }
   const end = segments.containing(room)?.index ?? room;
-  return `${text.slice(0, end)}${CUT_MARK}`;
+  const kept = options.words === true ? text.slice(0, wordEnd(text, end)).trimEnd() : text.slice(0, end);
+  return `${kept}${CUT_MARK}`;
+}
+
+/**
+ * Where a head cut at `end` ends so that no word is cut in two: at the last space, or just after
+ * the last `/` of a path. The cut stays at `end` when it already falls between words, or when the
+ * last word break leaves less than half of the text.
+ */
+function wordEnd(text: string, end: number): number {
+  if (end >= text.length || /\s/.test(text[end]!) || /\s/.test(text[end - 1]!)) return end;
+  const mark = /[\s/][^\s/]*$/.exec(text.slice(0, end));
+  if (mark === null) return end;
+  const at = text[mark.index] === "/" ? mark.index + 1 : mark.index;
+  return at * 2 < end ? end : at;
 }

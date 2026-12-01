@@ -79,7 +79,7 @@ describe("nothingChangedLine", () => {
 
 describe("saidTag", () => {
   it("is the read time of a must-read, whatever else it has", () => {
-    expect(saidTag(said("A design.", { readMinutes: 6, points: ["a"] }))).toBe("read · 6 min");
+    expect(saidTag(said("A design.", { readMinutes: 6, points: ["a"] }))).toBe("6 min read");
     expect(readTag(said("x"))).toBeUndefined();
   });
 
@@ -91,6 +91,6 @@ describe("saidTag", () => {
 
   it("has no points tag for first lines: they are lines of the reply, not points", () => {
     expect(saidTag(said("First line", { source: "first_lines", points: ["Second", "Third"] }))).toBeUndefined();
-    expect(saidTag(said("First line", { source: "first_lines", readMinutes: 2 }))).toBe("read · 2 min");
+    expect(saidTag(said("First line", { source: "first_lines", readMinutes: 2 }))).toBe("2 min read");
   });
 });

@@ -84,8 +84,8 @@ export function nothingChangedLine(item: Pick<ItemRecord, "state" | "steps">): s
   return latest?.attempt.result === "no_change" ? `nothing changed · ended at ${latest.step.name}, step ${latest.stepIndex + 1} of ${item.steps.length}` : undefined;
 }
 
-/** The tag of a must-read: "read · 6 min". */
-export const readTag = (said: Said): string | undefined => (said.readMinutes === undefined ? undefined : `read · ${said.readMinutes} min`);
+/** The tag of a must-read: its reading time, "6 min read" (never "read · 6 min", which reads as a run time). */
+export const readTag = (said: Said): string | undefined => (said.readMinutes === undefined ? undefined : `${said.readMinutes} min read`);
 
 /**
  * The tag that follows a headline on a row: the read time of a must-read, else "+3 points" when

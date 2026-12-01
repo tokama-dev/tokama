@@ -50,9 +50,9 @@ export function commitMessage(itemId: ItemId, title: string, text: string): stri
   return `${subject}\n\n${request === "" ? "" : `${request}\n\n`}Tokama-Item: ${itemId}\n`;
 }
 
-/** At most SUBJECT_MAX characters, cut between graphemes, `…` when cut; no space before the `…`. */
+/** At most SUBJECT_MAX characters, cut after a whole word, `…` when cut; no space before the `…`. */
 function cutSubject(line: string): string {
-  const cut = cutText(line, SUBJECT_MAX);
+  const cut = cutText(line, SUBJECT_MAX, { words: true });
   // No space before the mark.
   return cut === line ? line : cut.replace(/\s+(?=…$)/, "");
 }

@@ -124,7 +124,7 @@ flow("a must-read shows its reading time and the button opens the reader on that
   await openRow(page, MUST_READ);
   const card = drawer(page).getByRole("region", { name: "Result" });
   await card.waitFor();
-  expect(await card.locator(".rc-who").innerText()).toMatch(/^Local investigator says\s+read · 4 min$/);
+  expect(await card.locator(".rc-who").innerText()).toMatch(/^Local investigator says\s+4 min read$/);
   expect(await card.locator(".rc-headline").innerText()).toContain("A missing index on order_items(order_id) is the cause");
   // A read-only item: what you approved, and no review.
   expect(await card.locator(".rc-row dt").allInnerTexts()).toEqual(["Checked", "Changed", "Sent out"]);

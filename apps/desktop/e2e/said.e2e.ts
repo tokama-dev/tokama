@@ -21,7 +21,7 @@ flow("a done row's third line is its agent's headline, with +N points or the rea
   await expect.poll(() => said(WITH_POINTS).locator(".pl-said-text").innerText()).toBe("Fixed the null check in cart totals: a line without a price now counts as 0.");
   expect(await said(WITH_POINTS).locator(".pl-said-tag").innerText()).toBe("+3 points");
   expect(await said(MUST_READ).locator(".pl-said-text").innerText()).toContain("A missing index on order_items(order_id) is the cause");
-  expect(await said(MUST_READ).locator(".pl-said-tag").innerText()).toBe("read · 4 min");
+  expect(await said(MUST_READ).locator(".pl-said-tag").innerText()).toBe("4 min read");
   expect(await said(FAILED).count()).toBe(0);
   // The facts stay in their column, and the line sits under the row's second line.
   expect(await row(page, WITH_POINTS).locator(".pl-facts").innerText()).toContain("checks 3/3");
@@ -57,7 +57,7 @@ flow("a question about a plan opens with what its agent says: the headline in fu
   await segment(page, "Needs you").click();
   await openRow(page, PLAN_QUESTION);
   const line = drawer(page).locator(".needs-you .said-line");
-  await expect.poll(() => line.innerText()).toMatch(/^Architect says\s+Set document\.title from the cart count in one effect in src\/CartBadge\.tsx\.\s+read · 1 min$/);
+  await expect.poll(() => line.innerText()).toMatch(/^Architect says\s+Set document\.title from the cart count in one effect in src\/CartBadge\.tsx\.\s+1 min read$/);
   await screenshot("12-question-said");
 });
 

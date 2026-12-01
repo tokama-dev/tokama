@@ -393,7 +393,7 @@ describe("the agent's words", () => {
     const points = { ...build, attempts: [attempt({ said: said({ points: ["Not done: columns."], morePoints: 1, bodyBytes: 2450 }) })] };
     expect(words([plan, points])).toMatchObject({ kind: "said", points: ["Not done: columns."], morePoints: 1, more: "2.4 KB" });
     const mustRead = { ...build, attempts: [attempt({ said: said({ bodyBytes: 3480, readMinutes: 6 }) })] };
-    expect(words([plan, mustRead])).toMatchObject({ kind: "said", read: "read · 6 min", more: undefined });
+    expect(words([plan, mustRead])).toMatchObject({ kind: "said", read: "6 min read", more: undefined });
   });
 
   it("offers no Read more when the reply was only the headline block", () => {
