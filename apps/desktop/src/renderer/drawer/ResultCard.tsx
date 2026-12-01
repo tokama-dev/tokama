@@ -13,6 +13,7 @@ import { Pill } from "../ui/Pill.js";
 import { AttemptsBlock } from "./AttemptsBlock.js";
 import type { ChecksAt } from "./attempts-view.js";
 import { FlagsBlock } from "./FlagsBlock.js";
+import { RanBlock } from "./RanBlock.js";
 import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
@@ -56,13 +57,15 @@ export interface ResultCardProps {
   readonly onShowChecksAt: (at: ChecksAt) => void;
   /** A flag: the Diff tab cut to its files and lines. */
   readonly onShowFlag: (flag: FlagKind) => void;
+  /** "Open the log →" on the What ran line: the Log tab. */
+  readonly onOpenLog: () => void;
   /** The "Add checks" link of a Checked row that says the repo has no check commands. Without it the row has no such link. */
   readonly onAddChecks?: (() => void) | undefined;
   /** An Ask answer's "Start work from this…": New work opens with the question and the answer, and no workflow. Without it the card has no such link. */
   readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly noRepo?: true; readonly text: string }) => void) | undefined;
 }
 
-export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onAddChecks, onStartFrom }: ResultCardProps) {
+export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onOpenLog, onAddChecks, onStartFrom }: ResultCardProps) {
   const { failure, failureMark, words, rows, heading } = resultView(item, setup);
   // The item's one filled button is Finish while it is offered; the write-up button is then plain.
   // Without a commit only Discard is offered, and that is never the item's main action.
@@ -108,6 +111,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
         </div>
       )}
       <AttemptsBlock item={item} setup={setup} usage={usage} full={full} onShowChecksAt={onShowChecksAt} />
+      <RanBlock item={item} onOpenLog={onOpenLog} />
     </section>
   );
 }

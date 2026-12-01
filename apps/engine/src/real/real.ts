@@ -20,6 +20,7 @@ import {
   type AttemptFileResult,
   type ReadCopyPathResult,
   type ItemTreePathResult,
+  type AttemptLinesResult,
   type AttemptLogResult,
   BUILTIN_HELPERS,
   type CheckTrialDeps,
@@ -109,6 +110,8 @@ export interface RealEngineOptions {
   readonly onError?: (error: unknown) => void;
   /** What a running item does now, for live display; `undefined` once nothing runs. */
   readonly onActivity?: RunLoopDeps["onActivity"];
+  /** Told after each log line an attempt saved. */
+  readonly onLines?: RunLoopDeps["onLines"];
   /** Told about each agent call that ended. */
   readonly onAgentCall?: RunLoopDeps["onAgentCall"];
   /** Where helper runs send their events: `helper_run_updated` and `usage_changed`. Default: nowhere. */
@@ -184,6 +187,7 @@ export class RealEngine {
       ...(options.ghCommand !== undefined && { ghCommand: options.ghCommand }),
       ...(sshAuthSock !== undefined && sshAuthSock !== "" && { sshAuthSock }),
       ...(options.onActivity !== undefined && { onActivity: options.onActivity }),
+      ...(options.onLines !== undefined && { onLines: options.onLines }),
       ...(options.onAgentCall !== undefined && { onAgentCall: options.onAgentCall }),
     });
     this.ready = this.loop.ready;
@@ -344,6 +348,11 @@ export class RealEngine {
   /** Each check of a step's attempt with the end of its saved output. */
   async attemptChecks(itemId: ItemId, stepIndex: number, attempt: number): Promise<Result<AttemptChecksResult, CommandError>> {
     return this.loop.attemptChecks(itemId, stepIndex, attempt);
+  }
+
+  /** The log lines of a step's attempt after a line number. */
+  async attemptLines(itemId: ItemId, stepIndex: number, attempt: number, after?: number, limit?: number): Promise<Result<AttemptLinesResult, CommandError>> {
+    return this.loop.attemptLines(itemId, stepIndex, attempt, after, limit);
   }
 
   /** The end of a step attempt's transcript and the agent's final message. */

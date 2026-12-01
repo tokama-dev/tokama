@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { ItemRecord, Setup } from "@tokama/core";
+import type { ItemRecord, LogLine, Setup } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,24 +88,18 @@ const CHECKS: Record<number, unknown> = {
     ],
   },
 };
-const LOGS: Record<number, unknown> = {
-  1: {
-    attempt: 1,
-    transcript: { text: "I'll follow the plan.\n\n→ Read src/orders/list.ts\n→ Edit src/orders/list.ts\n\nDone <script>x</script>", truncated: true, cutLines: 0, totalBytes: 217_088, totalLines: 1180 },
-    final: { text: "Done. GET /orders takes ?cursor=.", truncated: false },
-  },
-  2: { attempt: 2, transcript: { text: "", truncated: false, cutLines: 0, totalBytes: 0, totalLines: 0 }, final: null },
-  3: { attempt: 3, transcript: { text: "Third try.", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 1 }, final: null },
-};
 
-function fakeBridge(items: ItemRecord[], replies: { checks?: Record<number, unknown>; logs?: Record<number, unknown> } = {}, open: () => Promise<OpenResult> = async () => ({ ok: true })) {
+function fakeBridge(items: ItemRecord[], replies: { checks?: Record<number, unknown>; lines?: Record<number, LogLine[]> } = {}, open: () => Promise<OpenResult> = async () => ({ ok: true })) {
   const query = vi.fn(async (q: { type: string; itemId?: string; attempt?: number }): Promise<Reply> => {
     if (q.type === "item") {
       const item = items.find((candidate) => candidate.id === q.itemId);
       return item ? { ok: true, data: { item } } : { ok: false, error: { code: "not_found", message: "gone" } };
     }
-    const table = q.type === "attempt_checks" ? (replies.checks ?? CHECKS) : q.type === "attempt_log" ? (replies.logs ?? LOGS) : undefined;
-    const data = table?.[q.attempt ?? 0];
+    if (q.type === "attempt_lines") {
+      const lines = replies.lines?.[q.attempt ?? 0] ?? [];
+      return { ok: true, data: { attempt: q.attempt, lines, last: lines.at(-1)?.seq ?? 0 } };
+    }
+    const data = q.type === "attempt_checks" ? (replies.checks ?? CHECKS)[q.attempt ?? 0] : undefined;
     if (data !== undefined) return { ok: true, data };
     return { ok: false, error: { code: "not_found", message: `nothing for ${q.type}` } };
   });
@@ -290,167 +284,6 @@ describe("Checks tab", () => {
   });
 });
 
-describe("Log tab", () => {
-  it("shows one closed line per agent step, with no transcript asked for until a step is opened", async () => {
-    const { bridge, query } = fakeBridge([threeSteps]);
-    await open(bridge, threeSteps, "Log");
-    expect($(".lg .sec-bar span")?.textContent).toBe("3 steps · 4 attempts · 48 KB");
-    const steps = lines(".lg");
-    expect(steps.map((line) => [line.querySelector(".sec-name")?.textContent, line.querySelector(".sec-agent")?.textContent, stateOf(line), line.querySelector(".sec-facts")?.textContent, line.tagName])).toEqual([
-      ["Plan", "Architect", "✓done", "1 attempt · 6 m 12 s · 22 KB", "BUTTON"],
-      ["Build", "Local builder", "✕failed", "3 attempts · 4 m 12 s · 26 KB", "BUTTON"],
-      ["Review", "Reviewer", "–not run", "no log", "DIV"],
-    ]);
-    expect(steps.map((line) => line.getAttribute("aria-expanded"))).toEqual(["false", "false", null]);
-    expect($(".lg-body")).toBeNull();
-    expect(asked(query, "attempt_log")).toEqual([]);
-  });
-
-  it("speaks a line with its units in words", async () => {
-    const { bridge } = fakeBridge([threeSteps]);
-    await open(bridge, threeSteps, "Log");
-    expect(lines(".lg").map((line) => line.querySelector(".visually-hidden")?.textContent)).toEqual([
-      ", 1 attempt, 6 minutes 12 seconds, 22 kilobytes",
-      ", 3 attempts, 4 minutes 12 seconds, 26 kilobytes",
-      ", no log",
-    ]);
-    // The seen facts are hidden from screen readers so they are not read twice.
-    expect(lines(".lg")[0]?.querySelector(".sec-facts")?.getAttribute("aria-hidden")).toBe("true");
-  });
-
-  it("opens a step on its attempts with the latest open, and asks for that transcript only", async () => {
-    const { bridge, query } = fakeBridge([threeSteps]);
-    await open(bridge, threeSteps, "Log");
-    await click(lines(".lg")[1]);
-    const attempts = $$(".lg .sec-sub > .sec-h > .sec-head");
-    // The clock time is local, so it is matched, not compared.
-    expect(attempts.map((line) => [line.querySelector(".sec-name")?.textContent, stateOf(line), line.querySelector(".sec-facts")?.textContent?.replace(/^\d\d:\d\d/, "hh:mm"), line.getAttribute("aria-expanded")])).toEqual([
-      ["Attempt 1", "✕checks failed", "hh:mm · 1 m 31 s · 14 KB", "false"],
-      ["Attempt 2 · fresh session", "✕checks failed", "hh:mm · 1 m 22 s", "false"],
-      ["Attempt 3 · fresh session", "✕checks failed", "hh:mm · 1 m 19 s · 12 KB", "true"],
-    ]);
-    expect(asked(query, "attempt_log").map((q) => q.attempt)).toEqual([3]);
-    expect(text(".lg-text")).toBe("Third try.");
-  });
-
-  it("shows an earlier attempt's transcript, tool calls as → lines, the agent's words as text, and the final message", async () => {
-    const { bridge } = fakeBridge([threeSteps]);
-    await open(bridge, threeSteps, "Log");
-    await click(lines(".lg")[1]);
-    await click($$(".lg .sec-sub > .sec-h > .sec-head")[0]);
-    const first = $$(".lg-box")[0]!;
-    expect([...first.querySelectorAll(".lg-line")].map((line) => [line.getAttribute("data-kind"), line.textContent])).toEqual([
-      ["text", "I'll follow the plan."],
-      ["tool", "→Read src/orders/list.ts"],
-      ["tool", "→Edit src/orders/list.ts"],
-      ["text", "Done <script>x</script>"],
-    ]);
-    expect(container.querySelector("script")).toBeNull();
-    expect(first.querySelector(".lg-cap")?.textContent).toBe("Showing the last 6 of 1,180 lines · 212 KBOpen the file");
-    expect(first.querySelector(".lg-final")?.textContent).toBe("Final message · Local builderDone. GET /orders takes ?cursor=.");
-    // Opening it did not close the latest: the engineer's choices are kept.
-    expect($$(".lg-box")).toHaveLength(2);
-  });
-
-  it("says an attempt's transcript was not saved without asking for it", async () => {
-    const { bridge, query } = fakeBridge([threeSteps]);
-    await open(bridge, threeSteps, "Log");
-    await click(lines(".lg")[1]);
-    await click($$(".lg .sec-sub > .sec-h > .sec-head")[1]);
-    expect($$(".lg-none").map((el) => el.textContent)).toEqual(["The transcript of this attempt was not saved."]);
-    expect(asked(query, "attempt_log").map((q) => q.attempt)).toEqual([3]);
-  });
-
-  it("opens the transcript file by name, never by a path", async () => {
-    const { bridge, openAttemptFile } = fakeBridge([built]);
-    await open(bridge, built, "Log");
-    await click(lines(".lg")[0]);
-    await click($$(".lg .sec-sub > .sec-h > .sec-head")[0]);
-    await click($(".lg-cap .open-file")!);
-    expect(openAttemptFile).toHaveBeenCalledWith({ itemId: built.id, stepIndex: 0, attempt: 1, file: "transcript" });
-  });
-
-  it("follows a running step: attempt of limit on its line, its time counting while closed, its transcript read again only while open", async () => {
-    vi.useFakeTimers({ now: 10_000 });
-    const running = { ...built, steps: [{ ...built.steps[0]!, attempts: [{ attempt: 1, result: "failed", startedAt: 1_000, durationMs: 4_000, checks: [] }, { attempt: 2, startedAt: 8_000, checks: [] }] }] } as unknown as ItemRecord;
-    const { bridge, query } = fakeBridge([running]);
-    await open(bridge, running, "Log");
-    expect(lines(".lg")[0]?.querySelector(".sec-facts")?.textContent).toBe("attempt 2 of 3 · 6 s");
-    await act(async () => vi.advanceTimersByTime(3000));
-    expect(lines(".lg")[0]?.querySelector(".sec-facts")?.textContent).toBe("attempt 2 of 3 · 9 s");
-    expect(asked(query, "attempt_log")).toEqual([]);
-    await click(lines(".lg")[0]);
-    const polled = () => asked(query, "attempt_log").length;
-    const before = polled();
-    expect(before).toBe(1);
-    await act(async () => vi.advanceTimersByTime(2000));
-    expect(polled()).toBe(before + 1);
-    // Closed again: no more reads, and the line's time still counts.
-    await click(lines(".lg")[0]);
-    await act(async () => vi.advanceTimersByTime(4000));
-    expect(polled()).toBe(before + 1);
-    expect(lines(".lg")[0]?.querySelector(".sec-facts")?.textContent).toBe("attempt 2 of 3 · 15 s");
-  });
-
-  it("does not read an ended attempt again", async () => {
-    vi.useFakeTimers();
-    const { bridge, query } = fakeBridge([threeSteps]);
-    await open(bridge, threeSteps, "Log");
-    await click(lines(".lg")[1]);
-    await act(async () => vi.advanceTimersByTime(6000));
-    expect(asked(query, "attempt_log")).toHaveLength(1);
-  });
-
-  it("opens every step on its latest attempt with Expand all and closes everything with Collapse all; each is disabled when it would do nothing", async () => {
-    const { bridge, query } = fakeBridge([threeSteps]);
-    await open(bridge, threeSteps, "Log");
-    const bar = () => $$(".lg .sec-bar .btn") as HTMLButtonElement[];
-    expect(bar().map((b) => [b.textContent, b.disabled])).toEqual([["Expand all", false], ["Collapse all", true]]);
-    await click(bar()[0]);
-    expect(lines(".lg").map((line) => line.getAttribute("aria-expanded"))).toEqual(["true", "true", null]);
-    expect(asked(query, "attempt_log").map((q) => q.attempt)).toEqual([1, 3]);
-    expect(bar().map((b) => b.disabled)).toEqual([true, false]);
-    await click(bar()[1]);
-    expect(lines(".lg").map((line) => line.getAttribute("aria-expanded"))).toEqual(["false", "false", null]);
-    expect($(".lg-body")).toBeNull();
-  });
-
-  it("keeps what was opened while the app runs, per item: back on the tab the step is still open", async () => {
-    const { bridge } = fakeBridge([threeSteps, built]);
-    await open(bridge, threeSteps, "Log");
-    await click(lines(".lg")[1]);
-    await click(tab("Steps"));
-    await click(tab("Log"));
-    expect(lines(".lg").map((line) => line.getAttribute("aria-expanded"))).toEqual(["false", "true", null]);
-    await open(bridge, built, "Log");
-    expect(lines(".lg").map((line) => line.getAttribute("aria-expanded"))).toEqual(["false"]);
-  });
-
-  it("makes every step with a log a button Tab reaches, and a step with none a plain line", async () => {
-    const { bridge } = fakeBridge([threeSteps]);
-    await open(bridge, threeSteps, "Log");
-    const focusable = $$(".lg button.sec-head").map((el) => (el as HTMLButtonElement).tabIndex);
-    expect(focusable).toEqual([0, 0]);
-    expect($(".lg .sec-head[data-plain]")?.hasAttribute("tabindex")).toBe(false);
-  });
-
-  it("has an empty text before any agent ran", async () => {
-    const fresh = { ...built, steps: [{ ...built.steps[0]!, state: "pending", attempts: undefined }] } as unknown as ItemRecord;
-    await open(fakeBridge([fresh]).bridge, fresh, "Log");
-    expect(text('[role="tabpanel"]')).toBe("No agent has run yet. Each attempt's transcript appears here.");
-  });
-
-  it("says a transcript that is not there yet has no lines yet, and one that failed to load why", async () => {
-    const early = fakeBridge([built], { logs: { 2: { attempt: 2, transcript: null, final: null } } });
-    await open(early.bridge, built, "Log");
-    await click(lines(".lg")[0]);
-    expect(text(".lg-none")).toBe("No lines yet.");
-    const broken = fakeBridge([built], { logs: {} });
-    await open(broken.bridge, built, "Log");
-    expect(text("[role='alert']")).toBe("✕Could not load the transcript: nothing for attempt_log");
-  });
-});
-
 /** The Build of `threeSteps` with what Tokama stopped on its last attempt: the agent's call, the setup and a check. */
 const stoppedItem = {
   ...threeSteps,
@@ -486,7 +319,6 @@ const STOPPED_CHECKS: Record<number, unknown> = {
     ],
   },
 };
-const STOPPED_LOGS: Record<number, unknown> = { 3: { attempt: 3, transcript: { text: "Third try.\n→ Bash pnpm dev &", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 2 }, final: { text: "Done.", truncated: false } } };
 
 describe("what Tokama stopped that a step left running", () => {
   const fire = (target: Element, type: string) => act(() => void target.dispatchEvent(new Event(type, { bubbles: true })));
@@ -507,24 +339,6 @@ describe("what Tokama stopped that a step left running", () => {
     } as unknown as ItemRecord;
     await open(fakeBridge([earlier]).bridge, earlier, "Steps");
     expect($(".step-stopped")).toBeNull();
-  });
-
-  it("Log tab: the last line of the attempt, before the final message, from the agent's call only, with its time", async () => {
-    const { bridge } = fakeBridge([stoppedItem], { logs: STOPPED_LOGS });
-    await open(bridge, stoppedItem, "Log");
-    await click(lines(".lg")[1]);
-    const box = $$(".lg-box")[0]!;
-    const entries = [...box.querySelectorAll(".lg-body > *")];
-    expect(entries.map((entry) => entry.className)).toEqual(["lg-line", "lg-line", "lg-line", "lg-final"]);
-    // The clock time is local, so it is matched, not compared.
-    expect(entries[2]?.textContent?.replace(/^\d\d:\d\d/, "hh:mm")).toBe("hh:mm · Tokama stopped 2 processes this step left running (java, node)");
-    expect(entries[2]?.getAttribute("data-kind")).toBe("stopped");
-  });
-
-  it("Log tab: no line for an attempt that stopped nothing", async () => {
-    await open(fakeBridge([threeSteps], { logs: STOPPED_LOGS }).bridge, threeSteps, "Log");
-    await click(lines(".lg")[1]);
-    expect($(".lg-line[data-kind='stopped']")).toBeNull();
   });
 
   it("Checks tab: under the setup and the check that left them, saying this command; the others have none", async () => {
@@ -571,13 +385,6 @@ describe("what Tokama stopped that a step left running", () => {
   });
 });
 
-/** `threeSteps` whose Build had a line of the agent's output skipped in its last attempt. */
-const skippedItem = {
-  ...threeSteps,
-  id: "item_1a2b3c4d-0023-4a1b-8c1d-000000000023",
-  steps: threeSteps.steps.map((step) => (step.name !== "Build" ? step : { ...step, attempts: step.attempts!.map((attempt) => (attempt.attempt === 3 ? { ...attempt, outputCut: true } : attempt)) })),
-} as unknown as ItemRecord;
-
 const SHOWN_NOTE = "[One line here is 9.2 MB long, more than Tokama shows. Its last 2,000 characters follow. Open the file for all of it.]";
 const CUT_OUTPUT = `RUN v2.1.4\n${SHOWN_NOTE}\n…"numFailedTests":1,"success":false}\n<b>ELIFECYCLE</b> Test failed.\n[One line here is big]`;
 const CUT_CHECKS: Record<number, unknown> = {
@@ -587,31 +394,27 @@ const CUT_CHECKS: Record<number, unknown> = {
   },
 };
 
+describe("Log tab in the drawer", () => {
+  const CHECK_LINE: LogLine = { seq: 1, at: 1_760_000_000_000, by: "tokama", kind: "error", text: "Check failed · pnpm test · exit 1", ref: { tab: "checks", attempt: 1, n: 1 } };
+
+  it("is called Log · live while the picked step runs, and Log once nothing does", async () => {
+    await open(fakeBridge([built], { lines: { 2: [CHECK_LINE] } }).bridge, built, "Log · live");
+    expect($$('[role="tab"]').map((el) => el.textContent)).toEqual(["Steps", "Output", "Checks", "Log · live"]);
+    expect(tab("Log · live")?.getAttribute("aria-selected")).toBe("true");
+    await open(fakeBridge([threeSteps]).bridge, threeSteps, "Log");
+    expect($$('[role="tab"]').map((el) => el.textContent)).toEqual(["Steps", "Output", "Checks", "Log"]);
+  });
+
+  it("leads from a check line to the Checks tab, with that attempt open", async () => {
+    await open(fakeBridge([built], { lines: { 2: [CHECK_LINE] } }).bridge, built, "Log · live");
+    await click($$(".term-link button").find((el) => el.textContent === "Checks →"));
+    expect(tab("Checks")?.getAttribute("aria-selected")).toBe("true");
+    // Opened on its own the tab has only the newest attempt open; the link opened attempt 1 as well.
+    expect(lines(".ck").map((line) => line.getAttribute("aria-expanded"))).toEqual(["true", "true"]);
+  });
+});
+
 describe("a line of output that was cut", () => {
-  it("Log tab: the closed attempt says a line was skipped, and only that one", async () => {
-    await open(fakeBridge([skippedItem], { logs: STOPPED_LOGS }).bridge, skippedItem, "Log");
-    await click(lines(".lg")[1]);
-    const facts = $$(".lg-attempts .sec-facts").map((line) => line.textContent ?? "");
-    expect(facts.map((line) => line.endsWith("a line was skipped"))).toEqual([false, false, true]);
-  });
-
-  it("Log tab: the open attempt ends its transcript with one grey line of words, before the final message", async () => {
-    await open(fakeBridge([skippedItem], { logs: STOPPED_LOGS }).bridge, skippedItem, "Log");
-    await click(lines(".lg")[1]);
-    const entries = [...$$(".lg-box")[0]!.querySelectorAll(".lg-body > *")];
-    expect(entries.map((entry) => entry.className)).toEqual(["lg-line", "lg-line", "lg-line", "lg-final"]);
-    expect(entries[2]?.getAttribute("data-kind")).toBe("note");
-    expect(entries[2]?.textContent).toBe("A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped. A tool result or a message may be missing above.");
-  });
-
-  it("Log tab: an attempt without the field has no such line, whatever its transcript says", async () => {
-    const said = { 3: { attempt: 3, transcript: { text: "A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped.", truncated: false, cutLines: 0, totalBytes: 10, totalLines: 1 }, final: null } };
-    await open(fakeBridge([threeSteps], { logs: said }).bridge, threeSteps, "Log");
-    await click(lines(".lg")[1]);
-    expect($(".lg-line[data-kind='note']")).toBeNull();
-    expect($(".lg-line[data-kind='text']")).not.toBeNull();
-  });
-
   it("Checks tab: the head counts the cut line; a bracket line of Tokama is muted, any other stays plain, and all of it is text", async () => {
     const item = { ...built, steps: [{ ...built.steps[0]!, attempts: [{ ...built.steps[0]!.attempts![0]!, result: "failed" }] }] } as unknown as ItemRecord;
     // The only attempt is the newest, so it starts open.

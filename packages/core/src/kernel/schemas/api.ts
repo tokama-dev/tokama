@@ -22,13 +22,14 @@ import { ItemActivitySchema } from "./activity.js";
 import { AgentsListSchema } from "./agents.js";
 import { AiCliListSchema } from "./ai-clis.js";
 import { AttemptChecksSchema, AttemptFileSchema, AttemptLogSchema } from "./attempt-files.js";
+import { AttemptLinesSchema, MAX_LINES_PAGE } from "./attempt-lines.js";
 import { ItemChangeSchema, ItemDiffSchema } from "./diff.js";
 import { MAX_NOTE_CHARS } from "./item-log.js";
 import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 33;
+export const API_VERSION = 34;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -305,6 +306,8 @@ export const QuerySchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("attempt_checks"), ...attemptKey }),
   /** The agent's transcript of a step's attempt, its end, and the agent's final message. */
   z.strictObject({ type: z.literal("attempt_log"), ...attemptKey }),
+  /** The live log lines of a step's attempt with a `seq` above `after` (default 0): the newest `limit` of them, oldest first. */
+  z.strictObject({ type: z.literal("attempt_lines"), ...attemptKey, after: z.int().nonnegative().optional(), limit: z.int().min(1).max(MAX_LINES_PAGE).optional() }),
   /**
    * The full path of a saved file of a step's attempt, for the desktop's Open the file. Only the
    * desktop's main process asks; it never passes the path on to its window.
@@ -376,6 +379,11 @@ export const EventSchema = z.discriminatedUnion("type", [
    * Tokama running a check. At most one per item per second; in memory only, never stored.
    */
   z.strictObject({ type: z.literal("item_activity"), activity: ItemActivitySchema }),
+  /**
+   * An attempt saved log lines: run the `attempt_lines` query again with `after` set to the last
+   * `seq` you have. At most one per attempt every 250 ms; it carries no lines.
+   */
+  z.strictObject({ type: z.literal("attempt_lines"), itemId: ItemIdSchema, stepIndex: z.int().nonnegative().max(1000), attempt: z.int().min(1).max(10_000), last: z.int().min(1) }),
   /** An agent call was recorded or a plan window was read again: run the usage query again. */
   z.strictObject({ type: z.literal("usage_changed") }),
   /** Repos, connections, agents or workflows changed: run the setup query again. */
@@ -476,6 +484,7 @@ export const QueryResultSchemas = {
   step_output: StepOutputSchema,
   attempt_checks: AttemptChecksSchema,
   attempt_log: AttemptLogSchema,
+  attempt_lines: AttemptLinesSchema,
   attempt_file: z.strictObject({ path: z.string().min(1).max(4096) }),
   read_copy_path: z.strictObject({ path: z.string().min(1).max(4096) }),
   item_tree_path: z.strictObject({ path: z.string().min(1).max(4096), where: z.enum(["worktree", "checkout"]) }),

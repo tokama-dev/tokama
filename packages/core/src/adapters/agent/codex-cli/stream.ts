@@ -10,8 +10,8 @@ import { isAbsolute, normalize, relative, sep } from "node:path";
 import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
-import type { AgentCallErrorKind, AgentCallEvent, TokenUsage } from "../../../kernel/schemas/index.js";
-import { scrubPaths } from "../../../kernel/text/index.js";
+import { type AgentCallErrorKind, type AgentCallEvent, outputHead, type TokenUsage } from "../../../kernel/schemas/index.js";
+import { scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
 
 // A count the CLI reports. A missing or odd value counts as absent rather than dropping the line.
 const count = z.int().nonnegative().optional().catch(undefined);
@@ -31,6 +31,10 @@ const Item = z.looseObject({
   command: text,
   message: text,
   tool: text,
+  /** A command's exit code, when it ended; null while it runs. */
+  exit_code: z.int().nullable().optional().catch(undefined),
+  /** What a command wrote to stdout and stderr, whole when it ended. */
+  aggregated_output: text,
   server: text,
   query: text,
   /** What a sub-agent call asks of the sub-agent. */
@@ -152,6 +156,17 @@ export function createStreamParser(options: StreamOptions): StreamParser {
     }
   };
 
+  /** How a command ended: its exit code and the first lines of its output. Other items carry neither. */
+  const resultDetail = (item: ItemLine): Omit<Extract<AgentCallEvent, { type: "tool_result" }>, "type" | "id"> => {
+    if (item.type !== "command_execution") return {};
+    const { output, more } = outputHead(item.aggregated_output ?? "", (value) => scrubTokens(scrub(value)));
+    return {
+      ...(item.exit_code !== undefined && { exitCode: item.exit_code, isError: item.exit_code !== 0 }),
+      ...(output !== "" && { output }),
+      ...(more > 0 && { more }),
+    };
+  };
+
   const itemEvents = (item: ItemLine, done: boolean): AgentCallEvent[] => {
     if (item.type === "agent_message") return done && item.text ? [...turn(), { type: "text", text: item.text }] : [];
     if (item.type === "error") {
@@ -176,7 +191,7 @@ export function createStreamParser(options: StreamOptions): StreamParser {
     if (done && !ended.has(item.id)) {
       ended.add(item.id);
       needTurn = true;
-      events.push({ type: "tool_result", id: item.id });
+      events.push({ type: "tool_result", id: item.id, ...resultDetail(item) });
     }
     return events;
   };

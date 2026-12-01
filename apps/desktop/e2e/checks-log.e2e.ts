@@ -1,13 +1,13 @@
 // The Checks and Log tabs in the real app, in the drawer and in the expanded view, on the sample
-// failed item: each attempt's check commands with the end of their output, and each attempt's
-// transcript. Window sizes match the design's frames.
+// failed item: each attempt's check commands with the end of their output, and the Log tab's
+// step picker (its lines are in live-log.e2e.ts). Window sizes match the design's frames.
 import { expect } from "vitest";
 import { drawer, flow, openRow, segment } from "./harness.js";
 
 const FAILED = "Upgrade the Postgres driver in orders-api";
 const INVESTIGATION = "Slow query on order_items";
 
-flow("shows the Checks and Log tabs in the drawer: commands per attempt, a failed one unfolded, and transcripts as text", async ({ page, resize, screenshot }) => {
+flow("shows the Checks and Log tabs in the drawer: commands per attempt, a failed one unfolded, and the Log's step picker",async ({ page, resize, screenshot }) => {
   await resize(1440, 900);
   await segment(page, "Failed").click();
   await page.locator(".range").selectOption("30d");
@@ -39,34 +39,11 @@ flow("shows the Checks and Log tabs in the drawer: commands per attempt, a faile
   await expect.poll(() => first.locator(".open-file-problem").innerText()).toContain("no saved files");
   await screenshot("40-drawer-checks");
 
+  // The Log tab picks one step at a time; this sample item saved no lines, and the tab says so.
   await panel.getByRole("tab", { name: "Log" }).click();
-  const steps = panel.locator(".lg > .sec-wrap > .sec-list > .sec");
-  const stepLines = steps.locator(":scope > .sec-h > .sec-head");
-  await expect.poll(() => stepLines.count(), { message: "a line per agent step" }).toBeGreaterThan(0);
-  // Every step starts closed, and no transcript is on the page until one is opened.
-  expect(await stepLines.evaluateAll((all) => all.map((line) => line.getAttribute("aria-expanded")))).not.toContain("true");
-  expect(await panel.locator(".lg-line").count()).toBe(0);
-  await screenshot("7-log-closed");
-  const fix = steps.filter({ hasText: "Fix" }).first();
-  await fix.locator(":scope > .sec-h > .sec-head").click();
-  // Its attempts are lines too; the latest is open and the others are closed.
-  const logs = fix.locator(".sec-sub");
-  await expect.poll(() => logs.count(), { message: "three attempts" }).toBe(3);
-  expect(await logs.locator(":scope > .sec-h > .sec-head").evaluateAll((all) => all.map((line) => line.getAttribute("aria-expanded")))).toEqual(["false", "false", "true"]);
-  await logs.nth(2).locator(".lg-line").first().waitFor();
-  expect(await logs.nth(2).locator(".lg-cap").innerText()).toMatch(/^Showing the last 400 of 444 lines/);
-  // The default state of an opened step: its latest attempt open, the earlier ones closed.
-  await screenshot("7-log-open");
-  await logs.first().locator(":scope > .sec-h > .sec-head").click();
-  await logs.first().locator(".lg-line").first().waitFor();
-  expect(await logs.first().locator('.lg-line[data-kind="tool"]').first().innerText()).toBe("→\nRead package.json");
-  expect(await logs.first().locator(".lg-final").innerText()).toContain("Upgraded pg and moved the pool to the new connect API.");
+  await expect.poll(() => panel.locator(".lg-step").count(), { message: "a button per agent step" }).toBeGreaterThan(0);
+  await expect.poll(() => panel.locator(".term-empty").innerText(), { message: "the empty log" }).toBe("No lines yet.");
   expect(await panel.locator("script").count()).toBe(0);
-  // Collapse all closes everything; Expand all opens each step on its latest attempt only.
-  await panel.getByRole("button", { name: "Collapse all" }).click();
-  await expect.poll(() => panel.locator(".lg-body").count()).toBe(0);
-  await panel.getByRole("button", { name: "Expand all" }).click();
-  await expect.poll(() => panel.locator(".lg-body").count(), { message: "one transcript for the step" }).toBe(1);
 });
 
 flow("opens a done item on its Output: one closed line per step with what it says, and no agent text until a line is opened", async ({ page, resize, screenshot }) => {
@@ -106,10 +83,8 @@ flow("shows the Checks and Log tabs in the expanded view, and no Checks tab on a
 
   await resize(1440, 1100);
   await full.getByRole("tab", { name: "Log" }).click();
-  await full.locator(".lg > .sec-wrap").waitFor();
-  await full.getByRole("button", { name: "Expand all" }).click();
-  await full.locator(".lg-line").first().waitFor();
-  expect(await full.locator(".lg .sec-sub .sec-name").allInnerTexts()).toContain("Attempt 3 · fresh session");
+  await full.locator(".lg .term").waitFor();
+  expect(await full.locator(".lg-step").count()).toBeGreaterThan(0);
   await screenshot("43-expanded-log");
 
   // An investigation changes no repo: Steps, Output and Log only.

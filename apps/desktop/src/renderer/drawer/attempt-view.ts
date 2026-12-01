@@ -6,8 +6,7 @@ import type { AttemptSummary, ItemRecord, QueryResult, Setup, StepRecord } from 
 import { useEffect, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { formatDuration } from "../format/duration.js";
-import { stoppedLine, sumStopped, tokamaStoppedLine } from "../format/stopped-processes.js";
-import { clock } from "../format/time.js";
+import { stoppedLine, sumStopped } from "../format/stopped-processes.js";
 
 /** How often a running attempt's checks or transcript are read again while its tab is open. */
 export const POLL_MS = 2000;
@@ -117,22 +116,6 @@ const joinFacts = (parts: readonly { readonly text: string; readonly spoken?: st
 export const attemptMs = (attempt: Pick<AttemptSummary, "durationMs" | "startedAt" | "result">, now: number): number | undefined =>
   attempt.durationMs ?? (attempt.result === undefined && attempt.startedAt !== undefined ? Math.max(0, now - attempt.startedAt) : undefined);
 
-/**
- * The bytes of the transcripts of these attempts, when every one that has a transcript says its
- * size; an older record that does not leaves the whole size unknown. Running attempts add nothing yet.
- */
-export function transcriptBytes(attempts: readonly Pick<AttemptSummary, "result" | "transcriptSaved" | "transcriptBytes">[]): number | undefined {
-  let total = 0;
-  let known = false;
-  for (const attempt of attempts) {
-    if (attempt.result === undefined || attempt.transcriptSaved === false) continue;
-    if (attempt.transcriptBytes === undefined) return undefined;
-    total += attempt.transcriptBytes;
-    known = true;
-  }
-  return known ? total : undefined;
-}
-
 /** A size as the line shows and speaks it; undefined when it is not known. */
 export const sizeFact = (bytes: number | undefined): LineFacts | undefined => (bytes === undefined ? undefined : { text: sizeText(bytes), spoken: spokenSize(bytes) });
 
@@ -150,37 +133,10 @@ export function stepFacts(step: Pick<StepRecord, "attempts" | "runs" | "maxAttem
   ]);
 }
 
-/** An attempt's line: "14:16 · 1 m 22 s · 12 KB". */
-export function attemptFacts(attempt: Pick<AttemptSummary, "startedAt" | "durationMs" | "result" | "transcriptSaved" | "transcriptBytes" | "outputCut">, now: number): LineFacts {
-  const ms = attemptMs(attempt, now);
-  const size = sizeFact(attempt.transcriptSaved === false ? undefined : attempt.transcriptBytes);
-  return joinFacts([
-    ...(attempt.startedAt === undefined ? [] : [{ text: clock(attempt.startedAt) }]),
-    ...(ms === undefined ? [] : [{ text: formatDuration(ms), spoken: spokenDuration(ms) }]),
-    ...(size === undefined ? [] : [size]),
-    ...(attempt.outputCut === true ? [{ text: "a line was skipped" }] : []),
-  ]);
-}
-
 /** The Steps tab's grey line under a step: what Tokama stopped in its latest attempt (the agent's call, setup and checks together); undefined when nothing. */
 export function stepStoppedLine(step: Pick<StepRecord, "attempts">): string | undefined {
   const stopped = sumStopped(step.attempts?.at(-1)?.stopped ?? []);
   return stopped === undefined ? undefined : stoppedLine(stopped.count, stopped.names, "step");
-}
-
-/** The Log tab's last line of an attempt: "14:38 · Tokama stopped 2 processes this step left running (java, node)", from what the agent's own call left; undefined when nothing. */
-export function agentStoppedLine(attempt: Pick<AttemptSummary, "stopped">): string | undefined {
-  const entries = (attempt.stopped ?? []).filter((entry) => entry.during === "agent");
-  const stopped = sumStopped(entries);
-  const last = entries.at(-1);
-  return stopped === undefined || last === undefined ? undefined : `${clock(last.at)} · ${tokamaStoppedLine(stopped.count, stopped.names)}`;
-}
-
-/** The Log bar: "3 steps · 5 attempts · 248 KB"; the size only when every transcript's size is known. */
-export function logFacts(steps: readonly Pick<StepRecord, "attempts">[]): string {
-  const attempts = steps.flatMap((step) => step.attempts ?? []);
-  const bytes = transcriptBytes(attempts);
-  return [unit(steps.length, "step"), unit(attempts.length, "attempt"), ...(bytes === undefined ? [] : [sizeText(bytes)])].join(" · ");
 }
 
 /** The lines of a reply's text; an empty text has none. */
@@ -191,21 +147,6 @@ export function capNote(tail: { readonly text: string; readonly cutLines: number
   // A cut line shows as two lines, its note and its end, but is one line of the file.
   const shown = linesOf(tail.text).length - tail.cutLines;
   return tail.totalLines === null ? `${lead} ${count(shown)} lines · ${sizeText(tail.totalBytes)}` : `${lead} ${count(shown)} of ${count(tail.totalLines)} lines · ${sizeText(tail.totalBytes)}`;
-}
-
-/** The Log tab's last line of an attempt whose agent output had a line too long to read. */
-export const SKIPPED_LINE_NOTE = "A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped. A tool result or a message may be missing above.";
-
-/**
- * A transcript line: a tool call (`→ Read src/x.ts`), the agent's words, a gap between messages,
- * or Tokama's own note that a line of the agent's output was skipped.
- */
-export type TranscriptLine = { readonly kind: "tool" | "text" | "note"; readonly text: string } | { readonly kind: "gap" };
-
-/** The lines of a transcript; a `skipped` attempt ends with the note, built from the attempt's record and never read from the text. */
-export function transcriptLines(text: string, skipped = false): TranscriptLine[] {
-  const lines = linesOf(text).map((line): TranscriptLine => (line.startsWith("→ ") ? { kind: "tool", text: line.slice(2) } : line.trim() === "" ? { kind: "gap" } : { kind: "text", text: line }));
-  return skipped ? [...lines, { kind: "note", text: SKIPPED_LINE_NOTE }] : lines;
 }
 
 export type ReplyState<T> =

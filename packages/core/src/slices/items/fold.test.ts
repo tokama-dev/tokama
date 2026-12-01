@@ -230,6 +230,21 @@ describe("foldItem", () => {
     expect(item.steps[0]?.attempts.map((a) => a.outputCut)).toEqual([true, undefined]);
   });
 
+  it("decision_opened: a question after the attempt ended is counted in what the attempt ran; a run failure, a running attempt and an uncounted attempt are not", () => {
+    const ran = { commands: 2, files: 1, questions: 0, errors: 0 };
+    const ask = (id: string, kind: "plan_approval" | "run_failure"): ItemEventBody => ({ type: "decision_opened", decisionId: id as DecisionId, kind, stepId: BUILD, choices: [{ id: "stop", label: "Stop" }] });
+    const asked = fold([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed", ran }, ask(DECISION, "plan_approval")]);
+    expect(asked.steps[0]?.attempts[0]?.ran).toEqual({ ...ran, questions: 1 });
+    const failure = fold([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed", ran }, ask(DECISION, "run_failure")]);
+    expect(failure.steps[0]?.attempts[0]?.ran).toEqual(ran);
+    // Still running: its own lines count the question when it ends.
+    const running = fold([...startBuild, ask(DECISION, "plan_approval")]);
+    expect(running.steps[0]?.attempts[0]).not.toHaveProperty("ran");
+    // Ended with no count (a restart ended it): nothing is made up.
+    const uncounted = fold([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "run_failed", failure: "engine_restart" }, ask(DECISION, "plan_approval")]);
+    expect(uncounted.steps[0]?.attempts[0]).not.toHaveProperty("ran");
+  });
+
   it("attempt_ended: discarded lands on the attempt's record, and only when it was given", () => {
     const item = fold([
       ...startBuild,

@@ -1,0 +1,230 @@
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type AgentCallEvent, type DecisionId, type ItemEventBody, type LogLine, MAX_ATTEMPT_LINES, type StepId } from "../../kernel/schemas/index.js";
+import { commandText, createAgentLines, createLineLog, type EventContext, type LineInput, linesForEvent, readLines, secondsText } from "./attempt-lines.js";
+
+let dir: string;
+let now: number;
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "tk-lines-")));
+  now = 1_000_000;
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const path = () => join(dir, "lines.jsonl");
+const open = (onSaved?: (seq: number) => void) => createLineLog({ path: path(), now: () => now, ...(onSaved !== undefined && { onSaved }) });
+const saved = (): LogLine[] =>
+  readFileSync(path(), "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as LogLine);
+
+/** Runs the events an agent CLI's parser gives (the parsers' own tests replay the recorded streams) through the agent mapper, one second apart. */
+function replay(events: readonly AgentCallEvent[]): LogLine[] {
+  const log = open();
+  const lines = createAgentLines(log, () => now);
+  for (const event of events) {
+    now += 1000;
+    lines.event(event);
+  }
+  return saved();
+}
+
+describe("the agent's lines from what an agent CLI's parser gives", () => {
+  const call = (id: string, name: string, kind: "edit" | "command" | "other", input: Record<string, string>): AgentCallEvent => ({ type: "tool_call", id, name, kind, input });
+
+  it("maps the words, the file it wrote and the command it ran with its output", () => {
+    const lines = replay([
+      { type: "text", text: "I'll create a simple Python script." },
+      call("a", "Write", "edit", { file_path: "hello.py" }),
+      { type: "tool_result", id: "a" },
+      { type: "text", text: "Now I'll run it:" },
+      call("b", "Bash", "command", { command: "python3 hello.py" }),
+      { type: "tool_result", id: "b", isError: false, exitCode: 0, output: "hello" },
+    ]);
+    expect(lines.map((line) => [line.kind, line.text])).toEqual([
+      ["say", "I'll create a simple Python script."],
+      ["edit", "hello.py"],
+      ["say", "Now I'll run it:"],
+      ["run", "python3 hello.py"],
+      ["run_end", "hello"],
+    ]);
+    // The edit leads to the Diff tab at its file; the end of the command points back at its run.
+    expect(lines[1]).toMatchObject({ by: "agent", ref: { tab: "diff", path: "hello.py" } });
+    expect(lines[4]).toMatchObject({ of: lines[3]!.seq, exitCode: 0, durationMs: 1000 });
+    expect(lines.map((line) => line.seq)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("writes a failed command as an error line with its exit code, and a search, a read and any other tool as the lines of their kind", () => {
+    const lines = replay([
+      call("a", "Read", "other", { file_path: "src/a.ts" }),
+      call("b", "Grep", "other", { pattern: "groundY", path: "." }),
+      call("c", "WebFetch", "other", { url: "https://tokama.dev" }),
+      call("d", "Bash", "command", { command: "pnpm lint" }),
+      { type: "tool_result", id: "d", isError: true, exitCode: 1, output: "src/a.ts:41  'rows' is never reassigned", more: 2 },
+      call("e", "Edit", "edit", { file_path: "outside:3fa9c1d2" }),
+      { type: "tool_result", id: "e" },
+    ]);
+    expect(lines.map((line) => [line.kind, line.text])).toEqual([
+      ["read", "src/a.ts"],
+      ["read", 'search "groundY"'],
+      ["other", "WebFetch https://tokama.dev"],
+      ["run", "pnpm lint"],
+      ["error", "src/a.ts:41  'rows' is never reassigned"],
+      ["edit", "a file outside the worktree"],
+    ]);
+    expect(lines[4]).toMatchObject({ of: lines[3]!.seq, exitCode: 1, more: 2 });
+    // A file outside the worktree has no Diff link and is not counted as a changed file.
+    expect(lines[5]!.ref).toBeUndefined();
+  });
+
+  it("writes a failed edit as an error: no file changed, no Diff link, and the retry that works is the only edit line", () => {
+    const log = open();
+    const lines = createAgentLines(log, () => now);
+    lines.event(call("a", "Edit", "edit", { file_path: "src/a.ts" }));
+    lines.event({ type: "tool_result", id: "a", isError: true, output: "String to replace not found in file." });
+    expect(log.ran().files).toBe(0);
+    lines.event(call("b", "Edit", "edit", { file_path: "src/a.ts" }));
+    lines.event({ type: "tool_result", id: "b" });
+    expect(saved().map((line) => [line.kind, line.text, line.ref])).toEqual([
+      ["error", "Edit failed\nString to replace not found in file.", undefined],
+      ["edit", "src/a.ts", { tab: "diff", path: "src/a.ts" }],
+    ]);
+    expect(log.ran()).toEqual({ commands: 0, files: 1, questions: 0, errors: 1 });
+  });
+
+  it("writes a command that was stopped by a signal with no exit code, and a failed tool that is no command as an error", () => {
+    const lines = replay([
+      call("a", "Bash", "command", { command: "sleep 99" }),
+      { type: "tool_result", id: "a", exitCode: null },
+      call("b", "WebFetch", "other", { url: "https://tokama.dev" }),
+      { type: "tool_result", id: "b", isError: true, output: "timeout" },
+    ]);
+    expect(lines.map((line) => [line.kind, line.exitCode, line.text])).toEqual([
+      ["run", undefined, "sleep 99"],
+      ["error", null, ""],
+      ["other", undefined, "WebFetch https://tokama.dev"],
+      ["error", undefined, "WebFetch failed\ntimeout"],
+    ]);
+  });
+});
+
+describe("a line log", () => {
+  it("numbers lines from 1, tells the engine after each one, and counts what ran", () => {
+    const told: number[] = [];
+    const log = open((seq) => told.push(seq));
+    log.add({ by: "agent", kind: "run", text: "pnpm test" });
+    log.add({ by: "agent", kind: "edit", text: "a.ts", ref: { tab: "diff", path: "a.ts" } });
+    log.add({ by: "agent", kind: "edit", text: "a.ts", ref: { tab: "diff", path: "a.ts" } });
+    log.add({ by: "agent", kind: "edit", text: "b.ts", ref: { tab: "diff", path: "b.ts" } });
+    log.add({ by: "tokama", kind: "ask", text: "Build it this way?" });
+    log.add({ by: "tokama", kind: "error", text: "Check failed" });
+    expect(told).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(log.last()).toBe(6);
+    // Two different files, not three edits.
+    expect(log.ran()).toEqual({ commands: 1, files: 2, questions: 1, errors: 1 });
+  });
+
+  it("continues the numbers of a log that exists when the engine starts again", () => {
+    open().add({ by: "agent", kind: "say", text: "one" });
+    open().add({ by: "agent", kind: "say", text: "two" });
+    expect(saved().map((line) => line.seq)).toEqual([1, 2]);
+  });
+
+  it("removes terminal control sequences and secrets, and keeps markup as the text it is", () => {
+    const log = open();
+    log.add({ by: "agent", kind: "say", text: "\u001b[31m<script>alert(1)</script>\u001b[0m \u001b]8;;https://evil.example\u0007link\u001b]8;;\u0007 <b>bold</b>\u0000\u0007 key ghp_abcdefghijklmnopqrstuvwxyz0123456789" });
+    const [line] = saved();
+    expect(line!.text).toContain("<script>alert(1)</script>");
+    expect(line!.text).toContain("<b>bold</b>");
+    for (const forbidden of ["\u001b", "\u0000", "\u0007", "evil.example", "ghp_"]) expect(line!.text).not.toContain(forbidden);
+  });
+
+  // 20,000 appends, each its own write: slow on a loaded machine.
+  it("cuts a long text, and stops at the line limit with one line that says so", { timeout: 60_000 }, () => {
+    const log = open();
+    log.add({ by: "agent", kind: "say", text: "x".repeat(5000) });
+    expect(saved()[0]!.text.length).toBe(2000);
+    writeFileSync(path(), "");
+    const full = createLineLog({ path: join(dir, "full.jsonl"), now: () => now });
+    let last = 0;
+    for (let n = 0; n < MAX_ATTEMPT_LINES + 5; n++) last = full.add({ by: "agent", kind: "read", text: `f${n}` });
+    expect(last).toBe(0);
+    const text = readFileSync(join(dir, "full.jsonl"), "utf8").trimEnd().split("\n");
+    expect(text).toHaveLength(MAX_ATTEMPT_LINES + 1);
+    expect(JSON.parse(text.at(-1)!)).toMatchObject({ kind: "event", text: expect.stringContaining("The log is full") });
+    // After a restart the notice is not written again.
+    const again = createLineLog({ path: join(dir, "full.jsonl"), now: () => now });
+    expect(again.add({ by: "agent", kind: "read", text: "more" })).toBe(0);
+    expect(readFileSync(join(dir, "full.jsonl"), "utf8").trimEnd().split("\n")).toHaveLength(MAX_ATTEMPT_LINES + 1);
+  });
+
+  it("is read back after a line number, the newest lines first cut, and a line damaged by a cut write is left out", async () => {
+    const log = open();
+    for (let n = 1; n <= 10; n++) log.add({ by: "agent", kind: "read", text: `f${n}` });
+    writeFileSync(path(), `${readFileSync(path(), "utf8")}{"seq":11,"at":1,"by":"agent","kind":"re`);
+    expect((await readLines(path(), 0, 400)).lines).toHaveLength(10);
+    const page = await readLines(path(), 4, 3);
+    expect(page.lines.map((line) => line.seq)).toEqual([8, 9, 10]);
+    expect(page.last).toBe(10);
+    expect(await readLines(join(dir, "none.jsonl"), 0, 10)).toEqual({ lines: [], last: 0 });
+  });
+});
+
+describe("commandText", () => {
+  it("takes the shell off, and leaves out a path outside the worktree", () => {
+    expect(commandText("/bin/zsh -c 'pnpm test'")).toBe("pnpm test");
+    expect(commandText('bash -lc "cat /etc/passwd"')).toBe("cat <outside path>");
+    expect(commandText("pnpm test ./src")).toBe("pnpm test ./src");
+  });
+});
+
+describe("Tokama's lines", () => {
+  const STEP = "build" as StepId;
+  const context = (over: Partial<EventContext> = {}): EventContext => ({ attemptOf: () => 2, stepOfDecision: () => STEP, checkCount: () => 1, ...over });
+  const one = (event: ItemEventBody, over?: Partial<EventContext>): LineInput | undefined => linesForEvent(event, context(over)).find((entry) => entry.line.kind !== "event" || entry.line.text !== "")?.line;
+
+  it("says that an attempt started, and why when it is not the first", () => {
+    expect(one({ type: "attempt_started", stepId: STEP, attempt: 1, why: "first" })).toMatchObject({ by: "tokama", kind: "event", text: "Attempt 1 started" });
+    expect(one({ type: "attempt_started", stepId: STEP, attempt: 2, why: "checks_failed" })?.text).toBe("Attempt 2 started · why: checks failed");
+  });
+
+  it("writes a check as passed or as an error, and leads to the check of its attempt", () => {
+    const base = { type: "check_result" as const, stepId: STEP, attempt: 2, command: "pnpm test", durationMs: 39_000 };
+    expect(one({ ...base, exitCode: 0, passed: true }, { checkCount: () => 2 })).toMatchObject({ kind: "event", text: "Check passed · pnpm test · 39 s", ref: { tab: "checks", attempt: 2, n: 2 } });
+    expect(one({ ...base, exitCode: 1, passed: false })).toMatchObject({ kind: "error", text: "Check failed · pnpm test · exit 1 · 39 s" });
+    expect(one({ ...base, exitCode: 1, passed: false, setup: true })).toMatchObject({ kind: "error", text: "Setup failed · pnpm test · exit 1 · 39 s", ref: { tab: "checks", n: "setup" } });
+  });
+
+  it("writes a question, and the flags a change raised, from an opened decision, and the answer from a resolved one", () => {
+    const opened: ItemEventBody = {
+      type: "decision_opened",
+      decisionId: "decision_1" as DecisionId,
+      kind: "plan_approval",
+      stepId: STEP,
+      choices: [{ id: "approve", label: "Approve" }],
+      detail: "Build it this way?",
+      change: { files: 2, flags: [{ kind: "tests_edited", count: 2, paths: ["a.test.ts"], more: 0 }] },
+    };
+    expect(linesForEvent(opened, context()).map(({ line }) => [line.kind, line.text, line.ref])).toEqual([
+      ["event", "Flags: tests edited 2", { tab: "diff" }],
+      ["ask", "Build it this way?", { tab: "needs_you" }],
+    ]);
+    expect(one({ type: "decision_resolved", decisionId: "decision_1" as DecisionId, choice: "approve", note: "Header row only." })?.text).toBe("You answered: approve · “Header row only.”");
+    // A failure of the run has its own line, not a question.
+    expect(linesForEvent({ ...opened, kind: "run_failure", change: undefined }, context())).toEqual([]);
+  });
+
+  it("writes a run that failed as an error and a stop as an event, and nothing for the events that need no line", () => {
+    expect(one({ type: "attempt_ended", stepId: STEP, attempt: 2, result: "run_failed", failure: "crash", detail: "Claude Code was silent for 5 min." })).toMatchObject({ kind: "error", text: "The run failed · Claude Code was silent for 5 min." });
+    expect(one({ type: "attempt_ended", stepId: STEP, attempt: 2, result: "stopped" })).toMatchObject({ kind: "event", text: "Stopped" });
+    expect(linesForEvent({ type: "attempt_ended", stepId: STEP, attempt: 2, result: "passed" }, context())).toEqual([]);
+    expect(linesForEvent({ type: "step_started", stepId: STEP }, context())).toEqual([]);
+  });
+
+  it("writes time in words", () => {
+    expect([secondsText(0), secondsText(6_400), secondsText(59_600), secondsText(168_000)]).toEqual(["0 s", "6 s", "1 m 0 s", "2 m 48 s"]);
+  });
+});

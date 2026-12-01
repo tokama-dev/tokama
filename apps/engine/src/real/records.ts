@@ -297,6 +297,7 @@ function toAttempt(item: StoredItem, attempt: AttemptRecord): AttemptSummary {
     ...(attempt.why !== undefined && { why: attempt.why }),
     ...(attempt.delta !== undefined && { delta: attempt.delta }),
     ...(attempt.discarded !== undefined && { discarded: attempt.discarded }),
+    ...(attempt.ran !== undefined && { ran: attempt.ran }),
     checks: attempt.checks.slice(-MAX_CHECKS_SHOWN).map(({ command, passed, exitCode }) => ({ command, passed, exitCode })),
     ...(attempt.setup !== undefined && { setup: { command: attempt.setup.command, passed: attempt.setup.passed, exitCode: attempt.setup.exitCode } }),
     ...(attempt.stopped !== undefined && { stopped: attempt.stopped.slice(-MAX_STOPPED_SHOWN) }),

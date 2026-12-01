@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stoppedLine, sumStopped, tokamaStoppedLine } from "./stopped-processes.js";
+import { stoppedLine, sumStopped } from "./stopped-processes.js";
 
 describe("stoppedLine", () => {
   it.each([
@@ -17,13 +17,6 @@ describe("stoppedLine", () => {
   it("says this command for a setup or a check", () => {
     expect(stoppedLine(1, ["java"], "command")).toBe("Stopped 1 process this command left running (java)");
     expect(stoppedLine(2, ["node", "chrome"], "command")).toBe("Stopped 2 processes this command left running (node, chrome)");
-  });
-});
-
-describe("tokamaStoppedLine", () => {
-  it("is the Log tab's sentence", () => {
-    expect(tokamaStoppedLine(2, ["java", "node"])).toBe("Tokama stopped 2 processes this step left running (java, node)");
-    expect(tokamaStoppedLine(1, [])).toBe("Tokama stopped 1 process this step left running");
   });
 });
 

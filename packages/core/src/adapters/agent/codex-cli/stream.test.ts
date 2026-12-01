@@ -20,7 +20,7 @@ describe("createStreamParser: a read-only call", () => {
     // The model answers again after each tool result: a new turn.
     expect(types(events)).toEqual(["turn", "text", "tool_call", "tool_result", "turn", "tool_call", "tool_result", "turn", "text"]);
     expect(events[2]).toEqual({ type: "tool_call", id: "item_1", name: "command", kind: "command", input: { command: "/bin/zsh -c 'cat a.txt'" } });
-    expect(events[3]).toEqual({ type: "tool_result", id: "item_1" });
+    expect(events[3]).toEqual({ type: "tool_result", id: "item_1", isError: false, exitCode: 0, output: "hello" });
     for (const event of events) expect(AgentCallEventSchema.safeParse(event).success).toBe(true);
   });
 
@@ -50,6 +50,35 @@ describe("createStreamParser: an editing call", () => {
     const [, call] = parser.line(JSON.stringify({ type: "item.started", item: { id: "f", type: "file_change", changes: [{ path: "/etc/passwd", kind: "update" }, { path: "../x", kind: "add" }] } }));
     expect(call).toMatchObject({ kind: "edit", input: { changes: expect.stringMatching(/^update:outside:[0-9a-f]{16},add:outside:[0-9a-f]{16}$/) } });
     expect(JSON.stringify(call)).not.toContain("/etc/passwd");
+  });
+});
+
+describe("createStreamParser: how a command ended", () => {
+  const results = (lines: readonly string[]) => parse(lines).events.filter((event) => event.type === "tool_result");
+  const completed = (item: Record<string, unknown>) => JSON.stringify({ type: "item.completed", item: { id: "item_9", type: "command_execution", command: "pnpm test", status: "completed", ...item } });
+
+  it("gives the exit code and the first lines of the output of a recorded command", () => {
+    expect(results(fixture("edit"))).toContainEqual({ type: "tool_result", id: "item_2", isError: false, exitCode: 0, output: expect.stringContaining("cwd rc=0\ntokama-tmp rc=0") });
+  });
+
+  it("marks a command with an exit code that is not 0 as failed", () => {
+    expect(results([completed({ aggregated_output: "curl: (6) Could not resolve host: example.com\n", exit_code: 6, status: "failed" })])).toEqual([
+      { type: "tool_result", id: "item_9", isError: true, exitCode: 6, output: "curl: (6) Could not resolve host: example.com" },
+    ]);
+  });
+
+  it("cuts a long output to its first lines, counts the rest, and removes control sequences and secrets", () => {
+    const out = `\u001b[32mok\u001b[0m\n${Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n")}\ntoken=ghp_abcdefghijklmnopqrstuvwxyz0123456789`;
+    const [result] = results([completed({ aggregated_output: out, exit_code: 0 })]);
+    expect(result).toMatchObject({ exitCode: 0, more: 22 });
+    const shown = result?.type === "tool_result" ? (result.output ?? "") : "";
+    expect(shown.split("\n")).toHaveLength(20);
+    expect(shown.startsWith("ok\nline 1")).toBe(true);
+    expect(shown).not.toContain("\u001b");
+  });
+
+  it("gives nothing for an item that is no command", () => {
+    expect(results(fixture("edit")).filter((event) => event.id === "item_1")).toEqual([{ type: "tool_result", id: "item_1" }]);
   });
 });
 

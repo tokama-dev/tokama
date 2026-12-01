@@ -240,6 +240,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (event.delta !== undefined) running.delta = event.delta;
       if (event.outputCut !== undefined) running.outputCut = event.outputCut;
       if (event.discarded !== undefined) running.discarded = event.discarded;
+      if (event.ran !== undefined) running.ran = event.ran;
       if (event.tree !== undefined) {
         if (event.result !== "passed") return fail("tree is given only on a passed attempt");
         running.tree = event.tree;
@@ -273,6 +274,14 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         ...(event.setupFailed !== undefined && { setupFailed: event.setupFailed }),
       });
       if (step !== undefined && step.state === "running") step.state = "needs_you";
+      // The log shows the question on the step's newest attempt. When that attempt has ended its
+      // count is fixed already, so the question that opens after it (a plan to approve, a failure
+      // to answer) is added here. A run failure question has no line, and one on a running
+      // attempt is counted from its line when the attempt ends.
+      if (event.kind !== "run_failure") {
+        const last = step?.attempts.at(-1);
+        if (last?.result !== undefined && last.ran !== undefined) last.ran = { ...last.ran, questions: last.ran.questions + 1 };
+      }
       break;
 
     case "decision_resolved": {

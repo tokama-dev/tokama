@@ -1063,6 +1063,27 @@ describe("item drawer with real-mode records", () => {
     expect($$(".step-attempt a").map((a) => a.getAttribute("href"))).toEqual([page]);
   });
 
+  it("says what ran in one measured line under the result card, and its link opens the Log", async () => {
+    const counted = { ...committed, steps: [{ ...committed.steps[0]!, attempts: committed.steps[0]!.attempts!.map((attempt, index) => ({ ...attempt, ran: index === 0 ? { commands: 3, files: 1, questions: 0, errors: 1 } : { commands: 18, files: 4, questions: 1, errors: 1 } })) }] } as unknown as ItemRecord;
+    await renderDrawer(fakeBridge([counted]).bridge, counted.id);
+    expect(text('[aria-label="What ran"] .how-line')).toBe("21 commands · 5 files changed · 1 question · 2 errors · Open the log →");
+    expect(text('[aria-label="What ran"] .how-measured')).toBe("Tokama measured");
+    await click(button("Open the log →"));
+    expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Log");
+  });
+
+  it("says when an attempt ended with no count, so the line is not read as the whole", async () => {
+    const attempts = committed.steps[0]!.attempts!;
+    const partial = { ...committed, steps: [{ ...committed.steps[0]!, attempts: [{ ...attempts[0]!, result: "run_failed", ran: undefined }, { ...attempts[0]!, attempt: 2, ran: { commands: 3, files: 1, questions: 0, errors: 0 } }] }] } as unknown as ItemRecord;
+    await renderDrawer(fakeBridge([partial]).bridge, partial.id);
+    expect(text('[aria-label="What ran"] .how-line')).toBe("3 commands · 1 file changed · 1 attempt not counted · Open the log →");
+  });
+
+  it("has no What ran line when no attempt counted what ran", async () => {
+    await renderDrawer(fakeBridge([committed]).bridge, committed.id);
+    expect($('[aria-label="What ran"]')).toBeNull();
+  });
+
   it("asks the question with no kind label above it and offers its own choices", async () => {
     const asked = {
       ...task,
@@ -2307,22 +2328,11 @@ describe("the card of a step that stopped", () => {
       ["Then", "–Nothing ran after it."],
       ["Why it stopped", "The agent call ran for 20 m (the limit)."],
     ]);
-    const scrolled = vi.fn();
-    (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView = scrolled;
     await click(button("See the log →"));
     expect(tab("Log")?.getAttribute("aria-selected")).toBe("true");
-    // The stopped step's line is open at its latest attempt, scrolled to the top and focused; the other steps stay closed.
-    const lines = $$(".lg > .sec-wrap > .sec-list > .sec > .sec-h > .sec-head");
-    expect(lines.map((line) => line.getAttribute("aria-expanded"))).toEqual(["false", "false", "true"]);
-    expect(document.activeElement).toBe(lines[2]);
-    expect(scrolled).toHaveBeenCalledWith({ block: "start" });
-    expect($$(".lg .sec-sub > .sec-h > .sec-head").map((line) => line.getAttribute("aria-expanded"))).toEqual(["true"]);
-    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-    // Leaving the tab and coming back does not ask again: the line is only open, not focused.
-    await showTab("Steps");
-    (document.activeElement as HTMLElement | null)?.blur();
-    await showTab("Log");
-    expect(document.activeElement).not.toBe($$(".lg .sec-head")[2]);
+    // The stopped step is the one the step picker shows.
+    const picked = $$(".lg-step").filter((step) => step.getAttribute("aria-pressed") === "true");
+    expect(picked.map((step) => step.textContent)).toEqual([expect.stringContaining("Review")]);
   });
 
   describe("with the must-fix lines the reviewer wrote", () => {
@@ -2607,14 +2617,6 @@ describe("ItemDrawer usage", () => {
     expect($(".usage-fact")).toBeNull();
   });
 
-  it("puts what a step's retries took under its line on the Log tab", async () => {
-    await renderDrawer(withUsage({ tokens: 212_000, retries: [{ stepIndex: 1, attempts: [2, 3], tokensPercent: 60, failingCheck: "pnpm test" }] }).bridge, stoppedReview.id);
-    await showTab("Log");
-    const lines = $$(".lg > .sec-wrap > .sec-list > .sec > .sec-h > .sec-head");
-    await click(lines[1]);
-    expect(text(".lg-retries")).toBe("Attempts 2 and 3 used 60% of this item's tokens · failing check: pnpm test");
-    expect($$(".lg-retries")).toHaveLength(1);
-  });
 });
 
 describe("ItemDrawer: an answer that needs no change", () => {

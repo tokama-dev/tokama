@@ -39,7 +39,9 @@ import {
   type AttemptDelta,
   type AttemptFile,
   type AttemptWhy,
+  type AttemptLinesResult,
   type AttemptLogResult,
+  MAX_LINES_PAGE,
   type AttemptRecord,
   type ChangeSummary,
   type CommandErrorCode,
@@ -102,6 +104,7 @@ import {
 } from "../worktrees/index.js";
 import { countOpened, MAX_OPENED_LINES, OPENED_FILE, openedEntry, readFolders } from "./reads.js";
 import { attemptChecks, attemptLog, toolLine } from "./attempt-files.js";
+import { createAgentLines, createLineLog, type LineLog, linesForEvent, readLines } from "./attempt-lines.js";
 import { minutes } from "./explain.js";
 import { createFinisher, GIT_SETTINGS_FILE } from "./finish.js";
 import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./moved-refs.js";
@@ -166,6 +169,8 @@ export interface RunLoopDeps {
    * only: none of it goes to the item's log.
    */
   readonly onActivity?: (itemId: ItemId, activity: ItemActivity | undefined) => void;
+  /** Told after each log line an attempt saved, with the line's `seq`: for the engine to tell clients that the attempt's log grew. */
+  readonly onLines?: (itemId: ItemId, stepIndex: number, attempt: number, last: number) => void;
   /**
    * Told once about each agent call that ended, a stopped one too, right after its usage is
    * recorded. Never called for a step that failed before its agent started. A throw is logged.
@@ -214,6 +219,8 @@ export interface RunLoop {
   attemptChecks(itemId: ItemId, stepIndex: number, attempt: number): Promise<Result<AttemptChecksResult, CommandError>>;
   /** The end of a step attempt's transcript and the agent's final message. */
   attemptLog(itemId: ItemId, stepIndex: number, attempt: number): Promise<Result<AttemptLogResult, CommandError>>;
+  /** The log lines of a step's attempt with a `seq` above `after` (default 0): the newest `limit` of them, oldest first. */
+  attemptLines(itemId: ItemId, stepIndex: number, attempt: number, after?: number, limit?: number): Promise<Result<AttemptLinesResult, CommandError>>;
   /** The full path of a saved file of a step's attempt, when it exists: for the desktop's Open the file only. */
   attemptFile(itemId: ItemId, stepIndex: number, attempt: number, file: AttemptFile): Promise<Result<{ path: string }, CommandError>>;
   /** The full path of a read copy kept for an ended item, for the desktop's Open the folder only. */
@@ -467,6 +474,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** An ended item keeps nothing in memory. */
   const forget = (itemId: ItemId) => {
     live.delete(itemId);
+    for (const key of [...lineLogs.keys()]) if (key.startsWith(`${itemId}/`)) lineLogs.delete(key);
     roots.delete(itemId);
     refWatches.get(itemId)?.watch.close();
     refWatches.delete(itemId);
@@ -537,12 +545,65 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return count === undefined ? event : { ...event, discarded: count };
   };
 
+  /** The open log of each attempt that writes lines, until its end is recorded or its item is forgotten. */
+  const lineLogs = new Map<string, LineLog>();
+
+  /** The log of an attempt, started on first use; lines already saved in its file stay. */
+  const lineLogOf = (itemId: ItemId, stepId: StepId, attempt: number): LineLog => {
+    const key = cutKey(itemId, stepId, attempt);
+    let log = lineLogs.get(key);
+    if (log === undefined) {
+      const dir = attemptDir(stepId, attempt);
+      makeItemSubdir(itemId, dir);
+      log = createLineLog({
+        path: itemPath(itemId, `${dir}/lines.jsonl`),
+        now: () => clock.now(),
+        onSaved: (seq) => {
+          const stepIndex = store.get(itemId)?.steps.findIndex((step) => step.id === stepId) ?? -1;
+          if (stepIndex >= 0) deps.onLines?.(itemId, stepIndex, attempt, seq);
+        },
+        ...(deps.log !== undefined && { log: (message: string) => deps.log?.(`item ${itemId}: ${message}`) }),
+      });
+      lineLogs.set(key, log);
+    }
+    return log;
+  };
+
+  /** Writes the lines Tokama has for events it records, from the item as it stands (`item` is before the events for an attempt's end, after them for the rest). */
+  const writeEventLines = (item: StoredItem, event: ItemEventBody) => {
+    try {
+      const stepOf = (stepId: string) => item.steps.find((step) => step.id === stepId);
+      const lines = linesForEvent(event, {
+        attemptOf: (stepId) => stepOf(stepId)?.attempts.at(-1)?.attempt,
+        stepOfDecision: (decisionId) => item.decisions.find((decision) => decision.id === decisionId)?.stepId,
+        checkCount: (stepId, attempt) => stepOf(stepId)?.attempts.find((a) => a.attempt === attempt)?.checks.length ?? 0,
+      });
+      for (const { stepId, attempt, line } of lines) lineLogOf(item.id, stepId, attempt).add(line);
+    } catch (error) {
+      // The log is a view of the run: a line that cannot be saved never stops it.
+      deps.log?.(`item ${item.id}: a log line was not saved: ${String(error)}`);
+    }
+  };
+
+  /** An ended attempt records what its log lines ran. */
+  const withRan = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
+    if (event.type !== "attempt_ended") return event;
+    const key = cutKey(itemId, event.stepId, event.attempt);
+    const log = lineLogs.get(key);
+    lineLogs.delete(key);
+    return log === undefined ? event : { ...event, ran: log.ran() };
+  };
+
   const append = (itemId: ItemId, events: readonly ItemEventBody[]): StoredItem => {
+    // An attempt's end is counted from its lines, its own line included, so that line is written before it.
+    const before = store.get(itemId);
+    if (before !== undefined) for (const event of events) if (event.type === "attempt_ended") writeEventLines(before, event);
     const appended = store.append(
       itemId,
-      events.map((event) => withDiscarded(itemId, withEnding(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event)))))),
+      events.map((event) => withRan(itemId, withDiscarded(itemId, withEnding(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event))))))),
     );
     if (!appended.ok) throw new Error(`cannot record ${events.map((e) => e.type).join(", ")}: ${appended.error.message}`);
+    for (const event of events) if (event.type !== "attempt_ended") writeEventLines(appended.value, event);
     return appended.value;
   };
 
@@ -1439,6 +1500,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       }
       lastEntry = kind;
     };
+    const agentLines = createAgentLines(lineLogOf(item.id, stepId, attempt), () => clock.now());
     const call = await runGuardedCall(
       runtime,
       {
@@ -1458,6 +1520,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           checksPass: commands.length > 0 ? checksPass(deps.runner, commands, { rules: commands.map(firstWord), cwd: worktree.path, env: { CI: "1" } }) : async () => false,
         },
         onEvent: (event) => {
+          try {
+            agentLines.event(event);
+          } catch (error) {
+            deps.log?.(`item ${item.id}: a log line of step ${stepId} attempt ${attempt} was not saved: ${String(error)}`);
+          }
           // Written at once: a restart matches the process by this start time.
           if (event.type === "started" && event.pid >= 2) {
             append(item.id, [{ type: "process_started", stepId, attempt, role: "agent", pid: event.pid, bootTime: deps.processes.bootTime(), pgid: event.pid }]);
@@ -1491,7 +1558,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       deps.log?.(`item ${item.id}: the agent call of step ${stepId} attempt ${attempt} was not reported: ${String(error)}`);
     }
     // Whatever way the attempt ends from here (a stop included), its record says that a line was skipped.
-    if (call.end.outputCut === true) cutAttempts.add(cutKey(item.id, stepId, attempt));
+    if (call.end.outputCut === true) {
+      cutAttempts.add(cutKey(item.id, stepId, attempt));
+      lineLogOf(item.id, stepId, attempt).add({ by: "tokama", kind: "event", text: "A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped. A tool result or a message may be missing above." });
+    }
     writeItemFile(item.id, `${dir}/agent.txt`, lastText);
     // What the agent opened in each repo: the Log tab lists it, and the attempt's end counts it.
     if (several) writeItemFile(item.id, `${dir}/${OPENED_FILE}`, openedLines.map((line) => `${line}\n`).join(""));
@@ -1751,6 +1821,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (unread !== undefined) return stop(unread);
 
     const failures: CheckResult[] = [];
+    if (commands.length > 0) lineLogOf(item.id, stepId, attempt).add({ by: "tokama", kind: "event", text: `Checks started · ${commands.length} command${commands.length === 1 ? "" : "s"}, run by Tokama`, ref: { tab: "checks", attempt, n: 1 } });
     for (const [index, command] of commands.entries()) {
       const outputFile = `${dir}/check-${index + 1}.log`;
       reportActivity(item, stepId, attempt, "tokama", commandActivity(command));
@@ -2045,10 +2116,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (item === undefined || item.outcome !== undefined) return;
     const text = `Tokama hit an error: ${error instanceof Error ? error.message : String(error)}`;
     const open = openAttempt(item);
-    store.append(itemId, [
-      ...(open === undefined ? [] : [withOutputCut(itemId, attemptEnded(open.step.id, open.attempt.attempt, "run_failed", { failure: "crash", detail: text }))]),
-      decision("run_failure", open?.step.id ?? item.currentStepId, [RETRY, STOP], text),
-    ]);
+    const ended = open === undefined ? undefined : attemptEnded(open.step.id, open.attempt.attempt, "run_failed", { failure: "crash", detail: text });
+    // Like any end: its line is written first, and the end records what the lines ran.
+    if (ended !== undefined) writeEventLines(item, ended);
+    store.append(itemId, [...(ended === undefined ? [] : [withRan(itemId, withOutputCut(itemId, ended))]), decision("run_failure", open?.step.id ?? item.currentStepId, [RETRY, STOP], text)]);
   };
 
   /**
@@ -2360,6 +2431,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (!found.ok) return found;
       const { item, step, record } = found.value;
       return ok(await attemptLog(record, filesOf(item.id, step.id, record.attempt)));
+    },
+
+    async attemptLines(itemId, stepIndex, attempt, after = 0, limit = MAX_LINES_PAGE) {
+      const found = await attemptOf(itemId, stepIndex, attempt);
+      if (!found.ok) return found;
+      const { item, step, record } = found.value;
+      const read = await readLines(filesOf(item.id, step.id, record.attempt).path("lines.jsonl"), after, Math.min(limit, MAX_LINES_PAGE));
+      return ok({ attempt: record.attempt, ...read });
     },
 
     async attemptFile(itemId, stepIndex, attempt, file) {
