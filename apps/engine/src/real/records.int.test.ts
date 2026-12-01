@@ -200,6 +200,22 @@ describe("toItemRecord", () => {
     expect(parseItemRecord(record).ok).toBe(true);
   });
 
+  it("sends what an ended attempt ran as its log counted it, with the files its Read tool opened and the paths outside the worktree, numbers only; an attempt counted before those counts sends only the old ones", () => {
+    const record = toItemRecord(
+      append(created(), [
+        { type: "step_started", stepId: FIX },
+        { type: "attempt_started", stepId: FIX, attempt: 1 },
+        { type: "attempt_ended", stepId: FIX, attempt: 1, result: "failed", ran: { commands: 12, files: 1, questions: 0, errors: 2, read: 4, outsideFiles: 1, outsideCommands: 3 } },
+        { type: "attempt_started", stepId: FIX, attempt: 2 },
+        { type: "attempt_ended", stepId: FIX, attempt: 2, result: "passed", ran: { commands: 5, files: 0, questions: 0, errors: 0 } },
+      ]),
+    )!;
+    const [one, two] = record.steps[0]!.attempts!;
+    expect(one!.ran).toEqual({ commands: 12, files: 1, questions: 0, errors: 2, read: 4, outsideFiles: 1, outsideCommands: 3 });
+    expect(two!.ran).toEqual({ commands: 5, files: 0, questions: 0, errors: 0 });
+    expect(parseItemRecord(record).ok).toBe(true);
+  });
+
   it("sends whether the attempt's agent loaded the own setup, read from its call's usage; an attempt whose call did not say sends none", () => {
     const usage = (attempt: number, ownSetup?: boolean) => ({
       type: "usage_recorded" as const,

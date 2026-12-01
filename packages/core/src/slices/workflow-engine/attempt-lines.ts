@@ -21,11 +21,21 @@ import {
   type StepId,
   terminalText,
 } from "../../kernel/schemas/index.js";
-import { cutText, scrubTokens } from "../../kernel/text/index.js";
-import { labelText, redactPaths, toolSubject } from "../execution/index.js";
+import { cutText, isUserDataPath, scrubTokens } from "../../kernel/text/index.js";
+import { commandPaths, labelText, redactPaths, toolSubject } from "../execution/index.js";
+
+/**
+ * What a line of the agent's own call reached, for the counts of what ran; it is counted and never
+ * saved in the line. `file`: a path the call names, `opened` when the call is a Read of it, `system`
+ * when a path outside the worktree is no user data (temp, system, the CLI's own file). `command`: a
+ * command that names a path in the user's own data outside the worktree.
+ */
+export type Reached = { readonly file: string; readonly opened: boolean; readonly system?: boolean } | { readonly command: "outside" };
+
+type SavedLine = Omit<LogLine, "seq" | "at">;
 
 /** A line before it has a number and a time. */
-export type LineInput = Omit<LogLine, "seq" | "at">;
+export type LineInput = SavedLine & { readonly reached?: Reached };
 
 export interface LineLog {
   /** Saves a line and returns its `seq`; 0 when the line was not saved. `at` defaults to now. */
@@ -102,17 +112,25 @@ export function createLineLog(options: LineLogOptions): LineLog {
   let ok = true;
   // A file that holds the notice already (the engine restarted) does not get a second one.
   let full = seq > MAX_ATTEMPT_LINES;
-  const counts = { commands: 0, questions: 0, errors: 0 };
+  const counts = { commands: 0, questions: 0, errors: 0, outsideCommands: 0 };
   const files = new Set<string>();
+  const opened = new Set<string>();
+  const outside = new Set<string>();
 
-  const count = (input: LineInput) => {
+  const count = (input: SavedLine, reached: Reached | undefined) => {
     if (input.kind === "run") counts.commands++;
     else if (input.kind === "ask") counts.questions++;
     else if (input.kind === "error") counts.errors++;
     else if (input.kind === "edit" && input.ref?.tab === "diff" && input.ref.path !== undefined) files.add(input.ref.path);
+    if (reached === undefined) return;
+    if ("command" in reached) counts.outsideCommands++;
+    else {
+      if (reached.opened) opened.add(reached.file);
+      if (OUTSIDE.test(reached.file) && reached.system !== true) outside.add(reached.file);
+    }
   };
 
-  const write = (input: LineInput, at: number): number => {
+  const write = (input: SavedLine, at: number): number => {
     seq++;
     const line: LogLine = { ...input, seq, at, text: cleanText(input.text) };
     const saved = appendTextSync(options.path, `${JSON.stringify(line)}\n`);
@@ -126,8 +144,9 @@ export function createLineLog(options: LineLogOptions): LineLog {
   };
 
   return {
-    add(input, at = options.now()) {
-      count(input);
+    add({ reached, ...input }, at = options.now()) {
+      // Counted before the limits below: a log that is full or stopped still knows what the agent reached.
+      count(input, reached);
       if (!ok) return 0;
       if (seq >= MAX_ATTEMPT_LINES) {
         if (full) return 0;
@@ -136,7 +155,7 @@ export function createLineLog(options: LineLogOptions): LineLog {
       }
       return write(input, at);
     },
-    ran: () => ({ ...counts, files: files.size }),
+    ran: () => ({ commands: counts.commands, files: files.size, questions: counts.questions, errors: counts.errors, read: opened.size, outsideFiles: outside.size, outsideCommands: counts.outsideCommands }),
     last: () => seq,
   };
 }
@@ -156,6 +175,17 @@ const SHELL_WRAPPER = /^(?:\/[\w./-]+\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(['"])([\s\S]
 export function commandText(command: string): string {
   const inner = SHELL_WRAPPER.exec(command.trim())?.[2] ?? command;
   return cutText(redactPaths(inner.trim()), MAX_COMMAND_CHARS);
+}
+
+/**
+ * Whether a command names a path in the user's own data: `~/…` or a path under a folder of other
+ * users, mounted disks or servers. A path of the system or of a tool (`/usr/bin/git`, `/tmp/x`), a
+ * regex or an ID with slashes (`sed -n '/start/,/^}/p'`, `/api/v1/orders`) and the `=~` of a query
+ * are no such path. This is a name in the command, not proof that a file was read.
+ */
+function namesOutside(command: string): boolean {
+  const inner = (SHELL_WRAPPER.exec(command.trim())?.[2] ?? command).trim();
+  return commandPaths(inner).some((path) => isUserDataPath(path));
 }
 
 type ToolCall = Extract<AgentCallEvent, { type: "tool_call" }>;
@@ -240,7 +270,7 @@ export function createAgentLines(log: Pick<LineLog, "add">, now: () => number): 
     if (event.kind === "command") {
       const at = now();
       const command = toolSubject(event.input) ?? event.name;
-      const seq = log.add({ by: "agent", kind: "run", text: commandText(command) }, at);
+      const seq = log.add({ by: "agent", kind: "run", text: commandText(command), ...(namesOutside(command) && { reached: { command: "outside" as const } }) }, at);
       running.set(event.id, { seq, startedAt: at, name: event.name, command });
       return;
     }
@@ -251,10 +281,12 @@ export function createAgentLines(log: Pick<LineLog, "add">, now: () => number): 
     running.set(event.id, { seq: 0, startedAt: now(), name: event.name });
     const subject = toolSubject(event.input);
     const path = subject === undefined ? undefined : OUTSIDE.test(subject) ? OUTSIDE_WORDS : subject;
-    if (READ_TOOLS.has(event.name)) return void log.add({ by: "agent", kind: "read", text: path ?? event.name });
+    // A Read opens the file it names; a listing or a search of a path outside the worktree is counted as outside only.
+    const reached = (opened: boolean) => (subject !== undefined && (opened || OUTSIDE.test(subject)) ? { reached: { file: subject, opened, ...(event.notUserData === true && { system: true }) } } : {});
+    if (READ_TOOLS.has(event.name)) return void log.add({ by: "agent", kind: "read", text: path ?? event.name, ...reached(event.name === "Read") });
     if (SEARCH_TOOLS.has(event.name)) {
       const pattern = event.input["pattern"];
-      return void log.add({ by: "agent", kind: "read", text: `search ${typeof pattern === "string" ? JSON.stringify(cutText(pattern, 120)) : (path ?? event.name)}` });
+      return void log.add({ by: "agent", kind: "read", text: `search ${typeof pattern === "string" ? JSON.stringify(cutText(pattern, 120)) : (path ?? event.name)}`, ...reached(false) });
     }
     const target = event.input["url"] ?? event.input["query"];
     const label = typeof target === "string" ? `${event.name} ${target}` : event.name;

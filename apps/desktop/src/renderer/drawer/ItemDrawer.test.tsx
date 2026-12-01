@@ -1474,7 +1474,7 @@ describe("item drawer: the result card of an ended item", () => {
     expect($$(".result-card")).toHaveLength(1);
     expect(rows()).toEqual([
       ["Checked", "✓passed: 1 of 1 check command passed · run by Tokama after Plan 2sh check.sh"],
-      ["Sent out", "↗sent out: Code and diffs to Claude Code"],
+      ["Sent out", "↗sent out: Code and diffs to Claude Code · what the agent fetched itself was not counted"],
     ]);
     // Only an exception has a colour.
     expect($$(".rc-mark").map((el) => el.getAttribute("data-tone"))).toEqual([null, null]);
@@ -1535,7 +1535,7 @@ describe("item drawer: the result card of an ended item", () => {
     const binary = withSaid(said(), { change: { files: 212, unreadable: "binary_only" }, risk: { level: "not_rated", reasons: ["unreadable_change"] } });
     await renderDrawer(fakeBridge([binary]).bridge, binary.id);
     expect(rows().at(-1)).toEqual(["Risk", "?unknown: Not rated · Tokama could not read the change: binary files only"]);
-    expect(rows().at(-2)).toEqual(["Sent out", "↗sent out: Code and diffs to Claude Code"]);
+    expect(rows().at(-2)).toEqual(["Sent out", "↗sent out: Code and diffs to Claude Code · what the agent fetched itself was not counted"]);
     expect(rows().find(([label]) => label === "Changed")?.[1]).toBe("212 files · binary, no line counts");
   });
 
@@ -1682,6 +1682,24 @@ describe("item drawer: the result card of an ended item", () => {
         expect($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Read")?.querySelectorAll(".rc-detail")).toHaveLength(3);
         expect($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Sent out")?.textContent).toContain("<b>inventory</b> · not known");
         expect($(".rc-row b")).toBeNull();
+      });
+
+      it("says what the agent fetched with its own commands under Sent out, and points at files outside the repo, as numbers and words only", async () => {
+        const [step] = many.steps;
+        const counted = { ...many, steps: [{ ...step!, attempts: [{ ...step!.attempts![0]!, ran: { commands: 9, files: 0, questions: 0, errors: 0, read: 11, outsideFiles: 1, outsideCommands: 2 } }] }] } as unknown as ItemRecord;
+        await renderDrawer(fakeBridge([counted]).bridge, counted.id);
+        const sent = $$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Sent out")!;
+        expect(sent.querySelector("dd")?.textContent).toContain("Code and diffs to Claude Code · plus the output of 9 commands and 11 files read");
+        expect(sent.querySelector("dt")?.getAttribute("title")).toContain("numbers only");
+        const details = [...sent.querySelectorAll(".rc-detail")];
+        const point = details.at(-1)!;
+        expect(point.textContent).toBe("!warning: Files outside the repo · 1 path named in its file tools · 2 commands that name a file outside the repo");
+        expect(point.querySelector(".rc-mark")?.textContent).toBe("!");
+        // The repo lines stay, and a card whose attempt was counted with none outside has no point.
+        expect(details).toHaveLength(4);
+        const inside = { ...counted, steps: [{ ...step!, attempts: [{ ...step!.attempts![0]!, ran: { commands: 2, files: 0, questions: 0, errors: 0, read: 1, outsideFiles: 0, outsideCommands: 0 } }] }] } as unknown as ItemRecord;
+        await act(async () => root.render(<ItemDrawer bridge={fakeBridge([inside]).bridge} itemId={inside.id} setup={setup} onClose={vi.fn()} />));
+        expect($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Sent out")?.querySelectorAll(".rc-detail")).toHaveLength(3);
       });
 
       it("leads each evidence line with its repo in grey, counts the repos with lines, and names a repo read with none; a line that names no repo read stays as written", async () => {

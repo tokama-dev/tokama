@@ -261,7 +261,7 @@ describe("run loop: the live log", () => {
     const newest = await loop.attemptLines(id, 0, 1, 0, 3);
     expect(newest.ok && newest.value).toMatchObject({ last: 11, lines: [{ seq: 9 }, { seq: 10 }, { seq: 11 }] });
     // The end of the attempt counts what its lines say.
-    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 2, files: 1, questions: 0, errors: 1 });
+    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 2, files: 1, questions: 0, errors: 1, read: 1, outsideFiles: 0, outsideCommands: 0 });
   });
 
   it("writes an attempt that crashed as an error line and counts it", SLOW, async () => {
@@ -272,7 +272,7 @@ describe("run loop: the live log", () => {
       ["event", "Attempt 1 started"],
       ["error", expect.stringContaining("The run failed")],
     ]);
-    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 0, files: 0, questions: 0, errors: 1 });
+    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 0, files: 0, questions: 0, errors: 1, read: 0, outsideFiles: 0, outsideCommands: 0 });
   });
 
   it("counts the question that opens when the attempt ends, because the log shows its line", SLOW, async () => {
@@ -281,7 +281,7 @@ describe("run loop: the live log", () => {
     expect(openDecision(id)).toMatchObject({ kind: "plan_approval" });
     const answered = await loop.attemptLines(id, 0, 1);
     expect(answered.ok && answered.value.lines.filter((line) => line.kind === "ask")).toHaveLength(1);
-    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 2, files: 1, questions: 1, errors: 1 });
+    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 2, files: 1, questions: 1, errors: 1, read: 1, outsideFiles: 0, outsideCommands: 0 });
   });
 
   it("records what ran on an attempt that ends in an error Tokama hit, and writes its end line", SLOW, async () => {

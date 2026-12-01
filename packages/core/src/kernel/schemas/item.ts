@@ -310,12 +310,21 @@ export const AttemptDeltaSchema = z.strictObject({
   unreadable: z.enum(["binary_only", "too_large"]).optional(),
 });
 
-/** What an ended attempt ran, counted from its log lines. `files` counts different files the agent changed. */
+/**
+ * What an ended attempt ran, counted from its log lines. `files` counts different files the agent changed.
+ * `read` counts different files the agent opened with its own Read tool; a file it read through a shell
+ * command is a command here, not a file. `outsideFiles` counts different paths outside the worktree that
+ * Read, LS, Grep or Glob named, and `outsideCommands` the commands that name a path outside it. The last
+ * three are absent on an attempt counted before they existed, which is not 0.
+ */
 export const RanSchema = z.strictObject({
   commands: z.int().nonnegative(),
   files: z.int().nonnegative(),
   questions: z.int().nonnegative(),
   errors: z.int().nonnegative(),
+  read: z.int().nonnegative().optional(),
+  outsideFiles: z.int().nonnegative().optional(),
+  outsideCommands: z.int().nonnegative().optional(),
 });
 
 /** The names, never the values, of the extra environment variables an attempt's agent call got. */

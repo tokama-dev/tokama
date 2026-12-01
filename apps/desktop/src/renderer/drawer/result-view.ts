@@ -14,7 +14,8 @@ import { agentInfo } from "../agent/agent-info.js";
 import { backendOf } from "../brand/backends/index.js";
 import { type Mark, markOf } from "../ui/status.js";
 import { bytesText, discardedLine } from "./attempt-view.js";
-import { stepAgent, workflowName } from "./describe.js";
+import { launchOf, stepAgent, workflowName } from "./describe.js";
+import { unit } from "./log-view.js";
 
 /**
  * A reply without points has "more to read" from this size on: about 60 words, at the 6 to 7
@@ -42,6 +43,8 @@ export interface ResultRow {
   readonly addChecks?: true;
   /** One line per repo, under the text: the repos read, and what was opened in each. */
   readonly repoLines?: readonly string[];
+  /** Lines that raise a point, under the text, each with a ! and its word: they say what the reader may want to check, never what the content was. */
+  readonly points?: readonly string[];
   /** A second line in mono: the commands that ran, the tool and model that reviewed. */
   readonly detail?: string;
   /** Risk reasons past the two the row names, shown behind "+N more". */
@@ -232,29 +235,83 @@ function reviewedRow(item: ItemRecord, setup: Setup | undefined, described: bool
 
 const SENT_PHRASE = { "repo-and-diff": "Code and diffs to", "summary-after-approval": "The summary you approved to" } as const;
 
+const SENT_HELP =
+  "Beyond what Tokama put in the prompt, a cloud agent also gets the output of every command it runs and of every file it reads itself. Tokama counts them from the agent's live log: numbers only, never the content. A file the agent read through a shell command (cat, sed) is one of the commands; files read are those the agent opened with its own Read tool.";
+
+/** What the agents of the sending steps reached on their own, added up over the attempts that were counted. */
+interface Reach {
+  commands: number;
+  read: number;
+  outsideFiles: number;
+  outsideCommands: number;
+  /** Ended attempts with no count (the engine restarted, or they ended before the log existed). */
+  notCounted: number;
+}
+
+/** The output the agents of the sending steps sent on, as "plus the output of 12 commands and 4 files read"; undefined when there was none. */
+function reachText(reach: Reach): string | undefined {
+  const parts = [reach.commands > 0 ? unit(reach.commands, "command") : undefined, reach.read > 0 ? `${unit(reach.read, "file")} read` : undefined].filter((part) => part !== undefined);
+  // Nothing counted says nothing: an older record has no counts, and a count of 0 is not a claim about its attempts.
+  if (parts.length === 0) return undefined;
+  return `plus the output of ${parts.join(" and ")}${reach.notCounted > 0 ? ` (${unit(reach.notCounted, "attempt")} not counted)` : ""}`;
+}
+
+/** The point that says files outside the repo were used, with counts by kind; undefined when none were. */
+function outsidePoint(reach: Reach): string | undefined {
+  const parts = [
+    reach.outsideFiles > 0 ? `${unit(reach.outsideFiles, "path")} named in its file tools` : undefined,
+    reach.outsideCommands > 0 ? `${unit(reach.outsideCommands, "command")} that ${reach.outsideCommands === 1 ? "names" : "name"} a file outside the repo` : undefined,
+  ].filter((part) => part !== undefined);
+  return parts.length === 0 ? undefined : `Files outside the repo · ${parts.join(" · ")}`;
+}
+
 /** What left the machine, from the steps that ran: a step that never ran sent nothing, and a step that may send is always listed. */
 function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
   const label = "Sent out";
   const agents = setup?.agents ?? [];
   const to = new Map<keyof typeof SENT_PHRASE, Set<string>>();
+  const reach: Reach = { commands: 0, read: 0, outsideFiles: 0, outsideCommands: 0, notCounted: 0 };
+  let counted = 0;
   for (const step of item.steps) {
     if (step.agentId === undefined || step.data === "none") continue;
     // A step that stopped at its approval question has no attempt: nothing was sent. A passed step with none is an old record.
     if ((step.attempts?.length ?? 0) === 0 && step.state !== "passed") continue;
+    // A step that ran went where its tool sent it, whatever its agent is set to now (as `whereLine` does).
+    const launch = launchOf(step);
     const agent = stepAgent(step, agents);
+    const runsOn = launch === undefined ? agent.runsOn : launch.cliId === "ollama" ? "local" : "cloud";
     // A local agent runs on this machine: its data rule allows sending, but it sent nothing. An agent the setup no longer lists counts as cloud.
-    if (agent.runsOn === "local") continue;
+    if (runsOn === "local") continue;
     const tools = to.get(step.data) ?? new Set<string>();
-    tools.add(agent.cliId === undefined ? agent.name : backendOf(agent.cliId).name);
+    const cliId = launch?.cliId ?? agent.cliId;
+    tools.add(cliId === undefined ? agent.name : backendOf(cliId).name);
     to.set(step.data, tools);
+    for (const attempt of step.attempts ?? []) {
+      if (attempt.ran === undefined) {
+        if (attempt.result !== undefined) reach.notCounted++;
+        continue;
+      }
+      counted++;
+      reach.commands += attempt.ran.commands;
+      reach.read += attempt.ran.read ?? 0;
+      reach.outsideFiles += attempt.ran.outsideFiles ?? 0;
+      reach.outsideCommands += attempt.ran.outsideCommands ?? 0;
+    }
   }
   const parts = [...to].map(([rule, tools]) => `${SENT_PHRASE[rule]} ${list.format(tools)}`);
+  const plus = reachText(reach);
+  if (plus !== undefined) parts.push(plus);
+  // A cloud step with no counted attempt at all: say so, rather than let the row read as if the agent fetched nothing.
+  else if (to.size > 0 && counted === 0) parts.push("what the agent fetched itself was not counted");
+  // Counted attempts that ran nothing beside ended attempts with no count: the zero must not hide the attempts that were not counted.
+  else if (to.size > 0 && reach.notCounted > 0) parts.push(`${unit(reach.notCounted, "attempt")} not counted`);
   // Open PR pushed the branch: that left the machine too, even when gh then failed. An item from before the push was recorded has only its pull request.
   if (item.finish?.pushed === true || item.finish?.pullRequest !== undefined) parts.push(`The branch to ${item.finish.pushTarget ?? "the remote"}`);
   if (parts.length === 0) return { key: "sent", label, text: "Nothing: local only" };
   // An item that read several repos says what was opened in each: a repo in the agent's folder is never "nothing sent".
   const repoLines = item.reads?.map((read) => `${read.repoId} · ${openedText(read)}`);
-  return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · "), ...(repoLines !== undefined && { repoLines }) };
+  const outside = outsidePoint(reach);
+  return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · "), ...(repoLines !== undefined && { repoLines }), ...(outside !== undefined && { points: [outside] }), ...(plus !== undefined && { help: SENT_HELP }) };
 }
 
 /** Whether the agents loaded the person's own setup, when the attempts recorded it: a result under your own hooks and skills reads differently from one under the repo's setup alone. */

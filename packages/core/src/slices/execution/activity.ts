@@ -49,10 +49,17 @@ const DEVICE_PATH = /^\/dev\/(?:null|zero|stdin|stdout|stderr|tty|random|urandom
  * Device files stay.
  */
 export function redactPaths(command: string): string {
-  // After a space, quote, `=`, `(`, `<`, `>`, `,` or `:`, or straight after a short flag (`-C/x`);
-  // not the `//` of a URL.
-  return command.replace(/(^|[\s"'=(<>,:]|(?:^|\s)-[A-Za-z])((?:~|\/(?!\/))[^\s"'`;|&)<>,]*)/g, (match, lead: string, path: string) => (DEVICE_PATH.test(path) ? match : `${lead}<outside path>`));
+  return command.replace(COMMAND_PATH, (match, lead: string, path: string) => (DEVICE_PATH.test(path) ? match : `${lead}<outside path>`));
 }
+
+/** The paths a command names that start at `/` or `~`, device files left out: what `redactPaths` leaves out. */
+export function commandPaths(command: string): string[] {
+  return [...command.matchAll(COMMAND_PATH)].map((match) => match[2] ?? "").filter((path) => !DEVICE_PATH.test(path));
+}
+
+// After a space, quote, `=`, `(`, `<`, `>`, `,` or `:`, or straight after a short flag (`-C/x`);
+// not the `//` of a URL.
+const COMMAND_PATH = /(^|[\s"'=(<>,:]|(?:^|\s)-[A-Za-z])((?:~|\/(?!\/))[^\s"'`;|&)<>,]*)/g;
 
 /** One line, no control characters, at most `MAX_ACTIVITY_LABEL_CHARS`: the end stays, since it names the file. */
 export function labelText(text: string): string {

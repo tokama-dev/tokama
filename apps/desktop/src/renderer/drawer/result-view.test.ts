@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { setup } from "../testing/drawer.js";
 import { endedNothingChanged, followUpText, hasFindings, resultView, unansweredQuestion } from "./result-view.js";
 
+// What the Sent out row adds when a cloud step has no counted attempt (a fixture with no `ran`).
+const NOT_COUNTED = " · what the agent fetched itself was not counted";
 const attempt = (over: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed", checks: [], ...over });
 const check = (command: string, passed = true) => ({ command, passed, exitCode: passed ? 0 : 1 });
 const said = (over: Record<string, unknown> = {}) => ({ source: "headline", headline: "Receipt total now includes tax.", points: [], morePoints: 0, bodyBytes: 90, ...over });
@@ -64,7 +66,7 @@ describe("the facts of a done item", () => {
     expect(rowsOf(item([plan, build, checks, review]))).toEqual([
       ["checked", "✓", "2 of 2 check commands passed", "pnpm lint · pnpm test"],
       ["reviewed", "✓", "Reviewer approved", "Codex CLI · gpt-5-codex"],
-      ["sent", "↗", "Code and diffs to Claude Code and Codex CLI", ""],
+      ["sent", "↗", `Code and diffs to Claude Code and Codex CLI${NOT_COUNTED}`, ""],
     ]);
   });
 
@@ -130,12 +132,74 @@ describe("the facts of a done item", () => {
   it("lists a step that never ran nowhere in what was sent out, and says nothing left only when no step that ran may send", () => {
     const neverRan = { ...review, state: "pending", attempts: undefined };
     expect(rowsOf(item([{ ...plan, data: "none" }, build, checks, neverRan], { state: "failed", outcome: undefined })).at(-1)).toEqual(["sent", "", "Nothing: local only", ""]);
-    expect(rowsOf(item([plan, build, checks, neverRan], { state: "failed", outcome: undefined })).at(-1)).toEqual(["sent", "↗", "Code and diffs to Claude Code", ""]);
+    expect(rowsOf(item([plan, build, checks, neverRan], { state: "failed", outcome: undefined })).at(-1)).toEqual(["sent", "↗", `Code and diffs to Claude Code${NOT_COUNTED}`, ""]);
+  });
+
+  describe("what the agents fetched themselves", () => {
+    const ran = (over: Record<string, unknown> = {}) => ({ commands: 0, files: 0, questions: 0, errors: 0, read: 0, outsideFiles: 0, outsideCommands: 0, ...over });
+    const sentOf = (record: ItemRecord) => resultView(record, setup).rows.find((row) => row.key === "sent")!;
+
+    it("adds the output of the commands and the files read, added up over the attempts of the steps that sent", () => {
+      const planRan = { ...plan, attempts: [attempt({ ran: ran({ commands: 5, read: 3 }) }), attempt({ attempt: 2, ran: ran({ commands: 2, read: 1 }) })] };
+      const reviewRan = { ...review, attempts: [attempt({ ran: ran({ commands: 1, read: 2 }) })] };
+      const row = sentOf(item([planRan, build, checks, reviewRan]));
+      expect(row.text).toBe("Code and diffs to Claude Code and Codex CLI · plus the output of 8 commands and 6 files read");
+      expect(row.help).toContain("numbers only");
+      expect(row.points).toBeUndefined();
+    });
+
+    it("counts a shell read as a command: a run that only used the shell says commands, and no files", () => {
+      expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran({ commands: 1, read: 1 }) })] }])).text).toBe("Code and diffs to Claude Code · plus the output of 1 command and 1 file read");
+      expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran({ commands: 12 }) })] }])).text).toBe("Code and diffs to Claude Code · plus the output of 12 commands");
+    });
+
+    it("leaves out what a local step or a step with no data ran, and says nothing extra when nothing ran", () => {
+      const localRan = { ...build, attempts: [attempt({ ran: ran({ commands: 40, read: 9 }) })] };
+      expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran() })] }, localRan])).text).toBe("Code and diffs to Claude Code");
+      expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran() })] }])).text).toBe("Code and diffs to Claude Code");
+      expect(sentOf(item([{ ...plan, data: "none", attempts: [attempt({ ran: ran({ commands: 3 }) })] }, build])).text).toBe("Nothing: local only");
+    });
+
+    it("says how many ended attempts were not counted, and that a record from before the counts has no files read", () => {
+      const counted = { ...plan, attempts: [attempt({ ran: { commands: 4, files: 0, questions: 0, errors: 0 } }), attempt({ attempt: 2, result: "run_failed" })] };
+      expect(sentOf(item([counted])).text).toBe("Code and diffs to Claude Code · plus the output of 4 commands (1 attempt not counted)");
+      // A cloud step with no counted attempt at all (a record from before the counts) says so, and a count of 0 says nothing.
+      expect(sentOf(item([{ ...plan, attempts: [attempt({ result: "failed" })] }], { state: "failed", outcome: undefined })).text).toBe(`Code and diffs to Claude Code${NOT_COUNTED}`);
+      expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran() })] }])).text).toBe("Code and diffs to Claude Code");
+      // A local step has no such note.
+      expect(sentOf(item([{ ...build, attempts: [attempt({ result: "failed" })] }])).text).toBe("Nothing: local only");
+    });
+
+    it("says an attempt with no count beside attempts that ran nothing, so the zero does not hide it", () => {
+      const mixed = { ...plan, attempts: [attempt({ ran: ran() }), attempt({ attempt: 2, result: "run_failed" })] };
+      expect(sentOf(item([mixed])).text).toBe("Code and diffs to Claude Code · 1 attempt not counted");
+      const two = { ...plan, attempts: [attempt({ ran: ran() }), attempt({ attempt: 2, result: "run_failed" }), attempt({ attempt: 3, result: "run_failed" })] };
+      expect(sentOf(item([two])).text).toBe("Code and diffs to Claude Code · 2 attempts not counted");
+    });
+
+    it("decides cloud or local, and the tool, from what the step ran with, not from its agent today", () => {
+      const launch = (cliId: string) => ({ cliId, model: "m", shell: true, web: false });
+      // The agent is a cloud one today, but the step ran on a local model: nothing was sent, whatever it fetched.
+      const ranLocal = { ...plan, attempts: [attempt({ launch: launch("ollama"), ran: ran({ commands: 40, outsideCommands: 2 }) })] };
+      const local = sentOf(item([ranLocal]));
+      expect(local.text).toBe("Nothing: local only");
+      expect(local.points).toBeUndefined();
+      // The agent is local today, but the step ran on Codex CLI: it sent, and the row names that tool.
+      const ranCloud = { ...build, data: "repo-and-diff", attempts: [attempt({ launch: launch("codex-cli"), ran: ran({ commands: 3 }) })] };
+      expect(sentOf(item([ranCloud])).text).toBe("Code and diffs to Codex CLI · plus the output of 3 commands");
+    });
+
+    it("raises one point for files outside the repo, with its counts by kind, numbers only", () => {
+      const both = { ...plan, attempts: [attempt({ ran: ran({ commands: 3, outsideFiles: 1, outsideCommands: 2 }) })] };
+      expect(sentOf(item([both])).points).toEqual(["Files outside the repo · 1 path named in its file tools · 2 commands that name a file outside the repo"]);
+      expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran({ outsideCommands: 1 }) })] }])).points).toEqual(["Files outside the repo · 1 command that names a file outside the repo"]);
+      expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran({ commands: 3, read: 2 }) })] }])).points).toBeUndefined();
+    });
   });
 
   it("separates what each data rule sent, and a step that ran without attempts (an old record) still counts", () => {
     const summary = { name: "Propose a fix", stage: "review", state: "passed", agentId: "reviewer", data: "summary-after-approval", doneWhen: "you approve" };
-    expect(rowsOf(item([plan, summary])).at(-1)?.[2]).toBe("Code and diffs to Claude Code · The summary you approved to Codex CLI");
+    expect(rowsOf(item([plan, summary])).at(-1)?.[2]).toBe(`Code and diffs to Claude Code · The summary you approved to Codex CLI${NOT_COUNTED}`);
   });
 
   it("says which setup the agents ran with, once an attempt recorded it, and says nothing for an older record", () => {
@@ -169,7 +233,7 @@ describe("the facts of a done item", () => {
 
   it("names a step's agent by its id when the setup does not list it", () => {
     const stranger = { ...plan, agentId: "retired-agent" };
-    expect(rowsOf(item([stranger])).at(-1)?.[2]).toBe("Code and diffs to retired-agent");
+    expect(rowsOf(item([stranger])).at(-1)?.[2]).toBe(`Code and diffs to retired-agent${NOT_COUNTED}`);
   });
 });
 
@@ -181,7 +245,7 @@ describe("an investigation", () => {
     expect(rowsOf(item([find, approve], { kind: "investigation", outcome: { kind: "done" } }))).toEqual([
       ["checked", "✓", "You approved the findings", ""],
       ["changed", "", "Nothing: read-only", ""],
-      ["sent", "↗", "The summary you approved to Claude Code", ""],
+      ["sent", "↗", `The summary you approved to Claude Code${NOT_COUNTED}`, ""],
     ]);
   });
 
@@ -434,7 +498,7 @@ describe("an item that did not finish", () => {
     expect(view.rows.map((row) => [row.key, row.mark?.symbol, row.text])).toEqual([
       ["checked", "✕", "0 of 1 check command passed"],
       ["reviewed", "–", "Plan and build has no review step"],
-      ["sent", "↗", "Code and diffs to Claude Code"],
+      ["sent", "↗", `Code and diffs to Claude Code${NOT_COUNTED}`],
     ]);
   });
 
@@ -499,7 +563,7 @@ describe("an Ask item that read several repos", () => {
 
   it("says per repo what was opened under Sent out: at least N files, and a repo in the agent's folder with no file opened is not nothing sent", () => {
     const sent = rows(ask()).sent;
-    expect(sent).toMatchObject({ text: "Code and diffs to Claude Code", mark: { symbol: "↗" } });
+    expect(sent).toMatchObject({ text: `Code and diffs to Claude Code${NOT_COUNTED}`, mark: { symbol: "↗" } });
     expect(sent?.repoLines).toEqual(["orders-api · opened at least 14 files", "payments-api · opened at least 9 files", "inventory-service · in the agent's folder, no file opened"]);
   });
 

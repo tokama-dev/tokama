@@ -2,12 +2,12 @@
 // keeps what the end event needs: usage, session id, the result, and the error signals.
 // The stream is outside input: every line is validated, and a line that does not fit is skipped.
 import { homedir } from "node:os";
-import { isAbsolute, normalize, relative, sep } from "node:path";
+import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
 import { addTokens, type AgentCallErrorKind, type AgentCallEvent, outputHead, type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
-import { scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
+import { isNotUserDataPath, scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
 
 // A count the CLI reports. A missing or odd value counts as absent rather than dropping the line.
 const count = z.int().nonnegative().optional().catch(undefined);
@@ -195,6 +195,13 @@ export function createStreamParser(cwd: string, home: string = homedir()): Strea
     return out;
   };
 
+  /** Whether the call names paths outside the worktree and none of them is the person's own data. The path is hashed in `identity`, so this is decided here. */
+  const noUserData = (input: Record<string, unknown>): boolean => {
+    // A relative path that leaves the worktree (`../item2/x`) is resolved first; a path that is not positively a system, temp or CLI-own path counts as the person's data.
+    const outside = Object.entries(input).flatMap(([key, value]) => (/path$/.test(key) && typeof value === "string" && relativePath(value) === undefined ? [resolve(roots[0] ?? cwd, value)] : []));
+    return outside.length > 0 && outside.every((path) => isNotUserDataPath(path, { home }));
+  };
+
   let anonymousTools = 0;
   const seenTools = new Set<string>();
   const endedTools = new Set<string>();
@@ -226,7 +233,7 @@ export function createStreamParser(cwd: string, home: string = homedir()): Strea
     seenTools.add(id);
     const kind = EDIT_TOOLS.has(block.name) ? "edit" : block.name === "Bash" ? "command" : "other";
     if (kind === "command") commandTools.add(id);
-    return [{ type: "tool_call", id, name: block.name, kind, input: identity(block.name, block.input ?? {}) }];
+    return [{ type: "tool_call", id, name: block.name, kind, input: identity(block.name, block.input ?? {}), ...(noUserData(block.input ?? {}) && { notUserData: true as const }) }];
   };
 
   const parseLine = (text: string): AgentCallEvent[] => {

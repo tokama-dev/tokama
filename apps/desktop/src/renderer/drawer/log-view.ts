@@ -120,7 +120,7 @@ export function rowsOf(attempts: readonly AttemptLines[], now: number, unfolded:
   });
 }
 
-const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * "21 commands · 5 files changed · 1 question · 2 errors"; a part with no count is left out;

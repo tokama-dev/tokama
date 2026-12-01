@@ -298,7 +298,14 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
   expect(await card.locator(".sn-where").first().innerText()).toBe("payments-api · db/schema.sql:42");
   expect(await card.locator(".sn-label-end").innerText()).toBe("from 2 of the 3 repos read");
   expect(await fact("Changed").innerText()).toContain("Nothing: read-only in all 3 repos");
-  expect(await fact("Sent out").locator(".rc-detail").allInnerTexts()).toEqual(["orders-api · opened at least 6 files", "payments-api · opened at least 3 files", "inventory-service · in the agent's folder, no file opened"]);
+  expect(await fact("Sent out").locator(".rc-detail").allInnerTexts()).toEqual([
+    "orders-api · opened at least 6 files",
+    "payments-api · opened at least 3 files",
+    "inventory-service · in the agent's folder, no file opened",
+    expect.stringContaining("Files outside the repo · 1 path named in its file tools · 2 commands that name a file outside the repo"),
+  ]);
+  // The agent's own commands and file reads went out with the question: counted from its log, numbers only.
+  expect((await fact("Sent out").locator("dd").innerText()).replace(/\s+/g, " ")).toContain("Code and diffs to Claude Code · plus the output of 9 commands and 11 files read");
   for (const width of [900, 760]) {
     await resize(width, 1300);
     expect(await overflows(".drawer"), `the answer card fits at ${width}`).toBe(false);
