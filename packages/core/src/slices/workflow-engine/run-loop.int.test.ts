@@ -837,6 +837,8 @@ describe("run loop: counters", () => {
     ]);
     expect(item(id).state).toBe("done");
     expect(runtime.calls[1]?.request.prompt).toContain("$ sh check.sh (exit 3)");
+    // A retry after failed checks is not an answer to a note: no earlier reply goes with it.
+    expect(runtime.calls[1]?.request.prompt).not.toContain("your previous reply");
     // The event says what failed in Tokama's words; the output stays in the item's files.
     expect(item(id).steps[0]?.attempts[0]?.detail).toBe("`sh check.sh` exited 3.");
     expect(readFileSync(join(tokamaHome, "items", id, "attempts", "build-1", "check-1.log"), "utf8")).toBe(`${worktreeDir(id)}\n`);
@@ -2536,6 +2538,40 @@ describe("run loop: a step you approve says no change is needed", () => {
       await current.settled(id);
       expect(runtime.calls[1]?.request.prompt).toContain(`You asked for changes:\n${note}`);
       expect(item(id).steps[0]?.attempts[1]?.said?.plan?.choices).toHaveLength(1);
+    });
+
+    it.each([
+      ["over 64 KB", 1900],
+      ["over 256 KB", 8000],
+    ])("a reply %s still lets Request changes start the agent: the block holds its first part and says it was cut", SLOW, async (_label, lines) => {
+      const big = `START-OF-REPLY\n${"A long report line with words in it.\n".repeat(lines)}HEADLINE: A long report.`;
+      const runtime = fakeRuntime([says(big), says("Short.\nHEADLINE: short")]);
+      const id = await started(runtime);
+      const resolved = await current.resolveDecision(id, openDecision(id)!.id, "request_changes", "Shorter please.");
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      await current.settled(id);
+      expect(runtime.calls).toHaveLength(2);
+      expect(item(id).steps[0]?.attempts.map((attempt) => attempt.result)).toEqual(["passed", "passed"]);
+      const prompt = runtime.calls[1]!.request.prompt;
+      expect(prompt).toContain("You asked for changes:\nShorter please.");
+      expect(prompt).toContain("START-OF-REPLY");
+      expect(prompt).toMatch(/cut to the first \d+ of \d+ bytes/);
+      expect(prompt).not.toContain("HEADLINE: A long report.");
+    });
+
+    it("a re-plan after Request changes sees the plan the engineer commented on, and the first plan does not", SLOW, async () => {
+      const runtime = fakeRuntime([says(PLAN), says(PLAN)]);
+      const id = await started(runtime);
+      const resolved = await current.resolveDecision(id, openDecision(id)!.id, "request_changes", "Add JSON too.");
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      await current.settled(id);
+      expect(runtime.calls[0]?.request.prompt).not.toContain("your previous reply");
+      const second = runtime.calls[1]!.request.prompt;
+      expect(second).toContain("your previous reply, the version the engineer read");
+      expect(second).toContain("CHOICE: Format | CSV only | no Excel");
+      // The headline block is the card's, not the reply the engineer read.
+      expect(second).not.toContain("HEADLINE: Add a CSV export.");
+      expect(second.indexOf("your previous reply")).toBeLessThan(second.indexOf("You asked for changes:\nAdd JSON too."));
     });
   });
 
@@ -4350,6 +4386,11 @@ describe("run loop: the built-in Investigate incident workflow", () => {
     expect(third.prompt).toContain("Try to prove the report below wrong.");
     expect(third.prompt).toContain("Check the staging deploy too.");
     expect(third.prompt).not.toContain("Find the cause.");
+    // The reply of Challenge attempt 1, which you read, goes with the note, before it; Challenge attempt 1 did not get one.
+    expect(third.prompt).toContain("your previous reply, the version the engineer read");
+    expect(third.prompt).toContain("The challenge found a hole.");
+    expect(third.prompt.indexOf("The challenge found a hole.")).toBeLessThan(third.prompt.indexOf("You asked for changes:\nCheck the staging deploy too."));
+    expect(second?.prompt).not.toContain("your previous reply");
     expect(item(id).steps.map((step) => step.attempts.length)).toEqual([1, 2]);
 
     await answer(loop, id, "approve");

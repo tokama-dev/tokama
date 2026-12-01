@@ -1440,7 +1440,23 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /** The work feedback for the next attempt: what the latest finished attempt of the item said, if it failed its work. */
-  const feedbackFor = async (ctx: Context): Promise<{ lastCheckOutput?: string; feedback?: { fromStepId: StepId; text: string } } | undefined> => {
+  /**
+   * The reply the engineer read, as the drawer shows it: the first `MAX_STEP_OUTPUT_BYTES` of the
+   * saved reply, without its headline block (a NO_CHANGE line there would tell a "Build anyway"
+   * run to say it again). A longer reply says how long it is. Absent when it cannot be read.
+   */
+  const previousReplyOf = async (itemId: ItemId, stepId: StepId, attempt: number, planAsked: boolean, asked: BlockKind): Promise<{ text: string; cutFromBytes?: number } | undefined> => {
+    const path = itemPath(itemId, `${attemptDir(stepId, attempt)}/agent.txt`);
+    const read = await readTextHead(path, { maxBytes: MAX_STEP_OUTPUT_BYTES, replaceInvalid: true });
+    if (!read.ok) return undefined;
+    const text = withoutHeadlineBlock(read.value.text, planAsked, asked).trim();
+    if (text === "") return undefined;
+    if (!read.value.truncated) return { text };
+    const size = await readTextTail(path, { maxBytes: 1, maxLines: 1, countLinesUpTo: 0 });
+    return size.ok ? { text, cutFromBytes: size.value.totalBytes } : { text };
+  };
+
+  const feedbackFor = async (ctx: Context): Promise<{ lastCheckOutput?: string; previousReply?: { text: string; cutFromBytes?: number }; feedback?: { fromStepId: StepId; text: string } } | undefined> => {
     const latest = latestJudged(ctx.item);
     if (latest === undefined) return undefined;
     if (latest.attempt.result === "passed") {
@@ -1448,7 +1464,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // A step you approve runs the checks before it asks and does not stop on a failure: the engineer's note goes with the failed output.
       const output = latest.attempt.checks.some((check) => !check.passed) ? await readItemFile(ctx.item.id, `${attemptDir(latest.step.id, latest.attempt.attempt)}/feedback.txt`) : undefined;
       if (note === undefined && output === undefined) return undefined;
-      return { ...(note !== undefined && { feedback: { fromStepId: latest.step.id, text: `You asked for changes:\n${note}` } }), ...(output !== undefined && { lastCheckOutput: output }) };
+      // The note is about the reply the engineer just read: the new session gets that reply too.
+      // As the engineer read it, without the headline block: its NO_CHANGE line would tell a "Build anyway" run to say it again.
+      const step = stepDef(ctx.workflow, latest.step.id);
+      const previous = note === undefined ? undefined : await previousReplyOf(ctx.item.id, latest.step.id, latest.attempt.attempt, plansWanted(ctx.workflow, step), blockKindOf(ctx.workflow, step));
+      return { ...(previous !== undefined && { previousReply: previous }), ...(note !== undefined && { feedback: { fromStepId: latest.step.id, text: `You asked for changes:\n${note}` } }), ...(output !== undefined && { lastCheckOutput: output }) };
     }
     if (latest.attempt.result !== "failed") return undefined;
     const text = await readItemFile(ctx.item.id, `${attemptDir(latest.step.id, latest.attempt.attempt)}/feedback.txt`);
