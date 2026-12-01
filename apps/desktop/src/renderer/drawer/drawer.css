@@ -593,6 +593,50 @@
   color: var(--muted);
 }
 
+/* An agent's question: the question, its suggested answers as buttons, and the reply box */
+
+.question-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+.question-text {
+  margin: 0;
+  color: var(--text);
+  line-height: var(--leading-text);
+  overflow-wrap: anywhere;
+}
+
+.question-count {
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.question-options ul {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.question-options .btn {
+  height: auto;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.question-then {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
 .nr-review {
   margin-left: auto;
   color: var(--link);
@@ -939,8 +983,17 @@
   color: var(--muted);
 }
 
-.expanded .att-failed {
+.expanded .att-failed,
+.expanded .att-answer .att-says {
   grid-column: 2 / -1;
+}
+
+/* The question an attempt asked sits on its own line under the row's measured words. */
+.att-asked {
+  display: block;
+  margin-top: var(--space-4);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 /* Reads: the repos a running item reads, one line each with where and what is sent. */
@@ -1406,6 +1459,21 @@
 
 .ex-decision .needs-you-why {
   padding-left: 1.4em;
+}
+
+/* The question card in the pinned bar: many or long suggestions scroll inside it, so the tabs below stay in view. */
+.ex-decision > .question-card {
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: var(--space-2);
+}
+
+/* Send and End stay at the foot of the card while the rest scrolls: a reply button that has to be scrolled to is easy to miss. */
+.ex-decision > .question-card .choices {
+  position: sticky;
+  bottom: calc(var(--space-2) * -1);
+  padding: var(--space-8) 0 var(--space-4);
+  background: var(--panel);
 }
 
 /* The full view's bar for a step that stopped: facts on the left, buttons and the link on the right. */

@@ -71,6 +71,8 @@ export const AiCliSchema = z.discriminatedUnion("supported", [
     promptVia: z.enum(["stdin", "argument"]),
     /** The agent's role, as arguments. */
     roleArgs: words,
+    /** What continues an earlier session, with `{session}` for its id; empty when the CLI keeps no session to continue. */
+    resumeArgs: words,
     /** Names of the environment variables the CLI gets. */
     envNames: z.array(z.string().min(1).max(100)).max(50),
     /** The extra variables the person set for this CLI's agents, in the order set; passed on top of `envNames`. */

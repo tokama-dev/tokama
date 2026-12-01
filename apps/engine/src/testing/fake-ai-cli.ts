@@ -20,7 +20,7 @@ const EMPTY_RUNTIME: AgentRuntime = {
 
 export function fakeAiCli(options: FakeAiCliOptions = {}): AiCliAdapter {
   const id = options.id ?? "codex-cli";
-  const launch: AiCliLaunch = { command: "fake-cli", headlessArgs: ["exec"], modelArgs: ["--model={model}"], permissionArgs: ["--read-only"], promptVia: "argument", roleArgs: [], envNames: ["PATH"] };
+  const launch: AiCliLaunch = { command: "fake-cli", headlessArgs: ["exec"], modelArgs: ["--model={model}"], permissionArgs: ["--read-only"], promptVia: "argument", roleArgs: [], resumeArgs: [], envNames: ["PATH"] };
   return {
     kind: "ai-cli",
     id,

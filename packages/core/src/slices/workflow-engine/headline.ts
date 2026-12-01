@@ -1,7 +1,7 @@
 // The headline an agent writes at the end of its reply, and what the run loop makes of it. The
 // rule is added to the instructions of every agent step of a workflow; helpers and Tokama's own
 // steps never get it. Reading the block back is in summary.ts.
-import { MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type Said } from "../../kernel/schemas/index.js";
+import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type Said } from "../../kernel/schemas/index.js";
 import type { ParsedHeadline } from "./summary.js";
 
 /**
@@ -67,6 +67,17 @@ Each part at most ${MAX_PLAN_PART_CHARS} characters.`;
 export const NO_CHANGE_RULE = `
 NO_CHANGE: yes   <only when nothing needs to be changed or built and your reply is the answer, and you changed no files; leave the line out otherwise>`;
 
+/**
+ * Added after the other block rules to the step of every agent that is not a reviewer, on every
+ * round: how an agent that cannot do the task without an answer says so. Tokama counts the lines
+ * only when the attempt changed no file.
+ */
+export const ASK_RULE = `
+Only when you cannot do the task without an answer from the engineer, or will not do it as written, change no file and write these lines in the block, after HEADLINE:
+ASK: <one line, at most ${MAX_ASK_CHARS} characters: the question you need answered, or why you will not do the task as written>
+OPTION: <optional; up to ${MAX_ASK_OPTIONS} such lines, each at most ${MAX_ASK_CHARS} characters: an answer the engineer could pick>
+Leave these lines out whenever you did the task.`;
+
 /** Added to a reviewer's instructions in place of `HEADLINE_RULE`, before its `VERDICT_RULE`, which keeps the last line. */
 export const REVIEWER_HEADLINE_RULE = `${HEADLINE_RULE}
 This block goes above the VERDICT line.`;
@@ -108,11 +119,11 @@ export const isBlockLine = (line: string): boolean => labelOf(line)?.block === t
 // The labels of the lines after the headline (plan, review and findings), read with the same
 // tolerance as the block labels but apart from them: a prose line such as "- Risk: the cache" must
 // stay a line of the reply for the readers of `BLOCK_LABEL`.
-const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUST|EVIDENCE|NEXT|SINCE)(?:\*\*|__)?\s*:([\s\S]*)$/i;
+const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUST|EVIDENCE|NEXT|SINCE|ASK|OPTION)(?:\*\*|__)?\s*:([\s\S]*)$/i;
 
-export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT" | "SINCE";
+export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT" | "SINCE" | "ASK" | "OPTION";
 
-/** The label of a plan, review, findings or since line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`) and its plain value; undefined for any other line. */
+/** The label of a plan, review, findings, since or question line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`, `ASK:`, `OPTION:`) and its plain value; undefined for any other line. */
 export function extraLabelOf(line: string): { label: ExtraLabel; value: string } | undefined {
   const match = EXTRA_LABEL.exec(line);
   return match === null ? undefined : { label: match[1]!.toUpperCase() as ExtraLabel, value: plain(match[2]!) };
@@ -139,6 +150,8 @@ export interface ReadContext {
   readonly sinceAsked?: boolean;
   /** The step is the last of a findings workflow and was told to write EVIDENCE and NEXT lines (`FINDINGS_RULE`). */
   readonly findingsAsked?: boolean;
+  /** The attempt changed no file, so the agent's ASK and OPTION lines count as a question. */
+  readonly asked?: boolean;
 }
 
 /** How much of the findings block a reply had, for the log: `full` has evidence and a next step. */
@@ -170,6 +183,16 @@ export const readMinutesOf = (words: number): number => Math.min(MAX_READ_MINUTE
  * agent flagged it and it has at least 150 words.
  */
 export function saidOf(parsed: ParsedHeadline | undefined, context: ReadContext): Said | undefined {
+  if (parsed === undefined) return undefined;
+  return withAsks(saidWithoutAsks(parsed, context), parsed, context);
+}
+
+/** The question lines of the reply count only when the attempt changed no file (`context.asked`). */
+function withAsks(said: Said | undefined, parsed: ParsedHeadline, context: ReadContext): Said | undefined {
+  return said === undefined || context.asked !== true || parsed.asks === undefined ? said : { ...said, asks: parsed.asks };
+}
+
+function saidWithoutAsks(parsed: ParsedHeadline | undefined, context: ReadContext): Said | undefined {
   if (parsed === undefined) return undefined;
   const mustRead = context.approvesText || context.lastOfDocument || (parsed.readFlag && parsed.words >= READ_FLAG_MIN_WORDS);
   return {

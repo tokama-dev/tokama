@@ -171,7 +171,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (next.currentStepId !== target.id || target.state !== "running") return fail(`step ${target.id} is not running`);
       if (openAttempt(next) !== undefined) return fail("an attempt is still running");
       if (event.attempt !== target.attempts.length + 1) return fail(`expected attempt ${target.attempts.length + 1}, got ${event.attempt}`);
-      target.attempts.push({ attempt: event.attempt, startedAt: event.at, ...(event.why !== undefined && { why: event.why }), processes: [], checks: [], ...(target.stoppedAtStart !== undefined && { stopped: target.stoppedAtStart }) });
+      target.attempts.push({ attempt: event.attempt, startedAt: event.at, ...(event.why !== undefined && { why: event.why }), ...(event.reply !== undefined && { reply: event.reply }), processes: [], checks: [], ...(target.stoppedAtStart !== undefined && { stopped: target.stoppedAtStart }) });
       delete target.stoppedAtStart;
       break;
     }
@@ -243,6 +243,9 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (event.passedEnv !== undefined) running.passedEnv = event.passedEnv;
       if (event.discarded !== undefined) running.discarded = event.discarded;
       if (event.ran !== undefined) running.ran = event.ran;
+      if (event.sessionId !== undefined) running.sessionId = event.sessionId;
+      if (event.reply !== undefined) running.reply = event.reply;
+      if ((event.result === "asked") !== (event.said?.asks !== undefined)) return fail("a question is given exactly when result is asked");
       if (event.tree !== undefined) {
         if (event.result !== "passed") return fail("tree is given only on a passed attempt");
         running.tree = event.tree;
@@ -274,6 +277,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         ...(event.change !== undefined && { change: event.change }),
         ...(event.proposes !== undefined && { proposes: event.proposes }),
         ...(event.setupFailed !== undefined && { setupFailed: event.setupFailed }),
+        ...(event.asks !== undefined && { asks: event.asks }),
       });
       if (step !== undefined && step.state === "running") step.state = "needs_you";
       // The log shows the question on the step's newest attempt. When that attempt has ended its
@@ -436,9 +440,12 @@ export function roundAttempts(step: StoredStep): AttemptRecord[] {
   return step.attempts.slice(step.roundStart ?? 0);
 }
 
-/** Attempts of the current round that count toward `max_attempts`: run failures do not. */
+/** Whether an attempt counts toward `max_attempts`: a run that failed and an attempt that asked a question do not. */
+export const countsAsRun = (attempt: { readonly result?: string | undefined }): boolean => attempt.result !== "run_failed" && attempt.result !== "asked";
+
+/** Attempts of the current round that count toward `max_attempts`. */
 export function countedAttempts(step: StoredStep): number {
-  return roundAttempts(step).filter((a) => a.result !== "run_failed").length;
+  return roundAttempts(step).filter(countsAsRun).length;
 }
 
 function itemState(item: StoredItem): ItemState {

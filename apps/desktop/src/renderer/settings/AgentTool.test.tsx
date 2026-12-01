@@ -39,6 +39,7 @@ const cli = (cliId: string, name: string, over: object = {}) => ({
   permissionArgs: [],
   promptVia: "stdin",
   roleArgs: [],
+  resumeArgs: [],
   envNames: [],
   ownSetup: true,
   ownSetupPaths: [cliId === "codex-cli" ? "~/.codex/config.toml" : "~/.claude/"],

@@ -14,12 +14,12 @@ import { stepAgent } from "./describe.js";
 export const MAX_ROWS_SHOWN = 6;
 const LAST_ROWS_SHOWN = 4;
 
-const MARKS = { passed: markOf("passed"), failed: markOf("failed"), notRun: markOf("unknown", "not run"), runFailed: markOf("run_failed") } as const;
+const MARKS = { passed: markOf("passed"), failed: markOf("failed"), notRun: markOf("unknown", "not run"), runFailed: markOf("run_failed"), asked: markOf("asked") } as const;
 
 const list = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const isReviewer = (step: Pick<StepRecord, "doneWhen">): boolean => step.doneWhen === "reviewer approves";
-const counted = (attempt: AttemptSummary): boolean => attempt.result !== "run_failed";
+const counted = (attempt: AttemptSummary): boolean => attempt.result !== "run_failed" && attempt.result !== "asked";
 
 /** Where a check result is shown in full: the Checks tab, on that step's attempt. */
 export interface ChecksAt {
@@ -33,8 +33,12 @@ export interface AttemptRow {
   readonly name: string;
   /** Why it ran, in words: "first run", "checks failed", "Reviewer asked for changes", "your note". */
   readonly why: string;
-  /** A run that failed (quota, crash): grey, and says it did not count. The other fields are absent. */
+  /** A run that failed (quota, crash) or an attempt that asked a question: grey, and says it did not count. The other fields are absent. */
   readonly runFailed?: { readonly mark: Mark; readonly text: string };
+  /** An attempt that asked a question: what its agent asked, under "<Agent> asks". */
+  readonly asks?: { readonly agent: string; readonly text: string };
+  /** The row between the question and the run that went on: what the engineer answered. The other fields are absent. */
+  readonly answer?: string;
   /** What the agent says: the line it wrote about this run, under "<Agent> says". */
   readonly says?: { readonly agent: string; readonly text: string };
   /** The checks of this attempt, measured by Tokama. */
@@ -105,6 +109,8 @@ const deltaText = (delta: NonNullable<AttemptSummary["delta"]>): string => {
 function whyOf(entry: Entry, before: Entry | undefined, reviewer: string): string {
   // A review follows the work it reviews.
   if (isReviewer(entry.step)) return before === undefined ? "first run" : `after ${before.name}`;
+  // The run after a question: the answer went into the same session, or into a new one that was told the question too.
+  if (entry.attempt.reply !== undefined) return entry.attempt.reply.sameSession ? "your answer · same session" : "your answer · new session, with your answer";
   switch (entry.attempt.why) {
     case "first":
       return "first run";
@@ -169,8 +175,9 @@ function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | 
   });
   const total = entries.reduce((sum, entry) => sum + (entry.attempt.durationMs ?? 0), 0);
   const share = retryShare(usage);
-  const runFailures = entries.filter((entry) => !counted(entry.attempt)).length;
-  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
+  const runFailures = entries.filter((entry) => entry.attempt.result === "run_failed").length;
+  const questions = entries.filter((entry) => entry.attempt.result === "asked").length;
+  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, questions > 0 ? plural(questions, "question") : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
 }
 
 /** What an item that ran a step more than once shows under its result: the line, the attempts and the grid. Undefined when no step ran twice. */
@@ -185,11 +192,25 @@ export function attemptsView(item: ItemRecord, setup: Setup | undefined, usage: 
   // The last row that changed files: a row's change is "against <base>" until a row has changed some, then "since <that row>".
   let changedBy: Entry | undefined;
   const rows: AttemptRow[] = [];
+  const answered = new Set<string>();
   const grid: { entry: Entry; checks: readonly AttemptSummary["checks"][number][]; at: ChecksAt }[] = [];
   entries.forEach((entry, index) => {
     const agent = stepAgent(entry.step, agents).name;
     const why = whyOf(entry, entries.slice(0, index).findLast((before) => !isReviewer(before.step)), reviewerName);
     const key = `${entry.stepIndex}:${entry.attempt.attempt}`;
+    // The engineer's answer sits between the question and the run that carried it on, and stays there once that run ended.
+    // A retry of a reply that did not run carries the same answer: it shows once.
+    const reply = entry.attempt.reply;
+    const answerKey = reply === undefined ? undefined : `${entry.stepIndex}:${reply.toAttempt}`;
+    if (reply?.note !== undefined && answerKey !== undefined && !answered.has(answerKey)) {
+      answered.add(answerKey);
+      rows.push({ key: `${key}:answer`, name: "You", why: "answered", answer: reply.note });
+    }
+    if (entry.attempt.result === "asked") {
+      const question = entry.attempt.said?.asks?.question;
+      rows.push({ key, name: entry.name, why, ...(question !== undefined && { asks: { agent, text: question } }), runFailed: { mark: MARKS.asked, text: "asked a question · changed no file · does not count as an attempt" } });
+      return;
+    }
     if (!counted(entry.attempt)) {
       const reason = entry.attempt.detail ?? entry.attempt.failure?.replaceAll("_", " ") ?? "the run failed";
       rows.push({ key, name: entry.name, why, runFailed: { mark: MARKS.runFailed, text: `run failed: ${reason} · does not count as an attempt` } });

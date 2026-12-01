@@ -29,7 +29,13 @@ Each part at most 160 characters. Write "none" rather than leaving a REACH line 
 export const NO_CHANGE = `
 NO_CHANGE: yes   <only when nothing needs to be changed or built and your reply is the answer, and you changed no files; leave the line out otherwise>`;
 
-export const REVIEWER_HEADLINE = `${HEADLINE}
+export const ASK = `
+Only when you cannot do the task without an answer from the engineer, or will not do it as written, change no file and write these lines in the block, after HEADLINE:
+ASK: <one line, at most 160 characters: the question you need answered, or why you will not do the task as written>
+OPTION: <optional; up to 4 such lines, each at most 160 characters: an answer the engineer could pick>
+Leave these lines out whenever you did the task.`;
+
+export const REVIEWER_HEADLINE =`${HEADLINE}
 This block goes above the VERDICT line.`;
 
 export const MUST = `

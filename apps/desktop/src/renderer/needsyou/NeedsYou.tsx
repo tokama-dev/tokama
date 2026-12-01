@@ -14,6 +14,7 @@ import { FlagLine } from "../ui/FlagList.js";
 import { StatusMark } from "../ui/status.js";
 import { PlanCard, PlanFallback } from "../drawer/PlanSummary.js";
 import { DecisionChoices } from "../drawer/DecisionChoices.js";
+import { QuestionCard } from "../drawer/QuestionCard.js";
 import { NoChangeFacts } from "../drawer/NoChangeFacts.js";
 import { SetupFailedFacts } from "../drawer/SetupFailedFacts.js";
 import { nextRunLine } from "../drawer/describe.js";
@@ -316,7 +317,10 @@ function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRe
       {diff !== undefined && <ChangedFiles state={diff} context={item.title} />}
       {decision?.hasDiff === true && decision.proposes !== "no_change" && <RowFlags item={item} decision={decision} setup={setup} />}
       {plan === undefined && notice !== undefined && <NoticeLine notice={notice} />}
-      {plan === undefined && decision !== undefined && (
+      {decision?.kind === "agent_question" && decision.asks !== undefined && (
+        <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)} />
+      )}
+      {plan === undefined && decision !== undefined && !(decision.kind === "agent_question" && decision.asks !== undefined) && (
         <DecisionChoices
           key={decision.id}
           decision={decision}

@@ -20,11 +20,16 @@ export interface FakeRuntime extends AgentRuntime {
   readonly calls: FakeCall[];
 }
 
-/** `envNames`: the extra environment variables the fake reports each call started with. */
-export function fakeRuntime(script: readonly Behavior[], envNames?: readonly string[]): FakeRuntime {
+/**
+ * `resumes`: the runtime says its CLI can continue a session, as Claude Code can.
+ * `envNames`: the extra environment variables the fake reports each call started with.
+ */
+export function fakeRuntime(script: readonly Behavior[], options: { readonly resumes?: boolean; readonly envNames?: readonly string[] } = {}): FakeRuntime {
+  const { envNames } = options;
   const calls: FakeCall[] = [];
   return {
     calls,
+    ...(options.resumes === true && { resumes: true }),
     async *launch(request, signal) {
       const call = { request, signal };
       const behavior = script[Math.min(calls.length, script.length - 1)];
@@ -53,6 +58,20 @@ export const edits = (files: Readonly<Record<string, string>>, text = "Done."): 
   };
 
 export const says = (text: string): Behavior => edits({}, text);
+
+/** Replies `text` and reports the session the CLI kept for the call. */
+export const saysInSession = (text: string, sessionId: string): Behavior =>
+  async function* () {
+    yield { type: "turn" };
+    yield { type: "text", text };
+    yield { type: "end", outcome: "completed", usage: NO_TOKENS, sessionId };
+  };
+
+/** The CLI refuses the session it was asked to continue: it ends the call failed, having said nothing. */
+export const refusesSession = (error = "No conversation found with session ID"): Behavior =>
+  async function* () {
+    yield { type: "end", outcome: "failed", usage: NO_TOKENS, error, errorKind: "crash" };
+  };
 
 export const crashes = (errorKind: AgentCallErrorKind, error = `the call failed (${errorKind})`, problem?: AgentCallProblem): Behavior =>
   async function* () {

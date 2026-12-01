@@ -84,6 +84,13 @@ export interface PromptInput {
    * the step that wrote it has results from connections.
    */
   readonly feedback?: { readonly fromStepId: StepId; readonly text: string };
+  /**
+   * For a new session of a step whose agent asked questions, oldest first: each time what the agent
+   * asked (its question, its suggested answers and its reply) and the engineer's answer. Sent as two
+   * data blocks for each pair, after the other inputs, also on a step that sends only an approved
+   * summary: without the answer the agent could not go on.
+   */
+  readonly exchanges?: readonly { readonly question: string; readonly answer: string }[];
   readonly repoContext?: RepoContext;
   /**
    * An item that reads several repos: the folders the working folder holds, main repo first. The
@@ -103,7 +110,7 @@ export interface PromptInput {
   readonly drawMark?: () => string;
 }
 
-export type IncludedKind = "item-text" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "approved-summary";
+export type IncludedKind = "item-text" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "approved-summary" | "your-question" | "answer";
 
 export interface IncludedInput {
   readonly kind: IncludedKind;
@@ -262,6 +269,14 @@ function build(input: PromptInput): BuiltPrompt {
       blocks.push({ kind: "check-output", name: "checks run", text: cut.text, ...(cut.bytes < cut.originalBytes ? { cutFromBytes: cut.originalBytes } : {}) });
     }
   }
+  // The engineer's answer and the agent's own question go to the agent also on a summary-only step: without them the agent could not go on.
+  const exchanges = input.exchanges ?? [];
+  exchanges.forEach((pair, at) => {
+    // One pair keeps the plain names; several are numbered, so each answer sits next to its question.
+    const number = exchanges.length > 1 ? ` ${at + 1}` : "";
+    blocks.push(capped({ kind: "your-question", name: `your question${number}`, text: text(pair.question, "The question") }, PROMPT_LIMITS.resultBytes));
+    blocks.push(capped({ kind: "answer", name: `the engineer's answer${number}`, text: text(pair.answer, "The answer") }, PROMPT_LIMITS.resultBytes));
+  });
 
   // References resolve against the steps this step sees, and never in summary-only mode, where
   // the approved summary stands in for every earlier result. Each result is rendered once; a
@@ -398,6 +413,11 @@ function repoPath(path: unknown): string {
   if (isAbsolute(path) || /^[\\/]|^[A-Za-z]:/.test(path)) refuse("invalid-input", `Repo file path ${shown} is absolute; it must be relative to the repo.`);
   if (path.split(/[\\/]/).includes("..")) refuse("invalid-input", `Repo file path ${shown} has a '..' segment.`);
   return path;
+}
+
+/** The same path scrub the prompt's inputs get, for text that is sent without a prompt (a message to a continued session). */
+export function scrubPromptText(text: string, worktreeRoot: string | undefined, home: string = homedir()): string {
+  return scrubber(worktreeRoot, home)(text);
 }
 
 /** Writes the worktree as `.` and the home folder as `~`; longest first, as the worktree is usually inside home. */

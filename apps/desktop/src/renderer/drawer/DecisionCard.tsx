@@ -11,6 +11,7 @@ import { measuredRows } from "./measured-view.js";
 import { NoChangeFacts } from "./NoChangeFacts.js";
 import { Row } from "./ResultCard.js";
 import { PlanCard, PlanFallback } from "./PlanSummary.js";
+import { QuestionCard } from "./QuestionCard.js";
 import { SaidLine } from "./SaidBlock.js";
 import { SetupFailedFacts } from "./SetupFailedFacts.js";
 import { type OutputState, StepPreview } from "./StepOutput.js";
@@ -24,6 +25,8 @@ const TEXT = {
   notSentYet: "Nothing has been sent yet",
   makingChanges: (agent: string, run: string | undefined) => `${agent} is making your changes${run === undefined ? "" : ` · ${run}`}`,
   yourNote: (note: string) => `Your note: "${note}"`,
+  answered: (agent: string, run: string | undefined) => `${agent} got your answer and goes on${run === undefined ? "" : ` · ${run}`}`,
+  yourAnswer: (note: string) => `Your answer: "${note}"`,
   wrote: (step: string, agent: string | undefined) => `${step} · what ${agent ?? "the agent"} wrote`,
   attempt: (attempt: number) => `attempt ${attempt}`,
   seeDiff: "See the changed files in the Diff tab",
@@ -72,7 +75,9 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   const fallback = asking === undefined ? undefined : planFallback(asking);
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
-      {decision ? (
+      {decision?.kind === "agent_question" && decision.asks !== undefined ? (
+        <QuestionCard key={decision.id} decision={decision} step={step} agent={agent} busy={busy} onRead={onRead && (() => onRead(decision.stepIndex))} onChoose={(choice, note) => onChoose(decision, choice, note)} />
+      ) : decision ? (
         <>
           <p className="needs-you-question">
             <StatusMark status="needs_you" />
@@ -161,15 +166,17 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
 
 /** What happened after a decision: the step running again with the note of Request changes. */
 export function After({ item, setup }: { readonly item: ItemRecord; readonly setup: Setup | undefined }) {
-  const step = item.steps.find((candidate) => candidate.state === "running" && candidate.changesNote !== undefined);
-  if (step?.changesNote === undefined) return null;
-  const line = TEXT.makingChanges(stepAgent(step, setup?.agents ?? []).name, runLine(step));
+  const step = item.steps.find((candidate) => candidate.state === "running" && (candidate.changesNote !== undefined || candidate.replyNote !== undefined));
+  const note = step?.changesNote ?? step?.replyNote;
+  if (step === undefined || note === undefined) return null;
+  const agent = stepAgent(step, setup?.agents ?? []).name;
+  const line = step.changesNote === undefined ? TEXT.answered(agent, runLine(step)) : TEXT.makingChanges(agent, runLine(step));
   return (
     <section className="after" data-tone="live" aria-label={line}>
       <StatusMark status="running" />
       <div className="after-body">
         <p className="after-head">{line}</p>
-        <p className="after-text">{TEXT.yourNote(step.changesNote)}</p>
+        <p className="after-text">{step.changesNote === undefined ? TEXT.yourAnswer(note) : TEXT.yourNote(note)}</p>
       </div>
     </section>
   );

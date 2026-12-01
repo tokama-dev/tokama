@@ -136,6 +136,39 @@ describe("the checks grid", () => {
   });
 });
 
+describe("a question the agent asked", () => {
+  const first = wholeItem.steps[1]!.attempts![0]!;
+  const asks = { question: "Which parser?", options: ["lib"], moreOptions: 0 };
+  const asked = { ...first, result: "asked", checks: [], said: { source: "headline", headline: "Need an answer.", points: [], morePoints: 0, bodyBytes: 4, asks } };
+  const answered = { ...first, attempt: 2, startedAt: 3_000, why: undefined };
+
+  it("is a row of its own that says it used no attempt, and the next run says which session got the answer", () => {
+    const same = view(withAttempts("Build", [asked, { ...answered, reply: { toAttempt: 1, sameSession: true } }]));
+    const build = (rows: typeof same.rows) => rows.filter((row) => row.name.startsWith("Build"));
+    expect(build(same.rows)[0]).toMatchObject({ runFailed: { text: "asked a question · changed no file · does not count as an attempt" } });
+    expect(build(same.rows)[1]!.why).toBe("your answer · same session");
+    const fresh = view(withAttempts("Build", [asked, { ...answered, reply: { toAttempt: 1, sameSession: false } }]));
+    expect(build(fresh.rows)[1]!.why).toBe("your answer · new session, with your answer");
+  });
+
+  it("keeps the question and a \"You answered\" row between the two runs once the reply run ended, and shows a repeated answer once", () => {
+    const reply = { toAttempt: 1, sameSession: true, note: "Use lib." };
+    const ended = { ...answered, result: "failed", reply };
+    const retry = { ...answered, attempt: 3, startedAt: 4_000, result: "passed", reply };
+    const rows = view(withAttempts("Build", [asked, ended, retry])).rows.filter((row) => row.name.startsWith("Build") || row.name === "You");
+    expect(rows.map((row) => row.name)).toEqual(["Build 1", "You", "Build 2", "Build 3"]);
+    expect(rows[0]).toMatchObject({ asks: { text: "Which parser?" } });
+    expect(rows[1]).toMatchObject({ why: "answered", answer: "Use lib." });
+  });
+
+  it("is counted as a question, not as a failed run, and not as an attempt", () => {
+    const line = view(withAttempts("Build", [asked, { ...answered, reply: { toAttempt: 1, sameSession: true } }])).line;
+    expect(line).toContain("1 question");
+    expect(line).not.toContain("run failed");
+    expect(line).not.toContain("2 Build attempts");
+  });
+});
+
 describe("shownRows", () => {
   const rows = Array.from({ length: 9 }, (_, index) => index + 1);
   it("shows every row up to six", () => {

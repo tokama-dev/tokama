@@ -17,6 +17,8 @@ export function codexCliLaunch(): AiCliLaunch {
     permissionArgs: groups.value.permission,
     promptVia: "stdin",
     roleArgs: groups.value.instructions,
+    // Codex CLI runs with `--ephemeral`: it keeps no session to continue.
+    resumeArgs: [],
     envNames: [...ENV_ALLOWLIST],
   };
 }

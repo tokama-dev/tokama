@@ -27,6 +27,7 @@ const TEXT = {
     `${step} failed in attempt ${attempt}${checks === undefined ? "" : ` (${checks.total - checks.passed} of ${checks.total} ${checks.total === 1 ? "check command" : "check commands"} failed)`}.`,
   laterRunFailed: (step: string, attempt: number) => `The run of ${step} failed in attempt ${attempt}.`,
   laterStopped: (step: string, attempt: number) => `${step} was stopped in attempt ${attempt}.`,
+  laterAsked: (step: string, attempt: number) => `The agent of ${step} asked a question in attempt ${attempt}.`,
   notes: (agent: string) => `See ${agent}’s notes →`,
   log: "See the log →",
 } as const;
@@ -125,6 +126,8 @@ export function thenLine(then: Stopped["then"], steps: readonly Pick<StepRecord,
           return { mark, text: TEXT.laterRunFailed(step, then.attempt) };
         case "stopped":
           return { mark, text: TEXT.laterStopped(step, then.attempt) };
+        case "asked":
+          return { mark, text: TEXT.laterAsked(step, then.attempt) };
       }
     }
   }

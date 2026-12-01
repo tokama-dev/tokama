@@ -37,6 +37,14 @@ describe("attemptLimit", () => {
     expect(attemptLimit(itemOf([runFailed], [asked("after_failure", T + 10, { choice: "retry_step", at: T + 15 })]), runFailed, 1)).toBe(1);
   });
 
+  it("does not count an attempt that asked a question, as with a run failure", () => {
+    const build = step([attempt(1, T, { endedAt: T + 10, result: "asked" }), attempt(2, T + 20, { endedAt: T + 30, result: "failed" })]);
+    expect(countedAttempts(build)).toBe(1);
+    // At a limit of 1 the failed attempt is the one at the limit; the question did not use the attempt.
+    const grant = itemOf([build], [asked("after_failure", T + 30, { choice: "retry_step", at: T + 35 })]);
+    expect(attemptLimit(grant, build, 1)).toBe(2);
+  });
+
   it("counts the current round only: a grant from an earlier round does not carry over", () => {
     // Round 1: attempt 1 failed at a limit of 1, Retry once more, attempt 2 passed. Round 2 starts at attempt 3.
     const build = {

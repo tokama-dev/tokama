@@ -2,6 +2,8 @@
 // with the items of its "Must change" list, or the first lines as written. Agent output is free
 // text, so the reading is tolerant: an unknown shape gives the first lines, never an error.
 import {
+  MAX_ASK_CHARS,
+  MAX_ASK_OPTIONS,
   MAX_CHOICES,
   MAX_EVIDENCE,
   MAX_HEADLINE_CHARS,
@@ -13,6 +15,7 @@ import {
   MAX_SINCE_CHARS,
   MAX_SUMMARY_ITEMS,
   MAX_SUMMARY_LINE_CHARS,
+  type Asked,
   type FindingsSaid,
   type OutputSummary,
   type PlacedNote,
@@ -157,6 +160,8 @@ export interface ParsedHeadline {
   readonly findings: FindingsSaid;
   /** The SINCE line of the block, read only for a step that edits; absent when there is none. */
   readonly since?: string | undefined;
+  /** The first ASK line of the block with the OPTION lines, read for every step but a reviewer's; absent when there is no ASK line. */
+  readonly asks?: Asked | undefined;
 }
 
 /**
@@ -223,6 +228,7 @@ function parse(text: string, planAsked: boolean, asked: BlockKind): ParsedHeadli
   const findings = parseFindings(extras);
   const sinceLine = extras.findLast((found) => found.label === "SINCE" && found.value !== "");
   const since = sinceLine === undefined ? undefined : cutText(sinceLine.value, MAX_SINCE_CHARS);
+  const asks = parseAsks(extras);
   const planUnread = planAsked && planLines.length === 0 && planLabelsUnread(lines);
   // The plan, review and findings lines do not count toward the window the headline is looked for in.
   const { head, window } = findHeadline(lines, planLines);
@@ -243,6 +249,7 @@ function parse(text: string, planAsked: boolean, asked: BlockKind): ParsedHeadli
       readFlag: after.some((found) => found?.label === "READ" && /^yes\b/i.test(found.value)),
       noChange: after.some((found) => found?.label === "NO_CHANGE" && found.block),
       ...(since !== undefined && { since }),
+      ...(asks !== undefined && { asks }),
       plan,
       planUnread,
       review,
@@ -250,15 +257,17 @@ function parse(text: string, planAsked: boolean, asked: BlockKind): ParsedHeadli
     };
   }
   const said = body.flatMap((line) => (VERDICT_LINE.test(line.trim()) || labelOf(line)?.block === true ? [] : [plain(line)])).filter((line) => line !== "");
-  if (said.length === 0) return undefined;
+  if (said.length === 0 && asks === undefined) return undefined;
   return {
     source: "first_lines",
-    headline: cutText(said[0]!, MAX_HEADLINE_CHARS),
+    // A reply that is only a question has the question for its headline.
+    headline: cutText(said[0] ?? asks!.question, MAX_HEADLINE_CHARS),
     points: said.slice(1, 3).map((line) => cutText(line, MAX_POINT_CHARS)),
     morePoints: 0,
     ...result,
     readFlag: false,
     noChange: false,
+    ...(asks !== undefined && { asks }),
     plan,
     planUnread,
     review,
@@ -301,16 +310,17 @@ const REACH_KINDS: Readonly<Record<string, ReachKind>> = {
  * above it with no empty line between. A reply that goes on in prose after the block has none,
  * and one of these labels anywhere else in the reply is prose. A label counts only for the step
  * that was asked for it: plan labels for `planAsked`, `MUST:` for a reviewer step (`asked`),
- * `EVIDENCE:` and `NEXT:` for the findings step.
+ * `EVIDENCE:` and `NEXT:` for the findings step, `ASK:` and `OPTION:` for every step but a reviewer's.
  */
 function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: BlockKind): number[] {
   const counts = (line: string): boolean => {
     const label = extraLabelOf(line)?.label;
     if (label === undefined) return false;
+    if (label === "ASK" || label === "OPTION") return asked !== "review";
     return label === "MUST" ? asked === "review" : label === "EVIDENCE" || label === "NEXT" ? asked === "findings" : label === "SINCE" ? asked === "whole" : planAsked;
   };
   const head = lastHeadline(lines);
-  if (head === undefined) return [];
+  if (head === undefined) return asked === "review" ? [] : trailingAsks(lines);
   const found: number[] = [];
   let seen = 0;
   let verdict = false;
@@ -335,6 +345,23 @@ function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: B
 }
 
 /** The last `HEADLINE:` line among the last 80 non-empty lines. */
+/**
+ * The ASK and OPTION lines that end a reply with no `HEADLINE:` line: an agent that cannot go on
+ * says so in a few lines, often without the block around them. Only lines that run to the end of
+ * the reply count (empty lines and code fences are stepped over), so a label in prose is not read.
+ */
+function trailingAsks(lines: readonly string[]): number[] {
+  const found: number[] = [];
+  for (let index = lines.length - 1; index >= 0 && found.length < PLAN_WINDOW; index--) {
+    const line = lines[index]!;
+    if (line.trim() === "" || FENCE_LINE.test(line)) continue;
+    const label = extraLabelOf(line)?.label;
+    if (label !== "ASK" && label !== "OPTION") break;
+    found.push(index);
+  }
+  return found.reverse();
+}
+
 function lastHeadline(lines: readonly string[]): number | undefined {
   let seen = 0;
   for (let index = lines.length - 1; index >= 0 && seen < 2 * PLAN_WINDOW; index--) {
@@ -421,6 +448,14 @@ function placedOf(value: string): PlacedNote | undefined {
 function parseReview(found: readonly { label: ExtraLabel; value: string }[]): ReviewSaid {
   const notes = found.flatMap((line) => (line.label === "MUST" ? [placedOf(line.value)] : [])).filter((note) => note !== undefined);
   return { mustFix: notes.slice(0, MAX_MUST_FIX), moreMustFix: Math.max(0, notes.length - MAX_MUST_FIX) };
+}
+
+/** The first ASK line that says something, and the OPTION lines after the block's start in order (4 carried, the rest counted); each cut to 160 characters. Undefined without an ASK line. */
+function parseAsks(found: readonly { label: ExtraLabel; value: string }[]): Asked | undefined {
+  const question = found.find((line) => line.label === "ASK" && line.value !== "" && !NONE_WORDS.test(line.value));
+  if (question === undefined) return undefined;
+  const options = found.flatMap((line) => (line.label === "OPTION" && line.value !== "" && !NONE_WORDS.test(line.value) ? [cutText(line.value, MAX_ASK_CHARS)] : []));
+  return { question: cutText(question.value, MAX_ASK_CHARS), options: options.slice(0, MAX_ASK_OPTIONS), moreOptions: Math.max(0, options.length - MAX_ASK_OPTIONS) };
 }
 
 /** The EVIDENCE lines in order (5 carried, the rest counted) and the first NEXT line that says something; NEXT is not split on `|`. */

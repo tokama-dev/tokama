@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SaidSchema } from "../../kernel/schemas/index.js";
-import { extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, saidOf, WHOLE_RULE } from "./headline.js";
+import { ASK_RULE, extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, saidOf, WHOLE_RULE } from "./headline.js";
 import * as RULES from "./testing/rules-text.js";
 import { parseHeadline } from "./summary.js";
 import { VERDICT_RULE } from "./verdict.js";
@@ -15,6 +15,7 @@ describe("the rules as written", () => {
     ["HEADLINE_RULE", HEADLINE_RULE, RULES.HEADLINE],
     ["WHOLE_RULE", WHOLE_RULE, RULES.WHOLE],
     ["NO_CHANGE_RULE", NO_CHANGE_RULE, RULES.NO_CHANGE],
+    ["ASK_RULE", ASK_RULE, RULES.ASK],
     ["PLAN_RULE", PLAN_RULE, RULES.PLAN],
     ["REVIEWER_HEADLINE_RULE", REVIEWER_HEADLINE_RULE, RULES.REVIEWER_HEADLINE],
     ["VERDICT_RULE", VERDICT_RULE, RULES.VERDICT],
@@ -92,6 +93,46 @@ describe("PLAN_RULE", () => {
     expect(PLAN_RULE).toContain("Each part at most 160 characters");
     expect(PLAN_RULE).not.toMatch(/[*`#]/);
     expect(HEADLINE_RULE).not.toContain("CHOICE");
+  });
+});
+
+describe("ASK_RULE and saidOf: a question", () => {
+  const asking = "I cannot tell which file.\nHEADLINE: Need an answer.\nASK: Which of the two parsers?\nOPTION: The one in lib/\nOPTION: The one in tools/";
+
+  it("asks for the lines with the caps of the schema, and no Markdown", () => {
+    expect(ASK_RULE).toContain("ASK: <one line, at most 160 characters");
+    expect(ASK_RULE).toContain("OPTION: <optional; up to 4 such lines, each at most 160 characters");
+    expect(ASK_RULE).not.toMatch(/[*`]/);
+  });
+
+  it("carries the question only when the attempt changed no file", () => {
+    expect(saidOf(parseHeadline(asking), { ...none, asked: true })?.asks).toEqual({ question: "Which of the two parsers?", options: ["The one in lib/", "The one in tools/"], moreOptions: 0 });
+    expect(saidOf(parseHeadline(asking), none)).not.toHaveProperty("asks");
+    expect(saidOf(parseHeadline("Done.\nHEADLINE: Fixed it."), { ...none, asked: true })).not.toHaveProperty("asks");
+  });
+
+  it("cuts a long line to 160 characters, keeps 4 options and counts the rest", () => {
+    const options = [1, 2, 3, 4, 5, 6].map((n) => `OPTION: option ${n}`);
+    const reply = ["x", "HEADLINE: Need an answer.", `ASK: ${"q".repeat(300)}`, ...options].join("\n");
+    const asks = saidOf(parseHeadline(reply), { ...none, asked: true })?.asks;
+    expect(asks?.question).toHaveLength(160);
+    expect(asks?.options).toEqual(["option 1", "option 2", "option 3", "option 4"]);
+    expect(asks?.moreOptions).toBe(2);
+  });
+
+  it("reads the lines of a reply that has no HEADLINE line, when they end the reply", () => {
+    const reply = "The task is too vague to act on.\n\nASK: Which endpoint do you mean?\nOPTION: /orders\nOPTION: /invoices\n";
+    const said = saidOf(parseHeadline(reply), { ...none, asked: true });
+    expect(said).toMatchObject({ source: "first_lines", headline: "The task is too vague to act on.", asks: { question: "Which endpoint do you mean?", options: ["/orders", "/invoices"] } });
+    expect(SaidSchema.safeParse(said).success).toBe(true);
+    // A reply that is only the lines has the question for its headline; a label in the middle of prose is prose.
+    expect(saidOf(parseHeadline("ASK: Which endpoint?"), { ...none, asked: true })).toMatchObject({ headline: "Which endpoint?", asks: { question: "Which endpoint?" } });
+    expect(parseHeadline("ASK: in prose\nand then more text")?.asks).toBeUndefined();
+  });
+
+  it("is not read for a reviewer step", () => {
+    expect(parseHeadline("Fine.\nHEADLINE: ok\nASK: why?\nVERDICT: approve", false, "review")?.asks).toBeUndefined();
+    expect(parseHeadline("Fine.\nASK: why?", false, "review")?.asks).toBeUndefined();
   });
 });
 

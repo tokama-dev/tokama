@@ -33,11 +33,14 @@ import {
   MAX_STEP_OUTPUT_BYTES,
   newId,
   newerWorkflowRecordMessage,
+  REPLY_ID,
   REQUEST_CHANGES_ID,
   parseWorkflowRecord,
   type AttemptChecksResult,
   type AttemptDelta,
   type AttemptFile,
+  type Asked,
+  type AttemptReply,
   type AttemptWhy,
   type AttemptLinesResult,
   type AttemptLogResult,
@@ -46,6 +49,7 @@ import {
   type ChangeSummary,
   type CommandErrorCode,
   type AgentCallProblem,
+  type Decision,
   type DecisionChoice,
   type DecisionKind,
   type FinishAction,
@@ -75,8 +79,8 @@ import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
 import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitSettings, summarizeChange } from "../integrity/index.js";
-import { countedAttempts, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
-import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, runsInCloud, type StepResults } from "../prompting/index.js";
+import { countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
+import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, runsInCloud, scrubPromptText, type StepResults } from "../prompting/index.js";
 import { builtinWorkflowVersion, offersCommitByItself, withCommitByItself } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
 import {
@@ -110,9 +114,9 @@ import { createFinisher, GIT_SETTINGS_FILE } from "./finish.js";
 import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./moved-refs.js";
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { describeFindings, digestOf, protectedInTree, steeringEntries } from "./protect.js";
-import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, WHOLE_RULE, type BlockKind, findingsCoverage, planCoverage, saidOf } from "./headline.js";
+import { ASK_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, WHOLE_RULE, type BlockKind, findingsCoverage, planCoverage, saidOf } from "./headline.js";
 import { deltaOf } from "./attempt-delta.js";
-import { parseHeadline, parseHeadlineOfTail, type ParsedHeadline } from "./summary.js";
+import { parseHeadline, parseHeadlineOfTail, withoutHeadlineBlock, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
 
 /** An agent call that ended, as the run loop saw it. */
@@ -274,6 +278,8 @@ const APPROVE = choice(APPROVE_ID, "Approve");
 const APPROVE_AND_COMMIT = choice(APPROVE_ID, "Approve and commit");
 const REQUEST_CHANGES = choice(REQUEST_CHANGES_ID, "Request changes");
 const CONTINUE = choice(CONTINUE_ID, "Continue");
+/** The other answer to an agent's question: the item stops, since nobody answered. */
+const END_UNANSWERED = choice(STOP.id, "End without answering");
 // Answers to questions about a whole tree; each covers only the tree it was asked about.
 const USE_RECORDED = choice("use_recorded_tree", "Review the checked tree");
 const COMMIT_CHECKED = choice("commit_checked_tree", "Commit the checked tree");
@@ -294,6 +300,8 @@ const DETAIL_MAX = 500;
 const FEEDBACK_MAX_BYTES = 64 * 1024;
 /** The most of an item file the loop reads whole: a longer reply is read from its end for the headline block. */
 const ITEM_FILE_MAX_BYTES = FEEDBACK_MAX_BYTES * 4;
+/** How much of the reply that held a question goes to a new session as "your reply". */
+const ASKED_REPLY_CHARS = 6000;
 /** How much of the end of a setup's log is read to send it: a log can be far larger. */
 const SETUP_FEEDBACK_READ_BYTES = 128 * 1024;
 /** The checks block of a reviewer's prompt keeps this much of the prompt's own size cap free, and a check's output is shown only when at least this much of it fits. */
@@ -608,13 +616,25 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return log === undefined ? event : { ...event, ran: log.ran() };
   };
 
+  /** What the CLI called a finished call's session and whether a reply attempt ran in a new session instead, until the attempt's end is recorded. */
+  const sessions = new Map<string, { sessionId?: string; reply?: AttemptReply }>();
+
+  /** An ended attempt records the session of its call, so a reply to its question can continue it. */
+  const withSession = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
+    if (event.type !== "attempt_ended") return event;
+    const key = cutKey(itemId, event.stepId, event.attempt);
+    const found = sessions.get(key);
+    sessions.delete(key);
+    return found === undefined ? event : { ...event, ...found };
+  };
+
   const append = (itemId: ItemId, events: readonly ItemEventBody[]): StoredItem => {
     // An attempt's end is counted from its lines, its own line included, so that line is written before it.
     const before = store.get(itemId);
     if (before !== undefined) for (const event of events) if (event.type === "attempt_ended") writeEventLines(before, event);
     const appended = store.append(
       itemId,
-      events.map((event) => withRan(itemId, withDiscarded(itemId, withEnding(itemId, withPassedEnv(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event)))))))),
+      events.map((event) => withRan(itemId, withSession(itemId, withDiscarded(itemId, withEnding(itemId, withPassedEnv(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event))))))))),
     );
     if (!appended.ok) throw new Error(`cannot record ${events.map((e) => e.type).join(", ")}: ${appended.error.message}`);
     for (const event of events) if (event.type !== "attempt_ended") writeEventLines(appended.value, event);
@@ -626,7 +646,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     stepId: StepId | undefined,
     choices: readonly DecisionChoice[],
     text: string,
-    extra: { tree?: string; change?: ChangeSummary; proposes?: "no_change"; setupFailed?: SetupFailed } = {},
+    extra: { tree?: string; change?: ChangeSummary; proposes?: "no_change"; setupFailed?: SetupFailed; asks?: Decision["asks"] } = {},
   ): ItemEventBody => ({
     type: "decision_opened",
     decisionId: DecisionIdSchema.parse(newId("decision", clock.now())),
@@ -638,12 +658,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     ...(extra.change !== undefined && { change: extra.change }),
     ...(extra.proposes !== undefined && { proposes: extra.proposes }),
     ...(extra.setupFailed !== undefined && { setupFailed: extra.setupFailed }),
+    ...(extra.asks !== undefined && { asks: extra.asks }),
   });
 
   const attemptEnded = (
     stepId: StepId,
     attempt: number,
-    result: "passed" | "failed" | "run_failed" | "stopped",
+    result: "passed" | "failed" | "run_failed" | "stopped" | "asked",
     extra: { failure?: RunFailure; problem?: AgentCallProblem | undefined; detail?: string; tree?: string; said?: Said | undefined } = {},
   ): ItemEventBody => ({
     type: "attempt_ended",
@@ -1269,7 +1290,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     let latest: { step: StoredStep; attempt: AttemptRecord } | undefined;
     for (const step of item.steps) {
       for (const attempt of step.attempts) {
-        if (attempt.endedAt === undefined || attempt.result === "run_failed") continue;
+        if (attempt.endedAt === undefined || !countsAsRun(attempt)) continue;
         if (latest === undefined || attempt.endedAt >= latest.attempt.endedAt!) latest = { step, attempt };
       }
     }
@@ -1282,7 +1303,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * explains it (a retry the engineer asked for).
    */
   const whyOf = (ctx: Context, stepId: StepId): AttemptWhy | undefined => {
-    if (!storedStep(ctx.item, stepId).attempts.some((attempt) => attempt.result !== "run_failed")) return "first";
+    if (!storedStep(ctx.item, stepId).attempts.some(countsAsRun)) return "first";
     const latest = latestJudged(ctx.item);
     if (latest === undefined) return undefined;
     if (latest.attempt.result === "passed") return changesAsked(ctx.item, latest.step.id, latest.attempt) === undefined ? undefined : "your_note";
@@ -1397,11 +1418,48 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return `${header}\n${parts.join("\n")}`;
   };
 
+  /**
+   * The engineer's answer to the question the step's latest attempt asked, while no attempt has
+   * started since: the attempt that asked, its question and the answer. The next attempt of the step carries on from it.
+   */
+  const replyTo = (item: StoredItem, stepId: StepId): { readonly attempt: AttemptRecord; readonly asks: Asked; readonly note: string } | undefined => {
+    // A reply attempt that did not finish (a run failure, a restart) leaves the answer unused: the retry carries it on.
+    const last = storedStep(item, stepId).attempts.findLast((attempt) => attempt.result !== "run_failed");
+    const asks = last?.said?.asks;
+    if (last === undefined || last.result !== "asked" || asks === undefined) return undefined;
+    const note = item.decisions.findLast((d) => d.kind === "agent_question" && d.stepId === stepId && d.askedAt >= last.endedAt! && d.resolved?.choice === REPLY_ID)?.resolved?.note;
+    return note === undefined ? undefined : { attempt: last, asks, note };
+  };
+
+  /** Whether the step's agent runs on a CLI that can continue an earlier session. */
+  const canResume = (ctx: Pick<Context, "repo" | "workflow">, step: WorkflowStepDef): boolean => {
+    const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
+    return agent !== undefined && !("problem" in agent) && deps.runtime(agent)?.resumes === true;
+  };
+
+  /**
+   * Whether the agent left the worktree's staged tree as it found it (`startTree`, staged before
+   * the call): the one fact that tells an attempt changed nothing. Shared by every rule that
+   * treats such an attempt differently: its question counts, it runs no checks and gets no retry.
+   * False when the tree cannot be read.
+   */
+  const changedNothing = async (ctx: Context, startTree: string | undefined): Promise<boolean> => {
+    const worktree = worktreeOf(ctx);
+    if (worktree === undefined || startTree === undefined) return false;
+    const staged = await stage(ctx.item.id, worktree);
+    return staged.ok && staged.value === startTree;
+  };
+
   const runAttempt = async (ctx: Context, stepId: StepId, signal: AbortSignal, reviewed?: string): Promise<Next> => {
     const step = stepDef(ctx.workflow, stepId);
     const attempt = storedStep(ctx.item, stepId).attempts.length + 1;
     const why = whyOf(ctx, stepId);
-    const item = append(ctx.item.id, [{ type: "attempt_started", stepId, attempt, ...(why !== undefined && { why }) }]);
+    const answered = replyTo(ctx.item, stepId);
+    // A session that cannot be continued (no id, or a CLI that keeps none) starts a new one that is told the question and the answer.
+    const sameSession = answered !== undefined && answered.attempt.sessionId !== undefined && canResume(ctx, step);
+    const item = append(ctx.item.id, [
+      { type: "attempt_started", stepId, attempt, ...(why !== undefined && { why }), ...(answered !== undefined && { reply: { toAttempt: answered.attempt.attempt, sameSession } }) },
+    ]);
     const worktree = worktreeOf(ctx);
     if (worktree === undefined) return runFailed(item, stepId, attempt, "crash", "The item has no worktree with a recorded base commit.");
     const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
@@ -1459,23 +1517,44 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const kind = blockKindOf(ctx.workflow, step);
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + VERDICT_RULE
-      : (kind === "whole" && why !== "first" ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "");
+      : (kind === "whole" && why !== "first" ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + ASK_RULE;
     const workflow = { ...ctx.workflow, steps: ctx.workflow.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
-    const prompt = buildPrompt({
-      workflow,
-      stepId,
-      agent,
-      results: await resultsFor({ ...ctx, item }, step),
-      itemText: item.text,
-      ...feedback,
-      ...(checks !== undefined && { checksRun: checks }),
-      ...(diff !== undefined && { repoContext: { diff } }),
-      ...(flags !== undefined && { flags }),
-      worktreeRoot: callFolder,
-      ...(workspace !== undefined && { workspace }),
-      ...(deps.localOnly === true && { localOnly: true }),
-    });
-    if (!prompt.ok) return runFailed(item, stepId, attempt, "crash", `The prompt was refused: ${prompt.error.message}`);
+    const results = await resultsFor({ ...ctx, item }, step);
+    // Every new session of the step (a reply that starts one, a retry after failed checks) is given every question the agent asked in the step and the engineer's answer to each, as data.
+    const exchanges: { question: string; answer: string }[] = [];
+    for (const asking of storedStep(ctx.item, stepId).attempts) {
+      const asks = asking.said?.asks;
+      if (asking.result !== "asked" || asks === undefined) continue;
+      const reply = ctx.item.decisions.find((d) => d.kind === "agent_question" && d.stepId === stepId && d.askedAt >= asking.endedAt!);
+      if (reply?.resolved?.choice !== REPLY_ID || reply.resolved.note === undefined) continue;
+      const askedReply = await readItemFile(item.id, `${attemptDir(stepId, asking.attempt)}/agent.txt`);
+      exchanges.push({
+        question: [`ASK: ${asks.question}`, ...asks.options.map((option) => `OPTION: ${option}`), ...(askedReply === undefined ? [] : ["", "Your reply:", cutText(withoutHeadlineBlock(askedReply, plansWanted(ctx.workflow, step), kind).trim(), ASKED_REPLY_CHARS)])].join("\n"),
+        answer: reply.resolved.note,
+      });
+    }
+    const promptFor = (withExchange: boolean) =>
+      buildPrompt({
+        workflow,
+        stepId,
+        agent,
+        results,
+        itemText: item.text,
+        ...feedback,
+        ...(checks !== undefined && { checksRun: checks }),
+        ...(diff !== undefined && { repoContext: { diff } }),
+        ...(flags !== undefined && { flags }),
+        ...(withExchange && exchanges.length > 0 && { exchanges }),
+        worktreeRoot: callFolder,
+        ...(workspace !== undefined && { workspace }),
+        ...(deps.localOnly === true && { localOnly: true }),
+      });
+    // Built whole even when the session is continued: its refusals (local-only mode, the data rule) apply to the answer too.
+    const first = promptFor(!sameSession);
+    if (!first.ok) return runFailed(item, stepId, attempt, "crash", `The prompt was refused: ${first.error.message}`);
+    let sent = first.value;
+    // The session already holds the step's prompt: it gets the engineer's answer and the block rules.
+    const resumeMessage = answered === undefined ? undefined : `The engineer answered your question:\n${scrubPromptText(answered.note, callFolder)}\n${rules}\n`;
 
     const commands = step.doneWhen === "checks pass" ? checkCommands(ctx, step) : [];
     const limits: ToolLimits = reviewer || readsOnly(ctx.workflow) ? { ...agent.limits, edit: false } : agent.limits;
@@ -1494,7 +1573,16 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (!staged.ok) return runFailed(item, stepId, attempt, "crash", `Cannot read the worktree before the step: ${staged.error.message}`);
       before = staged.value;
     }
+    // The tree the call starts from, for the one fact that tells an attempt changed nothing. A tree that cannot be read here only leaves a question uncounted.
+    let startTree = before;
+    if (startTree === undefined && !reviewer) {
+      const staged = await stage(item.id, worktree);
+      if (staged.ok) startTree = staged.value;
+      else deps.log?.(`item ${item.id}: the tree before step ${stepId} attempt ${attempt} was not read: ${staged.error.message}`);
+    }
     let lastText = "";
+    // Whether the call used a tool: a call that did has side effects, so it is never run a second time.
+    let calledTools = false;
     // The transcript is written as the agent works, so a running attempt can be read: its
     // messages as written, and one line per tool call.
     const dir = attemptDir(stepId, attempt);
@@ -1517,15 +1605,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       lastEntry = kind;
     };
     const agentLines = createAgentLines(lineLogOf(item.id, stepId, attempt), () => clock.now());
+    const callWith = async (text: string, resume: { readonly sessionId: string } | undefined): Promise<GuardedCallResult> => {
     const call = await runGuardedCall(
       runtime,
       {
         model: agent.model,
-        prompt: prompt.value.user,
-        role: prompt.value.system,
+        prompt: text,
+        role: sent.system,
         cwd: callFolder,
         limits,
         timeoutMs: guard.timeoutMs,
+        ...(resume !== undefined && { resume }),
       },
       signal,
       {
@@ -1551,6 +1641,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
             record(event.text, "text");
           }
           if (event.type === "tool_call") {
+            calledTools = true;
             record(toolLine(event, callFolder), "tool");
             const opened = several && openedLines.length < MAX_OPENED_LINES ? openedEntry(event, openedIds) : undefined;
             if (opened !== undefined) openedLines.push(`${opened.repoId}\t${opened.path}`);
@@ -1568,6 +1659,22 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       },
     ]);
     if (!recorded.ok) deps.log?.(`item ${item.id}: the usage of step ${stepId} attempt ${attempt} was not recorded: ${recorded.error.message}`);
+    return call;
+    };
+    let call = await callWith(sameSession ? resumeMessage! : sent.user, sameSession ? { sessionId: answered!.attempt.sessionId! } : undefined);
+    // Whether the call that ended continued the session: what it was sent is the message, not the first prompt.
+    let resumed = sameSession;
+    // A CLI that refuses the session (it is gone, or was never kept) said nothing: the step goes on in a new session that is told the question and the answer, once.
+    if (sameSession && call.end.outcome === "failed" && call.guard.stop === null && lastText === "" && !calledTools && call.end.errorKind === "crash" && !signal.aborted) {
+      deps.log?.(`item ${item.id}: step ${stepId} attempt ${attempt}: the session of attempt ${answered!.attempt.attempt} was not continued (${call.end.error ?? "no reason given"}); a new session starts`);
+      const fresh = promptFor(true);
+      if (!fresh.ok) return runFailed(item, stepId, attempt, "crash", `The prompt was refused: ${fresh.error.message}`);
+      sent = fresh.value;
+      resumed = false;
+      call = await callWith(sent.user, undefined);
+      sessions.set(cutKey(item.id, stepId, attempt), { reply: { toAttempt: answered!.attempt.attempt, sameSession: false } });
+    }
+    if (call.end.sessionId !== undefined) sessions.set(cutKey(item.id, stepId, attempt), { ...sessions.get(cutKey(item.id, stepId, attempt)), sessionId: call.end.sessionId });
     // Before the abort return below: a stopped call is told too, with who stopped it.
     try {
       deps.onAgentCall?.({ itemId: item.id, workflow: ctx.workflow, workflowVersion: item.workflowVersion, stepId, attempt, agent, call, ...(signal.aborted && { abortedBy: closing ? ("engine_restart" as const) : ("user" as const) }) });
@@ -1583,7 +1690,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // What the agent opened in each repo: the Log tab lists it, and the attempt's end counts it.
     if (several) writeItemFile(item.id, `${dir}/${OPENED_FILE}`, openedLines.map((line) => `${line}\n`).join(""));
     // What was sent (for a cloud agent, the exact prompt), how the call ended, and its guard report.
-    writeItemFile(item.id, `${dir}/call.json`, `${JSON.stringify({ prompt: prompt.value.record, end: call.end, guard: call.guard }, null, 2)}\n`);
+    writeItemFile(item.id, `${dir}/call.json`, `${JSON.stringify({ ...(resumed ? { resumed: { sessionId: answered!.attempt.sessionId, message: resumeMessage } } : { prompt: sent.record }), end: call.end, guard: call.guard }, null, 2)}\n`);
     // Puts the worktree back to the tree the attempt started from and marks that in the attempt's folder.
     const dropWrites = async (startTree: string) => {
       const dropped = await discardWrites(item.id, worktree, startTree, `${dir}/${DISCARDED_FILE}`);
@@ -1629,11 +1736,29 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const guardStopped = call.guard.stop !== null;
     if (end.outcome === "failed" && !guardStopped) return runFailed(item, stepId, attempt, end.errorKind ?? "crash", end.error ?? "The agent call failed.", end.problem);
     if (end.outcome === "aborted" && !guardStopped) return runFailed(item, stepId, attempt, "crash", "The agent call ended without finishing.");
-    return afterAgent({ ...ctx, item: current }, stepId, attempt, signal, reviewed);
+    return afterAgent({ ...ctx, item: current }, stepId, attempt, signal, reviewed, startTree);
   };
 
-  /** The step's done_when, after the agent call of an open attempt. */
-  const afterAgent = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, reviewed?: string): Promise<Next> => {
+  /**
+   * The attempt changed no file and its agent asked a question: the attempt ends as `asked`, no
+   * check runs, no retry follows and the attempt does not count toward `max_attempts`. The engineer
+   * answers, or ends the item.
+   */
+  const askQuestion = (ctx: Context, step: WorkflowStepDef, attempt: number, said: Said & { readonly asks: Asked }): Next => {
+    const { item } = ctx;
+    const found = deps.agent(ctx.repo, step.agentId, ctx.workflow);
+    const name = found !== undefined && "name" in found ? found.name : step.agentId;
+    const round = item.decisions.filter((d) => d.kind === "agent_question" && d.stepId === step.id).length + 1;
+    const session = sessions.get(cutKey(item.id, step.id, attempt))?.sessionId !== undefined && canResume(ctx, step) ? "same" : "new";
+    append(item.id, [
+      attemptEnded(step.id, attempt, "asked", { said }),
+      decision("agent_question", step.id, [choice(REPLY_ID, cutText(`Send to ${name}`, 64)), END_UNANSWERED], `${name} asks: ${said.asks.question}`, { asks: { ...said.asks, session, round } }),
+    ]);
+    return WAIT;
+  };
+
+  /** The step's done_when, after the agent call of an open attempt. `startTree` is the tree staged before the call, when it was read. */
+  const afterAgent = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, reviewed?: string, startTree?: string): Promise<Next> => {
     const { item } = ctx;
     const step = stepDef(ctx.workflow, stepId);
     // Read here, not kept from the call, so an attempt that resumes after a restart has it too.
@@ -1651,6 +1776,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.workflow, step), reviewAsked: kind === "review", findingsAsked: kind === "findings", sinceAsked });
     // How often agents leave the findings lines out is read from the log, whatever ends the step; nothing is asked again.
     if (kind === "findings") deps.log?.(`item ${item.id}: findings block of step ${step.id}: ${findingsCoverage(said())}`);
+    // ASK and OPTION lines count only when the agent changed no file; otherwise they are ignored and the step goes on as usual.
+    if (step.doneWhen !== "reviewer approves" && parsed?.asks !== undefined && (await changedNothing(ctx, startTree))) {
+      const asking = saidOf(parsed, { approvesText: false, lastOfDocument: document, planAsked: plansWanted(ctx.workflow, step), findingsAsked: kind === "findings", sinceAsked, asked: true });
+      if (asking?.asks !== undefined) return askQuestion(ctx, step, attempt, { ...asking, asks: asking.asks });
+    }
     switch (step.doneWhen) {
       case "agent finishes":
         return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { said: said() })]);
@@ -2161,12 +2291,23 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return append(item.id, [attemptEnded(stepId, attempt, "failed", { detail: "The setup failed before the checks; its output went to the agent." })]);
   };
 
+  /** Why an item ended with its agent's question unanswered: the step and the agent, when the record still names them. */
+  const unansweredDetail = (item: StoredItem, asked: StoredDecision): string => {
+    const ctx = contextOf(item);
+    const step = isNext(ctx) || asked.stepId === undefined ? undefined : ctx.workflow.steps.find((s) => s.id === asked.stepId);
+    const found = isNext(ctx) || step === undefined ? undefined : deps.agent(ctx.repo, step.agentId, ctx.workflow);
+    const who = found !== undefined && "name" in found ? found.name : "The agent";
+    return detail(step === undefined ? `Stopped: ${who} asked a question and got no answer.` : `Stopped at ${step.name}: ${who} asked a question and got no answer.`);
+  };
+
   /**
    * What an answer means, read from the item as the log has it once no question is open. A
    * restart can leave a question and a run failure open together; whichever is answered last, an
    * answer whose attempt has ended carries on like Retry step.
    */
   const nextAfter = (item: StoredItem, asked: StoredDecision, chosen: string): Next => {
+    // Nobody answered: the item stops (it is not delivered work), and a worktree that holds no change goes.
+    if (chosen === STOP.id && asked.kind === "agent_question") return { kind: "end", outcome: "stopped", detail: unansweredDetail(item, asked), removeUnused: true };
     if (chosen === STOP.id) return { kind: "end", outcome: "stopped", detail: "Stopped by the engineer." };
     if (chosen === NO_ACTION.id) {
       return asked.proposes === "no_change"
@@ -2184,6 +2325,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         return chosen === APPROVE.id ? { kind: "pass", stepId: asked.stepId } : { kind: "attempt", stepId: asked.stepId };
       case "tamper":
         return carryOn();
+      case "agent_question":
+        // The reply starts the step's next attempt, which reads the answer from the log.
+        return asked.stepId === undefined || asked.stepId !== item.currentStepId ? carryOn() : { kind: "attempt", stepId: asked.stepId };
       case "after_failure":
         // Run one more round: the step that asked sends the work back once more.
         return chosen === ONE_MORE_ROUND.id && asked.stepId !== undefined && asked.stepId === item.currentStepId ? { kind: "back", stepId: asked.stepId } : carryOn();
@@ -2303,11 +2447,15 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (asked === undefined || asked.resolved !== undefined) return failure("stale_decision", `Decision ${decisionId} is not open.`);
       if (!asked.choices.some((c) => c.id === chosen)) return failure("invalid_choice", `"${chosen}" is not a choice of ${decisionId}.`);
       const words = note?.trim().slice(0, MAX_NOTE_CHARS) ?? "";
-      if (words !== "" && chosen !== REQUEST_CHANGES.id) return failure("invalid_request", "Only Request changes takes a note.");
+      if (words !== "" && chosen !== REQUEST_CHANGES.id && chosen !== REPLY_ID) return failure("invalid_request", "Only Request changes and a reply take a note.");
+      if (words === "" && chosen === REPLY_ID) return failure("invalid_request", "A reply needs text: say what the agent should do.");
       // Build anyway runs the step again, and with no note the agent would only say the same.
       if (words === "" && chosen === REQUEST_CHANGES.id && asked.proposes === "no_change") return failure("invalid_request", "Build anyway needs a note that says what should be built.");
-      const appended = store.append(itemId, [{ type: "decision_resolved", decisionId: asked.id, choice: chosen, ...(words !== "" && { note: words }), ...(approver !== undefined && { approver }) }]);
+      const resolved: ItemEventBody = { type: "decision_resolved", decisionId: asked.id, choice: chosen, ...(words !== "" && { note: words }), ...(approver !== undefined && { approver }) };
+      const appended = store.append(itemId, [resolved]);
       if (!appended.ok) return failure("invalid_state", appended.error.message);
+      // The answer is a line in the log of the attempt the question was about.
+      writeEventLines(appended.value, resolved);
       let latest = appended.value;
       if (chosen === SEND_SETUP_OUTPUT_ID && asked.setupFailed !== undefined && openDecisions(latest).length === 0) latest = await closeAttemptWithSetupOutput(latest, asked);
       const next = nextAfter(latest, asked, chosen);

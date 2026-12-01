@@ -1,0 +1,66 @@
+import type { Decision } from "@tokama/core";
+import { describe, expect, it } from "vitest";
+import { questionView, withSuggestion } from "./question-view.js";
+
+const decision = (asks: Partial<NonNullable<Decision["asks"]>> = {}): Pick<Decision, "asks"> => ({
+  asks: { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0, session: "same", round: 1, ...asks },
+});
+const step = { name: "Fix", runs: 0, maxAttempts: 3 };
+
+describe("questionView", () => {
+  it("is none for a decision without a question", () => {
+    expect(questionView({}, step, "Builder")).toBeUndefined();
+  });
+
+  it("titles the card with the agent, says what Send does in the same session, and that no attempt was used", () => {
+    expect(questionView(decision(), step, "Builder")).toEqual({
+      title: "Builder asks before it goes on",
+      question: "Which parser?",
+      options: ["lib", "tools"],
+      moreOptions: undefined,
+      count: undefined,
+      countNote: undefined,
+      then: "Fix runs again with your answer, in the same session",
+      attempts: "a question does not use one up · 0 of 3 used",
+      send: "Send to Builder",
+    });
+  });
+
+  it("says a new session gets the question and the answer, and counts the suggestions left out", () => {
+    const view = questionView(decision({ session: "new", moreOptions: 2 }), step, "Builder");
+    expect(view?.then).toBe("Fix runs again in a new session. Builder gets its question and your answer.");
+    expect(view?.moreOptions).toBe("2 more suggested answers were left out");
+    expect(questionView(decision({ moreOptions: 1 }), step, "Builder")?.moreOptions).toBe("1 more suggested answer was left out");
+  });
+
+  it("shows how often the agent asked from the third question in a step, and not before", () => {
+    expect(questionView(decision({ round: 2 }), step, "Builder")?.count).toBeUndefined();
+    const third = questionView(decision({ round: 3 }), step, "Builder");
+    expect(third?.count).toBe("Builder has asked 3 times in this step");
+    expect(third?.countNote).toContain("questions use up no attempt");
+    expect(questionView(decision({ round: 4 }), step, "Builder")?.count).toBe("Builder has asked 4 times in this step");
+  });
+
+  it("names an agent and a step that the record does not describe in plain words", () => {
+    const view = questionView(decision(), undefined, undefined);
+    expect(view?.title).toBe("The agent asks before it goes on");
+    expect(view?.then).toBe("The step runs again with your answer, in the same session");
+    expect(view?.attempts).toBe("a question does not use one up · 0 used");
+  });
+});
+
+describe("withSuggestion", () => {
+  it("replaces a box the engineer has not typed in, also one an earlier click filled", () => {
+    expect(withSuggestion("", false, "lib")).toBe("lib");
+    expect(withSuggestion("lib", false, "tools")).toBe("tools");
+  });
+
+  it("adds to a box the engineer typed in", () => {
+    expect(withSuggestion("Keep the tests.  ", true, "Use lib.")).toBe("Keep the tests. Use lib.");
+  });
+
+  it("replaces a typed box that is only blank, and never goes past the engine's limit", () => {
+    expect(withSuggestion("  \n", true, "lib")).toBe("lib");
+    expect(withSuggestion("x".repeat(1999), true, "abcdef")).toHaveLength(2000);
+  });
+});
