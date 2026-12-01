@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AiCliAdapter } from "../../kernel/ports/index.js";
 import { BUILTIN_AGENT_FILES, loadAgents } from "./agents.js";
-import { type AgentEditOptions, resetAgent, setAgentTool, withTool } from "./agents-edit.js";
+import { type AgentEditOptions, resetAgent, setAgentLimits, setAgentTool, withLimits, withTool } from "./agents-edit.js";
 
 const PLAIN = "PLAIN: Helpers can't run on Codex CLI yet.";
 
@@ -220,6 +220,82 @@ describe("setAgentTool", () => {
     await set("builder", "codex-cli", "m");
     expect(readdirSync(join(home, "agents"))).toEqual(["builder.md"]);
   });
+});
+
+describe("withLimits", () => {
+  it("changes an existing line and keeps every other byte, a comment on the line included", () => {
+    expect(withLimits("---\nname: A\nshell: true   # all commands\nweb: true\n---\nRole.\n", { shell: false })).toBe("---\nname: A\nshell: false   # all commands\nweb: true\n---\nRole.\n");
+  });
+
+  it("adds a line the file lacks at the end of the front matter, with the file's own line ends", () => {
+    expect(withLimits("---\nname: A\n---\nRole.\n", { shell: false, web: false })).toBe("---\nname: A\nshell: false\nweb: false\n---\nRole.\n");
+    expect(withLimits("---\r\nname: A\r\n---\r\nRole.\r\n", { web: false })).toBe("---\r\nname: A\r\nweb: false\r\n---\r\nRole.\r\n");
+  });
+
+  it("leaves a line it was not asked about, and a key of the same name in the role text, alone", () => {
+    expect(withLimits("---\nname: A\nweb: false\n---\nshell: keep this\n", { shell: true })).toBe("---\nname: A\nweb: false\nshell: true\n---\nshell: keep this\n");
+  });
+
+  it("gives up on a line that is not the plain form, a line twice, or no front matter", () => {
+    expect(withLimits("---\nshell: [true]\n---\n", { shell: false })).toBeUndefined();
+    expect(withLimits("---\nshell: true\nshell: false\n---\n", { shell: false })).toBeUndefined();
+    expect(withLimits("---\nname: A\n", { shell: false })).toBeUndefined();
+    expect(withLimits("no front matter", { shell: false })).toBeUndefined();
+  });
+});
+
+describe("setAgentLimits", () => {
+  const limitsOf = async (id: string) => (await loadAgents({ tokamaHome: home })).agents.find((agent) => agent.id === id)?.limits;
+
+  it("gives a built-in agent a personal copy with the line changed, mode 0600, and leaves the tool and model alone", async () => {
+    expect(await setAgentLimits(options, { agentId: "builder", shell: false })).toEqual({ ok: true, value: { source: "agents/builder.md" } });
+    expect(readFileSync(agentFile("builder"), "utf8")).toBe(BUILTIN_AGENT_FILES["builder"]!.replace("icon: hammer\n", "icon: hammer\nshell: false\n"));
+    expect(mode(agentFile("builder"))).toBe(0o600);
+    const loaded = await loadAgents({ tokamaHome: home });
+    expect(loaded.agents.find((agent) => agent.id === "builder")).toMatchObject({ cliId: "claude-code", model: "sonnet", owner: { kind: "personal" }, limits: { edit: true, shell: false, web: true } });
+  });
+
+  it("changes only the shell and web lines of a personal file, each on its own, and turns them back on", async () => {
+    writeAgent("builder", PERSONAL);
+    expect((await setAgentLimits(options, { agentId: "builder", web: false })).ok).toBe(true);
+    expect(readFileSync(agentFile("builder"), "utf8")).toBe(PERSONAL.replace("web: true", "web: false"));
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: true, web: false });
+    expect((await setAgentLimits(options, { agentId: "builder", shell: false, web: true })).ok).toBe(true);
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: false, web: true });
+    expect((await setAgentLimits(options, { agentId: "builder", shell: true })).ok).toBe(true);
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: true, web: true });
+  });
+
+  it("changes a Codex CLI agent's web line without touching its shell line", async () => {
+    writeAgent("builder", PERSONAL.replace("runs_on: claude-code", "runs_on: codex-cli").replace("web: true", "web: true\nshell: false"));
+    expect((await setAgentLimits(options, { agentId: "builder", web: false })).ok).toBe(true);
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: false, web: false });
+  });
+
+  it("refuses a call that asks for nothing, an agent a repo shares, a local model, a bad id and an id no agent has", async () => {
+    expect(await setAgentLimits(options, { agentId: "builder" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    repoWithAgent("orders-api", "orders-builder");
+    expect(await setAgentLimits(options, { agentId: "orders-builder", shell: false })).toMatchObject({ ok: false, error: { message: expect.stringContaining("shared by the repo orders-api") } });
+    writeAgent("local", "---\nformat: 1\nname: Local\nruns_on: ollama\ndriven_by: claude-code\nmodel: qwen3-coder:30b\ntools: read-only\n---\nLocal role.\n");
+    expect(await setAgentLimits(options, { agentId: "local", shell: false })).toMatchObject({ ok: false, error: { message: expect.stringContaining("Change its file by hand") } });
+    expect(await setAgentLimits(options, { agentId: "../builder", shell: false })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(await setAgentLimits(options, { agentId: "nobody", shell: false })).toEqual({ ok: false, error: { code: "invalid_request", message: "No agent has the id nobody." } });
+    expect(existsSync(agentFile("builder"))).toBe(false);
+  });
+
+  it("refuses a link and a file that does not load, and leaves them as they were", async () => {
+    mkdirSync(join(home, "agents"));
+    const target = join(root, "dotfiles-builder.md");
+    writeFileSync(target, PERSONAL);
+    symlinkSync(target, agentFile("builder"));
+    expect(await setAgentLimits(options, { agentId: "builder", shell: false })).toMatchObject({ ok: false, error: { message: expect.stringContaining("agents/builder.md is a link") } });
+    expect(readFileSync(target, "utf8")).toBe(PERSONAL);
+    const broken = "---\nformat: 1\nname: Reviewer\nruns_on: claude-code\nmodel: sonnet\ntools: everything\n---\n";
+    writeAgent("reviewer", broken);
+    expect(await setAgentLimits(options, { agentId: "reviewer", web: false })).toMatchObject({ ok: false, error: { message: expect.stringContaining("doesn't load") } });
+    expect(readFileSync(agentFile("reviewer"), "utf8")).toBe(broken);
+  });
+
 });
 
 describe("resetAgent", () => {

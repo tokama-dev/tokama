@@ -23,6 +23,8 @@ export interface AgentAccess {
   readonly role: string | undefined;
   readonly edit: boolean;
   readonly shell: boolean;
+  /** The file says shell off but the AI CLI runs the agent with it on. */
+  readonly shellForcedOn?: boolean | undefined;
   readonly web: boolean;
 }
 
@@ -48,7 +50,7 @@ export function agentInfo(item: Pick<ItemRecord, "workflowId" | "steps">, index:
     access:
       resolved === undefined
         ? undefined
-        : { owner: resolved.owner, repoId: resolved.repoId, role: resolved.role, edit: resolved.edit, shell: resolved.shell, web: resolved.web },
+        : { owner: resolved.owner, repoId: resolved.repoId, role: resolved.role, edit: resolved.edit, shell: resolved.shell, shellForcedOn: resolved.shellForcedOn, web: resolved.web },
   };
 }
 

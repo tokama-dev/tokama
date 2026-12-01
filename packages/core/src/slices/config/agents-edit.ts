@@ -1,9 +1,11 @@
-// Changes to an agent's AI CLI and model: the engine's `set_agent_tool` and `reset_agent`.
+// Changes to an agent's AI CLI, model, shell and web: the engine's `set_agent_tool`,
+// `set_agent_limits` and `reset_agent`.
 // The one file this writes is the personal agent file, `<tokama home>/agents/<id>.md`, whose path
 // is built from a checked agent id here and never comes from a client. A repo's shared file is
 // never written, and neither is a link, a file that does not load, or an agent whose limits the
-// new CLI cannot run. The text is edited by line (only the `runs_on:` and `model:` lines change),
-// checked with the load rules, then written atomically with mode 0600 through fs-safe.
+// new CLI cannot run. The text is edited by line (only the `runs_on:` and `model:` lines, or the
+// `shell:` and `web:` lines, change), checked with the load rules, then written atomically with
+// mode 0600 through fs-safe.
 // Only the engine calls these, one at a time.
 import { lstat, mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -78,7 +80,7 @@ interface Located {
 }
 
 /** The agent that wins its id here and the text to change, when Tokama may change it: a personal file that loads, or a built-in. */
-async function locate(options: AgentEditOptions, id: string): Promise<Result<Located, AgentEditError>> {
+async function locate(options: Pick<AgentEditOptions, "tokamaHome">, id: string): Promise<Result<Located, AgentEditError>> {
   const repos = await loadRepos({ tokamaHome: options.tokamaHome });
   if (!repos.ok) return invalid(`repos.yaml has problems; fix them first, so Tokama can tell whether a repo shares the agent ${id}. ${repos.error.problems.map(formatProblem).join("; ")}`);
   for (const repo of repos.value) {
@@ -142,10 +144,74 @@ export async function setAgentTool(options: AgentEditOptions, input: SetAgentToo
 
   const text = withTool(found.value.text, input.cliId, model);
   if (text === undefined) return invalid(`${sourceOf(id)} has no plain "runs_on: ..." and "model: ..." lines, so Tokama can't change it. Change the file by hand.`);
+  return store(options, id, text, { ...agent, cliId: adapter.id, model });
+}
+
+export interface SetAgentLimitsInput {
+  readonly agentId: string;
+  /** Whether the agent runs commands; left as it is when absent. */
+  readonly shell?: boolean | undefined;
+  /** Whether the agent searches and opens web pages; left as it is when absent. */
+  readonly web?: boolean | undefined;
+}
+
+/**
+ * `text` with the `shell:` and `web:` lines set to the values given; a line the file lacks is added
+ * at the end of the front matter. Undefined when the front matter or an existing line is not in the
+ * plain `key: value` form, so the engineer edits the file by hand.
+ */
+export function withLimits(text: string, limits: { readonly shell?: boolean | undefined; readonly web?: boolean | undefined }): string | undefined {
+  const lines = text.split("\n");
+  if (!FENCE.test(lines[0] ?? "")) return undefined;
+  const close = lines.findIndex((line, index) => index > 0 && FENCE.test(line));
+  if (close === -1) return undefined;
+  let end = close;
+  const eol = lines[end]?.endsWith("\r") ? "\r" : "";
+  for (const [key, value] of [["shell", limits.shell], ["web", limits.web]] as const) {
+    if (value === undefined) continue;
+    const at = lines.flatMap((line, index) => (index > 0 && index < end && line.startsWith(`${key}:`) ? [index] : []));
+    const [index] = at;
+    if (at.length > 1) return undefined;
+    if (index === undefined) {
+      lines.splice(end, 0, `${key}: ${value}${eol}`);
+      end += 1;
+      continue;
+    }
+    const match = keyLine(key).exec(lines[index] ?? "");
+    if (match === null) return undefined;
+    lines[index] = `${key}:${match[1] === "" ? " " : match[1]}${value}${match[3]}${match[4]}`;
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Sets whether an agent runs commands (`shell`) and opens web pages (`web`) in its personal file. A
+ * built-in agent gets a full personal copy of its text. Refused for the same agents as the tool and model.
+ */
+export async function setAgentLimits(options: Pick<AgentEditOptions, "tokamaHome">, input: SetAgentLimitsInput): Promise<Result<{ readonly source: string }, AgentEditError>> {
+  const parsedId = AgentIdSchema.safeParse(input.agentId);
+  if (!parsedId.success) return invalid(`The agent id must be lowercase letters, digits and hyphens (at most 64).`);
+  const id: string = parsedId.data;
+  if (input.shell === undefined && input.web === undefined) return invalid(`Say whether to change shell, web or both.`);
+
+  const found = await locate(options, id);
+  if (!found.ok) return found;
+  const { agent } = found.value;
+  if (agent.cliId === "ollama" || agent.drivenBy !== undefined) return invalid(`The agent ${id} runs a local model (ollama). Change its file by hand: ${sourceOf(id)}.`);
+
+  const text = withLimits(found.value.text, input);
+  if (text === undefined) return invalid(`${sourceOf(id)} has front matter that Tokama can't add "shell:" or "web:" lines to, so it can't change it. Change the file by hand.`);
+  return store(options, id, text, { ...agent, limits: { ...agent.limits, shell: input.shell ?? agent.limits.shell, web: input.web ?? agent.limits.web } });
+}
+
+/**
+ * Writes `text` as the personal file of agent `id` when it loads as `expected`: the agent that was
+ * found with the one change asked for, so a value that breaks out of its line cannot pass.
+ */
+async function store(options: Pick<AgentEditOptions, "tokamaHome">, id: string, text: string, expected: Agent): Promise<Result<{ readonly source: string }, AgentEditError>> {
   if (Buffer.byteLength(text) > MAX_CONFIG_BYTES) return invalid(`${sourceOf(id)} would be larger than ${MAX_CONFIG_BYTES / 1024} KB.`);
-  // The new file must load as the same agent but for these two values: a value that breaks out of its line cannot pass.
-  const reloaded = parseAgentFile(text, parsedId.data, { kind: "personal" }, sourceOf(id));
-  const same = reloaded.ok && reloaded.value.cliId === input.cliId && reloaded.value.model === model && sameAgent(reloaded.value, agent);
+  const reloaded = parseAgentFile(text, expected.id, { kind: "personal" }, sourceOf(id));
+  const same = reloaded.ok && reloaded.value.cliId === expected.cliId && reloaded.value.model === expected.model && sameAgent(reloaded.value, expected);
   if (!same) return invalid(`The change would break ${sourceOf(id)}${reloaded.ok ? "" : `: ${reloaded.error.map(formatProblem).join("; ")}`}. Change the file by hand.`);
 
   const agentsDir = join(options.tokamaHome, "agents");

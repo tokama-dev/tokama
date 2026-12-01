@@ -212,6 +212,10 @@
   gap: var(--space-4);
 }
 
+.np-step-warn {
+  color: var(--warn);
+}
+
 .np-tool[data-missing] {
   color: var(--fail);
 }

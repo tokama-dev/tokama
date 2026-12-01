@@ -203,6 +203,7 @@ export { removeTrialWorktree } from "./slices/worktrees/index.js";
 export {
   addRepo,
   resetAgent,
+  setAgentLimits,
   setAgentTool,
   type AgentEditError,
   DEFAULT_WORKTREE_FOLDER,
@@ -526,6 +527,7 @@ export {
   type SuggestedCheck,
   type TryChecksResult,
   type ResetAgentResult,
+  type SetAgentLimitsResult,
   type SetAgentToolResult,
   type SetAiCliOwnSetupResult,
 } from "./kernel/schemas/index.js";

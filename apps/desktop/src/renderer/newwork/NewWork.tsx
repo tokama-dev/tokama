@@ -8,7 +8,7 @@ import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
 import { ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, runsCommands, stepSegments, toolProblems, toolsMissing, usesOf, wayOut } from "./needs.js";
 import { Picker } from "./Picker.js";
 import { useSuggestion } from "./useSuggestion.js";
-import type { AgentTarget } from "../settings/describe.js";
+import { type AgentTarget, CODEX_SHELL_WARNING } from "../settings/describe.js";
 import { toolName } from "../tools.js";
 import { Button } from "../ui/Button.js";
 import { ToolMark } from "../ui/agent.js";
@@ -407,6 +407,12 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                       </>
                     )}
                     {segment.may !== undefined && <> · {segment.may}</>}
+                    {segment.shellForcedOn && (
+                      <span className="np-step-warn" title={CODEX_SHELL_WARNING}>
+                        {" "}
+                        {markOf("warning").symbol} shell can't be off
+                      </span>
+                    )}
                   </span>
                 ))}
               </div>

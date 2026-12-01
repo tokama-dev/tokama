@@ -28,7 +28,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 30;
+export const API_VERSION = 32;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -174,6 +174,10 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // agent gets a full personal copy. Refused for an agent a repo shares, a file that does not load,
   // a link, and a CLI that cannot run the agent's limits. Replies with the file's name.
   z.strictObject({ type: z.literal("set_agent_tool"), agentId: AgentIdSchema, cliId: AiCliIdSchema, model: z.string().min(1).max(100) }),
+  // Turns the Shell and Web switches of one agent on or off by writing the agent's personal file: its
+  // `shell:` and `web:` lines only (a line that is missing is added). A built-in agent gets a full
+  // personal copy. Refused for an agent a repo shares, a file that does not load, and a link.
+  z.strictObject({ type: z.literal("set_agent_limits"), agentId: AgentIdSchema, shell: z.boolean().optional(), web: z.boolean().optional() }),
   // Deletes the personal file of a built-in agent, so the built-in is used again.
   z.strictObject({ type: z.literal("reset_agent"), agentId: AgentIdSchema }),
   // Turns "Use my own setup" on or off for one AI CLI, and keeps the choice. It counts from the next
@@ -471,6 +475,7 @@ export const CommandResultSchemas = {
   cancel_check_trial: z.null(),
   // The agent file written, relative to Tokama's home: `agents/<agentId>.md`.
   set_agent_tool: z.strictObject({ source: z.string().min(1).max(300) }),
+  set_agent_limits: z.strictObject({ source: z.string().min(1).max(300) }),
   reset_agent: z.strictObject({}),
   set_ai_cli_own_setup: z.strictObject({ cliId: AiCliIdSchema, ownSetup: z.boolean() }),
 } as const satisfies Record<z.output<typeof CommandSchema>["type"], z.ZodType>;
@@ -728,6 +733,7 @@ export type UpdateRepoResult = CommandResult<"update_repo">;
 export type RunHelperResult = CommandResult<"run_helper">;
 export type TryChecksResult = CommandResult<"try_checks">;
 export type SetAgentToolResult = CommandResult<"set_agent_tool">;
+export type SetAgentLimitsResult = CommandResult<"set_agent_limits">;
 export type ResetAgentResult = CommandResult<"reset_agent">;
 export type SetAiCliOwnSetupResult = CommandResult<"set_ai_cli_own_setup">;
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];

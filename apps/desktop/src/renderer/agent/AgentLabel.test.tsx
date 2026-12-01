@@ -170,7 +170,8 @@ describe("AgentLabel", () => {
   });
 
   it("warns that Codex CLI cannot turn its shell off, and says nothing of it for Claude Code or a shell that is on", () => {
-    render({ ...BUILTIN, cliId: "codex-cli", access: { ...BUILTIN.access!, shell: false } });
+    // The engine reports the shell as on (it is), and says the file asked for off.
+    render({ ...BUILTIN, cliId: "codex-cli", access: { ...BUILTIN.access!, shell: true, shellForcedOn: true } });
     act(() => $(".al-button")!.focus());
     expect(words($(".al-warn"))).toBe("! Codex CLI can't turn its shell off. This agent will run with shell on.");
     render({ ...BUILTIN, access: { ...BUILTIN.access!, shell: false } });

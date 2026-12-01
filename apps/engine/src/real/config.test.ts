@@ -1,6 +1,6 @@
 import { type Agent, type AgentId, type CliHealth, loadBuiltins } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { resolveAgent, roleLine, shellOffWarning, workflowSummary, toolProblems } from "./config.js";
+import { agentAccessOf, resolveAgent, roleLine, shellOffWarning, workflowSummary, toolProblems } from "./config.js";
 
 describe("resolveAgent", () => {
   const agent = (cliId: Agent["cliId"], shell: boolean): Agent => ({ id: "worker" as AgentId, name: "Worker", cliId, model: "m", limits: { edit: true, shell, web: false }, role: "", owner: { kind: "personal" } });
@@ -19,6 +19,15 @@ describe("resolveAgent", () => {
     expect(shellOffWarning(agent("codex-cli", false))).toBe("Codex CLI can't turn its shell off. This agent will run with shell on.");
     expect(shellOffWarning(agent("codex-cli", true))).toBeUndefined();
     expect(shellOffWarning(agent("claude-code", false))).toBeUndefined();
+  });
+
+  it("tells the step's access that Codex CLI runs a shell-off agent with the shell on, so the screens warn", () => {
+    const access = (cliId: Agent["cliId"], shell: boolean) => agentAccessOf({ agents: [agent(cliId, shell)], broken: [], problems: [] }, "worker" as AgentId);
+    expect(access("codex-cli", false)).toMatchObject({ shell: true, shellForcedOn: true });
+    expect(access("codex-cli", true)).toMatchObject({ shell: true });
+    expect(access("codex-cli", true)).not.toHaveProperty("shellForcedOn");
+    expect(access("claude-code", false)).toMatchObject({ shell: false });
+    expect(access("claude-code", false)).not.toHaveProperty("shellForcedOn");
   });
 
   it("refuses a local model, whatever its limits", () => {

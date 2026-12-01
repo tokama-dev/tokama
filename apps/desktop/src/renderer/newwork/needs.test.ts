@@ -172,6 +172,11 @@ describe("stepSegments", () => {
     expect(segmentsOf({ edit: false, shell: false, web: false })).toEqual(["reads · no commands · no web"]);
   });
 
+  it("flags a step whose file says shell off but whose tool runs it with the shell on, still saying it runs commands", () => {
+    const workflow = { steps: [{ name: "Fix", stage: "working", agentId: "builder", data: "none", agentAccess: { name: "Builder", owner: "builtin", cliId: "codex-cli", edit: true, shell: true, shellForcedOn: true, web: true } }, { name: "Review", stage: "working", agentId: "builder", data: "none", agentAccess: { name: "Builder", owner: "builtin", cliId: "codex-cli", edit: true, shell: true, web: true } }] } as unknown as WorkflowSummary;
+    expect(stepSegments(workflow, []).map((segment) => [segment.may, segment.shellForcedOn])).toEqual([["edits · runs commands · web", true], ["edits · runs commands · web", false]]);
+  });
+
   it("says nothing for a step Tokama runs itself or an agent the engine did not resolve", () => {
     const own = { steps: [{ name: "Run checks", stage: "verifying", data: "none" }, { name: "Fix", stage: "working", agentId: "gone", data: "none" }] } as unknown as WorkflowSummary;
     expect(stepSegments(own, []).map((segment) => segment.may)).toEqual([undefined, undefined]);

@@ -86,6 +86,10 @@ const fields = () => $$(".agent-field").map((field) => field.querySelector(".age
 const options = () => $$('[role="option"]');
 const pickOption = (text: string) => click(options().find((option) => option.textContent?.includes(text)));
 const detail = () => $(".agent-detail")?.textContent ?? "";
+/** The switches of the open agent: what each decides, aria-checked, the word beside it, and whether it is locked. */
+const switches = () => $$(".agent-detail [role='switch']").map((el) => [el.closest(".switch")?.firstElementChild?.textContent, el.getAttribute("aria-checked"), el.querySelector(".switch-word")?.textContent, (el as HTMLButtonElement).disabled]);
+const shellSwitch = () => $$(".agent-detail [role='switch']")[0]!;
+const webSwitch = () => $$(".agent-detail [role='switch']")[1]!;
 
 describe("Settings > Agents: AI tool and model", () => {
   it("shows the tool and the model as two lists, with the tool's state in words, and no Runs on field", async () => {
@@ -193,12 +197,10 @@ describe("Settings > Agents: AI tool and model", () => {
     expect(lineOf("Builder").querySelector(".pill")).toBeNull();
     expect(lineOf("Builder").querySelector(".agent-row-warn")).toBeNull();
     expect($(".agent-tool-row .cx-bang")).toBeNull();
-    const fields = () => $$(".agent-field").map((field) => field.textContent ?? "");
-    expect(fields().find((text) => text.startsWith("Shell"))).toBe("Shell✓OnRuns any command, with your access to files, tools and the network. From the file: shell: true");
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false]]);
     await click($$(".agent-row").find((row) => row.textContent?.includes("Reviewer")));
-    expect(fields().find((text) => text.startsWith("Files"))).toContain("Read-only");
-    expect(fields().find((text) => text.startsWith("Shell"))).toContain("–OffRuns no commands. From the file: shell: false");
-    expect(fields().find((text) => text.startsWith("Web"))).toContain("–OffNo web lookups. From the file: web: false");
+    expect($$(".agent-field").find((field) => field.textContent?.startsWith("Files"))?.textContent).toContain("Read-only");
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "false", "Off", false]]);
   });
 
   it("turns both lists off for an agent a repo shares, and names the file to change", async () => {
@@ -248,5 +250,108 @@ describe("Settings > Agents: AI tool and model", () => {
   it("offers no Reset on a built-in that was never changed", async () => {
     await open({ agents: list(agent("architect", "Architect")) });
     expect($(".agent-reset")).toBeNull();
+  });
+});
+
+describe("Settings > Agents: Shell and Web", () => {
+  const saved = () => ({ ok: true, data: { source: "agents/builder.md" } }) as const;
+
+  it("turns Shell off on a Claude Code agent at once, says what is left, and sends only that switch", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder")), command: saved });
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", false], ["Searches and opens web pages", "true", "On", false]]);
+    expect($$(".agent-help").some((el) => el.textContent?.includes("Only reads"))).toBe(false);
+    await click(shellSwitch());
+    expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_limits", agentId: "builder", shell: false });
+    expect(shellSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(shellSwitch().textContent).toContain("Off");
+    expect(webSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(detail()).toContain("Only reads and edits files in the worktree. Checks still run after the step.");
+    expect($(".agent-saved")?.textContent).toContain("Saved as your own copy. The built-in Builder is unchanged.");
+  });
+
+  it("says reads, not reads and edits, for a read-only agent with Shell off", async () => {
+    await open({ agents: list(agent("reviewer", "Reviewer", { limits: { edit: false, shell: false, web: true } })) });
+    expect(detail()).toContain("Only reads files in the worktree. Checks still run after the step.");
+    expect(detail()).not.toContain("reads and edits");
+  });
+
+  it("turns Web off and back on, each flip saved on its own", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder", { owner: { kind: "personal" }, source: "agents/builder.md" })), command: saved });
+    await click(webSwitch());
+    expect(fake.command).toHaveBeenLastCalledWith({ type: "set_agent_limits", agentId: "builder", web: false });
+    expect(webSwitch().getAttribute("aria-checked")).toBe("false");
+    expect($(".agent-saved")?.textContent).toContain("Saved.");
+    expect($(".agent-saved")?.textContent).not.toContain("own copy");
+    await click(webSwitch());
+    expect(fake.command).toHaveBeenLastCalledWith({ type: "set_agent_limits", agentId: "builder", web: true });
+    expect(webSwitch().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows the list chip when Shell is off, once the agents are read again", async () => {
+    await open({ agents: list(agent("builder", "Builder", { limits: { edit: true, shell: false, web: true } }), agent("reviewer", "Reviewer")) });
+    const lineOf = (name: string) => $$(".agent-row").find((row) => row.textContent?.includes(name))!.querySelector(".agent-row-line")!;
+    expect([...lineOf("Builder").querySelectorAll(".pill")].map((el) => el.textContent)).toEqual(["no shell"]);
+    expect(lineOf("Reviewer").querySelector(".pill")).toBeNull();
+  });
+
+  it("locks the Shell switch On for a Codex CLI agent, says why, and keeps Web working", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5-codex" })), command: saved });
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false]]);
+    expect(detail()).toContain("Codex CLI can’t turn its shell off yet");
+    expect($(".agent-limit-warn")).toBeNull();
+    await click(shellSwitch());
+    expect(fake.command).not.toHaveBeenCalled();
+    await click(webSwitch());
+    expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_limits", agentId: "builder", web: false });
+  });
+
+  it("warns about an agent file with shell off whose tool is Codex CLI, with the switch still On", async () => {
+    await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5-codex", limits: { edit: true, shell: false, web: true } })) });
+    expect($(".agent-limit-warn")?.textContent).toContain("Codex CLI can't turn its shell off. This agent will run with shell on.");
+    expect(shellSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(shellSwitch().hasAttribute("disabled")).toBe(true);
+  });
+
+  it("locks both switches for an agent a repo shares, and names where to set them", async () => {
+    const fake = await open({ agents: list(agent("orders-builder", "Orders builder", { owner: { kind: "repo", repoId: "orders-api" }, source: "orders-api/.tokama/agents/orders-builder.md", limits: { edit: true, shell: false, web: true } })), command: saved });
+    expect(switches()).toEqual([["Runs commands with your access", "false", "Off", true], ["Searches and opens web pages", "true", "On", true]]);
+    expect(detail()).toContain("Shared in orders-api. Tokama never changes files in a repo: set shell and web in the agent file there.");
+    await click(webSwitch());
+    expect(fake.command).not.toHaveBeenCalled();
+  });
+
+  it("locks both switches for an agent on a local model", async () => {
+    await open({ agents: list(agent("local", "Local investigator", { cliId: "ollama", drivenBy: "claude-code", model: "qwen3-coder:30b", runsOn: "local" })), clis: clisOf(CLAUDE, CODEX, cli("ollama", "Ollama", { models: [] })) });
+    expect(switches().map((row) => row[3])).toEqual([true, true]);
+    expect(detail()).toContain("This agent runs a local model. Change shell and web in the agent file");
+  });
+
+  it("locks both switches for the Helper, whose calls always run read-only", async () => {
+    const fake = await open({ agents: list(agent("helper", "Helper", { limits: { edit: false, shell: false, web: false }, model: "haiku" })), command: saved });
+    expect(switches()).toEqual([["Runs commands with your access", "false", "Off", true], ["Searches and opens web pages", "false", "Off", true]]);
+    expect(detail()).toContain("Helpers always run read-only.");
+    expect(detail()).not.toContain("Only reads");
+    await click(shellSwitch());
+    await click(webSwitch());
+    expect(fake.command).not.toHaveBeenCalled();
+  });
+
+  it("says what went wrong in the engine's words, and the switch goes back to what the file says", async () => {
+    await open({ agents: list(agent("builder", "Builder")), command: () => ({ ok: false, error: { code: "write_failed", message: "agents/builder.md can't be written (EACCES)." } }) });
+    await click(shellSwitch());
+    expect($(".agent-save-failed")?.textContent).toContain("Could not save: agents/builder.md can't be written (EACCES).");
+    expect(shellSwitch().getAttribute("aria-checked")).toBe("true");
+    expect($(".agent-saved")).toBeNull();
+  });
+
+  it("keeps the switches off while another save runs, so two writes of one file cannot overlap", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder")), command: saved });
+    let finish: (reply: Reply) => void = () => undefined;
+    fake.command.mockImplementationOnce(() => new Promise<Reply>((resolve) => (finish = resolve)));
+    await click(toolField());
+    await pickOption("Codex CLI");
+    expect(switches().map((row) => row[3])).toEqual([true, true]);
+    await act(async () => finish(saved()));
+    expect(switches().map((row) => row[3])).toEqual([false, false]);
   });
 });

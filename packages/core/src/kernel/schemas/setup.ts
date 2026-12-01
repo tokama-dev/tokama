@@ -63,6 +63,8 @@ export const AgentAccessSchema = z.strictObject({
   edit: z.boolean(),
   /** Runs shell commands with the person's own access. */
   shell: z.boolean(),
+  /** The agent's file says shell off but its AI CLI cannot take the shell away: `shell` is true, and the screens warn. */
+  shellForcedOn: z.boolean().optional(),
   web: z.boolean(),
 });
 

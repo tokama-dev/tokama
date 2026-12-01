@@ -82,6 +82,8 @@ export interface StepSegment {
   readonly toolMissing: boolean;
   /** What the agent may do, in three words ("edits · runs commands · web"); absent when the engine did not resolve the agent. */
   readonly may: string | undefined;
+  /** The agent's file says shell off, but its AI CLI runs it with the shell on: the line carries the warning. */
+  readonly shellForcedOn: boolean;
 }
 
 /** The workflow's steps, each as step, agent, tool and what it may do: "Plan · Architect · Claude Code · reads · runs commands · web", "Run checks · Tokama". */
@@ -97,6 +99,7 @@ export function stepSegments(workflow: WorkflowSummary, agents: readonly AgentSu
       cliId,
       toolMissing: step.agentTool !== undefined && !canRun(step.agentTool.state),
       may: step.agentAccess === undefined ? undefined : mayWords(step.agentAccess),
+      shellForcedOn: step.agentAccess?.shellForcedOn === true,
     };
   });
 }

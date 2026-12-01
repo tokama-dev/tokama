@@ -42,6 +42,8 @@ import {
   addRepo,
   resetAgent,
   type ResetAgentResult,
+  setAgentLimits,
+  type SetAgentLimitsResult,
   setAgentTool,
   type SetAgentToolResult,
   type SetAiCliOwnSetupResult,
@@ -558,7 +560,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   const isRepoCommand = (command: Command): command is Extract<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" }> =>
     command.type === "add_repo" || command.type === "init_repo" || command.type === "first_commit" || command.type === "update_repo" || command.type === "remove_repo";
 
-  const isAgentCommand = (command: Command): command is Extract<Command, { type: "set_agent_tool" | "reset_agent" }> => command.type === "set_agent_tool" || command.type === "reset_agent";
+  type AgentCommand = Extract<Command, { type: "set_agent_tool" | "set_agent_limits" | "reset_agent" }>;
+  const isAgentCommand = (command: Command): command is AgentCommand => command.type === "set_agent_tool" || command.type === "set_agent_limits" || command.type === "reset_agent";
 
   const repoCommand = async (command: Extract<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" }>): Promise<ReplyResult> => {
     const home = options.home;
@@ -611,7 +614,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
 
   // Agent files change one at a time, and a change that comes while another is written is refused.
   let agentChanging = false;
-  const agentCommand = async (command: Extract<Command, { type: "set_agent_tool" | "reset_agent" }>): Promise<ReplyResult> => {
+  const agentCommand = async (command: AgentCommand): Promise<ReplyResult> => {
     const home = options.home;
     if (home === undefined) return { ok: false, error: { code: "not_implemented" satisfies CommandErrorCode, message: "this engine has no Tokama home folder for agents" } };
     if (agentChanging) return { ok: false, error: { code: "busy" satisfies CommandErrorCode, message: "Another change to an agent file is being written. Try again in a moment." } };
@@ -620,13 +623,16 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       const changed =
         command.type === "set_agent_tool"
           ? await setAgentTool({ tokamaHome: home, adapters: aiCliAdapters }, { agentId: command.agentId, cliId: command.cliId, model: command.model })
-          : await resetAgent({ tokamaHome: home }, { agentId: command.agentId });
+          : command.type === "set_agent_limits"
+            ? await setAgentLimits({ tokamaHome: home }, { agentId: command.agentId, shell: command.shell, web: command.web })
+            : await resetAgent({ tokamaHome: home }, { agentId: command.agentId });
       if (!changed.ok) return { ok: false, error: changed.error };
       // The run loop reads agents from this config for every step it starts, so the change counts from the next step on.
       await (await realEngine)?.refresh();
       broadcast({ type: "setup_changed" });
-      log(`${command.type === "set_agent_tool" ? "changed the tool of" : "reset"} agent ${command.agentId}`);
-      return { ok: true, data: command.type === "set_agent_tool" ? ({ source: `agents/${command.agentId}.md` } satisfies SetAgentToolResult) : ({} satisfies ResetAgentResult) };
+      log(`${{ set_agent_tool: "changed the tool of", set_agent_limits: "changed the shell or web of", reset_agent: "reset" }[command.type]} agent ${command.agentId}`);
+      if (command.type === "reset_agent") return { ok: true, data: {} satisfies ResetAgentResult };
+      return { ok: true, data: { source: `agents/${command.agentId}.md` } satisfies SetAgentToolResult & SetAgentLimitsResult };
     } finally {
       agentChanging = false;
     }

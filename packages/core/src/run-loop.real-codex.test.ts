@@ -135,4 +135,100 @@ describe.skipIf(!enabled || adapter?.createRuntime === undefined)("run loop agai
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  // An agent whose file says `shell: false` still runs on Codex CLI with the shell on (Codex cannot turn it
+  // off), so it must be told it may run commands and must run one. Only a command can make the proof line:
+  // the script writes its own process id.
+  it("runs a command for an agent whose limits say shell off", { timeout: 400_000 }, async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-real-codex-shell-off-")));
+    const path = join(root, "orders-api");
+    mkdirSync(path);
+    const runner = createProcessRunner();
+    const git = createGit({ runner });
+    const plain = async (...args: string[]) => {
+      const out: string[] = [];
+      await runner.run({ command: { argv: ["git", ...args] }, cwd: path, stdout: { onLine: (line) => out.push(line) } });
+      return out.join("\n");
+    };
+    try {
+      writeFileSync(join(path, "stamp.sh"), "echo \"pid:$$\" > proof.txt\n");
+      writeFileSync(join(path, "check.sh"), "grep -q '^pid:[0-9][0-9]*$' proof.txt\n");
+      await plain("init", "-q", "-b", "main");
+      await plain("add", "-A");
+      await plain("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed");
+      await plain("config", "user.name", "Test");
+      await plain("config", "user.email", "test@example.com");
+
+      const repo = { id: "orders-api" as RepoId, path, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: ["sh check.sh"] };
+      const agent: ReturnType<RunLoopDeps["agent"]> & object = {
+        id: "builder" as never,
+        name: "Builder",
+        cliId: "codex-cli",
+        model: process.env["TOKAMA_REAL_CODEX_MODEL"] ?? "gpt-6.2-sol",
+        limits: { edit: true, shell: false, web: false },
+        role: "You make small changes in this repository.",
+        owner: { kind: "builtin" },
+      };
+      const workflow = parseWorkflowRecord({
+        schemaVersion: 3,
+        ref: "builtin/quick-fix",
+        id: "quick-fix",
+        source: { kind: "builtin" },
+        name: "Quick fix",
+        uses: { repos: { picked: "edit", named: [] }, connections: [] },
+        start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
+        finish: ["commit"],
+        steps: [
+          {
+            id: "stamp",
+            name: "Stamp",
+            agentId: "builder",
+            instructions: { text: "Run `sh stamp.sh` once in the repository. Do not edit any file yourself." },
+            doneWhen: "checks pass",
+            checks: { from: "repo" },
+            ifFailed: { action: "stop" },
+            maxAttempts: 1,
+            data: "repo-and-diff",
+            sees: [],
+            connections: [],
+          },
+        ],
+      });
+      if (!workflow.ok) throw new Error(JSON.stringify(workflow.error));
+
+      const tokamaHome = join(root, "tokama");
+      const hostId = loadHostId(tokamaHome);
+      if (!hostId.ok) throw new Error(hostId.error);
+      const store = ItemStore.open({ home: tokamaHome, hostId: hostId.value }).store;
+      const options = {
+        runner,
+        tokamaHome,
+        closedDirs: [],
+        command: [codex ?? ""],
+        env: { PATH: `/usr/bin:/bin${delimiter}${dirname(process.execPath)}`, HOME: join(root, "agent-home"), CODEX_HOME: join(homedir(), ".codex") },
+      };
+      const loop = createRunLoop({
+        store,
+        git,
+        runner,
+        clock: systemClock,
+        processes: posixProcessTable,
+        repo: (id) => (id === repo.id ? repo : undefined),
+        agent: () => agent,
+        runtime: (): AgentRuntime => adapter!.createRuntime!(options),
+        guard: { turnCap: 40, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 240_000 },
+      });
+      const started = await loop.startItem({ workflow: workflow.value, repoId: repo.id, text: "Stamp the repository." });
+      if (!started.ok) throw new Error(started.error.message);
+      await loop.settled(started.value);
+
+      const item = store.get(started.value)!;
+      process.stdout.write(`real run loop (codex, shell off): ${JSON.stringify({ state: item.state, steps: item.steps.map((s) => ({ attempts: s.attempts.map((a) => ({ result: a.result, failure: a.failure, detail: a.detail })) })) })}\n`);
+      expect(item.state).toBe("done");
+      const commit = item.outcome?.commits?.[0]?.commit;
+      expect(await plain("show", `${commit}:proof.txt`)).toMatch(/^pid:\d+$/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

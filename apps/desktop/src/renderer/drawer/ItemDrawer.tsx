@@ -12,7 +12,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
 import { AgentLabel } from "../agent/AgentLabel.js";
 import { agentInfo } from "../agent/agent-info.js";
-import type { AgentTarget } from "../settings/describe.js";
+import { type AgentTarget, CODEX_SHELL_WARNING } from "../settings/describe.js";
 import { itemElement } from "../list/useFocusFollow.js";
 import { CollapseIcon, RepoIcon } from "../ui/icons.js";
 import { ExpandButton } from "../ui/ExpandButton.js";
@@ -63,6 +63,7 @@ const TEXT = {
   loadFailed: "Could not load the item",
   views: "Views",
   noSteps: "This item has no steps.",
+  shellForced: "runs with shell on",
   attempts: "Attempts",
   actions: "Actions",
   stop: "Stop",
@@ -774,6 +775,11 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
                 )}
                 {" "}
                 <span>· {whereLine(step, agents, connections)}</span>
+                {tip?.access?.shellForcedOn === true && (
+                  <span className="step-warn" title={CODEX_SHELL_WARNING}>
+                    <StatusMark status={markOf("warning")} className="symbol" /> {TEXT.shellForced}
+                  </span>
+                )}
               </div>
               {(step.detail !== undefined || stepTimes(step).length > 0) && <p className="step-detail mono"><LinkedText text={[...(step.detail === undefined ? [] : [step.detail]), ...stepTimes(step)].join(" · ")} /></p>}
               {stopped !== undefined && <p className="step-stopped">{stopped}</p>}

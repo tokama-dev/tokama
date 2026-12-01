@@ -3,9 +3,21 @@
 // `<outDir>/screenshots`.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Locator } from "playwright-core";
 import { expect } from "vitest";
 import { fakeToolsEnv, setClaude, setCodex } from "./fake-tools.js";
 import { flow } from "./harness.js";
+
+/** Every chip of the row sits inside the row line's own box: text the line cuts off is not shown to the user. */
+async function expectChipsVisible(row: Locator): Promise<void> {
+  const line = await row.locator(".agent-row-line").boundingBox();
+  expect(line).not.toBeNull();
+  for (const chip of await row.locator(".pill").all()) {
+    const box = await chip.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(line!.x + line!.width + 0.5);
+  }
+}
 
 const agentFile = (name: string, runsOn: string) => `---\nformat: 1\nname: ${name}\nruns_on: ${runsOn}\nmodel: sonnet\ntools: read-only\nicon: eye\n---\nYou are ${name}. Read the diff and say what is risky.\n`;
 
@@ -83,7 +95,10 @@ flow(
     expect(text).toContain("model: gpt-5-codex");
     // Builder edits on Codex CLI, and no "!" follows the tool: its Shell and Web rows say what it may do.
     expect(await detail.locator(".cx-bang").count()).toBe(0);
-    expect(await detail.locator(".agent-field", { hasText: "Shell" }).innerText()).toMatch(/✓\s*On/);
+    const shell = detail.getByRole("switch", { name: "Runs commands with your access" });
+    expect(await shell.getAttribute("aria-checked")).toBe("true");
+    expect(await shell.isDisabled()).toBe(true);
+    expect(await detail.innerText()).toContain("Codex CLI can’t turn its shell off yet");
     await screenshot("10-agents-codex-note");
     await expect.poll(() => builder.locator(".agent-row-line img").getAttribute("alt")).toBe("Codex CLI");
     await expect.poll(() => builder.locator(".agent-row-line").innerText()).toContain("· gpt-5-codex");
@@ -101,6 +116,52 @@ flow(
     await expect.poll(() => detail.locator(".agent-was-reset").innerText()).toContain("Builder is the built-in again");
     expect(await detail.locator(".agent-saved").count()).toBe(0);
     expect(await detail.locator(".agent-stored").innerText()).toContain("Built-in");
+  },
+  "real",
+  (_home, tmp) => {
+    setClaude(tmp, "ready");
+    setCodex(tmp, "ready");
+  },
+  { env: fakeToolsEnv },
+);
+
+flow(
+  "turns Shell off for a built-in agent, saves it in its own file at once, and the list shows the chip",
+  async ({ page, home, screenshot }) => {
+    const file = join(home, ".tokama", "agents", "builder.md");
+    await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Agents" }).click();
+    const rows = page.locator(".agents-list .agent-row");
+    await rows.first().waitFor();
+    const builder = rows.filter({ hasText: "Builder" });
+    await builder.click();
+    const detail = page.locator(".agent-detail");
+    const shell = detail.getByRole("switch", { name: "Runs commands with your access" });
+    const web = detail.getByRole("switch", { name: "Searches and opens web pages" });
+    await shell.waitFor();
+    expect(await shell.getAttribute("aria-checked")).toBe("true");
+    expect(await web.getAttribute("aria-checked")).toBe("true");
+    expect(await builder.locator(".pill").count()).toBe(0);
+    expect(existsSync(file)).toBe(false);
+    await screenshot("10-agents-shell-on");
+
+    await shell.click();
+    await detail.locator(".agent-saved").waitFor();
+    expect(await detail.locator(".agent-saved").innerText()).toContain("Saved as your own copy. The built-in Builder is unchanged.");
+    expect(await shell.getAttribute("aria-checked")).toBe("false");
+    expect(await web.getAttribute("aria-checked")).toBe("true");
+    expect(await detail.innerText()).toContain("Only reads and edits files in the worktree. Checks still run after the step.");
+    expect(readFileSync(file, "utf8")).toContain("shell: false\n---\n");
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // The list reads the agents again: a grey chip after the model, and no chip for Web.
+    await expect.poll(() => builder.locator(".pill").allInnerTexts()).toEqual(["no shell"]);
+    await expectChipsVisible(builder);
+    await screenshot("10-agents-shell-off");
+
+    await web.click();
+    await expect.poll(() => builder.locator(".pill").allInnerTexts()).toEqual(["no shell", "no web"]);
+    await expectChipsVisible(builder);
+    expect(readFileSync(file, "utf8")).toContain("web: false\n---\n");
   },
   "real",
   (_home, tmp) => {

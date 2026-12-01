@@ -1,6 +1,6 @@
 import type { AgentDetail, BrokenAgentDetail } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { agentRows, isTarget, rowLine, codexShellOff, filterRows, limitRows, offChips, ownerLabel, rowName, runsOnName, summaryLine } from "./describe.js";
+import { agentRows, isTarget, rowLine, codexShellOff, filesRow, filterRows, offChips, ownerLabel, rowName, runsOnName, summaryLine } from "./describe.js";
 
 const agent = (over: Record<string, unknown> = {}): AgentDetail =>
   ({
@@ -32,20 +32,9 @@ describe("agent words", () => {
     expect(runsOnName(agent({ cliId: "ollama", drivenBy: "codex-cli" }))).toBe("Ollama, driven by Codex CLI");
   });
 
-  it("says Files, Shell and Web with the line of the file each comes from", () => {
-    expect(limitRows(agent())).toEqual([
-      { label: "Files", value: "May edit", help: "Changes files in the item's worktree.", source: "tools: edit" },
-      { label: "Shell", value: "On", on: true, help: "Runs any command, with your access to files, tools and the network.", source: "shell: true" },
-      { label: "Web", value: "On", on: true, help: "May search the web and open pages.", source: "web: true" },
-    ]);
-  });
-
-  it("says Read-only, shell off and web off in words, with the flag the screen draws a symbol from", () => {
-    expect(limitRows(agent({ limits: { edit: false, shell: false, web: false } }))).toEqual([
-      { label: "Files", value: "Read-only", help: "No edit tool. Files a command writes are thrown away after the step.", source: "tools: read-only" },
-      { label: "Shell", value: "Off", on: false, help: "Runs no commands.", source: "shell: false" },
-      { label: "Web", value: "Off", on: false, help: "No web lookups.", source: "web: false" },
-    ]);
+  it("says Files with the line of the file it comes from", () => {
+    expect(filesRow(agent())).toEqual({ label: "Files", value: "May edit", help: "Changes files in the item's worktree.", source: "tools: edit" });
+    expect(filesRow(agent({ limits: { edit: false, shell: false, web: false } }))).toEqual({ label: "Files", value: "Read-only", help: "No edit tool. Files a command writes are thrown away after the step.", source: "tools: read-only" });
   });
 
   it("says when an agent replaces a built-in, in the list row and the owner", () => {
@@ -69,7 +58,7 @@ describe("agent words", () => {
   });
 
   it("says the same on every AI tool", () => {
-    expect(limitRows(agent({ cliId: "codex-cli" }))).toEqual(limitRows(agent()));
+    expect(filesRow(agent({ cliId: "codex-cli" }))).toEqual(filesRow(agent()));
   });
 
   it("names the owner", () => {
