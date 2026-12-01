@@ -25,7 +25,9 @@ export async function createTrialWorktree(git: Git, repo: WorktreeRepo, trialId:
   const excluded = await excludeFolder(git, repo);
   if (!excluded.ok) return excluded;
   const path = join(folder.value, trialFolderName(trialId));
-  const added = await git.worktreeAddDetached(repo.path, path, commit);
+  const created = await git.worktreeAddDetached(repo.path, path, commit);
+  // The checks run commands in the worktree: a plain `git push` there fails.
+  const added = created.ok ? await git.blockPush(repo.path, path) : created;
   if (!added.ok) {
     await removeTrialWorktree(git, repo.path, path);
     return refuse("add", added.error.message);

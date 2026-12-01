@@ -32,8 +32,8 @@ export const GIT_SAFE_CONFIG: readonly string[] = [
 const NO_TRANSPORT = "protocol.allow=never";
 /** A push URL with no remote helper behind it: a push to it fails at once. */
 const BLOCKED_PUSH_URL = "tokama-no-push://blocked";
-/** The starts of the URLs a push goes to: a path, a `file`, `http(s)`, `ssh` or `git` URL, and the `git@host:path` form. Other scp-like forms (an ssh alias, another user) are covered by each remote's own URL. */
-const PUSH_URL_PREFIXES = ["/", "file://", "https://", "http://", "ssh://", "git://", "git@"];
+/** The starts of the URLs a push goes to: a path, a `file`, `http(s)`, `ssh`, `git`, `git+ssh` or `ssh+git` URL, and the `git@host:path` form. Other scp-like forms (an ssh alias, another user) are covered by each remote's own `host:` prefix. */
+const PUSH_URL_PREFIXES = ["/", "file://", "https://", "http://", "ssh://", "git://", "git+ssh://", "ssh+git://", "git@"];
 const NO_TRANSPORT_ENV: Readonly<Record<string, string>> = { GIT_ALLOW_PROTOCOL: "none" };
 /**
  * On every diff form: no external diff driver (diff.<driver>.command), no textconv, no color, and
@@ -1032,6 +1032,13 @@ export function createGit(options: GitOptions): Git {
         const urls = await values(`remote.${name}.url`);
         if (!urls.ok) return urls;
         remoteUrls.push(...urls.value);
+        // The URL after the person's own `url.<x>.insteadOf` rewrites: an agent can type that one too (`git push gh-work:org/orders-api.git`).
+        // Only a remote the repo has a URL for: one that has a section only in the person's global config is no remote to `get-url` (it exits 2).
+        if (urls.value.length > 0) {
+          const rewritten = await git(repo, ["remote", "get-url", "--all", name]);
+          if (!rewritten.ok) return rewritten;
+          remoteUrls.push(...rewritten.value.split("\n").filter((url) => url !== ""));
+        }
         const blocked = await git(worktree, ["config", "--worktree", `remote.${name}.pushurl`, BLOCKED_PUSH_URL]);
         if (!blocked.ok) return blocked;
         for (const url of pushUrls.value) {
@@ -1040,9 +1047,14 @@ export function createGit(options: GitOptions): Git {
         }
       }
       // `git push <url>` names no remote: every kind of URL a push can go to is sent to the blocked one, and so is each remote's own URL
-      // as `git remote -v` shows it (an ssh alias such as `gh-work:org/orders-api.git` starts with none of the prefixes). A fetch is not a push.
+      // as written and as `git remote -v` shows it (an ssh alias such as `gh-work:org/orders-api.git` starts with none of the prefixes). A fetch is not a push.
       // Written for a repo with no remote too.
-      for (const prefix of new Set([...PUSH_URL_PREFIXES, ...remoteUrls])) {
+      // An scp-like URL (`gh-work:org/orders-api.git`) is also typed without `.git` or without the user: its `host:` is a prefix too.
+      const hostPrefixes = remoteUrls.flatMap((url) => {
+        const scp = /^(?:([^@/:]+)@)?([^@/:]+:)(?!\/\/)/.exec(url);
+        return scp === null ? [] : [`${scp[1] === undefined ? "" : `${scp[1]}@`}${scp[2]}`, scp[2]!];
+      });
+      for (const prefix of new Set([...PUSH_URL_PREFIXES, ...remoteUrls, ...hostPrefixes])) {
         const added = await git(worktree, ["config", "--worktree", "--add", pushRewrite, prefix]);
         if (!added.ok) return added;
       }

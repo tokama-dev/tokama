@@ -45,7 +45,7 @@ async function choose(setup: Setup = {}, id = "helper") {
       runtime: (agent) => (adapters.includes(agent.cliId) ? RUNTIME : undefined),
       cliName: (cliId) => ({ "claude-code": "Claude Code", "codex-cli": "Codex CLI", ollama: "Ollama" })[cliId],
       localOnly,
-      limitsProblem: (agent, call) => (call.plain ? setup.noHelpers?.[agent.cliId] : undefined),
+      plainProblem: (agent, call) => (call.plain ? setup.noHelpers?.[agent.cliId] : undefined),
     },
   );
   return { choice, asked };

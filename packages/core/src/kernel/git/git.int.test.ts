@@ -829,6 +829,39 @@ describe("API on a real repo", () => {
     expect(await plain(worktree, "remote", "get-url", "work")).toBe(`${alias}\n`);
   });
 
+  it("blockPush also stops a push to the URL a remote has after the person's own insteadOf rewrite", SLOW, async () => {
+    await plain(repo, "config", "url.gh-work:.insteadOf", "https://github.com/");
+    await plain(repo, "remote", "add", "origin", "https://github.com/org/orders-api.git");
+    const worktree = join(root, "wt6");
+    value(await git.worktreeAdd(repo, worktree, "item6", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+    // The rewritten URL starts with none of the prefixes: it is blocked because the remote's resolved URL is listed.
+    expect(await plain(worktree, "remote", "get-url", "origin")).toBe("gh-work:org/orders-api.git\n");
+    await expect(plain(worktree, "push", "gh-work:org/orders-api.git", "item6")).rejects.toThrow("tokama-no-push");
+    await expect(plain(worktree, "push", "origin", "item6")).rejects.toThrow("tokama-no-push");
+  });
+
+  it("blockPush works for a repo whose only `origin` is a section of the person's global config", SLOW, async () => {
+    write(join(home, ".gitconfig"), '[remote "origin"]\n\tprune = true\n');
+    expect((await plain(repo, "remote")).trim()).toBe("origin");
+    const worktree = join(root, "wt8");
+    value(await git.worktreeAdd(repo, worktree, "item8", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+    await expect(plain(worktree, "push", "https://example.com/x.git", "item8")).rejects.toThrow("tokama-no-push");
+  });
+
+  it("blockPush also stops an scp-like URL typed without .git or without the user, and a git+ssh URL", SLOW, async () => {
+    await plain(repo, "config", "url.gh-work:.insteadOf", "gh:");
+    await plain(repo, "remote", "add", "origin", "gh:org/orders-api.git");
+    await plain(repo, "remote", "add", "hub", "git@github.com:org/orders-api.git");
+    const worktree = join(root, "wt7");
+    value(await git.worktreeAdd(repo, worktree, "item7", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+    for (const target of ["gh-work:org/orders-api", "gh:org/orders-api", "github.com:org/x", "git@github.com:org/x", "git+ssh://github.com/org/x", "ssh+git://github.com/org/x"]) {
+      await expect(plain(worktree, "push", target, "item7"), target).rejects.toThrow("tokama-no-push");
+    }
+  });
+
   it("restoreTree refuses a tree name that is an option", SLOW, async () => {
     expect((await git.restoreTree(repo, "HEAD^{tree}", "--help")).ok).toBe(false);
   });

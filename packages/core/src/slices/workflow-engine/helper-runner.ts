@@ -61,7 +61,7 @@ export interface HelperRunnerDeps {
   readonly runtime: (agent: Agent) => AgentRuntime | undefined;
   readonly localOnly: () => boolean;
   /** Why this agent cannot answer as a helper, or undefined. */
-  readonly limitsProblem?: (agent: Agent, call: { readonly plain: boolean }) => string | undefined;
+  readonly plainProblem?: (agent: Agent, call: { readonly plain: boolean }) => string | undefined;
   /** The empty folder the calls run in. Its parent must exist. */
   readonly scratchDir: string;
   /** Folders written as a name in every text that comes from a CLI, as `[path, name]`. Give each folder in every form it may take (a link and its real path). */
@@ -170,7 +170,7 @@ export function createHelperRunner(deps: HelperRunnerDeps): HelperRunner {
       runtime: deps.runtime,
       cliName: deps.cliName,
       localOnly: deps.localOnly(),
-      ...(deps.limitsProblem !== undefined && { limitsProblem: deps.limitsProblem }),
+      ...(deps.plainProblem !== undefined && { plainProblem: deps.plainProblem }),
     });
     return choice.ok ? choice : { ...choice, problem: clean(choice.problem, 400) };
   };

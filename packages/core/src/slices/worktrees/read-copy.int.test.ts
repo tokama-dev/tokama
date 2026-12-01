@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
-import { checkReadCopy, createReadCopy, createWorktree, pointsHome, readCopyPath, removeItemFolder, removeReadCopy, worktreePath, type ReadCopy, type WorktreeRepo } from "./index.js";
+import { checkReadCopy, createReadCopy, createWorktree, pointsHome, readCopyPath, removeItemFolder, removeReadCopy, restoreReadCopy, worktreePath, type ReadCopy, type WorktreeRepo } from "./index.js";
 
 const SLOW = { timeout: 30_000 };
 const ITEM = "item_019a1b2c-3d4e-7f00-8a9b-00000b9f12ab" as ItemId;
@@ -159,6 +159,76 @@ describe("checkReadCopy", () => {
     const { copy, folder } = await setup();
     symlinkSync(payments, join(folder, "payments-api"));
     expect(value(await checkReadCopy(git, copy))).toBe("changed");
+  });
+});
+
+describe("restoreReadCopy", () => {
+  it("puts back an edited, a deleted and a new file, lists them, and leaves an ignored file", SLOW, async () => {
+    const path = await repoWith("inventory-service", { ".gitignore": "cache/\n", "x.txt": "x\n", "y.txt": "y\n" });
+    const { folder } = await setup();
+    const copy: ReadCopy = { repoPath: path, path: readCopyPath(folder, "inventory-service"), commit: await plain(path, "rev-parse", "main") };
+    value(await createReadCopy(git, copy, { fresh: true }));
+    expect(value(await restoreReadCopy(git, copy))).toEqual([]);
+    writeFileSync(join(copy.path, "x.txt"), "changed\n");
+    rmSync(join(copy.path, "y.txt"));
+    writeFileSync(join(copy.path, "new.txt"), "n\n");
+    mkdirSync(join(copy.path, "cache"));
+    writeFileSync(join(copy.path, "cache", "a"), "kept\n");
+    expect(value(await restoreReadCopy(git, copy)).sort()).toEqual(["new.txt", "x.txt", "y.txt"]);
+    expect(value(await checkReadCopy(git, copy))).toBe("unchanged");
+    expect(readFileSync(join(copy.path, "x.txt"), "utf8")).toBe("x\n");
+    expect(readFileSync(join(copy.path, "y.txt"), "utf8")).toBe("y\n");
+    expect(existsSync(join(copy.path, "new.txt"))).toBe(false);
+    expect(readFileSync(join(copy.path, "cache", "a"), "utf8")).toBe("kept\n");
+  });
+
+  it("refuses a copy folder replaced by a link to the repo's own checkout, and leaves that checkout's work alone", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    writeFileSync(join(payments, "schema.sql"), "uncommitted\n");
+    writeFileSync(join(payments, "notes.md"), "mine\n");
+    rmSync(copy.path, { recursive: true });
+    symlinkSync(payments, copy.path);
+    expect(await restoreReadCopy(git, copy)).toMatchObject({ ok: false });
+    expect(readFileSync(join(payments, "schema.sql"), "utf8")).toBe("uncommitted\n");
+    expect(readFileSync(join(payments, "notes.md"), "utf8")).toBe("mine\n");
+  });
+
+  it("refuses a copy whose item folder was replaced by a link to a folder holding another worktree of the repo", SLOW, async () => {
+    const { copy, folder } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    const other = join(root, "other");
+    mkdirSync(other);
+    await plain(payments, "worktree", "add", "-q", "--detach", join(other, "payments-api"), copy.commit);
+    writeFileSync(join(other, "payments-api", "schema.sql"), "their work\n");
+    writeFileSync(join(other, "payments-api", "notes.md"), "mine\n");
+    rmSync(folder, { recursive: true, force: true });
+    symlinkSync(other, folder);
+    expect(await restoreReadCopy(git, copy)).toMatchObject({ ok: false });
+    expect(readFileSync(join(other, "payments-api", "schema.sql"), "utf8")).toBe("their work\n");
+    expect(readFileSync(join(other, "payments-api", "notes.md"), "utf8")).toBe("mine\n");
+  });
+
+  it("refuses a copy folder that is a plain folder holding another checkout's .git", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    writeFileSync(join(payments, "notes.md"), "mine\n");
+    rmSync(copy.path, { recursive: true });
+    mkdirSync(copy.path);
+    writeFileSync(join(copy.path, ".git"), `gitdir: ${join(payments, ".git")}\n`);
+    expect(await restoreReadCopy(git, copy)).toMatchObject({ ok: false });
+    expect(readFileSync(join(payments, "notes.md"), "utf8")).toBe("mine\n");
+  });
+
+  it("refuses a copy whose HEAD moved, and changes nothing in it", SLOW, async () => {
+    const { copy } = await setup();
+    value(await createReadCopy(git, copy, { fresh: true }));
+    writeFileSync(join(copy.path, "schema.sql"), "committed\n");
+    await plain(copy.path, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-am", "moved");
+    writeFileSync(join(copy.path, "more.txt"), "x\n");
+    expect(await restoreReadCopy(git, copy)).toMatchObject({ ok: false });
+    expect(readFileSync(join(copy.path, "schema.sql"), "utf8")).toBe("committed\n");
+    expect(existsSync(join(copy.path, "more.txt"))).toBe(true);
   });
 });
 
