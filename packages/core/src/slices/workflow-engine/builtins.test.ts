@@ -18,12 +18,12 @@ describe("built-in workflows with the built-in agents", async () => {
 
   it("has the agents the workflows name and none broken", () => {
     expect(broken).toEqual([]);
-    expect([...byId.keys()]).toEqual(["architect", "builder", "helper", "reviewer"]);
-    expect(agents.filter((agent) => !agent.limits.edit).map((agent) => agent.id)).toEqual(["architect", "helper", "reviewer"]);
+    expect([...byId.keys()]).toEqual(["architect", "builder", "helper", "investigator", "reviewer"]);
+    expect(agents.filter((agent) => !agent.limits.edit).map((agent) => agent.id)).toEqual(["architect", "helper", "investigator", "reviewer"]);
   });
 
   it("loads every built-in workflow with no problem and no warning", () => {
-    expect(loads).toHaveLength(4);
+    expect(loads).toHaveLength(5);
     for (const load of loads) {
       if (!load.ok) throw new Error(JSON.stringify(load));
       expect(load.warnings).toEqual([]);
@@ -41,7 +41,14 @@ describe("built-in workflows with the built-in agents", async () => {
     }
   });
 
-  it.each(["quick-change", "plan-and-build", "review-only", "ask"])("%s: each step builds a prompt that leaves nothing out", (id) => {
+  it("both steps of Investigate incident run on the Investigator, which cannot edit", () => {
+    const load = loads.find((candidate) => candidate.ok && candidate.workflow.id === "investigate-incident");
+    if (!load?.ok) throw new Error("no investigate-incident");
+    expect(load.workflow.steps.map((step) => byId.get(step.agentId)?.name)).toEqual(["Investigator", "Investigator"]);
+    expect(byId.get("investigator")?.limits.edit).toBe(false);
+  });
+
+  it.each(["quick-change", "plan-and-build", "review-only", "ask", "investigate-incident"])("%s: each step builds a prompt that leaves nothing out", (id) => {
     const load = loads.find((candidate) => candidate.ok && candidate.workflow.id === id);
     if (!load?.ok) throw new Error(`no ${id}`);
     const { workflow } = load;

@@ -9,6 +9,7 @@ import type { AgentLocation } from "./validate.js";
 const AGENTS: ReadonlyMap<string, AgentLocation> = new Map([
   ["architect", { cloud: true }],
   ["builder", { cloud: true }],
+  ["investigator", { cloud: true }],
   ["reviewer", { cloud: true }],
 ]);
 
@@ -65,6 +66,7 @@ describe("loadWorkflows", () => {
       ["builtin/plan-and-build", "plan-and-build", "Plan and build", { kind: "builtin" }],
       ["builtin/ask", "ask", "Ask", { kind: "builtin" }],
       ["builtin/review-only", "review-only", "Review code", { kind: "builtin" }],
+      ["builtin/investigate-incident", "investigate-incident", "Investigate incident", { kind: "builtin" }],
     ]);
   });
 
@@ -152,7 +154,7 @@ finish: [findings]
     expect(failures(loads)).toEqual([
       { ok: false, origin: "builtin", file: ".tokama/workflows", problems: [{ line: 1, message: expect.stringContaining('cannot be named "builtin"') }] },
     ]);
-    expect(loaded(loads).map((t) => t.name)).toEqual(["Quick change", "Plan and build", "Ask", "Review code"]);
+    expect(loaded(loads).map((t) => t.name)).toEqual(["Quick change", "Plan and build", "Ask", "Review code", "Investigate incident"]);
   });
 
   it("refuses a repo named personal, so personal/<id> is kept for personal workflows", async () => {
@@ -161,7 +163,7 @@ finish: [findings]
     expect(failures(loads)).toEqual([
       { ok: false, origin: "personal", file: ".tokama/workflows", problems: [{ line: 1, message: expect.stringContaining('cannot be named "personal"') }] },
     ]);
-    expect(loaded(loads).map((t) => t.name)).toEqual(["Quick change", "Plan and build", "Ask", "Review code"]);
+    expect(loaded(loads).map((t) => t.name)).toEqual(["Quick change", "Plan and build", "Ask", "Review code", "Investigate incident"]);
   });
 
   describe("files refused by the safe reads", () => {

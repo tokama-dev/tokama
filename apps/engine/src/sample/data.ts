@@ -88,6 +88,8 @@ const agents = {
   architect: { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud", icon: "compass" },
   investigator: { id: "local-investigator", name: "Local investigator", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "magnifying-glass" },
   reviewer: { id: "reviewer", name: "Reviewer", cliId: "codex-cli", model: "gpt-5-codex", runsOn: "cloud", icon: "eye" },
+  /** The built-in Investigator of Investigate incident. */
+  incidentInvestigator: { id: "investigator", name: "Investigator", cliId: "claude-code", model: "opus", runsOn: "cloud", icon: "magnifying-glass" },
   builder: { id: "local-builder", name: "Local builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "hammer" },
   /** Shared by the orders-api repo. */
   repoBuilder: { id: "orders-builder", name: "Orders builder", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "hammer" },
@@ -101,6 +103,7 @@ const agents = {
  */
 const access = {
   architect: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change and name the files it touches.", edit: false, shell: true, web: false },
+  investigator: { name: "Investigator", owner: "builtin", cliId: "claude-code", model: "opus", role: "You find the cause of an incident from evidence and change nothing.", edit: false, shell: true, web: true },
   "local-investigator": { name: "Local investigator", owner: "personal", cliId: "claude-code", model: "qwen3-coder:30b", role: "You find the cause from logs and queries, and change nothing.", edit: false, shell: false, web: false },
   reviewer: { name: "Reviewer", owner: "builtin", cliId: "codex-cli", model: "gpt-5-codex", role: "You review a diff you did not write.", edit: false, shell: true, web: false },
   "local-builder": { name: "Local builder", owner: "builtin", cliId: "claude-code", model: "qwen3-coder:30b", role: "You make the change the plan describes, in the worktree.", edit: true, shell: true, web: false },
@@ -225,6 +228,20 @@ const workflows = {
     warnings: [],
     steps: [{ name: "Answer", stage: "review", agentId: "architect", data: "repo-and-diff" }],
   },
+  investigate: {
+    id: "builtin/investigate-incident",
+    name: "Investigate incident",
+    kind: "investigation",
+    icon: "magnifying-glass",
+    color: "clay",
+    connections: [],
+    start: { needs: ["text", "repo"], askBeforeCloud: false },
+    warnings: [],
+    steps: [
+      { name: "Investigate", stage: "working", agentId: "investigator", data: "repo-and-diff" },
+      { name: "Challenge", stage: "review", agentId: "investigator", data: "repo-and-diff" },
+    ],
+  },
 };
 
 /** The workflow with what each step's agent may do and the tool it runs on, as the engine's setup reply carries them. */
@@ -269,8 +286,8 @@ export function sampleSetupFor(missingCli?: string) {
       { id: "azure-prod", name: "Azure · prod", type: "Azure" },
       { id: "grafana-prod", name: "Grafana · prod", type: "MCP server" },
     ],
-    agents: [agents.architect, agents.investigator, agents.reviewer, agents.builder, agents.repoBuilder, agents.codexBuilder],
-    workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask].map((workflow) => withAccess(workflow, clis)),
+    agents: [agents.architect, agents.investigator, agents.reviewer, agents.incidentInvestigator, agents.builder, agents.repoBuilder, agents.codexBuilder],
+    workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask, workflows.investigate].map((workflow) => withAccess(workflow, clis)),
     health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, config: [] },
   };
 }
@@ -287,6 +304,7 @@ const DONE_WHEN: Readonly<Record<string, readonly string[]>> = {
   [workflows.quickChange.id]: ["you approve"],
   [workflows.reviewOnly.id]: ["reviewer approves"],
   [workflows.ask.id]: ["agent finishes"],
+  [workflows.investigate.id]: ["agent finishes", "you approve"],
 };
 
 /** The workflow's steps with these states and detail lines (a passed step without one says "passed"). */

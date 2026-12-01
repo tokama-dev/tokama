@@ -6,6 +6,7 @@ import { loadBuiltins, type AgentLocation } from "./index.js";
 const AGENTS: ReadonlyMap<string, AgentLocation> = new Map([
   ["architect", { cloud: true }],
   ["builder", { cloud: true }],
+  ["investigator", { cloud: true }],
   ["reviewer", { cloud: true }],
 ]);
 
@@ -18,7 +19,7 @@ async function builtin(id: string): Promise<WorkflowRecord> {
 describe("Commit by itself when the checks pass", () => {
   it("is offered by Quick change only: the built-ins that end with a question about the commit", async () => {
     expect(offersCommitByItself(await builtin("quick-change"))).toBe(true);
-    for (const id of ["plan-and-build", "ask", "review-only"]) expect(offersCommitByItself(await builtin(id)), id).toBe(false);
+    for (const id of ["plan-and-build", "ask", "review-only", "investigate-incident"]) expect(offersCommitByItself(await builtin(id)), id).toBe(false);
   });
 
   it("turns the last step into a step that waits for the repo's checks and retries on a failure", async () => {

@@ -156,7 +156,7 @@ flow(
     expect(await page.locator(".np-trigger", { hasText: "Workflow" }).innerText()).toContain("Choose…");
     expect(await page.locator(".np-sample-label").count()).toBe(0);
     await page.locator(".np-trigger", { hasText: "Workflow" }).click();
-    expect((await page.locator('.np-list [role="option"]').allTextContents()).map((entry) => entry.replace(/^✓/, ""))).toEqual(["Askread-only", "Review coderead-only", "Quick changechanges code", "Plan and buildchanges code"]);
+    expect((await page.locator('.np-list [role="option"]').allTextContents()).map((entry) => entry.replace(/^✓/, ""))).toEqual(["Askread-only", "Review coderead-only", "Investigate incidentread-only", "Quick changechanges code", "Plan and buildchanges code"]);
     await screenshot("ask-1-picker");
     await page.keyboard.press("Escape");
 

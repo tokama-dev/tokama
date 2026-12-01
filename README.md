@@ -54,12 +54,13 @@ In the sidebar choose **+ Add repo**, then pick the top folder of a git repo. To
 
 ## Built-in workflows
 
-Four workflows ship with Tokama:
+Five workflows ship with Tokama:
 
 - **Quick change**: a builder makes the change and Tokama runs the repo's checks, if it has any. You read the diff and the check results, then approve it or ask for changes. Then it commits. Turn on **Commit by itself when the checks pass** in New work and Tokama asks nothing: it sends a failed check back to the builder (up to three attempts), and commits when the checks pass. The switch is off by default, and New work remembers your last choice for each repo. In the API, the start option is `commitByItself`.
 - **Plan and build**: an architect writes a plan and you approve it. A builder implements it until the checks pass, and a reviewer checks the change against the plan. Then it commits.
 - **Ask**: an agent answers a question about the repo. It changes no file.
 - **Review code**: a reviewer reads the code you point at and reports findings. It changes no file.
+- **Investigate incident**: paste a complaint or an alert. The Investigator agent reads the logs, telemetry and code your own command-line logins can reach, and reports the cause with its evidence. A second step, Challenge, tries to prove the report wrong; you approve it or ask for another go. It changes no file and commits nothing, and it has a 45 minute budget. A sample for a team on Azure is in `docs/workflows/investigate-incident-azure.yaml`.
 
 ## Agents and workflows
 

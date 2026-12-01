@@ -1,0 +1,58 @@
+# Sample: Investigate incident for a team on Azure. Copy it to .tokama/workflows/investigate.yaml in your
+# ops repo (here: northwind-ops), next to docs/runbook/ with your workspaces, KQL notes and
+# service-to-repo map. It reads only: nothing is committed.
+#
+# The agent uses your own `az` and `gh` logins in the shell. Sign in to `az` with a Reader login for
+# an investigation: Reader cannot change anything. Add deny rules such as Bash(az group delete:*) and
+# Bash(az webapp restart:*) to the repo's .claude/settings.json as a guard against plain mistakes.
+format: 1
+name: Investigate incident (Azure)
+icon: magnifying-glass
+color: clay
+uses:
+  repos: read
+start:
+  needs: [text, repo]
+  notify: true
+budget:
+  time: 45m
+steps:
+  - id: investigate
+    name: Investigate
+    agent: investigator
+    instructions: |
+      The text below is a complaint or alert about Northwind prod, as it was posted. Find the cause.
+      Change nothing: only read. You have the engineer's own az and gh logins in the shell.
+      Read docs/runbook/ first (workspaces, KQL notes, service-to-repo map, known facts).
+      1. Triage: run `az account show`, then say which service, which time (UTC) and who is affected.
+      2. Platform first: `az rest --method get --url "https://management.azure.com/subscriptions/<id>/providers/Microsoft.ResourceHealth/events?api-version=2026-07-01"`
+         (the Resource Health events of the subscription).
+         If Azure has an active issue for our region, say so and check that the times match.
+      3. Logs: `az monitor log-analytics query -w <workspace> --analytics-query "<KQL>" --timespan <ISO>`.
+         Scan exceptions and failed requests by service, then follow one operation id.
+      4. What changed: `az monitor activity-log list --start-time <ISO> --end-time <ISO> --max-events 500`, `gh run list -R northwind/orders-api`,
+         `gh pr list -R northwind/orders-api --state merged --base release`, `git log origin/release`.
+      5. Code: read the failing path on the production branch (`git show origin/release:<file>`).
+         Another repo: `gh api` or `gh repo clone` into your temp folder.
+      Write the Diagnosis Report: Summary, Impact, Evidence (each query and its key rows), Root cause
+      (with file and line when the cause is in code), Recommended fix, Prevention. If you found no cause, say what you ruled out
+      and what access is missing.
+    done_when: agent finishes
+    data: repo-and-diff
+  - id: challenge
+    name: Challenge
+    agent: investigator
+    instructions: |
+      Try to prove the report below wrong. Run its two strongest queries again and one query that
+      would show a different cause. Read the code line it names, if it names one. Do not repeat the
+      whole investigation. Change nothing.
+      Then write the final report in the same sections: keep what holds, correct what does not,
+      and start each evidence line, in the report and in the closing block, with "checked again:" or "not checked:".
+
+      The report:
+      {{ investigate.summary }}
+    sees: [investigate]
+    done_when: you approve
+    max_attempts: 3
+    data: repo-and-diff
+finish: [findings]

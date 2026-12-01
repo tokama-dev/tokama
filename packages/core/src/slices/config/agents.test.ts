@@ -6,6 +6,7 @@ import { AgentIdSchema, RepoIdSchema } from "../../kernel/schemas/index.js";
 import { BUILTIN_AGENT_FILES, parseAgentFile } from "./agents.js";
 import { formatProblem, loadAgents, type Agent, type LoadedAgents } from "./index.js";
 
+const BUILTIN_IDS = ["architect", "builder", "helper", "investigator", "reviewer"];
 let root: string;
 let home: string;
 let repoPath: string;
@@ -99,18 +100,21 @@ describe("loadAgents", () => {
     expect(value(await loadAgents({ tokamaHome: home })).find((agent) => agent.id === "reviewer")?.limits.shell).toBe(true);
   });
 
-  it("has the built-in Architect, Builder, Helper and Reviewer when no folder exists", async () => {
+  it("has the built-in Architect, Builder, Helper, Investigator and Reviewer when no folder exists", async () => {
     const agents = value(await loadAgents({ tokamaHome: join(root, "missing"), repo: { ...repo(), path: join(root, "gone") } }));
-    expect(agents.map((agent) => [agent.id, agent.name, agent.cliId, agent.model, agent.limits, agent.owner])).toEqual([
-      ["architect", "Architect", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }],
-      ["builder", "Builder", "claude-code", "sonnet", { edit: true, shell: true, web: true }, { kind: "builtin" }],
-      ["helper", "Helper", "claude-code", "haiku", { edit: false, shell: false, web: false }, { kind: "builtin" }],
-      ["reviewer", "Reviewer", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }],
+    expect(agents.map((agent) => [agent.id, agent.name, agent.cliId, agent.model, agent.limits, agent.owner, agent.icon])).toEqual([
+      ["architect", "Architect", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }, "compass"],
+      ["builder", "Builder", "claude-code", "sonnet", { edit: true, shell: true, web: true }, { kind: "builtin" }, "hammer"],
+      ["helper", "Helper", "claude-code", "haiku", { edit: false, shell: false, web: false }, { kind: "builtin" }, undefined],
+      ["investigator", "Investigator", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }, "magnifying-glass"],
+      ["reviewer", "Reviewer", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }, "eye"],
     ]);
     expect(agents[1]!.role).toContain("worktree");
     expect(agents[0]!.role).toContain("Do not write or change any file");
     expect(agents[2]!.role).toBe("");
-    expect(agents[3]!.role).toContain("did not write");
+    expect(agents[3]!.role).toContain("Change nothing");
+    expect(agents[3]!.role).toContain("zero rows is not \"no data\"");
+    expect(agents[4]!.role).toContain("did not write");
   });
 
   it("prefers personal over the repo's shared agents, and both over built-ins", async () => {
@@ -123,13 +127,14 @@ describe("loadAgents", () => {
       ["architect", "Architect", { kind: "repo", repoId: "orders-api" }],
       ["builder", "Team builder", { kind: "repo", repoId: "orders-api" }],
       ["helper", "Helper", { kind: "builtin" }],
+      ["investigator", "Investigator", { kind: "builtin" }],
       ["reviewer", "My reviewer", { kind: "personal" }],
     ]);
   });
 
   it("leaves a repo's shared agents out when no repo is given", async () => {
     writeAgent(shared(), "architect", agentFile({}));
-    expect(ids(value(await loadAgents({ tokamaHome: home })))).toEqual(["architect", "builder", "helper", "reviewer"]);
+    expect(ids(value(await loadAgents({ tokamaHome: home })))).toEqual(BUILTIN_IDS);
   });
 
   it("reads only .md files, and skips READMEs and dotfiles", async () => {
@@ -139,7 +144,7 @@ describe("loadAgents", () => {
     writeFileSync(join(personal(), "README.md"), "# My agents\n");
     writeFileSync(join(personal(), "readme.md"), "# My agents\n");
     writeFileSync(join(personal(), ".draft.md"), "unfinished");
-    expect(ids(value(await loadAgents({ tokamaHome: home })))).toEqual(["architect", "builder", "helper", "reviewer"]);
+    expect(ids(value(await loadAgents({ tokamaHome: home })))).toEqual(BUILTIN_IDS);
   });
 
   it("takes driven_by for ollama and refuses it otherwise", async () => {
@@ -221,7 +226,7 @@ describe("loadAgents", () => {
     writeAgent(join(root, "dotfiles", "agents"), "reviewer", agentFile({}));
     symlinkSync(join(root, "dotfiles", "agents"), personal());
     const loaded = await loadAgents({ tokamaHome: home });
-    expect(ids(loaded.agents)).toEqual(["architect", "builder", "helper", "reviewer"]);
+    expect(ids(loaded.agents)).toEqual(BUILTIN_IDS);
     expect(loaded.agents.find((agent) => agent.id === "reviewer")?.owner).toEqual({ kind: "personal" });
     expect(loaded.problems).toEqual([]);
   });
@@ -230,13 +235,13 @@ describe("loadAgents", () => {
     writeAgent(join(root, "dotfiles", "tokama", "agents"), "reviewer", agentFile({}));
     const linkedHome = join(root, "linked-home");
     symlinkSync(join(root, "dotfiles", "tokama"), linkedHome);
-    expect(ids((await loadAgents({ tokamaHome: linkedHome })).agents)).toEqual(["architect", "builder", "helper", "reviewer"]);
+    expect(ids((await loadAgents({ tokamaHome: linkedHome })).agents)).toEqual(BUILTIN_IDS);
   });
 
   it("reports a linked agents folder that leads nowhere, not taken for a missing folder", async () => {
     symlinkSync(join(root, "gone"), personal());
     const loaded = await loadAgents({ tokamaHome: home });
-    expect(ids(loaded.agents)).toEqual(["architect", "builder", "helper", "reviewer"]);
+    expect(ids(loaded.agents)).toEqual(BUILTIN_IDS);
     expect(messages(loaded)).toEqual(["agents: is a link to a file or folder that doesn't exist"]);
   });
 
@@ -246,7 +251,7 @@ describe("loadAgents", () => {
     symlinkSync(target, join(personal(), "reviewer.md"));
     symlinkSync(join(root, "gone.md"), join(personal(), "builder.md"));
     const loaded = await loadAgents({ tokamaHome: home });
-    expect(ids(loaded.agents)).toEqual(["architect", "helper", "reviewer"]);
+    expect(ids(loaded.agents)).toEqual(["architect", "helper", "investigator", "reviewer"]);
     expect(ids(loaded.broken)).toEqual(["builder"]);
     expect(messages(loaded)).toEqual(["agents/builder.md: is a link to a file or folder that doesn't exist"]);
   });
@@ -271,7 +276,7 @@ describe("loadAgents", () => {
     mkdirSync(join(repoPath, ".tokama"));
     symlinkSync(join(repoPath, "team-agents"), shared());
     const loaded = await loadAgents({ tokamaHome: home, repo: repo() });
-    expect(ids(loaded.agents)).toEqual(["architect", "builder", "helper", "reviewer"]);
+    expect(ids(loaded.agents)).toEqual(BUILTIN_IDS);
     expect(messages(loaded)).toEqual(["orders-api/.tokama/agents: Tokama doesn't follow links in config folders"]);
 
     rmSync(join(repoPath, ".tokama"), { recursive: true });
@@ -286,7 +291,7 @@ describe("loadAgents", () => {
     writeAgent(shared(), "architect", agentFile({ name: "Architect" }));
     writeAgent(shared(), "Bad Name", agentFile({}));
     const loaded = await loadAgents({ tokamaHome: home, repo: repo() });
-    expect(ids(loaded.agents)).toEqual(["architect", "helper"]);
+    expect(ids(loaded.agents)).toEqual(["architect", "helper", "investigator"]);
     // The broken personal builder hides the built-in one: a step that uses it fails with its problem.
     expect(loaded.broken).toEqual([
       {

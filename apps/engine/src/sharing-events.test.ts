@@ -87,7 +87,7 @@ const reasonOf = (over: Partial<AgentCallFact>): AgentCallReason | undefined => 
 
 describe("knownWorkflows", () => {
   it("lists the workflows that ship with Tokama with an 8-hex version and their steps in order", () => {
-    expect(known.map((workflow) => workflow.id).sort()).toEqual(["ask", "plan-and-build", "quick-change", "review-only"]);
+    expect(known.map((workflow) => workflow.id).sort()).toEqual(["ask", "investigate-incident", "plan-and-build", "quick-change", "review-only"]);
     for (const workflow of known) expect(workflow.version).toMatch(/^[0-9a-f]{8}$/);
     // The version an item records at start is the one the list names.
     for (const workflow of known) expect(builtinWorkflowVersion(workflow.id)).toBe(workflow.version);

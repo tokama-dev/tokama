@@ -19,9 +19,9 @@ import {
   type StoredItem,
   type WorkflowRecord,
 } from "../../kernel/schemas/index.js";
-import type { Agent, Repo } from "../config/index.js";
+import { loadAgents, type Agent, type Repo } from "../config/index.js";
 import { EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
-import { builtinWorkflowVersion } from "../workflows/index.js";
+import { builtinWorkflowVersion, loadBuiltins } from "../workflows/index.js";
 import { createWorktree } from "../worktrees/index.js";
 import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
 import { itemRisk } from "./item-risk.js";
@@ -3722,5 +3722,76 @@ describe("run loop: Commit by itself when the checks pass", () => {
     const refused = await begin(loop, workflow([BUILD_CHECKED]), true);
     expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(store.list()).toEqual([]);
+  });
+});
+
+describe("run loop: the built-in Investigate incident workflow", () => {
+  const REPORT = "Orders failed after the 14:05 UTC deploy (ORDERS-DEPLOY-1405).\nHEADLINE: The 14:05 deploy broke order totals.\nPOINT: errors start at 14:06 UTC";
+  const FINAL = "Confirmed: the deploy at 14:05 UTC broke order totals.\nHEADLINE: A rounding change in the 14:05 deploy broke order totals.\nPOINT: checked again: the failing line\nEVIDENCE: src/total.ts:12 | the new rounding drops the cents\nNEXT: Revert the rounding change.";
+
+  /** The built-in workflow as the engine loads it, and the built-in Investigator that both steps use. */
+  async function builtIn() {
+    const { agents } = await loadAgents({ tokamaHome });
+    const investigator = agents.find((candidate) => candidate.id === "investigator");
+    const load = (await loadBuiltins(new Map(agents.map((candidate) => [candidate.id, { cloud: true }])))).find((candidate) => candidate.ok && candidate.workflow.id === "investigate-incident");
+    if (investigator === undefined || !load?.ok) throw new Error("the built-in Investigate incident workflow did not load");
+    return { investigator, workflow: load.workflow };
+  }
+  const mainTip = () => plain(repo.path, "rev-parse", "main");
+
+  it("investigates, challenges, waits for you, re-runs only Challenge on Request changes, and ends with findings and no commit", SLOW, async () => {
+    const { investigator, workflow: investigate } = await builtIn();
+    const before = await mainTip();
+    const runtime = fakeRuntime([says(REPORT), says("The challenge found a hole."), says(FINAL)]);
+    const loop = engine(runtime, { agent: () => investigator });
+    const id = await start(loop, investigate, "Orders fail with a 500 since 14:05 UTC");
+
+    // Investigate ends by itself; Challenge asks you, and the question is about the findings, not a diff.
+    expect(item(id).state).toBe("needs_you");
+    expect(story(id).filter((line) => line.startsWith("check"))).toEqual([]);
+    const asked = openDecision(id);
+    expect(asked).toMatchObject({ kind: "plan_approval", stepId: "challenge" });
+    expect(asked?.detail).toBe("Investigator finished step Challenge. The item ends after you approve.");
+    expect(runtime.calls).toHaveLength(2);
+    const [first, second] = runtime.calls.map((call) => call.request);
+    expect(first?.limits?.edit).toBe(false);
+    expect(second?.limits?.edit).toBe(false);
+    expect(first?.prompt).toContain("Find the cause.");
+    expect(first?.prompt).toContain("Orders fail with a 500 since 14:05 UTC");
+    expect(second?.prompt).toContain("Try to prove the report below wrong.");
+    expect(second?.prompt).toContain("ORDERS-DEPLOY-1405");
+
+    // Request changes runs Challenge again with the note; Investigate does not run again.
+    const resolved = await loop.resolveDecision(id, asked!.id, "request_changes", "Check the staging deploy too.");
+    if (!resolved.ok) throw new Error(resolved.error.message);
+    await loop.settled(id);
+    expect(runtime.calls).toHaveLength(3);
+    const third = runtime.calls[2]!.request;
+    expect(third.prompt).toContain("Try to prove the report below wrong.");
+    expect(third.prompt).toContain("Check the staging deploy too.");
+    expect(third.prompt).not.toContain("Find the cause.");
+    expect(item(id).steps.map((step) => step.attempts.length)).toEqual([1, 2]);
+
+    await answer(loop, id, "approve");
+    const done = item(id);
+    expect(done.state).toBe("done");
+    expect(done.outcome?.kind).toBe("done");
+    expect(done.outcome?.commits).toBeUndefined();
+    expect(done.steps[1]?.attempts[1]?.said).toMatchObject({ headline: "A rounding change in the 14:05 deploy broke order totals.", findings: { evidence: [{ where: "src/total.ts:12" }], next: "Revert the rounding change." } });
+    expect(story(id).filter((line) => line.startsWith("check"))).toEqual([]);
+    expect(done.finish?.worktreeRemoved).toBe(true);
+    expect(existsSync(worktreeDir(id))).toBe(false);
+    expect(await mainTip()).toBe(before);
+  });
+
+  it("a file an agent writes is put back and never committed", SLOW, async () => {
+    const { investigator, workflow: investigate } = await builtIn();
+    const before = await mainTip();
+    const loop = engine(fakeRuntime([edits({ "notes.txt": "scratch\n" }, REPORT), says(FINAL)]), { agent: () => investigator });
+    const id = await start(loop, investigate, "Orders fail with a 500 since 14:05 UTC");
+    await answer(loop, id, "approve");
+    expect(item(id).outcome?.commits).toBeUndefined();
+    expect(await mainTip()).toBe(before);
+    expect(await plain(repo.path, "branch", "--list", item(id).worktrees[0]!.branch)).toBe("");
   });
 });
