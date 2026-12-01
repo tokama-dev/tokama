@@ -90,6 +90,8 @@ export interface ReviewSummaryProps {
   readonly agent: string;
   /** The reviewer's one line; none when it wrote no headline (its first line is not that). */
   readonly headline: string | undefined;
+  /** The points the reviewer wrote under its headline; none when it wrote none. */
+  readonly points?: readonly string[];
   /** What went on after an approve with must-fix lines: the next step's name, or "Finish". */
   readonly next: string;
   /** The notes under the summary, behind one line; undefined while they are not loaded. */
@@ -100,11 +102,20 @@ export interface ReviewSummaryProps {
 }
 
 /** A review as the Output tab opens it: the verdict, the line, the must-fix rows, and the notes behind one closed line. */
-export function ReviewSummary({ view, agent, headline, next, notes, notesFacts, notesOpen, onToggleNotes }: ReviewSummaryProps) {
+export function ReviewSummary({ view, agent, headline, points = [], next, notes, notesFacts, notesOpen, onToggleNotes }: ReviewSummaryProps) {
   return (
     <div className="sn-card">
       <VerdictHead view={view} />
       {headline !== undefined && <p className="sn-headline"><Inline text={headline} /></p>}
+      {points.length > 0 && (
+        <ul className="sn-points">
+          {points.map((point, index) => (
+            <li key={index}>
+              <Inline text={point} />
+            </li>
+          ))}
+        </ul>
+      )}
       {view.approvedWithMust && <p className="sn-grey">{approvedWithMustLine(next)}</p>}
       {view.notesOpen && <p className="sn-grey">{TEXT.unlisted(agent)}</p>}
       <MustFix view={view} />

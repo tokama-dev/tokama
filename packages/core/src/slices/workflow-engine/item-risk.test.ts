@@ -50,10 +50,10 @@ describe("itemRisk: a done item with a commit", () => {
     expect(itemRisk(done([early]), workflow(BUILD)).risk?.level).toBe("low");
   });
 
-  it("is high when the change carries a risk-raising flag and no second agent reviewed it, from the recorded change", () => {
+  it("is high when the change carries a risk-raising flag, with no review and after a second agent approved it, from the recorded change", () => {
     const flagged: ChangeSummary = { ...CHANGE, flags: [{ kind: "checks_off", count: 1, paths: ["src/total.ts"], more: 0 }] };
     expect(itemRisk(done([built()], { change: flagged }), workflow(BUILD)).risk).toEqual({ level: "high", reasons: ["flagged_no_review"] });
-    expect(itemRisk(done([built(), reviewed("passed")], { change: flagged }), workflow(BUILD, REVIEW)).risk?.level).toBe("low");
+    expect(itemRisk(done([built(), reviewed("passed")], { change: flagged }), workflow(BUILD, REVIEW)).risk).toEqual({ level: "high", reasons: ["flagged_reviewed"] });
   });
 
   it("is not rated, with no change, for an item from before changes were recorded", () => {

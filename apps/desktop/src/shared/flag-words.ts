@@ -28,8 +28,8 @@ const WORDS: Readonly<Record<FlagKind, { readonly label: string; readonly unit: 
   outside_plan: { label: "Files outside the approved plan", unit: "file" },
 };
 
-/** The flags that make the risk High when no second agent reviewed the change: the engine's rule, in the order it lists them. */
-const RAISING: ReadonlySet<FlagKind> = new Set<FlagKind>(["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes"]);
+/** The flags that make the risk High, whether or not a second agent approved the change: the engine's rule, in the order it lists them. */
+const RAISING: ReadonlySet<FlagKind> = new Set<FlagKind>(["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes", "tests_skipped"]);
 
 /** The most flags a list names before "N more flags". */
 export const FLAGS_SHOWN = 6;
@@ -54,7 +54,7 @@ export function flagWhere(flag: Flag): string {
   return WORDS[flag.kind].unit === "file" ? flagCount(flag) : `${flagCount(flag)} in ${plural(files, "file")}`;
 }
 
-/** The flag raises the risk word when no second agent reviewed the change. */
+/** The flag raises the risk word; a second agent's approval does not clear it. */
 export const raisesRisk = (kind: FlagKind): boolean => RAISING.has(kind);
 
 /** What a flag names under its words: the files, or the packages by name and version. Paths are repo content: the screen shows them as text. */
@@ -110,6 +110,7 @@ const RAISING_WORDS: Readonly<Partial<Record<FlagKind, (count: number) => string
   new_packages: (count) => (count === 1 ? "a new package" : "new packages"),
   ci: () => "CI files changed",
   git_attributes: () => "Git attributes changed",
+  tests_skipped: () => "tests skipped",
 };
 
 /** The flags that raise the risk in one phrase: "checks switched off and a new package". */

@@ -82,6 +82,8 @@ function reasonText(reason: RiskReason, change: ChangeSummary | undefined): stri
       return "the checks passed only on the last allowed attempt and no second agent reviewed";
     case "flagged_no_review":
       return `${raisingText(change)}, with no second agent's review`;
+    case "flagged_reviewed":
+      return "Reviewer approved; flags not cleared by review";
     case "very_large":
       return "more than 30 files or 800 changed lines";
     case "small_checked_reviewed":
@@ -108,6 +110,8 @@ function shortReason(reason: RiskReason, change: ChangeSummary | undefined): str
       return "checks passed on the last attempt, no review";
     case "flagged_no_review":
       return `${raisingText(change)}, no review`;
+    case "flagged_reviewed":
+      return `${raisingText(change)}, not cleared by review`;
     case "very_large":
       return "very large change";
     case "small_checked_reviewed":

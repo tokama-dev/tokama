@@ -1,5 +1,5 @@
 // Flags on a change, in the real app against the sample engine: the Quick change item waits for
-// approval with four flags (one raises the risk), and the HTTP client upgrade is a done task with a
+// approval with four flags (two raise the risk), and the HTTP client upgrade is a done task with a
 // commit whose dependency files carry the `deps` flag. The flags show on the Needs you row, the
 // commit approval, the result card and above Finish, and a click cuts the Diff tab to the flag.
 import { expect } from "vitest";
@@ -17,8 +17,9 @@ flow("a commit approval shows what Tokama measured and its flags; a flag cuts th
   await expect.poll(() => marks.innerText(), { message: "the row's checks and flags" }).toContain("2 of 2 check commands passed");
   const line = (await marks.innerText()).replace(/\s+/g, " ");
   expect(line).toContain("raises the risk: Checks switched off 1");
+  expect(line).toContain("raises the risk: Tests skipped 1");
   expect(line).not.toContain("Tests edited");
-  expect(line).toContain("3 more flags");
+  expect(line).toContain("2 more flags");
   await screenshot("flags-needs-you-row");
 
   await waiting.getByRole("button", { name: /^Review the diff/ }).click();
@@ -35,7 +36,7 @@ flow("a commit approval shows what Tokama measured and its flags; a flag cuts th
   const flags = panel.locator(".flags-block");
   expect((await flags.locator(".flag-row").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim())).toEqual([
     "! raises the risk: Checks switched off src/sync/worker.ts 1 line",
-    "flag: Tests skipped src/sync/worker.test.ts 1 line",
+    "! raises the risk: Tests skipped src/sync/worker.test.ts 1 line",
     "flag: Tests edited src/sync/worker.test.ts 1 file",
     "flag: Files outside the approved plan docs/sync-dashboard.png, fixtures/warehouses.json 2 files",
   ]);

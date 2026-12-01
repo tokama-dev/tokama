@@ -20,7 +20,14 @@ flow("a card that ran Build three times says so in one line; the attempts open f
   const card = drawer(page).getByRole("region", { name: "Result" });
   await card.waitFor();
   // The agent's side is about the whole change; the measured side says when the deciding checks ran.
-  expect(await card.locator(".rc-who").innerText()).toBe("Orders builder says · the whole change");
+  expect(await card.locator(".rc-main > .rc-who").first().innerText()).toBe("Orders builder says · the whole change");
+  // The Reviewer approved with two follow-ups: they follow the Builder's words, and the skipped test keeps the risk High.
+  const reviewer = card.locator(".rc-reviewer");
+  expect(await reviewer.locator(".rc-who").innerText()).toBe("Reviewer says");
+  expect(await reviewer.locator(".rc-headline").innerText()).toBe("The change is complete and approved, with two follow-ups.");
+  expect(await reviewer.locator(".rc-points li").allInnerTexts()).toEqual(["The write-up button keeps its fill when an item has no commit.", "No test covers an item that has two commits."]);
+  expect((await card.locator(".rc-row").filter({ hasText: /^Risk/ }).innerText()).replace(/\s+/g, " ").trim()).toBe("Risk ! warning: High · Reviewer approved; flags not cleared by review");
+  await screenshot("result-card-reviewer-says");
   expect((await card.locator(".rc-row").first().innerText()).replace(/\s+/g, " ").trim()).toContain("run by Tokama after Build 3");
   const how = card.getByRole("region", { name: "How it got here" });
   expect(await how.locator(".how-line").innerText()).toContain("3 Build attempts · 2 reviews · checks failed on attempt 1, passed on 2 and 3");

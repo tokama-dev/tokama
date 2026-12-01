@@ -22,8 +22,8 @@ export interface RiskFacts {
   readonly lastAttempt: boolean;
 }
 
-/** The flags that make a change high risk when no second agent reviewed it. */
-const RISK_RAISING: ReadonlySet<FlagKind> = new Set(["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes"]);
+/** The flags that make a change high risk, whether a second agent approved it or not: a review does not clear them. */
+const RISK_RAISING: ReadonlySet<FlagKind> = new Set(["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes", "tests_skipped"]);
 
 const SENSITIVE: ReadonlySet<TouchKind> = new Set(["dependencies", "migrations", "ci", "infrastructure", "secrets", "sign_in"]);
 
@@ -45,8 +45,8 @@ export function risk(facts: RiskFacts): Risk {
     if (sensitiveTouches(change).length > 0) high.push("no_review_sensitive");
     if (lines > LARGE_LINES) high.push("no_review_large");
     if (facts.lastAttempt) high.push("no_review_last_attempt");
-    if (change.flags?.some((flag) => RISK_RAISING.has(flag.kind)) === true) high.push("flagged_no_review");
   }
+  if (change.flags?.some((flag) => RISK_RAISING.has(flag.kind)) === true) high.push(facts.secondReview ? "flagged_reviewed" : "flagged_no_review");
   if (change.files > VERY_LARGE_FILES || lines > VERY_LARGE_LINES) high.push("very_large");
   if (high.length > 0) return { level: "high", reasons: high };
   return { level: "low", reasons: [facts.secondReview ? "small_checked_reviewed" : "small_checked"] };

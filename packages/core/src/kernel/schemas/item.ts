@@ -234,6 +234,7 @@ export const RiskReasonSchema = z.enum([
   "no_review_large",
   "no_review_last_attempt",
   "flagged_no_review",
+  "flagged_reviewed",
   "very_large",
   "small_checked_reviewed",
   "small_checked",
