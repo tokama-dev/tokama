@@ -12,9 +12,10 @@ import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { AgentIcon } from "../agent/AgentRing.js";
 import { ToolMark } from "../ui/agent.js";
 import { canRun, stateSentence } from "../tools.js";
+import { AgentLimits } from "./AgentLimits.js";
 import { AgentTool, type SupportedCli } from "./AgentTool.js";
 import { Pill } from "../ui/Pill.js";
-import { type AgentTarget, agentRows, CODEX_SHELL_WARNING, codexShellOff, filterRows, isTarget, limitRows, offChips, ownerLabel, rowLine, rowName, summaryLine } from "./describe.js";
+import { type AgentTarget, agentRows, CODEX_SHELL_WARNING, codexShellOff, filesRow, filterRows, isTarget, offChips, ownerLabel, rowLine, rowName, summaryLine } from "./describe.js";
 import { useAgents } from "./useAgents.js";
 import { useAiClis } from "./useAiClis.js";
 import { Button } from "../ui/Button.js";
@@ -49,7 +50,7 @@ const TEXT = {
   local: "This machine; nothing leaves it",
   brokenTitle: "This file does not load",
   brokenHint: "Steps that use this agent fail until the file is fixed. It still holds its id, so a built-in agent of the same name does not take its place.",
-  edit: "Your changes to the AI tool and the model are saved in ~/.tokama/agents/. Tokama never writes to a repo’s files. Name, icon, Files, Shell, Web and role are edited in the agent file, in your own editor; Tokama re-reads the files when this page opens.",
+  edit: "Your changes to the AI tool, the model, Shell and Web are saved in ~/.tokama/agents/. Tokama never writes to a repo’s files. Name, icon, Files and role are edited in the agent file, in your own editor; Tokama re-reads the files when this page opens.",
   select: "Select an agent",
 } as const;
 
@@ -111,14 +112,14 @@ function RowTool({ row, clis }: { readonly row: AgentRows[number]; readonly clis
   const cli = clis?.find((entry) => entry.cliId === row.agent.cliId);
   const problem = cli === undefined || canRun(cli.state) ? undefined : stateSentence(row.agent.cliId, cli.state);
   return (
-    <span className="agent-row-line mono ellipsis" data-problem={problem !== undefined || undefined}>
+    <span className="agent-row-line agent-row-wrap mono" data-problem={problem !== undefined || undefined}>
       {problem !== undefined && (
         <span className="agent-row-flag" role="img" aria-label={problem}>
           {markOf("failed").symbol}{" "}
         </span>
       )}
       <ToolMark cliId={row.agent.cliId} tip="host" />
-      {` · ${row.agent.model}${row.agent.replacesBuiltin ? " · replaces built-in" : ""}`}
+      {` · ${row.agent.model}`}
       {offChips(row.agent).map((chip) => (
         <span key={chip}>
           {" "}
@@ -214,6 +215,7 @@ interface DetailProps {
 function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailProps) {
   const [saving, setSaving] = useState(false);
   const [resets, setResets] = useState(0);
+  const files = filesRow(agent);
   return (
     <article aria-label={agent.name}>
       <header className="agent-head">
@@ -243,17 +245,13 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
       <Field label={TEXT.whereItRuns}>
         <p className="agent-value">{agent.runsOn === "local" ? TEXT.local : TEXT.cloud}</p>
       </Field>
-      {limitRows(agent).map((row) => (
-        <Field key={row.label} label={row.label}>
-          <p className="agent-value">
-            {row.on !== undefined && <StatusMark status={row.on ? markOf("passed") : markOf("unknown")} className="symbol" />}
-            {row.value}
-          </p>
-          <p className="agent-help">
-            {row.help} {TEXT.fromFile} <code className="mono">{row.source}</code>
-          </p>
-        </Field>
-      ))}
+      <Field label={files.label}>
+        <p className="agent-value">{files.value}</p>
+        <p className="agent-help">
+          {files.help} {TEXT.fromFile} <code className="mono">{files.source}</code>
+        </p>
+      </Field>
+      <AgentLimits bridge={bridge} agent={agent} onChanged={onChanged} onBusy={setSaving} blocked={saving} />
       <Field label={TEXT.role}>
         <pre className="agent-role">{agent.role}</pre>
         {agent.roleCut && <p className="agents-note">{TEXT.roleCut}</p>}

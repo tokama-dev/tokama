@@ -469,6 +469,14 @@
   gap: var(--space-4);
 }
 
+.step-warn {
+  color: var(--text-2);
+}
+
+.step-warn .symbol {
+  color: var(--warn);
+}
+
 .step-where {
   display: flex;
   flex-wrap: wrap;

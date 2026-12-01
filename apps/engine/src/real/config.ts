@@ -174,6 +174,7 @@ function accessOf(agent: ReturnType<typeof resolveAgent>): { agentAccess?: Workf
       edit: limits.edit,
       // What the step really gets: a CLI that cannot take the shell away runs the agent with it on.
       shell: limits.shell || shellOffWarning(agent) !== undefined,
+      ...(shellOffWarning(agent) !== undefined && { shellForcedOn: true }),
       web: limits.web,
     },
   };

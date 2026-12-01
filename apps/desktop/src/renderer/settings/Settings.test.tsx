@@ -72,7 +72,7 @@ describe("Settings > Agents", () => {
     expect($$(".agent-row-line").map((el) => el.textContent?.trim())).toEqual([
       "· opus",
       "· sonnet",
-      "· gpt-5 · replaces built-in",
+      "· gpt-5",
       "OL Ollama · qwen3-coder:30b no shell no web",
       "agents/scribe.md",
     ]);
@@ -164,8 +164,8 @@ describe("Settings > Agents", () => {
     expect($(".agent-head-line")?.textContent?.trim()).toBe("· gpt-5 · cloud");
     expect($(".agent-head-line img")?.getAttribute("alt")).toBe("Codex CLI");
     expect(detail()).toContain("gpt-5");
-    expect(detail()).toContain("Runs any command, with your access to files, tools and the network.");
-    expect(detail()).toContain("May search the web and open pages.");
+    expect(detail()).toContain("Runs commands with your access");
+    expect(detail()).toContain("Searches and opens web pages");
     expect(detail()).toContain("Your plan at the provider (cloud)");
     expect(detail()).toContain("Personal, replaces the built-in");
     expect(detail()).toContain("agents/reviewer.md");

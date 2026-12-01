@@ -107,7 +107,7 @@ export function AgentTip({ id, anchor, info, onOpen }: { readonly id: string; re
         </div>
       )}
       {access !== undefined && <May access={access} />}
-      {access !== undefined && info.cliId === "codex-cli" && !access.shell && (
+      {access !== undefined && access.shellForcedOn === true && (
         <p className="al-warn">
           <StatusMark status={markOf("warning")} className="symbol" /> {TEXT.codexShell}
         </p>

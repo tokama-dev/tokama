@@ -20,35 +20,15 @@ export const offChips = (agent: Pick<AgentDetail, "limits">): string[] => [...(a
 export const CODEX_SHELL_WARNING = "Codex CLI can't turn its shell off. This agent will run with shell on.";
 export const codexShellOff = (agent: Pick<AgentDetail, "cliId" | "limits">): boolean => agent.cliId === "codex-cli" && !agent.limits.shell;
 
-/** One of the three rows of an agent's limits: what the file says, what that means, and the line of the file it comes from. */
-export interface LimitRow {
-  readonly label: string;
-  readonly value: string;
-  /** For Shell and Web: whether it is on. The screen puts a status symbol before the value, so it is never colour alone. */
-  readonly on?: boolean;
-  readonly help: string;
-  readonly source: string;
-}
-
-/** Files, Shell and Web, in the words of the agent file. */
-export function limitRows(agent: AgentDetail): LimitRow[] {
-  const { edit, shell, web } = agent.limits;
-  return [
-    {
-      label: "Files",
-      value: edit ? "May edit" : "Read-only",
-      help: edit ? "Changes files in the item's worktree." : "No edit tool. Files a command writes are thrown away after the step.",
-      source: edit ? "tools: edit" : "tools: read-only",
-    },
-    {
-      label: "Shell",
-      value: shell ? "On" : "Off",
-      on: shell,
-      help: shell ? "Runs any command, with your access to files, tools and the network." : "Runs no commands.",
-      source: `shell: ${shell}`,
-    },
-    { label: "Web", value: web ? "On" : "Off", on: web, help: web ? "May search the web and open pages." : "No web lookups.", source: `web: ${web}` },
-  ];
+/** The Files row of an agent: what the file says, what that means, and the line of the file it comes from. Shell and Web are switches. */
+export function filesRow(agent: AgentDetail): { readonly label: string; readonly value: string; readonly help: string; readonly source: string } {
+  const { edit } = agent.limits;
+  return {
+    label: "Files",
+    value: edit ? "May edit" : "Read-only",
+    help: edit ? "Changes files in the item's worktree." : "No edit tool. Files a command writes are thrown away after the step.",
+    source: edit ? "tools: edit" : "tools: read-only",
+  };
 }
 
 export const ownerLabel = (owner: AgentOwner, replacesBuiltin = false): string => {

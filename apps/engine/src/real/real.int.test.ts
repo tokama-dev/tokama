@@ -779,6 +779,25 @@ describe("the tool of each step", () => {
     await waitUntil(() => events.filter((type) => type === "setup_changed").length >= 2);
   });
 
+  it("turns an agent's shell off with set_agent_limits, the setup follows at once, and the next step launches without the shell", SLOW, async () => {
+    const runtime = scripted([{ writes: { "greeting.txt": "hello world\n" } }]);
+    const { client } = await engine(runtime, undefined, { checks: checksWith([claudeReady, codexReady]) });
+    const file = join(home, "agents", "builder.md");
+    expect(await client.command({ type: "set_agent_limits", agentId: "builder", shell: false })).toEqual({ ok: true, data: { source: "agents/builder.md" } });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(readFileSync(file, "utf8")).toContain("shell: false\n---\n");
+    const setup = await client.query({ type: "setup" });
+    expect(setup.ok && setup.data.agents.find((agent) => agent.id === "builder")).toMatchObject({ cliId: "claude-code", model: "sonnet" });
+    const agents = await client.query({ type: "agents_list" });
+    expect(agents.ok && agents.data.agents.find((agent) => agent.id === "builder")?.limits).toEqual({ edit: true, shell: false, web: true });
+    const started = await startQuickFix(client);
+    if (!started.ok) throw new Error(`${started.error.code}: ${started.error.message}`);
+    await waitItem(client, started.data.itemId, (i) => i.state === "done", "done");
+    expect(runtime.requests[0]).toMatchObject({ limits: { edit: true, shell: false, web: true } });
+    expect(await client.command({ type: "set_agent_limits", agentId: "builder", shell: true, web: false })).toMatchObject({ ok: true });
+    expect(await client.command({ type: "set_agent_limits", agentId: "builder" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+  });
+
   it("refuses a change that is not allowed, with the reason, and writes nothing", SLOW, async () => {
     const { client } = await engine(scripted([{ writes: {} }]));
     const refused = (command: CommandInput) => client.command(command).then((reply) => (reply.ok ? "done" : `${reply.error.code}: ${reply.error.message}`));

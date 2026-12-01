@@ -225,6 +225,16 @@ describe("ItemDrawer sections", () => {
     expect($$(".step")[1]?.textContent).toContain("Local builder");
   });
 
+  it("shows a ! with words in the header of a step whose Codex agent has the shell forced on, and only there", async () => {
+    const onCodex = structuredClone(setup) as Setup;
+    const planAndBuild = onCodex.workflows.find((workflow) => workflow.id === task.workflowId)!;
+    (planAndBuild as { steps: unknown[] }).steps = [planAndBuild.steps[0], { name: "Build", stage: "working", data: "none", agentId: "local-builder", agentAccess: { name: "Local builder", owner: "builtin", cliId: "codex-cli", edit: true, shell: true, shellForcedOn: true, web: false } }];
+    await renderDrawer(fakeBridge([task]).bridge, task.id, vi.fn(), onCodex);
+    expect($$(".step-warn")).toHaveLength(1);
+    expect($$(".step")[1]?.querySelector(".step-where .step-warn")?.textContent).toBe("! runs with shell on");
+    expect($$(".step-warn")[0]?.getAttribute("title")).toBe("Codex CLI can't turn its shell off. This agent will run with shell on.");
+  });
+
   it("shows only the actions that work: Stop while the item runs, no actions once it has ended", async () => {
     const { bridge, push } = fakeBridge([task]);
     await renderDrawer(bridge, task.id);

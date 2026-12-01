@@ -27,6 +27,24 @@ describe("set_agent_tool and reset_agent", () => {
   });
 });
 
+describe("set_agent_limits", () => {
+  const parse = (fields: Record<string, unknown>) => CommandSchema.safeParse({ type: "set_agent_limits", agentId: "builder", ...fields }).success;
+
+  it("takes an agent id and shell, web or both as booleans, and its reply names the file", () => {
+    expect(parse({ shell: false })).toBe(true);
+    expect(parse({ web: true })).toBe(true);
+    expect(parse({ shell: false, web: false })).toBe(true);
+    expect(parseCommandResult("set_agent_limits", { source: "agents/builder.md" })).toMatchObject({ ok: true });
+    expect(parseCommandResult("set_agent_limits", { source: "agents/builder.md", path: "/home/me/.tokama/agents/builder.md" }).ok).toBe(false);
+  });
+
+  it("takes no path from a client, and no value that is not a boolean", () => {
+    for (const agentId of ["../builder", "a/b", "Builder", ""]) expect(parse({ agentId, shell: false })).toBe(false);
+    expect(parse({ shell: "false" })).toBe(false);
+    expect(parse({ shell: false, path: "/tmp/x.md" })).toBe(false);
+  });
+});
+
 describe("agentTool", () => {
   it("is the CLI, its state and an optional sentence", () => {
     expect(AgentToolSchema.safeParse({ cliId: "codex-cli", state: "ready" }).success).toBe(true);

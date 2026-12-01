@@ -125,7 +125,7 @@ export function stepFacts(workflow: Pick<WorkflowView, "steps">, agents: readonl
       model: access?.model ?? listed?.model,
       icon: listed?.icon,
       runsOn: listed?.runsOn,
-      access: access && { owner: access.owner, repoId: access.repoId, role: access.role, edit: access.edit, shell: access.shell, web: access.web },
+      access: access && { owner: access.owner, repoId: access.repoId, role: access.role, edit: access.edit, shell: access.shell, shellForcedOn: access.shellForcedOn, web: access.web },
       known: listed !== undefined || access !== undefined,
       toolMissing: missing,
       target: { id: step.agentId, owner: access?.owner, repoId: access?.repoId },

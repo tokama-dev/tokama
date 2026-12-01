@@ -72,6 +72,12 @@
   color: var(--muted);
 }
 
+/* Chips and the "!" are what the user needs: the line wraps rather than cut them off. */
+.agent-row-wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .agent-row-line[data-problem] {
   color: var(--fail);
 }
@@ -234,6 +240,18 @@
 
 .agent-save-failed .symbol {
   color: var(--fail);
+}
+
+.agent-limit-warn {
+  margin: var(--space-6) 0 0;
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.agent-limit-warn .symbol {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--warn);
 }
 
 .agent-code {

@@ -532,9 +532,28 @@ describe("New work input", () => {
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
     expect($(".np-steps")?.textContent).toContain("Fix · Repo builder");
     expect($(".np-steps")?.textContent).toContain("edits · no commands · web");
+    expect($(".np-step-warn")).toBeNull();
     // A repo's workflow lists only its own repo.
     await click(trigger("Repos"));
     expect(options()).toEqual(["orders-api"]);
+  });
+
+  it("marks a step line with the amber ! when the agent file says shell off but the AI tool runs it with the shell on", async () => {
+    const codex = {
+      ...setup,
+      workflows: setup.workflows.map((t) =>
+        t.id === "builtin/quick-fix" ? { ...t, steps: t.steps.map((step, i) => (i === 0 ? { ...step, agentAccess: { name: "Night builder", owner: "personal", cliId: "codex-cli", edit: true, shell: true, shellForcedOn: true, web: true } } : step)) } : t,
+      ),
+    } as Setup;
+    await mount({ suggest: null, setup: codex });
+    await focusInput();
+    await click(trigger("Workflow"));
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    // The line still says what is true, that it runs commands, and carries the warning with it.
+    expect($(".np-steps")?.textContent).toContain("Fix · Night builder");
+    expect($(".np-steps")?.textContent).toContain("edits · runs commands · web");
+    expect($(".np-step-warn")?.getAttribute("title")).toBe("Codex CLI can't turn its shell off. This agent will run with shell on.");
+    expect($(".np-step-warn")?.textContent?.trim()).toBe("! shell can't be off");
   });
 
   it("shows the workflow's warnings, and asks for one repo when the workflow needs one", async () => {
