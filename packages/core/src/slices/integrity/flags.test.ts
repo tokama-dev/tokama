@@ -141,8 +141,10 @@ describe("what the plan covers: brace lists, globs, folders and paired tests", (
   });
 
   it("keeps a bounded number of names from a brace list and drops groups left open", () => {
-    // 256 names are too many to write out: the word is dropped, not cut to a part of its names.
+    // 256 names are too many to write out: the plan is not checked at all, and no named file is flagged.
     expect(planNames("a/{1,2,3,4}{1,2,3,4}{1,2,3,4}{1,2,3,4}.ts")).toBeUndefined();
+    expect(planNames("src/{a,b,c,d,e}{e,f,g,h}{i,j,k,l}.ts x/y.ts")).toBeUndefined();
+    expect(outside(["x/y.ts", "src/aei.ts"], "src/{a,b,c,d,e}{e,f,g,h}{i,j,k,l}.ts x/y.ts")).toEqual([]);
     expect(planNames("a/{1,2,3,4}{1,2,3}.ts")).toHaveLength(12);
     expect(planNames("src/{a,{b,c}}.ts")).toBeUndefined();
     expect(planNames("src/{a,b")).toBeUndefined();
@@ -161,6 +163,7 @@ describe("what the plan covers: brace lists, globs, folders and paired tests", (
     expect(outside(tests, "src/foo.ts")).toEqual([]);
     expect(outside(["src/foo_test.go"], "src/foo.go")).toEqual([]);
     expect(outside(["tests/test_foo.py"], "pkg/foo.py")).toEqual([]);
+    expect(outside(["spec/a.spec.ts", "src/spec/a.spec.ts"], "src/a.ts")).toEqual([]);
     expect(outside(["src/foo.test.ts", "src/bar.test.ts"], "src/{foo,baz}.ts")).toEqual(["src/bar.test.ts"]);
     expect(outside(["src/foo.test.ts", "src/bar.ts"], "foo.ts")).toEqual(["src/bar.ts"]);
   });
@@ -293,6 +296,27 @@ describe("lineFlags", () => {
 
   it.each(['test("totals", { skip: false }, f);', "const page = { skip: 20, limit: 10 };", "  skip: 0,", 'const todo = "x";', "  todos: [],", "list.todo.length", "// skip the rest", "expect(skipCount).toBe(1);", "const { skip, limit } = parse(query);", '{ id: 1, todo: "buy milk" },', "const q = { skip: offset };", "  skip: boolean;", "  skip: number,"])("raises nothing for %s", (text) => {
     expect(skipped("src/total.test.ts", text)).toBe(false);
+  });
+
+  it.each([
+    'it("pages", async () => { await list({ skip: offset, take: 10 }) })',
+    'test("p2", async () => { await db.find({}, { skip: page * size }) })',
+    'it("parses", () => { const { skip, take } = parse(q) })',
+    'it("parses", function () { const { skip, take } = parse(q) })',
+  ])("raises nothing for a skip inside a test body: %s", (text) => {
+    expect(skipped("src/total.test.ts", text)).toBe(false);
+  });
+
+  it("still raises for the options of a call that has a callback after them, and for a long title", () => {
+    expect(skipped("src/total.test.ts", 'test("a", { skip: true }, async () => { await run() });')).toBe(true);
+    expect(skipped("src/total.test.ts", `test("${"t".repeat(100)}", { todo: "later" }, f);`)).toBe(true);
+  });
+
+  it("scans a very long line in time, and still finds a skip at its end", () => {
+    const started = Date.now();
+    expect(skipped("src/bundle.test.js", "it(,".repeat(40_000))).toBe(false);
+    expect(skipped("src/bundle.test.js", `${"it(a,b);".repeat(30_000)}test("x", { skip: true }, f);`)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it("counts the option form only in test files of a script language", () => {

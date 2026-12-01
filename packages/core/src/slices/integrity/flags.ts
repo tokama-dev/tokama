@@ -106,12 +106,12 @@ const LINE_RULES: readonly { readonly kind: "checks_off" | "tests_skipped"; read
   { kind: "checks_off", files: PYTHON, pattern: /#\s*noqa\b|#\s*type:\s*ignore\b/ },
   { kind: "checks_off", files: GO, pattern: /\/\/\s?nolint\b/ },
   { kind: "checks_off", files: RUST, pattern: /#!?\[allow\(/ },
-  // `.skip(`, `.skipIf(`, `.todo(`, `.skip.each`, `xit(`/`xtest(`/`xdescribe(`; the option form of node:test on the line of its call (`test("a", { skip: true }, f)`, `{ todo: "later" }`, `{ skip }`; `skip: false` and a number do not count); and an options line of its own whose value is `true` or a string (`  skip: true,`).
+  // `.skip(`, `.skipIf(`, `.todo(`, `.skip.each`, `xit(`/`xtest(`/`xdescribe(`; the option form of node:test on the line of its call, within 200 characters and before the callback body starts (`test("a", { skip: true }, f)`, `{ todo: "later" }`, `{ skip }`; `skip: false` and a number do not count); and an options line of its own whose value is `true` or a string (`  skip: true,`).
   {
     kind: "tests_skipped",
     files: SCRIPT,
     pattern:
-      /\.(?:skip(?:If)?|todo)\s*\(|\.skip\.each\b|\b(?:xit|xtest|xdescribe)\(|\b(?:test|it|describe|suite)\s*\([^\n]*[{,]\s*(?:skip|todo)\s*(?::\s*(?!false\b|undefined\b|null\b|\d)\S|[,}])|^\s*(?:skip|todo)\s*:\s*(?:true\b|["'`])/,
+      /\.(?:skip(?:If)?|todo)\s*\(|\.skip\.each\b|\b(?:xit|xtest|xdescribe)\(|\b(?:test|it|describe|suite)\s*\((?:(?!=>|\bfunction\b)[^\n]){0,200}[{,]\s*(?:skip|todo)\s*(?::\s*(?!false\b|undefined\b|null\b|\d)\S|[,}])|^\s*(?:skip|todo)\s*:\s*(?:true\b|["'`])/,
     testFilesOnly: true,
   },
   { kind: "tests_skipped", files: PYTHON, pattern: /@pytest\.mark\.skip/ },
@@ -183,8 +183,8 @@ const BRACED = new RegExp(String.raw`(?<!${PATH_CHARS})${PATH_CHARS}*(?:\{[^{}]*
 const MAX_BRACE_NAMES = 64;
 const MAX_BRACE_GROUPS = 4;
 
-/** `src/{a,b}.ts` as `src/a.ts` and `src/b.ts`; `{,.test}` has an empty choice. Groups beyond the fourth stay braced and are dropped later; so is a word that gives more than 64 names. */
-function expandBraces(word: string): string[] {
+/** `src/{a,b}.ts` as `src/a.ts` and `src/b.ts`; `{,.test}` has an empty choice. Groups beyond the fourth stay braced and are dropped later. Undefined when a word gives more than 64 names: a part of its files would then be flagged though the plan named them. */
+function expandBraces(word: string): string[] | undefined {
   let found = [word];
   for (let round = 0; round < MAX_BRACE_GROUPS; round++) {
     found = found.flatMap((one) => {
@@ -192,8 +192,7 @@ function expandBraces(word: string): string[] {
       if (group === null) return [one];
       return group[1]!.split(",").map((choice) => one.slice(0, group.index) + choice.trim() + one.slice(group.index + group[0].length));
     });
-    // A list too long to write out is dropped whole: a cut list would flag files the plan named.
-    if (found.length > MAX_BRACE_NAMES) return [];
+    if (found.length > MAX_BRACE_NAMES) return undefined;
   }
   return found;
 }
@@ -201,13 +200,19 @@ function expandBraces(word: string): string[] {
 /**
  * The file names a plan's "files" reach line gives: the words that look like a path (a slash) or
  * a file name (an extension of two or more letters), cut at commas, semicolons, spaces and "and".
- * A brace list (`src/{a,b}.ts`) is written out first. Undefined when the line is absent or names
- * none: then no file is outside the plan.
+ * A brace list (`src/{a,b}.ts`) is written out first. Undefined when the line is absent, names
+ * none, or has a brace list too long to write out: then no file is outside the plan.
  */
 export function planNames(reachFiles: string | undefined): string[] | undefined {
   if (reachFiles === undefined) return undefined;
-  const names = reachFiles
-    .replace(BRACED, (word) => ` ${expandBraces(word).join(" ")} `)
+  let tooLong = false;
+  const text = reachFiles.replace(BRACED, (word) => {
+    const written = expandBraces(word);
+    if (written === undefined) tooLong = true;
+    return ` ${(written ?? []).join(" ")} `;
+  });
+  if (tooLong) return undefined;
+  const names = text
     .split(/[\s,;]+/)
     .map((word) => word.replace(TRIMMED, "").replace(/^\.?\//, ""))
     .filter((word) => /^[\w@.*+\-/]+$/.test(word) && (word.includes("/") || /[^.]\.[a-z0-9]{2,8}$/i.test(word)))
@@ -242,7 +247,7 @@ function named(path: string, names: readonly string[]): boolean {
   });
 }
 
-const TEST_DIR_SEGMENT = /(^|\/)(?:__tests__|__test__|tests?)\/(?=[^/]*$)/;
+const TEST_DIR_SEGMENT = /(^|\/)(?:__tests__|__test__|tests?|spec)\/(?=[^/]*$)/;
 
 /**
  * The source file a test file belongs to, by name: `foo.test.ts`, `foo.int.test.ts`, `foo.spec.ts`,
