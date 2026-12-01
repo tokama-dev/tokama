@@ -1098,6 +1098,35 @@ describe("item drawer with real-mode records", () => {
     await act(async () => ($$(".needs-you .choices .btn")[0] as HTMLButtonElement).click());
     expect(fake.command).toHaveBeenCalledWith({ type: "resolve_decision", itemId: asked.id, decisionId: DECISION_ID, choice: "retry_step" });
   });
+
+  it("a commit that failed says why in plain words, keeps the Diff tab and offers Commit again, not Retry step", async () => {
+    const failed = {
+      ...task,
+      state: "needs_you",
+      decision: {
+        id: DECISION_ID,
+        kind: "commit_failure",
+        stepIndex: 0,
+        question: "Couldn't commit: git doesn't know who you are.",
+        why: `Run git config --global user.name "Your Name" and git config --global user.email "you@example.com", then choose Commit again.`,
+        hasDiff: true,
+        choices: [{ id: "commit_again", label: "Commit again" }, { id: "stop", label: "Stop" }],
+      },
+    } as unknown as ItemRecord;
+    const fake = fakeBridge([failed]);
+    const base = fake.query.getMockImplementation()!;
+    fake.query.mockImplementation(async (q: { type: string; itemId?: string }) => (q.type === "decision_diff" ? { ok: true, data: { files: [{ path: "src/a.ts", status: "modified", added: 1, removed: 0, binary: false, cut: false, hunks: [] }], moreFiles: 0, cut: false, worktree: { repoId: "orders-api", dir: ".tokama/wt/abc", branch: "tokama/abc", baseCommit: "85a75e3c0ffee0000000000000000000000000ab" } } } : base(q)));
+    await renderDrawer(fake.bridge, failed.id);
+    expect(text(".needs-you-question")).toContain("Couldn't commit: git doesn't know who you are.");
+    expect(text(".needs-you-why")).toContain("git config --global user.name");
+    expect($$(".needs-you .choices .btn").map((el) => el.textContent)).toEqual(["Commit again", "Stop"]);
+    expect($$('[role="tab"]').map((el) => el.textContent)).toContain("Diff");
+    expect($(".needs-you .measure")).toBeNull();
+    expect(container.textContent).not.toContain("The run failed");
+    expect(container.textContent).not.toContain("Retry step");
+    await act(async () => ($$(".needs-you .choices .btn")[0] as HTMLButtonElement).click());
+    expect(fake.command).toHaveBeenCalledWith({ type: "resolve_decision", itemId: failed.id, decisionId: DECISION_ID, choice: "commit_again" });
+  });
 });
 
 describe("item drawer: Finish", () => {
@@ -2851,7 +2880,10 @@ describe("cardOffersStop", () => {
   const choice = (id: string) => ({ id, label: id });
   const decision = (extra: Record<string, unknown>) => ({ ...needsYou.decision!, ...extra }) as unknown as Decision;
   it("is false for a change approval, whose card drops Stop", () => {
-    expect(cardOffersStop(decision({ hasDiff: true, choices: [choice("approve"), choice("request_changes"), choice("stop")] }))).toBe(false);
+    expect(cardOffersStop(decision({ kind: "plan_approval", hasDiff: true, choices: [choice("approve"), choice("request_changes"), choice("stop")] }))).toBe(false);
+  });
+  it("is true for a failed commit, which keeps its Diff tab and shows both answers", () => {
+    expect(cardOffersStop(decision({ kind: "commit_failure", hasDiff: true, choices: [choice("commit_again"), choice("stop")] }))).toBe(true);
   });
   it("is true when the card lists Stop", () => {
     expect(cardOffersStop(decision({ choices: [choice("retry_step"), choice("stop")] }))).toBe(true);

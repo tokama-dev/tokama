@@ -27,9 +27,12 @@ let stagedPaths: string[] | undefined;
 let topLevels: Map<string, string>;
 /** What the fake `git commit` answers; undefined: it works. */
 let commitError: GitError | undefined;
+/** What the fake `git var GIT_AUTHOR_IDENT` answers; undefined: git knows who commits. */
+let identityError: GitError | undefined;
 /** Branch names the fake git has no local branch for; every other name resolves. */
 let missingBranches: Set<string>;
 beforeEach(() => {
+  identityError = undefined;
   missingBranches = new Set();
   root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-repos-edit-")));
   home = join(root, "tokama-home");
@@ -45,7 +48,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const git: Pick<Git, "worktreeList" | "revParse" | "topLevel" | "branches" | "remoteHead" | "currentRef" | "init" | "addAll" | "diffCachedNumstat" | "commit"> = {
+const git: Pick<Git, "worktreeList" | "revParse" | "topLevel" | "branches" | "remoteHead" | "currentRef" | "init" | "addAll" | "diffCachedNumstat" | "commit" | "identity"> = {
+  identity: async () => (identityError === undefined ? ok(undefined) : err(identityError)),
   branches: async (repo) => (worktrees.has(repo) ? ok(extraBranches.length > 0 ? extraBranches : [worktrees.get(repo)].filter((branch) => branch !== undefined)) : err(gitError)),
   remoteHead: async () => ok(originHead),
   currentRef: async (repo) => {
@@ -113,6 +117,27 @@ describe("addRepo", () => {
     expect(statSync(reposFile()).mode & 0o777).toBe(0o600);
     expect(readdirSync(home)).toEqual(["repos.yaml"]);
     expect(await ids()).toEqual(["orders-api"]);
+  });
+
+  it("adds a repo while git does not know who commits, with a warning that says how to fix it", async () => {
+    const path = repo("orders-api");
+    const WARNING = `git doesn't know who you are. Run git config --global user.name "Your Name" and git config --global user.email "you@example.com" before you start work that commits.`;
+    identityError = { reason: "failed", args: ["var", "GIT_AUTHOR_IDENT"], exitCode: 128, message: "Author identity unknown\n\n*** Please tell me who you are." };
+    expect(await suggestRepo(options(), path)).toMatchObject({ ok: true, value: { problem: undefined, warning: WARNING } });
+    const added = await addRepo(options(), { path });
+    expect(added).toMatchObject({ ok: true, value: { id: "orders-api", warning: WARNING } });
+    expect(await ids()).toEqual(["orders-api"]);
+    // Linux with no domain on the host name: git fails to guess an address.
+    identityError = { reason: "failed", args: [], exitCode: 128, message: "fatal: unable to auto-detect email address (got 'me@nuc.(none)')" };
+    expect(await addRepo(options(), { path: repo("billing-api") })).toMatchObject({ ok: true, value: { warning: expect.stringContaining("git doesn't know who you are") } });
+  });
+
+  it("gives no warning when git knows who commits, or when the check failed for another reason", async () => {
+    const first = await addRepo(options(), { path: repo("orders-api") });
+    expect(first.ok && first.value.warning).toBeUndefined();
+    identityError = { reason: "timed-out", args: [], exitCode: null, message: "" };
+    const second = await addRepo(options(), { path: repo("billing-api") });
+    expect(second.ok && second.value.warning).toBeUndefined();
   });
 
   it("keeps the user's comments, order and format line", async () => {
@@ -513,7 +538,7 @@ describe("first commit", () => {
     expect(await setUpRepo(options(), { path: folder("sub") })).toMatchObject({ ok: false, error: { message: "git can't use this folder: something else" } });
     gitError = { reason: "failed", args: [], exitCode: 128, message: "fatal: not a git repository" };
     commitError = { reason: "failed", args: [], exitCode: 128, message: "Author identity unknown\n\n*** Please tell me who you are." };
-    expect(await setUpRepo(options(), { path: folder("noid") })).toMatchObject({ ok: false, error: { message: expect.stringContaining("user.name and user.email") } });
+    expect(await setUpRepo(options(), { path: folder("noid") })).toMatchObject({ ok: false, error: { message: expect.stringContaining(`git config --global user.name "Your Name"`) } });
   });
 });
 

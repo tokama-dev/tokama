@@ -32,6 +32,9 @@ function makeRepo(tmp: string, name: string, checks: boolean): string {
   }
   git("add", "-A");
   git("commit", "-q", "-m", "first");
+  // The engine's git reads the repo's own config: a bare machine (CI) has no global identity, and Start refuses to commit without one.
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@example.com");
   return folder;
 }
 

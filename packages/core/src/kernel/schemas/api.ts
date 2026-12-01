@@ -30,7 +30,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 49;
+export const API_VERSION = 50;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -468,6 +468,8 @@ export const RepoSuggestionSchema = z.strictObject({
   fallbackFromPackage: z.boolean(),
   /** Why the folder can't be added as it is, in plain words; null when it can. */
   problem: z.string().max(1000).nullable(),
+  /** What to fix before work that commits can start here (git has no author); the folder can be added anyway. Absent when there is nothing to fix. */
+  warning: z.string().max(1000).optional(),
 });
 
 /** The most of a step's output a reply carries, in bytes of UTF-8. */
@@ -532,7 +534,8 @@ export const CommandResultSchemas = {
   stop_item: z.null(),
   finish_item: z.null(),
   accept_git_changes: z.null(),
-  add_repo: z.strictObject({ repo: RepoSummarySchema }),
+  /** `warning`: the repo is added, and this says what to fix before work that commits can start (git has no author). */
+  add_repo: z.strictObject({ repo: RepoSummarySchema, warning: z.string().max(1000).optional() }),
   init_repo: z.strictObject({ gitInit: z.boolean(), ignoreRules: z.number().int().min(0).nullable() }),
   first_commit: z.strictObject({ commit: z.string().max(64), files: z.number().int().min(0) }),
   update_repo: z.strictObject({ repo: RepoSummarySchema }),

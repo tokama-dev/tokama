@@ -117,7 +117,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
             />
           ) : (
             <>
-              {decision.hasDiff === true && decision.proposes !== "no_change" && !full ? (
+              {decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && !full ? (
                 <div className="measure">
                   {said !== undefined && (
                     <div className="measure-side">
@@ -153,6 +153,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               )}
               <NoChangeFacts item={item} decision={decision} />
               {decision.hasDiff === true &&
+                decision.kind === "plan_approval" &&
                 decision.proposes !== "no_change" &&
                 (full ? <FlagsLine change={item.change} label={TEXT.flags} onSelect={onShowFlag} /> : <FlagsBlock change={item.change} selected={selectedFlag} onSelect={(kind) => onShowFlag(kind, true)} />)}
               <DecisionChoices key={decision.id} decision={decision} busy={busy} agent={agent} run={nextRunLine(step)} onChoose={(choice, note) => onChoose(decision, choice, note)} />

@@ -604,6 +604,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
   } else {
     body = (
       <>
+        {!editing && suggestion?.warning !== undefined && <Problem text={suggestion.warning} />}
         {idField}
         {branchField}
         {setupField}

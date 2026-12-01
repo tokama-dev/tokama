@@ -33,3 +33,4 @@ export {
   type TreeChange,
   type WorktreeEntry,
 } from "./git.js";
+export { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage } from "./identity.js";

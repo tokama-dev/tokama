@@ -42,6 +42,7 @@ const QUESTIONS: Readonly<Record<DecisionKind, string>> = {
   outside_change: "Allow this change outside the worktree?",
   after_failure: "The step failed. Retry it, or end the item?",
   run_failure: "The run failed. Retry the step, or stop?",
+  commit_failure: "Couldn't commit. Fix that, then commit again?",
   budget: "The item used its time budget. Continue?",
   tamper: "Files changed after they were checked or approved. How do you want to go on?",
   agent_question: "The agent asks a question. Answer it, or end the item?",
@@ -92,6 +93,9 @@ export function questionOf(open: StoredDecision, workflow: WorkflowRecord | unde
       if (open.setupFailed?.when === "checks") return "Setup failed, so the checks did not run. Run them again?";
       if (open.setupFailed?.when === "start") return `Setup failed before ${workflow?.steps[0]?.name ?? "the first step"} started. Run setup again?`;
       return name === undefined ? QUESTIONS.run_failure : `${name} could not run. Run ${name} again?`;
+    case "commit_failure":
+      // The run loop writes the question as the first line and what to do as the rest.
+      return cut(open.detail?.split("\n")[0], 120) ?? QUESTIONS.commit_failure;
     case "budget":
       // After a Continue the item has used more than one budget, so the question names only the time that is added.
       return workflow?.budget === undefined ? QUESTIONS.budget : `The item used its time budget. Continue for ${workflow.budget.timeMinutes} more min?`;
@@ -378,7 +382,13 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
   const pending = item.steps.findIndex((step) => step.state !== "passed");
   // A failed setup's card has its own rows for what ran and how it ended: only the data-rule sentence is a reason.
   // An agent's question, and "changed nothing", say it in the question already.
-  const why = (open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "")) || open.kind === "agent_question" || open.kind === "nothing_changed" ? undefined : cut(open.detail, 500);
+  // A failed commit's reason is its question; the lines after it say what to do.
+  const why =
+    open.kind === "commit_failure"
+      ? cut(open.detail?.split("\n").slice(1).join(" "), 500)
+      : (open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "")) || open.kind === "agent_question" || open.kind === "nothing_changed"
+        ? undefined
+        : cut(open.detail, 500);
   const stopped = explainStop(item, open, workflow);
   const stepIndex = at ?? (pending >= 0 ? pending : item.steps.length - 1);
   const stored = item.steps.find((step) => step.id === open.stepId);
@@ -393,7 +403,8 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
     askedAt: open.askedAt,
     ...(why !== undefined && { why }),
     // A step that changed no files has nothing to diff; a log from before the count was kept shows the diff of its tree.
-    ...(open.kind === "plan_approval" && open.tree !== undefined && (open.change?.files ?? 1) > 0 && { hasDiff: true }),
+    // A failed commit keeps the Diff tab of the change that was approved.
+    ...((open.kind === "plan_approval" || open.kind === "commit_failure") && open.tree !== undefined && (open.change?.files ?? 1) > 0 && { hasDiff: true }),
     ...(checked !== undefined && { checked }),
     ...(open.kind === "plan_approval" && open.proposes !== undefined && { proposes: open.proposes }),
     ...(open.setupFailed !== undefined && { setupFailed: open.setupFailed }),

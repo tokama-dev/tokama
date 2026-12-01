@@ -323,6 +323,12 @@ export interface Git {
   /** `commit -q --no-verify -m <message>` of the index; returns the new commit id. */
   commit(repo: string, message: string): Promise<GitResult<string>>;
   /**
+   * `var GIT_AUTHOR_IDENT` and `var GIT_COMMITTER_IDENT`: whether git can name who commits in this
+   * repo, with the repo's own, the global and the system config as git reads them. Fails with
+   * git's own text (see `isIdentityMessage`) when it cannot; nothing is written.
+   */
+  identity(repo: string): Promise<GitResult<void>>;
+  /**
    * `commit-tree <tree> -p <parent>... -m <message>`: a commit of exactly `tree` (two parents for a
    * merge commit); returns its id. No ref moves.
    */
@@ -879,6 +885,13 @@ export function createGit(options: GitOptions): Git {
       const committed = await git(repo, ["commit", "-q", "--no-verify", "-m", message]);
       if (!committed.ok) return committed;
       return map(git(repo, ["rev-parse", "--verify", "HEAD"]), trimmed);
+    },
+    async identity(repo) {
+      for (const who of ["GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"]) {
+        const found = await git(repo, ["var", who]);
+        if (!found.ok) return found;
+      }
+      return ok(undefined);
     },
     async commitTree(repo, tree, parent, message) {
       const parents = typeof parent === "string" ? [parent] : [...parent];

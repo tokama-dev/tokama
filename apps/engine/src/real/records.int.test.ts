@@ -611,6 +611,23 @@ describe("toItemRecord", () => {
       expect(labels(record)).toEqual(["Approve and finish", "Change the plan…", "End: no action needed", "Stop"]);
     });
 
+    it("a failed commit says why in its question, what to do as the reason, keeps the diff, and offers Commit again", () => {
+      const choices = [{ id: "commit_again", label: "Commit again" }, { id: "stop", label: "Stop" }];
+      const detail = `Couldn't commit: git doesn't know who you are.\nRun git config --global user.name "Your Name" and git config --global user.email "you@example.com", then choose Commit again.`;
+      const failed = toItemRecord(append(created(), [...START, { type: "step_ended", stepId: FIX, result: "passed" }, { type: "decision_opened", decisionId: DECISION, kind: "commit_failure", choices, detail, tree: TREE }] as never))!;
+      expect(failed).toMatchObject({ state: "needs_you" });
+      expect(failed.decision).toMatchObject({
+        kind: "commit_failure",
+        question: "Couldn't commit: git doesn't know who you are.",
+        why: `Run git config --global user.name "Your Name" and git config --global user.email "you@example.com", then choose Commit again.`,
+        hasDiff: true,
+        choices,
+      });
+      expect(failed.decision!.question).not.toContain("run failed");
+      expect(failed.decision!.stopped).toBeUndefined();
+      expect(parseItemRecord(failed).ok).toBe(true);
+    });
+
     it("a log from before the count was kept shows the diff of its tree, with the same words as a change", () => {
       const record = approval({}, FIX, { tree: TREE });
       expect(record.decision).toMatchObject({ question: "Go on to Review with this change?", hasDiff: true });

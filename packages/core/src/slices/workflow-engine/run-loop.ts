@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
 import { appendTextSync, isThere, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
-import type { DiffEntry, Git, TreeChange } from "../../kernel/git/index.js";
+import { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage, type DiffEntry, type Git, type TreeChange } from "../../kernel/git/index.js";
 import type { AgentRuntime, ToolLimits } from "../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
@@ -293,6 +293,8 @@ const COMMIT_CHECKED = choice("commit_checked_tree", "Commit the checked tree");
 const COMMIT_ANYWAY = choice("commit_anyway", "Commit anyway");
 /** An item with no change of its own, though setup wrote files: they stay out of the commit unless the engineer says so. */
 const INCLUDE_SETUP = choice("include_setup_files", "Include setup's files in the commit");
+/** The answer to a failed commit: the same tree is committed again, and no agent runs. */
+const COMMIT_AGAIN = choice("commit_again", "Commit again");
 const LEAVE_SETUP = choice("leave_setup_files", "Finish with no change");
 
 /**
@@ -359,6 +361,13 @@ function cut(text: string): string {
 export function titleFrom(text: string): string {
   const line = text.split(/\r?\n/).find((l) => l.trim() !== "")?.replace(/[\s\p{Cc}]+/gu, " ").trim() ?? "Untitled";
   return cutText(line, TITLE_MAX);
+}
+
+/** What git has no author for, in words for the engineer: the first line is the question, the rest says what to do. */
+function commitFailureText(message: string): string {
+  if (isIdentityMessage(message)) return `Couldn't commit: ${IDENTITY_UNKNOWN}.\nRun ${IDENTITY_FIX}, then choose Commit again.`;
+  const first = message.split("\n").find((line) => line.trim() !== "")?.replace(/^fatal:\s*/, "").trim() ?? "git failed";
+  return `Couldn't commit: ${cutText(first, 200)}\nFix that, then choose Commit again, or stop.`;
 }
 
 /** A workflow whose picked repo is read-only: its agents get no edit tools, whatever their agent file says, and nothing is committed. The loop works only in the picked repo. */
@@ -700,6 +709,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** A problem outside any attempt (start, setup, before a review, finish). */
   const askRunFailure = (item: StoredItem, text: string, retryLabel = RETRY.label): Next => {
     append(item.id, [decision("run_failure", undefined, [choice(RETRY.id, retryLabel), STOP], text)]);
+    return WAIT;
+  };
+
+  /** The commit failed: the tree stays as it is (the Diff tab keeps showing it), and Commit again tries once more with no agent run. */
+  const askCommitFailure = (item: StoredItem, tree: string, message: string): Next => {
+    append(item.id, [decision("commit_failure", undefined, [COMMIT_AGAIN, STOP], commitFailureText(message), { tree })]);
     return WAIT;
   };
 
@@ -2335,7 +2350,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           const unread = await recordTree(ctx, worktree, withSetup, fail);
           if (unread !== undefined) return unread;
           const included = await commitTree(withSetup);
-          if (!included.ok) return fail(`Cannot commit: ${included.error.message}`);
+          if (!included.ok) return askCommitFailure(item, withSetup, included.error.message);
           return done(included.value);
         }
         if (!treeAnswered(item, withSetup, LEAVE_SETUP.id)) {
@@ -2348,7 +2363,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       append(item.id, [{ type: "item_ended", outcome: "done", detail: "The item made no changes, so there is nothing to commit.", change: { files: 0 } }]);
       return WAIT;
     }
-    if (!commit.ok) return fail(`Cannot commit: ${commit.error.message}`);
+    if (!commit.ok) return askCommitFailure(item, tree, commit.error.message);
     return done(commit.value);
   };
 
@@ -2487,6 +2502,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         return chosen === APPROVE.id ? { kind: "pass", stepId: asked.stepId } : { kind: "attempt", stepId: asked.stepId };
       case "tamper":
         return carryOn();
+      case "commit_failure":
+        // The commit is all that is left: no step runs again, whatever the item's current step is.
+        return { kind: "finish" };
       case "agent_question":
       case "nothing_changed":
         // The reply starts the step's next attempt, which reads the answer from the log.
@@ -2585,7 +2603,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       await ready;
       if (noCommands) return closed();
       if (input.text.trim() === "") return failure("invalid_request", "The item needs a description.");
-      if (deps.repo(input.repoId) === undefined) return failure("not_found", `No repo ${input.repoId}.`);
+      const repo = deps.repo(input.repoId);
+      if (repo === undefined) return failure("not_found", `No repo ${input.repoId}.`);
       const reads = input.reads ?? [];
       if (reads.length > 0) {
         if (input.workflow.uses.repos.picked !== "read") return failure("reads_not_allowed", `${input.workflow.name} cannot read other repos.`);
@@ -2594,6 +2613,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         for (const read of reads) if (deps.repo(read.repoId) === undefined) return failure("read_repo_unknown", `No repo ${read.repoId}.`);
       }
       if (input.commitByItself === true && !offersCommitByItself(input.workflow)) return failure("invalid_request", `${input.workflow.name} has no commit question to skip: its last step does not wait for you.`);
+      // Every workflow that is not read-only commits in finish(), so it needs git to know the author: better to hear it now than after an approval.
+      // This reads the repo's own folder; a setting that only holds in the item's worktree or branch is caught by the commit_failure question instead.
+      if (!readsOnly(input.workflow)) {
+        const who = await git.identity(repo.path);
+        if (!who.ok && isIdentityMessage(who.error.message)) return failure("invalid_request", `${IDENTITY_UNKNOWN}, so ${input.workflow.name} could not commit. Run ${IDENTITY_FIX}, then start it again.`);
+      }
       const workflowVersion = input.workflow.source.kind === "builtin" ? builtinWorkflowVersion(input.workflow.id) : undefined;
       const created = store.create({ workflow: input.commitByItself === true ? withCommitByItself(input.workflow) : input.workflow, ...(input.commitByItself === true && { commitByItself: true }), ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
       if (!created.ok) return failure("invalid_request", created.error.message);
@@ -2632,7 +2657,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const item = store.get(itemId);
       if (item === undefined || item.deleted) return failure("not_found", `No item ${itemId}.`);
       const asked = item.decisions.find((d) => d.id === decisionId);
-      if (asked === undefined || asked.resolved !== undefined || asked.kind !== "plan_approval" || asked.tree === undefined) {
+      if (asked === undefined || asked.resolved !== undefined || (asked.kind !== "plan_approval" && asked.kind !== "commit_failure") || asked.tree === undefined) {
         return failure("stale_decision", `Decision ${decisionId} is not open, or has no change to show.`);
       }
       // A query records nothing: the repo is looked up here, not through contextOf.

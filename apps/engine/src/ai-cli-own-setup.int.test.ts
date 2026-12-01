@@ -101,6 +101,9 @@ describe("set_ai_cli_own_setup in real mode", () => {
     git("init", "-q", "-b", "main");
     git("add", "-A");
     git("commit", "-q", "-m", "seed");
+    // The engine's git reads only the repo's own config here: a bare machine (CI) has no global identity.
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
     writeFileSync(join(home, "repos.yaml"), `format: 1\nrepos:\n  - id: orders-api\n    path: ${repoPath}\n    base_branch: main\n    checks: ["true"]\n`);
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   });
