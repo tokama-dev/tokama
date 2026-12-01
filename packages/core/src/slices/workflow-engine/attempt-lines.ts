@@ -161,6 +161,61 @@ export function commandText(command: string): string {
 type ToolCall = Extract<AgentCallEvent, { type: "tool_call" }>;
 type ToolResult = Extract<AgentCallEvent, { type: "tool_result" }>;
 
+const QUOTED = /"(?:[^"\\]|\\.)*"|'[^']*'/g;
+// `2>&1`, `>&2`, `&>file`: the `&` is no separator.
+// The digit runs are bounded, so a long run of digits stays linear.
+const REDIRECT_AMPERSAND = /\d{0,3}[<>]{1,2}&\d{0,3}-?|&>>?/g;
+const SEPARATORS = /[|;&\n]+/;
+// Words that come before the program of a part: shell keywords, function braces and wrappers.
+const SKIPPED_WORDS = new Set(["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "{", "}", "!", "sudo", "env", "time", "command", "exec", "nohup", "nice", "timeout", "xargs"]);
+// A function head (`q(){`, `q()`), a variable assignment, a flag or a number (`timeout 30`, `xargs -I{}`) before the program.
+const SKIPPED_TOKEN = /^(?:[\w-]+\(\)\{?|[A-Za-z_]\w*=.*|-.*|\d+[smhd]?)$/;
+const ERRNO_LINE = /^([\w.+-]+): .*: (?:No such file or directory|Permission denied|Not a directory|Is a directory|Operation not permitted)\s*$/;
+const SHELL_NOT_FOUND = /^(?:ba|z|da|k)?sh: (?:command not found: |.*: command not found\s*$)/;
+
+/** The parts of a command outside quotes (split at `|`, `;`, `&`, a new line), and the program each one runs. */
+function commandParts(command: string): { count: number; programs: Set<string> } {
+  const inner = SHELL_WRAPPER.exec(command.trim())?.[2] ?? command;
+  const parts = inner.replace(QUOTED, "").replace(REDIRECT_AMPERSAND, "").split(SEPARATORS).filter((part) => part.trim() !== "");
+  const programs = new Set<string>();
+  for (const part of parts) {
+    const word = part
+      .trim()
+      .split(/\s+/)
+      .map((token) => token.replace(/^[({!]+|^\$\(/, ""))
+      .find((token) => token !== "" && !SKIPPED_WORDS.has(token) && !SKIPPED_TOKEN.test(token));
+    if (word !== undefined) programs.add(word.slice(word.lastIndexOf("/") + 1));
+  }
+  return { count: parts.length, programs };
+}
+
+/** Whether a line of output is the error line of a program the command ran. Each marker belongs to its program. */
+function isErrorLine(line: string, programs: ReadonlySet<string>): boolean {
+  const runs = (...names: string[]) => names.some((name) => programs.has(name));
+  if (SHELL_NOT_FOUND.test(line)) return true;
+  if (/^ERROR: /.test(line)) return runs("az", "gcloud");
+  if (/^fatal: /.test(line)) return runs("git");
+  if (/^Traceback \(most recent call last\)/.test(line)) return runs("python", "python3", "pip", "az");
+  if (/^curl: \(\d+\)/.test(line)) return runs("curl");
+  const errno = ERRNO_LINE.exec(line);
+  return errno !== null && programs.has(errno[1] ?? "");
+}
+
+/**
+ * Whether a command failed, the one rule for the log's lines and for what the attempt ran. Its
+ * exit code or the CLI's error flag says so. A command of several parts (`a | b`, `a; b`, `a && b`,
+ * `a || b`) ends with the exit code of its last part, so a part that failed can leave 0: there the
+ * output decides, when a line of it is the error line of a program the command runs. A `|` inside
+ * quotes (a grep pattern, a query) is no part. Both CLIs hand over stdout and stderr as one text.
+ */
+export function commandFailed(command: string, result: Pick<ToolResult, "isError" | "exitCode" | "output">): boolean {
+  if (result.isError === true || (result.exitCode !== undefined && result.exitCode !== 0)) return true;
+  if (result.output === undefined) return false;
+  const { count, programs } = commandParts(command);
+  if (count < 2) return false;
+  return result.output.split("\n").some((line) => isErrorLine(line.trim(), programs));
+}
+
 /** The files an edit call changes, as the runtime recorded them: relative paths, `outside:<hash>` for the rest. */
 function editedPaths(call: ToolCall): string[] {
   const changes = call.input["changes"];
@@ -179,20 +234,21 @@ export interface AgentLines {
 export function createAgentLines(log: Pick<LineLog, "add">, now: () => number): AgentLines {
   // `edits`: the files of an edit call. They are written when the call ends without failing, so a
   // failed edit (the text to replace was not found) is no changed file and has no Diff link.
-  const running = new Map<string, { readonly seq: number; readonly startedAt: number; readonly name: string; readonly command: boolean; readonly edits?: readonly string[] }>();
+  const running = new Map<string, { readonly seq: number; readonly startedAt: number; readonly name: string; readonly command?: string; readonly edits?: readonly string[] }>();
 
   const call = (event: ToolCall) => {
     if (event.kind === "command") {
       const at = now();
-      const seq = log.add({ by: "agent", kind: "run", text: commandText(toolSubject(event.input) ?? event.name) }, at);
-      running.set(event.id, { seq, startedAt: at, name: event.name, command: true });
+      const command = toolSubject(event.input) ?? event.name;
+      const seq = log.add({ by: "agent", kind: "run", text: commandText(command) }, at);
+      running.set(event.id, { seq, startedAt: at, name: event.name, command });
       return;
     }
     if (event.kind === "edit") {
-      running.set(event.id, { seq: 0, startedAt: now(), name: event.name, command: false, edits: editedPaths(event) });
+      running.set(event.id, { seq: 0, startedAt: now(), name: event.name, edits: editedPaths(event) });
       return;
     }
-    running.set(event.id, { seq: 0, startedAt: now(), name: event.name, command: false });
+    running.set(event.id, { seq: 0, startedAt: now(), name: event.name });
     const subject = toolSubject(event.input);
     const path = subject === undefined ? undefined : OUTSIDE.test(subject) ? OUTSIDE_WORDS : subject;
     if (READ_TOOLS.has(event.name)) return void log.add({ by: "agent", kind: "read", text: path ?? event.name });
@@ -210,8 +266,8 @@ export function createAgentLines(log: Pick<LineLog, "add">, now: () => number): 
     running.delete(event.id);
     if (started === undefined) return;
     const durationMs = Math.max(0, now() - started.startedAt);
-    const failed = event.isError === true || (event.exitCode !== undefined && event.exitCode !== 0);
-    if (started.command) {
+    if (started.command !== undefined) {
+      const failed = commandFailed(started.command, event);
       log.add({
         by: "agent",
         kind: failed ? "error" : "run_end",
@@ -223,7 +279,7 @@ export function createAgentLines(log: Pick<LineLog, "add">, now: () => number): 
       });
       return;
     }
-    if (failed) return void log.add({ by: "agent", kind: "error", text: `${started.name} failed${event.output === undefined ? "" : `\n${event.output}`}` });
+    if (commandFailed("", event)) return void log.add({ by: "agent", kind: "error", text: `${started.name} failed${event.output === undefined ? "" : `\n${event.output}`}` });
     for (const path of started.edits ?? []) {
       const outside = OUTSIDE.test(path);
       log.add({ by: "agent", kind: "edit", text: outside ? OUTSIDE_WORDS : path, ...(!outside && { ref: { tab: "diff" as const, path } }) });

@@ -31,6 +31,17 @@ describe("createStreamParser: a read-only call", () => {
   });
 });
 
+describe("createStreamParser: a piped command whose first part failed", () => {
+  it("hands over exit code 0 and the error text of stderr in the output, which the log's failure rule reads", () => {
+    const item = { id: "item_7", type: "command_execution", command: "/bin/zsh -c 'cat missing.txt | head -5'" };
+    const { events } = parse([
+      JSON.stringify({ type: "item.started", item: { ...item, aggregated_output: "", exit_code: null, status: "in_progress" } }),
+      JSON.stringify({ type: "item.completed", item: { ...item, aggregated_output: "cat: missing.txt: No such file or directory\n", exit_code: 0, status: "completed" } }),
+    ]);
+    expect(events.at(-1)).toEqual({ type: "tool_result", id: "item_7", isError: false, exitCode: 0, output: "cat: missing.txt: No such file or directory" });
+  });
+});
+
 describe("createStreamParser: an editing call", () => {
   const { events } = parse(fixture("edit"));
 

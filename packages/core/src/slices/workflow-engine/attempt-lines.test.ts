@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type AgentCallEvent, type DecisionId, type ItemEventBody, type LogLine, MAX_ATTEMPT_LINES, type StepId } from "../../kernel/schemas/index.js";
-import { commandText, createAgentLines, createLineLog, type EventContext, type LineInput, linesForEvent, readLines, secondsText } from "./attempt-lines.js";
+import { commandFailed, commandText, createAgentLines, createLineLog, type EventContext, type LineInput, linesForEvent, readLines, secondsText } from "./attempt-lines.js";
 
 let dir: string;
 let now: number;
@@ -111,6 +111,90 @@ describe("the agent's lines from what an agent CLI's parser gives", () => {
   });
 });
 
+describe("a failed command, by one rule for the lines and for what the attempt ran", () => {
+  // The shapes the parsers give for a piped command that exited 0: Claude Code (`is_error: false`, no
+  // exit code line) and Codex CLI (`exit_code: 0`, status completed).
+  const piped = (command: string, output: string, via: "claude" | "codex"): AgentCallEvent[] => [
+    { type: "tool_call", id: "p", name: via === "claude" ? "Bash" : "command", kind: "command", input: { command: via === "claude" ? command : `/bin/zsh -c '${command}'` } },
+    { type: "tool_result", id: "p", isError: false, exitCode: 0, output },
+  ];
+  const ranOf = (events: readonly AgentCallEvent[]) => {
+    const log = open();
+    const lines = createAgentLines(log, () => now);
+    for (const event of events) lines.event(event);
+    return { kinds: saved().map((line) => line.kind), ran: log.ran() };
+  };
+
+  it.each([
+    ["claude", "cat missing.txt | head -5", "cat: missing.txt: No such file or directory"],
+    ["codex", "cat missing.txt | head -5", "cat: missing.txt: No such file or directory\n"],
+    ["claude", "curl -sS https://example.invalid/x | jq .", "curl: (6) Could not resolve host: example.invalid"],
+    ["codex", "kubectl get pods 2>&1 | tail -3", "zsh: command not found: kubectl"],
+    ["claude", "az group list 2>&1 | head", "ERROR: Please run 'az login' to setup account."],
+  ] as const)("counts a piped command that exited 0 but wrote an error (%s: %s)", (via, command, output) => {
+    const { kinds, ran } = ranOf(piped(command, output, via));
+    expect(kinds).toEqual(["run", "error"]);
+    expect(ran).toEqual({ commands: 1, files: 0, questions: 0, errors: 1 });
+  });
+
+  it.each([
+    ["claude", "az account show 2>&1; echo ---; ls", "ERROR: Please run 'az login' to setup account."],
+    ["codex", "cat missing.txt; echo done", "cat: missing.txt: No such file or directory\ndone"],
+    ["claude", "cat missing.txt || true", "cat: missing.txt: No such file or directory"],
+    ["claude", "cd orders-api && git status && pnpm test", "fatal: not a git repository"],
+    ["claude", "python3 job.py 2>&1 | tail -5", "Traceback (most recent call last):\n  File \"job.py\", line 1"],
+  ] as const)("counts a chain that exited 0 but wrote an error (%s: %s)", (via, command, output) => {
+    expect(ranOf(piped(command, output, via)).ran.errors).toBe(1);
+  });
+
+  it.each([
+    ["for b in main dev; do git show $b:x.ts | head -3; done", "fatal: path 'x.ts' does not exist in 'main'"],
+    ["if true; then az account show 2>&1 | head -3; fi", "ERROR: Please run 'az login' to setup account."],
+    ["q(){ az monitor query \"$1\" 2>&1 | head; }; q orders", "ERROR: Please run 'az login' to setup account."],
+    ["timeout 30 az account show 2>&1 | head -3", "ERROR: Please run 'az login' to setup account."],
+    ["ls *.txt | xargs cat", "cat: b.txt: No such file or directory"],
+    ["env LANG=C nice -n 5 cat missing.txt | head", "cat: missing.txt: No such file or directory"],
+  ])("finds the program inside loops, ifs, function bodies and wrappers (%s)", (command, output) => {
+    expect(commandFailed(command, { isError: false, exitCode: 0, output })).toBe(true);
+  });
+
+  it("stays fast on a very long run of digits or redirect signs", () => {
+    const started = performance.now();
+    expect(commandFailed(`echo ${"1".repeat(60_000)} | cat`, { exitCode: 0, output: "ok" })).toBe(false);
+    expect(commandFailed(`echo ${">".repeat(60_000)} | cat`, { exitCode: 0, output: "ok" })).toBe(false);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  // Each command did its work and wrote words that look like an error: log lines, query rows, files.
+  it.each([
+    ["grep -hE \"error|fatal\" logs/app.log", "error: connection reset by peer"],
+    ["cat logs/app.log | tail -3", "ERROR:root:order 12 failed"],
+    ["az monitor app-insights query --analytics-query \"exceptions | project outerMessage | take 3\" -o tsv", "Error: Network Error"],
+    ["grep -h open logs/app.log | head -2", "open: orders.db: No such file or directory"],
+    ["cat chart/values.yaml | head -4", "  error: ignore"],
+    ["grep -rh Traceback docs | head -1", "Traceback (most recent call last):"],
+    ["git log --format=%s | head -2", "error: handle a missing order"],
+    ["cat logs/app.log | head -2", "ERROR: payment declined"],
+    ["cat notes.txt; echo done", "curl: (6) is the text of a note"],
+  ])("does not count a command whose output only contains error words (%s)", (command, output) => {
+    expect(commandFailed(command, { isError: false, exitCode: 0, output })).toBe(false);
+  });
+
+  it("does not count a command whose output is fine, or a single command that wrote the same words", () => {
+    expect(ranOf(piped("git log --oneline | head -3", "a1b2c3 fix the thing\n", "claude")).ran.errors).toBe(0);
+    expect(ranOf(piped("grep -rn TODO src | wc -l", "0", "codex")).ran.errors).toBe(0);
+    expect(ranOf(piped("a || b", "cat: x: No such file or directory", "claude")).ran.errors).toBe(0);
+    expect(ranOf(piped("cat missing.txt", "cat: missing.txt: No such file or directory", "claude")).ran.errors).toBe(0);
+  });
+
+  it("counts a command by its exit code or the CLI's error flag, piped or not, as before", () => {
+    expect(commandFailed("a | b", { exitCode: 1 })).toBe(true);
+    expect(commandFailed("pnpm test", { exitCode: null })).toBe(true);
+    expect(commandFailed("pnpm test", { isError: true })).toBe(true);
+    expect(commandFailed("pnpm test", { exitCode: 0, output: "ok" })).toBe(false);
+  });
+});
+
 describe("a line log", () => {
   it("numbers lines from 1, tells the engine after each one, and counts what ran", () => {
     const told: number[] = [];
@@ -178,6 +262,7 @@ describe("commandText", () => {
     expect(commandText("/bin/zsh -c 'pnpm test'")).toBe("pnpm test");
     expect(commandText('bash -lc "cat /etc/passwd"')).toBe("cat <outside path>");
     expect(commandText("pnpm test ./src")).toBe("pnpm test ./src");
+    expect(commandText("/bin/zsh -c 'curl -sS https://example.com -o /dev/null'")).toBe("curl -sS https://example.com -o /dev/null");
   });
 });
 

@@ -39,14 +39,19 @@ export function toolSubject(input: ToolCall["input"]): string | undefined {
   return known ?? Object.values(input).find((value): value is string => typeof value === "string");
 }
 
+// A device file (`/dev/null`, `/dev/stdin`, `/dev/fd/3`) says nothing about the machine. Any other
+// path below `/dev/` (`/dev/shm/<name>`) can hold names of the user's choice.
+const DEVICE_PATH = /^\/dev\/(?:null|zero|stdin|stdout|stderr|tty|random|urandom|fd\/\d+)$/;
+
 /**
  * A command with every path that starts at `/` or `~` left out: the runtime already wrote the
  * worktree as `.` and the home folder as `~`, so what is left points outside the worktree.
+ * Device files stay.
  */
 export function redactPaths(command: string): string {
   // After a space, quote, `=`, `(`, `<`, `>`, `,` or `:`, or straight after a short flag (`-C/x`);
   // not the `//` of a URL.
-  return command.replace(/(^|[\s"'=(<>,:]|(?:^|\s)-[A-Za-z])(?:~|\/(?!\/))[^\s"'`;|&)<>,]*/g, "$1<outside path>");
+  return command.replace(/(^|[\s"'=(<>,:]|(?:^|\s)-[A-Za-z])((?:~|\/(?!\/))[^\s"'`;|&)<>,]*)/g, (match, lead: string, path: string) => (DEVICE_PATH.test(path) ? match : `${lead}<outside path>`));
 }
 
 /** One line, no control characters, at most `MAX_ACTIVITY_LABEL_CHARS`: the end stays, since it names the file. */

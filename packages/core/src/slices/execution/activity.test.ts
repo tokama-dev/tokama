@@ -38,6 +38,14 @@ describe("activity words", () => {
     expect(redactPaths("cat</x/y >/x/z a,/x/w cp a.ts:/x/v tar -C/x/u")).toBe("cat<<outside path> ><outside path> a,<outside path> cp a.ts:<outside path> tar -C<outside path>");
   });
 
+  it("keeps device files as they are, and still leaves out a path that only starts like one", () => {
+    expect(redactPaths("curl -sS https://example.com -o /dev/null 2>/dev/null")).toBe("curl -sS https://example.com -o /dev/null 2>/dev/null");
+    expect(redactPaths("cat < /dev/stdin | tee /dev/stderr >/dev/fd/3")).toBe("cat < /dev/stdin | tee /dev/stderr >/dev/fd/3");
+    expect(redactPaths("cat /devops/key /dev/../etc/passwd /dev")).toBe("cat <outside path> <outside path> <outside path>");
+    expect(redactPaths("cat /dev/null /etc/hosts")).toBe("cat /dev/null <outside path>");
+    expect(redactPaths("tee /dev/shm/orders-export /dev/zero /dev/tty /dev/urandom /dev/fd/x")).toBe("tee <outside path> /dev/zero /dev/tty /dev/urandom <outside path>");
+  });
+
   it("keeps a label on one line, without control characters, and keeps its end when it is too long", () => {
     expect(labelText("pnpm\ttest\n\u001b[31mred‮")).toBe("pnpm test [31mred");
     const long = labelText(`running ${"a".repeat(300)} file.ts`);
