@@ -38,8 +38,8 @@ describe("the words of a flag", () => {
     expect(flagCount(flag("new_packages", 1))).toBe("1 package");
   });
 
-  it("marks only the five flags the engine rates as raising the risk", () => {
-    expect(KINDS.filter(raisesRisk).sort()).toEqual(["checks_off", "ci", "git_attributes", "new_packages", "tests_deleted"]);
+  it("marks only the six flags the engine rates as raising the risk", () => {
+    expect(KINDS.filter(raisesRisk).sort()).toEqual(["checks_off", "ci", "git_attributes", "new_packages", "tests_deleted", "tests_skipped"]);
     expect(flagLabel("git_attributes")).toBe("Git attributes changed");
   });
 
@@ -91,6 +91,7 @@ describe("the risk phrase", () => {
     expect(raisingText({ flags: [flag("checks_off", 2), flag("new_packages", 1), flag("tests_edited")] })).toBe("checks switched off and a new package");
     expect(raisingText({ flags: [flag("new_packages", 2), flag("ci"), flag("tests_deleted")] })).toBe("new packages, CI files changed, and tests deleted");
     expect(raisingText({ flags: [flag("git_attributes")] })).toBe("Git attributes changed");
+    expect(raisingText({ flags: [flag("tests_skipped", 2)] })).toBe("tests skipped");
   });
 
   it("falls back to a plain phrase when no flag raises the risk", () => {

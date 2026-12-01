@@ -18,7 +18,7 @@ import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
 import { ASK_ID } from "../newwork/needs.js";
-import { type FetchWords, followUpText, hasFindings, type LinesWords, type ResultRow, type SaidWords, resultView } from "./result-view.js";
+import { type FetchWords, followUpText, hasFindings, type LinesWords, type ResultRow, type ReviewerWords, type SaidWords, resultView } from "./result-view.js";
 import { FindingsParts } from "./SaidNotes.js";
 import { useStepOutput } from "./StepOutput.js";
 
@@ -27,6 +27,7 @@ const TEXT = {
   measured: "Tokama measured",
   addChecks: "Add checks in Settings › Repos",
   says: (agent: string, scope: SaidWords["scope"]) => `${agent} says${scope === "whole" ? " · the whole change" : scope === "last_run" ? " · about its last run" : ""}`,
+  reviewerSays: (agent: string) => `${agent} says`,
   said: (agent: string) => `${agent} said: `,
   firstLines: (agent: string) => `First lines of ${agent}'s output`,
   readMore: (size: string) => `Read more · ${size} →`,
@@ -66,7 +67,7 @@ export interface ResultCardProps {
 }
 
 export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onOpenLog, onAddChecks, onStartFrom }: ResultCardProps) {
-  const { failure, failureMark, words, rows, heading } = resultView(item, setup);
+  const { failure, failureMark, words, reviewer, rows, heading } = resultView(item, setup);
   // The item's one filled button is Finish while it is offered; the write-up button is then plain.
   // Without a commit only Discard is offered, and that is never the item's main action.
   const offered = finishView(item, setup);
@@ -98,6 +99,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
         {failure === undefined && words?.kind === "said" && <Said words={words} reads={item.reads} filled={!finishOffered} answer={answer} onReadMore={onReadMore} onRead={onRead} onStartFrom={startFrom} />}
         {failure === undefined && words?.kind === "lines" && <Lines words={words} onReadMore={onReadMore} />}
         {failure === undefined && words?.kind === "fetch" && <FetchedLines bridge={bridge} itemId={item.id} words={words} onReadMore={onReadMore} />}
+        {reviewer !== undefined && <ReviewerSays words={reviewer} onReadMore={onReadMore} />}
       </div>
       {rows.length > 0 && (
         <div className="rc-side">
@@ -171,6 +173,31 @@ function Said({
         </Button>
       )}
     </>
+  );
+}
+
+/** The Reviewer's headline and points, after the Builder's words. */
+function ReviewerSays({ words, onReadMore }: { readonly words: ReviewerWords; readonly onReadMore: (stepIndex: number) => void }) {
+  return (
+    <div className="rc-reviewer">
+      <p className="rc-who">{TEXT.reviewerSays(words.agent)}</p>
+      <p className="rc-headline">
+        <Inline text={words.headline} />
+      </p>
+      <ul className="rc-points">
+        {words.points.map((point, index) => (
+          <li key={index}>
+            <Inline text={point} />
+          </li>
+        ))}
+      </ul>
+      {words.morePoints > 0 && <p className="rc-who">{TEXT.morePoints(words.morePoints)}</p>}
+      {words.more !== undefined && (
+        <Button variant="link" className="rc-action" onClick={() => onReadMore(words.stepIndex)}>
+          {TEXT.readMore(words.more)}
+        </Button>
+      )}
+    </div>
   );
 }
 

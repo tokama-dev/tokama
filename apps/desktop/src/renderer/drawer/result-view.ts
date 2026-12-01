@@ -8,7 +8,7 @@ import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { checkAttempts, checksOf, failureLine, stoppedLine } from "../../shared/item-facts.js";
 import { openedText, shortCommit } from "../../shared/item-reads.js";
 import { answeredNoChange, readTag, saidOf } from "../../shared/item-said.js";
-import { type FindingsView, followUp, leadingFindings } from "../../shared/said-summary.js";
+import { type FindingsView, followUp, leadingFindings, pointCount } from "../../shared/said-summary.js";
 import { changeText, RISK_MARKS, riskWords, touchesText } from "../../shared/risk-words.js";
 import { agentInfo } from "../agent/agent-info.js";
 import { backendOf } from "../brand/backends/index.js";
@@ -88,12 +88,26 @@ export interface FetchWords {
 
 export type ResultWords = SaidWords | LinesWords | FetchWords;
 
+/** What the Reviewer said in its own words, for a Reviewer that wrote points: shown after the Builder's words. */
+export interface ReviewerWords {
+  readonly agent: string;
+  readonly stepIndex: number;
+  readonly headline: string;
+  readonly points: readonly string[];
+  /** Points the Reviewer wrote past the ones carried. */
+  readonly morePoints: number;
+  /** The size of the whole review ("1.2 KB") when there is more than the card shows. */
+  readonly more: string | undefined;
+}
+
 export interface ResultView {
   /** Why an item that did not finish stopped, in Tokama's words: "Stopped at Build, step 2 of 3: pnpm test failed 3 times". */
   readonly failure: string | undefined;
   /** The mark in front of `failure`: ✕ for a failed item, ■ for one the engineer stopped. */
   readonly failureMark: Mark;
   readonly words: ResultWords | undefined;
+  /** The last Reviewer's headline and points; undefined when no Reviewer ran or it wrote no points. */
+  readonly reviewer?: ReviewerWords | undefined;
   readonly rows: readonly ResultRow[];
   /** The card's heading when it is not "Result": "Done · no change needed". */
   readonly heading?: string;
@@ -139,6 +153,16 @@ function wordsOf(item: ItemRecord, setup: Setup | undefined): ResultWords | unde
   }
   const step = outputStep(item);
   return step === undefined ? undefined : { kind: "fetch", agent: stepAgent(item.steps[step.stepIndex]!, agents).name, ...step };
+}
+
+/** The words of the last Reviewer step's last verdict, only when it wrote points: a review with a headline alone is the Reviewed row's business. */
+function reviewerWordsOf(item: ItemRecord, setup: Setup | undefined): ReviewerWords | undefined {
+  const stepIndex = item.steps.findLastIndex(isReviewer);
+  const step = item.steps[stepIndex];
+  const said = step?.attempts?.findLast((attempt) => attempt.result !== undefined && attempt.result !== "run_failed")?.said;
+  if (step === undefined || said === undefined || pointCount(said) === 0) return undefined;
+  const agent = stepAgent(step, setup?.agents ?? []).name;
+  return { agent, stepIndex, headline: said.headline, points: said.points, morePoints: said.morePoints, more: said.bodyBytes > 0 ? bytesText(said.bodyBytes) : undefined };
 }
 
 function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boolean): ResultRow | undefined {
@@ -317,11 +341,14 @@ export function resultView(item: ItemRecord, setup: Setup | undefined): ResultVi
   const stopped = item.state === "stopped";
   const failure = item.state === "done" ? undefined : stopped ? stoppedLine(item) : failureLine(item);
   const words = wordsOf(item, setup);
+  // With no worker step that said anything, the Reviewer's words stand for the item already: they are not shown twice.
+  const reviewer = failure === undefined ? reviewerWordsOf(item, setup) : undefined;
   return {
     failure,
     failureMark: stopped ? markOf("stopped") : MARKS.fail,
     // What an item that did not finish says is what its agent wrote, not the first lines of its output.
     words: failure !== undefined && !(words?.kind === "said") ? undefined : words,
+    reviewer: reviewer !== undefined && words?.kind === "said" && words.stepIndex === reviewer.stepIndex ? undefined : reviewer,
     rows: [readRow(item), checkedRow(item, setup, described), reviewedRow(item, setup, described), changedRow(item, described), sentRow(item, setup), riskRow(item)].filter((row) => row !== undefined),
   };
 }

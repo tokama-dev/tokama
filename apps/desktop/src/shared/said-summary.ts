@@ -26,17 +26,22 @@ export interface ReviewView {
   readonly firstWhere: string | undefined;
 }
 
+/** How many points the agent wrote under its headline; the lines after the first line of a reply with no headline are not points. */
+export const pointCount = (said: Pick<Said, "source" | "points" | "morePoints"> | undefined): number => (said === undefined || said.source !== "headline" ? 0 : said.points.length + said.morePoints);
+
 /**
  * The review as the screens draw it. Undefined for a record from before the lines existed, and for
- * an attempt with no verdict: those keep today's drawing, from the output's own summary.
+ * an attempt with no verdict: those keep today's drawing, from the output's own summary. An
+ * approval that carries points says how many; "nothing to fix" only when it carries none.
  */
-export function reviewView(review: ReviewSaid | undefined, verdict: Verdict | undefined): ReviewView | undefined {
+export function reviewView(review: ReviewSaid | undefined, verdict: Verdict | undefined, points = 0): ReviewView | undefined {
   if (review === undefined || verdict === undefined) return undefined;
   const count = review.mustFix.length + review.moreMustFix;
   const must = count > 0;
+  const approved = points > 0 ? `Approved · ${points} ${points === 1 ? "point" : "points"}` : "Approved · nothing to fix";
   return {
     verdict,
-    head: must ? `Changes needed · ${count} must-fix` : verdict === "approve" ? "Approved · nothing to fix" : "Changes needed",
+    head: must ? `Changes needed · ${count} must-fix` : verdict === "approve" ? approved : "Changes needed",
     tone: must || verdict === "changes" ? "changes" : "approved",
     rows: review.mustFix,
     more: review.moreMustFix,

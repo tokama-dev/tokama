@@ -54,19 +54,19 @@ describe("risk: high, one rule at a time", () => {
     expect(rate({ lastAttempt: true }).level).toBe("low");
   });
 
-  it("flagged_no_review: checks switched off, tests deleted, new packages, CI or Git attributes changed, with no second agent", () => {
-    for (const kind of ["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes"] as const) {
-      const change: ChangeSummary = { ...small, flags: [{ kind, count: 1, paths: ["a"], more: 0 }] };
-      expect(rate({ change, secondReview: false })).toEqual({ level: "high", reasons: ["flagged_no_review"] });
-      expect(rate({ change }).level).toBe("low");
-    }
+  it.each(["checks_off", "tests_deleted", "new_packages", "ci", "git_attributes", "tests_skipped"] as const)("%s raises the risk with no second agent (flagged_no_review) and stays high after one approved (flagged_reviewed)", (kind) => {
+    const change: ChangeSummary = { ...small, flags: [{ kind, count: 1, paths: ["a"], more: 0 }] };
+    expect(rate({ change, secondReview: false })).toEqual({ level: "high", reasons: ["flagged_no_review"] });
+    expect(rate({ change })).toEqual({ level: "high", reasons: ["flagged_reviewed"] });
   });
 
-  it("flagged_no_review: the other flags, and a change with no flags, do not raise the risk", () => {
-    const others = ["tests_skipped", "deps_manifest_only", "deps_lockfile_only", "deps", "tests_edited", "snapshots", "test_config", "tokama_files", "migrations", "infrastructure", "secrets", "sign_in", "outside_plan"] as const;
+  it("flagged_reviewed: the other flags, and a change with no flags, do not raise the risk, reviewed or not", () => {
+    const others = ["deps_manifest_only", "deps_lockfile_only", "deps", "tests_edited", "snapshots", "test_config", "tokama_files", "migrations", "infrastructure", "secrets", "sign_in", "outside_plan"] as const;
     const change: ChangeSummary = { ...small, flags: others.map((kind) => ({ kind, count: 1, paths: ["a"], more: 0 })) };
-    expect(rate({ change, secondReview: false }).level).toBe("low");
-    expect(rate({ change: { ...small, flags: [] }, secondReview: false }).level).toBe("low");
+    for (const secondReview of [false, true]) {
+      expect(rate({ change, secondReview }).level).toBe("low");
+      expect(rate({ change: { ...small, flags: [] }, secondReview }).level).toBe("low");
+    }
   });
 
   it("very_large: more than 30 files or more than 800 lines, reviewed or not", () => {

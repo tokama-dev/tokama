@@ -28,6 +28,14 @@
   overflow-wrap: anywhere;
 }
 
+.sn-points {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--text-2);
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
 .sn-grey {
   margin: 0;
   color: var(--muted);

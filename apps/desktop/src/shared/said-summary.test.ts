@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvedWithMustLine, findingsView, FOLLOW_UP_LIMIT, followUp, reviewView, verdictOf } from "./said-summary.js";
+import { approvedWithMustLine, findingsView, FOLLOW_UP_LIMIT, followUp, pointCount, reviewView, verdictOf } from "./said-summary.js";
 
 const two = { mustFix: [{ where: "src/weather.js:41", what: "the timeout is never cleared" }, { where: "test/weather.test.js", what: "no test for the fallback" }], moreMustFix: 0 };
 const none = { mustFix: [], moreMustFix: 0 };
@@ -40,6 +40,18 @@ describe("reviewView", () => {
     expect(reviewView(two, "approve")).toMatchObject({ head: "Changes needed · 2 must-fix", tone: "changes", approvedWithMust: true, notesOpen: false });
     expect(approvedWithMustLine("Finish")).toBe("The verdict line said approve, so Finish went on.");
     expect(approvedWithMustLine("Build")).toBe("The verdict line said approve, so Build went on.");
+  });
+
+  it("an approve that carries points says how many; must-fix lines and changes ignore them", () => {
+    expect(reviewView(none, "approve", 1)).toMatchObject({ head: "Approved · 1 point", tone: "approved" });
+    expect(reviewView(none, "approve", 3)).toMatchObject({ head: "Approved · 3 points" });
+    expect(reviewView(two, "approve", 3)).toMatchObject({ head: "Changes needed · 2 must-fix" });
+    expect(reviewView(none, "changes", 3)).toMatchObject({ head: "Changes needed" });
+  });
+
+  it("counts points only under a headline", () => {    expect(pointCount({ source: "headline", points: ["a", "b"], morePoints: 1 })).toBe(3);
+    expect(pointCount({ source: "first_lines", points: ["a", "b"], morePoints: 0 })).toBe(0);
+    expect(pointCount(undefined)).toBe(0);
   });
 
   it("changes without must-fix lines: no count, and the notes start open", () => {

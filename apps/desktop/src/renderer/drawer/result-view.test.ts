@@ -29,6 +29,34 @@ const item = (steps: object[], over: Record<string, unknown> = {}): ItemRecord =
     ...over,
   }) as unknown as ItemRecord;
 
+const reviewedWith = (words: object) => ({ ...review, attempts: [attempt({ said: said({ headline: "Approved, with two things to watch.", ...words }) })] });
+
+describe("Reviewer says", () => {
+  it("carries the last Reviewer's headline and points", () => {
+    const view = resultView(item([plan, build, checks, reviewedWith({ points: ["No upper bound on retries."], morePoints: 2, bodyBytes: 900 })]), setup);
+    expect(view.reviewer).toEqual({ agent: "Reviewer", stepIndex: 3, headline: "Approved, with two things to watch.", points: ["No upper bound on retries."], morePoints: 2, more: "900 B" });
+  });
+
+  it("is absent when the Reviewer wrote no points, or its lines are not points", () => {
+    expect(resultView(item([plan, build, checks, reviewedWith({})]), setup).reviewer).toBeUndefined();
+    expect(resultView(item([plan, build, checks, reviewedWith({ source: "first_lines", points: ["a line"] })]), setup).reviewer).toBeUndefined();
+    expect(resultView(item([plan, build, checks, review]), setup).reviewer).toBeUndefined();
+    expect(resultView(item([plan, build, checks]), setup).reviewer).toBeUndefined();
+  });
+
+  it("is not shown twice when it is the only step that said anything", () => {
+    const silent = { ...build, attempts: [attempt()] };
+    const view = resultView(item([plan, silent, checks, reviewedWith({ points: ["x"] })]), setup);
+    expect(view.words).toMatchObject({ kind: "said", agent: "Reviewer" });
+    expect(view.reviewer).toBeUndefined();
+  });
+
+  it("is absent on an item that did not finish: the card says where it stopped", () => {
+    const failed = item([plan, build, checks, reviewedWith({ points: ["x"] })], { state: "failed", outcome: undefined });
+    expect(resultView(failed, setup).reviewer).toBeUndefined();
+  });
+});
+
 const rowsOf = (record: ItemRecord) => resultView(record, setup).rows.map((row) => [row.key, row.mark?.symbol ?? "", row.text, row.detail ?? ""]);
 
 describe("the facts of a done item", () => {

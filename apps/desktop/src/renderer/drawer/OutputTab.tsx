@@ -7,7 +7,7 @@ import type { ItemRecord, OutputSummary, Said, Setup, StepRecord } from "@tokama
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { leadingPlan, planView, previousPlan } from "../../shared/plan-summary.js";
-import { reviewView, verdictOf } from "../../shared/said-summary.js";
+import { pointCount, reviewView, verdictOf } from "../../shared/said-summary.js";
 import { FullPlan, PlanHeadline, PlanParts } from "./PlanSummary.js";
 import { ReviewSummary } from "./SaidNotes.js";
 import { AgentLabel } from "../agent/AgentLabel.js";
@@ -193,7 +193,7 @@ function OutputStep({ bridge, item, setup, index, attempt, mark, full, onOpenAge
  * (the Output tab then draws what it always drew, as the limit card does).
  */
 function ledReview(record: { readonly result?: string | undefined; readonly said?: Said | undefined } | undefined, loaded: { readonly summary?: OutputSummary | undefined } | undefined): ReturnType<typeof reviewView> {
-  const view = reviewView(record?.said?.review, verdictOf(record?.result));
+  const view = reviewView(record?.said?.review, verdictOf(record?.result), pointCount(record?.said));
   if (view === undefined || view.rows.length > 0) return view;
   if (loaded === undefined) return undefined;
   const summary = loaded.summary;
@@ -258,6 +258,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
             view={review}
             agent={info.name}
             headline={reviewSaid.source === "headline" ? reviewSaid.headline : undefined}
+            points={reviewSaid.source === "headline" ? reviewSaid.points : []}
             next={item.steps[index + 1]?.name ?? "Finish"}
             notes={output !== undefined && <StepOutput state={output} label={head} />}
             notesFacts={text === undefined ? undefined : sizeOf(text)}

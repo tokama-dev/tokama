@@ -454,7 +454,7 @@ function wholeItemAttempts(now: number) {
         ran: { commands: 2, files: 0, questions: 0, errors: 1 },
         said: said("One change is needed: the write-up button loses its fill.", { review: { mustFix: [{ where: "apps/desktop/src/renderer/drawer/ResultCard.tsx", what: "the write-up button loses its fill when there is no commit" }], moreMustFix: 0 } }),
       },
-      { attempt: 2, result: "passed", checks: [], ...timed(193, 2), ran: { commands: 2, files: 0, questions: 0, errors: 0 }, said: said("The change is complete and approved.") },
+      { attempt: 2, result: "passed", checks: [], ...timed(193, 2), ran: { commands: 2, files: 0, questions: 0, errors: 0 }, said: said("The change is complete and approved, with two follow-ups.", { points: ["The write-up button keeps its fill when an item has no commit.", "No test covers an item that has two commits."], bodyBytes: 420, review: { mustFix: [], moreMustFix: 0 } }) },
     ],
   ];
 }
@@ -888,8 +888,8 @@ function rawItems(now: number): RawItem[] {
         commits: [{ repoId: "orders-api", commit: "7c1d2e4a9b3f6a5f4e3d2c1b0a9f8e7d6c5b4a39", branch: "tokama/0000001c" }],
         at: ago(now, 185),
       },
-      change: { files: 5, added: 55, removed: 10, touches: [{ kind: "tests_added", files: 2 }] },
-      risk: { level: "low", reasons: ["small_checked_reviewed"] },
+      change: { files: 5, added: 55, removed: 10, touches: [{ kind: "tests_added", files: 2 }], flags: [{ kind: "tests_skipped", count: 1, paths: ["src/drawer/finish-line.test.tsx"], more: 0 }] },
+      risk: { level: "high", reasons: ["flagged_reviewed"] },
       finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api" },
     },
     {

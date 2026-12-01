@@ -1504,6 +1504,39 @@ describe("item drawer: the result card of an ended item", () => {
     expect($$(".rc-action")).toHaveLength(0);
   });
 
+  describe("Reviewer says", () => {
+    const withReview = (reviewerSaid: unknown) =>
+      withSaid(said(), {
+        steps: [
+          { ...finishable.steps[0]!, doneWhen: "agent finishes", attempts: [{ attempt: 1, result: "passed", checks: [], said: said() }] },
+          { ...finishable.steps[0]!, name: "Review", agentId: "reviewer", doneWhen: "reviewer approves", attempts: [{ attempt: 1, result: "passed", checks: [], said: reviewerSaid }] },
+        ],
+      });
+    const reviewerSaid = (over: Record<string, unknown> = {}) => ({ source: "headline", headline: "Approved, with two things to watch.", points: ["The retry has no upper bound.", "<b>No</b> test for the offline case."], morePoints: 1, bodyBytes: 900, review: { mustFix: [], moreMustFix: 0 }, ...over });
+
+    it("follows Builder says with the Reviewer's headline and points, as text, and Read more opens that step", async () => {
+      const item = withReview(reviewerSaid());
+      await renderDrawer(fakeBridge([item]).bridge, item.id);
+      expect($$(".rc-who").map((el) => el.textContent)).toEqual(["Architect says", "Reviewer says", "+1 more in the output"]);
+      expect(text(".rc-reviewer .rc-headline")).toBe("Approved, with two things to watch.");
+      expect($$(".rc-reviewer .rc-points li").map((el) => el.textContent)).toEqual(["The retry has no upper bound.", "<b>No</b> test for the offline case."]);
+      expect($(".rc-reviewer b")).toBeNull();
+      // The Builder's block comes first.
+      expect(($(".rc-main .rc-headline") as HTMLElement).closest(".rc-reviewer")).toBeNull();
+      await click(button("Read more · 900 B →"));
+      expect($('[role="tab"][aria-selected="true"]')?.textContent).toBe("Output");
+    });
+
+    it("is not there when the Reviewer wrote a headline and no points, or no reviewer ran", async () => {
+      const headlineOnly = withReview(reviewerSaid({ points: [], morePoints: 0 }));
+      await renderDrawer(fakeBridge([headlineOnly]).bridge, headlineOnly.id);
+      expect($(".rc-reviewer")).toBeNull();
+      const noReview = withSaid(said());
+      await renderDrawer(fakeBridge([noReview]).bridge, noReview.id);
+      expect($(".rc-reviewer")).toBeNull();
+    });
+  });
+
   it("shows a must-read with its reading time and a button to the reader, and does not shorten it", async () => {
     const item = withSaid(said({ headline: "Three ways to split the orders table by customer; I recommend a schema per customer.", bodyBytes: 3480, readMinutes: 6 }));
     const onRead = vi.fn();
@@ -2756,6 +2789,17 @@ describe("reviews and findings lead with what matters", () => {
     // As on the board: a clean approve has "Notes"; changes with no rows have "All notes".
     expect($(".sn-card .plan-fold-line")?.textContent).toMatch(/^Notes/);
     expect($(".sn-card .plan-fold-line")?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("an approve that carries points says how many and lists them, never 'nothing to fix'", async () => {
+    const item = reviewed("passed", said({ points: ["The updater retries without a limit.", "No test for the offline case."], morePoints: 1, review: { mustFix: [], moreMustFix: 0 } }));
+    await renderDrawer(withOutput(item).bridge, item.id);
+    await showTab("Output");
+    expect(reviewLine().closest(".sec")?.querySelector(".sec-sum")?.textContent).toBe("Approved · 3 points");
+    await click(reviewLine());
+    expect(text(".sn-verdict")).toBe("✓Approved · 3 points");
+    expect($$(".sn-points li").map((el) => el.textContent)).toEqual(["The updater retries without a limit.", "No test for the offline case."]);
+    expect(document.body.textContent).not.toContain("nothing to fix");
   });
 
   it("changes without must-fix lines say so, and the notes are open", async () => {
