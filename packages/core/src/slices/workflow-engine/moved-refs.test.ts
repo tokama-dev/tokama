@@ -58,6 +58,15 @@ describe("the ref ledger", () => {
     expect(await watch.value.moved()).toEqual({ ok: true, value: ["branch main changed"] });
   });
 
+  it("watches a repo the item only reads: no branch of it is left out", async () => {
+    const state = start();
+    const watch = await createRefLedger(fakeGit(state)).watch("/other");
+    if (!watch.ok) throw new Error(watch.error);
+    state.refs.set("refs/heads/tokama/own", "b2");
+    state.refs.set("refs/tags/v1", "t1");
+    expect(await watch.value.moved()).toEqual({ ok: true, value: ["branch tokama/own changed", "tag v1 was created"] });
+  });
+
   it("keeps reporting a ref that had moved before Tokama wrote it", async () => {
     const state = start();
     const ledger = createRefLedger(fakeGit(state));

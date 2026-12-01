@@ -324,14 +324,41 @@ function ownSetupRow(item: ItemRecord): ResultRow | undefined {
   return { key: "ownSetup", label: "Agent setup", text };
 }
 
+const MAX_REF_CHANGES_SHOWN = 5;
+
+/**
+ * One point per repo the item only reads where a branch or tag changed during a step, over all
+ * attempts: "Branch side was created in payments-api during a step". Tokama went on; the
+ * point says what the reader may want to check, in the engineer's own repo.
+ */
+export function readRefPoints(item: Pick<ItemRecord, "steps">): string[] {
+  const byRepo = new Map<string, { changes: string[]; uncounted: number }>();
+  for (const attempt of item.steps.flatMap((step) => step.attempts ?? [])) {
+    for (const { repoId, changes, more } of attempt.readRefs ?? []) {
+      const known = byRepo.get(repoId);
+      // `more` counts the changes the record did not keep; across attempts they add up.
+      byRepo.set(repoId, { changes: [...new Set([...(known?.changes ?? []), ...changes])], uncounted: (known?.uncounted ?? 0) + (more ?? 0) });
+    }
+  }
+  return [...byRepo].map(([repoId, { changes, uncounted }]) => {
+    const rest = changes.length - MAX_REF_CHANGES_SHOWN + uncounted;
+    const text = `${changes.slice(0, MAX_REF_CHANGES_SHOWN).join("; ")}${rest > 0 ? `; and ${rest} more` : ""}`;
+    return `${text.charAt(0).toUpperCase()}${text.slice(1)} in ${repoId} during a step`;
+  });
+}
+
+/** The Read row of an item whose repos it only reads changed branches or tags: the answer shows it also when the card has no other repo row. */
+const readPointsRow = (item: ItemRecord): ResultRow | undefined => (readRefPoints(item).length === 0 ? undefined : readRow(item));
+
 /** The repos an item read, with the branch and commit of each; undefined for an item of one repo. */
 function readRow(item: ItemRecord): ResultRow | undefined {
   if (item.reads === undefined) return undefined;
+  const points = readRefPoints(item);
   const repoLines = item.reads.map((read) => {
     const at = read.branch === undefined ? "" : ` ${read.branch}${read.commit === undefined ? "" : ` · ${shortCommit(read.commit)}`}`;
     return `${read.repoId}${at} · ${read.role === "main" ? "main repo" : "also read"}`;
   });
-  return { key: "read", label: "Read", text: "", repoLines };
+  return { key: "read", label: "Read", text: "", repoLines, ...(points.length > 0 && { points }) };
 }
 
 /**
@@ -461,11 +488,11 @@ export function unansweredQuestion(item: ItemRecord, setup: Setup | undefined): 
 
 /** The card of an item that has ended: done, failed or stopped. */
 export function resultView(item: ItemRecord, setup: Setup | undefined): ResultView {
-  if (answeredNoChange(item)) return { failure: undefined, failureMark: MARKS.fail, words: wordsOf(item, setup), heading: "Done · no change needed", rows: [...noChangeRows(item), sentRow(item, setup), ownSetupRow(item)].filter((row) => row !== undefined) };
+  if (answeredNoChange(item)) return { failure: undefined, failureMark: MARKS.fail, words: wordsOf(item, setup), heading: "Done · no change needed", rows: [readPointsRow(item), ...noChangeRows(item), sentRow(item, setup), ownSetupRow(item)].filter((row) => row !== undefined) };
   // An item ended after its agent changed nothing: stopped, never done. No check ran and nothing was reviewed, so there is no Checked, Reviewed or Risk row.
   if (endedNothingChanged(item, setup) !== undefined) {
     const words = wordsOf(item, setup);
-    return { failure: item.outcome?.detail ?? "Nothing changed.", failureMark: markOf("stopped"), words: words?.kind === "said" ? words : undefined, heading: "Ended · nothing changed", rows: [...noChangeRows(item), sentRow(item, setup), ownSetupRow(item)].filter((row) => row !== undefined) };
+    return { failure: item.outcome?.detail ?? "Nothing changed.", failureMark: markOf("stopped"), words: words?.kind === "said" ? words : undefined, heading: "Ended · nothing changed", rows: [readPointsRow(item), ...noChangeRows(item), sentRow(item, setup), ownSetupRow(item)].filter((row) => row !== undefined) };
   }
   // Without the workflow's own words for its steps (a record the snapshot does not describe), what a workflow lacks cannot be said.
   const described = item.steps.some((step) => step.doneWhen !== undefined);

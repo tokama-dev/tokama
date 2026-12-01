@@ -39,8 +39,8 @@ export interface RefWatch {
 }
 
 export interface RefLedger {
-  /** Starts watching a repo's branches and tags; the item's own branch is left out. */
-  watch(repoPath: string, ownBranch: string): Promise<Result<RefWatch, string>>;
+  /** Starts watching a repo's branches and tags; the item's own branch, when the repo has one, is left out. */
+  watch(repoPath: string, ownBranch?: string): Promise<Result<RefWatch, string>>;
   /**
    * Runs a write that Tokama makes to `refs` itself. Watches on the repo take the written values
    * as their start, except for a ref that had moved already: that stays reported. Known limit: a
@@ -82,14 +82,14 @@ export function createRefLedger(git: Git): RefLedger {
       }
       watched.before.clear();
       for (const [name, value] of listed.value) watched.before.set(name, value);
-      const own = branchRef(ownBranch);
+      const own = ownBranch === undefined ? undefined : branchRef(ownBranch);
       return ok({
         async moved() {
           const after = await listWhenQuiet(repoPath);
           if (!after.ok) return err(after.error.message);
-          const moved = movedRefs(watched.before, after.value, new Set([own]));
+          const moved = movedRefs(watched.before, after.value, new Set(own === undefined ? [] : [own]));
           // The item's own branch may move, but not into a link to another branch: a commit on it would move that one.
-          if (after.value.get(own)?.includes(" -> ") === true) moved.push(`branch ${ownBranch} became a link to another branch`);
+          if (own !== undefined && after.value.get(own)?.includes(" -> ") === true) moved.push(`branch ${ownBranch} became a link to another branch`);
           return ok(moved);
         },
         close,

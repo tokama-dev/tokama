@@ -288,6 +288,90 @@ describe("an Ask item that reads other repos", () => {
     expect(readFileSync(join(payments, "notes.md"), "utf8")).toBe("mine\n");
   });
 
+  describe("a command in a copy that writes the refs of the other repo", () => {
+    /** What an agent shell can do in the copy of payments-api: git writes the repo's shared refs. */
+    const inCopy = (...commands: string[][]): Behavior =>
+      async function* (call) {
+        for (const args of commands) await plain(join(call.request.cwd, "payments-api"), ...args);
+        yield* says("fine")(call);
+      };
+    const refList = async () => await plain(repos.get("payments-api")!.path, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags");
+
+    it.each([
+      ["git branch", ["branch", "side"], "Branch side was created", "refs/heads/side"],
+      ["git tag", ["tag", "v1"], "Tag v1 was created", "refs/tags/v1"],
+      ["git update-ref", ["update-ref", "refs/heads/moved", "HEAD"], "Branch moved was created", "refs/heads/moved"],
+      ["git checkout -b", ["checkout", "-q", "-b", "work"], "Branch work was created", "refs/heads/work"],
+    ] as const)("%s does not stop the item: the attempt records the change", SLOW, async (_name, command, text, ref) => {
+      const runtime = fakeRuntime([inCopy([...command])]);
+      const loop = engine(runtime);
+      const id = await start(loop, [await readRef("payments-api")]);
+      await loop.settled(id);
+      expect(item(id).outcome?.kind).toBe("done");
+      expect(item(id).steps[0]!.attempts[0]!.readRefs).toEqual([{ repoId: "payments-api", changes: [text.toLowerCase()] }]);
+      // Nothing was undone: the repo keeps what the command wrote.
+      expect(await refList()).toContain(ref);
+      // The record is plain data in the log: it holds the words, no path of this machine.
+      expect(events(id).map((event) => JSON.stringify(event)).join("\n")).not.toContain(root);
+    });
+
+    it("records every ref the agent wrote in the repo, once, on the attempt", SLOW, async () => {
+      const runtime = fakeRuntime([inCopy(["branch", "side"], ["tag", "v1"])]);
+      const loop = engine(runtime);
+      const id = await start(loop, [await readRef("payments-api")]);
+      await loop.settled(id);
+      expect(item(id).outcome?.kind).toBe("done");
+      expect(item(id).steps[0]!.attempts[0]!.readRefs).toEqual([{ repoId: "payments-api", changes: ["branch side was created", "tag v1 was created"] }]);
+    });
+
+    it("keeps 20 changes of a repo and counts the rest in `more`", SLOW, async () => {
+      const tags = Array.from({ length: 26 }, (_, index) => ["tag", `t${String(index).padStart(2, "0")}`]);
+      const loop = engine(fakeRuntime([inCopy(...tags)]));
+      const id = await start(loop, [await readRef("payments-api")]);
+      await loop.settled(id);
+      expect(item(id).outcome?.kind).toBe("done");
+      const [recorded] = item(id).steps[0]!.attempts[0]!.readRefs!;
+      expect(recorded).toMatchObject({ repoId: "payments-api", more: 6 });
+      expect(recorded!.changes).toHaveLength(20);
+      expect(recorded!.changes[0]).toBe("tag t00 was created");
+    });
+
+    it("keeps the record after the engine starts again", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([inCopy(["branch", "side"])])), [await readRef("payments-api")]);
+      store = ItemStore.open({ home: tokamaHome, hostId: HOST, clock: systemClock }).store;
+      expect(item(id).steps[0]!.attempts[0]!.readRefs).toEqual([{ repoId: "payments-api", changes: ["branch side was created"] }]);
+    });
+
+    it("still stops the item when the agent moves a branch in the item's own repo", SLOW, async () => {
+      const own: Behavior = async function* (call) {
+        await plain(join(call.request.cwd, "orders-api"), "branch", "side");
+        yield* says("fine")(call);
+      };
+      const id = await start(engine(fakeRuntime([own])), [await readRef("payments-api")]);
+      expect(openDecisions(item(id))[0]).toMatchObject({ kind: "run_failure", detail: "Branch side was created during this step. Tokama stopped the item; nothing was undone." });
+      expect(item(id).steps[0]!.attempts[0]!.readRefs).toBeUndefined();
+    });
+
+    it("records a change in the read repo and still stops for the own repo in the same step", SLOW, async () => {
+      const both: Behavior = async function* (call) {
+        await plain(join(call.request.cwd, "payments-api"), "branch", "side");
+        await plain(join(call.request.cwd, "orders-api"), "tag", "v1");
+        yield* says("fine")(call);
+      };
+      const id = await start(engine(fakeRuntime([both])), [await readRef("payments-api")]);
+      expect(openDecisions(item(id))[0]).toMatchObject({ kind: "run_failure", detail: "Tag v1 was created during this step. Tokama stopped the item; nothing was undone." });
+      expect(item(id).steps[0]!.attempts[0]!.readRefs).toEqual([{ repoId: "payments-api", changes: ["branch side was created"] }]);
+    });
+
+    it("lets a command that only reads in the copy through", SLOW, async () => {
+      const runtime = fakeRuntime([inCopy(["status", "--short"], ["log", "--oneline"], ["diff", "--stat"], ["show", "--stat", "HEAD"])]);
+      const loop = engine(runtime);
+      const id = await start(loop, [await readRef("payments-api")]);
+      await loop.settled(id);
+      expect(item(id).outcome?.kind).toBe("done");
+    });
+  });
+
   it("removes the copies an ended item still has when the engine starts again", SLOW, async () => {
     const read = await readRef("payments-api");
     const runtime = fakeRuntime([says("fine")]);

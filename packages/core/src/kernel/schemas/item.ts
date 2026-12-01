@@ -336,6 +336,14 @@ export const AgentLaunchSchema = CallAccessSchema.extend({ cliId: AiCliIdSchema,
 /** An attempt that answers an agent's question: the attempt that asked, and whether the agent got the answer in the same session (otherwise in a new one, with its question and the answer). */
 export const AttemptReplySchema = z.strictObject({ toAttempt: z.int().min(1), sameSession: z.boolean() });
 
+/** The most repos an item reads besides its own (an Ask across several repos). */
+export const MAX_READ_REPOS = 2;
+
+/** Per repo the item only reads: the branches and tags that changed there during an attempt, each in words ("branch side was created"); `more` counts the changes past the 20 kept. */
+export const ReadRefsSchema = z
+  .array(z.strictObject({ repoId: RepoIdSchema, changes: z.array(z.string().min(1).max(200)).min(1).max(20), more: z.int().positive().optional() }))
+  .max(MAX_READ_REPOS);
+
 /** One attempt of a step: one agent session plus its checks. */
 export const AttemptSummarySchema = z.strictObject({
   attempt: z.int().min(1),
@@ -370,6 +378,8 @@ export const AttemptSummarySchema = z.strictObject({
   delta: AttemptDeltaSchema.optional(),
   /** On a step that may not edit: how many files its commands wrote that Tokama put back as they were; absent when none. */
   discarded: z.int().positive().optional(),
+  /** The branches and tags that changed during the attempt in a repo the item only reads; absent when none did. The attempt went on: Tokama stops an item only for its own repo. */
+  readRefs: ReadRefsSchema.optional(),
   /** What the attempt ran, once it ended; absent when its log lines were not kept and on attempts recorded before the log existed. */
   ran: RanSchema.optional(),
   /** Whether the attempt's agent loaded the person's own setup; absent when its call was not recorded or did not say. */
@@ -512,9 +522,6 @@ export const DecisionSchema = z.strictObject({
     .min(1)
     .max(5),
 });
-
-/** The most repos an item reads besides its own (an Ask across several repos). */
-export const MAX_READ_REPOS = 2;
 
 /**
  * One repo an item reads, as the item's record shows it: the repo, its part (`main` is where the
