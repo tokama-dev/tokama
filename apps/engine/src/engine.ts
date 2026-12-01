@@ -814,7 +814,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         const run = real.helpers.get(message.query.runId);
         return run.ok ? { ok: true, data: { run: run.value } satisfies HelperRunQueryResult } : { ok: false, error: run.error };
       } else if (message.query.type === "setup") {
-        const current = await real.setup();
+        const current = await real.setup({ fresh: message.query.fresh === true });
         diagnostics?.setClis(current.health.clis);
         servedSetup = { ...current, health: { ...current.health, ...crashFlag() } };
         return { ok: true, data: servedSetup };
@@ -981,7 +981,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         return { ok: true, data: (await listAgents(options.home)) satisfies AgentsListResult };
       case "ai_clis": {
         // The same checks and agents as the setup, so the page and the rest of the app agree.
-        const current = real === undefined ? await setup() : await real.setup();
+        const current = real === undefined ? await setup() : await real.setup({ fresh: query.fresh === true });
         return { ok: true, data: (await aiClis({ clis: current.health.clis, agents: current.agents, env: process.env, models: sample !== undefined && real === undefined ? sampleModels : models, ownSetup: (cliId) => cliSettings.ownSetup(cliId), extraEnv: envRows, calls: () => (storage === undefined ? [] : storage.items.list().flatMap((item) => item.calls ?? [])) })) satisfies AiClisResult };
       }
       case "workflows":

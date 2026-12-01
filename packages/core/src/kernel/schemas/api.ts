@@ -30,7 +30,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 55;
+export const API_VERSION = 56;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -286,8 +286,8 @@ export const BoardCountSchema = z.strictObject({
 });
 
 export const QuerySchema = z.discriminatedUnion("type", [
-  /** What is set up on this machine: repos, connections, agents and workflows. */
-  z.strictObject({ type: z.literal("setup") }),
+  /** What is set up on this machine: repos, connections, agents and workflows. `fresh` runs the health checks again now; without it the engine may answer from checks that ran a few seconds ago. */
+  z.strictObject({ type: z.literal("setup"), fresh: z.boolean().optional() }),
   /** The open items (needs you, running, queued) in board order, and the finished ones as counts; item_list pages the finished rows. */
   z.strictObject({ type: z.literal("board") }),
   /**
@@ -352,8 +352,8 @@ export const QuerySchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("repo_branches"), repoId: RepoIdSchema }),
   /** Every agent: personal, each repo's shared ones and the built-ins, with the files that do not load. */
   z.strictObject({ type: z.literal("agents_list") }),
-  /** Each AI CLI: whether it is found and logged in, and what Tokama runs, read-only. */
-  z.strictObject({ type: z.literal("ai_clis") }),
+  /** Each AI CLI: whether it is found and logged in, and what Tokama runs, read-only. `fresh` runs the health checks again now, as for `setup`. */
+  z.strictObject({ type: z.literal("ai_clis"), fresh: z.boolean().optional() }),
   /** Every workflow file the engine finds, loaded or not, read again from disk. */
   z.strictObject({ type: z.literal("workflows") }),
   /** One workflow file in full: the workflow, its problems with line numbers, and its text. */

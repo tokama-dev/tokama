@@ -330,7 +330,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   const [checkFailed, setCheckFailed] = useState(false);
   const checkAgain = useCallback(async () => {
     setChecking(true);
-    const [answered] = await Promise.all([refreshSetup(), new Promise((done) => setTimeout(done, CHECKING_MIN_MS))]);
+    const [answered] = await Promise.all([refreshSetup(true), new Promise((done) => setTimeout(done, CHECKING_MIN_MS))]);
     setCheckFailed(!answered);
     setChecking(false);
   }, [refreshSetup]);
@@ -556,7 +556,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
         needsYou={stale ? undefined : needsYouCount(items)}
         issues={issues}
         problems={problems}
-        onAttention={refreshSetup}
+        onAttention={() => void refreshSetup()}
         usage={usage.report}
         now={now}
         insightsOpen={page === "insights"}
@@ -718,7 +718,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           setup={setup}
           diffAsked={diffAsked}
           onClose={() => selectItem(undefined)}
-          onCheckAgain={refreshSetup}
+          onCheckAgain={() => refreshSetup(true)}
           onOpenAgent={openAgent}
           request={rowRequest?.itemId === selectedItemId ? rowRequest : undefined}
           onExpand={() => {

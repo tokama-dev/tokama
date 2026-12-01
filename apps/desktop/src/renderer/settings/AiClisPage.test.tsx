@@ -379,8 +379,12 @@ describe("Settings > AI CLIs", () => {
     const fake = withClis((n) => ({ ok: true, data: answer(n === 1 ? { ...CLAUDE, state: "not_logged_in" } : CLAUDE) }));
     await open(fake);
     expect($(".ai-cli-status")?.textContent).toContain("Not logged in");
+    const asks = () => fake.query.mock.calls.map(([q]) => q).filter((q) => q.type === "ai_clis");
+    expect(asks().at(-1)).toEqual({ type: "ai_clis" });
     await click($(".ai-cli-check"));
     expect(fake.calls()).toBe(2);
+    // Check again asks the engine to run its checks now; the read when the page opened did not.
+    expect(asks().at(-1)).toEqual({ type: "ai_clis", fresh: true });
     expect($(".ai-cli-status")?.textContent).toContain("● Logged in");
   });
 

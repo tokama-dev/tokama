@@ -112,9 +112,13 @@ describe("the checklist on a first launch", () => {
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(row("ai-cli").querySelector(".gs-word")?.textContent).toBe("Ready");
     expect(setupAsks(fake)).toBe(before + 1);
+    // Check again asks for a fresh run of the engine's checks; the poll takes the engine's recent answer.
+    const asks = () => fake.query.mock.calls.map(([q]) => q).filter((q) => q.type === "setup");
+    expect(asks().at(-1)).toEqual({ type: "setup", fresh: true });
     // The poll asks again every 10 s without showing Checking….
     await act(async () => vi.advanceTimersByTimeAsync(10_000));
     expect(setupAsks(fake)).toBe(before + 2);
+    expect(asks().at(-1)).toEqual({ type: "setup" });
     expect(row("ai-cli").querySelector(".gs-word")?.textContent).toBe("Ready");
   });
 

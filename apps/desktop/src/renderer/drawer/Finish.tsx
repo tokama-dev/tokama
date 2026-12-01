@@ -44,6 +44,8 @@ export interface FinishProps {
   readonly onFinish: (action: FinishAction) => void;
   /** Reads the setup again, e.g. after gh was installed or logged in. */
   readonly onCheckAgain?: () => void;
+  /** The read that Check again started has not ended: the link is off. */
+  readonly checkingAgain?: boolean;
   /** The engineer made the listed git config or hooks changes. */
   readonly onAcceptChanges?: () => void;
   /** Opens the Discard question (Discard… from the list); each new value asks again. */
@@ -80,7 +82,7 @@ export function Text({ parts, codeClass = "mono" }: { readonly parts: Rich; read
   );
 }
 
-export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy, onShowFlag, onShowDiff, editorLink }: FinishProps) {
+export function Finish({ item, setup, busy, onFinish, onCheckAgain, checkingAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy, onShowFlag, onShowDiff, editorLink }: FinishProps) {
   const [confirming, setConfirming] = useState(askDiscard !== undefined);
   const keep = useRef<HTMLButtonElement>(null);
   const view = finishView(item, setup);
@@ -293,7 +295,7 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, onAcceptChan
         <p className="finish-off">
           <Text parts={pr.off.status} />
           {pr.off.recheck && onCheckAgain !== undefined && (
-            <Button variant="link" onClick={onCheckAgain}>
+            <Button variant="link" disabled={checkingAgain === true} onClick={onCheckAgain}>
               {TEXT.checkAgain}
             </Button>
           )}

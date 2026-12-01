@@ -29,23 +29,36 @@ export function machineChecks(runner: ProcessRunner, ghCommand?: readonly [strin
   };
 }
 
-/** Runs the checks at most once per `maxAgeMs`, and callers within that time share the run or its answer; with 0, every ask 1 ms or more after the last starts a new run, even while one is in progress. `stop` ends the run in progress and waits until it has cleaned up. */
-export function cachedChecks(checks: HealthChecks, now: () => number, maxAgeMs = 5_000, list: readonly AiCliAdapter[] = aiCliAdapters): { get(): Promise<Omit<Health, "config">>; stop(): Promise<void> } {
-  let last: { at: number; result: Promise<Omit<Health, "config">> } | undefined;
+/**
+ * Runs the checks at most once per `maxAgeMs`, and callers within that time share the run or its answer; with 0, every ask 1 ms or more after the last starts a new run, even while one is in progress.
+ * `get(true)` never takes an answer that is already finished: it starts a new run, which asks that come while it runs share. The answer of that run then serves the plain asks within `maxAgeMs`.
+ * `stop` ends every run in progress (a plain one and a fresh one can go at once) and waits until they have cleaned up.
+ */
+export function cachedChecks(checks: HealthChecks, now: () => number, maxAgeMs = 5_000, list: readonly AiCliAdapter[] = aiCliAdapters): { get(fresh?: boolean): Promise<Omit<Health, "config">>; stop(): Promise<void> } {
+  let last: { at: number; fresh: boolean; running: boolean; result: Promise<Omit<Health, "config">> } | undefined;
+  const live = new Set<Promise<unknown>>();
   const stopping = new AbortController();
   // Every AI CLI unknown, not missing: the window then offers Check again.
   const unknown = (message: string): Omit<Health, "config"> => ({ git: { ok: false, message }, clis: list.map((adapter) => ({ cliId: adapter.id, installed: false, loggedIn: false, timedOut: true as const, message })) });
   return {
     async stop() {
       stopping.abort();
-      await last?.result;
+      await Promise.all(live);
     },
-    get() {
+    get(fresh = false) {
       // After `stop` no check starts and the result of the stopped one is not kept: it is unknown, never "missing".
       if (stopping.signal.aborted) return Promise.resolve(unknown("The checks were stopped."));
-      if (last === undefined || now() - last.at > maxAgeMs) {
+      // A fresh ask joins only a run that a fresh ask started and that is still going: any older run may have read the machine before the change the caller wants to see.
+      const reusable = last !== undefined && (fresh ? last.fresh && last.running : now() - last.at <= maxAgeMs);
+      if (last === undefined || !reusable) {
         const result = checks(stopping.signal).catch((error: unknown) => unknown(`The checks failed: ${String(error)}`.slice(0, 1000)));
-        last = { at: now(), result };
+        const run = { at: now(), fresh, running: true, result };
+        live.add(result);
+        void result.then(() => {
+          run.running = false;
+          live.delete(result);
+        });
+        last = run;
       }
       return last.result;
     },

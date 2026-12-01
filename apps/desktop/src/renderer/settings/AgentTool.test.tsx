@@ -273,6 +273,7 @@ describe("Settings > Agents: AI tool and model", () => {
     const before = fake.query.mock.calls.filter(([q]) => q.type === "ai_clis").length;
     await click($$(".agent-field button").find((button) => button.textContent === "Check again"));
     expect(fake.query.mock.calls.filter(([q]) => q.type === "ai_clis").length).toBe(before + 1);
+    expect(fake.query.mock.calls.map(([q]) => q).filter((q) => q.type === "ai_clis").at(-1)).toEqual({ type: "ai_clis", fresh: true });
   });
 
   it("offers Reset to built-in on a personal copy of a built-in, asks once, and removes only that file", async () => {
