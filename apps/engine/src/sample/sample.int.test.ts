@@ -349,6 +349,23 @@ describe("fake engine mode", () => {
     expect(await client.query({ type: "attempt_file", itemId: ITEM_IDS.failed, stepIndex: 0, attempt: 3, file: "transcript" })).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 
+  it("serves the canned log lines of the running Build, after a line number, as plain text; an attempt without lines has none", async () => {
+    const { client } = await sampleEngine();
+    const log = await client.query({ type: "attempt_lines", itemId: ITEM_IDS.building, stepIndex: 1, attempt: 1 });
+    if (!log.ok) throw new Error(log.error.message);
+    expect(log.data.lines.map((line) => line.seq)).toEqual(log.data.lines.map((_, index) => index + 1));
+    expect(log.data.last).toBe(log.data.lines.length);
+    expect(log.data.lines.map((line) => line.kind)).toEqual(expect.arrayContaining(["say", "read", "edit", "run", "run_end", "error", "event"]));
+    // The markup stays as text, the colour codes are gone, and the last command has not ended.
+    const said = log.data.lines.find((line) => line.text.includes("<script>"));
+    expect(said?.text).toContain("<b>bold</b>");
+    expect(JSON.stringify(log.data)).not.toContain("\\u001b");
+    expect(log.data.lines.at(-1)).toMatchObject({ kind: "run", text: "pnpm lint" });
+    expect(await client.query({ type: "attempt_lines", itemId: ITEM_IDS.building, stepIndex: 1, attempt: 1, after: 14 })).toMatchObject({ ok: true, data: { last: log.data.last, lines: [{ seq: 15 }, { seq: 16 }, { seq: 17 }] } });
+    expect(await client.query({ type: "attempt_lines", itemId: ITEM_IDS.failed, stepIndex: 0, attempt: 1 })).toMatchObject({ ok: true, data: { lines: [], last: 0 } });
+    expect(await client.query({ type: "attempt_lines", itemId: ITEM_IDS.building, stepIndex: 1, attempt: 9 })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+
   it("serves the Quick change item's diff while its question is open; Request changes runs the step again", async () => {
     const { client, next } = await sampleEngine();
     const waiting = await item(client, ITEM_IDS.quickChange);

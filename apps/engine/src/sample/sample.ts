@@ -36,6 +36,7 @@ import {
   type StepRecord,
   type AttemptChecksResult,
   type ItemActivity,
+  type AttemptLinesResult,
   type AttemptLogResult,
   type WorkflowRef,
   type TimerHandle,
@@ -48,6 +49,7 @@ import type { HelperCommand } from "../helpers.js";
 import type { MemoryItemStore } from "../store.js";
 import { SampleHelpers } from "./helpers.js";
 import { checksReply, logReply, sampleChecks, sampleLogs, sampleSetups } from "./attempts.js";
+import { sampleLinesReply } from "./lines.js";
 import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
 
 /** A sample diff cut to the files one flag counts (all of it with no flag), as the real engine cuts a real change. */
@@ -420,6 +422,14 @@ export class SampleEngine {
     if (!found.ok) return found;
     const log = sampleLogs[itemId]?.[stepIndex]?.[attempt - 1];
     return ok(log === undefined ? { attempt, transcript: null, final: null } : logReply(attempt, log));
+  }
+
+  /** The canned log lines of a sample step's attempt; an attempt without them has none. */
+  attemptLines(itemId: ItemId, stepIndex: number, attempt: number, after?: number, limit?: number): Result<AttemptLinesResult, CommandError> {
+    const found = this.attempt(itemId, stepIndex, attempt);
+    if (!found.ok) return found;
+    const startedAt = this.store.get(itemId)?.steps[stepIndex]?.attempts?.find((a) => a.attempt === attempt)?.startedAt ?? 0;
+    return ok(sampleLinesReply(itemId, stepIndex, attempt, startedAt, after, limit));
   }
 
   private attempt(itemId: ItemId, stepIndex: number, attempt: number): Result<null, CommandError> {

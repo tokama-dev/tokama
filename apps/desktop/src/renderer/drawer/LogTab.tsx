@@ -1,140 +1,117 @@
-// The Log tab: one folded line per agent step, in run order. Opening a step shows its attempts as
-// lines too, the latest one open; opening an attempt shows the agent's transcript. Each tool call
-// is one line (→), the agent's own words read as prose, and the final message is shown in full. A
-// cut transcript says how much it shows and offers Open the file. A transcript is asked for only
-// while its attempt is open, and a running attempt is read again every few seconds only then. What
-// was opened stays open while the app runs. Everything is engine text, shown as React text only,
-// never as HTML or Markdown.
-import type { AttemptSummary, ItemRecord, ItemUsage, Setup, StepRecord } from "@tokama/core";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+// The Log tab: what the agent does while it works, one step at a time. A picker holds the item's
+// agent steps; the picked step shows its attempts' log lines in order, each line a time, a kind
+// word and text. While the step runs the tab follows the newest line, and scrolling up or Pause
+// stops that ("N new lines · Jump to end" goes back). A finished step shows the same lines from
+// the saved record under one counted line. Every text is the engine's and is drawn as React text,
+// never as HTML or Markdown; the only links are Tokama's own: Diff →, Checks → and Needs you →.
+import type { FlagKind, ItemRecord, LogLineRef, Setup } from "@tokama/core";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
-import { agentInfo } from "../agent/agent-info.js";
-import { attemptsText } from "../insights/usage-model.js";
+import { formatDuration } from "../format/duration.js";
+import { clock, clockSeconds } from "../format/time.js";
+import { Button } from "../ui/Button.js";
+import { Placeholder } from "../ui/EmptyState.js";
+import { LiveDot } from "../ui/LiveDot.js";
+import { markOf, StatusMark } from "../ui/status.js";
+import { type TermRow, TermLog } from "../ui/TermLog.js";
 import { useNow } from "../useNow.js";
-import { agentSteps, agentStoppedLine, attemptFacts, capNote, logFacts, sizeFact, stepFacts, transcriptBytes, transcriptLines, useAttemptReply } from "./attempt-view.js";
-import { attemptLine } from "./describe.js";
+import { agentSteps } from "./attempt-view.js";
+import { agoText, notCountedOf, ranText, rowsOf, spanText, sumRan } from "./log-view.js";
 import { OpenFile } from "./OpenFile.js";
 import { trackOf } from "./progress-view.js";
-import { AgentName } from "../ui/agent.js";
-import { Placeholder } from "../ui/EmptyState.js";
-import { Section, SectionList, useOpenSections } from "../ui/Section.js";
-import { type Mark, markOf, StatusMark } from "../ui/status.js";
+import { useAttemptLines } from "./useAttemptLines.js";
 
 const TEXT = {
-  none: "No agent has run yet. Each attempt's transcript appears here.",
-  attempt: (n: number, fresh: boolean) => `Attempt ${n}${fresh ? " · fresh session" : ""}`,
-  loading: "Loading the transcript",
-  failed: (message: string) => `Could not load the transcript: ${message}`,
-  notSaved: "The transcript of this attempt was not saved.",
+  none: "No agent has run yet. What it does appears here as it works.",
+  notRun: "This step has not run yet.",
+  loading: "Loading the log",
+  failed: (message: string) => `Could not load the log: ${message}`,
   noLines: "No lines yet.",
-  final: "Final message",
-  transcript: (title: string) => `${title}: transcript`,
-  transcripts: (step: string) => `${step}: transcripts`,
-  retries: (retry: { readonly attempts: readonly number[]; readonly tokensPercent: number; readonly failingCheck?: string | undefined }) =>
-    `${attemptsText(retry.attempts)} used ${Math.round(retry.tokensPercent)}% of this item's tokens${retry.failingCheck === undefined ? "" : ` · failing check: ${retry.failingCheck}`}`,
+  steps: "Step",
+  log: (step: string, live: boolean) => `${step}, ${live ? "live" : "finished"}`,
+  following: "Following",
+  follow: "Follow",
+  pause: "Pause",
+  paused: "Paused",
+  live: (ago: string | undefined) => (ago === undefined ? "Live" : `Live · last line ${ago}`),
+  pausedAt: (time: string) => `Paused at ${time}`,
+  newLines: (count: number) => (count === 0 ? "Jump to end ↓" : `${count} new ${count === 1 ? "line" : "lines"} · Jump to end ↓`),
+  ended: (time: string | undefined) => (time === undefined ? "Ended · nothing is running" : `Ended ${time} · nothing is running`),
+  total: (count: number) => `${count.toLocaleString("en-US")} ${count === 1 ? "line" : "lines"} · text only`,
+  gap: (count: number, attempt: number, first: boolean) => `${first ? "The first " : ""}${count.toLocaleString("en-US")} ${count === 1 ? "line" : "lines"} of attempt ${attempt} ${count === 1 ? "is" : "are"} in the saved file · `,
+  running: (time: string) => `running ${time}`,
+  moreLines: (count: number) => `${count} more ${count === 1 ? "line" : "lines"} ▾`,
+  fewerLines: "fewer lines ▴",
+  notKept: (count: number) => ` · ${count} more ${count === 1 ? "line" : "lines"} are not kept in the log`,
+  diff: "Diff →",
+  checks: "Checks →",
+  needsYou: "Needs you →",
+  attempts: (count: number) => `${count} ${count === 1 ? "attempt" : "attempts"}`,
 } as const;
 
-/** Looks at the box's end again after each answer only while the reader was at the end. */
-const AT_END_PX = 8;
+const PAUSE = "⏸"; // status-guard: not a status: it is the button's picture
+
+/** The words of a step's state on its picker button and in the counted line. */
+const stateWord = (word: string): string => (word === "passed" ? "done" : word);
 
 export interface LogTabProps {
   readonly bridge: TokamaBridge;
   readonly item: ItemRecord;
-  /** What the item used: a step with retries says what they took. */
-  readonly usage?: ItemUsage | undefined;
   readonly setup: Setup | undefined;
   readonly full: boolean;
-  /** Opens this step and its latest attempt and focuses its line, again for each new `seq`: a stopped step's "See the log". */
+  /** Picks this step, again for each new `seq`: a stopped step's "See the log". */
   readonly focus?: { readonly stepIndex: number; readonly seq: number } | undefined;
+  /** The item has a Diff tab to lead to; without one, no line has a "Diff →". */
+  readonly canShowDiff: boolean;
+  /** "Diff →" on an edit, at its file, or on a flag line, cut to its flag. */
+  readonly onShowDiff: (path?: string, flag?: FlagKind) => void;
+  /** "Checks →" on a check line: the Checks tab with that step's attempt open. */
+  readonly onShowChecks: (at: { readonly stepIndex: number; readonly attempt: number }) => void;
+  /** "Needs you →" on a question that waits for an answer: the card above the tabs. */
+  readonly onShowNeedsYou: () => void;
+  /** Whether the picked step runs now: the tab's name says "Log · live". */
+  readonly onLive?: ((live: boolean) => void) | undefined;
 }
 
-// The keys of the open sections, per item: `s:2` the step at index 2 is open; `a:2:3` its attempt 3
-// was opened by hand; `t:2` the engineer has touched this step's attempts, so the latest no longer
-// follows a new one.
-const stepKey = (index: number) => `s:${index}`;
-const attemptKey = (index: number, attempt: number) => `a:${index}:${attempt}`;
-const touchedKey = (index: number) => `t:${index}`;
+/** The step the tab opens on: the one that runs, else the last one that ran, else the first. */
+function defaultStep(item: Pick<ItemRecord, "steps">, indexes: readonly number[]): number {
+  const running = indexes.find((index) => item.steps[index]!.attempts?.at(-1)?.result === undefined && (item.steps[index]!.attempts ?? []).length > 0);
+  return running ?? indexes.findLast((index) => (item.steps[index]!.attempts ?? []).length > 0) ?? indexes[0] ?? 0;
+}
 
-export function LogTab({ bridge, item, usage, setup, full, focus }: LogTabProps) {
+export function LogTab({ bridge, item, setup, full, focus, canShowDiff, onShowDiff, onShowChecks, onShowNeedsYou, onLive }: LogTabProps) {
   const indexes = agentSteps(item);
-  const withLog = indexes.filter((index) => (item.steps[index]!.attempts ?? []).length > 0);
-  const { open, update } = useOpenSections(`${item.id}:Log`, []);
-  const buttons = useRef(new Map<number, HTMLButtonElement>());
-  const [reveal, setReveal] = useState<{ readonly stepIndex: number; readonly seq: number } | undefined>(undefined);
+  const [picked, setPicked] = useState<number | undefined>(undefined);
   const asked = focus?.seq;
   const askedStep = focus?.stepIndex;
   useEffect(() => {
-    if (asked === undefined || askedStep === undefined) return;
-    update((keys) => {
-      keys.add(stepKey(askedStep));
-      keys.delete(touchedKey(askedStep));
-    });
-    setReveal({ stepIndex: askedStep, seq: asked });
-    // Only a new ask acts; `update` is new on every render.
+    if (asked !== undefined && askedStep !== undefined) setPicked(askedStep);
+    // Only a new ask acts.
   }, [asked, askedStep]);
-  useLayoutEffect(() => {
-    if (reveal === undefined) return;
-    const button = buttons.current.get(reveal.stepIndex);
-    button?.scrollIntoView?.({ block: "start" });
-    button?.focus();
-  }, [reveal]);
-
-  if (withLog.length === 0) return <Placeholder>{TEXT.none}</Placeholder>;
+  const index = picked !== undefined && indexes.includes(picked) ? picked : defaultStep(item, indexes);
+  const step = item.steps[index];
+  const attempts = step?.attempts ?? [];
+  const live = attempts.length > 0 && attempts.at(-1)!.result === undefined;
+  useEffect(() => onLive?.(live), [live, onLive]);
   const track = trackOf(item, setup?.agents ?? []).steps;
-  const latestOf = (index: number) => item.steps[index]!.attempts!.at(-1)!.attempt;
-  const attemptOpen = (index: number, attempt: number) => open.has(attemptKey(index, attempt)) || (open.has(stepKey(index)) && !open.has(touchedKey(index)) && attempt === latestOf(index));
 
-  const toggleStep = (index: number) =>
-    update((keys) => {
-      if (keys.delete(stepKey(index))) {
-        // Closing forgets which attempts were open: the step opens on its latest again.
-        for (const key of [...keys]) if (key.startsWith(`a:${index}:`) || key === touchedKey(index)) keys.delete(key);
-      } else keys.add(stepKey(index));
-    });
-  const toggleAttempt = (index: number, attempt: number) =>
-    update((keys) => {
-      const wasOpen = attemptOpen(index, attempt);
-      // The first touch fixes what was open, so the latest attempt stops following a new one.
-      for (const entry of item.steps[index]!.attempts!) if (attemptOpen(index, entry.attempt)) keys.add(attemptKey(index, entry.attempt));
-      keys.add(touchedKey(index));
-      if (wasOpen) keys.delete(attemptKey(index, attempt));
-      else keys.add(attemptKey(index, attempt));
-    });
-
+  if (indexes.length === 0 || step === undefined) return <Placeholder>{TEXT.none}</Placeholder>;
   return (
     <div className="lg" data-full={full ? "true" : undefined}>
-      <SectionList
-        facts={logFacts(indexes.map((index) => item.steps[index]!))}
-        allOpen={withLog.every((index) => open.has(stepKey(index)))}
-        noneOpen={withLog.every((index) => !open.has(stepKey(index)))}
-        onExpandAll={() =>
-          update((keys) => {
-            keys.clear();
-            for (const index of withLog) keys.add(stepKey(index));
-          })
-        }
-        onCollapseAll={() => update((keys) => keys.clear())}
-      >
-        {indexes.map((index) => (
-          <StepLog
-            key={index}
-            bridge={bridge}
-            item={item}
-            usage={usage}
-            setup={setup}
-            index={index}
-            mark={track[index]!.mark}
-            open={open.has(stepKey(index))}
-            attemptOpen={(attempt) => attemptOpen(index, attempt)}
-            onToggle={() => toggleStep(index)}
-            onToggleAttempt={(attempt) => toggleAttempt(index, attempt)}
-            buttonRef={(button) => {
-              if (button === null) buttons.current.delete(index);
-              else buttons.current.set(index, button);
-            }}
-          />
-        ))}
-      </SectionList>
+      <div className="lg-bar">
+        <div className="lg-steps" role="group" aria-label={TEXT.steps}>
+          {indexes.map((at) => {
+            const mark = track[at]!.mark;
+            return (
+              <Button key={at} variant="plain" className="lg-step" aria-pressed={at === index} onClick={() => setPicked(at)}>
+                <span aria-hidden="true">{mark.symbol}</span> {item.steps[at]!.name}
+                <span className="visually-hidden"> {stateWord(mark.word)}</span>
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+      <StepLog key={`${item.id}:${index}`} bridge={bridge} item={item} index={index} live={live} canShowDiff={canShowDiff} onShowDiff={onShowDiff} onShowChecks={onShowChecks} onShowNeedsYou={onShowNeedsYou} markWord={stateWord(track[index]!.mark.word)} markSymbol={track[index]!.mark.symbol} />
     </div>
   );
 }
@@ -142,170 +119,197 @@ export function LogTab({ bridge, item, usage, setup, full, focus }: LogTabProps)
 interface StepLogProps {
   readonly bridge: TokamaBridge;
   readonly item: ItemRecord;
-  readonly usage: ItemUsage | undefined;
-  readonly setup: Setup | undefined;
   readonly index: number;
-  readonly mark: Mark;
-  readonly open: boolean;
-  readonly attemptOpen: (attempt: number) => boolean;
-  readonly onToggle: () => void;
-  readonly onToggleAttempt: (attempt: number) => void;
-  readonly buttonRef: (button: HTMLButtonElement | null) => void;
+  readonly live: boolean;
+  readonly markWord: string;
+  readonly markSymbol: string;
+  readonly canShowDiff: boolean;
+  readonly onShowDiff: LogTabProps["onShowDiff"];
+  readonly onShowChecks: LogTabProps["onShowChecks"];
+  readonly onShowNeedsYou: LogTabProps["onShowNeedsYou"];
 }
 
-function StepLog({ bridge, item, usage, setup, index, mark, open, attemptOpen, onToggle, onToggleAttempt, buttonRef }: StepLogProps) {
-  const step: StepRecord = item.steps[index]!;
+/** One picked step's log. Keyed by item and step, so a new pick starts from nothing: following, with every output folded. */
+function StepLog({ bridge, item, index, live, markWord, markSymbol, canShowDiff, onShowDiff, onShowChecks, onShowNeedsYou }: StepLogProps) {
+  const step = item.steps[index]!;
   const attempts = step.attempts ?? [];
-  const running = attempts.at(-1)?.result === undefined && attempts.length > 0;
-  // Its own clock, so only a running step's line is drawn again each second.
-  const now = useNow(running);
-  const facts = stepFacts(step, now, sizeFact(transcriptBytes(attempts)));
-  const info = agentInfo(item, index, setup);
-  const retry = usage?.retries?.find((entry) => entry.stepIndex === index);
-  return (
-    <Section
-      title={step.name}
-      agent={info === undefined ? undefined : <AgentName name={info.name} hue={info.hue} coloured />}
-      state={mark}
-      facts={facts.text}
-      spokenFacts={facts.spoken}
-      open={open}
-      onToggle={onToggle}
-      disabled={attempts.length === 0}
-      buttonRef={buttonRef}
-    >
-      {() => (
-        <div className="lg-attempts" role="group" aria-label={TEXT.transcripts(step.name)}>
-          {retry !== undefined && <p className="lg-retries">{TEXT.retries(retry)}</p>}
-          {attempts.map((attempt) => (
-            <AttemptLog
-              key={attempt.attempt}
-              bridge={bridge}
-              item={item}
-              index={index}
-              stepName={step.name}
-              agentName={info?.name}
-              fresh={attempt.attempt > 1}
-              attempt={attempt}
-              open={attemptOpen(attempt.attempt)}
-              onToggle={() => onToggleAttempt(attempt.attempt)}
-            />
-          ))}
-        </div>
-      )}
-    </Section>
+  const now = useNow(live);
+  const [following, setFollowing] = useState(true);
+  const [paused, setPaused] = useState<{ readonly time: number; readonly lines: number } | undefined>(undefined);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const { rows: held, loading, failed } = useAttemptLines(
+    bridge,
+    item.id,
+    index,
+    attempts.map((attempt) => ({ attempt: attempt.attempt, running: attempt.result === undefined })),
   );
-}
+  const rows = useMemo(() => rowsOf(held, now, unfolded), [held, now, unfolded]);
+  const total = held.reduce((sum, entry) => sum + entry.last, 0);
+  const lastLine = held.at(-1)?.lines.at(-1);
+  const waiting = item.state === "needs_you" && item.decision?.stepIndex === index;
 
-interface AttemptLogProps {
-  readonly bridge: TokamaBridge;
-  readonly item: ItemRecord;
-  readonly index: number;
-  readonly stepName: string;
-  readonly agentName: string | undefined;
-  readonly fresh: boolean;
-  readonly attempt: AttemptSummary;
-  readonly open: boolean;
-  readonly onToggle: () => void;
-}
+  const setFollow = (on: boolean) => {
+    setFollowing(on);
+    // Pausing again keeps the marker of the first pause, so the count of new lines is not lost.
+    setPaused((before) => (on ? undefined : (before ?? { time: lastLine?.at ?? now, lines: total })));
+  };
+  const fold = (id: string) =>
+    setUnfolded((open) => {
+      const next = new Set(open);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
 
-function AttemptLog({ bridge, item, index, stepName, agentName, fresh, attempt, open, onToggle }: AttemptLogProps) {
-  const running = attempt.result === undefined;
-  const now = useNow(running);
-  const facts = attemptFacts(attempt, now);
-  const line = attemptLine(attempt);
-  // A failed attempt of a step that runs checks failed them.
-  const mark = attempt.result === "failed" && attempt.checks.some((check) => !check.passed) ? markOf("failed", "checks failed") : line.mark;
-  const title = TEXT.attempt(attempt.attempt, fresh);
-  return (
-    <Section level="attempt" title={title} state={mark} facts={facts.text} spokenFacts={facts.spoken} open={open} onToggle={onToggle}>
-      {() => (attempt.transcriptSaved === false ? <p className="lg-none">{TEXT.notSaved}</p> : <AttemptBody bridge={bridge} itemId={item.id} index={index} attempt={attempt} agentName={agentName} label={`${stepName}, ${title.toLowerCase()}`} />)}
-    </Section>
-  );
-}
+  /** The link a line leads by: Diff, Checks, or the card of a question that waits for its answer. */
+  const linkOf = (ref: LogLineRef, attempt: number): ReactNode => {
+    if (ref.tab === "diff") {
+      return !canShowDiff ? null : (
+        <Button variant="link" onClick={() => onShowDiff(ref.path, ref.flag)}>
+          {TEXT.diff}
+          {ref.path !== undefined && <span className="visually-hidden"> at {ref.path}</span>}
+        </Button>
+      );
+    }
+    if (ref.tab === "checks") {
+      return (
+        <Button variant="link" onClick={() => onShowChecks({ stepIndex: index, attempt: ref.attempt })}>
+          {TEXT.checks}
+        </Button>
+      );
+    }
+    return waiting && attempt === attempts.at(-1)?.attempt ? (
+      <Button variant="link" onClick={onShowNeedsYou}>
+        {TEXT.needsYou}
+      </Button>
+    ) : null;
+  };
 
-interface AttemptBodyProps {
-  readonly bridge: TokamaBridge;
-  readonly itemId: string;
-  readonly index: number;
-  readonly attempt: AttemptSummary;
-  readonly agentName: string | undefined;
-  readonly label: string;
-}
+  const termRows = rows.map((row): TermRow => {
+    const attempt = Number(row.id.split(":")[0]);
+    if (row.gap !== undefined) {
+      return {
+        id: row.id,
+        tone: "gap",
+        time: "",
+        word: "",
+        text: TEXT.gap(row.gap.lines, row.gap.attempt, row.gap.first),
+        link: <OpenFile bridge={bridge} name={{ itemId: item.id, stepIndex: index, attempt: row.gap.attempt, file: "transcript" }} />,
+      };
+    }
+    const end = row.end;
+    const note =
+      end !== undefined ? (
+        <span className="term-note" data-ok={end.ok}>
+          {end.ok && (
+            <span className="term-mark" aria-hidden="true">
+              {markOf("passed").symbol}
+            </span>
+          )}
+          {end.facts}
+          {end.foldable > 0 && (
+            <>
+              {end.facts === "" ? "" : " · "}
+              <Button variant="plain" className="term-fold" aria-expanded={unfolded.has(row.id)} onClick={() => fold(row.id)}>
+                {unfolded.has(row.id) ? TEXT.fewerLines : TEXT.moreLines(end.foldable)}
+              </Button>
+            </>
+          )}
+          {end.notKept > 0 && TEXT.notKept(end.notKept)}
+        </span>
+      ) : row.runningFor !== undefined ? (
+        <>
+          <span className="term-running">{TEXT.running(row.runningFor)}</span>
+          <span className="term-cursor" aria-hidden="true" />
+        </>
+      ) : undefined;
+    return {
+      id: row.id,
+      tone: row.tone,
+      time: row.time,
+      word: row.word,
+      text: row.text,
+      ...(note !== undefined && { note }),
+      ...(row.ref !== undefined && { link: linkOf(row.ref, attempt) }),
+    };
+  });
 
-/** The transcript of one open attempt; its query, and for a running attempt its polling, live and die with it. Not drawn again by the line's clock. */
-const AttemptBody = memo(function AttemptBody({ bridge, itemId, index, attempt, agentName, label }: AttemptBodyProps) {
-  const running = attempt.result === undefined;
-  const reply = useAttemptReply(bridge, "attempt_log", { itemId, stepIndex: index, attempt: attempt.attempt }, attempt.result ?? "", running);
-  const box = useRef<HTMLDivElement>(null);
-  // A running attempt keeps its end in view, but only while the reader has not scrolled away from it.
-  const atEnd = useRef(running);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (running && atEnd.current && element !== null) element.scrollTop = element.scrollHeight;
-  }, [reply, running]);
-  const transcript = reply.kind === "loaded" ? reply.data.transcript : null;
-  const lines = transcript === null ? [] : transcriptLines(transcript.text, attempt.outputCut === true);
-  const stopped = agentStoppedLine(attempt);
-  if (reply.kind === "loading") return <Placeholder>{TEXT.loading}</Placeholder>;
-  if (reply.kind !== "loaded") {
+  if (attempts.length === 0) return <Placeholder>{TEXT.notRun}</Placeholder>;
+  if (failed !== undefined && held.length === 0) {
     return (
       <p className="inline-error" role="alert">
         <StatusMark status="failed" className="symbol" />
-        {TEXT.failed(reply.message)}
+        {TEXT.failed(failed)}
       </p>
     );
   }
+  if (loading && held.length === 0) return <Placeholder>{TEXT.loading}</Placeholder>;
+
+  const ran = sumRan(attempts);
+  const ranLine = ran === undefined ? undefined : ranText(ran, notCountedOf(attempts));
+  const span = spanText(attempts);
+  const worked = attempts.reduce((sum, attempt) => sum + (attempt.durationMs ?? 0), 0);
+  const endedAt = attempts.findLast((attempt) => attempt.endedAt !== undefined)?.endedAt;
+  const newLines = paused === undefined ? 0 : Math.max(0, total - paused.lines);
   return (
-    <div className="lg-box">
-      {transcript?.truncated === true && (
-        <p className="lg-cap">
-          <span>{capNote(transcript, "Showing the last")}</span>
-          <OpenFile bridge={bridge} name={{ itemId, stepIndex: index, attempt: attempt.attempt, file: "transcript" }} />
+    <>
+      {live ? (
+        <div className="lg-ctl">
+          <Button variant="plain" className="lg-btn" aria-pressed={following} onClick={() => setFollow(true)}>
+            {following ? (
+              <>
+                <LiveDot /> {TEXT.following}
+              </>
+            ) : (
+              <>▶ {TEXT.follow}</>
+            )}
+          </Button>
+          <Button variant="plain" className="lg-btn" aria-pressed={!following} onClick={() => setFollow(false)}>
+            <span aria-hidden="true">{PAUSE}</span> {following ? TEXT.pause : TEXT.paused}
+          </Button>
+        </div>
+      ) : (
+        <p className="lg-sum">
+          <span className="lg-sum-main">
+            <span aria-hidden="true">{markSymbol}</span> {step.name} {markWord} · {TEXT.attempts(attempts.length)}
+            {span === undefined ? "" : ` · ${span}`}
+            {worked > 0 ? ` · ${formatDuration(worked, "coarse")}` : ""}
+          </span>
+          {ran !== undefined && ranLine !== undefined && <span className="lg-sum-ran">{ranLine}</span>}
         </p>
       )}
-      <div
-        className="lg-body"
-        tabIndex={0}
-        role="region"
-        aria-label={TEXT.transcript(label)}
-        ref={box}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < AT_END_PX;
-        }}
-      >
-        {transcript === null && !running ? (
-          <p className="lg-none">{TEXT.notSaved}</p>
-        ) : lines.length === 0 ? (
-          <p className="lg-none">{TEXT.noLines}</p>
-        ) : (
-          lines.map((entry, at) =>
-            entry.kind === "gap" ? (
-              <div key={at} className="lg-gap" />
-            ) : (
-              <div key={at} className="lg-line" data-kind={entry.kind}>
-                <span className="lg-glyph mono" aria-hidden="true">
-                  {entry.kind === "tool" ? "→" : ""}
+      <TermLog
+        rows={termRows}
+        label={TEXT.log(step.name, live)}
+        following={following}
+        onFollowingChange={setFollow}
+        empty={TEXT.noLines}
+        foot={
+          live ? (
+            following ? (
+              <>
+                <span>
+                  <LiveDot /> {TEXT.live(agoText(lastLine, now))}
                 </span>
-                <span className="lg-text">{entry.text}</span>
-              </div>
-            ),
+                <span>{TEXT.total(total)}</span>
+              </>
+            ) : (
+              <>
+                <span>
+                  <span aria-hidden="true">{PAUSE}</span> {TEXT.pausedAt(clockSeconds(paused?.time ?? now))}
+                </span>
+                <Button variant="link" onClick={() => setFollow(true)}>
+                  {TEXT.newLines(newLines)}
+                </Button>
+              </>
+            )
+          ) : (
+            <>
+              <span>{TEXT.ended(endedAt === undefined ? undefined : clock(endedAt))}</span>
+              <span>{TEXT.total(total)}</span>
+            </>
           )
-        )}
-        {stopped !== undefined && (
-          <div className="lg-line" data-kind="stopped">
-            <span className="lg-glyph mono" aria-hidden="true" />
-            <span className="lg-text">{stopped}</span>
-          </div>
-        )}
-        {reply.data.final !== null && reply.data.final.text.trim() !== "" && (
-          <div className="lg-final">
-            <span className="lg-label">{agentName === undefined ? TEXT.final : `${TEXT.final} · ${agentName}`}</span>
-            <div className="lg-final-text">{reply.data.final.text}</div>
-          </div>
-        )}
-      </div>
-    </div>
+        }
+      />
+    </>
   );
-});
+}

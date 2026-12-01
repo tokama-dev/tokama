@@ -22,9 +22,6 @@ function fact({ count, names }: StoppedCount, what: "step" | "command"): string 
 /** "Stopped 2 processes this step left running (java, node)". */
 export const stoppedLine = (count: number, names: readonly string[], what: "step" | "command"): string => `Stopped ${fact({ count, names }, what)}`;
 
-/** "Tokama stopped 2 processes this step left running (java, node)": the Log tab's line, which a time comes before. */
-export const tokamaStoppedLine = (count: number, names: readonly string[]): string => `Tokama stopped ${fact({ count, names }, "step")}`;
-
 /** Several entries as one: the counts added, each name once in the order found. Undefined when there are none. */
 export function sumStopped(entries: readonly StoppedCount[]): StoppedCount | undefined {
   if (entries.length === 0) return undefined;

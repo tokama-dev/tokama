@@ -67,7 +67,18 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
    * A tool call ended: the CLI sent back the tool's result. `id` is the `tool_call` event's id. A
    * call with a `tool_call` and no `tool_result` yet is still running.
    */
-  z.strictObject({ type: z.literal("tool_result"), id: z.string().min(1) }),
+  z.strictObject({
+    type: z.literal("tool_result"),
+    id: z.string().min(1),
+    /** The CLI said the call failed. */
+    isError: z.boolean().optional(),
+    /** A command's exit code, when the CLI reports one; null when a signal ended it. */
+    exitCode: z.int().nullable().optional(),
+    /** The first lines of the call's output, cleaned of terminal control sequences, with the working directory and home folder written as `.` and `~`. */
+    output: z.string().optional(),
+    /** How many lines of the output are not in `output`. */
+    more: z.int().positive().optional(),
+  }),
   /**
    * A subagent the agent started sent a message or a tool result. It is no turn or tool call of
    * the agent; it shows that the tool call which runs the subagent is still at work.

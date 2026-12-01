@@ -224,11 +224,13 @@ export interface DiffTabProps {
   readonly flagKind?: FlagKind | undefined;
   /** "Open in your editor ↗" for a file, in its header and in the note of a file that is not drawn; absent: no link. A deleted file has none. */
   readonly openFile?: ((path: string, variant: "link" | "button") => ReactNode) | undefined;
+  /** The file the tab opens on when the diff has it; the first file otherwise. */
+  readonly focusPath?: string | undefined;
 }
 
 /** The Diff tab for an open decision that shows a change, or for an ended item, in the drawer or the full view. */
-export function DiffTab({ state, baseBranch, layout = "drawer", onExpand, by, header, columns, where, flagKind, openFile }: DiffTabProps) {
-  const [picked, setPicked] = useState(0);
+export function DiffTab({ state, baseBranch, layout = "drawer", onExpand, by, header, columns, where, flagKind, openFile, focusPath }: DiffTabProps) {
+  const [picked, setPicked] = useState(() => (state.kind === "loaded" && focusPath !== undefined ? Math.max(0, state.diff.files.findIndex((file) => file.path === focusPath)) : 0));
   const [split, setSplit] = useState(true);
   // The drawer's file list scrolls on its own: the file you pick stays in view in it.
   const list = useRef<HTMLUListElement>(null);

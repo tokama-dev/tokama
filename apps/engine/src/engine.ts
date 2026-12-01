@@ -79,6 +79,7 @@ import {
   type AttemptFileResult,
   type ReadCopyPathResult,
   type ItemTreePathResult,
+  type AttemptLinesResult,
   type AttemptLogResult,
   type ClientMessage,
   type CommandMessage,
@@ -152,6 +153,7 @@ import {
   createSandboxSupport,
 } from "@tokama/core";
 import { ActivityFeed } from "./activity-feed.js";
+import { type LinesNotice, LinesFeed } from "./lines-feed.js";
 import { EngineDiagnostics, isDiagnosticsCommand } from "./diagnostics.js";
 import { isHelperCommand } from "./helpers.js";
 import { listAgents } from "./agents-list.js";
@@ -432,6 +434,9 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   // event stream below exists (the sample items have their activity from the start).
   let pushActivity: (latest: ItemActivity) => void = () => {};
   const activity = new ActivityFeed(options.clock ?? systemClock, (latest) => pushActivity(latest));
+  // Which attempts saved log lines: a notice per attempt at most every 250 ms, once the event stream below exists.
+  let pushLines: (notice: LinesNotice) => void = () => {};
+  const lines = new LinesFeed(options.clock ?? systemClock, (notice) => pushLines(notice));
   const sample = options.sample ? new SampleEngine(store, options.clock ?? systemClock, activity, options.sampleHistory, options.sampleHistoryOnly, (event) => broadcast(event), options.sampleMissingCli) : undefined;
   const runner = options.runner ?? createProcessRunner();
   // The person's choices per AI CLI. Sample mode keeps them in memory: it never writes the Tokama home.
@@ -459,6 +464,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           ...(options.helpers !== undefined && { helpers: options.helpers }),
           emit: (event) => helperEvent(event),
           onActivity: (itemId, latest) => activity.update(itemId, latest),
+          onLines: (itemId, stepIndex, attempt, last) => lines.saved({ itemId, stepIndex, attempt, last }),
           ...(diagnostics !== undefined && { onError: (error: unknown) => diagnostics?.store.error("engine", "storage", error), onAgentCall: (fact: AgentCallFact) => diagnostics?.agentCall(fact) }),
           log,
         }).catch((error: unknown) => {
@@ -795,6 +801,10 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         const { itemId, stepIndex, attempt } = message.query;
         const log = await real.attemptLog(itemId, stepIndex, attempt);
         return log.ok ? { ok: true, data: log.value satisfies AttemptLogResult } : { ok: false, error: log.error };
+      } else if (message.query.type === "attempt_lines") {
+        const { itemId, stepIndex, attempt, after, limit } = message.query;
+        const found = await real.attemptLines(itemId, stepIndex, attempt, after, limit);
+        return found.ok ? { ok: true, data: found.value satisfies AttemptLinesResult } : { ok: false, error: found.error };
       } else if (message.query.type === "attempt_file") {
         const { itemId, stepIndex, attempt, file } = message.query;
         const found = await real.attemptFile(itemId, stepIndex, attempt, file);
@@ -898,6 +908,11 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         const log = sample?.attemptLog(query.itemId, query.stepIndex, query.attempt);
         if (log === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine serves no items" } };
         return log.ok ? { ok: true, data: log.value satisfies AttemptLogResult } : { ok: false, error: log.error };
+      }
+      case "attempt_lines": {
+        const found = sample?.attemptLines(query.itemId, query.stepIndex, query.attempt, query.after, query.limit);
+        if (found === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine serves no items" } };
+        return found.ok ? { ok: true, data: found.value satisfies AttemptLinesResult } : { ok: false, error: found.error };
       }
       case "attempt_file":
         return { ok: false, error: { code: "not_found", message: sample === undefined ? "this engine serves no items" : "The sample items have no saved files to open." } };
@@ -1173,6 +1188,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   const unsubscribe = store.subscribe((item) => broadcast({ type: "item_updated", item }));
   usageRecorded = usageChanged;
   pushActivity = (latest) => broadcast({ type: "item_activity", activity: latest });
+  pushLines = (notice) => broadcast({ type: "attempt_lines", ...notice });
   diagnosticsChanged = () => broadcast({ type: "setup_changed" });
   entriesChanged = () => broadcast({ type: "diagnostics_changed" });
   helperEvent = broadcast;
@@ -1189,7 +1205,9 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     stopSelfCheck();
     stopTicking?.();
     pushActivity = () => {};
+    pushLines = () => {};
     activity.close();
+    lines.close();
     unsubscribe();
     usageRecorded = () => {};
     diagnosticsChanged = () => {};

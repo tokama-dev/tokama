@@ -62,6 +62,7 @@ const TEXT = {
   gone: "This item no longer exists.",
   loadFailed: "Could not load the item",
   views: "Views",
+  logLive: "Log · live",
   noSteps: "This item has no steps.",
   shellForced: "runs with shell on",
   attempts: "Attempts",
@@ -419,6 +420,18 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     setChecksOf((last) => ({ stepIndex, attempt, seq: (last?.seq ?? 0) + 1 }));
     showTab("Checks")();
   };
+  // A line of the Log tab that leads to the Diff tab: at its file, or cut to its flag.
+  const [diffAt, setDiffAt] = useState<{ readonly path: string; readonly seq: number } | undefined>(undefined);
+  const showDiffAt = (path?: string, flagKind?: FlagKind) => {
+    if (flagKind !== undefined) return showFlag(flagKind);
+    if (path !== undefined) setDiffAt((last) => ({ path, seq: (last?.seq ?? 0) + 1 }));
+    showTab("Diff")();
+  };
+  // A question that waits: the card above the tabs.
+  const showNeedsYou = () => document.querySelector(".needs-you")?.scrollIntoView?.({ block: "start" });
+  // Whether the Log tab's picked step runs now; until the tab reports it, whether any agent step does.
+  const [logLive, setLogLive] = useState<boolean | undefined>(undefined);
+  const anyLive = item?.steps.some((step) => step.agentId !== undefined && (step.attempts ?? []).length > 0 && step.attempts?.at(-1)?.result === undefined) === true;
   const stoppedDecision = item?.state === "needs_you" && item.decision?.stopped !== undefined ? { ...item.decision, stopped: item.decision.stopped } : undefined;
   // A failed setup's "Edit the setup command…" opens Edit repo on the item's repo, unless it is a sample repo or the
   // command that failed is not the repo's (a workflow's own setup replaces it, and Edit repo cannot change that).
@@ -437,7 +450,11 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const shown = tabs.includes(tab) ? tab : "Steps";
   // An ask belongs to one visit: coming back to Log or Output later does not jump again.
   useEffect(() => {
-    if (shown !== "Log") setLogOf(undefined);
+    if (shown !== "Log") {
+      setLogOf(undefined);
+      setLogLive(undefined);
+    }
+    if (shown !== "Diff") setDiffAt(undefined);
     if (shown !== "Output") setNotesOf(undefined);
     if (shown !== "Checks") setChecksOf(undefined);
   }, [shown]);
@@ -569,6 +586,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onShowChecks={showTab("Checks")}
           onShowChecksAt={showChecksAt}
           onShowFlag={showFlag}
+          onOpenLog={showTab("Log")}
           onAddChecks={checkedRepo === undefined ? undefined : () => setEditingSetup("checks")}
           onStartFrom={onStartFrom}
         />
@@ -597,7 +615,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
             <Reader bridge={bridge} item={item} setup={setup} stepIndex={expanded.reader.stepIndex} onShowAll={expanded.onShowAll} onOpenAgent={onOpenAgent} />
           ) : (
             <>
-              <Tabs className="drawer-tabs" tabs={tabs} selected={shown} onSelect={pickTab} label={TEXT.views} idOf={tabId} panelIdOf={panelId} />
+              <Tabs className="drawer-tabs" tabs={tabs} selected={shown} onSelect={pickTab} label={TEXT.views} idOf={tabId} panelIdOf={panelId} labelOf={(name) => (name === "Log" && (logLive ?? anyLive) ? TEXT.logLive : name)} />
               <div className="drawer-panel" role="tabpanel" id={panelId(shown)} aria-labelledby={tabId(shown)} data-tab={shown}>
                 {shown === "Steps" ? (
                   <Steps bridge={bridge} item={item} setup={setup} onOpenAgent={onOpenAgent} unfold={stoppedDecision?.stepIndex} />
@@ -606,7 +624,18 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
                 ) : shown === "Checks" ? (
                   <ChecksTab bridge={bridge} item={item} setup={setup} full={full} focus={checksOf} />
                 ) : shown === "Log" ? (
-                  <LogTab bridge={bridge} item={item} usage={usage} setup={setup} full={full} focus={logOf} />
+                  <LogTab
+                    bridge={bridge}
+                    item={item}
+                    setup={setup}
+                    full={full}
+                    focus={logOf}
+                    canShowDiff={tabs.includes("Diff")}
+                    onShowDiff={showDiffAt}
+                    onShowChecks={showChecksAt}
+                    onShowNeedsYou={showNeedsYou}
+                    onLive={setLogLive}
+                  />
                 ) : change !== undefined ? (
                   <>
                     {activeFlag !== undefined && <FlagFilter flag={activeFlag} files={item.change?.files ?? 0} onClear={clearFlag} />}
@@ -614,6 +643,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
                       item={item}
                       state={activeFlag !== undefined && flaggedChange !== undefined ? flaggedChange : change}
                       cut={cutKind}
+                      focusPath={diffAt?.path}
                       openFile={openFile}
                       baseBranch={setup?.repos.find((repo) => repo.id === item.repoIds[0])?.baseBranch}
                       layout={expanded === undefined ? "drawer" : expanded.wide ? "wide" : "narrow"}

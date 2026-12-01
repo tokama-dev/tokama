@@ -274,6 +274,14 @@ export const AttemptDeltaSchema = z.strictObject({
   unreadable: z.enum(["binary_only", "too_large"]).optional(),
 });
 
+/** What an ended attempt ran, counted from its log lines. `files` counts different files the agent changed. */
+export const RanSchema = z.strictObject({
+  commands: z.int().nonnegative(),
+  files: z.int().nonnegative(),
+  questions: z.int().nonnegative(),
+  errors: z.int().nonnegative(),
+});
+
 /** One attempt of a step: one agent session plus its checks. */
 export const AttemptSummarySchema = z.strictObject({
   attempt: z.int().min(1),
@@ -300,6 +308,8 @@ export const AttemptSummarySchema = z.strictObject({
   delta: AttemptDeltaSchema.optional(),
   /** On a step that may not edit: how many files its commands wrote that Tokama put back as they were; absent when none. */
   discarded: z.int().positive().optional(),
+  /** What the attempt ran, once it ended; absent when its log lines were not kept and on attempts recorded before the log existed. */
+  ran: RanSchema.optional(),
   checks: z.array(z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() })).max(20),
   /** The setup that ran before this attempt's checks (the latest run); never counted among `checks`. */
   setup: z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() }).optional(),
@@ -553,6 +563,7 @@ export type GitChange = z.output<typeof GitChangeSchema>;
 export type ItemOutcome = z.output<typeof ItemOutcomeSchema>;
 export type AttemptResult = z.output<typeof AttemptResultSchema>;
 export type RunFailure = z.output<typeof RunFailureSchema>;
+export type Ran = z.output<typeof RanSchema>;
 export type AttemptSummary = z.output<typeof AttemptSummarySchema>;
 export type AttemptWhy = z.output<typeof AttemptWhySchema>;
 export type AttemptDelta = z.output<typeof AttemptDeltaSchema>;

@@ -191,7 +191,55 @@ describe("Claude Code stream parser", () => {
       line({ type: "user", message: { role: "user", content: "the prompt" } }),
       line({ type: "user", message: { content: [{ type: "tool_result" }, { type: "text", text: "x" }] } }),
     ]);
-    expect(events.filter((event) => event.type === "tool_result")).toEqual([{ type: "tool_result", id: "t1" }]);
+    expect(events.filter((event) => event.type === "tool_result")).toEqual([{ type: "tool_result", id: "t1", exitCode: 0, output: "ok" }]);
+  });
+
+  describe("how a tool call ended", () => {
+    const toolResult = (id: string, content: unknown, isError?: boolean) =>
+      line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...(isError !== undefined && { is_error: isError }) }] } });
+    const ended = (lines: readonly string[]) => parse(lines).events.filter((event) => event.type === "tool_result");
+
+    it("gives a command's exit code and the first lines of its output, from the recorded stream", () => {
+      const { events } = parse(fixture("success"));
+      const results = events.filter((event) => event.type === "tool_result");
+      // The Write result is no command: nothing but its id. The Bash result has the command's output.
+      expect(results).toEqual([
+        { type: "tool_result", id: "call_cv9c3hv0" },
+        { type: "tool_result", id: "call_va0yxsz1", isError: false, exitCode: 0, output: "hello" },
+      ]);
+    });
+
+    it("reads the exit code of a failed command from the words Claude Code puts first, and keeps the rest as output", () => {
+      expect(ended([toolUse("t1", "Bash", { command: "pnpm lint" }, "m1"), toolResult("t1", "Exit code 2\nsrc/a.ts:4  'rows' is never reassigned", true)])).toEqual([
+        { type: "tool_result", id: "t1", isError: true, exitCode: 2, output: "src/a.ts:4  'rows' is never reassigned" },
+      ]);
+    });
+
+    it("gives no exit code for a failed command that reported none, because it never ran", () => {
+      expect(ended([toolUse("t1", "Bash", { command: "rm -rf build" }, "m1"), toolResult("t1", "The user doesn't want to proceed with this tool use.", true)])).toEqual([
+        { type: "tool_result", id: "t1", isError: true, output: "The user doesn't want to proceed with this tool use." },
+      ]);
+    });
+
+    it("joins a list of text blocks, cuts a long output to its first lines and counts the rest", () => {
+      const out = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`).join("\n");
+      const [result] = ended([toolUse("t1", "Bash", { command: "pnpm test" }, "m1"), toolResult("t1", [{ type: "text", text: out }])]);
+      expect(result).toMatchObject({ exitCode: 0, more: 30 });
+      expect(result?.type === "tool_result" && result.output?.split("\n")).toHaveLength(20);
+    });
+
+    it("removes terminal control sequences and hides the working directory and secrets", () => {
+      const raw = "\u001b[31mred\u001b[0m \u001b]0;title\u0007ok /tmp/fixture/repo/src/a.ts token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\u0000";
+      const [result] = ended([toolUse("t1", "Bash", { command: "echo" }, "m1"), toolResult("t1", raw)]);
+      const output = result?.type === "tool_result" ? (result.output ?? "") : "";
+      expect(output).toContain("red ok ./src/a.ts");
+      for (const forbidden of ["\u001b", "\u0000", "ghp_"]) expect(output).not.toContain(forbidden);
+    });
+
+    it("says that a failed tool that is no command failed, and shows no output of a tool that did not fail", () => {
+      expect(ended([toolUse("t1", "Read", { file_path: "a.ts" }, "m1"), toolResult("t1", "file content")])).toEqual([{ type: "tool_result", id: "t1" }]);
+      expect(ended([toolUse("t2", "Read", { file_path: "b.ts" }, "m2"), toolResult("t2", "File does not exist.", true)])).toEqual([{ type: "tool_result", id: "t2", isError: true, output: "File does not exist." }]);
+    });
   });
 
   it("skips lines that are not JSON, not objects, or not in the expected shape", () => {

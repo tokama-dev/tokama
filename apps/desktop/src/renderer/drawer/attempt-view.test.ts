@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attemptFacts, attemptMs, capNote, discardedLine, discardedWords, logFacts, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts, transcriptBytes, transcriptLines } from "./attempt-view.js";
+import { attemptMs, capNote, discardedLine, discardedWords, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts } from "./attempt-view.js";
 
 const ended = (extra: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed" as const, checks: [], ...extra });
 
@@ -33,22 +33,6 @@ describe("attemptMs", () => {
   });
 });
 
-describe("transcriptBytes", () => {
-  it("adds the sizes of the ended attempts that saved a transcript", () => {
-    expect(transcriptBytes([ended({ transcriptSaved: true, transcriptBytes: 100 }), ended({ transcriptSaved: false }), ended({ transcriptSaved: true, transcriptBytes: 50 })])).toBe(150);
-  });
-
-  it("is unknown when an ended attempt does not say, as an older record does not, or when nothing was saved", () => {
-    expect(transcriptBytes([ended({ transcriptSaved: true, transcriptBytes: 100 }), ended()])).toBeUndefined();
-    expect(transcriptBytes([ended({ transcriptSaved: false })])).toBeUndefined();
-    expect(transcriptBytes([])).toBeUndefined();
-  });
-
-  it("leaves out a running attempt, which has no size yet", () => {
-    expect(transcriptBytes([ended({ transcriptSaved: true, transcriptBytes: 100 }), {}])).toBe(100);
-  });
-});
-
 describe("stepFacts", () => {
   it("says the attempts, the agent time and the size, as seen and as spoken", () => {
     const step = { attempts: [ended({ durationMs: 91_000 }), ended({ attempt: 2, durationMs: 161_000 })] };
@@ -70,39 +54,6 @@ describe("stepFacts", () => {
   });
 });
 
-describe("attemptFacts", () => {
-  it("is the clock time, the time it took and its transcript's size", () => {
-    const at = new Date(2026, 10, 27, 14, 16).getTime();
-    expect(attemptFacts({ startedAt: at, durationMs: 82_000, result: "failed", transcriptSaved: true, transcriptBytes: 12 * 1024 }, 0).text).toBe("14:16 · 1 m 22 s · 12 KB");
-  });
-
-  it("has no size for a transcript that was not saved or an attempt that has not said", () => {
-    expect(attemptFacts({ durationMs: 82_000, result: "failed", transcriptSaved: false, transcriptBytes: 5 }, 0).text).toBe("1 m 22 s");
-    expect(attemptFacts({ durationMs: 82_000, result: "failed" }, 0).text).toBe("1 m 22 s");
-  });
-});
-
-describe("an attempt whose agent output had a line skipped", () => {
-  it("says a line was skipped after the size, as seen and as spoken, and says nothing when none was", () => {
-    const attempt = { durationMs: 82_000, result: "failed" as const, transcriptSaved: true, transcriptBytes: 12 * 1024 };
-    expect(attemptFacts({ ...attempt, outputCut: true }, 0)).toEqual({ text: "1 m 22 s · 12 KB · a line was skipped", spoken: "1 minute 22 seconds, 12 kilobytes, a line was skipped" });
-    expect(attemptFacts(attempt, 0).text).toBe("1 m 22 s · 12 KB");
-  });
-
-  it("ends the transcript with the grey note only when the record says so, never from the text", () => {
-    expect(transcriptLines("I'll fix it.\n→ Read a.ts", true)).toEqual([
-      { kind: "text", text: "I'll fix it." },
-      { kind: "tool", text: "Read a.ts" },
-      { kind: "note", text: "A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped. A tool result or a message may be missing above." },
-    ]);
-    expect(transcriptLines("one\n→ Read a.ts")).toEqual([{ kind: "text", text: "one" }, { kind: "tool", text: "Read a.ts" }]);
-    // The same words in the transcript are the agent's text, not a note.
-    expect(transcriptLines("A line of the agent's output was longer than Tokama reads (8 Mi characters) and was skipped.")[0]).toMatchObject({ kind: "text" });
-    // A transcript with no lines still ends with the note.
-    expect(transcriptLines("", true)).toEqual([expect.objectContaining({ kind: "note" })]);
-  });
-});
-
 describe("discardedLine", () => {
   it("names the step and counts the files Tokama put back", () => {
     expect(discardedLine({ name: "Ask", attempts: [ended({ discarded: 2 })] } as never)).toBe("Ask changed 2 files; discarded");
@@ -120,14 +71,6 @@ describe("discardedLine", () => {
   it("is undefined when the step wrote nothing, or has no attempt", () => {
     expect(discardedLine({ name: "Ask", attempts: [ended()] } as never)).toBeUndefined();
     expect(discardedLine({ name: "Ask" } as never)).toBeUndefined();
-  });
-});
-
-describe("logFacts", () => {
-  it("counts every agent step, even one that did not run, and shows the size when it is known", () => {
-    const steps = [{ attempts: [ended({ transcriptSaved: true, transcriptBytes: 61_440 })] }, { attempts: [ended(), ended({ attempt: 2 })] }, {}];
-    expect(logFacts([steps[0]!])).toBe("1 step · 1 attempt · 60 KB");
-    expect(logFacts(steps)).toBe("3 steps · 3 attempts");
   });
 });
 

@@ -50,21 +50,16 @@ flow("a step that stopped at its limit explains itself: what the reviewer said, 
   expect(labels!.y).toBeGreaterThan(buttons!.y - 60);
   await screenshot("71-stopped-card-full");
 
-  // A line the page scrolls to, as the deep link of "See the log" does, stops below the pinned bar, not under it.
-  // (The sample's stopped item links to the notes; the line is scrolled to the same way.)
+  // The Log tab under the pinned bar: its step picker and its log stay in view below the bar.
   await page.locator(".expanded").getByRole("tab", { name: "Log" }).click();
-  const stopped = page.locator(".expanded .lg > .sec-wrap > .sec-list > .sec").filter({ hasText: "Review" }).locator(":scope > .sec-h > .sec-head");
-  await stopped.click();
-  // The bar's own height, fractions included: the page keeps no gap below it and no line behind it.
-  const barHeight = await bar.evaluate((el) => el.getBoundingClientRect().height);
-  expect(await page.locator(".expanded").evaluate((el) => el.style.getPropertyValue("--sec-top"))).toBe(`${barHeight}px`);
-  await stopped.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const picker = page.locator(".expanded .lg-bar");
+  await picker.waitFor();
   await expect
     .poll(async () => {
-      const line = await stopped.boundingBox();
+      const top = await picker.boundingBox();
       const pinned = await bar.boundingBox();
-      return line !== null && pinned !== null && line.y >= pinned.y + pinned.height - 1;
-    }, { message: "the line is below the pinned bar" })
+      return top !== null && pinned !== null && top.y >= pinned.y + pinned.height - 1;
+    }, { message: "the step picker is below the pinned bar" })
     .toBe(true);
   await screenshot("72-stopped-log-full");
 

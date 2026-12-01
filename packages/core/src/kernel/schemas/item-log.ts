@@ -27,6 +27,7 @@ import {
   MAX_READ_REPOS,
   PullRequestUrlSchema,
   PushUrlSchema,
+  RanSchema,
   RunFailureSchema,
   SaidSchema,
   SetupFailedSchema,
@@ -205,6 +206,8 @@ const AttemptEndedSchema = z.strictObject({
   outputCut: z.literal(true).optional(),
   /** On a step that may not edit: how many files its commands wrote that Tokama put back as they were. */
   discarded: z.int().positive().optional(),
+  /** What the attempt ran, counted from its log lines; absent when no lines were kept. */
+  ran: RanSchema.optional(),
 });
 const StepEndedSchema = z.strictObject({ type: z.literal("step_ended"), stepId: StepIdSchema, result: StepResultSchema });
 /** The event's `at` is when the engine asked. */
@@ -408,6 +411,7 @@ export const AttemptRecordSchema = z.strictObject({
   opened: OpenedSchema.optional(),
   outputCut: z.literal(true).optional(),
   discarded: z.int().positive().optional(),
+  ran: RanSchema.optional(),
   processes: z.array(ProcessRecordSchema),
   checks: z.array(CheckRecordSchema),
   /** The latest setup run before the checks; kept apart so counts, risk and repeats read only real checks. */

@@ -206,6 +206,99 @@ afterEach(() => {
   }
 });
 
+describe("run loop: the live log", () => {
+  /** An agent that reads a file, writes one, runs a command that fails and one that passes, and speaks, with escape codes and markup in its output. */
+  const working = (): Behavior =>
+    async function* ({ request }) {
+      yield { type: "turn" };
+      yield { type: "text", text: "I will fix app.txt and run the tests." };
+      yield { type: "tool_call", id: "r1", name: "Read", kind: "other", input: { file_path: "app.txt" } };
+      yield { type: "tool_result", id: "r1" };
+      writeFileSync(join(request.cwd, "app.txt"), "fixed\n");
+      yield { type: "tool_call", id: "e1", name: "Edit", kind: "edit", input: { file_path: "app.txt" } };
+      yield { type: "tool_result", id: "e1" };
+      yield { type: "tool_call", id: "c1", name: "Bash", kind: "command", input: { command: "pnpm test" } };
+      yield { type: "tool_result", id: "c1", isError: true, exitCode: 1, output: "1 failing\n<script>alert(1)</script>", more: 3 };
+      yield { type: "tool_call", id: "c2", name: "Bash", kind: "command", input: { command: "pnpm test" } };
+      yield { type: "tool_result", id: "c2", isError: false, exitCode: 0, output: "14 passed" };
+      yield { type: "text", text: "\u001b[31mDone.\u001b[0m" };
+      yield { type: "end", outcome: "completed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    };
+
+  it("saves what the agent did and what Tokama did as lines while the attempt runs, tells the engine, and records what ran", SLOW, async () => {
+    const told: number[] = [];
+    const loop = engine(fakeRuntime([working()]), { onLines: (_id, stepIndex, attempt, last) => told.push(stepIndex * 1000 + attempt * 100_000 + last) });
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    const answer = await loop.attemptLines(id, 0, 1);
+    if (!answer.ok) throw new Error(answer.error.message);
+    const lines = answer.value.lines;
+    expect(lines.map((line) => [line.by, line.kind, line.text.split("\n")[0]])).toEqual([
+      ["tokama", "event", "Attempt 1 started"],
+      ["agent", "say", "I will fix app.txt and run the tests."],
+      ["agent", "read", "app.txt"],
+      ["agent", "edit", "app.txt"],
+      ["agent", "run", "pnpm test"],
+      ["agent", "error", "1 failing"],
+      ["agent", "run", "pnpm test"],
+      ["agent", "run_end", "14 passed"],
+      ["agent", "say", "Done."],
+      ["tokama", "event", "Checks started · 1 command, run by Tokama"],
+      ["tokama", "event", "Check passed · sh check.sh · 0 s"],
+    ]);
+    expect(lines.map((line) => line.seq)).toEqual(lines.map((_, index) => index + 1));
+    expect(lines[5]).toMatchObject({ of: lines[4]!.seq, exitCode: 1, more: 3 });
+    expect(lines[3]!.ref).toEqual({ tab: "diff", path: "app.txt" });
+    expect(lines.at(-1)?.ref).toEqual({ tab: "checks", attempt: 1, n: 1 });
+    // The text is plain: the markup stays as the characters it is, the escape codes are gone.
+    expect(lines[5]!.text).toContain("<script>alert(1)</script>");
+    expect(readFileSync(join(tokamaHome, "items", id, "attempts", "build-1", "lines.jsonl"), "utf8")).not.toContain("\\u001b");
+    // The engine was told after each saved line, once for each.
+    expect(told).toHaveLength(lines.length);
+    // Only the lines after one, and only the newest ones, when asked.
+    const after = await loop.attemptLines(id, 0, 1, 9, 5);
+    expect(after.ok && after.value.lines.map((line) => line.seq)).toEqual([10, 11]);
+    const newest = await loop.attemptLines(id, 0, 1, 0, 3);
+    expect(newest.ok && newest.value).toMatchObject({ last: 11, lines: [{ seq: 9 }, { seq: 10 }, { seq: 11 }] });
+    // The end of the attempt counts what its lines say.
+    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 2, files: 1, questions: 0, errors: 1 });
+  });
+
+  it("writes an attempt that crashed as an error line and counts it", SLOW, async () => {
+    const loop = engine(fakeRuntime([crashes("crash", "Claude Code stopped.")]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    const answer = await loop.attemptLines(id, 0, 1);
+    expect(answer.ok && answer.value.lines.map((line) => [line.kind, line.text])).toEqual([
+      ["event", "Attempt 1 started"],
+      ["error", expect.stringContaining("The run failed")],
+    ]);
+    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 0, files: 0, questions: 0, errors: 1 });
+  });
+
+  it("counts the question that opens when the attempt ends, because the log shows its line", SLOW, async () => {
+    const loop = engine(fakeRuntime([working()]));
+    const id = await start(loop, workflow([{ ...BUILD_CHECKED, doneWhen: "you approve" }]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval" });
+    const answered = await loop.attemptLines(id, 0, 1);
+    expect(answered.ok && answered.value.lines.filter((line) => line.kind === "ask")).toHaveLength(1);
+    expect(item(id).steps[0]?.attempts[0]?.ran).toEqual({ commands: 2, files: 1, questions: 1, errors: 1 });
+  });
+
+  it("records what ran on an attempt that ends in an error Tokama hit, and writes its end line", SLOW, async () => {
+    const broken = { ...git, cleanIgnored: async () => Promise.reject(new Error("git fell over")) } as Git;
+    const loop = engine(fakeRuntime([working()]), { git: broken });
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", failure: "crash", ran: { commands: 2, files: 1, questions: 0, errors: 2 } });
+    const answer = await loop.attemptLines(id, 0, 1);
+    expect(answer.ok && answer.value.lines.at(-1)).toMatchObject({ kind: "error", text: expect.stringContaining("The run failed · Tokama hit an error: git fell over") });
+  });
+
+  it("has no lines for an attempt that does not exist", SLOW, async () => {
+    const loop = engine(fakeRuntime([working()]));
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(await loop.attemptLines(id, 0, 7)).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+});
+
 describe("run loop: done_when", () => {
   it("checks pass: runs the agent, cleans, stages, checks, and commits exactly the staged tree", SLOW, async () => {
     const runtime = fakeRuntime([edits(FIXED)]);
@@ -3273,10 +3366,15 @@ describe("run loop: processes a step left running", () => {
 
   describe("a line of the agent's output was cut", () => {
     it("records outputCut on the attempt that ended after a call that reported it", SLOW, async () => {
-      const id = await start(engine(fakeRuntime([editsThenCutLine(FIXED)])), workflow([BUILD_CHECKED]));
+      const loop = engine(fakeRuntime([editsThenCutLine(FIXED)]));
+      const id = await start(loop, workflow([BUILD_CHECKED]));
       expect(item(id).state).toBe("done");
       expect(log(id).filter((event) => event.type === "attempt_ended")).toEqual([expect.objectContaining({ result: "passed", outputCut: true })]);
       expect(item(id).steps[0]?.attempts[0]?.outputCut).toBe(true);
+      // The Log tab says it too, as one line of Tokama's.
+      const answer = await loop.attemptLines(id, 0, 1);
+      if (!answer.ok) throw new Error(answer.error.message);
+      expect(answer.value.lines.filter((line) => line.by === "tokama" && line.text.startsWith("A line of the agent's output was longer than Tokama reads"))).toHaveLength(1);
     });
 
     it("records it on an attempt whose run failed too, and leaves a normal run without it", SLOW, async () => {

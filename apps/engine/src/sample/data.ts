@@ -400,20 +400,23 @@ function withTimes(item: RawItem, now: number, waits: Readonly<Record<number, nu
  * attempts are not in the order of the steps. Run checks ran after each Build attempt.
  */
 function wholeItemAttempts(now: number) {
+  // Tokama runs the checks itself: the attempt counted no command of an agent.
+  const NOTHING_RAN = { commands: 0, files: 0, questions: 0, errors: 0 };
   const said = (headline: string, extra: Record<string, unknown> = {}) => ({ source: "headline", headline, points: [], morePoints: 0, bodyBytes: 120, ...extra });
   const check = (command: string, passed: boolean) => ({ command, passed, exitCode: passed ? 0 : 1 });
   const passing = ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => check(command, true));
   const timed = (startedAgo: number, minutes: number) => ({ startedAt: ago(now, startedAgo), endedAt: ago(now, startedAgo - minutes), durationMs: minutes * MINUTE });
   return [
-    [{ attempt: 1, result: "passed", why: "first", checks: [], ...timed(238, 4), said: said("A plan with 2 choices: the state mark on the Finish line, and the write-up button filled.") }],
+    [{ attempt: 1, result: "passed", why: "first", checks: [], ...timed(238, 4), ran: { commands: 3, files: 0, questions: 1, errors: 0 }, said: said("A plan with 2 choices: the state mark on the Finish line, and the write-up button filled.") }],
     [
-      { attempt: 1, result: "passed", why: "first", checks: [], ...timed(232, 6), said: said("Added the state mark to the Finish line, with tests."), delta: { files: 5, added: 48, removed: 10 } },
+      { attempt: 1, result: "passed", why: "first", checks: [], ...timed(232, 6), ran: { commands: 7, files: 3, questions: 0, errors: 1 }, said: said("Added the state mark to the Finish line, with tests."), delta: { files: 5, added: 48, removed: 10 } },
       {
         attempt: 2,
         result: "passed",
         why: "checks_failed",
         checks: [],
         ...timed(216, 3),
+        ran: { commands: 4, files: 1, questions: 0, errors: 0 },
         said: said("The Finish line shows its state mark, with tests.", { since: "Fixed the type error in finish-view.test.ts." }),
         delta: { files: 1, added: 3, removed: 2 },
       },
@@ -423,14 +426,15 @@ function wholeItemAttempts(now: number) {
         why: "changes_requested",
         checks: [],
         ...timed(200, 3),
+        ran: { commands: 3, files: 1, questions: 0, errors: 0 },
         said: said("The Finish line shows its state mark, and the write-up button keeps its fill.", { since: "Kept the write-up button filled; one test added." }),
         delta: { files: 2, added: 7, removed: 3 },
       },
     ],
     [
-      { attempt: 1, result: "failed", detail: "`pnpm typecheck` exited 1.", checks: [check("pnpm typecheck", false), check("pnpm lint", true)], ...timed(226, 1) },
-      { attempt: 2, result: "passed", checks: passing, ...timed(213, 1) },
-      { attempt: 3, result: "passed", checks: passing, ...timed(196, 1) },
+      { attempt: 1, result: "failed", detail: "`pnpm typecheck` exited 1.", checks: [check("pnpm typecheck", false), check("pnpm lint", true)], ...timed(226, 1), ran: NOTHING_RAN },
+      { attempt: 2, result: "passed", checks: passing, ...timed(213, 1), ran: NOTHING_RAN },
+      { attempt: 3, result: "passed", checks: passing, ...timed(196, 1), ran: NOTHING_RAN },
     ],
     [
       {
@@ -439,9 +443,10 @@ function wholeItemAttempts(now: number) {
         detail: "The reviewer asked for changes.",
         checks: [],
         ...timed(210, 2),
+        ran: { commands: 2, files: 0, questions: 0, errors: 1 },
         said: said("One change is needed: the write-up button loses its fill.", { review: { mustFix: [{ where: "apps/desktop/src/renderer/drawer/ResultCard.tsx", what: "the write-up button loses its fill when there is no commit" }], moreMustFix: 0 } }),
       },
-      { attempt: 2, result: "passed", checks: [], ...timed(193, 2), said: said("The change is complete and approved.") },
+      { attempt: 2, result: "passed", checks: [], ...timed(193, 2), ran: { commands: 2, files: 0, questions: 0, errors: 0 }, said: said("The change is complete and approved.") },
     ],
   ];
 }

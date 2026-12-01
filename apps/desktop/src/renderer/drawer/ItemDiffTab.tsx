@@ -43,9 +43,11 @@ export interface ItemDiffTabProps {
   readonly cut?: FlagKind | undefined;
   /** "Open in your editor ↗" for a file. */
   readonly openFile?: DiffTabProps["openFile"];
+  /** Opens on this file when the change has it. */
+  readonly focusPath?: string | undefined;
 }
 
-export function ItemDiffTab({ item, state, baseBranch, layout, onExpand, cut, openFile }: ItemDiffTabProps) {
+export function ItemDiffTab({ item, state, baseBranch, layout, onExpand, cut, openFile, focusPath }: ItemDiffTabProps) {
   if (state.kind === "loading" || state.kind === "failed") return <DiffTab state={state} baseBranch={baseBranch} layout={layout} />;
   const header = diffHeader(item, state, baseBranch);
   if (header === undefined) return null;
@@ -59,7 +61,8 @@ export function ItemDiffTab({ item, state, baseBranch, layout, onExpand, cut, op
   const { change } = state;
   return (
     <DiffTab
-      key={`${change.kind === "merged" ? change.commit : change.worktree.branch}\n${cut ?? ""}`}
+      key={`${change.kind === "merged" ? change.commit : change.worktree.branch}\n${cut ?? ""}\n${focusPath ?? ""}`}
+      {...(focusPath !== undefined && { focusPath })}
       state={{ kind: "loaded", diff: change }}
       baseBranch={baseBranch}
       layout={layout}

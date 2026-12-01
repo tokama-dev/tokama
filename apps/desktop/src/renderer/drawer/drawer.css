@@ -1557,8 +1557,7 @@
   background: var(--input);
 }
 
-.ck-out-head,
-.lg-cap {
+.ck-out-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1609,14 +1608,12 @@
   white-space: pre;
 }
 
-.ck-lines:focus-visible,
-.lg-body:focus-visible {
+.ck-lines:focus-visible {
   outline: var(--focus-ring);
 }
 
 .ck-out-none,
-.ck-none p,
-.lg-none {
+.ck-none p {
   margin: 0;
   padding: var(--space-6) var(--space-10);
   font-size: var(--text-md);
@@ -1635,10 +1632,6 @@
   border-radius: var(--radius);
   color: var(--text-2);
   font-size: var(--text-md);
-}
-
-.lg-cap .open-file {
-  margin-left: auto;
 }
 
 .open-file:hover {
@@ -1666,130 +1659,86 @@
   line-height: 1.65;
 }
 
-/* The Log tab: each attempt's transcript and the agent's final message */
+/* The Log tab: a step picker, Follow and Pause, and the step's log lines (ui/TermLog) */
 
 .lg {
   display: flex;
   flex-direction: column;
-  gap: var(--space-14);
+  gap: var(--space-12);
 }
 
-/* What a step's retries took, under the step's line: "Attempts 2 and 3 used 60% of this item's tokens · failing check: pnpm test". */
-.lg-retries {
-  margin: 0 0 var(--space-6);
-  font-size: var(--text-md);
-  color: var(--muted);
+.lg-bar,
+.lg-ctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-12);
 }
 
-.lg-box {
+.lg-steps {
+  display: inline-flex;
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
-  background: var(--input);
+  overflow: hidden;
 }
 
-.lg-body {
-  max-height: 320px;
-  padding: var(--space-8) var(--space-10);
-  overflow: auto;
+.lg-step,
+.lg-btn {
+  min-height: var(--control-sm);
+  padding: 0 var(--space-10);
+  color: var(--muted);
   font-size: var(--text-md);
-  line-height: 1.65;
+  white-space: nowrap;
 }
 
-.lg-line {
-  display: grid;
-  grid-template-columns: 12px minmax(0, 1fr);
-  gap: 0 var(--space-6);
-  align-items: baseline;
+.lg-step + .lg-step {
+  border-left: 1px solid var(--hairline);
 }
 
-.lg-glyph {
-  color: var(--muted);
-}
-
-.lg-text {
-  min-width: 0;
-  color: var(--text);
-  font-size: var(--text-base);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.lg-line[data-kind="tool"] .lg-text {
+.lg-btn {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
   color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
 }
 
-.lg-gap {
-  height: 6px;
+.lg-step[aria-pressed="true"],
+.lg-btn[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 500;
 }
 
-/* The end of an attempt's story: what Tokama stopped that the agent's call left running. */
-.lg-line[data-kind="stopped"] .lg-text,
-.lg-line[data-kind="note"] .lg-text {
-  color: var(--muted);
-  font-size: var(--text-sm);
+.lg-ctl {
+  justify-content: flex-end;
 }
 
-.lg-body .lg-none {
-  padding: 0;
-}
-
-.lg-final {
+/* The counted line of a finished step: its state, and what ran. */
+.lg-sum {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  margin-top: var(--space-8);
-  padding-top: var(--space-8);
-  border-top: 1px solid var(--hairline);
-}
-
-.lg-label {
-  font-size: var(--text-xs);
-  letter-spacing: 0.7px;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.lg-final-text {
-  color: var(--text-2);
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-12);
+  margin: 0;
   font-size: var(--text-base);
-  line-height: var(--leading-text);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
-.lg[data-full] .lg-body {
-  max-height: 640px;
-  padding: var(--space-10) var(--space-12);
-  font-size: var(--text-body);
-  line-height: 1.7;
-}
-
-.lg[data-full] .lg-line {
-  grid-template-columns: 14px minmax(0, 1fr);
-  gap: 0 var(--space-8);
-}
-
-.lg[data-full] .lg-text {
-  font-size: 13.5px;
-}
-
-.lg[data-full] .lg-line[data-kind="tool"] .lg-text {
-  font-size: var(--text-md);
-}
-
-.lg[data-full] .lg-final {
-  gap: var(--space-6);
-  margin: var(--space-10) 0 var(--space-2) var(--space-22);
-  padding-top: var(--space-10);
-}
-
-.lg[data-full] .lg-final-text {
-  max-width: 75ch;
-  font-size: 13.5px;
-  line-height: 1.65;
+.lg-sum-main {
   color: var(--text);
+}
+
+.lg-sum-ran {
+  color: var(--text-2);
+}
+
+.lg[data-full] .term-body {
+  max-height: 640px;
+}
+
+/* In the narrow drawer the columns narrow and long text wraps. */
+.lg:not([data-full]) .term-row {
+  grid-template-columns: 8ch 8ch minmax(0, 1fr) auto;
+  gap: 0 var(--space-6);
 }
 
 .expanded .drawer-panel[data-tab="Checks"] {

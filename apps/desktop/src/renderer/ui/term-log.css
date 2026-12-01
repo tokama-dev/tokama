@@ -1,0 +1,177 @@
+/* TermLog: the rows of a live log. Colours come from the theme; the kind word is always written. */
+.term {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--input);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.65;
+  overflow: hidden;
+}
+
+.term-body {
+  max-height: 360px;
+  overflow: auto;
+}
+
+.term-body:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(-1 * var(--space-2));
+}
+
+.term-empty {
+  margin: 0;
+  padding: var(--space-8) var(--space-10);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+.term-row {
+  display: grid;
+  grid-template-columns: 10ch 9ch minmax(0, 1fr) auto;
+  gap: 0 var(--space-8);
+  align-items: baseline;
+  padding: var(--space-2) var(--space-10) var(--space-2) var(--space-8);
+  border-left: 2px solid transparent;
+}
+
+.term-time,
+.term-word {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.term-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.term-text {
+  min-width: 0;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.term-link {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.term-row[data-tone="run"] .term-word,
+.term-row[data-tone="run"] .term-text,
+.term-row[data-tone="edit"] .term-word,
+.term-row[data-tone="edit"] .term-text {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.term-row[data-tone="say"] .term-text,
+.term-row[data-tone="ask"] .term-text {
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+}
+
+.term-row[data-tone="say"] .term-text {
+  color: var(--text-2);
+}
+
+.term-row[data-tone="out"] .term-text {
+  color: var(--muted);
+}
+
+.term-row[data-tone="ask"] {
+  border-left-color: var(--warn);
+}
+
+.term-row[data-tone="ask"] .term-word,
+.term-row[data-tone="ask"] .term-text {
+  color: var(--warn);
+}
+
+.term-row[data-tone="error"] {
+  border-left-color: var(--fail);
+}
+
+.term-row[data-tone="error"] .term-word,
+.term-row[data-tone="error"] .term-text {
+  color: var(--fail);
+}
+
+.term-row[data-tone="event"] {
+  border-left-color: var(--live);
+  background: var(--raised);
+}
+
+.term-row[data-tone="event"] .term-word {
+  color: var(--live);
+}
+
+.term-row[data-tone="event"] .term-text {
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+.term-row[data-tone="gap"] .term-text {
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+}
+
+/* A command's end under its output, and the cursor of one that runs. */
+.term-note {
+  display: block;
+  color: var(--muted);
+}
+
+.term-note[data-ok="true"] .term-mark {
+  color: var(--pass);
+}
+
+.term-note[data-ok="false"] .term-mark {
+  color: var(--fail);
+}
+
+.term-mark {
+  margin-right: var(--space-4);
+}
+
+.term-running {
+  margin-left: var(--space-6);
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.term-cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 1em;
+  margin-left: var(--space-6);
+  background: var(--live);
+  vertical-align: -0.15em;
+}
+
+.term-fold {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+}
+
+.term-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-10);
+  border-top: 1px solid var(--hairline);
+  background: var(--panel);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+}

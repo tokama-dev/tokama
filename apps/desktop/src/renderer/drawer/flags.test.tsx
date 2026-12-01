@@ -210,7 +210,7 @@ describe("the commit approval card", () => {
 describe("the result card", () => {
   const done = { ...finishable, change: change(), risk: { level: "high", reasons: ["flagged_no_review"] } } as unknown as ItemRecord;
   const showCard = (record: ItemRecord, onShowFlag = vi.fn(), onShowChecks = vi.fn()) => {
-    act(() => root.render(<ResultCard bridge={bridge} item={record} setup={setup} usage={undefined} full={false} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={onShowChecks} onShowChecksAt={() => undefined} onShowFlag={onShowFlag} />));
+    act(() => root.render(<ResultCard bridge={bridge} item={record} setup={setup} usage={undefined} full={false} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={onShowChecks} onShowChecksAt={() => undefined} onShowFlag={onShowFlag} onOpenLog={() => undefined} />));
     return { onShowFlag, onShowChecks };
   };
 
@@ -218,7 +218,7 @@ describe("the result card", () => {
     const quick = { ...done, steps: [{ name: "Build", stage: "working", state: "passed", agentId: "local-builder", data: "none", doneWhen: "agent finishes", attempts: [{ attempt: 1, result: "passed", checks: [] }] }, { name: "Approve", stage: "review", state: "passed", data: "none", doneWhen: "you approve", attempts: [{ attempt: 1, result: "passed", checks: [] }] }] } as unknown as ItemRecord;
     const bare = { ...setup, repos: setup.repos.map((repo) => ({ ...repo, checks: [] })) };
     const onAddChecks = vi.fn();
-    act(() => root.render(<ResultCard bridge={bridge} item={quick} setup={bare} usage={undefined} full={false} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={() => undefined} onShowChecksAt={() => undefined} onShowFlag={() => undefined} onAddChecks={onAddChecks} />));
+    act(() => root.render(<ResultCard bridge={bridge} item={quick} setup={bare} usage={undefined} full={false} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={() => undefined} onShowChecksAt={() => undefined} onShowFlag={() => undefined} onOpenLog={() => undefined} onAddChecks={onAddChecks} />));
     expect($$(".rc-row dd").map((el) => el.textContent)).toContainEqual(expect.stringContaining("No checks ran · this repo has no check commands"));
     await click(buttonNamed("Add checks in Settings › Repos"));
     expect(onAddChecks).toHaveBeenCalled();

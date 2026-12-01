@@ -6,8 +6,8 @@ import { isAbsolute, normalize, relative, sep } from "node:path";
 import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
-import { addTokens, type AgentCallErrorKind, type AgentCallEvent, type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
-import { scrubPaths } from "../../../kernel/text/index.js";
+import { addTokens, type AgentCallErrorKind, type AgentCallEvent, outputHead, type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
+import { scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
 
 // A count the CLI reports. A missing or odd value counts as absent rather than dropping the line.
 const count = z.int().nonnegative().optional().catch(undefined);
@@ -198,6 +198,26 @@ export function createStreamParser(cwd: string, home: string = homedir()): Strea
   let anonymousTools = 0;
   const seenTools = new Set<string>();
   const endedTools = new Set<string>();
+  const commandTools = new Set<string>();
+
+  /** How a tool call ended: failed or not, a command's exit code and the first lines of its output. A call that did not fail shows output only when it is a command. */
+  const resultDetail = (block: { readonly tool_use_id?: string | undefined; readonly content?: unknown; readonly is_error?: boolean | undefined }): Omit<Extract<AgentCallEvent, { type: "tool_result" }>, "type" | "id"> => {
+    const command = block.tool_use_id !== undefined && commandTools.has(block.tool_use_id);
+    const failed = block.is_error === true;
+    if (!command && !failed) return {};
+    const raw = resultText(block.content);
+    // Claude Code starts a failed command's output with its exit code.
+    const code = failed && command ? /^Exit code (-?\d+)\n?/.exec(raw) : null;
+    const { output, more } = outputHead(code === null ? raw : raw.slice(code[0].length), (text) => scrubTokens(scrub(text)));
+    return {
+      ...(block.is_error !== undefined && { isError: failed }),
+      // A failed command with no exit code never ran (a permission rule or a hook refused it): no code is made up.
+      ...(command && (!failed || code !== null) && { exitCode: code === null ? 0 : Number(code[1]) }),
+      ...(output !== "" && { output }),
+      ...(more > 0 && { more }),
+    };
+  };
+
   const blockEvents = (block: z.output<typeof ContentBlock>): AgentCallEvent[] => {
     if (block.type === "text") return block.text ? [{ type: "text", text: block.text }] : [];
     if (block.type !== "tool_use" || !block.name) return [];
@@ -205,6 +225,7 @@ export function createStreamParser(cwd: string, home: string = homedir()): Strea
     if (seenTools.has(id)) return [];
     seenTools.add(id);
     const kind = EDIT_TOOLS.has(block.name) ? "edit" : block.name === "Bash" ? "command" : "other";
+    if (kind === "command") commandTools.add(id);
     return [{ type: "tool_call", id, name: block.name, kind, input: identity(block.name, block.input ?? {}) }];
   };
 
@@ -243,7 +264,7 @@ export function createStreamParser(cwd: string, home: string = homedir()): Strea
         return line.message.content.flatMap((block): AgentCallEvent[] => {
           if (block.type !== "tool_result" || block.tool_use_id === undefined || endedTools.has(block.tool_use_id)) return [];
           endedTools.add(block.tool_use_id);
-          return [{ type: "tool_result", id: block.tool_use_id }];
+          return [{ type: "tool_result", id: block.tool_use_id, ...resultDetail(block) }];
         });
       }
       case "rate_limit_event":
@@ -307,6 +328,13 @@ function rateLimitEvent(
     windows.push(window(info.rateLimitType, info.utilization, info.resetsAt));
   }
   return { type: "rate_limit", status: info.status, windows };
+}
+
+/** A tool result's content: a string, or a list of blocks whose text parts are joined. */
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((part: unknown) => (typeof part === "object" && part !== null && "text" in part && typeof part.text === "string" ? part.text : "")).join("\n");
 }
 
 const fromMessageUsage = (usage: z.output<typeof MessageUsage>): TokenUsage => ({
