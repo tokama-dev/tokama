@@ -7,7 +7,7 @@
 import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { checkAttempts, checksOf, failureLine, stoppedLine } from "../../shared/item-facts.js";
 import { openedText, shortCommit } from "../../shared/item-reads.js";
-import { answeredNoChange, readTag, saidOf } from "../../shared/item-said.js";
+import { answeredNoChange, latestAttemptOf, readTag, saidOf } from "../../shared/item-said.js";
 import { type FindingsView, FOLLOW_UP_LIMIT, followUp, leadingFindings, pointCount } from "../../shared/said-summary.js";
 import { changeText, RISK_MARKS, riskWords, touchesText } from "../../shared/risk-words.js";
 import { agentInfo } from "../agent/agent-info.js";
@@ -147,7 +147,7 @@ function wordsOf(item: ItemRecord, setup: Setup | undefined): ResultWords | unde
     const more = !mustRead && said.bodyBytes > 0 && (said.points.length + said.morePoints > 0 || said.bodyBytes >= LONG_BODY_BYTES);
     const findings = leadingFindings(said);
     // From a step's second attempt on the agent was asked for the whole change: its SINCE line says it did. An attempt that was asked and wrote none is about its last run only.
-    const asked = item.steps[stepIndex]!.attempts?.some((attempt) => attempt.attempt < found.attempt && attempt.result !== undefined && attempt.result !== "run_failed" && attempt.result !== "asked") === true;
+    const asked = item.steps[stepIndex]!.attempts?.some((attempt) => attempt.attempt < found.attempt && attempt.result !== undefined && attempt.result !== "run_failed" && attempt.result !== "asked" && attempt.result !== "no_change") === true;
     const scope = said.since !== undefined ? "whole" : asked ? "last_run" : undefined;
     return { kind: "said", agent, stepIndex, headline: said.headline, points: said.points, morePoints: said.morePoints, read: readTag(said), more: more ? size : undefined, ...(scope !== undefined && { scope }), ...(findings !== undefined && { findings }) };
   }
@@ -356,6 +356,19 @@ export function riskRow(item: Pick<ItemRecord, "risk" | "change">): ResultRow | 
   };
 }
 
+/**
+ * A stopped item whose last attempt changed nothing: what its agent said, as the text New work
+ * starts from (the task, then the agent's words), and the agent's name. Undefined for any other item.
+ */
+export function endedNothingChanged(item: ItemRecord, setup: Setup | undefined): { readonly agent: string; readonly start: string } | undefined {
+  const latest = item.state === "stopped" ? latestAttemptOf(item) : undefined;
+  if (latest === undefined || latest.attempt.result !== "no_change") return undefined;
+  const agent = stepAgent(latest.step, setup?.agents ?? []).name;
+  const said = latest.attempt.said;
+  const start = [item.text.trim(), "", `${agent} changed nothing${said === undefined ? "." : ` and said: ${said.headline}`}`, ...(said?.points.map((point) => `- ${point}`) ?? [])].join("\n");
+  return { agent, start: start.slice(0, FOLLOW_UP_LIMIT) };
+}
+
 /** What a stopped item's agent asked and nobody answered: its question and suggestions, and the text New work starts from. */
 export interface UnansweredQuestion {
   readonly agent: string;
@@ -371,11 +384,7 @@ export interface UnansweredQuestion {
  */
 export function unansweredQuestion(item: ItemRecord, setup: Setup | undefined): UnansweredQuestion | undefined {
   if (item.state !== "stopped") return undefined;
-  const latest = item.steps
-    .flatMap((step) => (step.attempts ?? []).map((attempt) => ({ step, attempt })))
-    .filter(({ attempt }) => attempt.endedAt !== undefined || attempt.result !== undefined)
-    .sort((a, b) => (a.attempt.startedAt ?? 0) - (b.attempt.startedAt ?? 0) || a.attempt.attempt - b.attempt.attempt)
-    .at(-1);
+  const latest = latestAttemptOf(item);
   const asks = latest?.attempt.result === "asked" ? latest.attempt.said?.asks : undefined;
   if (latest === undefined || asks === undefined) return undefined;
   const agent = stepAgent(latest.step, setup?.agents ?? []).name;
@@ -386,6 +395,11 @@ export function unansweredQuestion(item: ItemRecord, setup: Setup | undefined): 
 /** The card of an item that has ended: done, failed or stopped. */
 export function resultView(item: ItemRecord, setup: Setup | undefined): ResultView {
   if (answeredNoChange(item)) return { failure: undefined, failureMark: MARKS.fail, words: wordsOf(item, setup), heading: "Done · no change needed", rows: [...noChangeRows(item), sentRow(item, setup)] };
+  // An item ended after its agent changed nothing: stopped, never done. No check ran and nothing was reviewed, so there is no Checked, Reviewed or Risk row.
+  if (endedNothingChanged(item, setup) !== undefined) {
+    const words = wordsOf(item, setup);
+    return { failure: item.outcome?.detail ?? "Nothing changed.", failureMark: markOf("stopped"), words: words?.kind === "said" ? words : undefined, heading: "Ended · nothing changed", rows: [...noChangeRows(item), sentRow(item, setup)] };
+  }
   // Without the workflow's own words for its steps (a record the snapshot does not describe), what a workflow lacks cannot be said.
   const described = item.steps.some((step) => step.doneWhen !== undefined);
   const stopped = item.state === "stopped";

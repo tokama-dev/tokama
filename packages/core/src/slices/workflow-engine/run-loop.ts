@@ -285,6 +285,8 @@ const REQUEST_CHANGES = choice(REQUEST_CHANGES_ID, "Request changes");
 const CONTINUE = choice(CONTINUE_ID, "Continue");
 /** The other answer to an agent's question: the item stops, since nobody answered. */
 const END_UNANSWERED = choice(STOP.id, "End without answering");
+/** The other answer to an attempt that changed nothing: the item stops, since there is no work to keep. */
+const END_NO_CHANGE = choice(STOP.id, "End without a change");
 // Answers to questions about a whole tree; each covers only the tree it was asked about.
 const USE_RECORDED = choice("use_recorded_tree", "Review the checked tree");
 const COMMIT_CHECKED = choice("commit_checked_tree", "Commit the checked tree");
@@ -675,7 +677,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const attemptEnded = (
     stepId: StepId,
     attempt: number,
-    result: "passed" | "failed" | "run_failed" | "stopped" | "asked",
+    result: "passed" | "failed" | "run_failed" | "stopped" | "asked" | "no_change",
     extra: { failure?: RunFailure; problem?: AgentCallProblem | undefined; detail?: string; tree?: string; said?: Said | undefined } = {},
   ): ItemEventBody => ({
     type: "attempt_ended",
@@ -1128,6 +1130,21 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
+   * When the worktree differs from `tree` only by files that setup wrote and that are still as setup
+   * left them: the full tree (setup's files in) and their paths. Undefined when nothing differs,
+   * when anything else does, or when a tree cannot be read.
+   */
+  const onlySetupFilesDiffer = async (itemId: ItemId, worktree: Worktree, tree: string): Promise<{ tree: string; paths: string[] } | undefined> => {
+    const full = await stage(itemId, worktree, { setupFiles: false });
+    if (!full.ok || full.value === tree) return undefined;
+    const changes = await git.diffTreeRaw(worktree.path, tree, full.value);
+    if (!changes.ok || changes.value.length === 0) return undefined;
+    const setupFiles = await setupFilesOf(itemId);
+    if (!changes.value.every((c) => setupFiles.get(c.path)?.blob === c.newBlob && setupFiles.get(c.path)?.mode === c.newMode)) return undefined;
+    return { tree: full.value, paths: changes.value.map((c) => c.path) };
+  };
+
+  /**
    * Puts the worktree back to the tree it had before a step that may not edit, when the step's
    * commands changed it: the files are restored and listed in the attempt's folder. Ignored files
    * (caches, `node_modules`) are not touched. Replies with how many files differed; a restore that
@@ -1486,16 +1503,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
-   * The engineer's answer to the question the step's latest attempt asked, while no attempt has
-   * started since: the attempt that asked, its question and the answer. The next attempt of the step carries on from it.
+   * The engineer's answer to the question the step's latest attempt asked, or the note sent after
+   * it changed nothing, while no attempt has started since: that attempt and the words. The next
+   * attempt of the step carries on from it.
    */
-  const replyTo = (item: StoredItem, stepId: StepId): { readonly attempt: AttemptRecord; readonly asks: Asked; readonly note: string } | undefined => {
+  const replyTo = (item: StoredItem, stepId: StepId): { readonly attempt: AttemptRecord; readonly note: string } | undefined => {
     // A reply attempt that did not finish (a run failure, a restart) leaves the answer unused: the retry carries it on.
     const last = storedStep(item, stepId).attempts.findLast((attempt) => attempt.result !== "run_failed");
-    const asks = last?.said?.asks;
-    if (last === undefined || last.result !== "asked" || asks === undefined) return undefined;
-    const note = item.decisions.findLast((d) => d.kind === "agent_question" && d.stepId === stepId && d.askedAt >= last.endedAt! && d.resolved?.choice === REPLY_ID)?.resolved?.note;
-    return note === undefined ? undefined : { attempt: last, asks, note };
+    const kind = last?.result === "asked" ? "agent_question" : last?.result === "no_change" ? "nothing_changed" : undefined;
+    if (last === undefined || kind === undefined) return undefined;
+    const note = item.decisions.findLast((d) => d.kind === kind && d.stepId === stepId && d.askedAt >= last.endedAt! && d.resolved?.choice === REPLY_ID)?.resolved?.note;
+    return note === undefined ? undefined : { attempt: last, note };
   };
 
   /** Whether the step's agent runs on a CLI that can continue an earlier session. */
@@ -1591,12 +1609,15 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const exchanges: { question: string; answer: string }[] = [];
     for (const asking of storedStep(ctx.item, stepId).attempts) {
       const asks = asking.said?.asks;
-      if (asking.result !== "asked" || asks === undefined) continue;
-      const reply = ctx.item.decisions.find((d) => d.kind === "agent_question" && d.stepId === stepId && d.askedAt >= asking.endedAt!);
+      // An attempt that changed nothing is carried on like a question: what the agent wrote, and the note the engineer sent after it.
+      const decisionKind = asking.result === "asked" && asks !== undefined ? "agent_question" : asking.result === "no_change" ? "nothing_changed" : undefined;
+      if (decisionKind === undefined) continue;
+      const reply = ctx.item.decisions.find((d) => d.kind === decisionKind && d.stepId === stepId && d.askedAt >= asking.endedAt!);
       if (reply?.resolved?.choice !== REPLY_ID || reply.resolved.note === undefined) continue;
       const askedReply = await readItemFile(item.id, `${attemptDir(stepId, asking.attempt)}/agent.txt`);
+      const opening = asks === undefined ? ["You changed no file."] : [`ASK: ${asks.question}`, ...asks.options.map((option) => `OPTION: ${option}`)];
       exchanges.push({
-        question: [`ASK: ${asks.question}`, ...asks.options.map((option) => `OPTION: ${option}`), ...(askedReply === undefined ? [] : ["", "Your reply:", cutText(withoutHeadlineBlock(askedReply, plansWanted(ctx.workflow, step), kind).trim(), ASKED_REPLY_CHARS)])].join("\n"),
+        question: [...opening, ...(askedReply === undefined ? [] : ["", "Your reply:", cutText(withoutHeadlineBlock(askedReply, plansWanted(ctx.workflow, step), kind).trim(), ASKED_REPLY_CHARS)])].join("\n"),
         answer: reply.resolved.note,
       });
     }
@@ -1621,7 +1642,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!first.ok) return runFailed(item, stepId, attempt, "crash", `The prompt was refused: ${first.error.message}`);
     let sent = first.value;
     // The session already holds the step's prompt: it gets the engineer's answer and the block rules.
-    const resumeMessage = answered === undefined ? undefined : `The engineer answered your question:\n${scrubPromptText(answered.note, callFolder)}\n${rules}\n`;
+    const resumeMessage = answered === undefined ? undefined : `${answered.attempt.result === "no_change" ? "You changed no file. The engineer says:" : "The engineer answered your question:"}\n${scrubPromptText(answered.note, callFolder)}\n${rules}\n`;
 
     const commands = step.doneWhen === "checks pass" ? checkCommands(ctx, step) : [];
     const limits: ToolLimits = reviewer || readsOnly(ctx.workflow) ? { ...agent.limits, edit: false } : agent.limits;
@@ -1824,6 +1845,37 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return WAIT;
   };
 
+  /**
+   * Whether the step's agent may edit files here: not in a workflow that only reads, not a reviewer,
+   * not a step that writes a plan (an empty change is what a plan is), and not a step that ends on
+   * its agent's word with a step after it (an explore or reproduce step: its output is its words,
+   * and the later step's checks or approval catch an item that stays empty). Only such a step can
+   * end an attempt as "changed nothing".
+   */
+  const mayEditFiles = (ctx: Context, step: WorkflowStepDef): boolean => {
+    if (readsOnly(ctx.workflow) || step.doneWhen === "reviewer approves" || plansWanted(ctx.workflow, step)) return false;
+    if (step.doneWhen === "agent finishes" && ctx.workflow.steps.at(-1)?.id !== step.id) return false;
+    // A workflow that changes no repo (findings, a document) finishes on its agent's words: an empty change is its result.
+    if (!ctx.workflow.finish.some((finish) => finish === "commit" || finish === "pull-request")) return false;
+    const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
+    return agent !== undefined && !("problem" in agent) && agent.limits.edit;
+  };
+
+  /**
+   * An attempt of a step that may edit files left the item as it was at its base commit: the
+   * attempt ends as `no_change` (no check runs, no retry follows, it does not count toward
+   * `max_attempts`) and the engineer decides: reply to the agent, or end the item.
+   */
+  const nothingChanged = (ctx: Context, step: WorkflowStepDef, attempt: number, said: Said | undefined): Next => {
+    const found = deps.agent(ctx.repo, step.agentId, ctx.workflow);
+    const name = found !== undefined && "name" in found ? found.name : step.agentId;
+    append(ctx.item.id, [
+      attemptEnded(step.id, attempt, "no_change", { said }),
+      decision("nothing_changed", step.id, [choice(REPLY_ID, cutText(`Send to ${name}`, 64)), END_NO_CHANGE], said?.headline === undefined || said.headline === "" ? `${name} changed nothing.` : `${name} changed nothing: ${said.headline}`),
+    ]);
+    return WAIT;
+  };
+
   /** The step's done_when, after the agent call of an open attempt. `startTree` is the tree staged before the call, when it was read. */
   const afterAgent = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, reviewed?: string, startTree?: string): Promise<Next> => {
     const { item } = ctx;
@@ -1847,6 +1899,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (step.doneWhen !== "reviewer approves" && parsed?.asks !== undefined && (await changedNothing(ctx, startTree))) {
       const asking = saidOf(parsed, { approvesText: false, lastOfDocument: document, planAsked: plansWanted(ctx.workflow, step), findingsAsked: kind === "findings", sinceAsked, asked: true });
       if (asking?.asks !== undefined) return askQuestion(ctx, step, attempt, { ...asking, asks: asking.asks });
+    }
+    // A step that may edit files and leaves the item with no change at all is not a pass, whatever its done_when says.
+    if (mayEditFiles(ctx, step) && startTree !== undefined && (await changedNothing(ctx, startTree))) {
+      const worktree = worktreeOf(ctx);
+      const baseTree = worktree === undefined ? undefined : await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
+      // Only the files setup wrote left in the worktree: Finish asks whether to include them, so this attempt is not "nothing changed".
+      if (worktree !== undefined && baseTree?.ok === true && baseTree.value === startTree && (await onlySetupFilesDiffer(item.id, worktree, startTree)) === undefined) return nothingChanged(ctx, step, attempt, said());
     }
     switch (step.doneWhen) {
       case "agent finishes":
@@ -2266,22 +2325,21 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const commit = await commitTree(tree);
     if (!commit.ok && commit.error.reason === "nothing-to-commit") {
       // Setup's own files are not the item's change; when they are all there is, the engineer can still commit them.
-      const full = await stage(item.id, worktree, { setupFiles: false });
-      const setupPaths = full.ok && full.value !== tree ? await git.diffTreeRaw(worktree.path, tree, full.value) : undefined;
-      const setupFiles = setupPaths?.ok === true ? await setupFilesOf(item.id) : undefined;
       // Only when nothing but setup's own files differs: a file planted after an approval is not setup's to commit.
-      if (full.ok && setupPaths?.ok === true && setupFiles !== undefined && setupPaths.value.length > 0 && setupPaths.value.every((c) => setupFiles.get(c.path)?.blob === c.newBlob && setupFiles.get(c.path)?.mode === c.newMode)) {
-        const named = setupPaths.value.map((c) => c.path);
+      const setupOnly = await onlySetupFilesDiffer(item.id, worktree, tree);
+      if (setupOnly !== undefined) {
+        const named = setupOnly.paths;
+        const withSetup = setupOnly.tree;
         const said = `Setup wrote ${named.slice(0, 5).join(", ")}${named.length > 5 ? ` and ${named.length - 5} more` : ""}; they are not in the commit.`;
-        if (treeAnswered(item, full.value, INCLUDE_SETUP.id)) {
-          const unread = await recordTree(ctx, worktree, full.value, fail);
+        if (treeAnswered(item, withSetup, INCLUDE_SETUP.id)) {
+          const unread = await recordTree(ctx, worktree, withSetup, fail);
           if (unread !== undefined) return unread;
-          const included = await commitTree(full.value);
+          const included = await commitTree(withSetup);
           if (!included.ok) return fail(`Cannot commit: ${included.error.message}`);
           return done(included.value);
         }
-        if (!treeAnswered(item, full.value, LEAVE_SETUP.id)) {
-          append(item.id, [decision("tamper", undefined, [INCLUDE_SETUP, LEAVE_SETUP], `The item made no changes of its own. ${said}`, { tree: full.value })]);
+        if (!treeAnswered(item, withSetup, LEAVE_SETUP.id)) {
+          append(item.id, [decision("tamper", undefined, [INCLUDE_SETUP, LEAVE_SETUP], `The item made no changes of its own. ${said}`, { tree: withSetup })]);
           return WAIT;
         }
         append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`The item made no changes, so there is nothing to commit. ${said}`), change: { files: 0 } }]);
@@ -2382,13 +2440,24 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return append(item.id, [attemptEnded(stepId, attempt, "failed", { detail: "The setup failed before the checks; its output went to the agent." })]);
   };
 
-  /** Why an item ended with its agent's question unanswered: the step and the agent, when the record still names them. */
-  const unansweredDetail = (item: StoredItem, asked: StoredDecision): string => {
+  /** The step a decision was about and its agent's name, when the record still names them. */
+  const stepAndAgent = (item: StoredItem, asked: StoredDecision): { readonly step: WorkflowStepDef | undefined; readonly who: string } => {
     const ctx = contextOf(item);
     const step = isNext(ctx) || asked.stepId === undefined ? undefined : ctx.workflow.steps.find((s) => s.id === asked.stepId);
     const found = isNext(ctx) || step === undefined ? undefined : deps.agent(ctx.repo, step.agentId, ctx.workflow);
-    const who = found !== undefined && "name" in found ? found.name : "The agent";
+    return { step, who: found !== undefined && "name" in found ? found.name : "The agent" };
+  };
+
+  /** Why an item ended with its agent's question unanswered: the step and the agent, when the record still names them. */
+  const unansweredDetail = (item: StoredItem, asked: StoredDecision): string => {
+    const { step, who } = stepAndAgent(item, asked);
     return detail(step === undefined ? `Stopped: ${who} asked a question and got no answer.` : `Stopped at ${step.name}: ${who} asked a question and got no answer.`);
+  };
+
+  /** Why an item ended after its agent changed nothing and the engineer chose not to go on. */
+  const nothingChangedDetail = (item: StoredItem, asked: StoredDecision): string => {
+    const { step } = stepAndAgent(item, asked);
+    return detail(step === undefined ? "Nothing changed · ended" : `Nothing changed · ended at ${step.name}`);
   };
 
   /**
@@ -2399,6 +2468,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const nextAfter = (item: StoredItem, asked: StoredDecision, chosen: string): Next => {
     // Nobody answered: the item stops (it is not delivered work), and a worktree that holds no change goes.
     if (chosen === STOP.id && asked.kind === "agent_question") return { kind: "end", outcome: "stopped", detail: unansweredDetail(item, asked), removeUnused: true };
+    // There is no work to keep: the item is stopped, not done, and its empty worktree goes.
+    if (chosen === STOP.id && asked.kind === "nothing_changed") return { kind: "end", outcome: "stopped", detail: nothingChangedDetail(item, asked), removeUnused: true };
     if (chosen === STOP.id) return { kind: "end", outcome: "stopped", detail: "Stopped by the engineer." };
     if (chosen === NO_ACTION.id) {
       return asked.proposes === "no_change"
@@ -2417,6 +2488,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       case "tamper":
         return carryOn();
       case "agent_question":
+      case "nothing_changed":
         // The reply starts the step's next attempt, which reads the answer from the log.
         return asked.stepId === undefined || asked.stepId !== item.currentStepId ? carryOn() : { kind: "attempt", stepId: asked.stepId };
       case "after_failure":

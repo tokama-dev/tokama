@@ -169,6 +169,23 @@ describe("a question the agent asked", () => {
   });
 });
 
+describe("an attempt that changed nothing", () => {
+  const first = wholeItem.steps[1]!.attempts![0]!;
+  const empty = { ...first, result: "no_change", checks: [], said: { source: "headline", headline: "Cannot be done.", points: [], morePoints: 0, bodyBytes: 4 } };
+  const next = { ...first, attempt: 2, startedAt: 3_000, why: undefined, reply: { toAttempt: 1, sameSession: true } };
+
+  it("is a grey row of its own: no check ran, and it says it used no attempt", () => {
+    const rows = view(withAttempts("Build", [empty, next])).rows.filter((row) => row.name.startsWith("Build"));
+    expect(rows[0]).toMatchObject({ runFailed: { mark: { symbol: "–", word: "no change" }, text: "changed nothing · no checks ran · does not count as an attempt" } });
+  });
+
+  it("is counted as a run that changed nothing, and not as an attempt", () => {
+    const line = view(withAttempts("Build", [empty, next])).line;
+    expect(line).toContain("1 run changed nothing");
+    expect(line).not.toContain("2 Build attempts");
+  });
+});
+
 describe("shownRows", () => {
   const rows = Array.from({ length: 9 }, (_, index) => index + 1);
   it("shows every row up to six", () => {

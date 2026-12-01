@@ -50,7 +50,14 @@ export const SETUP_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b70"
 /** The Agent question item's question: its Fix step asked which export to rename and changed no file. */
 export const QUESTION_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b71";
 
+/** The Nothing changed item's question: its Change step ended with no file changed, so no check ran. */
+export const NOTHING_CHANGED_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b72";
+
 export const ITEM_IDS = {
+  /** A Quick change task whose agent declined and changed no file: it waits for your note, with no Approve. */
+  nothingChanged: "item_1a2b3c4d-001f-4a1b-8c1d-00000000001f",
+  /** A Quick change task that you ended after its agent changed nothing: stopped, its empty worktree removed. */
+  nothingChangedEnded: "item_1a2b3c4d-0020-4a1b-8c1d-000000000020",
   /** A Quick change task whose agent asked which export to rename: it waits for your reply, with two suggested answers. */
   agentQuestion: "item_1a2b3c4d-001d-4a1b-8c1d-00000000001d",
   /** A Quick change task whose agent asked a question that you ended without answering: stopped, nothing changed. */
@@ -1292,6 +1299,94 @@ export function sampleQuestionItems(now: number): RawItem[] {
                     morePoints: 0,
                     bodyBytes: 140,
                     asks: { question: "Which list is slow, and how slow is it now?", options: ["The orders page", "The export to CSV"], moreOptions: 0 },
+                  },
+                },
+              ],
+            }
+          : step,
+      ),
+    },
+    // An agent that declined and changed no file: no check ran and no attempt is used up, and the card has no Approve.
+    {
+      ...base,
+      id: ITEM_IDS.nothingChanged,
+      kind: "task",
+      workflowId: workflows.quickChange.id,
+      title: "Make it better",
+      text: "Make it better.",
+      repoIds: ["orders-api"],
+      privacy: "local_only",
+      state: "needs_you",
+      createdAt: ago(now, 7),
+      cardLine: "Local builder changed nothing: I did not change anything: “better” does not say what to improve.",
+      decision: {
+        id: NOTHING_CHANGED_DECISION_ID,
+        askedAt: ago(now, 1),
+        kind: "nothing_changed",
+        stepIndex: 0,
+        question: "Local builder changed nothing: I did not change anything: “better” does not say what to improve.",
+        choices: [
+          { id: "reply", label: "Send to Local builder" },
+          { id: "stop", label: "End without a change" },
+        ],
+      },
+      steps: steps(workflows.quickChange, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
+        index === 0
+          ? {
+              ...step,
+              runs: 0,
+              maxAttempts: 3,
+              attempts: [
+                {
+                  attempt: 1,
+                  result: "no_change",
+                  checks: [],
+                  said: {
+                    source: "headline",
+                    headline: "I did not change anything: “better” does not say what to improve.",
+                    points: ["The orders-api repo has no failing test or open issue that points at one place.", "Name a file or a symptom, and I will start there."],
+                    morePoints: 0,
+                    bodyBytes: 260,
+                  },
+                },
+              ],
+            }
+          : step,
+      ),
+    },
+    // The engineer ended the item above this one after its agent changed nothing: stopped, never done.
+    {
+      ...base,
+      id: ITEM_IDS.nothingChangedEnded,
+      kind: "task",
+      workflowId: workflows.quickChange.id,
+      title: "Fix the impossible rounding rule",
+      text: "Fix the rounding rule so every invoice total is exact to the cent and equals the sum of its rounded lines.",
+      repoIds: ["orders-api"],
+      privacy: "local_only",
+      state: "stopped",
+      createdAt: ago(now, 60),
+      cardLine: "Nothing changed · ended at Change",
+      outcome: { kind: "stopped", detail: "Nothing changed · ended at Change", at: ago(now, 55) },
+      finish: { worktreeRemoved: true },
+      steps: steps(workflows.quickChange, ["running"], { 0: "stopped" }).map((step, index) =>
+        index === 0
+          ? {
+              ...step,
+              state: "stopped" as const,
+              runs: 0,
+              maxAttempts: 3,
+              attempts: [
+                {
+                  attempt: 1,
+                  result: "no_change",
+                  checks: [],
+                  said: {
+                    source: "headline",
+                    headline: "No rule can do this: the sum of rounded lines differs from the rounded sum.",
+                    points: ["I left the code as it was."],
+                    morePoints: 0,
+                    bodyBytes: 180,
                   },
                 },
               ],

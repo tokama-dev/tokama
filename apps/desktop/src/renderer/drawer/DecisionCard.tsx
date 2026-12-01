@@ -11,6 +11,7 @@ import { measuredRows } from "./measured-view.js";
 import { NoChangeFacts } from "./NoChangeFacts.js";
 import { Row } from "./ResultCard.js";
 import { PlanCard, PlanFallback } from "./PlanSummary.js";
+import { NothingChangedWords } from "./NothingChangedWords.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { SaidLine } from "./SaidBlock.js";
 import { SetupFailedFacts } from "./SetupFailedFacts.js";
@@ -77,6 +78,10 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
       {decision?.kind === "agent_question" && decision.asks !== undefined ? (
         <QuestionCard key={decision.id} decision={decision} step={step} agent={agent} busy={busy} onRead={onRead && (() => onRead(decision.stepIndex))} onChoose={(choice, note) => onChoose(decision, choice, note)} />
+      ) : decision?.kind === "nothing_changed" ? (
+        <QuestionCard key={decision.id} decision={decision} step={step} agent={agent} busy={busy} onRead={onRead && (() => onRead(decision.stepIndex))} onChoose={(choice, note) => onChoose(decision, choice, note)}>
+          <NothingChangedWords attempt={step?.attempts?.findLast((attempt) => attempt.result === "no_change")} agent={agent} />
+        </QuestionCard>
       ) : decision ? (
         <>
           <p className="needs-you-question">

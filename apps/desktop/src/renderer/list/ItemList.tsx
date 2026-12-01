@@ -26,7 +26,7 @@ import { Tooltip } from "../ui/Tooltip.js";
 import { useHostTip } from "../ui/useTip.js";
 import { factsOf, onDiskFacts, stoppedAtWords } from "../../shared/item-facts.js";
 import { moreRepos } from "../../shared/item-reads.js";
-import { noChangeLine, saidOf, saidTag } from "../../shared/item-said.js";
+import { noChangeLine, nothingChangedLine, saidOf, saidTag } from "../../shared/item-said.js";
 
 const TEXT = {
   nothing: { needs: "Nothing waiting", running: "Nothing running", done: "Nothing finished", failed: "Nothing failed", stopped: "Nothing stopped" },
@@ -206,7 +206,7 @@ function Row({ item, kept, setup, now, selected, onSelect, onFinish, onDiscard, 
   // A done row's third line is what the step's agent said; a failed row keeps its facts.
   const said = item.state === "done" ? saidOf(item) : undefined;
   const tag = said === undefined ? undefined : saidTag(said.said);
-  const noChange = noChangeLine(item);
+  const noChange = noChangeLine(item) ?? nothingChangedLine(item);
   const separator = (
     <span aria-hidden="true" className="pl-sep">
       ·

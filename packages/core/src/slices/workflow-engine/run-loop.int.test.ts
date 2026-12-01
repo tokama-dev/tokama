@@ -20,7 +20,7 @@ import {
   type WorkflowRecord,
 } from "../../kernel/schemas/index.js";
 import { loadAgents, type Agent, type Repo } from "../config/index.js";
-import { EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
+import { countedAttempts, EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { builtinWorkflowVersion, loadBuiltins } from "../workflows/index.js";
 import { createWorktree } from "../worktrees/index.js";
 import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
@@ -415,7 +415,7 @@ describe("run loop: done_when", () => {
   it("step output: serves each attempt's final agent message as text, capped, with no path in its errors", SLOW, async () => {
     const plan = "# Plan\n\n- add a retry\n- test it\n";
     const loop = engine(fakeRuntime([says(plan), says("x".repeat(70_000)), says("unused")]));
-    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "plan", agentId: "reviewer", doneWhen: "you approve", maxAttempts: 3 }]));
     expect(await loop.stepOutput(id, 0)).toEqual({ ok: true, value: { attempt: 1, text: plan, truncated: false } });
     await answer(loop, id, "request_changes");
     // The latest attempt by default, any attempt by number; the text stops at the cap.
@@ -580,7 +580,8 @@ describe("run loop: done_when", () => {
     expect(openDecision(id)!.change).toEqual({ files: 1, unreadable: "binary_only", flags: [] });
     await answer(loop, id, "approve");
     expect(item(id).outcome?.change).toEqual({ files: 1, unreadable: "binary_only", flags: [] });
-    const quiet = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    // A step that may not edit changes nothing by design; one that may edit and changes nothing asks "changed nothing" instead.
+    const quiet = await start(loop, workflow([{ id: "change", agentId: "reviewer", doneWhen: "you approve", maxAttempts: 3 }]));
     expect(openDecision(quiet)!.change).toEqual({ files: 0 });
     await answer(loop, quiet, "approve");
     expect(item(quiet).outcome).toMatchObject({ kind: "done", change: { files: 0 } });
@@ -625,7 +626,7 @@ describe("run loop: done_when", () => {
 
   it("you approve: a step that changed nothing, then files planted before Approve: Finish asks, and commits only the approved (empty) change", SLOW, async () => {
     const loop = engine(fakeRuntime([says("Nothing to change.")]));
-    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const id = await start(loop, workflow([{ id: "change", agentId: "reviewer", doneWhen: "you approve", maxAttempts: 3 }]));
     const asked = openDecision(id)!;
     expect(asked.tree).toBe(await plain(repo.path, "rev-parse", "main^{tree}"));
     expect(await loop.decisionDiff(id, asked.id)).toMatchObject({ ok: true, value: { files: [] } });
@@ -1058,7 +1059,7 @@ describe("run loop: start, safety and control", () => {
   it("removes ignored files and runs setup again before the checks, so a swapped tool in node_modules never runs", SLOW, async () => {
     repo = { ...repo, checks: ["sh node_modules/.bin/runner"] };
     // The agent leaves app.txt broken and replaces the installed runner with `exit 0`.
-    const loop = engine(fakeRuntime([edits({ "node_modules/.bin/runner": "exit 0\n" })]));
+    const loop = engine(fakeRuntime([edits({ "node_modules/.bin/runner": "exit 0\n", ...WRONG })]));
     const id = await start(loop, workflow([{ ...BUILD_CHECKED, ifFailed: { action: "ask" } }], { setup: "sh setup.sh" }));
     expect(story(id)).toContain("check sh node_modules/.bin/runner exit 1");
     expect(readFileSync(join(worktreeDir(id), "node_modules", ".bin", "runner"), "utf8")).toBe("grep -q fixed app.txt\n");
@@ -1920,7 +1921,7 @@ describe("run loop: what the step's agent says", () => {
 
   it("must-read: a step you approve that changed nothing; not one that changed files", SLOW, async () => {
     const plan = fakeRuntime([says("A plan.\nHEADLINE: Use a lookup table.")]);
-    const first = await start(engine(plan), workflow([{ id: "plan", doneWhen: "you approve" }]));
+    const first = await start(engine(plan), workflow([{ id: "plan", agentId: "reviewer", doneWhen: "you approve" }]));
     expect(said(first)).toMatchObject({ headline: "Use a lookup table.", readMinutes: 1 });
 
     const changed = fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed app.txt.")]);
@@ -3211,10 +3212,34 @@ describe("run loop: what the repo's setup command does is not the agent's work",
       expect(item(id).outcome?.commits).toBeUndefined();
     });
 
-    it("does not ask when setup wrote nothing", SLOW, async () => {
-      const id = await start(engine(fakeRuntime([edits({})])), workflow([NOTHING]));
-      expect(openDecision(id)).toBeUndefined();
-      expect(item(id).outcome).toMatchObject({ kind: "done", detail: "The item made no changes, so there is nothing to commit." });
+    it("is not the attempt that changed nothing: it ends passed, so Finish can ask about setup's files", SLOW, async () => {
+      await installSetup();
+      const id = await start(engine(fakeRuntime([edits({})])), workflow([NOTHING], SETUP));
+      expect(story(id)).not.toContain("decision nothing_changed build");
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    });
+
+    it("asks that the agent changed nothing, not about setup's files, when setup wrote nothing either", SLOW, async () => {
+      const id = await start(engine(fakeRuntime([edits({})])), workflow([NOTHING], SETUP));
+      expect(openDecision(id)).toMatchObject({ kind: "nothing_changed", stepId: "build" });
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "no_change" });
+    });
+
+    it("ending a step that changed nothing, with no setup file written, removes the worktree and the branch", SLOW, async () => {
+      const loop = engine(fakeRuntime([edits({})]));
+      const id = await start(loop, workflow([NOTHING], SETUP));
+      const dir = worktreeDir(id);
+      await answer(loop, id, "stop", "nothing_changed");
+      expect(item(id).outcome).toMatchObject({ kind: "stopped", detail: "Nothing changed · ended at build" });
+      expect(existsSync(dir)).toBe(false);
+    });
+
+    it("an agent that changes the file setup wrote has changed something: no question, the change is the agent's", SLOW, async () => {
+      await installSetup();
+      const id = await start(engine(fakeRuntime([edits({ "package-lock.json": '{"edited":true}\n' })])), workflow([AGENT_ONLY], SETUP));
+      expect(story(id)).not.toContain("decision nothing_changed build");
+      expect(item(id).state).toBe("done");
+      expect(await committed(id)).toEqual(["package-lock.json"]);
     });
   });
 });
@@ -4140,6 +4165,133 @@ describe("run loop: an agent's question", () => {
     expect(await current.resolveDecision(id, asked.id, "reply", "  \n")).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(await current.resolveDecision(id, asked.id, "stop", "a note")).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(openDecision(id)?.id).toBe(asked.id);
+  });
+});
+
+describe("run loop: an attempt of a step that may edit files that changed nothing", () => {
+  const DECLINING = "I will not do this.\nHEADLINE: Cannot be done as written.\nPOINT: the task has no target";
+  const CHANGE: StepInput = { id: "change", doneWhen: "you approve", maxAttempts: 1 };
+  let current: RunLoop;
+  const started = async (runtime: AgentRuntime, tpl: WorkflowRecord): Promise<ItemId> => {
+    current = engine(runtime);
+    return start(current, tpl);
+  };
+  const reply = async (id: ItemId, note: string): Promise<void> => {
+    const resolved = await current.resolveDecision(id, openDecision(id)!.id, "reply", note);
+    if (!resolved.ok) throw new Error(resolved.error.message);
+    await current.settled(id);
+  };
+
+  it("a step whose checks pass runs no check and no retry, is not passed, and opens the nothing_changed question with no Approve", SLOW, async () => {
+    const runtime = fakeRuntime([says(DECLINING)]);
+    const id = await started(runtime, workflow([BUILD_CHECKED]));
+    expect(story(id)).toEqual(["item_created", "worktree_added", "baseline_recorded", "step_started build", "attempt build#1", "process_started", "usage_recorded", "attempt_ended build#1 no_change", "decision nothing_changed build"]);
+    expect(runtime.calls).toHaveLength(1);
+    expect(item(id).state).toBe("needs_you");
+    expect(item(id).steps[0]).toMatchObject({ state: "needs_you", attempts: [{ result: "no_change", checks: [], said: { headline: "Cannot be done as written." } }] });
+    const asked = openDecision(id)!;
+    expect(asked).toMatchObject({ kind: "nothing_changed", detail: "builder changed nothing: Cannot be done as written." });
+    expect(asked.choices).toEqual([
+      { id: "reply", label: "Send to builder" },
+      { id: "stop", label: "End without a change" },
+    ]);
+  });
+
+  it("a step you approve opens the same question, not an approval of an empty change", SLOW, async () => {
+    const id = await started(fakeRuntime([says(DECLINING)]), workflow([CHANGE]));
+    expect(openDecision(id)).toMatchObject({ kind: "nothing_changed", stepId: "change" });
+    expect(story(id)).not.toContain("decision plan_approval change");
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "no_change" });
+  });
+
+  it("the attempt does not use one up: a reply runs the step again within max_attempts 1, and the item can be done", SLOW, async () => {
+    const runtime = fakeRuntime([says(DECLINING), edits(FIXED)]);
+    const id = await started(runtime, workflow([{ ...BUILD_CHECKED, maxAttempts: 1 }]));
+    await reply(id, "Fix app.txt.");
+    expect(runtime.calls).toHaveLength(2);
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["no_change", "passed"]);
+    expect(countedAttempts(item(id).steps[0]!)).toBe(1);
+    expect(item(id).state).toBe("done");
+    // A CLI that cannot resume starts a new session that is told what happened and the note.
+    expect(runtime.calls[1]?.request.prompt).toMatch(/name="your question"[^]*You changed no file\.[^]*Your reply:\nI will not do this\.[^]*name="the engineer's answer"[^]*\nFix app\.txt\.\n/);
+  });
+
+  it("a reply continues the session on a CLI that resumes, with a message that says nothing was changed", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(DECLINING, "sess-1"), edits(FIXED)], { resumes: true });
+    const id = await started(runtime, workflow([BUILD_CHECKED]));
+    await reply(id, "Fix app.txt.");
+    expect(runtime.calls[1]?.request.resume).toEqual({ sessionId: "sess-1" });
+    expect(runtime.calls[1]?.request.prompt).toContain("You changed no file. The engineer says:\nFix app.txt.\n");
+    expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: true } });
+  });
+
+  it("End without a change stops the item (never done) and removes the empty worktree and branch", SLOW, async () => {
+    const id = await started(fakeRuntime([says(DECLINING)]), workflow([BUILD_CHECKED]));
+    const before = worktreeDir(id);
+    await answer(current, id, "stop", "nothing_changed");
+    const ended = item(id);
+    expect(ended).toMatchObject({ state: "stopped", outcome: { kind: "stopped", detail: "Nothing changed · ended at build" } });
+    expect(story(id)).not.toContain("item_ended done");
+    expect(existsSync(before)).toBe(false);
+    expect(await plain(repo.path, "branch", "--list", ended.worktrees[0]!.branch)).toBe("");
+  });
+
+  it("a blank note is refused and the question stays open", SLOW, async () => {
+    const id = await started(fakeRuntime([says(DECLINING)]), workflow([BUILD_CHECKED]));
+    const asked = openDecision(id)!;
+    expect(await current.resolveDecision(id, asked.id, "reply", "  ")).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(openDecision(id)?.id).toBe(asked.id);
+  });
+
+  it("a step that changed files behaves as before: its checks run and it passes", SLOW, async () => {
+    const id = await started(fakeRuntime([edits(FIXED, DECLINING)]), workflow([BUILD_CHECKED]));
+    expect(story(id)).not.toContain("decision nothing_changed build");
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    expect(item(id).state).toBe("done");
+  });
+
+  it("an attempt after an earlier one changed files is not this rule's: the checks run as before", SLOW, async () => {
+    const id = await started(fakeRuntime([edits(WRONG), says(DECLINING)]), workflow([BUILD_CHECKED]));
+    expect(story(id)).not.toContain("decision nothing_changed build");
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["failed", "failed"]);
+  });
+
+  it("a step that writes a plan is not asked: an empty change is what a plan is", SLOW, async () => {
+    const id = await started(fakeRuntime([says(DECLINING)]), workflow([{ id: "plan", agentId: "reviewer", doneWhen: "you approve" }, { id: "build" }]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "plan" });
+  });
+
+  it("an explore step that ends on its agent's word, with a step after it, passes empty and the next step runs; the last such step is asked", SLOW, async () => {
+    const runtime = fakeRuntime([says("The bug is in app.txt."), edits(FIXED)]);
+    const id = await started(runtime, workflow([{ id: "explore" }, { ...BUILD_CHECKED, sees: ["explore"], instructions: { text: "Fix it: {{ explore.summary }}" } }]));
+    expect(story(id)).not.toContain("decision nothing_changed explore");
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    expect(runtime.calls[1]?.request.prompt).toContain("The bug is in app.txt.");
+    expect(item(id).state).toBe("done");
+    const lastAsked = await started(fakeRuntime([says("Looked."), says(DECLINING)]), workflow([{ id: "look" }, { id: "build" }]));
+    expect(openDecision(lastAsked)).toMatchObject({ kind: "nothing_changed", stepId: "build" });
+  });
+
+  it("a workflow that changes no repo (findings) and an agent that may not edit are not asked: an empty change is their result", SLOW, async () => {
+    const findings = await started(fakeRuntime([says(DECLINING)]), workflow([{ id: "scope" }], { finish: ["findings"] }));
+    expect(openDecision(findings)).toBeUndefined();
+    expect(item(findings).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    const readOnlyAgent = await started(fakeRuntime([says(DECLINING)]), workflow([{ id: "scope", agentId: "reviewer", doneWhen: "you approve" }]));
+    expect(openDecision(readOnlyAgent)).toMatchObject({ kind: "plan_approval" });
+  });
+
+  it("Commit by itself: an empty attempt does not commit, check or retry", SLOW, async () => {
+    const runtime = fakeRuntime([says(DECLINING), edits(FIXED)]);
+    current = engine(runtime);
+    const begun = await current.startItem({ workflow: workflow([CHANGE]), repoId: repo.id, text: "Fix the app", commitByItself: true });
+    if (!begun.ok) throw new Error(begun.error.message);
+    await current.settled(begun.value);
+    const id = begun.value;
+    expect(openDecision(id)).toMatchObject({ kind: "nothing_changed", stepId: "change" });
+    expect(item(id).outcome).toBeUndefined();
+    expect(runtime.calls).toHaveLength(1);
+    expect(story(id).filter((line) => line.startsWith("check"))).toEqual([]);
+    expect(await plain(repo.path, "log", "--format=%s", "-1")).not.toContain("Fix the app");
   });
 });
 

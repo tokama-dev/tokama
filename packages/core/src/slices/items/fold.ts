@@ -441,8 +441,8 @@ export function roundAttempts(step: StoredStep): AttemptRecord[] {
   return step.attempts.slice(step.roundStart ?? 0);
 }
 
-/** Whether an attempt counts toward `max_attempts`: a run that failed and an attempt that asked a question do not. */
-export const countsAsRun = (attempt: { readonly result?: string | undefined }): boolean => attempt.result !== "run_failed" && attempt.result !== "asked";
+/** Whether an attempt counts toward `max_attempts`: a run that failed, an attempt that asked a question and an attempt that changed nothing do not. */
+export const countsAsRun = (attempt: { readonly result?: string | undefined }): boolean => attempt.result !== "run_failed" && attempt.result !== "asked" && attempt.result !== "no_change";
 
 /** Attempts of the current round that count toward `max_attempts`. */
 export function countedAttempts(step: StoredStep): number {

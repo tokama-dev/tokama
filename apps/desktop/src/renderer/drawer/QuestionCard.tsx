@@ -3,7 +3,7 @@
 // the box; nothing runs until Send. There is no Approve: a question is not a result. Engine text
 // (the question, the suggestions) is rendered as React text only.
 import type { Decision, StepRecord } from "@tokama/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
 import { MAX_NOTE_CHARS } from "./DecisionChoices.js";
@@ -15,9 +15,7 @@ const STOP_ID = "stop";
 
 const TEXT = {
   suggested: (count: number) => `Suggested answers · ${count}`,
-  yourReply: (agent: string) => `Your reply to ${agent}`,
   hint: "Type in your own words. A suggestion only fills the box; nothing runs until you send.",
-  end: "End without answering",
   readReply: (agent: string) => `Read ${agent}’s full reply →`,
 } as const;
 
@@ -33,9 +31,11 @@ export interface QuestionCardProps {
   readonly compact?: boolean;
   /** Send is the filled button; false draws it outlined, so one question among several holds the only filled button. Default true. */
   readonly primary?: boolean;
+  /** What goes between the question and the reply box: for an attempt that changed nothing, the agent's own words. */
+  readonly children?: ReactNode;
 }
 
-export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, compact = false, primary = true }: QuestionCardProps) {
+export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, compact = false, primary = true, children }: QuestionCardProps) {
   const view = questionView(decision, step, agent);
   const [reply, setReply] = useState("");
   // Typed by the engineer: a suggestion is then added to the text instead of replacing it.
@@ -70,7 +70,8 @@ export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, co
           <span className="muted"> · {view.countNote}</span>
         </p>
       )}
-      {!compact && <p className="question-text">{view.question}</p>}
+      {!compact && view.question !== "" && <p className="question-text">{view.question}</p>}
+      {children}
       {view.options.length > 0 && (
         <div className="question-options" role="group" aria-label={TEXT.suggested(view.options.length)}>
           <p className="rc-label">{TEXT.suggested(view.options.length)}</p>
@@ -101,7 +102,7 @@ export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, co
             send();
           }}
         >
-          <label htmlFor={boxId}>{TEXT.yourReply(who)}</label>
+          <label htmlFor={boxId}>{view.replyLabel}</label>
           <textarea
             id={boxId}
             ref={box}
@@ -132,7 +133,7 @@ export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, co
             </Button>
             {canEnd && (
               <Button variant="secondary" disabled={busy} onClick={() => onChoose(STOP_ID)}>
-                {TEXT.end}
+                {view.end}
               </Button>
             )}
             {onRead !== undefined && (

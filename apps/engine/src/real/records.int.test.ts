@@ -390,6 +390,36 @@ describe("toItemRecord", () => {
     expect(ended.attempts?.[1]).toMatchObject({ result: "failed", reply: { toAttempt: 1, note: "Use lib." } });
   });
 
+  it("serves an attempt that changed nothing: its own row line, no reason text, no run used, and the note while the step runs again", () => {
+    const said = { source: "headline" as const, headline: "Cannot be done as written.", points: [], morePoints: 0, bodyBytes: 10 };
+    let item = append(created(), [
+      { type: "step_started", stepId: FIX },
+      { type: "attempt_started", stepId: FIX, attempt: 1 },
+      { type: "attempt_ended", stepId: FIX, attempt: 1, result: "no_change", said },
+      {
+        type: "decision_opened",
+        decisionId: DECISION,
+        kind: "nothing_changed",
+        stepId: FIX,
+        choices: [{ id: "reply", label: "Send to builder" }, { id: "stop", label: "End without a change" }],
+        detail: "builder changed nothing.",
+      },
+    ]);
+    const waiting = toItemRecord(item)!;
+    expect(waiting.state).toBe("needs_you");
+    expect(waiting.cardLine).toBe("builder changed nothing.");
+    expect(waiting.decision).toMatchObject({ kind: "nothing_changed", question: "builder changed nothing.", choices: [{ id: "reply" }, { id: "stop" }] });
+    expect(waiting.decision).not.toHaveProperty("why");
+    expect(waiting.steps[0]).toMatchObject({ runs: 0, attempts: [{ result: "no_change", said: { headline: "Cannot be done as written." } }] });
+    item = append(item, [
+      { type: "decision_resolved", decisionId: DECISION, choice: "reply", note: "Fix app.txt." },
+      { type: "attempt_started", stepId: FIX, attempt: 2, reply: { toAttempt: 1, sameSession: false } },
+    ]);
+    const running = toItemRecord(item)!.steps[0]!;
+    expect(running).toMatchObject({ state: "running", runs: 1, replyNote: "Fix app.txt." });
+    expect(running.attempts?.[1]).toMatchObject({ reply: { toAttempt: 1, note: "Fix app.txt." } });
+  });
+
   it("places a decision with no step at the step the item is in", () => {
     const item = append(created(), [{ type: "decision_opened", decisionId: DECISION, kind: "run_failure", choices: [{ id: "retry_step", label: "Check again" }], detail: "The setup command failed." }]);
     expect(toItemRecord(item)!.decision).toMatchObject({ stepIndex: 0, why: "The setup command failed." });

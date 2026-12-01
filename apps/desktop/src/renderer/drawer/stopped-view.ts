@@ -28,6 +28,7 @@ const TEXT = {
   laterRunFailed: (step: string, attempt: number) => `The run of ${step} failed in attempt ${attempt}.`,
   laterStopped: (step: string, attempt: number) => `${step} was stopped in attempt ${attempt}.`,
   laterAsked: (step: string, attempt: number) => `The agent of ${step} asked a question in attempt ${attempt}.`,
+  laterNoChange: (step: string, attempt: number) => `The agent of ${step} changed nothing in attempt ${attempt}.`,
   notes: (agent: string) => `See ${agent}’s notes →`,
   log: "See the log →",
 } as const;
@@ -128,6 +129,8 @@ export function thenLine(then: Stopped["then"], steps: readonly Pick<StepRecord,
           return { mark, text: TEXT.laterStopped(step, then.attempt) };
         case "asked":
           return { mark, text: TEXT.laterAsked(step, then.attempt) };
+        case "no_change":
+          return { mark, text: TEXT.laterNoChange(step, then.attempt) };
       }
     }
   }

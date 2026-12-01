@@ -14,6 +14,7 @@ import { FlagLine } from "../ui/FlagList.js";
 import { StatusMark } from "../ui/status.js";
 import { PlanCard, PlanFallback } from "../drawer/PlanSummary.js";
 import { DecisionChoices } from "../drawer/DecisionChoices.js";
+import { NothingChangedWords } from "../drawer/NothingChangedWords.js";
 import { QuestionCard } from "../drawer/QuestionCard.js";
 import { NoChangeFacts } from "../drawer/NoChangeFacts.js";
 import { SetupFailedFacts } from "../drawer/SetupFailedFacts.js";
@@ -320,7 +321,12 @@ function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRe
       {decision?.kind === "agent_question" && decision.asks !== undefined && (
         <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)} />
       )}
-      {plan === undefined && decision !== undefined && !(decision.kind === "agent_question" && decision.asks !== undefined) && (
+      {decision?.kind === "nothing_changed" && (
+        <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)}>
+          <NothingChangedWords attempt={item.steps[decision.stepIndex]?.attempts?.findLast((attempt) => attempt.result === "no_change")} agent={row.agent?.name} />
+        </QuestionCard>
+      )}
+      {plan === undefined && decision !== undefined && decision.kind !== "nothing_changed" && !(decision.kind === "agent_question" && decision.asks !== undefined) && (
         <DecisionChoices
           key={decision.id}
           decision={decision}

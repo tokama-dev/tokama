@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import type { Decision, StepRecord } from "@tokama/core";
+import type { AttemptSummary, Decision, StepRecord } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NothingChangedWords } from "./NothingChangedWords.js";
 import { QuestionCard } from "./QuestionCard.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -58,6 +59,44 @@ function show(over: Partial<Parameters<typeof QuestionCard>[0]> = {}) {
   act(() => root.render(<QuestionCard decision={decision()} step={step} agent="Builder" busy={false} onRead={onRead} onChoose={onChoose} {...over} />));
   return { onChoose, onRead };
 }
+
+describe("QuestionCard for an attempt that changed nothing", () => {
+  const empty = { id: "decision_aaaaaaaa-0000-4000-8000-000000000002", kind: "nothing_changed", stepIndex: 0, question: "Builder changed nothing.", askedAt: 1, choices: [{ id: "reply", label: "Send to Builder" }, { id: "stop", label: "End without a change" }] } as Decision;
+  const attempt = { attempt: 1, result: "no_change", checks: [], said: { source: "headline", headline: "I did not change anything.", points: ["Name a file."], morePoints: 0, bodyBytes: 40 } } as unknown as AttemptSummary;
+
+  function showEmpty() {
+    const onChoose = vi.fn();
+    act(() =>
+      root.render(
+        <QuestionCard decision={empty} step={step} agent="Builder" busy={false} onRead={undefined} onChoose={onChoose}>
+          <NothingChangedWords attempt={attempt} agent="Builder" />
+        </QuestionCard>,
+      ),
+    );
+    return { onChoose };
+  }
+
+  it("says nothing changed with the agent's words, and offers a note and End without a change but no Approve", () => {
+    showEmpty();
+    expect($(".needs-you-question")?.textContent).toContain("Builder changed nothing");
+    expect($(".nothing-changed-facts")?.textContent).toBe("Changed: nothing · 0 files · checks not run, there is nothing to check");
+    expect($(".said-line")?.textContent).toBe("Builder saysI did not change anything.");
+    expect($$(".said-points li").map((li) => li.textContent)).toEqual(["Name a file."]);
+    expect($("label")?.textContent).toBe("Your note to Builder");
+    expect($(".question-card")?.textContent).toContain("Fix runs again with your note.");
+    expect($$("button").map((b) => b.textContent)).toEqual(["Send to Builder", "End without a change"]);
+  });
+
+  it("sends the note only when it is not blank, and ends without a change with no note", () => {
+    const { onChoose } = showEmpty();
+    expect(button("Send to Builder").disabled).toBe(true);
+    type("Fix app.txt.");
+    click(button("Send to Builder"));
+    expect(onChoose).toHaveBeenCalledWith("reply", "Fix app.txt.");
+    click(button("End without a change"));
+    expect(onChoose).toHaveBeenLastCalledWith("stop");
+  });
+});
 
 describe("QuestionCard", () => {
   it("shows the title, the question, the suggestions and what Send does", () => {

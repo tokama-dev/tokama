@@ -1,7 +1,7 @@
 import type { ItemRecord } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { setup } from "../testing/drawer.js";
-import { followUpText, hasFindings, resultView, unansweredQuestion } from "./result-view.js";
+import { endedNothingChanged, followUpText, hasFindings, resultView, unansweredQuestion } from "./result-view.js";
 
 const attempt = (over: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed", checks: [], ...over });
 const check = (command: string, passed = true) => ({ command, passed, exitCode: passed ? 0 : 1 });
@@ -296,6 +296,41 @@ describe("unansweredQuestion", () => {
   it("is none for an item that did not stop on a question", () => {
     expect(unansweredQuestion(stopped("done"), setup)).toBeUndefined();
     expect(unansweredQuestion(stopped("stopped", "failed"), setup)).toBeUndefined();
+  });
+});
+
+describe("an item that ended after its agent changed nothing", () => {
+  const ended = (state: string, result = "no_change"): ItemRecord =>
+    ({
+      id: "item_1a2b3c4d-0002-4a1b-8c1d-000000000002",
+      kind: "task",
+      workflowId: "builtin/quick-change",
+      state,
+      text: "Make it better.",
+      repoIds: ["orders-api"],
+      privacy: "local_only",
+      steps: [{ name: "Change", state: "stopped", agentId: "local-builder", data: "none", doneWhen: "you approve", attempts: [{ attempt: 1, startedAt: 1, result, checks: [], said: said({ headline: "Nothing to improve was named.", points: ["Say which file."] }) }] }],
+      outcome: { kind: "stopped", detail: "Nothing changed · ended at Change", at: 5 },
+      finish: { worktreeRemoved: true },
+    }) as unknown as ItemRecord;
+
+  it("is a stopped result: its own heading, a ■, what the agent said, the Changed and Ran rows and no Checked or Risk row", () => {
+    const view = resultView(ended("stopped"), setup);
+    expect(view.heading).toBe("Ended · nothing changed");
+    expect(view.failure).toBe("Nothing changed · ended at Change");
+    expect(view.failureMark).toMatchObject({ symbol: "■", word: "stopped" });
+    expect(view.words).toMatchObject({ kind: "said", headline: "Nothing to improve was named." });
+    expect(view.rows.map((row) => row.key)).toEqual(["changed", "ran", "sent"]);
+    expect(view.rows[0]?.text).toBe("none · 0 files changed, nothing committed · the worktree is removed");
+  });
+
+  it("starts new work from the task and what the agent said", () => {
+    expect(endedNothingChanged(ended("stopped"), setup)?.start).toBe("Make it better.\n\nLocal builder changed nothing and said: Nothing to improve was named.\n- Say which file.");
+  });
+
+  it("is not read for a done item, or one that stopped on another result", () => {
+    expect(endedNothingChanged(ended("done"), setup)).toBeUndefined();
+    expect(endedNothingChanged(ended("stopped", "failed"), setup)).toBeUndefined();
   });
 });
 

@@ -1,6 +1,6 @@
 import type { ItemRecord, Said } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { answeredNoChange, noChangeLine, readTag, saidOf, saidTag } from "./item-said.js";
+import { answeredNoChange, noChangeLine, nothingChangedLine, readTag, saidOf, saidTag } from "./item-said.js";
 
 const said = (headline: string, more: Partial<Said> = {}): Said => ({ source: "headline", headline, points: [], morePoints: 0, bodyBytes: 100, ...more });
 type Step = ItemRecord["steps"][number];
@@ -60,6 +60,20 @@ describe("answeredNoChange and noChangeLine", () => {
   it("says why the row did not go on, and where it ended", () => {
     expect(noChangeLine(ended("no_action_needed", said("The answer.", { noChange: true })))).toBe("no change needed · ended at Plan, step 1 of 2");
     expect(noChangeLine(ended("no_action_needed", said("The answer.")))).toBeUndefined();
+  });
+});
+
+describe("nothingChangedLine", () => {
+  const stopped = (state: "stopped" | "done", result: string) =>
+    ({ state, steps: [{ name: "Fix", stage: "working", state: "stopped", data: "none", attempts: [{ attempt: 1, startedAt: 1, result, checks: [], said: said("Cannot be done.") }] }] }) as unknown as Pick<ItemRecord, "state" | "steps">;
+
+  it("is the row line of a stopped item whose last attempt changed nothing, with where it ended", () => {
+    expect(nothingChangedLine(stopped("stopped", "no_change"))).toBe("nothing changed · ended at Fix, step 1 of 1");
+  });
+
+  it("is nothing for an item that did not stop, or stopped on another result", () => {
+    expect(nothingChangedLine(stopped("done", "no_change"))).toBeUndefined();
+    expect(nothingChangedLine(stopped("stopped", "failed"))).toBeUndefined();
   });
 });
 
