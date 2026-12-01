@@ -61,6 +61,8 @@ export interface AgentToolProps {
   readonly onRecheck: () => void;
   /** The file changed: read the agents again. */
   readonly onChanged: () => void;
+  /** The tool the agent has once a save is written, before the agents are read again; the page keeps the rest of the agent in step with it. */
+  readonly onToolSaved?: ((cliId: AiCliId) => void) | undefined;
   /** A save starts (true) or ends (false); the page keeps its other buttons off for the time between. */
   readonly onBusy?: ((busy: boolean) => void) | undefined;
   /** Something else on the page (Reset) is writing this agent's file: the lists wait. */
@@ -69,7 +71,7 @@ export interface AgentToolProps {
   readonly children?: ReactNode;
 }
 
-export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged, onBusy, blocked = false, children }: AgentToolProps) {
+export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged, onToolSaved, onBusy, blocked = false, children }: AgentToolProps) {
   // What was just saved shows at once; it gives way to the file's values when the agents are read again.
   const [after, setAfter] = useState<{ readonly cliId: AiCliId; readonly model: string } | undefined>(undefined);
   useEffect(() => setAfter(undefined), [fromFile.cliId, fromFile.model]);
@@ -94,6 +96,7 @@ export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged,
     onBusy?.(false);
     if (reply.ok) {
       setAfter({ cliId, model });
+      onToolSaved?.(cliId);
       setSaved(say(replacedBuiltIn));
       onChanged();
     } else {
