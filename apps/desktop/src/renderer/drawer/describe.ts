@@ -50,7 +50,14 @@ export function attemptLine(attempt: AttemptSummary): { readonly mark: Mark; rea
           ? `${attempt.checks.length} ${attempt.checks.length === 1 ? "check command" : "check commands"} passed`
           : undefined;
   const discarded = attempt.discarded === undefined ? [] : [discardedWords(attempt.discarded)];
-  return { mark, text: [`attempt ${attempt.attempt}`, mark.word, ...(why === undefined ? [] : [why]), ...discarded].join(" · ") };
+  const model = modelWords(attempt);
+  return { mark, text: [`attempt ${attempt.attempt}`, mark.word, ...(why === undefined ? [] : [why]), ...discarded, ...(model === undefined ? [] : [model])].join(" · ") };
+}
+
+/** The model an attempt ran on: the exact one the tool reported, with the name its agent was set to when that differs ("model claude-opus-5-5 (set as opus)"); only the set name when the tool reported none. */
+function modelWords({ launch, reportedModel }: Pick<AttemptSummary, "launch" | "reportedModel">): string | undefined {
+  if (reportedModel === undefined) return launch === undefined ? undefined : `model ${launch.model}`;
+  return launch === undefined || launch.model === reportedModel ? `model ${reportedModel}` : `model ${reportedModel} (set as ${launch.model})`;
 }
 
 /** How the item ended, with its commit: "commit 3f2a9c1 on tokama/0b9f3c1e". */

@@ -242,6 +242,32 @@ describe("toItemRecord", () => {
     expect(parseItemRecord(record).ok).toBe(true);
   });
 
+  it("sends the model the tool reported for the attempt's call: the one with most tokens; an attempt whose call reported none sends none", () => {
+    const tokens = (n: number) => ({ input: n, output: 0, cacheRead: 0, cacheWrite: 0 });
+    const usage = (attempt: number, models?: Record<string, ReturnType<typeof tokens>>) => ({
+      type: "usage_recorded" as const,
+      usage: {
+        callId: `call_0190a000-0000-7000-8000-00000000020${attempt}` as never,
+        stepId: FIX,
+        attempt,
+        agentId: "builder" as never,
+        cliId: "claude-code" as const,
+        model: "opus",
+        outcome: "completed" as const,
+        startedAt: T0,
+        endedAt: T0 + 1,
+        tokens: tokens(1),
+        ...(models !== undefined && { models }),
+      },
+    });
+    const ended = (attempt: number, models?: Record<string, ReturnType<typeof tokens>>) => [{ type: "attempt_started" as const, stepId: FIX, attempt }, usage(attempt, models), { type: "attempt_ended" as const, stepId: FIX, attempt, result: "failed" as const }];
+    const record = toItemRecord(append(created(), [{ type: "step_started", stepId: FIX }, ...ended(1, { "claude-haiku-5": tokens(10), "claude-opus-5-5": tokens(500) }), ...ended(2)]))!;
+    const [one, two] = record.steps[0]!.attempts!;
+    expect(one?.reportedModel).toBe("claude-opus-5-5");
+    expect(two).not.toHaveProperty("reportedModel");
+    expect(parseItemRecord(record).ok).toBe(true);
+  });
+
   it("sends what the attempt's agent ran with, from its process start; an attempt recorded without it sends none", () => {
     const launch = { cliId: "codex-cli" as const, model: "gpt-5", shell: true, shellForcedOn: true as const, web: false };
     const record = toItemRecord(

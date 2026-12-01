@@ -1098,6 +1098,18 @@ describe("item drawer with real-mode records", () => {
     expect(text(".drawer-state")).toContain("commit 3f2a9c1 on tokama/0b9f3c1e");
   });
 
+  it("shows the exact model the tool reported on an attempt's line, and only the set name for an attempt with none", async () => {
+    const launch = { cliId: "claude-code", model: "opus", shell: true, web: false };
+    const attempts = [
+      { attempt: 1, result: "failed", checks: [], launch },
+      { attempt: 2, result: "passed", checks: [], launch, reportedModel: "claude-opus-5-5" },
+    ];
+    const item = { ...committed, steps: [{ ...committed.steps[0]!, attempts }] } as unknown as ItemRecord;
+    await renderDrawer(fakeBridge([item]).bridge, item.id);
+    await showTab("Steps");
+    expect($$(".step-attempt > .mono").map((el) => el.textContent)).toEqual(["✕attempt 1 · failed · model opus", "✓attempt 2 · passed · model claude-opus-5-5 (set as opus)"]);
+  });
+
   it("links the sandbox help page in a failed attempt's line on the Steps tab", async () => {
     const page = "https://tokama.dev/docs/linux-sandbox";
     const detail = `Claude Code could not start its sandbox: x. How to allow it: ${page} Then check again.`;

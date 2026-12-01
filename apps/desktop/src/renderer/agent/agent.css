@@ -203,6 +203,11 @@
   color: var(--text);
 }
 
+.al-reported,
+.al-run .al-reported .mono {
+  color: var(--text-2);
+}
+
 .al-may {
   display: flex;
   flex-wrap: wrap;

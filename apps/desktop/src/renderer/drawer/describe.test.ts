@@ -104,6 +104,14 @@ describe("attempts and outcome", () => {
     expect(attemptLine({ attempt: 4, checks: [] })).toMatchObject({ mark: { word: "running" }, text: "attempt 4 · running" });
   });
 
+  it("says the exact model the tool reported next to the name the agent was set to; only the set name when the tool reported none", () => {
+    const launch = { cliId: "claude-code" as const, model: "opus", shell: true, web: false };
+    expect(attemptLine({ attempt: 1, result: "passed", checks: [], launch, reportedModel: "claude-opus-5-5" }).text).toBe("attempt 1 · passed · model claude-opus-5-5 (set as opus)");
+    expect(attemptLine({ attempt: 1, result: "passed", checks: [], launch }).text).toBe("attempt 1 · passed · model opus");
+    expect(attemptLine({ attempt: 1, result: "passed", checks: [], launch: { ...launch, cliId: "codex-cli", model: "gpt-6.2-sol" }, reportedModel: "gpt-6.2-sol" }).text).toBe("attempt 1 · passed · model gpt-6.2-sol");
+    expect(attemptLine({ attempt: 1, result: "passed", checks: [] }).text).toBe("attempt 1 · passed");
+  });
+
   it("shows the commit and branch of a done item, or how it ended", () => {
     expect(outcomeLine(committed)).toBe("commit 3f2a9c1 on tokama/0b9f3c1e");
     expect(outcomeLine({ outcome: { kind: "stopped", detail: "Stopped by the engineer." } })).toBe("Stopped by the engineer.");

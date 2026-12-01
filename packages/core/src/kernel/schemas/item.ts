@@ -360,6 +360,8 @@ export const AttemptSummarySchema = z.strictObject({
   passedEnv: PassedEnvSchema.optional(),
   /** What the attempt's agent ran with once its process started; absent before that and on attempts recorded before this existed. */
   launch: AgentLaunchSchema.optional(),
+  /** The exact model the AI tool reported for the attempt's call (`claude-opus-5-5` for `opus`); absent when the tool did not report one and on attempts recorded before this existed. */
+  reportedModel: z.string().min(1).max(200).optional(),
   /** Why the attempt ran. */
   why: AttemptWhySchema.optional(),
   /** Present on an attempt that answers its agent's question; `note` is the engineer's answer (cut), so the Steps tab keeps it after the attempt ended. */

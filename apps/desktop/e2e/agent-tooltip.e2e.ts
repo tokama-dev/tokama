@@ -285,3 +285,29 @@ flow("shows a finished step with the model it ran with, not the model its agent 
   expect(await flat(where.nth(0).innerText())).not.toContain("opus");
   expect(await flat(where.nth(3).innerText())).toContain("Reviewer · gpt-5-codex");
 });
+
+flow("shows the exact model the tool reported on the Steps tab and in the agent tooltip, and not in the first lines", async ({ page, screenshot }) => {
+  // In the sample the Plan attempt of this item ran on sonnet and the tool reported claude-sonnet-5-5.
+  await segment(page, "All").click();
+  await page.locator(".range").selectOption("30d");
+  await openRow(page, "Keep the write-up button filled");
+  const panel = drawer(page);
+  await panel.getByRole("tab", { name: "Steps" }).click();
+  const attempts = panel.locator(".step-attempt > .mono");
+  await attempts.first().waitFor();
+  await expect.poll(() => flat(attempts.first().innerText())).toContain("model claude-sonnet-5-5 (set as sonnet)");
+  // An attempt that recorded no launch and no reported model says nothing about a model.
+  expect(await flat(attempts.nth(1).innerText())).not.toContain("model");
+  // The label keeps the name the agent is set to; the tooltip adds the exact model.
+  const label = panel.locator(".step-where .al-button").first();
+  expect(await flat(label.innerText())).toBe("Architect · sonnet");
+  await label.hover();
+  const tip = page.locator('[role="tooltip"]');
+  await tip.waitFor({ state: "visible" });
+  await expect.poll(() => flat(tip.locator(".al-run").innerText())).toBe("sonnet ran as claude-sonnet-5-5");
+  await screenshot("18-agent-reported-model");
+  await page.keyboard.press("Escape");
+  // The result card's first lines do not carry the model.
+  await panel.getByRole("tab", { name: "Output" }).click();
+  expect(await panel.locator(".result-card").first().innerText()).not.toContain("claude-sonnet-5-5");
+});
