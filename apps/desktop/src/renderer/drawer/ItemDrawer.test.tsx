@@ -235,6 +235,50 @@ describe("ItemDrawer sections", () => {
     expect($$(".step-warn")[0]?.getAttribute("title")).toBe("Codex CLI can't turn its shell off. This agent will run with shell on.");
   });
 
+  describe("the agent facts of a step that ran", () => {
+    const withBuild = (agentAccess: Record<string, unknown>): Setup => {
+      const changed = structuredClone(setup) as Setup;
+      const planAndBuild = changed.workflows.find((workflow) => workflow.id === task.workflowId)!;
+      (planAndBuild as { steps: unknown[] }).steps = [planAndBuild.steps[0], { name: "Build", stage: "working", data: "none", agentId: "local-builder", agentAccess: { name: "Local builder", owner: "builtin", edit: true, web: false, ...agentAccess } }];
+      return changed;
+    };
+    const ran = (launch: Record<string, unknown>) => ({ ...task, steps: task.steps.map((step, i) => (i === 1 ? { ...step, attempts: [{ attempt: 1, checks: [], launch }] } : step)) }) as ItemRecord;
+
+    it("keeps the Codex warning of a step that ran with the shell forced on after its agent moved to Claude Code", async () => {
+      const item = ran({ cliId: "codex-cli", model: "gpt-5-codex", shell: true, shellForcedOn: true, web: false });
+      await renderDrawer(fakeBridge([item]).bridge, task.id, vi.fn(), withBuild({ cliId: "claude-code", shell: false }));
+      expect($$(".step-warn")).toHaveLength(1);
+      expect($$(".step")[1]?.querySelector(".step-tool img")?.getAttribute("alt")).toBe("Codex CLI");
+    });
+
+    it("keeps the warning of a step that ran with the shell forced on when its agent can no longer be resolved", async () => {
+      const item = ran({ cliId: "codex-cli", model: "gpt-5-codex", shell: true, shellForcedOn: true, web: false });
+      const gone = withBuild({});
+      delete (gone.workflows.find((workflow) => workflow.id === task.workflowId)!.steps[1] as { agentAccess?: unknown }).agentAccess;
+      await renderDrawer(fakeBridge([item]).bridge, task.id, vi.fn(), gone);
+      expect($$(".step-warn")).toHaveLength(1);
+    });
+
+    it("says a step went to the cloud when it ran on Claude Code, though its agent is local now", async () => {
+      // The Local builder is a local agent in the sample setup.
+      await renderDrawer(fakeBridge([ran({ cliId: "claude-code", model: "sonnet", shell: true, web: false })]).bridge, task.id, vi.fn(), withBuild({ cliId: "ollama" }));
+      expect($$(".step-where")[1]?.textContent).toContain("· cloud");
+    });
+
+    it("says a step stayed local when it ran on a local model, though its agent is cloud now", async () => {
+      const local = { ...task, steps: task.steps.map((step, i) => (i === 0 ? { ...step, attempts: [{ attempt: 1, checks: [], launch: { cliId: "ollama", model: "qwen3-coder:30b", shell: true, web: false } }] } : step)) } as ItemRecord;
+      await renderDrawer(fakeBridge([local]).bridge, task.id);
+      expect($$(".step-where")[0]?.textContent).toMatch(/· local$/);
+    });
+
+    it("shows no warning for a step that ran on Claude Code after its agent moved to Codex CLI with the shell off", async () => {
+      const item = ran({ cliId: "claude-code", model: "sonnet", shell: true, web: false });
+      await renderDrawer(fakeBridge([item]).bridge, task.id, vi.fn(), withBuild({ cliId: "codex-cli", shell: true, shellForcedOn: true }));
+      expect($$(".step-warn")).toHaveLength(0);
+      expect($$(".step")[1]?.querySelector(".step-tool img")?.getAttribute("alt")).toBe("Claude Code");
+    });
+  });
+
   it("shows only the actions that work: Stop while the item runs, no actions once it has ended", async () => {
     const { bridge, push } = fakeBridge([task]);
     await renderDrawer(bridge, task.id);

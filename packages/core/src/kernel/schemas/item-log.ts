@@ -14,6 +14,7 @@ import {
   WorkflowRefSchema,
 } from "./ids.js";
 import {
+  AgentLaunchSchema,
   AskedSchema,
   AttemptReplySchema,
   AttemptResultSchema,
@@ -157,6 +158,8 @@ const ProcessStartedSchema = z.strictObject({
   bootTime: EpochMsSchema,
   /** The process group the root leads, when the platform has groups. */
   pgid: z.int().min(2).optional(),
+  /** For an agent: what it ran with, as its runtime said when the process started. */
+  launch: AgentLaunchSchema.optional(),
 });
 const CheckResultSchema = z.strictObject({
   type: z.literal("check_result"),
@@ -428,6 +431,8 @@ export const AttemptRecordSchema = z.strictObject({
   opened: OpenedSchema.optional(),
   outputCut: z.literal(true).optional(),
   passedEnv: PassedEnvSchema.optional(),
+  /** What the agent ran with, from its latest process start. */
+  launch: AgentLaunchSchema.optional(),
   discarded: z.int().positive().optional(),
   ran: RanSchema.optional(),
   processes: z.array(ProcessRecordSchema),

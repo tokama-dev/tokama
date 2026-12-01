@@ -24,9 +24,13 @@ export interface FakeRuntime extends AgentRuntime {
  * `resumes`: the runtime says its CLI can continue a session, as Claude Code can.
  * `envNames`: the extra environment variables the fake reports each call started with.
  * `ownSetup`: whether the fake reports each call started with the person's own setup.
+ * `access`: the shell and web access the fake reports each call started with.
  */
-export function fakeRuntime(script: readonly Behavior[], options: { readonly resumes?: boolean; readonly envNames?: readonly string[]; readonly ownSetup?: boolean } = {}): FakeRuntime {
-  const { envNames, ownSetup } = options;
+export function fakeRuntime(
+  script: readonly Behavior[],
+  options: { readonly resumes?: boolean; readonly envNames?: readonly string[]; readonly ownSetup?: boolean; readonly access?: { readonly shell: boolean; readonly shellForcedOn?: true; readonly web: boolean } } = {},
+): FakeRuntime {
+  const { envNames, ownSetup, access } = options;
   const calls: FakeCall[] = [];
   return {
     calls,
@@ -35,7 +39,7 @@ export function fakeRuntime(script: readonly Behavior[], options: { readonly res
       const call = { request, signal };
       const behavior = script[Math.min(calls.length, script.length - 1)];
       calls.push(call);
-      yield { type: "started", pid: FAKE_PID, ...(ownSetup !== undefined && { ownSetup }), ...(envNames !== undefined && { envNames: [...envNames] }) };
+      yield { type: "started", pid: FAKE_PID, ...(ownSetup !== undefined && { ownSetup }), ...(access !== undefined && { access }), ...(envNames !== undefined && { envNames: [...envNames] }) };
       if (behavior !== undefined) yield* behavior(call);
     },
   };

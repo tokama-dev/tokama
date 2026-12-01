@@ -216,6 +216,12 @@ describe("Claude Code runtime", SLOW, () => {
       expect(await startedOf(() => true)).toMatchObject({ ownSetup: true });
     });
 
+    it("tells in the started event the shell and web access the call ran with", async () => {
+      const startedWith = async (limits: { edit: boolean; shell: boolean; web: boolean }) => (await collect(runtime().launch(request("echo", { limits }), new AbortController().signal))).find((event) => event.type === "started");
+      expect(await startedWith({ edit: true, shell: true, web: false })).toMatchObject({ access: { shell: true, web: false } });
+      expect(await startedWith({ edit: false, shell: false, web: true })).toMatchObject({ access: { shell: false, web: true } });
+    });
+
     it("is read at each call", async () => {
       let own = true;
       const flipping = runtime(undefined, { ownSetup: () => own });

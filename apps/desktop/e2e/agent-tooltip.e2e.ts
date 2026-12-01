@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator } from "playwright-core";
 import { expect } from "vitest";
-import { drawer, flow, openRow } from "./harness.js";
+import { drawer, flow, openRow, segment } from "./harness.js";
 
 const TITLE = "Paginate the orders list";
 /** --warn in theme.css. */
@@ -271,4 +271,17 @@ flow("marks an agent by its own icon and name in the drawer, and a tool by its o
   const mark = codex.locator("img.backend-mark");
   await mark.waitFor();
   await expect.poll(() => mark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+});
+
+flow("shows a finished step with the model it ran with, not the model its agent has now", async ({ page }) => {
+  // In the sample the Architect is set to opus now; the Plan attempt of this item ran on sonnet. Its Review step recorded nothing, so it follows its agent.
+  await segment(page, "All").click();
+  await page.locator(".range").selectOption("30d");
+  await openRow(page, "Keep the write-up button filled");
+  await drawer(page).getByRole("tab", { name: "Steps" }).click();
+  const where = drawer(page).locator(".step-where");
+  await where.first().waitFor();
+  expect(await flat(where.nth(0).innerText())).toContain("Architect · sonnet");
+  expect(await flat(where.nth(0).innerText())).not.toContain("opus");
+  expect(await flat(where.nth(3).innerText())).toContain("Reviewer · gpt-5-codex");
 });

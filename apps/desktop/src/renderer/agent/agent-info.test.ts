@@ -49,6 +49,33 @@ describe("agentInfo", () => {
   });
 });
 
+describe("agentInfo of a step that has run", () => {
+  const ran = (launch: Record<string, unknown>) => ({ ...ITEMS.queued, steps: ITEMS.queued.steps.map((step, i) => (i === 0 ? { ...step, attempts: [{ attempt: 1, checks: [], launch }] } : step)) }) as unknown as typeof ITEMS.queued;
+
+  it("shows the tool, model and access the attempt ran with when the agent's tool and Shell switch changed since", () => {
+    // Now the agent is on Codex CLI with the shell off (so forced on); the step ran on Claude Code with a shell.
+    const now = withAccess({ ...access, shell: true, shellForcedOn: true, web: true });
+    expect(agentInfo(ran({ cliId: "claude-code", model: "sonnet", shell: true, web: false }), 0, now)).toMatchObject({
+      model: "sonnet",
+      cliId: "claude-code",
+      access: { shell: true, web: false, shellForcedOn: undefined },
+    });
+  });
+
+  it("keeps the Codex 'shell forced on' warning after the agent moved to Claude Code with its shell off", () => {
+    const now = withAccess({ ...access, cliId: "claude-code", model: "sonnet", shell: false, web: true });
+    const info = agentInfo(ran({ cliId: "codex-cli", model: "gpt-5", shell: true, shellForcedOn: true, web: true }), 0, now);
+    expect(info).toMatchObject({ cliId: "codex-cli", model: "gpt-5", access: { shell: true, shellForcedOn: true } });
+  });
+
+  it("uses the latest attempt that recorded a launch, and the agent's file for a step that has none", () => {
+    const item = ran({ cliId: "claude-code", model: "sonnet", shell: false, web: false });
+    const later = { ...item, steps: item.steps.map((step, i) => (i === 0 ? { ...step, attempts: [...step.attempts!, { attempt: 2, checks: [] }] } : step)) } as typeof item;
+    expect(agentInfo(later, 0, withAccess())).toMatchObject({ cliId: "claude-code", access: { shell: false } });
+    expect(agentInfo(ITEMS.queued, 0, withAccess())).toMatchObject({ cliId: "codex-cli", access: { shell: true } });
+  });
+});
+
 describe("extraPower", () => {
   const base: AgentAccess = { owner: "repo", repoId: "orders-api", role: undefined, edit: true, shell: true, web: true };
 

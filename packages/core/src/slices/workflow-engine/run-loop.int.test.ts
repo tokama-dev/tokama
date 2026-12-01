@@ -413,6 +413,23 @@ describe("run loop: done_when", () => {
     expect(item(await start(silent, workflow([{ id: "build" }]))).calls?.[0]).not.toHaveProperty("ownSetup");
   });
 
+  it("records what the agent ran with on the attempt as soon as its process starts, with the AI tool and model it was given; none when the runtime does not say", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const loop = engine(fakeRuntime([hangs(() => running())], { access: { shell: true, shellForcedOn: true, web: false } }));
+    const started = await loop.startItem({ workflow: workflow([{ id: "build" }]), repoId: repo.id, text: "Fix it" });
+    if (!started.ok) throw new Error(started.error.message);
+    await underWay;
+    // The call is still under way: no usage is recorded yet, and the attempt already says what it runs with.
+    expect(item(started.value).calls ?? []).toHaveLength(0);
+    expect(item(started.value).steps[0]?.attempts[0]).toMatchObject({ launch: { cliId: "ollama", model: "qwen3-coder", shell: true, shellForcedOn: true, web: false } });
+    expect((await loop.stopItem(started.value)).ok).toBe(true);
+    await loop.settled(started.value);
+    expect(item(started.value).steps[0]?.attempts[0]?.launch).toEqual({ cliId: "ollama", model: "qwen3-coder", shell: true, shellForcedOn: true, web: false });
+    const silent = engine(fakeRuntime([edits(FIXED)]));
+    expect(item(await start(silent, workflow([{ id: "build" }]))).steps[0]?.attempts[0]).not.toHaveProperty("launch");
+  });
+
   it("you approve: waits on plan_approval; Approve passes the step", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve" }]));

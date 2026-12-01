@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
 import { createProcessRunner, findCli, LINE_CUT_EXPLANATION, sweepFields, type ProcessRunner, type RunResult } from "../../../kernel/process/index.js";
-import type { AgentRuntime } from "../../../kernel/ports/index.js";
+import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage } from "../../../kernel/schemas/index.js";
 import { buildArgs, userMessage } from "./args.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
@@ -72,6 +72,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       }
       const timeoutMs = request.timeoutMs;
       const ownSetup = options.ownSetup?.() ?? false;
+      const limits = request.limits ?? READ_ONLY;
       const start = startCommand();
       if ("problem" in start) {
         yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: start.problem, errorKind: "crash" };
@@ -119,7 +120,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
           sweepOrphans: true,
           timeoutMs,
           signal: AbortSignal.any([signal, stop.signal]),
-          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, ...(passed.length > 0 && { envNames: passed }) }),
+          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, access: { shell: limits.shell, web: limits.web }, ...(passed.length > 0 && { envNames: passed }) }),
           stdout: { onLine },
           stderr: {
             onLine: (line) => {

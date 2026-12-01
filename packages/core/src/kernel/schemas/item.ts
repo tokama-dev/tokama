@@ -1,8 +1,8 @@
 // Item and step records. Steps are stored inside their item, so the
 // item's schema version covers them.
 import { z } from "zod";
-import { AgentIdSchema, ConnectionIdSchema, DecisionIdSchema, EpochMsSchema, ItemIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
-import { AgentCallErrorKindSchema } from "./usage.js";
+import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, DecisionIdSchema, EpochMsSchema, ItemIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
+import { AgentCallErrorKindSchema, CallAccessSchema } from "./usage.js";
 
 /** The board column a step counts as. */
 export const StageSchema = z.enum(["queued", "working", "verifying", "review", "done"]);
@@ -321,6 +321,9 @@ export const RanSchema = z.strictObject({
 /** The names, never the values, of the extra environment variables an attempt's agent call got. */
 export const PassedEnvSchema = z.array(z.string().min(1).max(100)).min(1).max(100);
 
+/** What an attempt's agent ran with when its process started: the AI tool, the model, and the shell and web access the runtime gave it. The agent's file may say something else since. */
+export const AgentLaunchSchema = CallAccessSchema.extend({ cliId: AiCliIdSchema, model: z.string().min(1).max(200) });
+
 /** An attempt that answers an agent's question: the attempt that asked, and whether the agent got the answer in the same session (otherwise in a new one, with its question and the answer). */
 export const AttemptReplySchema = z.strictObject({ toAttempt: z.int().min(1), sameSession: z.boolean() });
 
@@ -346,6 +349,8 @@ export const AttemptSummarySchema = z.strictObject({
   outputCut: z.literal(true).optional(),
   /** The names of the extra environment variables the attempt's agent got, set in Settings › AI CLIs; absent when none. Never values. */
   passedEnv: PassedEnvSchema.optional(),
+  /** What the attempt's agent ran with once its process started; absent before that and on attempts recorded before this existed. */
+  launch: AgentLaunchSchema.optional(),
   /** Why the attempt ran. */
   why: AttemptWhySchema.optional(),
   /** Present on an attempt that answers its agent's question; `note` is the engineer's answer (cut), so the Steps tab keeps it after the attempt ended. */

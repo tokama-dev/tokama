@@ -37,6 +37,16 @@ export const RateLimitWindowSchema = z.strictObject({
   resetsAt: EpochMsSchema.optional(),
 });
 
+/**
+ * What a call may do with the shell and the web, as its runtime ran it. A CLI that cannot take the
+ * shell away runs the agent with it on: `shell` is true and `shellForcedOn` says so.
+ */
+export const CallAccessSchema = z.strictObject({
+  shell: z.boolean(),
+  shellForcedOn: z.literal(true).optional(),
+  web: z.boolean(),
+});
+
 /** One event of an agent call's stream. Every stream ends with exactly one `end` event. */
 export const AgentCallEventSchema = z.discriminatedUnion("type", [
   /**
@@ -50,6 +60,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     envNames: z.array(z.string().min(1).max(100)).min(1).max(100).optional(),
     /** Whether this call loaded the person's own setup, as the runtime decided it for the call; absent when the runtime does not say. */
     ownSetup: z.boolean().optional(),
+    /** The shell and web access this call ran with, as the runtime decided it; absent when the runtime does not say. */
+    access: CallAccessSchema.optional(),
   }),
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   /**

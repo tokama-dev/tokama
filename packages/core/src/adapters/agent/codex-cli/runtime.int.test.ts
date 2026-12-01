@@ -200,6 +200,15 @@ describe("createCodexCliRuntime: calls", () => {
       }
     });
 
+    it("tells in the started event that a call with the shell off ran with it on, and the web access it had", SLOW, async () => {
+      const startedWith = async (shell: boolean, web: boolean) => (await run(runtime(), request("echo", { limits: { edit: false, shell, web } }))).find((event) => event.type === "started");
+      const off = await startedWith(false, true);
+      expect(off).toMatchObject({ access: { shell: true, shellForcedOn: true, web: true } });
+      const on = await startedWith(true, false);
+      expect(on).toMatchObject({ access: { shell: true, web: false } });
+      expect((on as { access: object }).access).not.toHaveProperty("shellForcedOn");
+    });
+
     it("is read at each call, and off adds --ignore-user-config", SLOW, async () => {
       let own = true;
       const rt = runtime(undefined, { ownSetup: () => own });

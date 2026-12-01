@@ -21,7 +21,7 @@ import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { RepoDialog } from "../repos/RepoDialog.js";
 import { changesRepo, stepEnvLine, stepStoppedLine } from "./attempt-view.js";
 import { ChecksTab } from "./ChecksTab.js";
-import { attemptLine, hasEnded, KIND, outcomeLine, PRIVACY, stepAgent, stepPosition, workflowOf, whereLine } from "./describe.js";
+import { attemptLine, hasEnded, KIND, launchOf, outcomeLine, PRIVACY, stepAgent, stepPosition, workflowOf, whereLine } from "./describe.js";
 import { rowLine, rowMark, timeOf } from "../model.js";
 import { cardOffersStop, inTextField } from "./DecisionChoices.js";
 import { After, NeedsYou } from "./DecisionCard.js";
@@ -783,6 +783,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
         const mark = state.mark.word === "done" ? markOf("passed") : state.mark;
         const agent = stepAgent(step, agents);
         const tip = agentInfo(item, index, setup);
+        const ran = launchOf(step);
         const unfolded = index === unfold ? shownAttempt(step) : undefined;
         const stopped = stepStoppedLine(step);
         const envLine = stepEnvLine(step);
@@ -809,7 +810,8 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
                 {" "}
                 <span>· {whereLine(step, agents, connections)}</span>
                 {item.commitByItself === true && index === item.steps.length - 1 && <span className="step-commit"> · {TEXT.commitsByItself}</span>}
-                {tip?.access?.shellForcedOn === true && (
+                {/* What the step ran with decides, also when its agent can no longer be resolved. */}
+                {(ran === undefined ? tip?.access?.shellForcedOn === true : ran.shellForcedOn === true) && (
                   <span className="step-warn" title={CODEX_SHELL_WARNING}>
                     <StatusMark status={markOf("warning")} className="symbol" /> {TEXT.shellForced}
                   </span>
