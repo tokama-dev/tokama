@@ -85,6 +85,11 @@ export interface PromptInput {
    */
   readonly feedback?: { readonly fromStepId: StepId; readonly text: string };
   /**
+   * For an attempt that runs because the engineer asked for changes: this step's own reply the
+   * engineer read before writing the note. Sent as its own block, before the feedback that holds the note.
+   */
+  readonly previousReply?: { readonly text: string; /** Set when `text` is the first part of a reply of this many bytes. */ readonly cutFromBytes?: number };
+  /**
    * For a new session of a step whose agent asked questions, oldest first: each time what the agent
    * asked (its question, its suggested answers and its reply) and the engineer's answer. Sent as two
    * data blocks for each pair, after the other inputs, also on a step that sends only an approved
@@ -110,7 +115,7 @@ export interface PromptInput {
   readonly drawMark?: () => string;
 }
 
-export type IncludedKind = "item-text" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "approved-summary" | "your-question" | "answer";
+export type IncludedKind = "item-text" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "previous-reply" | "approved-summary" | "your-question" | "answer";
 
 export interface IncludedInput {
   readonly kind: IncludedKind;
@@ -191,7 +196,8 @@ const refuse = (code: PromptRefusalCode, message: string): never => {
 };
 const bytesOf = (text: string) => Buffer.byteLength(text, "utf8");
 
-type Block = { kind: IncludedKind; name: string; text: string; cutFromBytes?: number };
+/** `cutAt: "end"`: the end was cut off and the first part is sent; by default the start was cut off and the last part is sent. */
+type Block = { kind: IncludedKind; name: string; text: string; cutFromBytes?: number; cutAt?: "end" };
 
 export function buildPrompt(input: PromptInput): Result<BuiltPrompt, PromptRefusal> {
   try {
@@ -247,6 +253,10 @@ function build(input: PromptInput): BuiltPrompt {
     }
     for (const file of repo?.files ?? []) {
       blocks.push(capped({ kind: "repo-file", name: repoPath(file?.path), text: text(file.text, `Repo file ${JSON.stringify(file.path)}`) }, PROMPT_LIMITS.repoFileBytes));
+    }
+    if (input.previousReply !== undefined) {
+      const { text: said, cutFromBytes } = input.previousReply;
+      blocks.push(capped({ kind: "previous-reply", name: "your previous reply, the version the engineer read", text: text(said, "The previous reply"), ...(cutFromBytes !== undefined && { cutFromBytes, cutAt: "end" as const }) }, PROMPT_LIMITS.resultBytes));
     }
     if (input.feedback !== undefined) {
       const { fromStepId, text: said } = input.feedback;
@@ -326,7 +336,7 @@ function build(input: PromptInput): BuiltPrompt {
   const render = (block: Block): string => {
     const bytes = bytesOf(block.text);
     included.push({ kind: block.kind, name: block.name, bytes, ...(block.cutFromBytes === undefined ? {} : { cutFromBytes: block.cutFromBytes }) });
-    const note = block.cutFromBytes === undefined ? undefined : `cut to the last ${bytes} of ${block.cutFromBytes} bytes`;
+    const note = block.cutFromBytes === undefined ? undefined : `cut to the ${block.cutAt === "end" ? "first" : "last"} ${bytes} of ${block.cutFromBytes} bytes`;
     return fence(block.name, block.text, markValue, note);
   };
 
