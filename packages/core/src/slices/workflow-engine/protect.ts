@@ -1,7 +1,8 @@
 // What protects an item's work from the agent and from the commands Tokama runs for it.
 //
-// - Git's own config and hooks (and the worktree's HEAD and `.git` file): hashed once, after
-//   setup passed at Start. A later difference in the shared config or hooks is listed at Finish.
+// - Git's own config and hooks (and the worktree's HEAD and `.git` file): hashed once,
+//   before setup runs at Start. A later difference in the shared config or hooks, setup's own
+//   included, is listed at Finish.
 // - Files the checks run on (package and test config, lockfiles, CI, the base commit's tests):
 //   listed from the tree Tokama stages, against the base commit. Nothing stops for them.
 import type { TreeChange } from "../../kernel/git/index.js";
@@ -20,6 +21,14 @@ export function steeringEntries(hashes: ProtectedHashes, branch: string): Steeri
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, file]) => ({ ...file, key }));
 }
+
+/**
+ * The entries of the shared git dir: its config, info files and hooks. They steer a merge and a
+ * push in the engineer's checkout as much as Tokama's own calls; the worktree's own entries are
+ * left out, since the worktree may be gone by now.
+ */
+export const sharedEntries = (entries: readonly SteeringEntry[]): SteeringEntry[] =>
+  entries.filter((e) => e.area === "git" && e.category === "git" && e.path !== "HEAD" && !e.path.startsWith("worktrees/") && !e.path.startsWith("refs/"));
 
 export function digestOf(entries: readonly SteeringEntry[]): string {
   return sha256Hex(JSON.stringify(entries.map((e) => [e.key, e.hash])));

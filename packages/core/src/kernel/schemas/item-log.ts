@@ -34,6 +34,7 @@ import {
   RunFailureSchema,
   SaidSchema,
   SetupFailedSchema,
+  SetupWroteSchema,
   StepStateSchema,
   StoppedDuringSchema,
   StoppedNamesSchema,
@@ -132,11 +133,12 @@ const ReadCopyRemovedSchema = z.strictObject({ type: z.literal("read_copy_remove
 /** What an item that ended stopped or failed left in its worktree: commits ahead of the base commit, and files not committed. Follows the item's end. */
 const WorktreeKeptSchema = z.strictObject({ type: z.literal("worktree_kept"), commits: z.int().nonnegative(), files: z.int().nonnegative() });
 /**
- * The item's protected baseline, taken once after setup passed at Start: SHA-256 over git's own
- * files (config entries, hooks, info files, HEAD). Finish compares the shared ones with it.
+ * The item's protected baseline, recorded once after setup passed at Start: SHA-256 over git's own
+ * files (config entries, hooks, info files, HEAD) as they were before setup ran. Finish compares
+ * the shared ones with it. `setup` says what setup wrote and changed on the way, when it did.
  * Recorded once per worktree; never replaced.
  */
-const BaselineRecordedSchema = z.strictObject({ type: z.literal("baseline_recorded"), repoId: RepoIdSchema, protectedDigest: SHA256 });
+const BaselineRecordedSchema = z.strictObject({ type: z.literal("baseline_recorded"), repoId: RepoIdSchema, protectedDigest: SHA256, setup: SetupWroteSchema.optional() });
 /** The item enters a step: the next one, the same one again, or an earlier one (`back`). */
 const StepStartedSchema = z.strictObject({ type: z.literal("step_started"), stepId: StepIdSchema });
 /** `attempt` numbers every attempt of the step, counted or not, from 1. */
@@ -539,6 +541,8 @@ export const StoredItemSchema = z.strictObject({
   deleted: z.boolean(),
   /** What each agent call used, in log order; absent before the first call ends. */
   calls: z.array(AgentCallUsageSchema).optional(),
+  /** What the repo's setup command wrote and changed at Start; absent when it did neither. */
+  setupWrote: SetupWroteSchema.optional(),
   /** The finish actions on a done item; absent until the first one starts. */
   finish: StoredFinishSchema.optional(),
   createdAt: EpochMsSchema,

@@ -373,6 +373,9 @@ describe("foldItem", () => {
     expect(asked.worktrees[0]?.protectedDigest).toBe("d".repeat(64));
     const added = { type: "worktree_added", repoId: "orders-api" as never, branch: "tokama/0190a000", dir: ".tokama/wt/0190a000" } as const;
     const baseline = { type: "baseline_recorded", repoId: "orders-api" as never, protectedDigest: "d".repeat(64) } as const;
+    expect(asked.setupWrote).toBeUndefined();
+    const wrote = { files: ["package-lock.json"], git: [{ what: "setting core.hookspath", after: ".husky/_" }] };
+    expect(fold([created(), added, { ...baseline, setup: wrote }]).setupWrote).toEqual(wrote);
     expect(foldError([created(), baseline])).toMatch(/no worktree for orders-api/);
     expect(foldError([created(), added, baseline, { ...baseline, protectedDigest: "e".repeat(64) }])).toMatch(/already has a baseline/);
     expect(asked.decisions[0]).toMatchObject({ tree });

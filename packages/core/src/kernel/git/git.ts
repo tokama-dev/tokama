@@ -301,6 +301,12 @@ export interface Git {
    */
   stageTree(repo: string, baseCommit: string, skipWorktree: readonly string[]): Promise<GitResult<StagedTree>>;
   /**
+   * The tree `tree` with each listed path taken back to the side the change calls old (its old
+   * mode and blob; removed when it had none), built in a new index in a temp folder: no file, no
+   * index of `repo` and no ref changes. The changes are `diffTreeRaw` entries from the old tree to `tree`.
+   */
+  undoChanges(repo: string, tree: string, changes: readonly TreeChange[]): Promise<GitResult<string>>;
+  /**
    * Puts the worktree's files back to the tree `wanted` when they are as the tree `current` has them
    * (`current` is what `stageTree` made of them just now): added files go, edited and deleted
    * files come back. Ignored files are not touched. The worktree's own index file is not used or changed.
@@ -791,6 +797,25 @@ export function createGit(options: GitOptions): Git {
         const added = await git(repo, [...inTree, "add", "-A", ...leaveGitlinks(links.value)], env);
         if (!added.ok) return added;
         return await map(git(repo, ["write-tree"], env), (out): StagedTree => ({ kind: "staged", tree: out.trim() }));
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+    async undoChanges(repo, tree, changes) {
+      const readArgs = ["read-tree", tree];
+      const refused = refuseOption(readArgs, tree);
+      if (refused !== undefined) return refused;
+      if (changes.length === 0) return ok(tree);
+      const dir = await mkdtemp(join(tmpdir(), "tokama-undo-"));
+      try {
+        const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.splitIndex", GIT_CONFIG_VALUE_0: "false" };
+        const read = await git(repo, readArgs, env);
+        if (!read.ok) return read;
+        // `--index-info` with mode 0 removes an entry; any other line sets it. The path is read up to its NUL.
+        const lines = changes.map((c) => `${c.oldBlob === null ? "0" : c.oldMode} ${c.oldBlob ?? "0".repeat(tree.length)}\t${c.path}\0`).join("");
+        const set = await git(repo, ["update-index", "-z", "--index-info"], env, lines);
+        if (!set.ok) return set;
+        return await map(git(repo, ["write-tree"], env), trimmed);
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

@@ -326,6 +326,23 @@ describe("stageItem stages into a new index built from the base tree", () => {
     writeFileSync(indexPath, bytes);
   }
 
+  it("puts the files setup wrote back to the base commit's, while they are still as setup left them; a file the agent changed since stays", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
+    writeFileSync(testFile(path), "setup wrote\n");
+    writeFileSync(join(path, "setup.out"), "out\n");
+    const left = value(await git.diffTreeRaw(path, base, value(await stageItem(git, path, base))));
+    const setupFiles = new Map(left.filter((c) => c.path !== "src/lib.txt").map((c) => [c.path, { mode: c.newMode, blob: c.newBlob }]));
+    expect([...setupFiles.keys()].sort()).toEqual(["setup.out", "test/lib.test.txt"]);
+    const changed = async () => value(await git.diffTreeRaw(path, base, value(await stageItem(git, path, base, new Set(), setupFiles)))).map((c) => c.path);
+
+    expect(await changed()).toEqual(["src/lib.txt"]);
+    // The files are still on disk: the checks run on them.
+    expect(readFileSync(join(path, "setup.out"), "utf8")).toBe("out\n");
+
+    writeFileSync(testFile(path), "the agent's own edit\n");
+    expect(await changed()).toEqual(["src/lib.txt", "test/lib.test.txt"]);
+  });
+
   it("stages the disk content of a file whose index entry matches its stat data (same second, same size, old mtime put back)", SLOW, async () => {
     const { path, base } = await worktreeWithFolders();
     // The refresh and the write below must share one second: git compares ctime to the second.

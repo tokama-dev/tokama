@@ -665,6 +665,33 @@ describe("API on a real repo", () => {
     expect(await plain(repo, "ls-files", "-s")).toBe(indexBefore);
   });
 
+  it("undoChanges takes the listed paths back to the old side of their change, and touches no file, index or ref", SLOW, async () => {
+    write(join(repo, "lock.json"), "{}\n");
+    write(join(repo, "gone.txt"), "gone\n");
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "more");
+    const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+    write(join(repo, "lock.json"), '{"lockfileVersion":3}\n');
+    write(join(repo, "added.txt"), "new\n");
+    write(join(repo, "a.txt"), "edited\n");
+    rmSync(join(repo, "gone.txt"));
+    const staged = value(await git.stageTree(repo, base, []));
+    if (staged.kind !== "staged") throw new Error("expected a staged tree");
+    const changes = value(await git.diffTreeRaw(repo, base, staged.tree));
+    const indexBefore = await plain(repo, "ls-files", "-s");
+    const refsBefore = await plain(repo, "for-each-ref");
+
+    // An edited file, an added one and a deleted one go back; the other edit stays.
+    const undone = value(await git.undoChanges(repo, staged.tree, changes.filter((c) => c.path !== "a.txt")));
+
+    expect(value(await git.diffTreeRaw(repo, base, undone)).map((c) => [c.path, c.status])).toEqual([["a.txt", "M"]]);
+    expect(readFileSync(join(repo, "lock.json"), "utf8")).toBe('{"lockfileVersion":3}\n');
+    expect(await plain(repo, "ls-files", "-s")).toBe(indexBefore);
+    expect(await plain(repo, "for-each-ref")).toBe(refsBefore);
+    // Nothing listed is the same tree.
+    expect(value(await git.undoChanges(repo, staged.tree, []))).toBe(staged.tree);
+  });
+
   it("blockPush makes a push from the worktree fail, with a push URL of the repo's own config too, and leaves the repo's own push and the fetch URL alone", SLOW, async () => {
     const bare = join(root, "origin.git");
     mkdirSync(bare);

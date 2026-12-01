@@ -238,6 +238,35 @@ describe("the change and the risk of a done task", () => {
   it("has no Risk row for an item with no risk", () => {
     expect(row(item([build], { change: { files: 0 } }), "risk")).toBeUndefined();
   });
+
+  describe("what the repo's setup command did", () => {
+    const small = { files: 1, added: 3, removed: 0 };
+
+    it("says the files setup wrote, after Changed, and does not claim a file the agent changed too is left out of the change", () => {
+      const record = item([plan, build, checks], { change: small, risk: { level: "low", reasons: ["small_checked"] }, setupWrote: { files: ["package-lock.json"], git: [] } });
+      expect(resultView(record, setup).rows.map((candidate) => candidate.key)).toEqual(["checked", "reviewed", "changed", "setup", "sent", "risk"]);
+      const text = row(record, "setup")?.text;
+      expect(text).toBe("Wrote 1 file (package-lock.json) · counted in the change only where the agent changed it too");
+      expect(text).not.toContain("not counted");
+    });
+
+    it("counts the files past the ones it names", () => {
+      const record = item([build], { change: small, setupWrote: { files: ["a.lock", "b.lock"], moreFiles: 3, git: [] } });
+      expect(row(record, "setup")?.text).toBe("Wrote 5 files (a.lock, b.lock and 3 more) · counted in the change only where the agent changed it too");
+    });
+
+    it("says a git config change once, with its before and after", () => {
+      const record = item([build], { change: small, setupWrote: { files: [], git: [{ what: "setting core.hooksPath", after: ".husky/_" }, { what: "setting core.pager", before: "less", after: "cat" }] } });
+      expect(row(record, "setup")).toMatchObject({
+        text: "Changed the repo's git config or hooks · not the agent's work",
+        repoLines: ["Changed git config or hooks: setting core.hooksPath → .husky/_", "Changed git config or hooks: setting core.pager less → cat"],
+      });
+    });
+
+    it("has no Setup row for a setup that wrote and changed nothing", () => {
+      expect(row(item([build], { change: small }), "setup")).toBeUndefined();
+    });
+  });
 });
 
 describe("a record the workflow's own words do not describe", () => {

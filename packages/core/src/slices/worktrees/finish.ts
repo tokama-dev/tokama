@@ -15,7 +15,7 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import type { FinishRefusal, ItemId } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { overSsh, recordableRemote } from "./remote.js";
-import { resetWorktreeIndex } from "./commit.js";
+import { resetWorktreeIndex, stageItem, type SetupFile } from "./commit.js";
 import { removeWorktree, worktreePath, type ItemWorktree, type WorktreeRepo } from "./worktree.js";
 
 /** Why a merge did not happen; `reason` when it is a case the engineer fixes in the checkout. */
@@ -55,6 +55,8 @@ export async function mergeItem(
   repo: WorktreeRepo,
   worktree: ItemWorktree,
   item: { readonly id: ItemId; readonly title: string; readonly commit: string },
+  /** The files the repo's setup command wrote at Start: left in the worktree after the commit, they do not keep it. */
+  setupFiles: ReadonlyMap<string, SetupFile> = new Map(),
 ): Promise<Result<MergeResult, MergeError>> {
   const base = repo.baseBranch;
   const baseRef = `refs/heads/${base}`;
@@ -62,7 +64,7 @@ export async function mergeItem(
   if (!baseTip.ok) return fail(`The base branch ${base} is not in the repo: ${baseTip.error.message}`);
   const merged = await git.isAncestor(repo.path, item.commit, baseTip.value);
   if (!merged.ok) return fail(`Cannot read the item's commit ${short(item.commit)}: ${merged.error.message}`);
-  if (merged.value) return cleanUp(git, repo, worktree, item.commit, baseTip.value);
+  if (merged.value) return cleanUp(git, repo, worktree, item.commit, baseTip.value, setupFiles);
 
   const tip = await git.revParse(repo.path, `refs/heads/${worktree.branch}`);
   if (!tip.ok) return fail(`The branch ${worktree.branch} is gone and its commit is not in ${base}.`);
@@ -118,7 +120,7 @@ export async function mergeItem(
   if (!after.ok || after.value !== target) {
     return fail(`git moved your checkout, but ${base} is not at the merge (${short(target)}): the checkout changed branch meanwhile. Check your branches; Tokama recorded no merge.`);
   }
-  return cleanUp(git, repo, worktree, item.commit, target);
+  return cleanUp(git, repo, worktree, item.commit, target, setupFiles);
 }
 
 /**
@@ -148,14 +150,27 @@ async function untrackedInTheWay(git: Git, repoPath: string, from: string, to: s
 }
 
 /**
+ * True when what the worktree holds, with the files setup left taken out, is exactly the tree of
+ * the item's commit: nothing but setup's own files would be lost. A tree that cannot be staged
+ * (a nested repo, say) is false.
+ */
+async function holdsOnlySetupFiles(git: Git, path: string, worktree: ItemWorktree, commit: string, setupFiles: ReadonlyMap<string, SetupFile>): Promise<boolean> {
+  if (setupFiles.size === 0 || worktree.baseCommit === "") return false;
+  const [staged, committed] = await Promise.all([stageItem(git, path, worktree.baseCommit, new Set(), setupFiles), git.revParse(path, `${commit}^{tree}`)]);
+  return staged.ok && committed.ok && staged.value === committed.value;
+}
+
+/**
  * Removes the worktree, then the branch while it is still at the merged commit. `worktreeRemoved`
  * is true only when both are gone, so Discard stays on offer for whatever is left.
  */
-async function cleanUp(git: Git, repo: WorktreeRepo, worktree: ItemWorktree, commit: string, merged: string): Promise<Result<MergeResult, MergeError>> {
+async function cleanUp(git: Git, repo: WorktreeRepo, worktree: ItemWorktree, commit: string, merged: string, setupFiles: ReadonlyMap<string, SetupFile>): Promise<Result<MergeResult, MergeError>> {
   // The commit made after the checks resets the worktree's index, but that reset can fail (a leftover `index.lock`): try again before the clean check.
   // It changes the index only: a file that a check wrote still makes the removal refuse.
   await resetWorktreeIndex(git, worktreePath(repo.path, worktree));
-  const removed = await removeWorktree(git, repo.path, worktree);
+  let removed = await removeWorktree(git, repo.path, worktree);
+  // Files that setup wrote and Tokama left out of the commit on purpose are no reason to keep the worktree.
+  if (!removed.ok && (await holdsOnlySetupFiles(git, worktreePath(repo.path, worktree), worktree, commit, setupFiles))) removed = await removeWorktree(git, repo.path, worktree, { force: true });
   if (!removed.ok) {
     return ok({ commit: merged, worktreeRemoved: false, detail: "The worktree was kept: it has files that are not in the commit, or a nested repo. Discard it once you no longer need them." });
   }
