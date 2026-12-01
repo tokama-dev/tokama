@@ -95,9 +95,10 @@ flow(
     expect(text).toContain("model: gpt-5-codex");
     // Builder edits on Codex CLI, and no "!" follows the tool: its Shell and Web rows say what it may do.
     expect(await detail.locator(".cx-bang").count()).toBe(0);
+    // The Saved note shows at once; the Shell row follows when the agents are read again, so wait for it.
     const shell = detail.getByRole("switch", { name: "Runs commands with your access" });
+    await expect.poll(() => shell.isDisabled(), { message: "Shell switch is locked for Codex CLI" }).toBe(true);
     expect(await shell.getAttribute("aria-checked")).toBe("true");
-    expect(await shell.isDisabled()).toBe(true);
     expect(await detail.innerText()).toContain("Codex CLI can’t turn its shell off yet");
     await screenshot("10-agents-codex-note");
     await expect.poll(() => builder.locator(".agent-row-line img").getAttribute("alt")).toBe("Codex CLI");
