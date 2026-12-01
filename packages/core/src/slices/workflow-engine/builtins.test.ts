@@ -18,8 +18,8 @@ describe("built-in workflows with the built-in agents", async () => {
 
   it("has the agents the workflows name and none broken", () => {
     expect(broken).toEqual([]);
-    expect([...byId.keys()]).toEqual(["architect", "builder", "helper", "investigator", "reviewer"]);
-    expect(agents.filter((agent) => !agent.limits.edit).map((agent) => agent.id)).toEqual(["architect", "helper", "investigator", "reviewer"]);
+    expect([...byId.keys()]).toEqual(["analyst", "architect", "builder", "helper", "investigator", "reviewer"]);
+    expect(agents.filter((agent) => !agent.limits.edit).map((agent) => agent.id)).toEqual(["analyst", "architect", "helper", "investigator", "reviewer"]);
   });
 
   it("loads every built-in workflow with no problem and no warning", () => {

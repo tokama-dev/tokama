@@ -46,6 +46,16 @@ export const AiCliModelSchema = z.strictObject({
   label: z.string().min(1).max(100).optional(),
 });
 
+/** What a built-in agent's job asks of its model: `strong` for planning and review, `standard` for building and answering, `light` for small helper tasks. */
+export const ModelTierSchema = z.enum(["strong", "standard", "light"]);
+
+/** The model each tier means on one CLI. A tier the CLI has no model for is left out. */
+export const AiCliTiersSchema = z.strictObject({
+  strong: z.string().min(1).max(100).optional(),
+  standard: z.string().min(1).max(100).optional(),
+  light: z.string().min(1).max(100).optional(),
+});
+
 const base = { cliId: AiCliIdSchema, name: text, description: text };
 
 export const AiCliSchema = z.discriminatedUnion("supported", [
@@ -81,6 +91,8 @@ export const AiCliSchema = z.discriminatedUnion("supported", [
     models: z.array(AiCliModelSchema).max(100),
     /** The model to offer first; absent when there are no models. */
     defaultModel: z.string().min(1).max(100).optional(),
+    /** The model of each tier, from `models`. Empty when there are no models. */
+    tiers: AiCliTiersSchema,
     /** Why the list could not be read, in plain words. An agent file may still name any model. */
     modelsProblem: z.string().min(1).max(500).optional(),
     /** The person's switch "Use my own setup": whether the agents load the CLI's own settings, instruction file, hooks, skills and MCP servers. On by default; off: only the repo's own setup. */
@@ -97,6 +109,8 @@ export const AiCliListSchema = z.strictObject({ clis: z.array(AiCliSchema).max(1
 export type AiCliEnvVar = z.output<typeof AiCliEnvVarSchema>;
 export type AiCliEnvRow = z.output<typeof AiCliEnvRowSchema>;
 export type AiCliModel = z.output<typeof AiCliModelSchema>;
+export type ModelTier = z.output<typeof ModelTierSchema>;
+export type AiCliTiers = z.output<typeof AiCliTiersSchema>;
 export type AiCliState = z.output<typeof AiCliStateSchema>;
 export type AiCli = z.output<typeof AiCliSchema>;
 export type AiCliList = z.output<typeof AiCliListSchema>;

@@ -2,6 +2,7 @@
 // what is wrong with the files that do not load. Plain data: no paths, so a record stays valid on
 // another machine; `source` is relative to Tokama's home or the repo.
 import { z } from "zod";
+import { ModelTierSchema } from "./ai-clis.js";
 import { AgentIdSchema, AiCliIdSchema, RepoIdSchema } from "./ids.js";
 import { IconNameSchema } from "./workflow.js";
 
@@ -32,6 +33,8 @@ export const AgentDetailSchema = z.strictObject({
     web: z.boolean(),
   }),
   icon: IconNameSchema.optional(),
+  /** Set on an agent with the id of a built-in agent, whoever owns the file: what its job asks of a model. */
+  tier: ModelTierSchema.optional(),
   /** The role instructions, cut to MAX_ROLE_CHARS. */
   role: z.string().max(MAX_ROLE_CHARS),
   roleCut: z.boolean(),

@@ -17,6 +17,9 @@ import { canRun, INSTALL_LINKS, LOGIN_COMMANDS, refusalFor, stateDetail, stateSe
 
 export type SupportedCli = Extract<AiCli, { supported: true }>;
 
+/** What a built-in agent's tier is for, as the save line names the reason for its model. */
+const TIER_JOB = { strong: "planning and review", standard: "building and answering", light: "small helper tasks" } as const satisfies Record<NonNullable<AgentDetail["tier"]>, string>;
+
 const TEXT = {
   tool: "AI tool",
   toolHint: "The AI CLI Tokama starts for this agent. One tool per agent, for every step it runs.",
@@ -42,6 +45,7 @@ const TEXT = {
   saved: "Saved.",
   savedCopy: (builtIn: string) => `Saved as your own copy. The built-in ${builtIn} is unchanged.`,
   newModel: (model: string, tool: string) => ` Model set to ${model}, the default of ${tool}.`,
+  newTierModel: (model: string, tool: string, job: string) => ` Model set to ${model}, ${tool}’s model for ${job}.`,
   couldNotSave: "Could not save:",
   install: (tool: string) => `How to install ${tool}`,
   loginIn: "Run this in a terminal and follow the login steps:",
@@ -102,8 +106,11 @@ export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged,
   const pickTool = (cliId: string) => {
     const target = clis?.find((entry) => entry.cliId === cliId);
     if (busy || blocked || target === undefined || target.cliId === agent.cliId || target.defaultModel === undefined) return;
-    const model = target.defaultModel;
-    void save(target.cliId, model, (builtIn) => (builtIn ? TEXT.savedCopy(agent.name) : TEXT.saved) + TEXT.newModel(model, toolName(target.cliId)));
+    // A built-in agent gets the tool's model for its tier; the tool's default when the tool has none.
+    const tiered = agent.tier === undefined ? undefined : target.tiers[agent.tier];
+    const model = tiered ?? target.defaultModel;
+    const why = tiered === undefined || agent.tier === undefined ? TEXT.newModel(model, toolName(target.cliId)) : TEXT.newTierModel(model, toolName(target.cliId), TIER_JOB[agent.tier]);
+    void save(target.cliId, model, (builtIn) => (builtIn ? TEXT.savedCopy(agent.name) : TEXT.saved) + why);
   };
   const pickModel = (model: string) => {
     if (busy || blocked || model === agent.model) return;

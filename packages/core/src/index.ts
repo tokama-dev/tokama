@@ -62,7 +62,7 @@ export { killLeftoverTree,posixProcessTable, type LeftoverOutcome, type ProcessI
 // The engine's lock and the per-OS process parts around it.
 export { posixEngineProcesses, probeSocket, readEngineLock, type EngineLock, type EngineProcesses, type Liveness } from "./kernel/process/own-engine.js";
 // Config, workflows and the cloud rule, for the engine service's real mode.
-export { BUILTIN_AGENT_IDS, loadAgents, type Agent, type BrokenAgent, type ConfigProblem, type LoadedAgents } from "./slices/config/index.js";
+export { BUILTIN_AGENT_IDS, BUILTIN_AGENT_TIERS, loadAgents, type Agent, type BrokenAgent, type ConfigProblem, type LoadedAgents } from "./slices/config/index.js";
 export { builtinWorkflowVersion, loadBuiltins, lineWarning, loadWorkflows, looksLikeQuestion, offersCommitByItself, workflowWarnings, type AgentLocation, type WorkflowLoad, type WorkflowProblem } from "./slices/workflows/index.js";
 export { runsInCloud } from "./slices/prompting/index.js";
 // Git and child processes, for the engine service's run loop and its startup checks.

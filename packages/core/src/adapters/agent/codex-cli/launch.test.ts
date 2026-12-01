@@ -40,6 +40,7 @@ describe("codexCliLaunch", () => {
       ownSetup: true,
       ownSetupPaths: codexCliAdapter.ownSetupPaths ?? [],
       models: [],
+      tiers: {},
       usedBy: [],
     });
     expect(parsed.error?.message).toBeUndefined();

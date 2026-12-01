@@ -28,6 +28,33 @@ describe("parseCodexModels", () => {
     expect(parseCodexModels(FIXTURE)).toEqual({
       models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { id: "gpt-6.2-astra", label: "GPT-6.2-Astra" }, { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" }],
       defaultModel: "gpt-6.2-sol",
+      tiers: { strong: "gpt-6.2-astra", standard: "gpt-6.2-sol" },
+    });
+  });
+
+  describe("tiers", () => {
+    const list = (...slugs: string[]) => JSON.stringify({ models: slugs.map((slug, index) => ({ slug, visibility: "list", priority: index + 1 })) });
+
+    it("maps strong to the first model ending in -astra, standard to the default and light to the first ending in -luna", () => {
+      expect(parseCodexModels(list("gpt-7-sol", "gpt-7-astra", "gpt-6.2-astra", "gpt-6-luna", "gpt-5-luna"))).toMatchObject({ tiers: { strong: "gpt-7-astra", standard: "gpt-7-sol", light: "gpt-6-luna" } });
+    });
+
+    it("leaves out a tier that no model matches, and keeps standard", () => {
+      expect(parseCodexModels(list("gpt-7-sol", "gpt-7-terra"))).toMatchObject({ tiers: { standard: "gpt-7-sol" } });
+      expect(parseCodexModels(list("gpt-7-sol", "gpt-7-terra"))).not.toHaveProperty("tiers.strong");
+      expect(parseCodexModels(list("gpt-7-sol", "gpt-7-terra"))).not.toHaveProperty("tiers.light");
+    });
+
+    it("matches the ending of the name, not a part of it, and ignores a hidden model", () => {
+      const text = JSON.stringify({ models: [{ slug: "gpt-7-sol", visibility: "list", priority: 1 }, { slug: "astra-gpt-7", visibility: "list", priority: 2 }, { slug: "gpt-7-luna-preview", visibility: "list", priority: 3 }, { slug: "gpt-7-astra", visibility: "hide", priority: 4 }] });
+      expect(parseCodexModels(text)).toMatchObject({ tiers: { standard: "gpt-7-sol" } });
+      expect(parseCodexModels(text)).not.toHaveProperty("tiers.strong");
+      expect(parseCodexModels(text)).not.toHaveProperty("tiers.light");
+    });
+
+    it("gives no tiers, and no throw, for a list that is empty or cannot be read", () => {
+      expect(parseCodexModels(`{"models":[]}`)).not.toHaveProperty("tiers");
+      expect(parseCodexModels("not json")).not.toHaveProperty("tiers");
     });
   });
 
@@ -39,7 +66,7 @@ describe("parseCodexModels", () => {
 
   it("leaves out a model name an agent file would refuse, and a repeated one", () => {
     const text = JSON.stringify({ models: [{ slug: "two words", visibility: "list", priority: 1 }, { slug: "-flag", visibility: "list", priority: 2 }, { slug: ".hidden", visibility: "list", priority: 2 }, { slug: "a#b", visibility: "list", priority: 2 }, { slug: "ok", visibility: "list", priority: 3 }, { slug: "ok", visibility: "list", priority: 4 }] });
-    expect(parseCodexModels(text)).toEqual({ models: [{ id: "ok" }], defaultModel: "ok" });
+    expect(parseCodexModels(text)).toEqual({ models: [{ id: "ok" }], defaultModel: "ok", tiers: { standard: "ok" } });
   });
 
   it.each([["not json"], ["[]"], [`{"models":"x"}`], [`{"models":[{"visibility":"list"}]}`], [""]])("says it could not read %j, and does not throw", (text) => {

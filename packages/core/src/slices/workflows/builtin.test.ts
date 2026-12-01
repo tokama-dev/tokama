@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { WorkflowRecordSchema } from "../../kernel/schemas/index.js";
 import { BUILTIN_WORKFLOWS, loadBuiltins, workflowWarnings, validateWorkflow, type AgentLocation } from "./index.js";
 
-const AGENT_IDS = ["architect", "builder", "investigator", "reviewer"];
+const AGENT_IDS = ["analyst", "architect", "builder", "investigator", "reviewer"];
 const agents = (cloud: boolean): ReadonlyMap<string, AgentLocation> => new Map(AGENT_IDS.map((id) => [id, { cloud }]));
 
 async function load(id: string, cloud: boolean) {
@@ -51,10 +51,10 @@ describe.each([true, false])("built-in workflows, every agent in the cloud: %s",
     expect(workflow.steps.map((step) => [step.id, step.agentId, step.doneWhen])).toEqual([["review", "reviewer", "agent finishes"]]);
   });
 
-  it("Ask: one architect step that reads the repo, never waits for you and leaves its answer", async () => {
+  it("Ask: one Analyst step that reads the repo, never waits for you and leaves its answer", async () => {
     const { workflow } = await load("ask", cloud);
     expect(workflow).toMatchObject({ ref: "builtin/ask", name: "Ask", icon: "circle-question", color: "sand", start: { needs: ["text", "repo"] }, uses: { repos: { picked: "read", named: [] } }, finish: ["findings"] });
-    expect(workflow.steps.map((step) => [step.id, step.agentId, step.doneWhen])).toEqual([["answer", "architect", "agent finishes"]]);
+    expect(workflow.steps.map((step) => [step.id, step.agentId, step.doneWhen])).toEqual([["answer", "analyst", "agent finishes"]]);
   });
 
   it("Investigate incident: the Investigator finds the cause, then tries to prove it wrong; nothing is committed", async () => {

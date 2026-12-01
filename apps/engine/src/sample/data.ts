@@ -92,6 +92,8 @@ export const ITEM_IDS = {
 } as const;
 
 const agents = {
+  /** The built-in Analyst of Ask. */
+  analyst: { id: "analyst", name: "Analyst", cliId: "claude-code", model: "sonnet", runsOn: "cloud", icon: "circle-question" },
   architect: { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud", icon: "compass" },
   investigator: { id: "local-investigator", name: "Local investigator", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "magnifying-glass" },
   reviewer: { id: "reviewer", name: "Reviewer", cliId: "codex-cli", model: "gpt-5-codex", runsOn: "cloud", icon: "eye" },
@@ -109,6 +111,7 @@ const agents = {
  * a built-in, a personal agent, and a repo's agent with more power than the built-ins have.
  */
 const access = {
+  analyst: { name: "Analyst", owner: "builtin", cliId: "claude-code", model: "sonnet", role: "You answer a question about the code and change nothing.", edit: false, shell: true, web: false },
   architect: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change and name the files it touches.", edit: false, shell: true, web: false },
   investigator: { name: "Investigator", owner: "builtin", cliId: "claude-code", model: "opus", role: "You find the cause of an incident from evidence and change nothing.", edit: false, shell: true, web: true },
   "local-investigator": { name: "Local investigator", owner: "personal", cliId: "claude-code", model: "qwen3-coder:30b", role: "You find the cause from logs and queries, and change nothing.", edit: false, shell: false, web: false },
@@ -233,7 +236,7 @@ const workflows = {
     connections: [],
     start: { needs: ["text", "repo"], askBeforeCloud: false },
     warnings: [],
-    steps: [{ name: "Answer", stage: "review", agentId: "architect", data: "repo-and-diff" }],
+    steps: [{ name: "Answer", stage: "review", agentId: "analyst", data: "repo-and-diff" }],
   },
   investigate: {
     id: "builtin/investigate-incident",
@@ -293,7 +296,7 @@ export function sampleSetupFor(missingCli?: string) {
       { id: "azure-prod", name: "Azure · prod", type: "Azure" },
       { id: "grafana-prod", name: "Grafana · prod", type: "MCP server" },
     ],
-    agents: [agents.architect, agents.investigator, agents.reviewer, agents.incidentInvestigator, agents.builder, agents.repoBuilder, agents.codexBuilder],
+    agents: [agents.analyst, agents.architect, agents.investigator, agents.reviewer, agents.incidentInvestigator, agents.builder, agents.repoBuilder, agents.codexBuilder],
     workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask, workflows.investigate].map((workflow) => withAccess(workflow, clis)),
     health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, config: [] },
   };

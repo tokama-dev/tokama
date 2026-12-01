@@ -77,8 +77,8 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
   const { store } = ItemStore.open({ home: tokamaHome, hostId: hostId.value });
   const runner = createProcessRunner();
   const config = { id: "orders-api" as RepoId, path: repo, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: [] };
-  const agent: Agent = { id: "architect" as never, name: "Architect", cliId: "claude-code", model: "opus", limits: { edit: true, shell: true, web: true }, role: "Architect.", owner: { kind: "builtin" } };
-  const loads = await loadBuiltins(new Map([["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }]]));
+  const agent: Agent = { id: "analyst" as never, name: "Analyst", cliId: "claude-code", model: "sonnet", limits: { edit: true, shell: true, web: true }, role: "Analyst.", owner: { kind: "builtin" } };
+  const loads = await loadBuiltins(new Map([["analyst", { cloud: true }], ["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }]]));
   const ask = loads.find((load) => load.ok && load.workflow.id === "ask");
   if (!ask?.ok) throw new Error("the built-in Ask workflow does not load");
   const loop = createRunLoop({
@@ -226,7 +226,7 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
   // The list: a repo that stays on this computer and one whose folder is gone stay in it, with the reason.
   await trigger("Also read").click();
   expect(await page.locator(".np-popup-head").textContent()).toContain("Also read · up to 2");
-  expect(await option("ledger").locator(".np-why").innerText()).toContain("Local-only repo. Architect runs on Claude Code, so its code cannot be sent.");
+  expect(await option("ledger").locator(".np-why").innerText()).toContain("Local-only repo. Analyst runs on Claude Code, so its code cannot be sent.");
   expect(await option("archive-api").locator(".np-why").innerText()).toContain("Folder not found: ~/code/archive-api.");
   expect(await option("archive-api").getByRole("button", { name: "Fix in Settings › Repos" }).count()).toBe(1);
   // A click on it picks nothing (forced: the option is aria-disabled).

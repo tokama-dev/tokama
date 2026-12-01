@@ -8,7 +8,7 @@ import { z } from "zod";
 import { errnoCode } from "../../kernel/errno/index.js";
 import type { ToolLimits } from "../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import { type AgentId, AgentIdSchema, type AiCliId, AiCliIdSchema, type RepoId } from "../../kernel/schemas/index.js";
+import { type AgentId, AgentIdSchema, type AiCliId, AiCliIdSchema, type ModelTier, type RepoId } from "../../kernel/schemas/index.js";
 import { LINK_REFUSED, readConfigFile, readHomeConfigFile, resolveHomePath } from "./read.js";
 import type { Repo } from "./repos.js";
 import { clean, CONFIG_FORMAT, type ConfigProblem, parseYaml, quote } from "./yaml-file.js";
@@ -93,8 +93,21 @@ export function parseAgentFile(content: string, id: AgentId, owner: AgentOwner, 
   });
 }
 
-// Built-ins are agent files like any other, so they pass the same validation.
+// Built-ins are agent files like any other, so they pass the same validation. The `model:` line of
+// each is the Claude Code model of the agent's tier in `BUILTIN_AGENT_TIERS`.
 export const BUILTIN_AGENT_FILES: Readonly<Record<string, string>> = {
+  analyst: `---
+format: 1
+name: Analyst
+runs_on: claude-code
+model: sonnet
+tools: read-only
+icon: circle-question
+---
+You are Analyst. Answer the question the task asks about this code.
+Read what you need. You may run commands to learn how the code behaves, for example its tests. Do not write or change any file; Tokama throws away anything a command writes.
+Say so when you could not find something. Do not guess.
+`,
   architect: `---
 format: 1
 name: Architect
@@ -170,6 +183,19 @@ web: false
 
 /** The ids of the built-in agents: a file with one of these ids replaces the built-in. */
 export const BUILTIN_AGENT_IDS: readonly string[] = Object.keys(BUILTIN_AGENT_FILES);
+
+/**
+ * What each built-in agent's job asks of its model. A tool maps a tier to one of its models when
+ * the person moves the agent to that tool. Agents a person wrote have no tier.
+ */
+export const BUILTIN_AGENT_TIERS: ReadonlyMap<string, ModelTier> = new Map<string, ModelTier>([
+  ["analyst", "standard"],
+  ["architect", "strong"],
+  ["builder", "standard"],
+  ["helper", "light"],
+  ["investigator", "strong"],
+  ["reviewer", "strong"],
+]);
 
 export interface LoadAgentsOptions {
   /** Tokama's home folder (`~/.tokama`); personal agents are in its `agents/` folder. */

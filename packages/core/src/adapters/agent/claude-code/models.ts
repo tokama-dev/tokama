@@ -10,4 +10,5 @@ export const CLAUDE_MODELS: AiCliModelList = {
     { id: "haiku", label: "Haiku" },
   ],
   defaultModel: "sonnet",
+  tiers: { strong: "opus", standard: "sonnet", light: "haiku" },
 };

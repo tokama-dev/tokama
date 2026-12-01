@@ -1,7 +1,7 @@
 // What one AI CLI (Claude Code, Codex CLI, ...) gives the engine, as one object. The engine lists
 // the adapters it was built with and loops over them; it never looks a CLI up by name.
 import type { ProcessRunner } from "../process/index.js";
-import { type AiCliId, AiCliIdSchema, type AiCliModel, type CliHealth, type PlanReading, type TokenUsage } from "../schemas/index.js";
+import { type AiCliId, AiCliIdSchema, type AiCliModel, type AiCliTiers, type CliHealth, type PlanReading, type TokenUsage } from "../schemas/index.js";
 import type { Result } from "../result/index.js";
 import type { AgentRuntime } from "./index.js";
 
@@ -22,10 +22,11 @@ export interface AiCliLaunch {
   readonly envNames: readonly string[];
 }
 
-/** The models an agent can pick on a CLI, best first; `defaultModel` is the one to offer first. */
+/** The models an agent can pick on a CLI, best first; `defaultModel` is the one to offer first, and `tiers` the one each tier means (a tier with no model is left out). */
 export interface AiCliModelList {
   readonly models: readonly AiCliModel[];
   readonly defaultModel: string;
+  readonly tiers: AiCliTiers;
 }
 
 /** One assistant message's usage, from a CLI's own session logs. */

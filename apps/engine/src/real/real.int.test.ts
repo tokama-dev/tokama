@@ -694,7 +694,7 @@ finish: [commit]
 
     // An Ask whose agent runs on another CLI cannot read other repos: only Claude Code keeps its file tools in the item's folder.
     mkdirSync(join(home, "agents"));
-    writeFileSync(join(home, "agents", "architect.md"), "---\nformat: 1\nname: Architect\nruns_on: codex-cli\nmodel: gpt-5-codex\ntools: read-only\n---\nYou answer.\n");
+    writeFileSync(join(home, "agents", "analyst.md"), "---\nformat: 1\nname: Analyst\nruns_on: codex-cli\nmodel: gpt-5-codex\ntools: read-only\n---\nYou answer.\n");
     expect(await code({ readRepoIds: ["payments-api" as never] })).toBe("reads_not_allowed");
     rmSync(join(home, "agents"), { recursive: true });
 

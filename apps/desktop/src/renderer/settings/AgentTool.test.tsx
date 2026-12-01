@@ -43,8 +43,9 @@ const cli = (cliId: string, name: string, over: object = {}) => ({
   envNames: [],
   ownSetup: true,
   ownSetupPaths: [cliId === "codex-cli" ? "~/.codex/config.toml" : "~/.claude/"],
-  models: cliId === "codex-cli" ? [{ id: "gpt-5-codex" }, { id: "gpt-5" }, { id: "gpt-5-mini", label: "GPT-5 mini" }] : [{ id: "opus" }, { id: "sonnet" }, { id: "haiku" }],
+  models: cliId === "codex-cli" ? [{ id: "gpt-5-codex" }, { id: "gpt-5" }, { id: "gpt-5-mini", label: "GPT-5 mini" }, { id: "gpt-5-astra" }] : [{ id: "opus" }, { id: "sonnet" }, { id: "haiku" }],
   defaultModel: cliId === "codex-cli" ? "gpt-5-codex" : "sonnet",
+  tiers: cliId === "codex-cli" ? { strong: "gpt-5-astra", standard: "gpt-5-codex" } : { strong: "opus", standard: "sonnet", light: "haiku" },
   usedBy: [],
   ...over,
 });
@@ -124,6 +125,54 @@ describe("Settings > Agents: AI tool and model", () => {
     // What was saved shows at once, with no wait for the agents to be read again, and no Save button.
     expect(toolField().textContent).toBe("Codex CLI▾");
     expect($$("button").filter((el) => el.textContent === "Save")).toEqual([]);
+  });
+
+  describe("a built-in agent with a tier", () => {
+    const toCodex = async (agents: AgentsListResult, clis = clisOf(CLAUDE, CODEX)) => {
+      const fake = await open({ agents, clis, command: () => ({ ok: true, data: { source: "agents/x.md" } }) });
+      await click(toolField());
+      await pickOption("Codex CLI");
+      return fake;
+    };
+
+    it("gets the tool's strong model for planning and review, and the save line says why", async () => {
+      const fake = await toCodex(list(agent("reviewer", "Reviewer", { tier: "strong", model: "opus" })));
+      expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "reviewer", cliId: "codex-cli", model: "gpt-5-astra" });
+      expect($(".agent-saved")?.textContent).toContain("Saved as your own copy. The built-in Reviewer is unchanged. Model set to gpt-5-astra, Codex CLI’s model for planning and review.");
+    });
+
+    it("gets the tool's standard model for building and answering", async () => {
+      const fake = await toCodex(list(agent("builder", "Builder", { tier: "standard" })));
+      expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "builder", cliId: "codex-cli", model: "gpt-5-codex" });
+      expect($(".agent-saved")?.textContent).toContain("Model set to gpt-5-codex, Codex CLI’s model for building and answering.");
+    });
+
+    it("gets the tool's light model for small helper tasks", async () => {
+      const claudeOnly = cli("claude-code", "Claude Code", { tiers: { strong: "opus", standard: "sonnet", light: "haiku" } });
+      const fake = await open({ agents: list(agent("helper", "Helper", { tier: "light", cliId: "codex-cli", model: "gpt-5-codex" })), clis: clisOf(claudeOnly, CODEX), command: () => ({ ok: true, data: { source: "agents/helper.md" } }) });
+      await click(toolField());
+      await pickOption("Claude Code");
+      expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "helper", cliId: "claude-code", model: "haiku" });
+      expect($(".agent-saved")?.textContent).toContain("Model set to haiku, Claude Code’s model for small helper tasks.");
+    });
+
+    it("gets the tool's default, said as before, when the tool has no model for its tier", async () => {
+      const fake = await toCodex(list(agent("architect", "Architect", { tier: "strong" })), clisOf(CLAUDE, cli("codex-cli", "Codex CLI", { tiers: { standard: "gpt-5-codex" } })));
+      expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "architect", cliId: "codex-cli", model: "gpt-5-codex" });
+      expect($(".agent-saved")?.textContent).toContain("Model set to gpt-5-codex, the default of Codex CLI.");
+    });
+
+    it("gets the tool's default when the tool has no tiers at all", async () => {
+      const fake = await toCodex(list(agent("reviewer", "Reviewer", { tier: "strong" })), clisOf(CLAUDE, cli("codex-cli", "Codex CLI", { tiers: {} })));
+      expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "reviewer", cliId: "codex-cli", model: "gpt-5-codex" });
+      expect($(".agent-saved")?.textContent).toContain("the default of Codex CLI.");
+    });
+
+    it("keeps the model list whole: any model of the tool can still be picked", async () => {
+      await open({ agents: list(agent("reviewer", "Reviewer", { tier: "strong", cliId: "codex-cli", model: "gpt-5-astra" })) });
+      await click($$(".agent-field button.combobox-trigger")[1]);
+      expect(options().map((option) => option.textContent)).toEqual(["gpt-5-codex· tool default", "gpt-5", "GPT-5 mini", "✓gpt-5-astra"]);
+    });
   });
 
   it("saves a new model on the same tool", async () => {

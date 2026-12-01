@@ -89,7 +89,7 @@ start:
 steps:
   - id: answer
     name: Answer
-    agent: architect
+    agent: analyst
     instructions: |
       Answer the question below about this repository. Read the code you need. Do not change any file.
       Start with the answer in one or two sentences. Then give the reasons, each with a file and line.

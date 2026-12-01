@@ -91,10 +91,10 @@ describe("set_ai_cli_env", () => {
 });
 
 describe("ai_clis models", () => {
-  const row = { supported: true, cliId: "codex-cli", name: "Codex CLI", description: "x", state: "needs_fix", message: "Too old.", loginCommand: "codex login", command: "codex", headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], resumeArgs: [], envNames: [], extraEnv: [], ownSetup: true, ownSetupPaths: ["~/.codex/config.toml"], usedBy: [] };
+  const row = { supported: true, cliId: "codex-cli", name: "Codex CLI", description: "x", state: "needs_fix", message: "Too old.", loginCommand: "codex login", command: "codex", headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], resumeArgs: [], envNames: [], extraEnv: [], ownSetup: true, ownSetupPaths: ["~/.codex/config.toml"], usedBy: [], tiers: {} };
 
-  it("lists the models, the default and the reason a list is missing; needs_fix is a state", () => {
-    expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { id: "x" }], defaultModel: "gpt-6.2-sol" }] }).success).toBe(true);
+  it("lists the models, the default, the model of each tier and the reason a list is missing; needs_fix is a state", () => {
+    expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { id: "x" }], defaultModel: "gpt-6.2-sol", tiers: { strong: "x", standard: "gpt-6.2-sol" } }] }).success).toBe(true);
     expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [], modelsProblem: "Codex CLI did not answer in time." }] }).success).toBe(true);
     expect(parseQueryResult("ai_clis", { clis: [{ ...row, models: [] }] }).ok).toBe(true);
   });
@@ -103,5 +103,11 @@ describe("ai_clis models", () => {
     expect(AiCliListSchema.safeParse({ clis: [row] }).success).toBe(false);
     expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "x", price: 1 }] }] }).success).toBe(false);
     expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "" }] }] }).success).toBe(false);
+  });
+
+  it("requires the tiers field, which may be empty, and refuses an unknown tier and an empty model", () => {
+    expect(AiCliListSchema.safeParse({ clis: [{ ...row, tiers: undefined, models: [] }] }).success).toBe(false);
+    expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [], tiers: { heavy: "x" } }] }).success).toBe(false);
+    expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [], tiers: { strong: "" } }] }).success).toBe(false);
   });
 });
