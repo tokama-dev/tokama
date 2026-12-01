@@ -50,8 +50,8 @@ const TEXT = {
   fixInSettings: "Settings › Repos",
   fixFolder: "Fix in Settings › Repos",
   removeAndStart: (count: number) => `Remove and start with ${count} ${count === 1 ? "repo" : "repos"}`,
-  askOnly: (name: string, changesCode: boolean) => `Also read is for Ask only. ${name} ${changesCode ? "changes code, and " : ""}works in one repo.`,
-  notRead: (names: string, ask: string) => `${names} will not be read. Switching back to ${ask} brings them back.`,
+  readsOff: (name: string, changesCode: boolean) => `Also read is for workflows that only read. ${name} ${changesCode ? "changes code, and " : ""}works in one repo.`,
+  notRead: (names: string) => `${names} will not be read. Switching back to a workflow that only reads brings them back.`,
   uses: "uses",
   steps: "Steps",
   runs: "Runs on your machine",
@@ -451,8 +451,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
             ))}
             {shown !== undefined && !mayRead && (
               <p className="np-reads-off">
-                {TEXT.askOnly(shown.name, shown.kind === "task")}
-                {keptReads && ` ${TEXT.notRead(new Intl.ListFormat("en").format(readIds), ask?.name ?? "Ask")}`}
+                {TEXT.readsOff(shown.name, shown.kind === "task")}
+                {keptReads && ` ${TEXT.notRead(new Intl.ListFormat("en").format(readIds))}`}
               </p>
             )}
             {facts !== undefined && (

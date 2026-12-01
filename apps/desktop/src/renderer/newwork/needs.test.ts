@@ -18,11 +18,10 @@ const repos = [
 const cloud = readerOf(askWith("architect"), agents);
 
 describe("readsAllowed", () => {
-  it("is true for the built-in Ask only", () => {
-    const workflow = (id: string) => ({ id }) as never;
-    expect(readsAllowed(workflow("builtin/ask"))).toBe(true);
-    expect(readsAllowed(workflow("builtin/plan-and-build"))).toBe(false);
-    expect(readsAllowed(workflow("orders-api/ask"))).toBe(false);
+  it("is true for every workflow the engine marks as only reading, built-in or the repo's own", () => {
+    const workflow = (readsRepos: boolean) => ({ start: { needs: ["text", "repo"], askBeforeCloud: false, ...(readsRepos && { readsRepos: true }) } }) as never;
+    expect(readsAllowed(workflow(true))).toBe(true);
+    expect(readsAllowed(workflow(false))).toBe(false);
     expect(readsAllowed(undefined)).toBe(false);
   });
 });

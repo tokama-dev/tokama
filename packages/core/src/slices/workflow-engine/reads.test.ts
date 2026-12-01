@@ -4,6 +4,9 @@ import { checkReadRepoIds, countOpened, mayReadRepos, openedEntry, readFolders, 
 
 const ask = { ref: "builtin/ask", name: "Ask", uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } } as never;
 const fix = { ref: "builtin/quick-fix", name: "Quick fix", uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] } } as never;
+const review = { ref: "builtin/review-only", name: "Review code", uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } } as never;
+const ownRead = { ref: "orders-api/incident-triage", name: "Incident triage", uses: { repos: { picked: "read", named: [] }, connections: [], commands: [] } } as never;
+const ownFix = { ref: "orders-api/careful-fix", name: "Careful fix", uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] } } as never;
 const repos = new Map<string, ReadRepoFacts>([
   ["orders-api", { id: "orders-api" as RepoId }],
   ["payments-api", { id: "payments-api" as RepoId }],
@@ -20,10 +23,16 @@ describe("checkReadRepoIds", () => {
     expect(code(check({ readRepoIds: ["payments-api", "inventory-service"] }))).toBe("ok");
   });
 
-  it("refuses a workflow that is not Ask, with its own code", () => {
-    expect(code(check({ workflow: fix }))).toBe("reads_not_allowed");
+  it("accepts any workflow that only reads, built-in or the repo's own", () => {
     expect(mayReadRepos(ask)).toBe(true);
-    expect(mayReadRepos({ ...(ask as object), ref: "builtin/review-only" } as never)).toBe(false);
+    expect(code(check({ workflow: review }))).toBe("ok");
+    expect(code(check({ workflow: ownRead, readRepoIds: ["payments-api", "inventory-service"] }))).toBe("ok");
+  });
+
+  it("refuses a workflow that edits, with its own code, also when it is the repo's own", () => {
+    expect(code(check({ workflow: fix }))).toBe("reads_not_allowed");
+    expect(code(check({ workflow: ownFix }))).toBe("reads_not_allowed");
+    expect(mayReadRepos(fix)).toBe(false);
   });
 
   it("refuses three repos, a repeat, the item's own repo and an unknown repo, each with its code", () => {

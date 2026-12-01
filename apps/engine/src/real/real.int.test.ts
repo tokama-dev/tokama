@@ -717,6 +717,56 @@ finish: [commit]
     expect(setup.data.repos.find((repo) => repo.id === "payments-api")).not.toHaveProperty("folder");
   });
 
+  it("lets every workflow that only reads read more repos, the repo's own too, and keeps one that edits refused", SLOW, async () => {
+    const path = join(root, "payments-api");
+    mkdirSync(path);
+    writeFileSync(join(path, "schema.sql"), "-- payments-api\n");
+    const sh = (...args: string[]) => spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: path, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    sh("init", "-q", "-b", "main");
+    sh("config", "user.name", "Test");
+    sh("config", "user.email", "test@example.com");
+    sh("add", "-A");
+    sh("commit", "-q", "-m", "seed");
+    writeFileSync(join(home, "repos.yaml"), `${readFileSync(join(home, "repos.yaml"), "utf8")}  - id: payments-api\n    path: ${path}\n    base_branch: main\n    checks: []\n`);
+    writeFileSync(
+      join(repoPath, ".tokama", "workflows", "triage.yaml"),
+      `format: 1
+name: Triage
+uses:
+  repos: read
+start:
+  needs: [text, repo]
+steps:
+  - id: look
+    name: Look
+    agent: architect
+    instructions: Find where the failure starts. Change no file.
+    done_when: agent finishes
+    data: repo-and-diff
+finish: [findings]
+`,
+    );
+    const runtime = scripted([{ writes: {}, says: "The failure starts in payments-api." }]);
+    const { client } = await engine(runtime);
+    const setup = await client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    const offers = (id: string) => setup.data.workflows.find((workflow) => workflow.id === id)?.start.readsRepos === true;
+    expect(["builtin/ask", "builtin/review-only", "orders-api/triage"].map(offers)).toEqual([true, true, true]);
+    expect(["builtin/quick-change", "builtin/plan-and-build", "orders-api/careful-fix"].map(offers)).toEqual([false, false, false]);
+
+    const refused = await client.command({ type: "start_item", workflowId: "orders-api/careful-fix", repoIds: ["orders-api"], text: "Fix the greeting", readRepoIds: ["payments-api" as never] });
+    expect(refused).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
+    expect(runtime.requests).toHaveLength(0);
+
+    const itemId = await start(client, { workflowId: "orders-api/triage", text: "Why do orders fail?", readRepoIds: ["payments-api"] as never });
+    const done = await waitItem(client, itemId, (current) => current.state === "done", "the triage to finish");
+    expect(done.reads?.map((read) => [read.repoId, read.role])).toEqual([
+      ["orders-api", "main"],
+      ["payments-api", "also"],
+    ]);
+    expect(runtime.requests[0]?.prompt).toContain("- payments-api/\n");
+  });
+
   it("refuses what D0 cannot run, with a reason, and starts nothing", SLOW, async () => {
     const { client } = await engine(scripted([{ writes: {} }]));
     const refused = async (command: Partial<Extract<CommandInput, { type: "start_item" }>>) => {

@@ -109,8 +109,9 @@ export const WorkflowSummarySchema = z.strictObject({
   /**
    * What New work asks for, and whether the workflow waits for approval before cloud steps.
    * `commitByItself`: New work offers the switch "Commit by itself when the checks pass"; absent when it does not.
+   * `readsRepos`: the workflow only reads, so New work offers "Also read" (`readRepoIds` of start_item); absent when it may change files.
    */
-  start: z.strictObject({ needs: z.array(StartNeedSchema).max(3), askBeforeCloud: z.boolean(), commitByItself: z.literal(true).optional() }),
+  start: z.strictObject({ needs: z.array(StartNeedSchema).max(3), askBeforeCloud: z.boolean(), commitByItself: z.literal(true).optional(), readsRepos: z.literal(true).optional() }),
   /** Runs in the item's new worktree before the first step, with the engineer's rights. */
   setup: command.optional(),
   /** Things the workflow does that the engineer may not expect, or why a step cannot run now. */

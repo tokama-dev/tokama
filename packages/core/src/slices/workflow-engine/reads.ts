@@ -5,11 +5,8 @@ import { MAX_READ_REPOS } from "../../kernel/schemas/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { SANDBOX_PLACEHOLDER_PATHS } from "../../kernel/sandbox/index.js";
 
-/** The workflow that may read other repos in the alpha. Others that only read are one line away. */
-const READING_WORKFLOWS: readonly string[] = ["builtin/ask"];
-
-/** True when the workflow may be started with `readRepoIds`: it only reads, and it is one of the reading workflows. */
-export const mayReadRepos = (workflow: Pick<WorkflowRecord, "ref" | "uses">): boolean => workflow.uses.repos.picked === "read" && READING_WORKFLOWS.includes(workflow.ref);
+/** True when the workflow may be started with `readRepoIds`: its steps only read the repos (`uses: repos: read`), built-in or the repo's own. */
+export const mayReadRepos = (workflow: Pick<WorkflowRecord, "uses">): boolean => workflow.uses.repos.picked === "read";
 
 export interface ReadsRefusal {
   readonly code: CommandErrorCode;
@@ -36,7 +33,7 @@ export function checkReadRepoIds(input: {
   readonly cloud: boolean;
 }): Result<readonly RepoId[], ReadsRefusal> {
   const { workflow, mainRepoId, readRepoIds } = input;
-  if (!mayReadRepos(workflow)) return err({ code: "reads_not_allowed", message: `${workflow.name} cannot read other repos. Only Ask can for now.` });
+  if (!mayReadRepos(workflow)) return err({ code: "reads_not_allowed", message: `${workflow.name} cannot read other repos: it can change files, and only a workflow that reads and nothing else can.` });
   if (readRepoIds.length > MAX_READ_REPOS) return err({ code: "too_many_reads", message: `An item reads at most ${MAX_READ_REPOS} more repos; ${readRepoIds.length} were given.` });
   if (new Set(readRepoIds).size !== readRepoIds.length) return err({ code: "invalid_request", message: "A repo is listed twice to read." });
   if (readRepoIds.includes(mainRepoId)) return err({ code: "invalid_request", message: `${mainRepoId} is the repo of the item already; it needs no entry to read.` });

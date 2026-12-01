@@ -233,6 +233,8 @@ describe("fake engine mode", () => {
     expect(await client.command({ ...ask, readRepoIds: ["archive-api" as never] })).toMatchObject({ ok: false, error: { code: "read_repo_unusable" } });
     // Ask runs on a cloud agent in the sample: a repo kept on this machine is refused.
     expect(await client.command({ ...ask, readRepoIds: ["ledger" as never] })).toMatchObject({ ok: false, error: { code: "read_repo_local_only" } });
+    // Review code only reads too: it gets past the first check and fails on the repo, like Ask.
+    expect(await client.command({ ...ask, workflowId: "builtin/review-only", readRepoIds: ["ledger" as never] })).toMatchObject({ ok: false, error: { code: "read_repo_local_only" } });
     expect(await client.command({ ...ask, readRepoIds: ["orders-api" as never] })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(await client.command({ ...ask, readRepoIds: ["payments-api", "payments-api"] as never })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
 

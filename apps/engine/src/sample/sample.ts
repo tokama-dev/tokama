@@ -301,7 +301,7 @@ export class SampleEngine {
     if (command.readRepoIds !== undefined && mainId !== undefined) {
       const cloud = workflow.steps.some((step) => this.setup.agents.find((agent) => agent.id === step.agentId)?.runsOn === "cloud");
       const checked = checkReadRepoIds({
-        workflow: { ref: workflow.id, name: workflow.name, uses: { repos: { picked: workflow.id === "builtin/ask" ? "read" : "edit" } } } as never,
+        workflow: { ref: workflow.id, name: workflow.name, uses: { repos: { picked: workflow.start.readsRepos === true ? "read" : "edit" } } } as never,
         mainRepoId: mainId,
         readRepoIds: command.readRepoIds,
         repo: (id) => this.setup.repos.find((repo) => repo.id === id),
