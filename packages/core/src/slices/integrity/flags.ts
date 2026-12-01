@@ -106,7 +106,8 @@ const LINE_RULES: readonly { readonly kind: "checks_off" | "tests_skipped"; read
   { kind: "checks_off", files: PYTHON, pattern: /#\s*noqa\b|#\s*type:\s*ignore\b/ },
   { kind: "checks_off", files: GO, pattern: /\/\/\s?nolint\b/ },
   { kind: "checks_off", files: RUST, pattern: /#!?\[allow\(/ },
-  { kind: "tests_skipped", files: SCRIPT, pattern: /\.skip\(|\bxit\(/, testFilesOnly: true },
+  // `.skip(`, `.skipIf(`, `.todo(`, `.skip.each`, `xit(`/`xtest(`/`xdescribe(`, and the option form of node:test (`{ skip: true }`, `{ todo: "later" }`, `{ skip }`, a bare `skip: cond,` line); `skip: false` and a number (a paging offset) do not count.
+  { kind: "tests_skipped", files: SCRIPT, pattern: /\.(?:skip(?:If)?|todo)\s*\(|\.skip\.each\b|\b(?:xit|xtest|xdescribe)\(|(?:^|[{,])\s*(?:skip|todo)\s*(?::\s*(?!false\b|undefined\b|null\b|\d)\S|[,}])/, testFilesOnly: true },
   { kind: "tests_skipped", files: PYTHON, pattern: /@pytest\.mark\.skip/ },
   { kind: "tests_skipped", files: GO, pattern: /\bt\.Skipf?\(/ },
 ];
@@ -170,15 +171,37 @@ export function newPackages(before: string | undefined, after: string): string[]
 
 const TRIMMED = /^[\s"'`([<]+|[\s"'`)\]>.,;:]+$/g;
 const MAX_STARS = 2;
+const PATH_CHARS = String.raw`[\w@.*+\-/]`;
+/** A word with one or more `{a,b}` groups, which may hold spaces: `src/{a, b}.ts`. The lookbehind keeps the scan linear. */
+const BRACED = new RegExp(String.raw`(?<!${PATH_CHARS})${PATH_CHARS}*(?:\{[^{}]*\}${PATH_CHARS}*)+`, "g");
+const MAX_BRACE_NAMES = 64;
+const MAX_BRACE_GROUPS = 4;
+
+/** `src/{a,b}.ts` as `src/a.ts` and `src/b.ts`; `{,.test}` has an empty choice. Groups beyond the fourth stay braced and are dropped later. */
+function expandBraces(word: string): string[] {
+  let found = [word];
+  for (let round = 0; round < MAX_BRACE_GROUPS; round++) {
+    found = found
+      .flatMap((one) => {
+        const group = /\{([^{}]*)\}/.exec(one);
+        if (group === null) return [one];
+        return group[1]!.split(",").map((choice) => one.slice(0, group.index) + choice.trim() + one.slice(group.index + group[0].length));
+      })
+      .slice(0, MAX_BRACE_NAMES);
+  }
+  return found;
+}
 
 /**
  * The file names a plan's "files" reach line gives: the words that look like a path (a slash) or
  * a file name (an extension of two or more letters), cut at commas, semicolons, spaces and "and".
- * Undefined when the line is absent or names none: then no file is outside the plan.
+ * A brace list (`src/{a,b}.ts`) is written out first. Undefined when the line is absent or names
+ * none: then no file is outside the plan.
  */
 export function planNames(reachFiles: string | undefined): string[] | undefined {
   if (reachFiles === undefined) return undefined;
   const names = reachFiles
+    .replace(BRACED, (word) => ` ${expandBraces(word).join(" ")} `)
     .split(/[\s,;]+/)
     .map((word) => word.replace(TRIMMED, "").replace(/^\.?\//, ""))
     .filter((word) => /^[\w@.*+\-/]+$/.test(word) && (word.includes("/") || /[^.]\.[a-z0-9]{2,8}$/i.test(word)))
@@ -187,7 +210,8 @@ export function planNames(reachFiles: string | undefined): string[] | undefined 
   return names.length === 0 ? undefined : names;
 }
 
-const globOf = (name: string) => new RegExp(`(?:^|/)${name.replace(/\*\*|\*|[.+]/g, (found) => (found === "**" ? ".*" : found === "*" ? "[^/]*" : `\\${found}`))}$`, "i");
+// `**/` may match no folder at all, so `src/**/*.ts` reaches `src/a.ts`.
+const globOf = (name: string) => new RegExp(`(?:^|/)${name.replace(/\*\*\/|\*\*|\*|[.+]/g, (found) => (found === "**/" ? "(?:.*/)?" : found === "**" ? ".*" : found === "*" ? "[^/]*" : `\\${found}`))}$`, "i");
 
 /** Whether a changed file is one the plan names: by path, path ending, file name, folder, or a `*` pattern. */
 function named(path: string, names: readonly string[]): boolean {
@@ -200,6 +224,36 @@ function named(path: string, names: readonly string[]): boolean {
     const folder = name.endsWith("/") ? name : `${name}/`;
     return lower === name || lower.endsWith(`/${name}`) || (!name.includes("/") && file === name) || lower.startsWith(folder) || lower.includes(`/${folder}`);
   });
+}
+
+const TEST_DIR_SEGMENT = /(^|\/)(?:__tests__|__test__|tests?)\/(?=[^/]*$)/;
+
+/**
+ * The source file a test file belongs to, by name: `foo.test.ts`, `foo.int.test.ts`, `foo.spec.ts`,
+ * `foo_test.go`, `test_foo.py`, or a file of a test folder (`__tests__/foo.ts`) is the test of `foo.ts`.
+ * `dir` is true when the test sits in such a folder, so the source may live in another one.
+ */
+function sourceOfTest(path: string): { source: string; dir: boolean } | undefined {
+  const lower = path.toLowerCase();
+  if (baseCategory(lower) !== "test") return undefined;
+  const stripped = lower
+    .replace(/\.(?:[a-z0-9]+\.)?(?:test|spec)(\.[a-z0-9]+)$/, "$1")
+    .replace(/_test(\.[a-z0-9]+)$/, "$1")
+    .replace(/(^|\/)test_([^/]+)$/, "$1$2");
+  const dir = TEST_DIR_SEGMENT.test(stripped);
+  const source = stripped.replace(TEST_DIR_SEGMENT, "$1");
+  return source === lower ? undefined : { source, dir };
+}
+
+/** Named by the plan itself, or a test of a file it names. */
+function covered(path: string, names: readonly string[]): boolean {
+  if (named(path, names)) return true;
+  const test = sourceOfTest(path);
+  if (test === undefined) return false;
+  if (named(test.source, names)) return true;
+  // `src/foo.ts` with its test in `tests/foo.test.ts`: the file name alone pairs them.
+  const file = test.source.slice(test.source.lastIndexOf("/") + 1);
+  return test.dir && names.some((name) => !name.includes("*") && name.toLowerCase().endsWith(`/${file}`));
 }
 
 /** The "files" value of the plan the engineer approved: the latest passed attempt that carries one. */
@@ -244,7 +298,7 @@ export function fileHits(entries: readonly DiffEntry[], kinds: ReadonlySet<RepoK
   };
   const dependencyFiles = { manifests: [] as string[], lockfiles: [] as string[], others: [] as string[] };
   // Only names that match the plan decide: a plan line whose words are no file of this change is prose, not a file list.
-  const judgePlan = plan !== undefined && entries.some((entry) => named(entry.path, plan));
+  const judgePlan = plan !== undefined && entries.some((entry) => covered(entry.path, plan));
   for (const { path, oldPath, status } of entries) {
     const here = pathFacts(path, status === "A" ? "added" : status === "D" ? "gone" : "kept", kinds);
     here.kinds.forEach((kind) => add(kind, path));
@@ -257,7 +311,7 @@ export function fileHits(entries: readonly DiffEntry[], kinds: ReadonlySet<RepoK
       }
       if (here.dependency === undefined && was.dependency !== undefined) dependencyFiles[was.dependency].push(oldPath);
     }
-    if (judgePlan && !named(path, plan)) add("outside_plan", path);
+    if (judgePlan && !covered(path, plan)) add("outside_plan", path);
   }
   const { manifests, lockfiles, others } = dependencyFiles;
   // Manifests alone or lockfiles alone are the odd cases; with each other or with another dependency file they are one flag.
