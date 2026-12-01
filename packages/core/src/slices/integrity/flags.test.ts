@@ -141,8 +141,10 @@ describe("what the plan covers: brace lists, globs, folders and paired tests", (
   });
 
   it("keeps a bounded number of names from a brace list and drops groups left open", () => {
-    const names = planNames("a/{1,2,3,4}{1,2,3,4}{1,2,3,4}{1,2,3,4}.ts") ?? [];
-    expect(names.length).toBeLessThanOrEqual(64);
+    // 256 names are too many to write out: the word is dropped, not cut to a part of its names.
+    expect(planNames("a/{1,2,3,4}{1,2,3,4}{1,2,3,4}{1,2,3,4}.ts")).toBeUndefined();
+    expect(planNames("a/{1,2,3,4}{1,2,3}.ts")).toHaveLength(12);
+    expect(planNames("src/{a,{b,c}}.ts")).toBeUndefined();
     expect(planNames("src/{a,b")).toBeUndefined();
     expect(planNames("x/{a,b}{c,d}{e,f}{g,h}{i,j}.ts")).toBeUndefined();
   });
@@ -167,6 +169,8 @@ describe("what the plan covers: brace lists, globs, folders and paired tests", (
     expect(outside(["src/a.ts", "src/foo.test.ts"], "src/foobar.ts and src/a.ts")).toEqual(["src/foo.test.ts"]);
     expect(outside(["src/a.ts", "src/other/foo.test.ts"], "src/foo.ts and src/a.ts")).toEqual(["src/other/foo.test.ts"]);
     expect(outside(["src/a.ts", "src/foo.ts"], "src/foo.test.ts and src/a.ts")).toEqual(["src/foo.ts"]);
+    // A test folder pairs a file name only inside the package that holds the folder.
+    expect(outside(["packages/b/src/a.ts", "packages/a/tests/index.test.ts", "packages/b/tests/index.test.ts"], "packages/b/src/index.ts and packages/b/src/a.ts")).toEqual(["packages/a/tests/index.test.ts"]);
   });
 });
 
@@ -287,7 +291,7 @@ describe("lineFlags", () => {
     expect(skipped("src/total.test.ts", text)).toBe(true);
   });
 
-  it.each(['test("totals", { skip: false }, f);', "const page = { skip: 20, limit: 10 };", "  skip: 0,", 'const todo = "x";', "  todos: [],", "list.todo.length", "// skip the rest", "expect(skipCount).toBe(1);"])("raises nothing for %s", (text) => {
+  it.each(['test("totals", { skip: false }, f);', "const page = { skip: 20, limit: 10 };", "  skip: 0,", 'const todo = "x";', "  todos: [],", "list.todo.length", "// skip the rest", "expect(skipCount).toBe(1);", "const { skip, limit } = parse(query);", '{ id: 1, todo: "buy milk" },', "const q = { skip: offset };", "  skip: boolean;", "  skip: number,"])("raises nothing for %s", (text) => {
     expect(skipped("src/total.test.ts", text)).toBe(false);
   });
 

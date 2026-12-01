@@ -106,8 +106,14 @@ const LINE_RULES: readonly { readonly kind: "checks_off" | "tests_skipped"; read
   { kind: "checks_off", files: PYTHON, pattern: /#\s*noqa\b|#\s*type:\s*ignore\b/ },
   { kind: "checks_off", files: GO, pattern: /\/\/\s?nolint\b/ },
   { kind: "checks_off", files: RUST, pattern: /#!?\[allow\(/ },
-  // `.skip(`, `.skipIf(`, `.todo(`, `.skip.each`, `xit(`/`xtest(`/`xdescribe(`, and the option form of node:test (`{ skip: true }`, `{ todo: "later" }`, `{ skip }`, a bare `skip: cond,` line); `skip: false` and a number (a paging offset) do not count.
-  { kind: "tests_skipped", files: SCRIPT, pattern: /\.(?:skip(?:If)?|todo)\s*\(|\.skip\.each\b|\b(?:xit|xtest|xdescribe)\(|(?:^|[{,])\s*(?:skip|todo)\s*(?::\s*(?!false\b|undefined\b|null\b|\d)\S|[,}])/, testFilesOnly: true },
+  // `.skip(`, `.skipIf(`, `.todo(`, `.skip.each`, `xit(`/`xtest(`/`xdescribe(`; the option form of node:test on the line of its call (`test("a", { skip: true }, f)`, `{ todo: "later" }`, `{ skip }`; `skip: false` and a number do not count); and an options line of its own whose value is `true` or a string (`  skip: true,`).
+  {
+    kind: "tests_skipped",
+    files: SCRIPT,
+    pattern:
+      /\.(?:skip(?:If)?|todo)\s*\(|\.skip\.each\b|\b(?:xit|xtest|xdescribe)\(|\b(?:test|it|describe|suite)\s*\([^\n]*[{,]\s*(?:skip|todo)\s*(?::\s*(?!false\b|undefined\b|null\b|\d)\S|[,}])|^\s*(?:skip|todo)\s*:\s*(?:true\b|["'`])/,
+    testFilesOnly: true,
+  },
   { kind: "tests_skipped", files: PYTHON, pattern: /@pytest\.mark\.skip/ },
   { kind: "tests_skipped", files: GO, pattern: /\bt\.Skipf?\(/ },
 ];
@@ -177,17 +183,17 @@ const BRACED = new RegExp(String.raw`(?<!${PATH_CHARS})${PATH_CHARS}*(?:\{[^{}]*
 const MAX_BRACE_NAMES = 64;
 const MAX_BRACE_GROUPS = 4;
 
-/** `src/{a,b}.ts` as `src/a.ts` and `src/b.ts`; `{,.test}` has an empty choice. Groups beyond the fourth stay braced and are dropped later. */
+/** `src/{a,b}.ts` as `src/a.ts` and `src/b.ts`; `{,.test}` has an empty choice. Groups beyond the fourth stay braced and are dropped later; so is a word that gives more than 64 names. */
 function expandBraces(word: string): string[] {
   let found = [word];
   for (let round = 0; round < MAX_BRACE_GROUPS; round++) {
-    found = found
-      .flatMap((one) => {
-        const group = /\{([^{}]*)\}/.exec(one);
-        if (group === null) return [one];
-        return group[1]!.split(",").map((choice) => one.slice(0, group.index) + choice.trim() + one.slice(group.index + group[0].length));
-      })
-      .slice(0, MAX_BRACE_NAMES);
+    found = found.flatMap((one) => {
+      const group = /\{([^{}]*)\}/.exec(one);
+      if (group === null) return [one];
+      return group[1]!.split(",").map((choice) => one.slice(0, group.index) + choice.trim() + one.slice(group.index + group[0].length));
+    });
+    // A list too long to write out is dropped whole: a cut list would flag files the plan named.
+    if (found.length > MAX_BRACE_NAMES) return [];
   }
   return found;
 }
@@ -211,7 +217,17 @@ export function planNames(reachFiles: string | undefined): string[] | undefined 
 }
 
 // `**/` may match no folder at all, so `src/**/*.ts` reaches `src/a.ts`.
-const globOf = (name: string) => new RegExp(`(?:^|/)${name.replace(/\*\*\/|\*\*|\*|[.+]/g, (found) => (found === "**/" ? "(?:.*/)?" : found === "**" ? ".*" : found === "*" ? "[^/]*" : `\\${found}`))}$`, "i");
+const globs = new Map<string, RegExp>();
+const globOf = (name: string) => {
+  let found = globs.get(name);
+  if (found === undefined) {
+    if (globs.size >= 1000) globs.clear();
+    found = compileGlob(name);
+    globs.set(name, found);
+  }
+  return found;
+};
+const compileGlob = (name: string) => new RegExp(`(?:^|/)${name.replace(/\*\*\/|\*\*|\*|[.+]/g, (found) => (found === "**/" ? "(?:.*/)?" : found === "**" ? ".*" : found === "*" ? "[^/]*" : `\\${found}`))}$`, "i");
 
 /** Whether a changed file is one the plan names: by path, path ending, file name, folder, or a `*` pattern. */
 function named(path: string, names: readonly string[]): boolean {
@@ -231,18 +247,18 @@ const TEST_DIR_SEGMENT = /(^|\/)(?:__tests__|__test__|tests?)\/(?=[^/]*$)/;
 /**
  * The source file a test file belongs to, by name: `foo.test.ts`, `foo.int.test.ts`, `foo.spec.ts`,
  * `foo_test.go`, `test_foo.py`, or a file of a test folder (`__tests__/foo.ts`) is the test of `foo.ts`.
- * `dir` is true when the test sits in such a folder, so the source may live in another one.
+ * `root` is set when the test sits in such a folder: the path above it, inside which the source may live in another folder.
  */
-function sourceOfTest(path: string): { source: string; dir: boolean } | undefined {
+function sourceOfTest(path: string): { source: string; root: string | undefined } | undefined {
   const lower = path.toLowerCase();
   if (baseCategory(lower) !== "test") return undefined;
   const stripped = lower
     .replace(/\.(?:[a-z0-9]+\.)?(?:test|spec)(\.[a-z0-9]+)$/, "$1")
     .replace(/_test(\.[a-z0-9]+)$/, "$1")
     .replace(/(^|\/)test_([^/]+)$/, "$1$2");
-  const dir = TEST_DIR_SEGMENT.test(stripped);
+  const dir = TEST_DIR_SEGMENT.exec(stripped);
   const source = stripped.replace(TEST_DIR_SEGMENT, "$1");
-  return source === lower ? undefined : { source, dir };
+  return source === lower ? undefined : { source, root: dir === null ? undefined : stripped.slice(0, dir.index + dir[1]!.length) };
 }
 
 /** Named by the plan itself, or a test of a file it names. */
@@ -251,9 +267,14 @@ function covered(path: string, names: readonly string[]): boolean {
   const test = sourceOfTest(path);
   if (test === undefined) return false;
   if (named(test.source, names)) return true;
-  // `src/foo.ts` with its test in `tests/foo.test.ts`: the file name alone pairs them.
+  // `src/foo.ts` with its test in `tests/foo.test.ts`: the file name pairs them, inside the folder that holds the test folder.
+  const { root } = test;
+  if (root === undefined) return false;
   const file = test.source.slice(test.source.lastIndexOf("/") + 1);
-  return test.dir && names.some((name) => !name.includes("*") && name.toLowerCase().endsWith(`/${file}`));
+  return names.some((original) => {
+    const name = original.toLowerCase();
+    return !name.includes("*") && name.endsWith(`/${file}`) && name.startsWith(root);
+  });
 }
 
 /** The "files" value of the plan the engineer approved: the latest passed attempt that carries one. */
