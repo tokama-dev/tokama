@@ -71,19 +71,19 @@ describe("the checklist on a first launch", () => {
     expect($("dialog.modal h2")?.textContent).toBe("Add repo");
   });
 
-  it("keeps Start a Quick fix off until steps 1 to 3 are done, and fills no button when the next step has none", async () => {
+  it("keeps Start a Quick change off until steps 1 to 3 are done, and fills no button when the next step has none", async () => {
     const { fake } = launch(healthy({ clis: [claude({ loggedIn: false })] }));
     await mount(fake);
     expect(words()).toEqual(["Logged out", "Ready", "Added", "To do"]);
-    expect((row("quick-fix").querySelector("button") as HTMLButtonElement).disabled).toBe(true);
+    expect((row("quick-change").querySelector("button") as HTMLButtonElement).disabled).toBe(true);
     expect($$(".gs .btn-primary")).toHaveLength(0);
   });
 
-  it("fills New work with Quick fix, the first repo and the sample task, selected, and starts nothing", async () => {
+  it("fills New work with Quick change, the first repo and the sample task, selected, and starts nothing", async () => {
     const { fake } = launch(healthy());
     await mount(fake);
-    expect($$(".gs .btn-primary").map((el) => el.textContent)).toEqual(["Start a Quick fix"]);
-    await click(row("quick-fix").querySelector("button"));
+    expect($$(".gs .btn-primary").map((el) => el.textContent)).toEqual(["Start a Quick change"]);
+    await click(row("quick-change").querySelector("button"));
     const box = $(".np-text") as HTMLTextAreaElement;
     expect(box.value).toBe("Fix typos and unclear sentences in README.md");
     expect([box.selectionStart, box.selectionEnd]).toEqual([0, box.value.length]);
@@ -148,7 +148,7 @@ describe("the first item", () => {
     const { fake } = launch(healthy());
     fake.command.mockImplementation(async (c: { type: string }) => (c.type === "start_item" ? { ok: true, data: { itemId: "item_first" } } : { ok: false, error: { code: "x", message: c.type } }));
     await mount(fake);
-    await click(row("quick-fix").querySelector("button"));
+    await click(row("quick-change").querySelector("button"));
     await click($(".np-start"));
     expect(fake.saveLayout).toHaveBeenLastCalledWith({ getStarted: { done: true, lineClosed: false, firstItemId: "item_first" } });
     expect($(".gs")).toBeNull();
@@ -161,7 +161,7 @@ describe("the first item", () => {
     const { fake } = launch(healthy());
     fake.command.mockImplementation((c: { type: string }) => (c.type === "start_item" ? new Promise((done) => (reply = done)) : Promise.resolve({ ok: false, error: { code: "x", message: c.type } })));
     await mount(fake);
-    await click(row("quick-fix").querySelector("button"));
+    await click(row("quick-change").querySelector("button"));
     // No act from here: React's scheduler renders the event, commits it, and only later runs the effects of that render. The reply is read in between.
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
     try {

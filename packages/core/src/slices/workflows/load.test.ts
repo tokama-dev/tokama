@@ -61,7 +61,6 @@ describe("loadWorkflows", () => {
     expect(loaded(loads).map((t) => [t.ref, t.id, t.name, t.source])).toEqual([
       ["orders-api/quick-fix", "quick-fix", "Orders fix", { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/quick-fix.yaml" }],
       ["billing/quick-fix", "quick-fix", "Billing fix", { kind: "repo", repoId: "billing", file: ".tokama/workflows/quick-fix.yaml" }],
-      ["builtin/quick-fix", "quick-fix", "Quick fix", { kind: "builtin" }],
       ["builtin/quick-change", "quick-change", "Quick change", { kind: "builtin" }],
       ["builtin/plan-and-build", "plan-and-build", "Plan and build", { kind: "builtin" }],
       ["builtin/ask", "ask", "Ask", { kind: "builtin" }],
@@ -121,7 +120,7 @@ finish: [findings]
       expect.arrayContaining([
         ["orders-api/good", workflow("Good")],
         ["orders-api/bad", "name: [\n"],
-        ["builtin/quick-fix", BUILTIN_WORKFLOWS.get("quick-fix")],
+        ["builtin/quick-change", BUILTIN_WORKFLOWS.get("quick-change")],
       ]),
     );
   });
@@ -153,7 +152,7 @@ finish: [findings]
     expect(failures(loads)).toEqual([
       { ok: false, origin: "builtin", file: ".tokama/workflows", problems: [{ line: 1, message: expect.stringContaining('cannot be named "builtin"') }] },
     ]);
-    expect(loaded(loads).map((t) => t.name)).toEqual(["Quick fix", "Quick change", "Plan and build", "Ask", "Review code"]);
+    expect(loaded(loads).map((t) => t.name)).toEqual(["Quick change", "Plan and build", "Ask", "Review code"]);
   });
 
   it("refuses a repo named personal, so personal/<id> is kept for personal workflows", async () => {
@@ -162,7 +161,7 @@ finish: [findings]
     expect(failures(loads)).toEqual([
       { ok: false, origin: "personal", file: ".tokama/workflows", problems: [{ line: 1, message: expect.stringContaining('cannot be named "personal"') }] },
     ]);
-    expect(loaded(loads).map((t) => t.name)).toEqual(["Quick fix", "Quick change", "Plan and build", "Ask", "Review code"]);
+    expect(loaded(loads).map((t) => t.name)).toEqual(["Quick change", "Plan and build", "Ask", "Review code"]);
   });
 
   describe("files refused by the safe reads", () => {
@@ -278,13 +277,13 @@ finish: [findings]
 });
 
 describe("built-in workflows", () => {
-  it("ships Quick fix: Start (text, one repo), Fix until checks pass, then a commit", async () => {
+  it("ships Quick change: Start (text, one repo), Change until you approve, then a commit", async () => {
     const [load] = await loadBuiltins(AGENTS);
     if (!load?.ok) throw new Error(JSON.stringify(load));
     expect(WorkflowRecordSchema.parse(load.workflow)).toEqual(load.workflow);
     expect(load.workflow).toMatchObject({
-      ref: "builtin/quick-fix",
-      name: "Quick fix",
+      ref: "builtin/quick-change",
+      name: "Quick change",
       icon: expect.any(String),
       color: expect.any(String),
       uses: { repos: { picked: "edit", named: [] } },
@@ -293,11 +292,11 @@ describe("built-in workflows", () => {
     });
     expect(load.workflow.steps).toEqual([
       expect.objectContaining({
-        id: "fix",
-        name: "Fix",
+        id: "change",
+        name: "Change",
         agentId: "builder",
-        doneWhen: "checks pass",
-        ifFailed: { action: "retry" },
+        doneWhen: "you approve",
+        ifFailed: { action: "ask" },
         maxAttempts: 3,
         data: "repo-and-diff",
       }),
@@ -311,7 +310,7 @@ describe("built-in workflows", () => {
 
   it("reports a missing builder agent", async () => {
     const [load] = await loadBuiltins(new Map());
-    expect(load).toMatchObject({ ok: false, ref: "builtin/quick-fix", origin: "builtin", problems: [{ line: 12, message: expect.stringContaining('agent "builder", which is not set up') }] });
+    expect(load).toMatchObject({ ok: false, ref: "builtin/quick-change", origin: "builtin", problems: [{ line: 17, message: expect.stringContaining('agent "builder", which is not set up') }] });
   });
 });
 

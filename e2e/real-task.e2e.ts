@@ -1,6 +1,6 @@
 // The real end-to-end task: the built engine in real mode, the real Claude Code CLI on the
-// engineer's own login, one fixture repo in a temp folder. `builtin/quick-fix` fixes a small bug
-// on haiku, Tokama runs the repo's check and commits on its `tokama/` branch. Run it with
+// engineer's own login, one fixture repo in a temp folder. `builtin/quick-change` with Commit by
+// itself on fixes a small bug on haiku, Tokama runs the repo's check and commits on its `tokama/` branch. Run it with
 // `pnpm e2e:real`; it costs a few cents and never runs in CI.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-it("fixes a bug with Quick fix and commits it on the item branch", async ({ skip }) => {
+it("fixes a bug with Quick change, commit by itself on, and commits it on the item branch", async ({ skip }) => {
   const started = Date.now();
   const workspace = createWorkspace();
   cleanups.push(() => workspace.cleanup());
@@ -40,7 +40,7 @@ it("fixes a bug with Quick fix and commits it on the item branch", async ({ skip
   const problem = await claudeProblem(engine.client);
   if (problem !== undefined) skip(skipNote(problem));
 
-  const reply = await engine.client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: [REPO_ID], text: TASK });
+  const reply = await engine.client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: [REPO_ID], text: TASK, options: { commitByItself: true } });
   if (!reply.ok) throw new Error(`start_item failed: ${reply.error.message}`);
   const { item, timedOut } = await waitForItem(engine.client, reply.data.itemId);
   expect(timedOut, `the item did not end within ${ITEM_DEADLINE_MS} ms and was stopped`).toBe(false);

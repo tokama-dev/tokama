@@ -691,6 +691,13 @@ describe("finish events", () => {
   });
 });
 
+describe("Commit by itself", () => {
+  it("is kept from item_created on the item, and absent when it was not asked for", () => {
+    expect(fold([{ ...created(), commitByItself: true } as ItemEventBody]).commitByItself).toBe(true);
+    expect(fold([created()])).not.toHaveProperty("commitByItself");
+  });
+});
+
 const READ_COMMIT = "b".repeat(40);
 /** An item that reads payments-api besides its own repo: created with the read, its copy made, one attempt that opened files. */
 function readingLog(): ItemEventBody[] {

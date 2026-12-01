@@ -295,8 +295,8 @@ describe("the start of a session", () => {
 describe("the outcome of an item", () => {
   let workflow: WorkflowRecord;
   beforeEach(async () => {
-    const load = (await loadBuiltins(new Map([["builder", { cloud: true }]]))).find((candidate) => candidate.ok && candidate.workflow.id === "quick-fix");
-    if (load === undefined || !load.ok) throw new Error("no quick-fix");
+    const load = (await loadBuiltins(new Map([["builder", { cloud: true }]]))).find((candidate) => candidate.ok && candidate.workflow.id === "quick-change");
+    if (load === undefined || !load.ok) throw new Error("no quick-change");
     workflow = load.workflow;
   });
 

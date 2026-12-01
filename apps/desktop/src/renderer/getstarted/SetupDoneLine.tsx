@@ -6,7 +6,7 @@ import { markOf } from "../ui/status.js";
 import { TEXT } from "./words.js";
 
 export interface SetupDoneLineProps {
-  /** The workflow of the first item ("Quick fix"), or undefined while it is not known. */
+  /** The workflow of the first item ("Quick change"), or undefined while it is not known. */
   readonly workflow: string | undefined;
   readonly onClose: () => void;
 }

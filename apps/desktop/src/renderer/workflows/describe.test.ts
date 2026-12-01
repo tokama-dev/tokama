@@ -144,7 +144,7 @@ describe("the list row", () => {
     expect(placeOf(flakyEntry)).toBe("checkout-web/.tokama/workflows/flaky-test-fix.yaml");
     expect(placeOf(builtinEntry)).toBe("built-in");
     expect(titleOf(flakyEntry)).toBe("flaky-test-fix.yaml");
-    expect(titleOf(builtinEntry)).toBe("Quick fix");
+    expect(titleOf(builtinEntry)).toBe("Quick change");
   });
 });
 

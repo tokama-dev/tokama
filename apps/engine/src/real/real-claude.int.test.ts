@@ -1,4 +1,4 @@
-// One Quick fix through the engine API with the real `claude` CLI on the user's own login: a
+// One Quick change (Commit by itself on) through the engine API with the real `claude` CLI on the user's own login: a
 // personal Builder on haiku fixes one line, Tokama runs the repo's check and commits. Opt in with
 // TOKAMA_REAL_CLAUDE=1; it costs a few cents and never runs in CI.
 import { spawnSync } from "node:child_process";
@@ -15,7 +15,7 @@ import { defaultRuntime } from "./real.js";
 const enabled = process.env["TOKAMA_REAL_CLAUDE"] === "1";
 
 describe.skipIf(!enabled)("real mode against the real Claude Code CLI", () => {
-  it("runs Quick fix with haiku through the engine API and commits on the item branch", { timeout: 300_000 }, async () => {
+  it("runs Quick change with haiku through the engine API and commits on the item branch", { timeout: 300_000 }, async () => {
     const cleanups: (() => unknown)[] = [];
     const root = realpathSync(mkdtempSync(join(tmpdir(), "tk-claude-")));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -76,7 +76,7 @@ describe.skipIf(!enabled)("real mode against the real Claude Code CLI", () => {
       if (!setup.ok) throw new Error(setup.error.message);
       expect(setup.data.health.clis).toContainEqual(expect.objectContaining({ cliId: "claude-code", installed: true, loggedIn: true }));
 
-      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "greeting.txt has a typo: it must say exactly `hello world`." });
+      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "greeting.txt has a typo: it must say exactly `hello world`.", options: { commitByItself: true } });
       if (!reply.ok) throw new Error(reply.error.message);
       let item: ItemRecord | undefined;
       for (const deadline = Date.now() + 280_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 500))) {

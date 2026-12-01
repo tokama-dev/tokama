@@ -8,24 +8,24 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 const TOKENS = { input: 1200, output: 340, cacheRead: 5000, cacheWrite: 800 };
-const WORKFLOW = { kind: "builtin", id: "quick-fix", version: "3f9a1c7e" } as const;
+const WORKFLOW = { kind: "builtin", id: "quick-change", version: "3f9a1c7e" } as const;
 
 /** A finished agent call and one a loop guard stopped, of the sample workflow. */
 const CALLS: readonly AgentCallFields[] = [
   {
-    item: "0123456789abcdef", itemKind: "task", workflow: WORKFLOW, step: { id: "fix", index: 1, of: 1, role: "builder" }, attempt: 1,
+    item: "0123456789abcdef", itemKind: "task", workflow: WORKFLOW, step: { id: "change", index: 1, of: 1, role: "builder" }, attempt: 1,
     cli: { id: "claude-code", version: "2.1.331" }, model: "claude-sonnet-5-5", runsOn: "cloud", dataRule: "repo-and-diff", sandbox: "on",
     result: "finished", reason: "ok", exitCode: null, durationMs: 94_000, firstOutputMs: 2100, turns: 14, toolCalls: 31, tokens: TOKENS,
   },
   {
-    item: "0123456789abcdef", itemKind: "task", workflow: WORKFLOW, step: { id: "fix", index: 1, of: 1, role: "builder" }, attempt: 2,
+    item: "0123456789abcdef", itemKind: "task", workflow: WORKFLOW, step: { id: "change", index: 1, of: 1, role: "builder" }, attempt: 2,
     cli: { id: "claude-code", version: "2.1.331" }, model: "claude-sonnet-5-5", runsOn: "cloud", dataRule: "repo-and-diff", sandbox: "on",
     result: "stopped", reason: "loop_guard", exitCode: null, durationMs: 300_000, firstOutputMs: 2400, turns: 30, toolCalls: 12, tokens: TOKENS,
   },
 ];
 
 const OUTCOME: ItemOutcomeFields = {
-  item: "0123456789abcdef", itemKind: "task", workflow: WORKFLOW, outcome: "failed", reason: "checks_failed", endedAt: { id: "fix", index: 1, of: 1 },
+  item: "0123456789abcdef", itemKind: "task", workflow: WORKFLOW, outcome: "failed", reason: "checks_failed", endedAt: { id: "change", index: 1, of: 1 },
   agentCalls: 2, attempts: 2, durationMs: 600_000, waitedOnUserMs: 45_000, checks: { run: 4, failed: 1 }, repos: 1, tokens: TOKENS,
 };
 

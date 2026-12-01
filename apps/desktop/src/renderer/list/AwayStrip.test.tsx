@@ -172,7 +172,7 @@ describe("the While you were away strip", () => {
   });
 
   it("is on All work only", async () => {
-    const view = { ...SETUP_DONE, lastView: { kind: "workflow" as const, id: "builtin/quick-fix" } };
+    const view = { ...SETUP_DONE, lastView: { kind: "workflow" as const, id: "builtin/quick-change" } };
     await mount({ boardItems: NEWS, away: DUE }, { initial: view });
     expect(strip()).toBeNull();
   });

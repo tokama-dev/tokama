@@ -117,6 +117,8 @@ export interface DesktopState {
   readonly usageTool?: AiCliId;
   /** The cloud AI tools the user agreed to send a folder's file names and build files to, once each, from the repo dialog; absent: none. */
   readonly helperConsent?: readonly AiCliId[];
+  /** The repos whose last Start with the New work switch "Commit by itself when the checks pass" had it on; a repo not listed starts with it off. */
+  readonly commitByItself?: readonly string[];
   /** The repo folder chosen last in the Add repo picker. */
   readonly lastRepoFolder?: string;
   /** The editor chosen in the "Open in your editor" picker; the main process owns it. Absent: none chosen yet. */
@@ -142,9 +144,13 @@ export type LayoutPatch = Partial<Pick<DesktopState, "sidebar" | "drawer" | "col
   readonly usageTool?: AiCliId | undefined;
   /** The whole list of tools the user agreed to send to. */
   readonly helperConsent?: readonly AiCliId[];
+  /** The whole list of repos whose switch was on at their last Start. */
+  readonly commitByItself?: readonly string[];
 };
 /** The keys of a layout patch the main process accepts. */
-const LAYOUT_KEYS = ["sidebar", "drawer", "collapsedSections", "lastView", "lastFilter", "getStarted", "stoppedClosed", "usageTool", "helperConsent"] as const;
+const LAYOUT_KEYS = ["sidebar", "drawer", "collapsedSections", "lastView", "lastFilter", "getStarted", "stoppedClosed", "usageTool", "helperConsent", "commitByItself"] as const;
+/** The most repos the remembered switch lists. */
+export const MAX_REMEMBERED_REPOS = 200;
 
 export const DEFAULT_DESKTOP_STATE: DesktopState = {
   window: { maximized: false, fullscreen: false },
@@ -248,6 +254,13 @@ function awayState(value: unknown): AwayState | undefined {
   return { seenUntil, ...(time(leftAt) ? { leftAt } : {}), due: value["due"] === true, ...(time(backAt) ? { backAt } : {}) };
 }
 
+/** The repo ids in `value`: distinct words, as many as the state keeps; undefined when none is valid. */
+function repoIdList(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ids = [...new Set(value.filter((id): id is string => typeof id === "string" && /^[a-z0-9][a-z0-9-]{0,99}$/.test(id)))].slice(0, MAX_REMEMBERED_REPOS);
+  return ids.length === 0 ? undefined : ids;
+}
+
 /** The ids of the editors Tokama knows are short lowercase words. */
 export const EDITOR_ID = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -277,6 +290,7 @@ export function parseDesktopState(input: unknown): DesktopState {
   const tool = oneOf(USAGE_TOOLS, root["usageTool"]);
   const consent: unknown = root["helperConsent"];
   const agreed = Array.isArray(consent) ? USAGE_TOOLS.filter((name) => consent.includes(name)) : [];
+  const commitRepos = repoIdList(root["commitByItself"]);
   return {
     window: { ...(placed === undefined ? {} : { bounds: placed }), maximized: win["maximized"] === true, fullscreen: win["fullscreen"] === true },
     sidebar: { width: width(sidebar["width"], SIDEBAR_WIDTH), collapsed: sidebar["collapsed"] === true },
@@ -288,6 +302,7 @@ export function parseDesktopState(input: unknown): DesktopState {
     ...(root["stoppedClosed"] === true ? { stoppedClosed: true as const } : {}),
     ...(tool === undefined ? {} : { usageTool: tool }),
     ...(agreed.length === 0 ? {} : { helperConsent: agreed }),
+    ...(commitRepos === undefined ? {} : { commitByItself: commitRepos }),
     notifications: notifications(root["notifications"]),
     notificationHintShown: hintShown(root),
     ...(typeof folder === "string" && folder !== "" && folder.length <= MAX_TEXT ? { lastRepoFolder: folder } : {}),
@@ -304,7 +319,7 @@ export function applyLayoutPatch(state: DesktopState, patch: unknown): DesktopSt
   if (!isRecord(patch)) return state;
   const merged = parseDesktopState({ ...state, ...Object.fromEntries(LAYOUT_KEYS.filter((key) => key in patch).map((key) => [key, patch[key]])) });
   // The tool is set when the patch names a valid one, and dropped (all tools) when it names none; the group is closed only when the patch says true.
-  const kept = Object.fromEntries(Object.entries(state).filter(([key]) => key !== "usageTool" && key !== "helperConsent" && key !== "stoppedClosed")) as unknown as DesktopState;
+  const kept = Object.fromEntries(Object.entries(state).filter(([key]) => key !== "usageTool" && key !== "helperConsent" && key !== "stoppedClosed" && key !== "commitByItself")) as unknown as DesktopState;
   return {
     ...kept,
     sidebar: merged.sidebar,
@@ -316,6 +331,7 @@ export function applyLayoutPatch(state: DesktopState, patch: unknown): DesktopSt
     ...(merged.stoppedClosed === true ? { stoppedClosed: true as const } : {}),
     ...(merged.usageTool === undefined ? {} : { usageTool: merged.usageTool }),
     ...(merged.helperConsent === undefined ? {} : { helperConsent: merged.helperConsent }),
+    ...(merged.commitByItself === undefined ? {} : { commitByItself: merged.commitByItself }),
   };
 }
 

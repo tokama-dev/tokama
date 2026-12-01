@@ -23,7 +23,7 @@ flow("a failed row names the failing check and a done row its checks, without th
   await showEnded(page);
   const failed = await factsOf(page, FAILED).innerText();
   expect(failed).toContain("pnpm test failed 3 times");
-  expect(failed).toMatch(/stopped at .+, step 2 of 2/);
+  expect(failed).toMatch(/stopped at .+, step 1 of 1/);
   expect(failed).toMatch(/✕\s+failed:\s+checks 1\/2/);
   expect(await factsOf(page, DONE).innerText()).toContain("checks 3/3");
   // What it changed and how risky: a low risk is plain, a high one and one not rated carry a symbol and words.
@@ -41,13 +41,13 @@ flow("a failed row names the failing check and a done row its checks, without th
   await screenshot("11-list-done-failed-facts-1024");
   await resize(1200, 800);
 
-  await sidebarRow(page, "Quick fix").click();
+  await sidebarRow(page, "Quick change").click();
   await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
   await page.locator(".columns").waitFor();
   await segment(page, "All").click();
   await page.locator(".range").selectOption("30d");
   await page.locator(".card", { hasText: FAILED }).waitFor();
-  expect(await page.locator(".card .card-title").allTextContents(), "cards on the Quick fix board").toContain(FAILED);
+  expect(await page.locator(".card .card-title").allTextContents(), "cards on the Quick change board").toContain(FAILED);
   const card = (title: string) => page.locator(".card", { has: page.locator(".card-title", { hasText: title }) });
   expect(await card(FAILED).locator(".card-line").innerText()).toContain("pnpm test failed 3 times");
   expect(await card(DONE).locator(".card-line").innerText()).toContain("checks 3/3");

@@ -46,7 +46,7 @@ describe("first launch: no repos yet", () => {
     await mount(noRepos());
     expect(text(".board .gs-title")).toBe("Get started");
     expect(text(".board .gs-count")).toBe("1 of 4 done");
-    expect($$(".board .gs-row-title").map((el) => el.textContent)).toEqual(["Set up an AI CLI", "Install git 2.38 or newer", "Add your first repo", "Start a Quick fix"]);
+    expect($$(".board .gs-row-title").map((el) => el.textContent)).toEqual(["Set up an AI CLI", "Install git 2.38 or newer", "Add your first repo", "Start a Quick change"]);
     expect($(".board .state-code")).toBeNull();
     expect(text(".board")).not.toContain("repos.yaml");
     expect($(".filter-bar")).toBeNull();

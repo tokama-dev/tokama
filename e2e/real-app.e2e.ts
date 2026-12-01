@@ -1,6 +1,6 @@
 // The real end-to-end task through the desktop app: the built app, the real Claude Code CLI, one
-// fixture repo in a temp folder. The user adds the repo with "+ Add repo", starts Quick fix from
-// New work and watches it reach Done; the drawer shows the commit. Run it with `pnpm e2e:real`;
+// fixture repo in a temp folder. The user adds the repo with "+ Add repo", starts Quick change from
+// New work with Commit by itself on and watches it reach Done; the drawer shows the commit. Run it with `pnpm e2e:real`;
 // it costs a few cents and never runs in CI.
 //
 // The engine is started first, as the user's own background engine would be, with the real HOME
@@ -67,7 +67,7 @@ const shot = async (page: Page, name: string): Promise<void> => {
   await page.screenshot({ path: join(outDir, `${name}.png`), animations: "disabled" });
 };
 
-it("adds the repo, runs Quick fix from New work and shows the commit in the drawer", async ({ skip }) => {
+it("adds the repo, runs Quick change from New work and shows the commit in the drawer", async ({ skip }) => {
   const started = Date.now();
   const workspace = createWorkspace();
   cleanups.push(() => workspace.cleanup());
@@ -109,19 +109,21 @@ it("adds the repo, runs Quick fix from New work and shows the commit in the draw
     const lock = readFileSync(join(workspace.tokamaHome, "engine.lock"), "utf8").trim().split(" ");
     expect(Number.parseInt(lock[0] ?? "", 10), "the app uses the running engine").toBe(engine.pid);
 
-    // Start Quick fix from New work: pick it in the Workflow menu, then the repo in the Repos menu.
+    // Start Quick change from New work: pick it in the Workflow menu, then the repo in the Repos menu, and turn on Commit by itself.
     await page.locator("main h1").click();
     await page.keyboard.press("ControlOrMeta+n");
     await page.locator("textarea.np-text:focus").waitFor();
     await page.locator("textarea.np-text").fill(TASK);
     await page.locator(".np-trigger", { hasText: "Workflow" }).click();
-    await page.getByRole("option", { name: /Quick fix/ }).click();
-    await expect.poll(() => page.locator(".np-trigger", { hasText: "Workflow" }).innerText(), { message: "the chosen workflow" }).toContain("Quick fix");
+    await page.getByRole("option", { name: /Quick change/ }).click();
+    await expect.poll(() => page.locator(".np-trigger", { hasText: "Workflow" }).innerText(), { message: "the chosen workflow" }).toContain("Quick change");
     const repos = page.locator(".np-trigger", { hasText: "Repos" });
     if ((await repos.innerText()).includes("Choose")) {
       await repos.click();
       await page.getByRole("option", { name: new RegExp(REPO_ID) }).click();
     }
+    const commitSwitch = page.getByRole("switch", { name: "Commit by itself when the checks pass" });
+    if ((await commitSwitch.getAttribute("aria-checked")) !== "true") await commitSwitch.click();
     await shot(page, "2-new-work");
     await page.locator("button.np-start").click();
 

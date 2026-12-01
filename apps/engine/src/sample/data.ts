@@ -48,7 +48,7 @@ export const LIMIT_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6f"
 export const SETUP_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b70";
 
 export const ITEM_IDS = {
-  /** A Quick fix task whose setup command failed before its checks: the checks did not run, and it waits for you. */
+  /** A Quick change task (Commit by itself on) whose setup command failed before its checks: the checks did not run, and it waits for you. */
   setupFailed: "item_1a2b3c4d-0017-4a1b-8c1d-000000000017",
   queued: "item_1a2b3c4d-0001-4a1b-8c1d-000000000001",
   working: "item_1a2b3c4d-0002-4a1b-8c1d-000000000002",
@@ -192,20 +192,6 @@ const workflows = {
       { name: "Review", stage: "review", agentId: "reviewer", data: "repo-and-diff" },
     ],
   },
-  quickFix: {
-    id: "builtin/quick-fix",
-    name: "Quick fix",
-    kind: "task",
-    icon: "wrench",
-    color: "moss",
-    connections: [],
-    start: { needs: ["text", "repo"], askBeforeCloud: false },
-    warnings: [],
-    steps: [
-      { name: "Fix", stage: "working", agentId: "local-builder", data: "none" },
-      { name: "Run checks", stage: "verifying", data: "none", checks: { from: "repo" } },
-    ],
-  },
   quickChange: {
     id: "builtin/quick-change",
     name: "Quick change",
@@ -213,7 +199,7 @@ const workflows = {
     icon: "bolt",
     color: "rose",
     connections: [],
-    start: { needs: ["text", "repo"], askBeforeCloud: false },
+    start: { needs: ["text", "repo"], askBeforeCloud: false, commitByItself: true },
     warnings: [],
     steps: [{ name: "Change", stage: "review", agentId: "local-builder", data: "none" }],
   },
@@ -284,7 +270,7 @@ export function sampleSetupFor(missingCli?: string) {
       { id: "grafana-prod", name: "Grafana · prod", type: "MCP server" },
     ],
     agents: [agents.architect, agents.investigator, agents.reviewer, agents.builder, agents.repoBuilder, agents.codexBuilder],
-    workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickFix, workflows.quickChange, workflows.reviewOnly, workflows.ask].map((workflow) => withAccess(workflow, clis)),
+    workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask].map((workflow) => withAccess(workflow, clis)),
     health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, config: [] },
   };
 }
@@ -298,7 +284,6 @@ const DONE_WHEN: Readonly<Record<string, readonly string[]>> = {
   [workflows.emergency.id]: ["agent finishes", "agent finishes", "agent finishes", "you approve"],
   [workflows.slowQuery.id]: ["agent finishes", "agent finishes", "you approve"],
   [workflows.planAndBuild.id]: ["you approve", "agent finishes", "checks pass", "reviewer approves"],
-  [workflows.quickFix.id]: ["agent finishes", "checks pass"],
   [workflows.quickChange.id]: ["you approve"],
   [workflows.reviewOnly.id]: ["reviewer approves"],
   [workflows.ask.id]: ["agent finishes"],
@@ -315,6 +300,11 @@ function steps(workflow: { id: string; steps: readonly object[] }, states: reado
     const doneWhen = DONE_WHEN[workflow.id]?.[index];
     return { ...step, ...(doneWhen !== undefined && { doneWhen }), state, ...(detail ? { detail } : {}) };
   });
+}
+
+/** The steps of a Quick change item started with "Commit by itself when the checks pass" on: its one step waits for checks, not for you. */
+function autoSteps(states: readonly StepState[], details: Record<number, string> = {}) {
+  return steps(workflows.quickChange, states, details).map((step) => ({ ...step, doneWhen: "checks pass" }));
 }
 
 const MINUTE = 60_000;
@@ -451,7 +441,7 @@ function wholeItemAttempts(now: number) {
   ];
 }
 
-/** What the Quick fix item's agent said: a headline and three points. */
+/** What the agent of the done Quick change item said: a headline and three points. */
 const SAID_WITH_POINTS = {
   source: "headline",
   headline: "Fixed the null check in cart totals: a line without a price now counts as 0.",
@@ -589,7 +579,7 @@ export function sampleItems(now: number) {
 }
 
 /**
- * A Quick fix task whose setup command failed before its checks, apart from `sampleItems`: the
+ * A Quick change task (Commit by itself on) whose setup command failed before its checks, apart from `sampleItems`: the
  * checks did not run, and it waits for you to run setup again, send its output to the agent or stop.
  */
 export function sampleSetupItems(now: number): RawItem[] {
@@ -599,7 +589,8 @@ export function sampleSetupItems(now: number): RawItem[] {
         schemaVersion: 1,
         id: ITEM_IDS.setupFailed,
         kind: "task",
-        workflowId: workflows.quickFix.id,
+        workflowId: workflows.quickChange.id,
+        commitByItself: true,
         title: "Add order export endpoint",
         text: "Add GET /orders/export.csv to orders-api.",
         repoIds: ["orders-api"],
@@ -611,7 +602,7 @@ export function sampleSetupItems(now: number): RawItem[] {
           id: SETUP_DECISION_ID,
           askedAt: ago(now, 6),
           kind: "run_failure",
-          stepIndex: 1,
+          stepIndex: 0,
           question: "Setup failed, so the checks did not run. Run them again?",
           setupFailed: {
             when: "checks",
@@ -628,18 +619,19 @@ export function sampleSetupItems(now: number): RawItem[] {
             { id: "stop", label: "Stop" },
           ],
         },
-        steps: steps(workflows.quickFix, ["passed", "needs_you"], { 0: "2 files changed", 1: "waits for you" }).map((step, index) =>
-          index === 1
-            ? { ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, checks: [], setup: { command: "pnpm install --frozen-lockfile", passed: false, exitCode: 1 } }] }
-            : { ...step, attempts: [{ attempt: 1, result: "passed", checks: [] }] },
-        ),
+        steps: autoSteps(["needs_you"], { 0: "waits for you" }).map((step) => ({
+          ...step,
+          runs: 1,
+          maxAttempts: 3,
+          attempts: [{ attempt: 1, checks: [], setup: { command: "pnpm install --frozen-lockfile", passed: false, exitCode: 1 } }],
+        })),
       },
       now,
     ),
   ];
 }
 
-/** A done Quick fix task with a commit on its branch, its checks passed, and the change and risk the engine would rate for it. */
+/** A done Quick change task (Commit by itself on) with a commit on its branch, its checks passed, and the change and risk the engine would rate for it. */
 function changedItem(now: number, n: number, id: string, repo: string, minutesAgo: number, fields: { title: string; text: string; headline: string; change: object; risk: object }): RawItem {
   const commit = `${n}${"f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39"}`.slice(0, 40);
   return withTimes(
@@ -647,7 +639,8 @@ function changedItem(now: number, n: number, id: string, repo: string, minutesAg
       schemaVersion: 1,
       id,
       kind: "task",
-      workflowId: workflows.quickFix.id,
+      workflowId: workflows.quickChange.id,
+      commitByItself: true,
       title: fields.title,
       text: fields.text,
       repoIds: [repo],
@@ -655,14 +648,14 @@ function changedItem(now: number, n: number, id: string, repo: string, minutesAg
       state: "done",
       createdAt: ago(now, minutesAgo),
       cardLine: `commit ${commit.slice(0, 7)} · tokama/000000${n}`,
-      steps: steps(workflows.quickFix, ["passed", "passed"]).map((step, index) => ({
+      steps: autoSteps(["passed"]).map((step) => ({
         ...step,
         attempts: [
           {
             attempt: 1,
             result: "passed",
-            checks: index === 0 ? [] : ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => ({ command, passed: true, exitCode: 0 })),
-            ...(index === 0 && { said: { source: "headline", headline: fields.headline, points: [], morePoints: 0, bodyBytes: 90 } }),
+            checks: ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => ({ command, passed: true, exitCode: 0 })),
+            said: { source: "headline", headline: fields.headline, points: [], morePoints: 0, bodyBytes: 90 },
           },
         ],
       })),
@@ -776,7 +769,8 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.verifying,
       kind: "task",
-      workflowId: workflows.quickFix.id,
+      workflowId: workflows.quickChange.id,
+      commitByItself: true,
       title: "Fix rounding in invoice totals",
       text: "Invoice totals are off by one cent for some multi-currency orders.",
       repoIds: ["orders-api"],
@@ -784,7 +778,8 @@ function rawItems(now: number): RawItem[] {
       state: "running",
       createdAt: ago(now, 23),
       cardLine: "pnpm test · 212 of 340",
-      steps: steps(workflows.quickFix, ["passed", "running"], { 0: "2 files changed", 1: "runs pnpm test" }),
+      // The agent finished and Tokama runs the checks: no agent works on the step now.
+      steps: autoSteps(["running"], { 0: "runs pnpm test" }).map((step) => ({ ...step, agentId: undefined })),
     },
     {
       ...base,
@@ -822,7 +817,8 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.finished,
       kind: "task",
-      workflowId: workflows.quickFix.id,
+      workflowId: workflows.quickChange.id,
+      commitByItself: true,
       title: "Fix the null check in cart totals",
       text: "Cart totals crash when a line has no price. Fix the null check.",
       repoIds: ["orders-api"],
@@ -830,16 +826,17 @@ function rawItems(now: number): RawItem[] {
       state: "done",
       createdAt: ago(now, 150),
       cardLine: "commit 3f2a9c1 · tokama/00000011",
-      steps: steps(workflows.quickFix, ["passed", "passed"]).map((step, index) => ({
+      steps: autoSteps(["passed"]).map((step) => ({
         ...step,
-        // This item's Fix ran on a cloud agent with the repo and diff, so its card has a "Sent out" line and Open PR is offered.
-        ...(index === 0 && { agentId: "architect", data: "repo-and-diff" }),
+        // This item's step ran on a cloud agent with the repo and diff, so its card has a "Sent out" line and Open PR is offered.
+        agentId: "architect",
+        data: "repo-and-diff",
         attempts: [
           {
             attempt: 1,
             result: "passed",
-            checks: index === 0 ? [] : ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => ({ command, passed: true, exitCode: 0 })),
-            ...(index === 0 && { said: SAID_WITH_POINTS }),
+            checks: ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => ({ command, passed: true, exitCode: 0 })),
+            said: SAID_WITH_POINTS,
           },
         ],
       })),
@@ -881,7 +878,8 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.failed,
       kind: "task",
-      workflowId: workflows.quickFix.id,
+      workflowId: workflows.quickChange.id,
+      commitByItself: true,
       title: "Upgrade the Postgres driver in orders-api",
       text: "Upgrade the Postgres driver in orders-api to the next major version.",
       repoIds: ["orders-api"],
@@ -891,19 +889,21 @@ function rawItems(now: number): RawItem[] {
       cardLine: "checks failed 3 times",
       outcome: { kind: "failed", at: ago(now, 100) },
       onDisk: { worktree: { branch: "tokama/00000009", commits: 2, uncommittedFiles: 3 }, readCopies: [] },
-      steps: steps(workflows.quickFix, ["passed", "failed"], { 1: "pnpm test: 4 failing after 3 attempts" }).map((step, index) => ({
+      steps: autoSteps(["failed"], { 0: "pnpm test: 4 failing after 3 attempts" }).map((step) => ({
         ...step,
-        attempts: [1, 2, 3].map((attempt) =>
-          index === 0
-            ? { attempt, result: "passed", checks: [], ...(attempt === 3 && { stopped: [{ during: "agent", count: 2, names: ["java", "node"], at: ago(now, 124) }], outputCut: true }) }
-            : {
-                attempt,
-                result: "failed",
-                detail: "`pnpm test` exited 1.",
-                checks: [{ command: "pnpm test", passed: false, exitCode: 1 }, { command: "pnpm lint", passed: true, exitCode: 0 }],
-                ...(attempt === 3 && { stopped: [{ during: "check", command: "pnpm test", count: 1, names: ["java"], at: ago(now, 102) }] }),
-              },
-        ),
+        attempts: [1, 2, 3].map((attempt) => ({
+          attempt,
+          result: "failed",
+          detail: "`pnpm test` exited 1.",
+          checks: [{ command: "pnpm test", passed: false, exitCode: 1 }, { command: "pnpm lint", passed: true, exitCode: 0 }],
+          ...(attempt === 3 && {
+            stopped: [
+              { during: "agent", count: 2, names: ["java", "node"], at: ago(now, 124) },
+              { during: "check", command: "pnpm test", count: 1, names: ["java"], at: ago(now, 102) },
+            ],
+            outputCut: true,
+          }),
+        })),
       })),
     },
     {
@@ -1129,7 +1129,8 @@ function rawItems(now: number): RawItem[] {
       ...base,
       id: ITEM_IDS.flaky,
       kind: "task",
-      workflowId: workflows.quickFix.id,
+      workflowId: workflows.quickChange.id,
+      commitByItself: true,
       title: "Flaky inventory sync test",
       text: "InventorySyncTest fails about one run in ten on CI.",
       repoIds: ["inventory-service"],
@@ -1137,7 +1138,7 @@ function rawItems(now: number): RawItem[] {
       state: "running",
       createdAt: ago(now, 6),
       cardLine: "attempt 2 of 3",
-      steps: steps(workflows.quickFix, ["running"], { 0: "waits for Local builder on Ollama" }),
+      steps: autoSteps(["running"], { 0: "waits for Local builder on Ollama" }),
     },
     // A plan whose agent wrote a headline and none of the choice, reach and risk lines: the card says so.
     {
@@ -1466,7 +1467,7 @@ export const dependencyDiff = {
 
 const HISTORY_WORK = ["Tidy the logs", "Add a health check", "Rename the status enum", "Pin the Node version", "Speed up the build", "Fix a flaky test", "Drop an unused flag", "Retry the webhook"];
 const HISTORY_REPOS = ["orders-api", "checkout-web", "inventory-service"];
-const HISTORY_WORKFLOWS = [workflows.quickFix, workflows.quickChange, workflows.planAndBuild];
+const HISTORY_WORKFLOWS = [workflows.quickChange, workflows.planAndBuild];
 
 /**
  * A long history for trying the work list: `count` finished items, a few on each local day from

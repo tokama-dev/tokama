@@ -3,13 +3,11 @@
 // in, rows come out; nothing here reads the clock or the screen. Text comes from words.ts, and
 // whatever the engine wrote is carried as plain text, never as markup.
 import type { AiCliId, CliHealth, Health, RepoSummary, WorkflowSummary } from "@tokama/core";
-import { noChecks, QUICK_CHANGE_ID, type ToolProblem, toolProblems } from "../newwork/needs.js";
+import { QUICK_CHANGE_ID, type ToolProblem, toolProblems } from "../newwork/needs.js";
 import { type Mark, markOf } from "../ui/status.js";
 import { COMMANDS, LINKS, SAMPLE_TASK, TEXT, TITLES, WORDS } from "./words.js";
 
-export const QUICK_FIX_ID = "builtin/quick-fix";
-
-export type RowId = "ai-cli" | "git" | "repo" | "quick-fix";
+export type RowId = "ai-cli" | "git" | "repo" | "quick-change";
 
 /** One piece of the line under a row's title. */
 export type Part =
@@ -22,7 +20,7 @@ export type Part =
   /** A link to the product site, opened in the browser. */
   | { readonly link: { readonly text: string; readonly href: string } }
   /** A link that does something in the app. */
-  | { readonly act: { readonly text: string; readonly id: "edit-repo" | "open-privacy" } };
+  | { readonly act: { readonly text: string; readonly id: "open-privacy" } };
 
 export type Action =
   | { readonly kind: "link"; readonly label: string; readonly href: string }
@@ -199,41 +197,32 @@ function repoRow(input: ChecklistInput): Row {
   return row("repo", TITLES.repo, READY, WORDS.added, { detail });
 }
 
-function quickFixRow(input: ChecklistInput, ready: boolean): Row {
-  const title = TITLES.quickFix;
+function quickChangeRow(input: ChecklistInput, ready: boolean): Row {
+  const title = TITLES.quickChange;
   if (input.started) {
     const first = input.firstItem;
     const detail: Part[] = first === undefined ? [TEXT.quickFirstRun] : [{ quote: first.text }, ...(first.repoId === undefined ? [] : [` on ${first.repoId}`]), ` ${TEXT.quickFirstRunAfter}`];
-    return row("quick-fix", title, READY, WORDS.done, { detail });
+    return row("quick-change", title, READY, WORDS.done, { detail });
   }
   const repo = input.repos[0];
   if (!ready || repo === undefined) {
-    return row("quick-fix", title, TODO, WORDS.todo, { detail: [TEXT.quickLocked], action: { kind: "start", label: TEXT.quickStart, locked: true } });
+    return row("quick-change", title, TODO, WORDS.todo, { detail: [TEXT.quickLocked], action: { kind: "start", label: TEXT.quickStart, locked: true } });
   }
-  const quickFix = input.workflows.find((workflow) => workflow.id === QUICK_FIX_ID);
+  const quickChange = input.workflows.find((workflow) => workflow.id === QUICK_CHANGE_ID);
   // Nothing switches by itself: with only Codex CLI ready, the built-in agents still run on Claude Code, and this says so.
-  const missing = quickFix === undefined ? [] : toolProblems(quickFix);
+  const missing = quickChange === undefined ? [] : toolProblems(quickChange);
   if (missing.length > 0) {
-    return row("quick-fix", title, TODO, WORDS.todo, { toolProblems: missing.map((problem) => ({ ...problem, text: `${problem.text} ${TEXT.quickToolMissing}` })), action: { kind: "start", label: TEXT.quickStart, locked: true } });
+    return row("quick-change", title, TODO, WORDS.todo, { toolProblems: missing.map((problem) => ({ ...problem, text: `${problem.text} ${TEXT.quickToolMissing}` })), action: { kind: "start", label: TEXT.quickStart, locked: true } });
   }
-  const blocked = noChecks(quickFix, input.repos, [repo.id], input.workflows);
-  if (blocked !== undefined) {
-    const change = blocked.instead;
-    const addCheck: Part = { act: { text: TEXT.quickAddCheck, id: "edit-repo" } };
-    return row("quick-fix", title, TODO, WORDS.todo, {
-      detail: [`${TEXT.quickNoChecksBefore} ${repo.id} ${TEXT.quickNoChecksAfter} `, addCheck, ` ${TEXT.quickNoChecksEnd}`],
-      ...(change !== undefined && { action: { kind: "start", label: TEXT.quickChange, locked: false, prefill: { workflowId: QUICK_CHANGE_ID, repoId: repo.id, text: SAMPLE_TASK } } }),
-    });
-  }
-  return row("quick-fix", title, TODO, WORDS.todo, {
+  return row("quick-change", title, TODO, WORDS.todo, {
     detail: [`${TEXT.quickReady} `, { quote: SAMPLE_TASK }, `. ${TEXT.quickReadyAfter}`],
-    action: { kind: "start", label: TEXT.quickStart, locked: false, prefill: { ...(quickFix !== undefined && { workflowId: QUICK_FIX_ID }), repoId: repo.id, text: SAMPLE_TASK } },
+    action: { kind: "start", label: TEXT.quickStart, locked: false, prefill: { ...(quickChange !== undefined && { workflowId: QUICK_CHANGE_ID }), repoId: repo.id, text: SAMPLE_TASK } },
   });
 }
 
 export function checklist(input: ChecklistInput): Checklist {
   const first = [aiCliRow(input), gitRow(input), repoRow(input)];
-  const rows = [...first, quickFixRow(input, first.every((entry) => entry.done))];
+  const rows = [...first, quickChangeRow(input, first.every((entry) => entry.done))];
   const doneCount = rows.filter((entry) => entry.done).length;
   return { rows, doneCount, next: rows.find((entry) => !entry.done)?.id, subtitle: doneCount === rows.length ? TEXT.allDone : TEXT.intro };
 }

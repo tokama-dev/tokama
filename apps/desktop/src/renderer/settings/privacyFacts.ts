@@ -202,7 +202,7 @@ export const FULL_LIST = {
   ],
   keptOutLabel: "How names are kept out",
   keptOut: [
-    "A workflow that ships with Tokama is sent by its name and version, for example `quick-fix` 3.",
+    "A workflow that ships with Tokama is sent by its name and version, for example `quick-change` 3.",
     "A workflow of your own is sent as a short code made from it on this computer. The code cannot be turned back into the workflow, and its name and text are not sent.",
     "An item is sent as a short code too, so its runs can be put together. No title.",
     "A model you named yourself on a local AI is sent as “custom”.",

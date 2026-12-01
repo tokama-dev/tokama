@@ -61,6 +61,18 @@ describe("Card marks", () => {
   });
 });
 
+describe("Card top line", () => {
+  const top = (item: ItemRecord): string | undefined => {
+    act(() => root.render(<Card item={item} agents={[]} selected={false} onSelect={() => undefined} now={60_000} />));
+    return container.querySelector(".card-privacy")?.textContent ?? undefined;
+  };
+
+  it("says that an item started with Commit by itself commits by itself, and says nothing for one that asks", () => {
+    expect(top(done({ commitByItself: true }))).toContain("commits by itself");
+    expect(top(done())).not.toContain("commits by itself");
+  });
+});
+
 describe("Card line", () => {
   it("shows the facts, not the commit, on a done card before any finish action", () => {
     expect(line(done())).toBe("checks 1/1");

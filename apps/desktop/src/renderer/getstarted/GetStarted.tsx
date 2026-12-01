@@ -22,7 +22,7 @@ export interface GetStartedProps {
   readonly checking: boolean;
   readonly onCheckAgain: () => void;
   readonly onAddRepo: () => void;
-  /** Start a Quick fix: opens New work with this filled in. */
+  /** Start a Quick change: opens New work with this filled in. */
   readonly onStart: (prefill: Prefill) => void;
   readonly onAct: (id: PartAction) => void;
   /** Opens an agent in Settings › Agents: where a missing tool is changed. */

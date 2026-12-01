@@ -47,7 +47,7 @@ describe("GetStarted", () => {
     expect($("section")?.getAttribute("aria-label")).toBe("Get started");
     expect(text(".gs-title")).toBe("Get started");
     expect(text(".gs-count")).toBe("1 of 4 done");
-    expect($$(".gs-row").map((el) => el.getAttribute("data-row"))).toEqual(["ai-cli", "git", "repo", "quick-fix"]);
+    expect($$(".gs-row").map((el) => el.getAttribute("data-row"))).toEqual(["ai-cli", "git", "repo", "quick-change"]);
     expect(text(".gs-note")).toContain("Agents work in their own worktree, with your access.");
   });
 
@@ -64,35 +64,35 @@ describe("GetStarted", () => {
     show({ repos: [] });
     expect($$(".gs .btn-primary").map((el) => el.textContent)).toEqual(["Add repo"]);
     show({});
-    expect($$(".gs .btn-primary").map((el) => el.textContent)).toEqual(["Start a Quick fix"]);
+    expect($$(".gs .btn-primary").map((el) => el.textContent)).toEqual(["Start a Quick change"]);
     show({ started: true });
     expect($$(".gs .btn-primary")).toHaveLength(0);
   });
 
-  it("says in step 4 that the Quick fix agent's tool is missing, with the way out, and opens that agent from Change in Settings", () => {
-    const quickFix = { id: "builtin/quick-fix", name: "Quick fix", steps: [{ name: "Fix", agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code" }, agentTool: { cliId: "claude-code", state: "not_installed" } }] };
+  it("says in step 4 that the Quick change agent's tool is missing, with the way out, and opens that agent from Change in Settings", () => {
+    const quickChange = { id: "builtin/quick-change", name: "Quick change", steps: [{ name: "Change", agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code" }, agentTool: { cliId: "claude-code", state: "not_installed" } }] };
     const onOpenAgent = vi.fn();
-    show({ workflows: [quickFix] as never }, { onOpenAgent });
-    const line = row("quick-fix").querySelector(".gs-tool-problem");
-    expect(line?.textContent?.replace(/\s+/g, " ").trim()).toBe("✕Builder runs on Claude Code, which is not installed. Quick fix can’t start yet. Change in Settings › Agents How to install Claude Code ↗");
+    show({ workflows: [quickChange] as never }, { onOpenAgent });
+    const line = row("quick-change").querySelector(".gs-tool-problem");
+    expect(line?.textContent?.replace(/\s+/g, " ").trim()).toBe("✕Builder runs on Claude Code, which is not installed. Quick change can’t start yet. Change in Settings › Agents How to install Claude Code ↗");
     expect(line?.querySelector("a")?.getAttribute("href")).toBe("https://tokama.dev/docs/install-claude-code");
-    expect((row("quick-fix").querySelector(".gs-action") as HTMLButtonElement).disabled).toBe(true);
+    expect((row("quick-change").querySelector(".gs-action") as HTMLButtonElement).disabled).toBe(true);
     act(() => (line?.querySelector("button") as HTMLElement).click());
     expect(onOpenAgent).toHaveBeenCalledWith({ id: "builder", owner: "builtin", repoId: undefined });
   });
 
-  it("keeps Start a Quick fix off until steps 1 to 3 are done", () => {
+  it("keeps Start a Quick change off until steps 1 to 3 are done", () => {
     show({ health: NOT_INSTALLED });
-    const start = row("quick-fix").querySelector("button")!;
-    expect([start.textContent, start.disabled]).toEqual(["Start a Quick fix", true]);
+    const start = row("quick-change").querySelector("button")!;
+    expect([start.textContent, start.disabled]).toEqual(["Start a Quick change", true]);
   });
 
-  it("calls Add repo, Start a Quick fix with what to fill in, and Check again", async () => {
+  it("calls Add repo, Start a Quick change with what to fill in, and Check again", async () => {
     const on = show({ repos: [] });
     await click(row("repo").querySelector("button"));
     expect(on.onAddRepo).toHaveBeenCalledOnce();
     const ready = show({ workflows: [] });
-    await click(row("quick-fix").querySelector("button"));
+    await click(row("quick-change").querySelector("button"));
     expect(ready.onStart).toHaveBeenCalledWith({ repoId: "orders-api", text: "Fix typos and unclear sentences in README.md" });
     await click($(".gs-head-links button"));
     expect(ready.onCheckAgain).toHaveBeenCalledOnce();
@@ -185,29 +185,24 @@ describe("GetStarted", () => {
   it("names the repo's checks as code, and a first run in a quote", () => {
     show({ started: true, firstItem: { text: "Fix typos", repoId: "orders-api" } });
     expect(row("repo").querySelector("code")?.textContent).toBe("~/code/orders-api");
-    expect(row("quick-fix").querySelector("q")?.textContent).toBe("Fix typos");
+    expect(row("quick-change").querySelector("q")?.textContent).toBe("Fix typos");
     expect(text(".gs-intro")).toBe("Everything is set up. If a step breaks later, its row shows the fix.");
   });
 
-  it("opens Settings > Privacy from the safety note, and the repo dialog from add a check", async () => {
-    const quickFix = { id: "builtin/quick-fix", name: "Quick fix", steps: [{ name: "Run checks", checks: { from: "repo" } }] };
-    const quickChange = { id: "builtin/quick-change", name: "Quick change", steps: [{ name: "Fix" }] };
-    const on = show({ repos: [{ ...REPO, checks: [] } as unknown as RepoSummary], workflows: [quickFix, quickChange] as never });
+  it("opens Settings > Privacy from the safety note", async () => {
+    const on = show({});
     await click($(".gs-note button"));
     expect(on.onAct).toHaveBeenCalledWith("open-privacy");
-    await click($(".gs-detail .btn-link"));
-    expect(on.onAct).toHaveBeenLastCalledWith("edit-repo");
-    expect(row("quick-fix").querySelector(".gs-action")?.textContent).toBe("Start a Quick change");
   });
 });
 
 describe("SetupDoneLine", () => {
   it("says setup is done and where the list went, and closes with ✕", async () => {
     const onClose = vi.fn();
-    act(() => root.render(<SetupDoneLine workflow="Quick fix" onClose={onClose} />));
+    act(() => root.render(<SetupDoneLine workflow="Quick change" onClose={onClose} />));
     expect($("[role=status]")).not.toBeNull();
     expect(text(".gs-line-title")).toBe("Setup done");
-    expect(text(".gs-line-text")).toBe("Your first Quick fix is running. When it finishes, you choose: merge it, open a PR or discard it. This list is under Help › Get started.");
+    expect(text(".gs-line-text")).toBe("Your first Quick change is running. When it finishes, you choose: merge it, open a PR or discard it. This list is under Help › Get started.");
     await click($("button[aria-label=Close]"));
     expect(onClose).toHaveBeenCalledOnce();
   });

@@ -56,7 +56,7 @@ describe("WorkflowsPage", () => {
     expect($$(".tp-row").map((row) => [row.querySelector(".tp-row-name")?.textContent, row.querySelector(".tp-status")?.textContent, row.querySelector(".tp-row-place")?.textContent])).toEqual([
       ["Plan and build", "✓ valid", "orders-api/.tokama/workflows/plan-and-build.yaml"],
       ["flaky-test-fix.yaml", "✕ 2 problems", "checkout-web/.tokama/workflows/flaky-test-fix.yaml"],
-      ["Quick fix", "✓ valid", "built-in"],
+      ["Quick change", "✓ valid", "built-in"],
     ]);
     expect($$(".tp-row .tpl-icon")).toHaveLength(3);
     expect($(".tp-list-foot")?.textContent).toContain("3 workflows from 2 repos and built-in.");

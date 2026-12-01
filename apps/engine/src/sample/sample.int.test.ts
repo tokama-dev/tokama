@@ -94,7 +94,7 @@ describe("fake engine mode", () => {
       "Azure · prod",
       "Grafana · prod",
     ]);
-    expect(setup.workflows.length).toBe(7);
+    expect(setup.workflows.length).toBe(6);
 
     // Every workflow step names a known agent, or none for checks run by Tokama.
     const agentIds = new Set(setup.agents.map((agent) => agent.id));
@@ -108,7 +108,6 @@ describe("fake engine mode", () => {
       "builtin/emergency-investigator/fire/rose",
       "builtin/db-slow-query/database/clay",
       "builtin/plan-and-build/hammer/sky",
-      "builtin/quick-fix/wrench/moss",
       "builtin/quick-change/bolt/rose",
       "builtin/review-only/eye/slate",
       "builtin/ask/circle-question/sand",
@@ -126,7 +125,7 @@ describe("fake engine mode", () => {
     const { client } = await sampleEngine();
     const items = await board(client);
 
-    expect(new Set(items.map(itemStage))).toEqual(new Set(["queued", "working", "verifying", "review", "done"]));
+    expect(new Set(items.map(itemStage))).toEqual(new Set(["queued", "working", "review", "done"]));
     expect(new Set(items.map((entry) => entry.kind))).toEqual(new Set(["task", "investigation"]));
     expect(new Set(items.map((entry) => entry.privacy))).toEqual(new Set(["local_only", "local_and_cloud"]));
     expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.planNoLines, ITEM_IDS.setupFailed]);
@@ -159,15 +158,16 @@ describe("fake engine mode", () => {
       { connectionId: "postgres-prod", access: "read-only" },
     ]);
     const verifying = await item(client, ITEM_IDS.verifying);
-    expect(verifying.steps[1]).toMatchObject({ name: "Run checks", state: "running", detail: "runs pnpm test" });
-    expect(verifying.steps[1]?.agentId).toBeUndefined();
+    expect(verifying).toMatchObject({ workflowId: "builtin/quick-change", commitByItself: true });
+    expect(verifying.steps[0]).toMatchObject({ name: "Change", doneWhen: "checks pass", state: "running", detail: "runs pnpm test" });
+    expect(verifying.steps[0]?.agentId).toBeUndefined();
   });
 
   it("start_item creates a queued item from the workflow and emits it", async () => {
     const { client, next } = await sampleEngine();
     const reply = await client.command({
       type: "start_item",
-      workflowId: "builtin/quick-fix",
+      workflowId: "builtin/quick-change",
       repoIds: ["checkout-web"],
       text: "\n  Cart badge shows a stale count  \nafter removing an item on mobile.",
     });
@@ -179,20 +179,27 @@ describe("fake engine mode", () => {
     expect(update.item).toMatchObject({
       id: itemId,
       kind: "task",
-      workflowId: "builtin/quick-fix",
+      workflowId: "builtin/quick-change",
       title: "Cart badge shows a stale count",
       repoIds: ["checkout-web"],
       privacy: "local_only",
       state: "queued",
       createdAt: NOW,
-      cardLine: "queued · 2 steps",
+      cardLine: "queued · 1 steps",
     });
-    expect(update.item.steps.map((step) => [step.name, step.state, step.agentId])).toEqual([
-      ["Fix", "pending", "local-builder"],
-      ["Run checks", "pending", undefined],
-    ]);
+    expect(update.item).not.toHaveProperty("commitByItself");
+    expect(update.item.steps.map((step) => [step.name, step.state, step.agentId])).toEqual([["Change", "pending", "local-builder"]]);
     expect(await item(client, itemId)).toEqual(update.item);
     expect((await board(client)).some((entry) => entry.id === itemId)).toBe(true);
+  });
+
+  it("start_item keeps Commit by itself on the item, and refuses it for a workflow that does not offer it", async () => {
+    const { client, next } = await sampleEngine();
+    const on = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["checkout-web"], text: "Tidy the cart badge", options: { commitByItself: true } });
+    if (!on.ok) throw new Error(on.error.message);
+    expect((await next()).item).toMatchObject({ id: on.data.itemId, commitByItself: true });
+    const refused = await client.command({ type: "start_item", workflowId: "builtin/plan-and-build", repoIds: ["checkout-web"], text: "Tidy the cart badge", options: { commitByItself: true } });
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request" } });
   });
 
   it("start_item refuses unknown workflows and repos, and a task without repos, with no event", async () => {
@@ -305,25 +312,25 @@ describe("fake engine mode", () => {
     expect(waiting.cardLine).toBe("Setup failed, checks not run: pnpm install --frozen-lockfile · exit 1");
     expect(waiting.decision).toMatchObject({
       kind: "run_failure",
-      stepIndex: 1,
+      stepIndex: 0,
       question: "Setup failed, so the checks did not run. Run them again?",
       setupFailed: { when: "checks", command: "pnpm install --frozen-lockfile", ended: "failed", exitCode: 1, checksNotRun: 3 },
       choices: [{ id: "rerun_setup" }, { id: "send_to_agent" }, { id: "stop" }],
     });
-    expect(waiting.steps[1]!.attempts?.[0]).toMatchObject({ checks: [], setup: { passed: false, exitCode: 1 } });
-    const checks = await client.query({ type: "attempt_checks", itemId: ITEM_IDS.setupFailed, stepIndex: 1, attempt: 1 });
+    expect(waiting.steps[0]!.attempts?.[0]).toMatchObject({ checks: [], setup: { passed: false, exitCode: 1 } });
+    const checks = await client.query({ type: "attempt_checks", itemId: ITEM_IDS.setupFailed, stepIndex: 0, attempt: 1 });
     if (!checks.ok) throw new Error(checks.error.message);
     expect(checks.data.setup).toMatchObject({ command: "pnpm install --frozen-lockfile", state: "failed", exitCode: 1, durationMs: 12_000 });
     expect(checks.data.setup?.output?.text).toContain("ERR_PNPM_OUTDATED_LOCKFILE");
     expect(checks.data.checks.map((check) => [check.command, check.state])).toEqual([["pnpm test", "not_run"], ["pnpm lint", "not_run"], ["pnpm typecheck", "not_run"]]);
     // Run setup and checks again runs the step again.
     expect(await client.command({ type: "resolve_decision", itemId: ITEM_IDS.setupFailed, decisionId: SETUP_DECISION_ID, choice: "rerun_setup" })).toMatchObject({ ok: true });
-    expect((await item(client, ITEM_IDS.setupFailed)).steps[1]).toMatchObject({ state: "running" });
+    expect((await item(client, ITEM_IDS.setupFailed)).steps[0]).toMatchObject({ state: "running" });
   });
 
   it("serves the failed item's checks and transcripts as cleaned, cut text, and no file to open", async () => {
     const { client } = await sampleEngine();
-    const checks = await client.query({ type: "attempt_checks", itemId: ITEM_IDS.failed, stepIndex: 1, attempt: 1 });
+    const checks = await client.query({ type: "attempt_checks", itemId: ITEM_IDS.failed, stepIndex: 0, attempt: 1 });
     if (!checks.ok) throw new Error(checks.error.message);
     expect(checks.data.checks.map((check) => [check.command, check.state, check.exitCode, check.durationMs, check.output?.truncated])).toEqual([
       ["pnpm test", "failed", 1, null, true],
@@ -336,8 +343,8 @@ describe("fake engine mode", () => {
     expect(output.text).not.toContain("\u001b");
     expect(output.text).toContain('"<script>alert(1)</script>"');
     expect(checks.data.checks[0]!.summary).toBe("6 failing · 406 passed");
-    expect(await client.query({ type: "attempt_checks", itemId: ITEM_IDS.failed, stepIndex: 1, attempt: 2 })).toMatchObject({ ok: true, data: { checks: [{ durationMs: 118_000 }, { durationMs: 14_000 }] } });
-    expect(await client.query({ type: "attempt_checks", itemId: ITEM_IDS.failed, stepIndex: 1, attempt: 4 })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(await client.query({ type: "attempt_checks", itemId: ITEM_IDS.failed, stepIndex: 0, attempt: 2 })).toMatchObject({ ok: true, data: { checks: [{ durationMs: 118_000 }, { durationMs: 14_000 }] } });
+    expect(await client.query({ type: "attempt_checks", itemId: ITEM_IDS.failed, stepIndex: 0, attempt: 4 })).toMatchObject({ ok: false, error: { code: "not_found" } });
 
     const log = await client.query({ type: "attempt_log", itemId: ITEM_IDS.failed, stepIndex: 0, attempt: 1 });
     if (!log.ok) throw new Error(log.error.message);
@@ -525,11 +532,11 @@ describe("fake engine mode", () => {
     expect(restarted.item.steps.map((step) => step.state)).toEqual(["running", "pending", "pending", "pending"]);
 
     // A started item runs through its steps to done.
-    const started = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["inventory-service"], text: "Fix it" });
+    const started = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["inventory-service"], text: "Fix it" });
     if (!started.ok) throw new Error(started.error.message);
     const { itemId } = started.data;
     expect(await next()).toMatchObject({ item: { id: itemId, state: "queued" } });
-    for (const state of ["running", "running", "done"]) {
+    for (const state of ["running", "done"]) {
       clock.advance(SAMPLE_TICK_MS);
       await waitFor(() => updates.some((update) => update.item.id === itemId && update.item.state === state), 5_000, state);
       expect((await item(client, itemId)).state).toBe(state);
@@ -539,7 +546,7 @@ describe("fake engine mode", () => {
     clock.advance(50 * SAMPLE_TICK_MS);
     for (let tick = 0; tick < 4; tick++) {
       clock.advance(SAMPLE_TICK_MS);
-      expect(new Set((await board(client)).map(itemStage))).toEqual(new Set(["queued", "working", "verifying", "review", "done"]));
+      expect(new Set((await board(client)).map(itemStage))).toEqual(new Set(["queued", "working", "review", "done"]));
     }
     expect(await item(client, ITEM_IDS.needsYou)).toEqual(needsYou);
   });
@@ -615,7 +622,7 @@ describe("fake engine mode", () => {
     };
     expect(await suggest("Slow query on order_items at peak")).toBe("builtin/db-slow-query");
     expect(await suggest("Alert: 5xx on checkout")).toBe("builtin/emergency-investigator");
-    expect(await suggest("Fix the rounding in invoice totals")).toBe("builtin/quick-fix");
+    expect(await suggest("Change the rounding in invoice totals")).toBe("builtin/quick-change");
     expect(await suggest("Please review my branch")).toBe("builtin/review-only");
   });
 });

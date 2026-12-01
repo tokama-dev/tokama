@@ -24,9 +24,13 @@ export interface StepAttempt {
  * The steps that run checks, by index: those the workflow gives checks, and any step that
  * recorded one (the setup may not know the workflow any more).
  */
-export function checkSteps(item: Pick<ItemRecord, "workflowId" | "steps">, setup: Setup | undefined): number[] {
+export function checkSteps(item: Pick<ItemRecord, "workflowId" | "steps" | "commitByItself">, setup: Setup | undefined): number[] {
   const workflow = setup?.workflows.find((candidate) => candidate.id === item.workflowId);
-  return item.steps.flatMap((step, index) => (workflow?.steps[index]?.checks !== undefined || (step.attempts ?? []).some((a) => a.checks.length > 0) ? [index] : []));
+  // With "Commit by itself" on, the last step waits for the repo's checks, though the workflow's own step lists none.
+  const lastChecked = item.commitByItself === true ? item.steps.length - 1 : -1;
+  return item.steps.flatMap((step, index) =>
+    workflow?.steps[index]?.checks !== undefined || index === lastChecked || (step.attempts ?? []).some((a) => a.checks.length > 0 || a.setup !== undefined) ? [index] : [],
+  );
 }
 
 /** The attempts of the given steps, in step order and oldest first. */

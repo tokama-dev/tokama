@@ -77,7 +77,7 @@ import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallR
 import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitSettings, summarizeChange } from "../integrity/index.js";
 import { countedAttempts, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, runsInCloud, type StepResults } from "../prompting/index.js";
-import { builtinWorkflowVersion } from "../workflows/index.js";
+import { builtinWorkflowVersion, offersCommitByItself, withCommitByItself } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
 import {
   changedFileCount,
@@ -186,6 +186,8 @@ export interface StartItemInput {
   readonly title?: string;
   /** The repos the item reads besides its own, each with the commit of its base branch fixed now. Only for a workflow that reads. */
   readonly reads?: readonly ReadRef[];
+  /** Commit when the checks pass, without asking. Only for a workflow that offers it; the item keeps the copy that waits for checks. */
+  readonly commitByItself?: boolean;
 }
 
 /** A step's output as the loop reads it: the reply's head, and the end of a cut one. */
@@ -1131,7 +1133,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const ctx = contextOf(item);
     if (isNext(ctx)) return ctx;
     const { workflow, repo } = ctx;
-    const unchecked = workflow.steps.find((step) => step.doneWhen === "checks pass" && checkCommands(ctx, step).length === 0);
+    // With "Commit by itself" on, the last step waits for the repo's checks; a repo that lists none is allowed there, and the step passes after the agent.
+    const bareLast = item.commitByItself === true ? workflow.steps.at(-1)?.id : undefined;
+    const unchecked = workflow.steps.find((step) => step.doneWhen === "checks pass" && step.id !== bareLast && checkCommands(ctx, step).length === 0);
     if (unchecked !== undefined) {
       return askRunFailure(item, `Step ${unchecked.name} runs the repo's checks, and repo ${repo.id} lists none. Add checks to the repo's settings, then check again.`, "Check again");
     }
@@ -2269,8 +2273,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         if (!folders.ok) return failure("invalid_request", folders.error);
         for (const read of reads) if (deps.repo(read.repoId) === undefined) return failure("read_repo_unknown", `No repo ${read.repoId}.`);
       }
+      if (input.commitByItself === true && !offersCommitByItself(input.workflow)) return failure("invalid_request", `${input.workflow.name} has no commit question to skip: its last step does not wait for you.`);
       const workflowVersion = input.workflow.source.kind === "builtin" ? builtinWorkflowVersion(input.workflow.id) : undefined;
-      const created = store.create({ workflow: input.workflow, ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
+      const created = store.create({ workflow: input.commitByItself === true ? withCommitByItself(input.workflow) : input.workflow, ...(input.commitByItself === true && { commitByItself: true }), ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
       if (!created.ok) return failure("invalid_request", created.error.message);
       void drive(created.value.id, { kind: "begin" });
       return ok(created.value.id);

@@ -91,12 +91,6 @@ const FLOWS: readonly Flow[] = [
     steps: [{ id: "change", name: "Change", agentId: "local-builder", doneWhen: "you approve", cliId: "claude-code", pool: [[SONNET, 31], [HAIKU, 9]] }],
   },
   {
-    workflowId: "builtin/quick-fix",
-    titles: ["Flaky inventory sync test", "Typo in the refund email", "Wrong currency on the cart total"],
-    items: 20,
-    steps: [{ id: "fix", name: "Fix", agentId: "local-builder", doneWhen: "agent finishes", cliId: "ollama", pool: only(LOCAL, 20) }],
-  },
-  {
     workflowId: "builtin/emergency-investigator",
     titles: ["Orders API returns 500 after deploy", "Checkout latency spike", "Payment webhook timeouts", "Inventory sync stalls at night"],
     items: 14,

@@ -285,21 +285,25 @@ flow("reconnects after the engine restarts and loads its state again", async ({ 
   expect(await drawer(page).locator(".needs-you").count(), "the open drawer follows").toBe(1);
 });
 
-flow("Quick change: New work offers it for a repo with no checks; the drawer shows the diff; Request changes sends a note", async ({ page, screenshot }) => {
-  // Quick fix runs the repo's checks, and inventory-service lists none. A click opens New work:
+flow("Quick change: New work offers the Commit by itself switch, off, and says a repo has no checks; the drawer shows the diff; Request changes sends a note", async ({ page, screenshot }) => {
+  // inventory-service lists no checks. A click opens New work:
   // the shortcut has its own flow, and a fresh window may not have keyboard focus yet.
   await page.locator("textarea.np-text").click();
   await page.locator("textarea.np-text").fill("Add the warehouse id to the sync log");
   await page.locator(".np-trigger", { hasText: "Workflow" }).click();
-  await page.getByRole("option", { name: /^Quick fix/ }).click();
+  await page.getByRole("option", { name: /^Quick change/ }).click();
   await page.locator(".np-trigger", { hasText: "Repos" }).click();
   await page.getByRole("option", { name: /inventory-service/ }).click();
   await page.keyboard.press("Escape");
-  await expect.poll(() => page.locator(".np-reason").innerText(), { message: "why Quick fix can't run" }).toContain("inventory-service lists none");
-  expect(await page.locator(".np-start").isDisabled()).toBe(true);
-  await screenshot("11-new-work-no-checks");
-  await page.locator(".np-suggest").getByRole("button", { name: "Use Quick change" }).click();
+  const commitSwitch = page.getByRole("switch", { name: "Commit by itself when the checks pass" });
+  await commitSwitch.waitFor();
+  expect(await commitSwitch.getAttribute("aria-checked"), "the switch is off by default").toBe("false");
+  expect(await page.locator(".np-commit").innerText()).toContain("inventory-service has no checks");
   await page.locator(".np-start:not([disabled])").waitFor();
+  await screenshot("11-new-work-commit-switch-off");
+  await commitSwitch.click();
+  expect(await commitSwitch.getAttribute("aria-checked")).toBe("true");
+  await screenshot("11-new-work-commit-switch-on");
   await page.keyboard.press("Escape");
 
   // On Needs you, the row lists the changed files; Review the diff opens the drawer on its Diff tab.
@@ -334,4 +338,25 @@ flow("Quick change: New work offers it for a repo with no checks; the drawer sho
   await note.waitFor({ state: "detached" });
   await expect.poll(() => drawer(page).locator(".after").innerText(), { message: "the step runs again with the note" }).toContain('Your note: "Leave the metrics line out."');
   expect(await drawer(page).locator(".after-head").innerText()).toContain("Local builder is making your changes · run 2 of 3");
+});
+
+flow("Quick change started with Commit by itself on: the item's drawer says it commits by itself, in the header and on its last step", async ({ page }) => {
+  const TITLE = "Tidy the checkout badge";
+  await page.locator("textarea.np-text").click();
+  await page.locator("textarea.np-text").fill(TITLE);
+  await page.locator(".np-trigger", { hasText: "Workflow" }).click();
+  await page.getByRole("option", { name: /^Quick change/ }).click();
+  await page.locator(".np-trigger", { hasText: "Repos" }).click();
+  await page.getByRole("option", { name: /inventory-service/ }).click();
+  await page.keyboard.press("Escape");
+  const commitSwitch = page.getByRole("switch", { name: "Commit by itself when the checks pass" });
+  await commitSwitch.click();
+  expect(await commitSwitch.getAttribute("aria-checked")).toBe("true");
+  await page.locator(".np-start:not([disabled])").click();
+  await row(page, TITLE).waitFor();
+  // The new item's drawer opens by itself.
+  await drawer(page).getByRole("heading", { name: TITLE }).waitFor();
+  await expect.poll(() => drawer(page).locator(".drawer-kind").innerText(), { message: "the drawer header" }).toContain("commits by itself");
+  await drawer(page).getByRole("tab", { name: "Steps" }).click();
+  await expect.poll(() => drawer(page).locator(".step").last().locator(".step-commit").innerText(), { message: "the last step's row" }).toContain("commits by itself");
 });

@@ -69,16 +69,16 @@ flow("shows a done item's step, attempt and total times, with the time it waited
   // so the range takes in the week, and the time shows as a time of day or as a date.
   await page.locator(".range").selectOption("7d");
   const time = row(page, DONE).locator(".pl-time");
-  await expect.poll(() => time.innerText()).toMatch(/^(\d\d:\d\d|\d{1,2} [A-Z][a-z]{2}) · 7 m$/);
+  await expect.poll(() => time.innerText()).toMatch(/^(\d\d:\d\d|\d{1,2} [A-Z][a-z]{2}) · 4 m$/);
   await openRow(page, DONE);
   // A done item opens on Output; the times are on the Steps tab.
   await drawer(page).getByRole("tab", { name: "Steps" }).click();
   const fix = drawer(page).locator(".step").first();
   // The sample's times are fixed offsets, so the durations are exact at any hour.
   await expect.poll(() => fix.locator(".step-detail").innerText()).toMatch(/· 4 m 12 s · waited 6 m for you$/);
-  expect(await fix.locator(".step-attempt .mono").first().innerText()).toMatch(/^✓\s*attempt 1 · passed · 4 m 12 s$/);
+  expect(await fix.locator(".step-attempt .mono").first().innerText()).toMatch(/^✓\s*attempt 1 · passed · 3 check commands passed · 4 m 12 s$/);
   const steps = drawer(page).locator(".track-step");
-  expect(await steps.count()).toBe(2);
+  expect(await steps.count()).toBe(1);
   for (const step of await steps.all()) expect(await step.innerText()).toContain("✓");
   expect(await drawer(page).locator("[data-breathe='true']").count()).toBe(0);
 });

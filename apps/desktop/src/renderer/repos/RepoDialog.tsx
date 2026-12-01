@@ -61,7 +61,7 @@ const TEXT = {
   failed: (message: string) => `Could not add it: ${message}`,
   saveFailed: (message: string) => `Could not save it: ${message}`,
   noChecks: "No checks found in this folder.",
-  noChecksWhy: "Tokama runs these after each change. Quick fix needs at least one. Workflows where you approve the change, like Quick change, work without checks.",
+  noChecksWhy: "Tokama runs these after each change. Plan and build needs at least one. Quick change works without checks: you approve the change, or it commits right after the builder.",
   fromPackageMain: (file: string) => `${file} is the "main" in package.json`,
   setUpGit: "Set up git and add",
   firstCommit: "Make a first commit and add",

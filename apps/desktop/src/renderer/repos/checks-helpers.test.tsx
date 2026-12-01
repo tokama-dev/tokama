@@ -452,7 +452,7 @@ describe("Try checks", () => {
     expect(text()).toContain("1 of 3 check commands failed");
     expect(text()).toContain("Failed, exit 1");
     expect(text()).toContain("No setup command is set. The run used a new worktree, which has no installed packages.");
-    expect(text()).toContain("You can add the repo with a failing check; Quick fix will stop on it until it passes.");
+    expect(text()).toContain("You can add the repo with a failing check; Quick change with Commit by itself on will stop on it until it passes.");
     expect($(".ch-output-text")).toBeNull();
     await click(button("Output"));
     expect($(".ch-output-text")?.textContent).toBe(output);

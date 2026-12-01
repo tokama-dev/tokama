@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { attemptMs, capNote, discardedLine, discardedWords, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts } from "./attempt-view.js";
+import { attemptMs, capNote, checkSteps, discardedLine, discardedWords, plannedChecks, sizeFact, spokenDuration, spokenSize, stepFacts } from "./attempt-view.js";
 
 const ended = (extra: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed" as const, checks: [], ...extra });
+
+describe("checkSteps", () => {
+  const item = (extra: Record<string, unknown>, steps: object[]) => ({ workflowId: "builtin/quick-change", steps, ...extra }) as never;
+
+  it("lists no step of a workflow that lists no checks, while no attempt recorded one", () => {
+    expect(checkSteps(item({}, [{ attempts: [ended()] }]), undefined)).toEqual([]);
+  });
+
+  it("lists the last step of an item with Commit by itself on, and a step whose attempt ran a setup that failed", () => {
+    expect(checkSteps(item({ commitByItself: true }, [{ attempts: [] }]), undefined)).toEqual([0]);
+    expect(checkSteps(item({}, [{ attempts: [ended({ setup: { command: "pnpm install", passed: false, exitCode: 1 } })] }]), undefined)).toEqual([0]);
+  });
+});
 
 describe("spokenDuration", () => {
   it("spells the units, drops the zero ones and says 0 seconds for nothing", () => {

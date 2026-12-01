@@ -29,7 +29,7 @@ const TEXT = {
   noSetup: "None. The checks run in the worktree as it comes from git.",
   checks: "Checks",
   checksHint: "Tokama runs these in order after each change. A change passes when every one exits with 0.",
-  noChecksNote: "Quick fix needs at least one check. Workflows where you approve the change, like Quick change, work without checks.",
+  noChecksNote: "Plan and build needs at least one check. Quick change works without checks: you approve the change, or it commits right after the builder.",
   edit: "Edit…",
   remove: "Remove…",
   emptyTitle: "No repos added yet",

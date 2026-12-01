@@ -3,6 +3,7 @@ import type { ItemRecord, Setup } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { DEFAULT_DESKTOP_STATE, type DesktopState } from "../../shared/desktop-state.js";
 import { App } from "../App.js";
 import { CONNECTED, fakeBridge, type Reply } from "../testing/bridge.js";
 import { ITEMS, NOW, setup } from "../testing/sample.js";
@@ -23,7 +24,7 @@ afterEach(() => {
 });
 
 const NEW_ID = "item_1a2b3c4d-0099-4a1b-8c1d-000000000099";
-const newItem = { ...ITEMS.queued, id: NEW_ID, title: "Fix the retry loop", workflowId: "builtin/quick-fix", createdAt: NOW } as unknown as ItemRecord;
+const newItem = { ...ITEMS.queued, id: NEW_ID, title: "Fix the retry loop", workflowId: "builtin/quick-change", createdAt: NOW } as unknown as ItemRecord;
 const SUGGEST = "builtin/plan-and-build";
 
 interface Options {
@@ -34,6 +35,8 @@ interface Options {
   readonly setup?: Setup;
   /** Answers `suggest_workflow` by hand, per text, instead of at once. */
   readonly suggestReply?: (text: string) => Promise<Reply>;
+  /** What the desktop remembers: the repos whose last start had Commit by itself on. */
+  readonly desktopState?: DesktopState;
 }
 const mount = async (options: Options = {}) => {
   const fake = fakeBridge(CONNECTED, {
@@ -45,6 +48,7 @@ const mount = async (options: Options = {}) => {
       return undefined;
     },
     commandReply: () => options.commandReply ?? { ok: true, data: { itemId: NEW_ID } },
+    ...(options.desktopState !== undefined && { desktopState: options.desktopState }),
   });
   await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={NOW} />));
   return fake;
@@ -96,8 +100,8 @@ describe("New work input", () => {
     await click(trigger("Workflow"));
     expect($$('[role="option"]').filter((el) => el.querySelector(".np-tag")?.textContent?.includes("suggested")).map((el) => el.textContent)).toEqual(["✓Plan and buildchanges code · suggested"]);
     // Picking another workflow wins over the suggestion; the mark stays on the suggested one.
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
-    expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix▾");
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
+    expect(trigger("Workflow").textContent).toBe("WorkflowQuick change▾");
     await click(trigger("Workflow"));
     expect($$(".np-tag").filter((el) => el.textContent?.includes("suggested")).map((el) => el.parentElement?.textContent)).toEqual(["Plan and buildchanges code · suggested"]);
   });
@@ -114,7 +118,7 @@ describe("New work input", () => {
     expect([...waiting.keys()]).toEqual(["a", "ab"]);
     // The newer answer first, then the older one, which must not replace it.
     await answer("ab", "builtin/plan-and-build");
-    await answer("a", "builtin/quick-fix");
+    await answer("a", "builtin/quick-change");
     expect(trigger("Workflow").textContent).toBe("WorkflowPlan and build (suggested)▾");
     await click(trigger("Repos"));
     await click($$('[role="option"]')[0]);
@@ -127,8 +131,8 @@ describe("New work input", () => {
     expect(start().disabled).toBe(true);
     expect(reason()).toBe("Choose a workflow");
     await wait(300);
-    await answer("abc", "builtin/quick-fix");
-    expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix (suggested)▾");
+    await answer("abc", "builtin/quick-change");
+    expect(trigger("Workflow").textContent).toBe("WorkflowQuick change (suggested)▾");
     expect(start().disabled).toBe(false);
 
     // An error clears the suggestion.
@@ -140,8 +144,8 @@ describe("New work input", () => {
     // So does blank text.
     await type(input(), "abcde");
     await wait(300);
-    await answer("abcde", "builtin/quick-fix");
-    expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix (suggested)▾");
+    await answer("abcde", "builtin/quick-change");
+    expect(trigger("Workflow").textContent).toBe("WorkflowQuick change (suggested)▾");
     await type(input(), "  ");
     expect(trigger("Workflow").textContent).toBe("WorkflowChoose…▾");
   });
@@ -176,7 +180,7 @@ describe("New work input", () => {
     await wait(300);
     expect(trigger("Workflow").textContent).toBe("WorkflowAsk (suggested)▾");
     await click(trigger("Workflow"));
-    expect(options()).toEqual(["Askread-only · suggested", "Emergency investigatorread-only", "DB slow query checkread-only", "Review coderead-only", "Plan and buildchanges code", "Quick fixchanges code"]);
+    expect(options()).toEqual(["Askread-only · suggested", "Emergency investigatorread-only", "DB slow query checkread-only", "Review coderead-only", "Plan and buildchanges code", "Quick changechanges code"]);
   });
 
   describe("a question", () => {
@@ -204,10 +208,10 @@ describe("New work input", () => {
     it("with a workflow that changes code picked, keeps it, says why, and offers Use Ask", async () => {
       const fake = await ask_();
       await click(trigger("Workflow"));
-      await pick("Quick fix");
+      await pick("Quick change");
       await type(input(), QUESTION);
       await wait(300);
-      expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix▾");
+      expect(trigger("Workflow").textContent).toBe("WorkflowQuick change▾");
       expect(line()).toEqual(["Reads like a question. Ask answers it and changes no file. Use Ask"]);
       expect(fake.command).not.toHaveBeenCalled();
       await click($(".np-suggest button"));
@@ -223,7 +227,7 @@ describe("New work input", () => {
       await wait(300);
       expect(line()).toEqual([]);
       await click(trigger("Workflow"));
-      await pick("Quick fix");
+      await pick("Quick change");
       expect(line()).toHaveLength(1);
       await type(input(), `${QUESTION} And why?`);
       expect(line()).toEqual([]);
@@ -255,7 +259,7 @@ describe("New work input", () => {
     await click(trigger("Workflow"));
     expect($$('.np-list [role="group"]').map((group) => [group.getAttribute("aria-label"), [...group.querySelectorAll('[role="option"]')].map((el) => el.textContent)])).toEqual([
       ["Investigate", ["Emergency investigatorread-only", "DB slow query checkread-only", "Review coderead-only"]],
-      ["Build", ["Plan and buildchanges code", "Quick fixchanges code"]],
+      ["Build", ["Plan and buildchanges code", "Quick changechanges code"]],
     ]);
     await type(search(), "slow");
     expect(options()).toEqual(["DB slow query checkread-only"]);
@@ -267,7 +271,7 @@ describe("New work input", () => {
     expect(start().disabled).toBe(true);
     expect(reason()).toBe("Choose a workflow");
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     expect(reason()).toBe("Describe the work or paste an alert");
     await type(input(), "Fix the retry loop");
     expect(reason()).toBe("Choose one repo");
@@ -282,28 +286,72 @@ describe("New work input", () => {
     expect(start().disabled).toBe(false);
   });
 
-  it("on a repo with no checks, says why Quick fix can't run and offers Quick change", async () => {
-    const checked = (id: string) => (setup.workflows.find((t) => t.id === id) ?? setup.workflows[0]!);
-    const quickFix = { ...checked("builtin/quick-fix"), steps: [{ name: "Fix", stage: "working", agentId: "local-builder", data: "none", checks: { from: "repo" } }] };
-    const quickChange = { ...quickFix, id: "builtin/quick-change", name: "Quick change", steps: [{ name: "Change", stage: "review", agentId: "local-builder", data: "none" }] };
-    const withBoth = { ...setup, workflows: [...setup.workflows.filter((t) => t.id !== "builtin/quick-fix"), quickFix, quickChange] } as unknown as Setup;
-    const fake = await mount({ suggest: null, setup: withBoth });
-    await focusInput();
-    await type(input(), "Log the warehouse id");
-    await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.startsWith("Quick fix"))!);
-    await click(trigger("Repos"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("inventory-service"))!);
-    expect(reason()).toBe("Quick fix runs the repo's checks, and inventory-service lists none, so it can't run there.");
-    expect(start().disabled).toBe(true);
-    expect($(".np-suggest")?.textContent).toBe("Quick change lets you review the diff yourself instead. Use Quick change");
+  describe("the switch Commit by itself when the checks pass", () => {
+    const pickQuickChange = async (repo: string) => {
+      await focusInput();
+      await type(input(), "Log the warehouse id");
+      await click(trigger("Workflow"));
+      await click($$('[role="option"]').find((el) => el.textContent?.startsWith("Quick change"))!);
+      await click(trigger("Repos"));
+      await click($$('[role="option"]').find((el) => el.textContent?.includes(repo))!);
+    };
+    const commitSwitch = () => $('[role="switch"]') as HTMLButtonElement | null;
 
-    await click($(".np-suggest button"));
-    expect(trigger("Workflow").textContent).toContain("Quick change");
-    expect($(".np-suggest")).toBeNull();
-    expect(reason()).toBe("");
-    await click(start());
-    expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["inventory-service"], text: "Log the warehouse id" });
+    it("is there for Quick change only, off by default, and an off start sends no options", async () => {
+      const fake = await mount({ suggest: null });
+      await focusInput();
+      await click(trigger("Workflow"));
+      await click($$('[role="option"]').find((el) => el.textContent?.includes("Review code"))!);
+      expect(commitSwitch()).toBeNull();
+      await pickQuickChange("orders-api");
+      expect(commitSwitch()?.getAttribute("aria-label") ?? commitSwitch()?.getAttribute("aria-labelledby")).not.toBeNull();
+      expect($(".switch")?.textContent).toBe("Commit by itself when the checks passOff");
+      expect(commitSwitch()?.getAttribute("aria-checked")).toBe("false");
+      expect($(".np-commit .np-muted")).toBeNull();
+      await click(start());
+      expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Log the warehouse id" });
+    });
+
+    it("on: sends the option, and remembers the choice for that repo only", async () => {
+      const fake = await mount({ suggest: null });
+      await pickQuickChange("orders-api");
+      await click(commitSwitch());
+      expect([commitSwitch()?.getAttribute("aria-checked"), $(".switch")?.textContent]).toEqual(["true", "Commit by itself when the checks passOn"]);
+      await click(start());
+      expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Log the warehouse id", options: { commitByItself: true } });
+      expect(fake.saveLayout).toHaveBeenCalledWith({ commitByItself: ["orders-api"] });
+      // The next form: the same repo starts on, another one off.
+      await focusInput();
+      await type(input(), "Another change");
+      await click(trigger("Workflow"));
+      await click($$('[role="option"]').find((el) => el.textContent?.startsWith("Quick change"))!);
+      await click(trigger("Repos"));
+      await click($$('[role="option"]').find((el) => el.textContent?.includes("orders-api"))!);
+      expect(commitSwitch()?.getAttribute("aria-checked")).toBe("true");
+      await click($$('[role="option"]').find((el) => el.textContent?.includes("checkout-web"))!);
+      await click($$('[role="option"]').find((el) => el.textContent?.includes("orders-api"))!);
+      expect(commitSwitch()?.getAttribute("aria-checked")).toBe("false");
+    });
+
+    it("starts on for a repo whose last start had it on, and turning it off is remembered too", async () => {
+      const fake = await mount({ suggest: null, desktopState: { ...DEFAULT_DESKTOP_STATE, commitByItself: ["orders-api", "checkout-web"] } });
+      await pickQuickChange("orders-api");
+      expect(commitSwitch()?.getAttribute("aria-checked")).toBe("true");
+      await click(commitSwitch());
+      await click(start());
+      expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Log the warehouse id" });
+      expect(fake.saveLayout).toHaveBeenCalledWith({ commitByItself: ["checkout-web"] });
+    });
+
+    it("says next to the switch that a repo has no checks, and still starts there", async () => {
+      const fake = await mount({ suggest: null });
+      await pickQuickChange("inventory-service");
+      expect($(".np-commit .np-muted")?.textContent).toBe("inventory-service has no checks: switched on, it commits right after the builder.");
+      expect(start().disabled).toBe(false);
+      await click(commitSwitch());
+      await click(start());
+      expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["inventory-service"], text: "Log the warehouse id", options: { commitByItself: true } });
+    });
   });
 
   it("needs no repo for an investigation, and says so", async () => {
@@ -364,7 +412,7 @@ describe("New work input", () => {
     expect($$(".np-steps .np-tool img").map((img) => img.getAttribute("alt"))).toEqual(["Claude Code", "Claude Code", "Claude Code"]);
     expect($$("label").map((label) => label.textContent)).not.toContain("Runs on");
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     expect($(".np-uses")).toBeNull();
   });
 
@@ -470,13 +518,13 @@ describe("New work input", () => {
     const fake = await mount({ suggest: null });
     await focusInput();
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     await type(input(), "  Fix the retry loop  ");
     await click(trigger("Repos"));
     await click($$('[role="option"]')[0]);
     await click(start());
     expect(fake.command).toHaveBeenCalledTimes(1);
-    expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix the retry loop" });
+    expect(fake.command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Fix the retry loop" });
     // The drawer opens at once; the row appears with the engine's event and is the selected one.
     await wait(0);
     expect($(".drawer h2")?.textContent).toBe("Fix the retry loop");
@@ -501,7 +549,7 @@ describe("New work input", () => {
   });
 
   it("shows the commands the workflow runs on this machine before Start: setup, then the chosen repo's checks", async () => {
-    const quickFix = setup.workflows.find((t) => t.id === "builtin/quick-fix")!;
+    const quickFix = setup.workflows.find((t) => t.id === "builtin/quick-change")!;
     const withSetup = {
       ...setup,
       workflows: setup.workflows.map((t) => (t === quickFix ? { ...t, setup: "pnpm install", steps: t.steps.map((s, i) => (i === 1 ? { ...s, checks: { from: "repo" } } : s)) } : t)),
@@ -509,7 +557,7 @@ describe("New work input", () => {
     await mount({ suggest: null, setup: withSetup });
     await focusInput();
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     const commands = () => $$(".np-commands code").map((el) => el.textContent);
     expect(commands()).toEqual(["pnpm install", "the repo's checks"]);
     await click(trigger("Repos"));
@@ -521,7 +569,7 @@ describe("New work input", () => {
     const shared = {
       ...setup,
       workflows: setup.workflows.map((t) =>
-        t.id === "builtin/quick-fix"
+        t.id === "builtin/quick-change"
           ? { ...t, id: "orders-api/quick-fix", steps: t.steps.map((step, i) => (i === 0 ? { ...step, agentAccess: { name: "Repo builder", owner: "repo", edit: true, shell: false, web: true } } : step)) }
           : t,
       ),
@@ -529,7 +577,7 @@ describe("New work input", () => {
     await mount({ suggest: null, setup: shared });
     await focusInput();
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     expect($(".np-steps")?.textContent).toContain("Fix · Repo builder");
     expect($(".np-steps")?.textContent).toContain("edits · no commands · web");
     expect($(".np-step-warn")).toBeNull();
@@ -542,13 +590,13 @@ describe("New work input", () => {
     const codex = {
       ...setup,
       workflows: setup.workflows.map((t) =>
-        t.id === "builtin/quick-fix" ? { ...t, steps: t.steps.map((step, i) => (i === 0 ? { ...step, agentAccess: { name: "Night builder", owner: "personal", cliId: "codex-cli", edit: true, shell: true, shellForcedOn: true, web: true } } : step)) } : t,
+        t.id === "builtin/quick-change" ? { ...t, steps: t.steps.map((step, i) => (i === 0 ? { ...step, agentAccess: { name: "Night builder", owner: "personal", cliId: "codex-cli", edit: true, shell: true, shellForcedOn: true, web: true } } : step)) } : t,
       ),
     } as Setup;
     await mount({ suggest: null, setup: codex });
     await focusInput();
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     // The line still says what is true, that it runs commands, and carries the warning with it.
     expect($(".np-steps")?.textContent).toContain("Fix · Night builder");
     expect($(".np-steps")?.textContent).toContain("edits · runs commands · web");
@@ -557,12 +605,12 @@ describe("New work input", () => {
   });
 
   it("shows the workflow's warnings, and asks for one repo when the workflow needs one", async () => {
-    const warned = { ...setup, workflows: setup.workflows.map((t) => (t.id === "builtin/quick-fix" ? { ...t, warnings: ["Step Fix cannot run: builder runs on ollama."] } : t)) } as Setup;
+    const warned = { ...setup, workflows: setup.workflows.map((t) => (t.id === "builtin/quick-change" ? { ...t, warnings: ["Step Fix cannot run: builder runs on ollama."] } : t)) } as Setup;
     await mount({ suggest: null, setup: warned });
     await focusInput();
     await type(input(), "Fix it");
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     expect($(".np-warning")?.textContent).toContain("Step Fix cannot run: builder runs on ollama.");
     expect($(".np-reason")?.textContent).toBe("Choose one repo");
     await click(trigger("Repos"));
@@ -586,7 +634,7 @@ describe("New work input", () => {
     await focusInput();
     await type(input(), "Fix the retry loop");
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     await click(trigger("Repos"));
     await click($$('[role="option"]')[0]);
     await click(start());
@@ -615,7 +663,7 @@ describe("New work input", () => {
     expect($("main h1")?.textContent).toBe("Review code");
     await focusInput();
     await click(trigger("Workflow"));
-    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick fix"))!);
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
     await type(input(), "Fix the retry loop");
     await click(trigger("Repos"));
     await click($$('[role="option"]')[0]);
@@ -703,8 +751,8 @@ describe("opening New work", () => {
     expect(trigger("Repos").textContent).toBe("Reposcheckout-web▾");
     expect(trigger("Workflow").textContent).toBe("WorkflowChoose…▾");
     // The "+" on another row changes only its own field.
-    await click(plus("Start Quick fix"));
-    expect(trigger("Workflow").textContent).toBe("WorkflowQuick fix▾");
+    await click(plus("Start Quick change"));
+    expect(trigger("Workflow").textContent).toBe("WorkflowQuick change▾");
     expect(trigger("Repos").textContent).toBe("Reposcheckout-web▾");
   });
 });
@@ -712,7 +760,7 @@ describe("opening New work", () => {
 describe("Escape and focus", () => {
   it("collapses on Escape and gives focus back to the '+' that opened it", async () => {
     await mount();
-    const button = plus("Start Quick fix");
+    const button = plus("Start Quick change");
     act(() => button.focus());
     await click(button);
     expect(document.activeElement).toBe(input());

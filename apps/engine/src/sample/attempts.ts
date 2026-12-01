@@ -82,7 +82,7 @@ const LINT_OK = "> orders-api@4.2.0 lint\n> eslint .\n\nNo problems found.\n";
 /** Each attempt's checks, by item and step index, oldest attempt first. */
 export const sampleChecks: Readonly<Record<string, Readonly<Record<number, readonly (readonly SampleCheck[])[]>>>> = {
   [ITEM_IDS.failed]: {
-    1: [
+    0: [
       [
         { command: "pnpm test", passed: false, exitCode: 1, output: dbFailure(6) },
         { command: "pnpm lint", passed: true, exitCode: 0, output: LINT_OK },
@@ -113,7 +113,7 @@ const SETUP_FAILURE = [
 /** The setup that failed before an attempt's checks, with the checks that did not run, by item and step index, oldest attempt first. */
 export const sampleSetups: Readonly<Record<string, Readonly<Record<number, readonly { readonly setup: SampleCheck; readonly notRun: readonly string[] }[]>>>> = {
   [ITEM_IDS.setupFailed]: {
-    1: [{ setup: { command: "pnpm install --frozen-lockfile", passed: false, exitCode: 1, durationMs: 12_000, output: SETUP_FAILURE }, notRun: ["pnpm test", "pnpm lint", "pnpm typecheck"] }],
+    0: [{ setup: { command: "pnpm install --frozen-lockfile", passed: false, exitCode: 1, durationMs: 12_000, output: SETUP_FAILURE }, notRun: ["pnpm test", "pnpm lint", "pnpm typecheck"] }],
   },
 };
 

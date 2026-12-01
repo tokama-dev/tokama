@@ -161,7 +161,7 @@ describe("pipeline list", () => {
   it("shows live and done-today counts next to the view's name", async () => {
     await mount();
     expect(text(".main-header .summary")).toBe("5 live · 1 done today");
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     expect(text(".main-header .summary")).toBe("2 live · 1 done today");
   });
 
@@ -216,7 +216,7 @@ describe("status filter", () => {
     await mount();
     await click(segment("Done"));
     await choose($(".range"), "7d");
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
     await click(segment("Failed"));
     await click(sidebarRow("orders-api"));
@@ -224,7 +224,7 @@ describe("status filter", () => {
     await click(sidebarRow("All work"));
     expect(segment("Done").getAttribute("aria-pressed")).toBe("true");
     expect(($(".range") as HTMLSelectElement).value).toBe("7d");
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     expect(segment("Failed").getAttribute("aria-pressed")).toBe("true");
   });
 
@@ -287,7 +287,7 @@ describe("workflow and repo views", () => {
 
   it("goes back to All work from the breadcrumb", async () => {
     await mount();
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     await click(byText(".crumb", "All work"));
     expect($(".breadcrumb")).toBeNull();
     expect(text(".main-header h1")).toBe("All work");
@@ -297,12 +297,12 @@ describe("workflow and repo views", () => {
   it("falls back to All work when the selected workflow leaves the setup", async () => {
     const fake = fakeBridge(CONNECTED);
     await mount(fake);
-    await click(sidebarRow("Quick fix"));
-    expect(text(".main-header h1")).toBe("Quick fix");
+    await click(sidebarRow("Quick change"));
+    expect(text(".main-header h1")).toBe("Quick change");
     await fake.setConnection({ status: "failed", reason: "gone", logPath: "/tmp/engine.log", logTail: [] });
     expect(text(".main-header h1")).toBe("All work");
     await fake.setConnection(CONNECTED);
-    expect(text(".main-header h1")).toBe("Quick fix");
+    expect(text(".main-header h1")).toBe("Quick change");
   });
 });
 
@@ -312,7 +312,7 @@ describe("List and Board", () => {
   it("offers List | Board in a workflow view only, on List first", async () => {
     await mount();
     expect($('[aria-label="Layout"]')).toBeNull();
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     expect(layout()).toEqual([
       ["List", "true"],
       ["Board", "false"],
@@ -344,7 +344,7 @@ describe("List and Board", () => {
 
   it("shows facts on a done and a failed card in place of the engine's line, and none on a stopped one", async () => {
     await mount();
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     await click(byText('[aria-label="Layout"] button', "Board"));
     await click(segment("All"));
     const line = (title: string) => $$(".card").find((el) => el.querySelector(".card-title")?.textContent === title)?.querySelector(".card-line");
@@ -361,7 +361,7 @@ describe("List and Board", () => {
     expect($$(".column-heading").map((el) => el.textContent)).toEqual(["Queued1", "Plan0", "Build0", "Run checks0", "Review0", "Done0"]);
     await click(segment("Done"));
     expect($$(".card")).toHaveLength(0);
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     await click(byText('[aria-label="Layout"] button', "Board"));
     await click(segment("All"));
     expect($$(".column-heading").map((el) => el.textContent)).toEqual(["Queued0", "Fix1", "Run checks1", "Done3"]);
@@ -369,11 +369,11 @@ describe("List and Board", () => {
 
   it("remembers the layout for each workflow", async () => {
     await mount();
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     await click(byText('[aria-label="Layout"] button', "Board"));
     await click(sidebarRow("Review code"));
     expect(layout()[0]).toEqual(["List", "true"]);
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     expect(layout()[1]).toEqual(["Board", "true"]);
     expect($(".columns")).not.toBeNull();
   });
@@ -399,7 +399,7 @@ describe("sidebar", () => {
       "Emergency investigator",
       "DB slow query check",
       "Plan and build",
-      "Quick fix",
+      "Quick change",
       "Review code",
       "Repos",
       "orders-api",
@@ -415,7 +415,7 @@ describe("sidebar", () => {
     const shown = (name: string) => [...sidebarRow(name).querySelectorAll(".status-count [aria-hidden]")].map((el) => el.textContent);
     expect(shown("All work")).toEqual(["⏸ 1", "✕ 1"]);
     expect(shown("Emergency investigator")).toEqual(["⏸ 1"]);
-    expect(shown("Quick fix")).toEqual(["✕ 1"]);
+    expect(shown("Quick change")).toEqual(["✕ 1"]);
     expect(shown("orders-api")).toEqual(["⏸ 1"]);
     expect(shown("checkout-web")).toEqual(["✕ 1"]);
     expect($$(".status-count[data-kind='running']")).toHaveLength(0);
@@ -502,7 +502,7 @@ describe("keyboard", () => {
 
   it("opens the drawer from a focused card the same way", async () => {
     await mount();
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     await click(byText('[aria-label="Layout"] button', "Board"));
     const card = $$(".card").find((el) => el.textContent?.includes("Fix rounding"))! as HTMLButtonElement;
     expect(card.tagName).toBe("BUTTON");
@@ -592,7 +592,7 @@ describe("live updates", () => {
 
   it("updates the kanban and keeps the filter and layout", async () => {
     const fake = await mount();
-    await click(sidebarRow("Quick fix"));
+    await click(sidebarRow("Quick change"));
     await click(byText('[aria-label="Layout"] button', "Board"));
     // The stock item moves on from Fix to Run checks.
     const [fix, checks] = ITEMS.stock.steps as [ItemRecord["steps"][number], ItemRecord["steps"][number]];
@@ -607,7 +607,7 @@ describe("workflow icons", () => {
     ["Emergency investigator", "builtin/emergency-investigator", "fire", "rose"],
     ["DB slow query check", "builtin/db-slow-query", "database", "clay"],
     ["Plan and build", "builtin/plan-and-build", "hammer", "sky"],
-    ["Quick fix", "builtin/quick-fix", "wrench", "moss"],
+    ["Quick change", "builtin/quick-change", "bolt", "rose"],
     ["Review code", "builtin/review-only", "eye", "slate"],
   ] as const;
   const iconOf = (el: Element | null | undefined) => [el?.querySelector(".tpl-icon")?.getAttribute("data-icon"), el?.querySelector(".tpl-icon")?.getAttribute("data-tag")];
@@ -627,6 +627,22 @@ describe("workflow icons", () => {
 
     await click(byText('[aria-label="Layout"] button', "Board"));
     expect($(".card .tpl-icon")).toBeNull();
+  });
+
+  it("says in the drawer that an item started with Commit by itself commits by itself, and says nothing for one that asks", async () => {
+    const base = { ...ITEMS.queued, workflowId: "builtin/quick-change" };
+    const on = { ...base, id: "item_1a2b3c4d-0096-4a1b-8c1d-000000000096", title: "Commits alone", commitByItself: true } as ItemRecord;
+    const off = { ...base, id: "item_1a2b3c4d-0095-4a1b-8c1d-000000000095", title: "Asks first" } as ItemRecord;
+    await mount(fakeBridge(CONNECTED, { boardItems: [on, off] }));
+    await click(row(on.title));
+    expect($(".drawer-kind")?.textContent).toContain("Quick change · commits by itself ·");
+    // The last step's row in the Steps tab says it too.
+    await click(byText(".drawer-tabs [role=tab]", "Steps"));
+    expect($(".step:last-child .step-commit")?.textContent).toContain("commits by itself");
+    await click(row(off.title));
+    expect($(".drawer-kind")?.textContent).not.toContain("commits by itself");
+    await click(byText(".drawer-tabs [role=tab]", "Steps"));
+    expect($(".step-commit")).toBeNull();
   });
 
   it("draws the neutral icon, with no tint, for a workflow the setup does not list, in the drawer", async () => {

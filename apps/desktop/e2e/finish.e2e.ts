@@ -127,10 +127,10 @@ function git(cwd: string, ...args: string[]): string {
 const workflow = (file: string) =>
   parseWorkflowRecord({
     schemaVersion: 3,
-    ref: "builtin/quick-fix",
-    id: "quick-fix",
+    ref: "builtin/quick-change",
+    id: "quick-change",
     source: { kind: "builtin" },
-    name: "Quick fix",
+    name: "Quick change",
     uses: { repos: { picked: "edit", named: [] }, connections: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
     steps: [

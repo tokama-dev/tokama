@@ -1,7 +1,7 @@
 import { aiCliAdapters, type CliHealth, type Health, HELPER_NO_CLI, MIN_GIT_VERSION, type RepoSummary, type WorkflowSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { isWebsiteUrl } from "../../main/policy.js";
-import { aiCliBlock, aiCliState, type Checklist, checklist, type ChecklistInput, numberIn, QUICK_FIX_ID, type Row } from "./checklist.js";
+import { aiCliBlock, aiCliState, type Checklist, checklist, type ChecklistInput, numberIn, type Row } from "./checklist.js";
 import { COMMANDS, GIT_MIN, LINKS, SAMPLE_TASK, TITLES } from "./words.js";
 
 const claudeCode = () => {
@@ -17,18 +17,19 @@ const health = (parts: { git?: Health["git"]; cli?: CliHealth | undefined } = {}
 });
 const repoId = (id: string) => id as RepoSummary["id"];
 const repo = (overrides: Partial<RepoSummary> = {}): RepoSummary => ({ id: repoId("orders-api"), baseBranch: "main", checks: ["npm test", "npm run lint"], path: "~/code/orders-api", ...overrides });
-const step = { name: "Fix", stage: "working" as const, data: "local" as const };
-const workflow = (id: string, name: string, checksFromRepo: boolean): WorkflowSummary =>
+const step = { name: "Change", stage: "working" as const, data: "local" as const };
+const workflow = (id: string, name: string): WorkflowSummary =>
   ({
     id,
     name,
     kind: "task",
     connections: [],
-    start: { needs: ["text", "repo"], askBeforeCloud: false },
+    start: { needs: ["text", "repo"], askBeforeCloud: false, commitByItself: true },
     warnings: [],
-    steps: checksFromRepo ? [step, { ...step, name: "Run checks", stage: "verifying", checks: { from: "repo" } }] : [step],
+    steps: [step],
   }) as unknown as WorkflowSummary;
-const WORKFLOWS = [workflow("builtin/quick-fix", "Quick fix", true), workflow("builtin/quick-change", "Quick change", false)];
+const QUICK_CHANGE = "builtin/quick-change";
+const WORKFLOWS = [workflow(QUICK_CHANGE, "Quick change")];
 
 const ready = (overrides: Partial<ChecklistInput> = {}): ChecklistInput => ({
   health: health(),
@@ -258,40 +259,34 @@ describe("step 3: the first repo", () => {
   });
 });
 
-describe("step 4: the first Quick fix", () => {
-  const fourth = (input: Partial<ChecklistInput>) => rowOf(checklist(ready(input)), "quick-fix");
+describe("step 4: the first Quick change", () => {
+  const fourth = (input: Partial<ChecklistInput>) => rowOf(checklist(ready(input)), "quick-change");
 
   it("stays off until steps 1 to 3 are done, and says why", () => {
     for (const input of [{ repos: [] }, { health: health({ git: { ok: false } }) }, { health: health({ cli: claude({ loggedIn: false }) }) }, { checkFailed: true }]) {
       const row = fourth(input);
       expect([row.mark.symbol, row.word, textOf(row)]).toEqual(["○", "To do", "Try one small change on your repo. Finish the three steps above first."]);
-      expect(row.action).toMatchObject({ kind: "start", label: "Start a Quick fix", locked: true });
+      expect(row.action).toMatchObject({ kind: "start", label: "Start a Quick change", locked: true });
     }
   });
 
-  it("unlocks when steps 1 to 3 are done, and fills New work with Quick fix, the first repo and the sample task", () => {
+  it("unlocks when steps 1 to 3 are done, and fills New work with Quick change, the first repo and the sample task", () => {
     const row = fourth({});
     expect(textOf(row)).toBe(`Opens New work with a sample task you can change: ${SAMPLE_TASK}. Tokama works on its own branch. At the end you merge, open a PR or discard.`);
-    expect(row.action).toEqual({ kind: "start", label: "Start a Quick fix", locked: false, prefill: { workflowId: QUICK_FIX_ID, repoId: "orders-api", text: "Fix typos and unclear sentences in README.md" } });
+    expect(row.action).toEqual({ kind: "start", label: "Start a Quick change", locked: false, prefill: { workflowId: QUICK_CHANGE, repoId: "orders-api", text: "Fix typos and unclear sentences in README.md" } });
   });
 
-  it("says so, and stays off, when the Quick fix agent runs on a tool that is not installed (Codex CLI only)", () => {
+  it("says so, and stays off, when the Quick change agent runs on a tool that is not installed (Codex CLI only)", () => {
     const missing = { ...WORKFLOWS[0]!, steps: WORKFLOWS[0]!.steps.map((entry) => ({ ...entry, agentId: "builder", agentAccess: { name: "Builder", owner: "builtin", cliId: "claude-code", edit: true, commands: [], web: false }, agentTool: { cliId: "claude-code", state: "not_installed" } })) } as unknown as WorkflowSummary;
-    const row = fourth({ workflows: [missing, WORKFLOWS[1]!] });
+    const row = fourth({ workflows: [missing] });
     expect([row.mark.symbol, row.word, row.done]).toEqual(["○", "To do", false]);
-    expect(row.toolProblems).toEqual([{ text: "Builder runs on Claude Code, which is not installed. Quick fix can’t start yet.", cliId: "claude-code", state: "not_installed", agents: [{ id: "builder", owner: "builtin", repoId: undefined }], names: ["Builder"] }]);
-    expect(row.action).toMatchObject({ kind: "start", label: "Start a Quick fix", locked: true });
+    expect(row.toolProblems).toEqual([{ text: "Builder runs on Claude Code, which is not installed. Quick change can’t start yet.", cliId: "claude-code", state: "not_installed", agents: [{ id: "builder", owner: "builtin", repoId: undefined }], names: ["Builder"] }]);
+    expect(row.action).toMatchObject({ kind: "start", label: "Start a Quick change", locked: true });
   });
 
-  it("offers Quick change when the repo has no checks, and a way to add one", () => {
+  it("starts on a repo with no checks: Quick change works without them", () => {
     const row = fourth({ repos: [repo({ checks: [] })] });
-    expect(textOf(row)).toBe("Quick fix runs your checks after the change, and orders-api has none yet. Try Quick change instead: you look at the change and approve it yourself. Or add a check first.");
-    expect(row.detail).toContainEqual({ act: { text: "add a check", id: "edit-repo" } });
-    expect(row.action).toEqual({ kind: "start", label: "Start a Quick change", locked: false, prefill: { workflowId: "builtin/quick-change", repoId: "orders-api", text: SAMPLE_TASK } });
-  });
-
-  it("has no button for a repo without checks when Quick change is not there", () => {
-    expect(fourth({ repos: [repo({ checks: [] })], workflows: [WORKFLOWS[0]!] }).action).toBeUndefined();
+    expect(row.action).toEqual({ kind: "start", label: "Start a Quick change", locked: false, prefill: { workflowId: QUICK_CHANGE, repoId: "orders-api", text: SAMPLE_TASK } });
   });
 
   it("is done once any item or count exists, with any workflow, and says what the first run was", () => {
@@ -303,7 +298,7 @@ describe("step 4: the first Quick fix", () => {
 
   it("is done even when an earlier step went bad later: it never comes back by itself", () => {
     const list = checklist(ready({ started: true, health: health({ cli: claude({ loggedIn: false }) }) }));
-    expect(rowOf(list, "quick-fix").done).toBe(true);
+    expect(rowOf(list, "quick-change").done).toBe(true);
     expect(rowOf(list, "ai-cli").done).toBe(false);
   });
 });
@@ -311,11 +306,11 @@ describe("step 4: the first Quick fix", () => {
 describe("the list", () => {
   it("counts the rows that are done and names the next one: the only filled button", () => {
     const fresh = checklist(ready({ health: health({ cli: claude({ installed: false, loggedIn: false }), git: { ok: false, version: "git version 2.37.1" } }), repos: [] }));
-    expect([fresh.doneCount, fresh.next, fresh.rows.map((entry) => entry.id)]).toEqual([0, "ai-cli", ["ai-cli", "git", "repo", "quick-fix"]]);
+    expect([fresh.doneCount, fresh.next, fresh.rows.map((entry) => entry.id)]).toEqual([0, "ai-cli", ["ai-cli", "git", "repo", "quick-change"]]);
     const partly = checklist(ready({ health: health({ cli: claude({ loggedIn: false }) }) }));
     expect([partly.doneCount, partly.next]).toEqual([2, "ai-cli"]);
     const set = checklist(ready());
-    expect([set.doneCount, set.next]).toEqual([3, "quick-fix"]);
+    expect([set.doneCount, set.next]).toEqual([3, "quick-change"]);
     const all = checklist(ready({ started: true }));
     expect([all.doneCount, all.next]).toEqual([4, undefined]);
   });
@@ -326,7 +321,7 @@ describe("the list", () => {
   });
 
   it("keeps the four titles whatever the state", () => {
-    const titles = ["Set up an AI CLI", "Install git 2.38 or newer", "Add your first repo", "Start a Quick fix"];
+    const titles = ["Set up an AI CLI", "Install git 2.38 or newer", "Add your first repo", "Start a Quick change"];
     for (const input of [ready(), ready({ health: undefined, repos: [] }), ready({ started: true, mac: false })]) expect(checklist(input).rows.map((entry) => entry.title)).toEqual(titles);
   });
 

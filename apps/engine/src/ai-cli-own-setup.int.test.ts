@@ -157,7 +157,7 @@ describe("set_ai_cli_own_setup in real mode", () => {
     };
     const client = await open(realOptions({ runner }));
     const startItem = async () => {
-      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: ["orders-api"], text: "Fix the greeting typo" });
+      const reply = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["orders-api"], text: "Fix the greeting typo", options: { commitByItself: true } });
       if (!reply.ok) throw new Error(`${reply.error.code}: ${reply.error.message}`);
     };
 

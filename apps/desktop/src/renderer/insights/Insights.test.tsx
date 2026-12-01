@@ -276,11 +276,11 @@ describe("Insights: what uses the weekly limits", () => {
     // The icon comes first in the cell and the name is text beside it, so the colour is never the only sign.
     expect(rowsIn(listOf("Claude Code"))[0]?.querySelector(".ins-wf")?.firstElementChild?.tagName.toLowerCase()).toBe("svg");
     expect(icons($(".ins-retry"))).toEqual([["hammer", "sky", "true", "Plan and build"], ["hammer", "sky", "true", "Plan and build"], ["hammer", "sky", "true", "Plan and build"]]);
-    // The second workflow is not in the setup: the default icon with no tint, and the name its id gives.
-    expect(icons($(".ins-models"))).toEqual([["hammer", "sky", "true", "Plan and build"], ["diagram-project", null, "true", "quick-change"]]);
+    expect(icons($(".ins-models"))).toEqual([["hammer", "sky", "true", "Plan and build"], ["bolt", "rose", "true", "Quick change"]]);
     await click($$('[aria-label="Group by"] [role="radio"]')[1] ?? null);
     // One icon per item row shown (the top 8), each with its workflow's name.
     expect(icons(listOf("Claude Code"))).toEqual(Array(LIST_ROWS).fill(["hammer", "sky", "true", "Plan and build"]));
+    // A workflow that is not in the setup: the default icon with no tint, and the name its id gives.
     render({ setup: { ...setup, workflows: [] } });
     expect(icons(listOf("Claude Code"))).toEqual(Array(LIST_ROWS).fill(["diagram-project", null, "true", "plan-and-build"]));
   });
