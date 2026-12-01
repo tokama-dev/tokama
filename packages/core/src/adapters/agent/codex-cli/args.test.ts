@@ -92,6 +92,12 @@ describe("buildArgs", () => {
     expect(setting(profile.value, "permissions.tokama.filesystem")).toBe('{"/home/u/.tokama"="none"}');
   });
 
+  it("keeps names with KEY, SECRET or TOKEN in the commands' environment only when asked", () => {
+    expect(argv({ limits: FULL })).not.toContain("shell_environment_policy.ignore_default_excludes=true");
+    expect(argv({ limits: FULL }, { keepSecretNames: false })).not.toContain("shell_environment_policy.ignore_default_excludes=true");
+    expect(argv({ limits: FULL }, { keepSecretNames: true })).toContain("shell_environment_policy.ignore_default_excludes=true");
+  });
+
   it("adds --ignore-user-config only when the person's own setup is off", () => {
     expect(argv({ limits: FULL })).not.toContain("--ignore-user-config");
     expect(argv({ limits: FULL }, { ownSetup: true })).not.toContain("--ignore-user-config");

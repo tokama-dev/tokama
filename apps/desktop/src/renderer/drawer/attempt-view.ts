@@ -143,6 +143,20 @@ export function stepStoppedLine(step: Pick<StepRecord, "attempts">): string | un
   return stopped === undefined ? undefined : stoppedLine(stopped.count, stopped.names, "step");
 }
 
+/** The most names the Steps tab's environment line spells out; the rest are counted. */
+const ENV_NAMES_SHOWN = 8;
+
+/**
+ * The Steps tab's grey line under a step: the extra environment variables its latest attempt's
+ * agent got, set in Settings › AI CLIs. Names only, never values; undefined when it got none.
+ */
+export function stepEnvLine(step: Pick<StepRecord, "attempts">): string | undefined {
+  const names = step.attempts?.at(-1)?.passedEnv;
+  if (names === undefined || names.length === 0) return undefined;
+  const more = names.length - ENV_NAMES_SHOWN;
+  return `Agent got these extra environment variables: ${names.slice(0, ENV_NAMES_SHOWN).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
 /** The lines of a reply's text; an empty text has none. */
 export const linesOf = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 

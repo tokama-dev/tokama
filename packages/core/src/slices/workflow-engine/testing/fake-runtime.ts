@@ -20,7 +20,8 @@ export interface FakeRuntime extends AgentRuntime {
   readonly calls: FakeCall[];
 }
 
-export function fakeRuntime(script: readonly Behavior[]): FakeRuntime {
+/** `envNames`: the extra environment variables the fake reports each call started with. */
+export function fakeRuntime(script: readonly Behavior[], envNames?: readonly string[]): FakeRuntime {
   const calls: FakeCall[] = [];
   return {
     calls,
@@ -28,7 +29,7 @@ export function fakeRuntime(script: readonly Behavior[]): FakeRuntime {
       const call = { request, signal };
       const behavior = script[Math.min(calls.length, script.length - 1)];
       calls.push(call);
-      yield { type: "started", pid: FAKE_PID };
+      yield { type: "started", pid: FAKE_PID, ...(envNames !== undefined && { envNames: [...envNames] }) };
       if (behavior !== undefined) yield* behavior(call);
     },
   };

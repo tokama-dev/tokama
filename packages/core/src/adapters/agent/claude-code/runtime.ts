@@ -26,6 +26,8 @@ export interface ClaudeCodeOptions {
   readonly closedDirs?: readonly string[];
   /** Read at each call: false loads the repo's own setup only, not the person's. Default: true. */
   readonly ownSetup?: () => boolean;
+  /** Read at each call: extra variables for the agent, under `env` and what the runtime forces; none for a plain call. */
+  readonly extraEnv?: () => Readonly<Record<string, string>>;
 }
 
 /**
@@ -82,7 +84,11 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: args.error, errorKind: "crash" };
         return;
       }
-      const runEnv = ownSetup || request.plain === true ? options.env : { ...options.env, ...NO_ACCOUNT_CONNECTORS };
+      // What Tokama sets itself wins over the person's extra variables.
+      const forced = ownSetup || request.plain === true ? options.env : { ...options.env, ...NO_ACCOUNT_CONNECTORS };
+      const extra = request.plain === true ? {} : (options.extraEnv?.() ?? {});
+      const passed = Object.keys(extra).filter((name) => forced?.[name] === undefined);
+      const runEnv = passed.length === 0 ? forced : { ...extra, ...forced };
       // Stops the call when the caller stops reading, and shortly after a result if the CLI
       // lingers, so the process tree never outlives the call.
       const stop = new AbortController();
@@ -112,7 +118,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
           sweepOrphans: true,
           timeoutMs,
           signal: AbortSignal.any([signal, stop.signal]),
-          onSpawn: (pid) => events.push({ type: "started", pid }),
+          onSpawn: (pid) => events.push({ type: "started", pid, ...(passed.length > 0 && { envNames: passed }) }),
           stdout: { onLine },
           stderr: {
             onLine: (line) => {

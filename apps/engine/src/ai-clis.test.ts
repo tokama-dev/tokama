@@ -101,6 +101,15 @@ describe("aiClis", () => {
     expect(codex).toMatchObject({ ownSetup: false, ownSetupPaths: ["~/.codex/config.toml"] });
   });
 
+  it("lists each CLI's extra environment variables as given, none by default, and keeps the default names apart", async () => {
+    const rows = [{ name: "KUBECONFIG", typed: false, set: true }];
+    const [claude, codex] = (await aiClis({ clis: [READY], agents: [], env: {}, models: NO_MODELS, ownSetup: ON, extraEnv: (cliId) => (cliId === "claude-code" ? rows : []) })).clis;
+    expect(claude).toMatchObject({ extraEnv: rows });
+    expect(codex).toMatchObject({ extraEnv: [] });
+    expect(claude).toMatchObject({ envNames: expect.arrayContaining(["PATH"]) });
+    expect((await claudeOf([READY])).extraEnv).toEqual([]);
+  });
+
   it("lists no paths for an adapter that names none", async () => {
     const [row] = (await aiClis({ clis: [], agents: [], env: {}, models: NO_MODELS, ownSetup: ON }, [fakeAiCli()])).clis;
     expect(row).toMatchObject({ ownSetup: true, ownSetupPaths: [] });

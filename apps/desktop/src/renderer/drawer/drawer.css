@@ -499,6 +499,14 @@
   overflow-wrap: anywhere;
 }
 
+/* The names of the extra environment variables the step's agent got: grey like the line above, never values. */
+.step-env {
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .step-attempts {
   margin: var(--space-4) 0 0;
   padding: 0;

@@ -5,7 +5,7 @@
 // read the login shell's PATH for a client that starts the engine.
 // spawnDetached (detached.ts) is exported from core's public entry only: it is for clients that
 // start the engine, not for slices or adapters.
-export { ENV_ALLOWLIST, buildEnv } from "./env.js";
+export { ENV_ALLOWLIST, EXTRA_ENV_NAME, MAX_EXTRA_ENV, MAX_EXTRA_ENV_VALUE, buildEnv, refusedEnvName, resolveExtraEnv, type ExtraEnvEntry } from "./env.js";
 export { resolveToolsPath, type LoginPathDeps, type ToolsPath, type ToolsPathSource } from "./login-path.js";
 export { pidAlive, readPidFile, type PidFile } from "./pid-file.js";
 export { findCli, findOnPath } from "./which.js";

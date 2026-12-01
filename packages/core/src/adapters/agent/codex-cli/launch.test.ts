@@ -35,6 +35,7 @@ describe("codexCliLaunch", () => {
       promptVia: launch.promptVia,
       roleArgs: launch.roleArgs,
       envNames: launch.envNames,
+      extraEnv: [],
       ownSetup: true,
       ownSetupPaths: codexCliAdapter.ownSetupPaths ?? [],
       models: [],

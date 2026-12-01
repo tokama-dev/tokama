@@ -35,6 +35,8 @@ export interface CodexCliOptions {
   readonly sandboxCheck?: (shell: boolean, signal: AbortSignal, cwd: string) => Promise<SandboxCheck>;
   /** Read at each call: false does not load the person's own Codex config. Default: true. */
   readonly ownSetup?: () => boolean;
+  /** Read at each call: extra variables for the agent, under `env` and the call's own temp folder. */
+  readonly extraEnv?: () => Readonly<Record<string, string>>;
 }
 
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -130,7 +132,12 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       }
 
       const ownSetup = options.ownSetup?.() ?? true;
-      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, ownSetup });
+      // What Tokama sets itself wins over the person's extra variables.
+      const extra = options.extraEnv?.() ?? {};
+      const extraNames = Object.keys(extra).filter((name) => name !== "TMPDIR" && options.env?.[name] === undefined);
+      // Codex drops names with KEY, SECRET or TOKEN from its commands unless told to keep them; the call's environment holds only the allowlist and these extras.
+      const keepSecretNames = extraNames.some((name) => /KEY|SECRET|TOKEN/i.test(name));
+      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, ownSetup, keepSecretNames });
       if (!args.ok) {
         yield refused(args.error);
         return;
@@ -183,14 +190,14 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         .run({
           command: { argv: [...command, ...args.value] },
           cwd: request.cwd,
-          env: { ...options.env, TMPDIR: tempDir },
+          env: { ...extra, ...options.env, TMPDIR: tempDir },
           stdin: request.prompt,
           sweepOrphans: true,
           timeoutMs: timeoutMs + stopGraceMs + RUNNER_SLACK_MS,
           signal: backstop.signal,
           onSpawn: (spawned) => {
             pid = spawned;
-            events.push({ type: "started", pid: spawned });
+            events.push({ type: "started", pid: spawned, ...(extraNames.length > 0 && { envNames: extraNames }) });
             // An abort that came while the process started.
             if (signal.aborted) stopTree("abort");
           },

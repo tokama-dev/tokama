@@ -230,6 +230,16 @@ describe("foldItem", () => {
     expect(item.steps[0]?.attempts.map((a) => a.outputCut)).toEqual([true, undefined]);
   });
 
+  it("attempt_ended: passedEnv lands on the attempt's record, and only when it was given", () => {
+    const item = fold([
+      ...startBuild,
+      { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed", passedEnv: ["KUBECONFIG"] },
+      { type: "attempt_started", stepId: BUILD, attempt: 2 },
+      { type: "attempt_ended", stepId: BUILD, attempt: 2, result: "failed" },
+    ]);
+    expect(item.steps[0]?.attempts.map((a) => a.passedEnv)).toEqual([["KUBECONFIG"], undefined]);
+  });
+
   it("decision_opened: a question after the attempt ended is counted in what the attempt ran; a run failure, a running attempt and an uncounted attempt are not", () => {
     const ran = { commands: 2, files: 1, questions: 0, errors: 0 };
     const ask = (id: string, kind: "plan_approval" | "run_failure"): ItemEventBody => ({ type: "decision_opened", decisionId: id as DecisionId, kind, stepId: BUILD, choices: [{ id: "stop", label: "Stop" }] });

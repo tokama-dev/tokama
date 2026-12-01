@@ -99,6 +99,8 @@ export interface RealEngineOptions {
   readonly runtime?: (agent: Agent) => AgentRuntime | undefined;
   /** Whether the agents of a CLI load the person's own setup; read at each agent call. Default: always. Not used with a `runtime`. */
   readonly ownSetup?: (cliId: AiCliId) => boolean;
+  /** The extra environment variables the agents of a CLI get, with their values; read at each agent call. Default: none. Not used with a `runtime`. */
+  readonly extraEnv?: (cliId: AiCliId) => Readonly<Record<string, string>>;
   /** Time between SIGTERM and SIGKILL for a leftover agent tree at start. */
   readonly recoveryGraceMs?: number;
   /** argv that starts gh for Open PR. Default: `["gh"]`. */
@@ -170,7 +172,7 @@ export class RealEngine {
     for (const item of items.list()) project(item);
     this.unsubscribe = items.subscribe(project);
 
-    const runtime = options.runtime ?? defaultRuntime(options.runner, options.home, options.engineDir, undefined, options.ownSetup);
+    const runtime = options.runtime ?? defaultRuntime(options.runner, options.home, options.engineDir, undefined, options.ownSetup, options.extraEnv);
     const sshAuthSock = "sshAuthSock" in options ? options.sshAuthSock : process.env["SSH_AUTH_SOCK"];
     this.git = createGit({ runner: options.runner });
     this.loop = createRunLoop({
@@ -476,7 +478,7 @@ export class RealEngine {
 }
 
 /** The runtime of the adapter for the CLI the agent runs on, made once per CLI. Keyed on where the agent runs, never on the CLI that drives a local model. */
-export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, ownSetup: (cliId: AiCliId) => boolean = () => true): (agent: Agent) => AgentRuntime | undefined {
+export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, ownSetup: (cliId: AiCliId) => boolean = () => true, extraEnv: (cliId: AiCliId) => Readonly<Record<string, string>> = () => ({})): (agent: Agent) => AgentRuntime | undefined {
   const runtimes = new Map<AiCliId, AgentRuntime>();
   return (agent) => {
     const adapter = list.find((candidate) => candidate.id === agent.cliId);
@@ -484,7 +486,7 @@ export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engine
     let runtime = runtimes.get(adapter.id);
     if (runtime === undefined) {
       // Read at each call, so a change of the switch counts from the next step on.
-      runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir], ownSetup: () => ownSetup(adapter.id) });
+      runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir], ownSetup: () => ownSetup(adapter.id), extraEnv: () => extraEnv(adapter.id) });
       if (runtime !== undefined) runtimes.set(adapter.id, runtime);
     }
     return runtime;

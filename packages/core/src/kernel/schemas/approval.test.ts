@@ -30,6 +30,7 @@ const SAMPLES: Record<string, { command: unknown; signed: boolean }> = {
   set_agent_limits: { command: { type: "set_agent_limits", agentId: "builder", shell: false }, signed: true },
   reset_agent: { command: { type: "reset_agent", agentId: "builder" }, signed: true },
   set_ai_cli_own_setup: { command: { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true }, signed: true },
+  set_ai_cli_env: { command: { type: "set_ai_cli_env", cliId: "claude-code", set: { name: "AZURE_CONFIG_DIR", value: "~/.azure-reader" } }, signed: true },
 };
 
 const parsed = (command: unknown) => {
@@ -45,7 +46,7 @@ describe("which commands need approval", () => {
 
   it("needs the signature for exactly the signed set: Finish, decisions, accepted git changes, and every command that stores or runs a command line or changes an agent's tool", () => {
     const signed = Object.entries(SAMPLES).filter(([, sample]) => needsApproval(parsed(sample.command)));
-    expect(signed.map(([type]) => type).sort()).toEqual(["accept_git_changes", "add_repo", "finish_item", "remove_repo", "reset_agent", "resolve_decision", "set_agent_limits", "set_agent_tool", "set_ai_cli_own_setup", "try_checks", "update_repo"]);
+    expect(signed.map(([type]) => type).sort()).toEqual(["accept_git_changes", "add_repo", "finish_item", "remove_repo", "reset_agent", "resolve_decision", "set_agent_limits", "set_agent_tool", "set_ai_cli_env", "set_ai_cli_own_setup", "try_checks", "update_repo"]);
     for (const [, sample] of Object.entries(SAMPLES)) expect(needsApproval(parsed(sample.command))).toBe(sample.signed);
   });
 

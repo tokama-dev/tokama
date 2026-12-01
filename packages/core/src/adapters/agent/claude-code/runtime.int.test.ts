@@ -209,6 +209,47 @@ describe("Claude Code runtime", SLOW, () => {
     });
   });
 
+  describe("extra environment variables", () => {
+    const limits = { edit: true, shell: true, web: true };
+    const run = (extraEnv: (() => Record<string, string>) | undefined, extra: Partial<ClaudeCodeOptions> = {}, call: Partial<AgentCallRequest> = {}) =>
+      collect(runtime(undefined, { ...(extraEnv !== undefined && { extraEnv }), ...extra }).launch(request("echo", { limits, ...call }), new AbortController().signal));
+
+    it("reach the CLI next to the allowlisted ones, and the start event names them without values", async () => {
+      const events = await run(() => ({ AZURE_CONFIG_DIR: "/opt/azure-reader", KUBECONFIG: "/opt/kube" }));
+      expect(echoOf(events).env).toEqual(expect.arrayContaining(["AZURE_CONFIG_DIR", "KUBECONFIG"]));
+      const started = events.find((event) => event.type === "started");
+      expect(started).toMatchObject({ envNames: ["AZURE_CONFIG_DIR", "KUBECONFIG"] });
+      expect(JSON.stringify(started)).not.toContain("/opt/");
+    });
+
+    it("send no names when there are none", async () => {
+      expect(echoOf(await run(() => ({}))).env).not.toContain("AZURE_CONFIG_DIR");
+      expect(await run(() => ({}))).not.toContainEqual(expect.objectContaining({ type: "started", envNames: expect.anything() }));
+    });
+
+    it("never beat what the runtime sets itself: the connector switch and the caller's variables", async () => {
+      const events = await run(() => ({ ENABLE_CLAUDEAI_MCP_SERVERS: "true", EXTRA_VAR: "from-settings" }), { ownSetup: () => false, env: { EXTRA_VAR: "from-caller" } });
+      expect(echoOf(events).connectors).toBe("false");
+      expect(events.find((event) => event.type === "started")).not.toHaveProperty("envNames");
+    });
+
+    it("are read at each call", async () => {
+      let value: Record<string, string> = {};
+      const changing = runtime(undefined, { extraEnv: () => value });
+      const first = echoOf(await collect(changing.launch(request("echo", { limits }), new AbortController().signal)));
+      value = { KUBECONFIG: "/opt/kube" };
+      const second = echoOf(await collect(changing.launch(request("echo", { limits }), new AbortController().signal)));
+      expect(first.env).not.toContain("KUBECONFIG");
+      expect(second.env).toContain("KUBECONFIG");
+    });
+
+    it("are not given to a plain call, which loads none of the person's setup", async () => {
+      const events = await run(() => ({ KUBECONFIG: "/opt/kube" }), {}, { plain: true, limits: { edit: false, shell: false, web: false } });
+      expect(echoOf(events).env).not.toContain("KUBECONFIG");
+      expect(events.find((event) => event.type === "started")).not.toHaveProperty("envNames");
+    });
+  });
+
   it.each([
     ["logged-out", "auth", "Not logged in · Please run /login"],
     ["quota", "quota", "You've hit your limit · resets 3pm"],

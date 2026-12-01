@@ -25,6 +25,7 @@ import {
   ItemOutcomeSchema,
   ItemStateSchema,
   MAX_READ_REPOS,
+  PassedEnvSchema,
   PullRequestUrlSchema,
   PushUrlSchema,
   RanSchema,
@@ -206,6 +207,8 @@ const AttemptEndedSchema = z.strictObject({
   opened: OpenedSchema.optional(),
   /** A line of the agent's output was too long to read and was skipped; set when it happened at least once in the attempt's call. */
   outputCut: z.literal(true).optional(),
+  /** Names, never values, of the extra environment variables the attempt's agent call got; absent when none. */
+  passedEnv: PassedEnvSchema.optional(),
   /** On a step that may not edit: how many files its commands wrote that Tokama put back as they were. */
   discarded: z.int().positive().optional(),
   /** What the attempt ran, counted from its log lines; absent when no lines were kept. */
@@ -412,6 +415,7 @@ export const AttemptRecordSchema = z.strictObject({
   said: SaidSchema.optional(),
   opened: OpenedSchema.optional(),
   outputCut: z.literal(true).optional(),
+  passedEnv: PassedEnvSchema.optional(),
   discarded: z.int().positive().optional(),
   ran: RanSchema.optional(),
   processes: z.array(ProcessRecordSchema),

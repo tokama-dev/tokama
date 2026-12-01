@@ -43,7 +43,12 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
    * The CLI started. `pid` is the root of its process tree; on POSIX it is also the process group
    * id, which a restart kills if the call is still running.
    */
-  z.strictObject({ type: z.literal("started"), pid: z.int().positive() }),
+  z.strictObject({
+    type: z.literal("started"),
+    pid: z.int().positive(),
+    /** Names, never values, of the extra environment variables the call got on top of the allowlist; absent when none. */
+    envNames: z.array(z.string().min(1).max(100)).min(1).max(100).optional(),
+  }),
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   /**
    * The agent started a new turn. One event per assistant message, however many parts the CLI

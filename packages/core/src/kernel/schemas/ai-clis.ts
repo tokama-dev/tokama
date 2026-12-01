@@ -2,6 +2,7 @@
 // what Tokama runs. Plain data and no secrets: argument words with placeholders (`{model}`,
 // `{role}`), and environment variable names, never values.
 import { z } from "zod";
+import { EXTRA_ENV_NAME, MAX_EXTRA_ENV, MAX_EXTRA_ENV_VALUE } from "../process/env.js";
 import { AiCliIdSchema } from "./ids.js";
 
 const text = z.string().min(1).max(500);
@@ -17,6 +18,25 @@ export const AiCliStateSchema = z.enum(["ready", "needs_fix", "not_installed", "
 
 /** What a model name may be when Tokama writes it into an agent file or lists it: one word of letters, digits and `. _ - : / @ +`, starting with a letter or digit. */
 export const SAFE_MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
+
+/**
+ * One extra variable an AI CLI's agents get, as the person sets it: a name, and a typed value. Without
+ * a value, Tokama's own environment gives it at each launch. The engine refuses names that never
+ * reach an agent (`refusedEnvName`).
+ */
+export const AiCliEnvVarSchema = z.strictObject({
+  name: z.string().regex(EXTRA_ENV_NAME),
+  value: z.string().max(MAX_EXTRA_ENV_VALUE).regex(/^[^\0]*$/).optional(),
+});
+
+/** What the page lists of one extra variable. A typed value never leaves the engine: it may hold a password. */
+export const AiCliEnvRowSchema = z.strictObject({
+  name: z.string().regex(EXTRA_ENV_NAME),
+  /** The person typed a value; otherwise the engine's own environment gives it. */
+  typed: z.boolean(),
+  /** A value exists now, so agents get the variable: always true when typed. */
+  set: z.boolean(),
+});
 
 /** A model an agent can name on a CLI. */
 export const AiCliModelSchema = z.strictObject({
@@ -53,6 +73,8 @@ export const AiCliSchema = z.discriminatedUnion("supported", [
     roleArgs: words,
     /** Names of the environment variables the CLI gets. */
     envNames: z.array(z.string().min(1).max(100)).max(50),
+    /** The extra variables the person set for this CLI's agents, in the order set; passed on top of `envNames`. */
+    extraEnv: z.array(AiCliEnvRowSchema).max(MAX_EXTRA_ENV),
     /** The models an agent can pick on this CLI, best first. Empty when `modelsProblem` is set. */
     models: z.array(AiCliModelSchema).max(100),
     /** The model to offer first; absent when there are no models. */
@@ -70,6 +92,8 @@ export const AiCliSchema = z.discriminatedUnion("supported", [
 
 export const AiCliListSchema = z.strictObject({ clis: z.array(AiCliSchema).max(10) });
 
+export type AiCliEnvVar = z.output<typeof AiCliEnvVarSchema>;
+export type AiCliEnvRow = z.output<typeof AiCliEnvRowSchema>;
 export type AiCliModel = z.output<typeof AiCliModelSchema>;
 export type AiCliState = z.output<typeof AiCliStateSchema>;
 export type AiCli = z.output<typeof AiCliSchema>;

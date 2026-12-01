@@ -118,6 +118,9 @@ describe("approvals", () => {
       { type: "diagnostics_settings", sharing: "share" },
       { type: "diagnostics_settings", includeEarlier: true },
       { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true },
+      // Even a removal: the token alone never changes what reaches agents.
+      { type: "set_ai_cli_env", cliId: "claude-code", set: { name: "KUBECONFIG" } },
+      { type: "set_ai_cli_env", cliId: "claude-code", remove: "KUBECONFIG" },
     ];
     // Turning own setup off is the safer direction: the token alone does it.
     expect(await attacker.command({ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: false })).toMatchObject({ ok: true });

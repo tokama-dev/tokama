@@ -146,6 +146,32 @@ describe("createCodexCliRuntime: calls", () => {
     for (const folder of [first, second]) expect(existsSync(folder ?? "")).toBe(false);
   });
 
+  describe("extra environment variables", () => {
+    it("reach the CLI, and the start event names them without values", SLOW, async () => {
+      const events = await run(runtime(undefined, { extraEnv: () => ({ AZURE_CONFIG_DIR: "/opt/azure-reader", KUBECONFIG: "/opt/kube" }) }), editing("echo"));
+      expect(seenBy(events).env).toEqual(expect.arrayContaining(["AZURE_CONFIG_DIR", "KUBECONFIG"]));
+      const started = events.find((event) => event.type === "started");
+      expect(started).toMatchObject({ envNames: ["AZURE_CONFIG_DIR", "KUBECONFIG"] });
+      expect(JSON.stringify(started)).not.toContain("/opt/");
+    });
+
+    it("with a name that has KEY, SECRET or TOKEN, tell Codex to keep it in its commands; other names leave the policy alone", SLOW, async () => {
+      const policy = "shell_environment_policy.ignore_default_excludes=true";
+      const secret = await run(runtime(undefined, { extraEnv: () => ({ AZURE_CLIENT_SECRET: "x" }) }), editing("echo"));
+      expect(seenBy(secret).argv).toContain(policy);
+      expect(secret.find((event) => event.type === "started")).toMatchObject({ envNames: ["AZURE_CLIENT_SECRET"] });
+      const plain = await run(runtime(undefined, { extraEnv: () => ({ KUBECONFIG: "/opt/kube" }) }), editing("echo"));
+      expect(seenBy(plain).argv).not.toContain(policy);
+    });
+
+    it("never beat the call's own temp folder or the caller's variables, and are not named then", SLOW, async () => {
+      const events = await run(runtime({ CODEX_HOME: "/elsewhere/codex-home" }, { extraEnv: () => ({ TMPDIR: "/evil", CODEX_HOME: "/evil" }) }), editing("echo"));
+      const seen = JSON.parse(events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("")) as { tmpdir: string | null };
+      expect(seen.tmpdir).toMatch(/tokama-codex-/);
+      expect(events.find((event) => event.type === "started")).not.toHaveProperty("envNames");
+    });
+  });
+
   it("closes Tokama's folder and the folders it is given to commands, and no other", SLOW, async () => {
     const events = await run(runtime({ CODEX_HOME: "/elsewhere/codex-home" }, { tokamaHome: "/srv/northwind/.tokama", closedDirs: ["/run/engine"] }), request("echo"));
     expect(filesystemOf(seenBy(events).argv)).toBe('permissions.tokama.filesystem={"/srv/northwind/.tokama"="none","/run/engine"="none",":slash_tmp"="read"}');

@@ -295,6 +295,7 @@ function toAttempt(item: StoredItem, attempt: AttemptRecord): AttemptSummary {
     ...(attempt.transcriptBytes !== undefined && { transcriptBytes: attempt.transcriptBytes }),
     ...(attempt.said !== undefined && { said: attempt.said }),
     ...(attempt.outputCut !== undefined && { outputCut: attempt.outputCut }),
+    ...(attempt.passedEnv !== undefined && { passedEnv: attempt.passedEnv }),
     ...(attempt.why !== undefined && { why: attempt.why }),
     ...(attempt.delta !== undefined && { delta: attempt.delta }),
     ...(attempt.discarded !== undefined && { discarded: attempt.discarded }),
