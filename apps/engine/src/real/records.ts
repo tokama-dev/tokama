@@ -11,6 +11,7 @@ import {
   type DecisionChoice,
   type DecisionKind,
   explainStop,
+  REPLY_ID,
   REQUEST_CHANGES_ID,
   hostedRepo,
   itemRisk,
@@ -43,6 +44,7 @@ const QUESTIONS: Readonly<Record<DecisionKind, string>> = {
   run_failure: "The run failed. Retry the step, or stop?",
   budget: "The item used its time budget. Continue?",
   tamper: "Files changed after they were checked or approved. How do you want to go on?",
+  agent_question: "The agent asks a question. Answer it, or end the item?",
 };
 
 /** Step names that read as a command, so "Build it this way?" makes sense; any other name is asked as "Go on to <name> this way?". */
@@ -92,6 +94,9 @@ export function questionOf(open: StoredDecision, workflow: WorkflowRecord | unde
     case "budget":
       // After a Continue the item has used more than one budget, so the question names only the time that is added.
       return workflow?.budget === undefined ? QUESTIONS.budget : `The item used its time budget. Continue for ${workflow.budget.timeMinutes} more min?`;
+    case "agent_question":
+      // "Builder asks: <question>": the row line and the notification say it as the run loop recorded it.
+      return cut(open.detail, 120) ?? QUESTIONS.agent_question;
     default:
       return QUESTIONS[open.kind];
   }
@@ -126,11 +131,12 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   const steps: StepRecord[] = item.steps.map((step) => {
     const def = defs.get(step.id);
     const checking = def?.doneWhen === "checks pass" && running?.step.id === step.id && running.attempt.processes.some((p) => p.role === "check");
-    const attempts = step.attempts.slice(-MAX_ATTEMPTS_SHOWN).map((attempt) => toAttempt(item, attempt));
+    const attempts = step.attempts.slice(-MAX_ATTEMPTS_SHOWN).map((attempt) => toAttempt(item, step.id, attempt));
     // Runs and the limit count the current round: a step sent back to starts again from run 1.
     const round = def && { runs: countedAttempts(step), maxAttempts: attemptLimit(item, step, def.maxAttempts) };
     const detail = stepDetail(step.state, step.attempts, round);
     const note = step.state === "running" ? changesNoteOf(item, step.id) : undefined;
+    const replied = step.state === "running" ? replyNoteOf(item, step.id) : undefined;
     return {
       name: def?.name ?? step.id,
       stage: checking ? "verifying" : def ? stageOf(def) : "working",
@@ -144,6 +150,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
       ...(attempts.length > 0 && { attempts }),
       ...round,
       ...(note !== undefined && { changesNote: note }),
+      ...(replied !== undefined && { replyNote: replied }),
       ...stepTimes(item, step),
     };
   });
@@ -280,8 +287,17 @@ function finishLine(finish: ItemRecord["finish"], committed: boolean): string | 
   return undefined;
 }
 
-function toAttempt(item: StoredItem, attempt: AttemptRecord): AttemptSummary {
+/** The engineer's answer to the question an attempt asked: the first reply to that step's question that came after the attempt ended. */
+function answerTo(item: StoredItem, stepId: string, askingAttempt: number): string | undefined {
+  const asking = item.steps.find((step) => step.id === stepId)?.attempts.find((attempt) => attempt.attempt === askingAttempt);
+  if (asking?.endedAt === undefined) return undefined;
+  const decision = item.decisions.find((d) => d.kind === "agent_question" && d.stepId === stepId && d.askedAt >= asking.endedAt!);
+  return decision?.resolved?.choice === REPLY_ID ? cut(decision.resolved.note, 2000) : undefined;
+}
+
+function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): AttemptSummary {
   const detail = cut(attempt.detail, 500);
+  const answer = attempt.reply === undefined ? undefined : answerTo(item, stepId, attempt.reply.toAttempt);
   const durationMs = attemptMs(item, attempt);
   return {
     attempt: attempt.attempt,
@@ -297,6 +313,7 @@ function toAttempt(item: StoredItem, attempt: AttemptRecord): AttemptSummary {
     ...(attempt.outputCut !== undefined && { outputCut: attempt.outputCut }),
     ...(attempt.passedEnv !== undefined && { passedEnv: attempt.passedEnv }),
     ...(attempt.why !== undefined && { why: attempt.why }),
+    ...(attempt.reply !== undefined && { reply: { ...attempt.reply, ...(answer !== undefined && { note: answer }) } }),
     ...(attempt.delta !== undefined && { delta: attempt.delta }),
     ...(attempt.discarded !== undefined && { discarded: attempt.discarded }),
     ...(attempt.ran !== undefined && { ran: attempt.ran }),
@@ -331,6 +348,12 @@ function changesNoteOf(item: StoredItem, stepId: string): string | undefined {
   return last?.kind === "plan_approval" && last.resolved?.choice === REQUEST_CHANGES_ID ? last.resolved.note : undefined;
 }
 
+/** The reply to the agent's question, when it is the step's latest answer: the step runs again with it. */
+function replyNoteOf(item: StoredItem, stepId: string): string | undefined {
+  const last = item.decisions.findLast((d) => d.stepId === stepId && d.resolved !== undefined);
+  return last?.kind === "agent_question" && last.resolved?.choice === REPLY_ID ? last.resolved.note : undefined;
+}
+
 /** The latest attempt whose checks all passed on exactly this tree: the same rule as the risk's "checked". Absent when no check ran on the tree. */
 function checkedAttempt(item: StoredItem, tree: string): { readonly stepIndex: number; readonly attempt: number } | undefined {
   let found: { stepIndex: number; attempt: number } | undefined;
@@ -349,7 +372,8 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
   const at = [open.stepId, item.currentStepId].map((id) => item.steps.findIndex((step) => step.id === id)).find((index) => index >= 0);
   const pending = item.steps.findIndex((step) => step.state !== "passed");
   // A failed setup's card has its own rows for what ran and how it ended: only the data-rule sentence is a reason.
-  const why = open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "") ? undefined : cut(open.detail, 500);
+  // An agent's question says it in the question already.
+  const why = (open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "")) || open.kind === "agent_question" ? undefined : cut(open.detail, 500);
   const stopped = explainStop(item, open, workflow);
   const stepIndex = at ?? (pending >= 0 ? pending : item.steps.length - 1);
   const stored = item.steps.find((step) => step.id === open.stepId);
@@ -368,6 +392,7 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
     ...(checked !== undefined && { checked }),
     ...(open.kind === "plan_approval" && open.proposes !== undefined && { proposes: open.proposes }),
     ...(open.setupFailed !== undefined && { setupFailed: open.setupFailed }),
+    ...(open.asks !== undefined && { asks: open.asks }),
     ...(stopped !== undefined && { stopped }),
     choices: choicesOf(open, workflow).slice(0, 5),
   };

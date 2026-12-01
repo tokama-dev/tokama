@@ -47,7 +47,14 @@ export const LIMIT_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6f"
 /** The Setup failed item's question: the setup command failed before the checks, so they did not run. */
 export const SETUP_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b70";
 
+/** The Agent question item's question: its Fix step asked which export to rename and changed no file. */
+export const QUESTION_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b71";
+
 export const ITEM_IDS = {
+  /** A Quick change task whose agent asked which export to rename: it waits for your reply, with two suggested answers. */
+  agentQuestion: "item_1a2b3c4d-001d-4a1b-8c1d-00000000001d",
+  /** A Quick change task whose agent asked a question that you ended without answering: stopped, nothing changed. */
+  agentQuestionStopped: "item_1a2b3c4d-001e-4a1b-8c1d-00000000001e",
   /** A Quick change task (Commit by itself on) whose setup command failed before its checks: the checks did not run, and it waits for you. */
   setupFailed: "item_1a2b3c4d-0017-4a1b-8c1d-000000000017",
   queued: "item_1a2b3c4d-0001-4a1b-8c1d-000000000001",
@@ -1187,6 +1194,106 @@ function rawItems(now: number): RawItem[] {
       },
       steps: steps(workflows.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
         index === 0 ? { ...step, runs: 1, maxAttempts: 3, attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_PLAN_NO_LINES_PENDING }] } : step,
+      ),
+    },
+  ];
+}
+
+/**
+ * Two Quick change tasks whose agent asked a question instead of doing the task, apart from
+ * `sampleItems`: one waits for your reply, and one you ended without answering.
+ */
+export function sampleQuestionItems(now: number): RawItem[] {
+  const base = { schemaVersion: 1 };
+  return [
+    // An agent that cannot do the task without an answer: its attempt used no run, no check ran, and the card takes the reply.
+    {
+      ...base,
+      id: ITEM_IDS.agentQuestion,
+      kind: "task",
+      workflowId: workflows.quickChange.id,
+      title: "Rename the status export",
+      text: "Rename the status export in orders-api so it matches the API docs.",
+      repoIds: ["orders-api"],
+      privacy: "local_only",
+      state: "needs_you",
+      createdAt: ago(now, 8),
+      cardLine: "Local builder asks: Which export do you mean, OrderStatus or PaymentStatus?",
+      decision: {
+        id: QUESTION_DECISION_ID,
+        askedAt: ago(now, 2),
+        kind: "agent_question",
+        stepIndex: 0,
+        question: "Local builder asks: Which export do you mean, OrderStatus or PaymentStatus?",
+        asks: { question: "Which export do you mean, OrderStatus or PaymentStatus?", options: ["OrderStatus", "PaymentStatus", "Both, keep their names in sync"], moreOptions: 0, session: "same", round: 1 },
+        choices: [
+          { id: "reply", label: "Send to Local builder" },
+          { id: "stop", label: "End without answering" },
+        ],
+      },
+      steps: steps(workflows.quickChange, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
+        index === 0
+          ? {
+              ...step,
+              runs: 0,
+              maxAttempts: 3,
+              attempts: [
+                {
+                  attempt: 1,
+                  result: "asked",
+                  checks: [],
+                  said: {
+                    source: "headline",
+                    headline: "Two exports match the docs; I need to know which to rename.",
+                    points: [],
+                    morePoints: 0,
+                    bodyBytes: 220,
+                    asks: { question: "Which export do you mean, OrderStatus or PaymentStatus?", options: ["OrderStatus", "PaymentStatus", "Both, keep their names in sync"], moreOptions: 0 },
+                  },
+                },
+              ],
+            }
+          : step,
+      ),
+    },
+    // The engineer ended the question above this one without answering: stopped, never done.
+    {
+      ...base,
+      id: ITEM_IDS.agentQuestionStopped,
+      kind: "task",
+      workflowId: workflows.quickChange.id,
+      title: "Make the order list faster",
+      text: "Make the order list faster.",
+      repoIds: ["orders-api"],
+      privacy: "local_only",
+      state: "stopped",
+      createdAt: ago(now, 50),
+      cardLine: "Stopped at Change: Local builder asked a question and got no answer.",
+      outcome: { kind: "stopped", detail: "Stopped at Change: Local builder asked a question and got no answer.", at: ago(now, 45) },
+      steps: steps(workflows.quickChange, ["running"], { 0: "stopped" }).map((step, index) =>
+        index === 0
+          ? {
+              ...step,
+              state: "stopped" as const,
+              runs: 0,
+              maxAttempts: 3,
+              attempts: [
+                {
+                  attempt: 1,
+                  result: "asked",
+                  checks: [],
+                  said: {
+                    source: "headline",
+                    headline: "The task is too vague to act on.",
+                    points: [],
+                    morePoints: 0,
+                    bodyBytes: 140,
+                    asks: { question: "Which list is slow, and how slow is it now?", options: ["The orders page", "The export to CSV"], moreOptions: 0 },
+                  },
+                },
+              ],
+            }
+          : step,
       ),
     },
   ];

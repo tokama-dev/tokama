@@ -3,6 +3,7 @@ export {
   buildPrompt,
   PROMPT_LIMITS,
   runsInCloud,
+  scrubPromptText,
   type BuiltPrompt,
   type IncludedInput,
   type IncludedKind,

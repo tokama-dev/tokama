@@ -64,6 +64,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
   };
 
   return {
+    resumes: true,
     async *launch(request, signal) {
       if (request.timeoutMs === undefined) {
         yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: "a Claude Code call needs timeoutMs", errorKind: "crash" };

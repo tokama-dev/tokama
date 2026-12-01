@@ -151,6 +151,40 @@ describe.skipIf(!enabled)("Claude Code runtime against the real CLI", () => {
     }
   });
 
+  it("continues the session of an earlier call with --resume, and a session that does not exist fails with no text", { timeout: 300_000 }, async () => {
+    const root = mkdtempSync(join(tmpdir(), "tokama-real-claude-resume-"));
+    const tokamaHome = join(root, "tokama-home");
+    mkdirSync(tokamaHome);
+    const cwd = join(root, "work");
+    mkdirSync(cwd);
+    try {
+      const runtime = createClaudeCodeRuntime({ runner: createProcessRunner(), tokamaHome });
+      const call = async (prompt: string, resume?: { sessionId: string }) => {
+        const events: AgentCallEvent[] = [];
+        const request = { model: "haiku", prompt, cwd, limits: { edit: false, shell: false, web: false }, timeoutMs: 120_000, ...(resume !== undefined && { resume }) };
+        for await (const event of runtime.launch(request, new AbortController().signal)) events.push(event);
+        const end = events.at(-1);
+        if (end?.type !== "end") throw new Error("no end event");
+        return { end, text: events.flatMap((event) => (event.type === "text" ? [event.text] : [])).join("") };
+      };
+      const first = await call("The secret word is gecko-7421. Do not use any tool. Reply with the word OK only.");
+      expect(first.end.outcome).toBe("completed");
+      expect(first.end.sessionId).toEqual(expect.any(String));
+      // The next message of the same session: the CLI remembers the first one.
+      const second = await call("What was the secret word? Reply with the word only. Do not use any tool.", { sessionId: first.end.sessionId! });
+      console.log(JSON.stringify({ first, second }, null, 2));
+      expect(second.end.outcome).toBe("completed");
+      expect(second.text).toContain("gecko-7421");
+      // A session the CLI does not know: the call fails and says nothing, which is how the run loop tells a refused resume.
+      const refused = await call("Reply OK.", { sessionId: "00000000-0000-4000-8000-000000000000" });
+      console.log(JSON.stringify({ refused }, null, 2));
+      expect(refused.end.outcome).toBe("failed");
+      expect(refused.text).toBe("");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("blocks a command when the hook script is missing, with either guard alone, and runs it with neither", { timeout: 360_000 }, () => {
     const root = mkdtempSync(join(tmpdir(), "tokama-real-claude-hook-"));
     try {

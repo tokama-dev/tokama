@@ -18,7 +18,7 @@ import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
 import { ASK_ID } from "../newwork/needs.js";
-import { type FetchWords, followUpText, hasFindings, type LinesWords, type ResultRow, type ReviewerWords, type SaidWords, resultView } from "./result-view.js";
+import { type FetchWords, followUpText, hasFindings, type LinesWords, type ResultRow, type ReviewerWords, type SaidWords, resultView, unansweredQuestion } from "./result-view.js";
 import { FindingsParts } from "./SaidNotes.js";
 import { useStepOutput } from "./StepOutput.js";
 
@@ -34,6 +34,7 @@ const TEXT = {
   readWriteUp: "Read the write-up",
   readAnswer: "Read the answer",
   startFrom: "Start work from this…",
+  asked: (agent: string) => `${agent} asked, and got no answer`,
   morePoints: (count: number) => `+${count} more in the output`,
   more: (count: number) => `+${count} more`,
 } as const;
@@ -78,6 +79,8 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
   // An answer that read several repos does not say where work belongs: Repo stays empty for the user to choose.
   const repoId = item.reads === undefined ? item.repoIds[0] : undefined;
   const startFrom = onStartFrom === undefined || text === undefined ? undefined : () => onStartFrom({ ...(repoId !== undefined && { repoId }), ...(item.reads !== undefined && { noRepo: true as const }), text });
+  // An item that ended because its agent asked and nobody answered keeps the question and can start new work from it.
+  const unanswered = unansweredQuestion(item, setup);
   return (
     <section className="result-card" aria-label={TEXT.label} data-columns={columns || undefined}>
       <div className="rc-main">
@@ -93,6 +96,28 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
                 {TEXT.said(words.agent)}
                 <Inline text={words.headline} />
               </p>
+            )}
+            {unanswered !== undefined && (
+              <div className="rc-question">
+                <p className="rc-who">{TEXT.asked(unanswered.agent)}</p>
+                <p className="rc-headline">
+                  <Inline text={unanswered.question} />
+                </p>
+                {unanswered.options.length > 0 && (
+                  <ul className="rc-points">
+                    {unanswered.options.map((option, index) => (
+                      <li key={index}>
+                        <Inline text={option} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {onStartFrom !== undefined && (
+                  <Button variant="link" className="rc-action" onClick={() => onStartFrom({ ...(repoId !== undefined && { repoId }), ...(item.reads !== undefined && { noRepo: true as const }), text: unanswered.start })}>
+                    {TEXT.startFrom}
+                  </Button>
+                )}
+              </div>
             )}
           </>
         )}

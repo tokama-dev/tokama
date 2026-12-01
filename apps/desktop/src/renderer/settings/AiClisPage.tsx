@@ -57,6 +57,9 @@ const TEXT = {
   instructionsHint: "How the step's instructions reach the CLI.",
   promptVia: { stdin: "Step prompt: stdin", argument: "Step prompt: argument" },
   roleVia: "Agent role: argument",
+  resume: "Answering a question",
+  resumeHint: "What continues the session of an agent that asked a question, with your answer as the next message. {session} stands for the session id.",
+  resumeNone: "none · starts a new session that is told the question and your answer",
   environment: "Environment and models",
   env: "Environment passed to the CLI",
   envHint: "Names only, never values. Everything else is dropped, including other API keys and SSH agent sockets, unless you add it below.",
@@ -328,6 +331,9 @@ function Settings({ bridge, cli }: { readonly bridge: TokamaBridge; readonly cli
           </Row>
           <Row label={TEXT.permission} hint={TEXT.permissionHint}>
             <p className="ai-cli-value mono">{argLine(cli.permissionArgs)}</p>
+          </Row>
+          <Row label={TEXT.resume} hint={TEXT.resumeHint}>
+            <p className="ai-cli-value mono">{cli.resumeArgs.length === 0 ? TEXT.resumeNone : argLine(cli.resumeArgs)}</p>
           </Row>
           <Row label={TEXT.instructions} hint={TEXT.instructionsHint} inline>
             <div className="ai-cli-value ai-cli-instructions">

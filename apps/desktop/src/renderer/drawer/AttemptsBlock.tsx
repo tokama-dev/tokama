@@ -17,6 +17,7 @@ const TEXT = {
   hide: "Hide attempts ▴",
   more: (count: number) => `${count} more`,
   says: (agent: string) => `${agent} says: `,
+  asks: (agent: string) => `${agent} asks: `,
   attempt: "Attempt",
   why: "Why it ran",
   agent: "The agent says",
@@ -85,6 +86,16 @@ export function AttemptsBlock({ item, setup, usage, full, onShowChecksAt }: Atte
 }
 
 function Row({ row }: { readonly row: AttemptRow }) {
+  if (row.answer !== undefined) {
+    return (
+      <li className="att-row att-answer">
+        <span className="att-name">
+          <span className="att-step">{row.name}</span> <span className="att-why">{row.why}</span>
+        </span>
+        <span className="att-says">{row.answer}</span>
+      </li>
+    );
+  }
   return (
     <li className="att-row" data-run-failed={row.runFailed === undefined ? undefined : "true"}>
       <span className="att-name">
@@ -93,6 +104,12 @@ function Row({ row }: { readonly row: AttemptRow }) {
       {row.runFailed !== undefined ? (
         <span className="att-failed">
           <StatusMark status={row.runFailed.mark} word="spoken" /> {row.runFailed.text}
+          {row.asks !== undefined && (
+            <span className="att-asked">
+              <span className="att-who">{TEXT.asks(row.asks.agent)}</span>
+              {row.asks.text}
+            </span>
+          )}
         </span>
       ) : (
         <>

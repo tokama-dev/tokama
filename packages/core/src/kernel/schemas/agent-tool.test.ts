@@ -91,7 +91,7 @@ describe("set_ai_cli_env", () => {
 });
 
 describe("ai_clis models", () => {
-  const row = { supported: true, cliId: "codex-cli", name: "Codex CLI", description: "x", state: "needs_fix", message: "Too old.", loginCommand: "codex login", command: "codex", headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], envNames: [], extraEnv: [], ownSetup: true, ownSetupPaths: ["~/.codex/config.toml"], usedBy: [] };
+  const row = { supported: true, cliId: "codex-cli", name: "Codex CLI", description: "x", state: "needs_fix", message: "Too old.", loginCommand: "codex login", command: "codex", headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], resumeArgs: [], envNames: [], extraEnv: [], ownSetup: true, ownSetupPaths: ["~/.codex/config.toml"], usedBy: [] };
 
   it("lists the models, the default and the reason a list is missing; needs_fix is a state", () => {
     expect(AiCliListSchema.safeParse({ clis: [{ ...row, models: [{ id: "gpt-6.2-sol", label: "GPT-6.2-Sol" }, { id: "x" }], defaultModel: "gpt-6.2-sol" }] }).success).toBe(true);

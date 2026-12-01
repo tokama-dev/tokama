@@ -11,6 +11,7 @@ describe("claudeCodeLaunch", () => {
     expect([...launch.headlessArgs, ...launch.modelArgs, ...launch.permissionArgs, ...launch.roleArgs]).toEqual(real.ok ? real.value : []);
     expect(launch.modelArgs).toEqual(["--model={model}"]);
     expect(launch.roleArgs).toEqual(["--append-system-prompt={role}"]);
+    expect(launch.resumeArgs).toEqual(["--resume={session}"]);
   });
 
   it("puts the prompt on stdin and never carries a skip-permissions flag", () => {

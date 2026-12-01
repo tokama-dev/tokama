@@ -1,5 +1,5 @@
 // Public surface of the items slice.
-export { applyEvent, countedAttempts, foldItem, openAttempt, openDecisions, roundAttempts, type FoldError } from "./fold.js";
+export { applyEvent, countedAttempts, countsAsRun, foldItem, openAttempt, openDecisions, roundAttempts, type FoldError } from "./fold.js";
 export { appendEvents, readLog, type LogError, type LogFs, type ReadLog } from "./log.js";
 export { recoverItems, RUN_FAILURE_CHOICES, type KillReport, type RecoveredItem, type RecoveryOptions } from "./recovery.js";
 export {

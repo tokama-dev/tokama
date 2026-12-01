@@ -266,6 +266,14 @@ describe("parseHeadlineOfTail", () => {
     expect(served.startsWith("Looks wrong.")).toBe(true);
   });
 
+  it("reads ASK and OPTION lines of the block, keeps them out of the reply's own words, and ignores them in a tail with no block", () => {
+    const reply = "I need to know which parser.\nHEADLINE: Blocked on a choice.\nPOINT: Two parsers exist.\nASK: Which one?\nOPTION: lib\nOPTION: tools";
+    const parsed = parseHeadline(reply)!;
+    expect(parsed).toMatchObject({ headline: "Blocked on a choice.", points: ["Two parsers exist."], asks: { question: "Which one?", options: ["lib", "tools"], moreOptions: 0 } });
+    expect(parsed.bodyBytes).toBe(new TextEncoder().encode("I need to know which parser.").length);
+    expect(parseHeadlineOfTail("ASK: Which one?", 400_000)).toBeUndefined();
+  });
+
   it("gives nothing for a tail without a block: the first lines of a tail are not the start of the reply", () => {
     expect(parseHeadlineOfTail("middle of the reply\nmore of it", 400_000)).toBeUndefined();
     expect(parseHeadlineOfTail("", 400_000)).toBeUndefined();

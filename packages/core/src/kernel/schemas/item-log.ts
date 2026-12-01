@@ -14,6 +14,8 @@ import {
   WorkflowRefSchema,
 } from "./ids.js";
 import {
+  AskedSchema,
+  AttemptReplySchema,
   AttemptResultSchema,
   ChangeSummarySchema,
   DecisionKindSchema,
@@ -138,7 +140,7 @@ const BaselineRecordedSchema = z.strictObject({ type: z.literal("baseline_record
 /** The item enters a step: the next one, the same one again, or an earlier one (`back`). */
 const StepStartedSchema = z.strictObject({ type: z.literal("step_started"), stepId: StepIdSchema });
 /** `attempt` numbers every attempt of the step, counted or not, from 1. */
-const AttemptStartedSchema = z.strictObject({ type: z.literal("attempt_started"), stepId: StepIdSchema, attempt, why: AttemptWhySchema.optional() });
+const AttemptStartedSchema = z.strictObject({ type: z.literal("attempt_started"), stepId: StepIdSchema, attempt, why: AttemptWhySchema.optional(), reply: AttemptReplySchema.optional() });
 /**
  * A process of the attempt started: its agent or a check. The event's `at` is its start time and
  * `pid` the root of its tree. With the boot time, a restart tells the process from a later one
@@ -198,6 +200,10 @@ const AttemptEndedSchema = z.strictObject({
   /** On an attempt of a step that edits: the staged tree when its agent finished, and what it changed against the attempt before (the first: the base commit). Absent when staging or the diff could not be read. */
   endTree: GIT_ID.optional(),
   delta: AttemptDeltaSchema.optional(),
+  /** The CLI's session id of the attempt's call, when the CLI reported one: a reply to a question resumes it. */
+  sessionId: z.string().min(1).max(200).optional(),
+  /** Set when a reply attempt could not resume the session and ran in a new one: it replaces the `reply` of the attempt's start. */
+  reply: AttemptReplySchema.optional(),
   /** Whether the attempt's transcript file exists, and its size; absent in records written before they were. */
   transcriptSaved: z.boolean().optional(),
   transcriptBytes: z.int().nonnegative().optional(),
@@ -234,6 +240,8 @@ const DecisionOpenedSchema = z.strictObject({
   proposes: z.literal("no_change").optional(),
   /** For a setup command that did not pass: how it ended, for the card. */
   setupFailed: SetupFailedSchema.optional(),
+  /** For an agent's question: the question, the suggested answers, whether the reply resumes the session, and how many questions the step has asked. */
+  asks: AskedSchema.extend({ session: z.enum(["same", "new"]), round: z.int().positive() }).optional(),
 });
 /** The id of the approval key whose signature the engine checked before it took the command: the first 16 hex characters of the SHA-256 of the public key. */
 const ApproverIdSchema = z.string().regex(/^[0-9a-f]{16}$/);
@@ -408,6 +416,8 @@ export const AttemptRecordSchema = z.strictObject({
   detail: z.string().optional(),
   tree: GIT_ID.optional(),
   why: AttemptWhySchema.optional(),
+  reply: AttemptReplySchema.optional(),
+  sessionId: z.string().optional(),
   endTree: GIT_ID.optional(),
   delta: AttemptDeltaSchema.optional(),
   transcriptSaved: z.boolean().optional(),
@@ -452,6 +462,7 @@ export const StoredDecisionSchema = z.strictObject({
   change: ChangeSummarySchema.optional(),
   proposes: z.literal("no_change").optional(),
   setupFailed: SetupFailedSchema.optional(),
+  asks: AskedSchema.extend({ session: z.enum(["same", "new"]), round: z.int().positive() }).optional(),
   resolved: z.strictObject({ choice: z.string(), note: z.string().optional(), at: EpochMsSchema }).optional(),
 });
 

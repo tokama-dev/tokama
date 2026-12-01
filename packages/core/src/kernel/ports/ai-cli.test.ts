@@ -10,7 +10,7 @@ const adapter = (id: AiCliId): AiCliAdapter => ({
   loginCommand: `${id} login`,
   createRuntime: () => ({ launch: () => (async function* () {})() }),
   status: async () => ({ cliId: id, installed: true, loggedIn: true }),
-  launch: () => ({ command: id, headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], envNames: [] }),
+  launch: () => ({ command: id, headlessArgs: [], modelArgs: [], permissionArgs: [], promptVia: "stdin", roleArgs: [], resumeArgs: [], envNames: [] }),
 });
 
 describe("collectAiCliAdapters", () => {

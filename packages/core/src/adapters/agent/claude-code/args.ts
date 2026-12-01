@@ -48,17 +48,21 @@ export interface ClaudeArgsOptions {
  *
  * Single-value flags use `--flag=value`, so a value that starts with `-` is never read as a flag.
  */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function buildArgs(request: AgentCallRequest, options: ClaudeArgsOptions = {}): Result<string[], string> {
   const groups = argGroups(request, options);
   if (!groups.ok) return groups;
-  const { headless, model, permission, instructions } = groups.value;
-  return ok([...headless, ...model, ...permission, ...instructions]);
+  const { headless, resume, model, permission, instructions } = groups.value;
+  return ok([...headless, ...resume, ...model, ...permission, ...instructions]);
 }
 
 /** The argv of `buildArgs`, by what each flag is for. Flattened in this order, it is the argv. */
 export interface ArgGroups {
   /** No terminal, and events Tokama can read. */
   readonly headless: string[];
+  /** Continues the session of an earlier call; empty for a call that starts one. */
+  readonly resume: string[];
   readonly model: string[];
   /** What the session may do: permission mode, tool rules, settings. */
   readonly permission: string[];
@@ -73,8 +77,12 @@ export function argGroups(request: AgentCallRequest, options: ClaudeArgsOptions 
   const home = permissionPath(options.tokamaHome ?? DEFAULT_TOKAMA_HOME);
   // No shell: the restricted launch (work-folder files only, no shell, no MCP servers). A plain call also skips the person's own setup.
   const permission = limits.shell ? agentPermission(limits, home, options) : restrictedPermission(limits, home, options, request.plain === true);
+  // A session id is a word of its own after `=`, so it is never read as a flag.
+  // The CLI also takes a session's name, so only an id the CLI wrote itself (a UUID) continues a session.
+  if (request.resume !== undefined && !SESSION_ID.test(request.resume.sessionId)) return err(`not a session id: ${JSON.stringify(request.resume.sessionId.slice(0, 80))}`);
   return ok({
     headless: ["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose"],
+    resume: request.resume === undefined ? [] : [`--resume=${request.resume.sessionId}`],
     model: [`--model=${request.model}`],
     permission,
     instructions: request.role !== undefined && request.role !== "" ? [`--append-system-prompt=${request.role}`] : [],

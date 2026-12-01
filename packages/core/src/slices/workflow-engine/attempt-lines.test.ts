@@ -217,6 +217,14 @@ describe("Tokama's lines", () => {
     expect(linesForEvent({ ...opened, kind: "run_failure", change: undefined }, context())).toEqual([]);
   });
 
+  it("writes an agent's question, the reply as the engineer's words, and the run that carries it", () => {
+    const asked: ItemEventBody = { type: "decision_opened", decisionId: "decision_1" as DecisionId, kind: "agent_question", stepId: STEP, choices: [{ id: "reply", label: "Send" }], detail: "builder asks: Which parser?" };
+    expect(linesForEvent(asked, context()).map(({ line }) => [line.kind, line.text, line.ref])).toEqual([["ask", "builder asks: Which parser?", { tab: "needs_you" }]]);
+    expect(one({ type: "decision_resolved", decisionId: "decision_1" as DecisionId, choice: "reply", note: "Use lib." })?.text).toBe("You answered · “Use lib.”");
+    expect(one({ type: "attempt_started", stepId: STEP, attempt: 2, reply: { toAttempt: 1, sameSession: true } })?.text).toBe("Attempt 2 started · your answer · same session");
+    expect(one({ type: "attempt_started", stepId: STEP, attempt: 2, reply: { toAttempt: 1, sameSession: false } })?.text).toBe("Attempt 2 started · your answer · new session, with your answer");
+  });
+
   it("writes a run that failed as an error and a stop as an event, and nothing for the events that need no line", () => {
     expect(one({ type: "attempt_ended", stepId: STEP, attempt: 2, result: "run_failed", failure: "crash", detail: "Claude Code was silent for 5 min." })).toMatchObject({ kind: "error", text: "The run failed · Claude Code was silent for 5 min." });
     expect(one({ type: "attempt_ended", stepId: STEP, attempt: 2, result: "stopped" })).toMatchObject({ kind: "event", text: "Stopped" });

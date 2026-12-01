@@ -23,6 +23,7 @@ const MARKS = {
   done: { symbol: "✓", word: "done", tone: "pass" },
   failed: { symbol: "✕", word: "failed", tone: "fail" },
   run_failed: { symbol: "!", word: "run failed", tone: "warn" },
+  asked: { symbol: "?", word: "asked", tone: "warn" },
   warning: { symbol: "!", word: "warning", tone: "warn" },
   stopped: { symbol: "■", word: "stopped", tone: "muted" },
   discarded: { symbol: "⊘", word: "discarded", tone: "muted" },

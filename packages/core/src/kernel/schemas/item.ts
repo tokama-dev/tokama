@@ -25,6 +25,7 @@ export const DecisionKindSchema = z.enum([
   "run_failure",
   "budget",
   "tamper",
+  "agent_question",
 ]);
 
 /** How an item ended. `no_action_needed` ends it early without failing. */
@@ -32,9 +33,25 @@ export const ItemOutcomeSchema = z.enum(["done", "no_action_needed", "failed", "
 
 /**
  * How an attempt ended. `run_failed` means the run failed, not the work (quota, rate limit, CLI
- * crash, timeout, a silent agent, engine restart); it does not count as an attempt.
+ * crash, timeout, a silent agent, engine restart); it does not count as an attempt. `asked` means
+ * the agent changed no file and asked a question: no check ran, and it does not count either.
  */
-export const AttemptResultSchema = z.enum(["passed", "failed", "run_failed", "stopped"]);
+export const AttemptResultSchema = z.enum(["passed", "failed", "run_failed", "stopped", "asked"]);
+
+/** The choice that answers an agent's question with the engineer's reply; it needs a note. */
+export const REPLY_ID = "reply";
+/** From this many questions of one step on, the card says how often the agent asked. */
+export const QUESTION_COUNT_SHOWN_FROM = 3;
+/** The longest question or suggested answer an agent's ASK or OPTION line carries, and how many suggestions. */
+export const MAX_ASK_CHARS = 160;
+export const MAX_ASK_OPTIONS = 4;
+
+/** The question an agent asked instead of doing the task, with the answers it suggested; `moreOptions` counts OPTION lines past the ones carried. */
+export const AskedSchema = z.strictObject({
+  question: z.string().min(1).max(MAX_ASK_CHARS),
+  options: z.array(z.string().min(1).max(MAX_ASK_CHARS)).max(MAX_ASK_OPTIONS),
+  moreOptions: z.int().nonnegative(),
+});
 
 /**
  * Why a run failed: an agent call error, the agent sent nothing for too long (`silent`, or
@@ -161,6 +178,8 @@ export const SaidSchema = z.strictObject({
   review: ReviewSaidSchema.optional(),
   /** Present exactly when the step is the last of a workflow that finishes with findings: empty when the agent wrote none. Absent otherwise and in older records. */
   findings: FindingsSaidSchema.optional(),
+  /** Present exactly when the attempt changed no file and its agent asked a question (the attempt's result is `asked`). */
+  asks: AskedSchema.optional(),
 });
 
 /** What a changed file is, for the Changed row and the risk rules; the first six are the sensitive kinds. */
@@ -286,6 +305,9 @@ export const RanSchema = z.strictObject({
 /** The names, never the values, of the extra environment variables an attempt's agent call got. */
 export const PassedEnvSchema = z.array(z.string().min(1).max(100)).min(1).max(100);
 
+/** An attempt that answers an agent's question: the attempt that asked, and whether the agent got the answer in the same session (otherwise in a new one, with its question and the answer). */
+export const AttemptReplySchema = z.strictObject({ toAttempt: z.int().min(1), sameSession: z.boolean() });
+
 /** One attempt of a step: one agent session plus its checks. */
 export const AttemptSummarySchema = z.strictObject({
   attempt: z.int().min(1),
@@ -310,6 +332,8 @@ export const AttemptSummarySchema = z.strictObject({
   passedEnv: PassedEnvSchema.optional(),
   /** Why the attempt ran. */
   why: AttemptWhySchema.optional(),
+  /** Present on an attempt that answers its agent's question; `note` is the engineer's answer (cut), so the Steps tab keeps it after the attempt ended. */
+  reply: AttemptReplySchema.extend({ note: z.string().min(1).max(2000).optional() }).optional(),
   /** What the attempt changed since the attempt before; present on an attempt of a step that edits, when Tokama could read it. */
   delta: AttemptDeltaSchema.optional(),
   /** On a step that may not edit: how many files its commands wrote that Tokama put back as they were; absent when none. */
@@ -343,6 +367,8 @@ export const StepRecordSchema = z.strictObject({
   maxAttempts: z.int().min(1).max(100).optional(),
   /** While the step runs again after Request changes: the note it was sent with. */
   changesNote: z.string().min(1).max(2000).optional(),
+  /** While the step runs again after the engineer answered its agent's question: the reply it was sent with. */
+  replyNote: z.string().min(1).max(2000).optional(),
   /** Once the step ended: the time its attempts worked, without the time they waited for you. */
   durationMs: z.int().nonnegative().optional(),
   /** The time the step's questions waited for you, apart from its working time; absent when it never waited. */
@@ -429,6 +455,12 @@ export const DecisionSchema = z.strictObject({
   proposes: z.literal("no_change").optional(),
   /** For a setup command that did not pass, at the start or before a step's checks. */
   setupFailed: SetupFailedSchema.optional(),
+  /**
+   * For an agent's question: what it asked, the answers it suggested, whether the reply goes into
+   * the same session (`new`: a session that is given the question and the reply), and how many
+   * questions the step has asked so far (1 for the first).
+   */
+  asks: AskedSchema.extend({ session: z.enum(["same", "new"]), round: z.int().positive() }).optional(),
   /**
    * For a step that failed or reached a limit: whether it was a limit, what ran after its last
    * ended attempt, and why Tokama stopped, in plain words. What the agent said comes with the
@@ -578,6 +610,8 @@ export type AttemptDelta = z.output<typeof AttemptDeltaSchema>;
 export type Said = z.output<typeof SaidSchema>;
 export type PlanSummary = z.output<typeof PlanSummarySchema>;
 export type ReviewSaid = z.output<typeof ReviewSaidSchema>;
+export type Asked = z.output<typeof AskedSchema>;
+export type AttemptReply = z.output<typeof AttemptReplySchema>;
 export type FindingsSaid = z.output<typeof FindingsSaidSchema>;
 export type PlacedNote = z.output<typeof PlacedNoteSchema>;
 export type PlanChoice = z.output<typeof PlanChoiceSchema>;

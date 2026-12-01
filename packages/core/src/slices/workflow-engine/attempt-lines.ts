@@ -17,6 +17,7 @@ import {
   MAX_ATTEMPT_LINES,
   MAX_LINE_CHARS,
   type Ran,
+  REPLY_ID,
   type StepId,
   terminalText,
 } from "../../kernel/schemas/index.js";
@@ -284,7 +285,13 @@ export function linesForEvent(event: ItemEventBody, context: EventContext): Even
   const tokama = (stepId: StepId, attempt: number, line: Omit<LineInput, "by">): EventLine => ({ stepId, attempt, line: { by: "tokama", ...line } });
   switch (event.type) {
     case "attempt_started": {
-      const why = event.why === undefined || event.why === "first" ? "" : ` · why: ${WHY_WORDS[event.why] ?? event.why}`;
+      // The run after a question says it carries the engineer's answer, and in which session.
+      const why =
+        event.reply !== undefined
+          ? ` · your answer · ${event.reply.sameSession ? "same session" : "new session, with your answer"}`
+          : event.why === undefined || event.why === "first"
+            ? ""
+            : ` · why: ${WHY_WORDS[event.why] ?? event.why}`;
       return [tokama(event.stepId, event.attempt, { kind: "event", text: `Attempt ${event.attempt} started${why}` })];
     }
     case "check_result": {
@@ -320,6 +327,8 @@ export function linesForEvent(event: ItemEventBody, context: EventContext): Even
       const stepId = context.stepOfDecision(event.decisionId);
       const attempt = stepId === undefined ? undefined : context.attemptOf(stepId);
       if (stepId === undefined || attempt === undefined) return [];
+      // The reply to an agent's question is the words themselves, not the name of the choice.
+      if (event.choice === REPLY_ID && event.note !== undefined) return [tokama(stepId, attempt, { kind: "event", text: `You answered · “${event.note}”` })];
       return [tokama(stepId, attempt, { kind: "event", text: `You answered: ${event.choice}${event.note === undefined ? "" : ` · “${event.note}”`}` })];
     }
     default:

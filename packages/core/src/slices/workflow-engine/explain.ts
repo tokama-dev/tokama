@@ -5,7 +5,7 @@
 // workflow that asks, and a run failure inside an attempt names its failure.
 import type { AttemptRecord, Decision, StopThen, StoredDecision, StoredItem, StoredStep, WorkflowRecord, WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
-import { roundAttempts } from "../items/index.js";
+import { countsAsRun, roundAttempts } from "../items/index.js";
 import { attemptLimit, ONE_MORE_ID, ONE_MORE_ROUND_ID, RETRY_ID, sameFailureTwice } from "./counters.js";
 
 export type Stopped = NonNullable<Decision["stopped"]>;
@@ -54,7 +54,7 @@ function limitWhy(item: StoredItem, step: StoredStep, def: WorkflowStepDef | und
   const limit = attemptLimit(item, step, def.maxAttempts);
   const head = `${name} may run ${times(limit)} per round`;
   if (then.kind === "later" && then.result === "passed") return `${head}, so it has not checked the fix.`;
-  const counted = roundAttempts(step).filter((a) => a.result !== "run_failed");
+  const counted = roundAttempts(step).filter(countsAsRun);
   if (counted.length > 0 && counted.every((a) => a.result === "failed" && a.checks.some((c) => !c.passed))) {
     return `${head}, and ${counted.length === 1 ? "its attempt" : `all ${counted.length} attempts`} ended with failed checks.`;
   }

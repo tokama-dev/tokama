@@ -34,6 +34,7 @@ describe("codexCliLaunch", () => {
       permissionArgs: launch.permissionArgs,
       promptVia: launch.promptVia,
       roleArgs: launch.roleArgs,
+      resumeArgs: launch.resumeArgs,
       envNames: launch.envNames,
       extraEnv: [],
       ownSetup: true,

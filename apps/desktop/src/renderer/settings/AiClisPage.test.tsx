@@ -46,6 +46,7 @@ const CLAUDE = {
   permissionArgs: ["--permission-mode=dontAsk", "--allowedTools", "Bash", "Edit(./**)", "WebFetch", "WebSearch", "--disallowedTools", "Bash(git commit:*)", "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh pr merge:*)", "Read(~/.tokama/**)", "Edit(~/.tokama/**)", "EnterWorktree"],
   promptVia: "stdin",
   roleArgs: ["--append-system-prompt={role}"],
+  resumeArgs: ["--resume={session}"],
   envNames: ["PATH", "HOME", "USER"],
   extraEnv: [],
   ownSetup: true,

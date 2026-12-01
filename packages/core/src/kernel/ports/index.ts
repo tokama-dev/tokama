@@ -53,10 +53,14 @@ export interface AgentCallRequest {
    * answer in one fixed shape.
    */
   readonly plain?: boolean;
+  /** Continue the session of an earlier call (its `sessionId`) instead of starting one; the prompt is then the next message of that session. Only a runtime with `resumes` takes it. */
+  readonly resume?: { readonly sessionId: string };
 }
 
 /** Drives one AI CLI (Claude Code, Codex CLI, ...) headless. */
 export interface AgentRuntime {
+  /** The CLI can continue an earlier session by its id (`AgentCallRequest.resume`). Absent: it cannot. */
+  readonly resumes?: boolean;
   /**
    * Starts one agent call. The stream never throws and always ends with exactly one `end` event:
    * `completed`, `failed` (with `error`), or `aborted` once `signal` fires.

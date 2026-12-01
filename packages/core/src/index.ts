@@ -37,6 +37,7 @@ export {
 // Item storage and restart recovery, for the engine service.
 export {
   countedAttempts,
+  countsAsRun,
   foldItem,
   ItemStore,
   loadHostId,
@@ -387,6 +388,8 @@ export {
   MAX_CHOICES,
   MAX_RISKS,
   type ReviewSaid,
+  type Asked,
+  type AttemptReply,
   type FindingsSaid,
   type PlacedNote,
   MAX_MUST_FIX,
@@ -471,6 +474,8 @@ export {
   DIFF_LIMITS,
   MAX_NOTE_CHARS,
   REQUEST_CHANGES_ID,
+  REPLY_ID,
+  QUESTION_COUNT_SHOWN_FROM,
   type DecisionDiffResult,
   type ItemDiffResult,
   MAX_STEP_OUTPUT_BYTES,

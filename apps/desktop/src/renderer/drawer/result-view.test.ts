@@ -1,7 +1,7 @@
 import type { ItemRecord } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { setup } from "../testing/drawer.js";
-import { followUpText, hasFindings, resultView } from "./result-view.js";
+import { followUpText, hasFindings, resultView, unansweredQuestion } from "./result-view.js";
 
 const attempt = (over: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed", checks: [], ...over });
 const check = (command: string, passed = true) => ({ command, passed, exitCode: passed ? 0 : 1 });
@@ -244,6 +244,29 @@ describe("a record the workflow's own words do not describe", () => {
   it("says what was measured and what was sent, and claims nothing about what a workflow lacks", () => {
     const bare = [{ ...plan, doneWhen: undefined }, { ...build, doneWhen: undefined }];
     expect(rowsOf(item(bare)).map(([key]) => key)).toEqual(["sent"]);
+  });
+});
+
+describe("unansweredQuestion", () => {
+  const asks = { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0 };
+  const stopped = (state: string, result = "asked"): ItemRecord =>
+    ({
+      id: "item_1a2b3c4d-0001-4a1b-8c1d-000000000001",
+      state,
+      text: "Speed up the parser.",
+      repoIds: ["orders-api"],
+      steps: [{ name: "Fix", state: "stopped", agentId: "local-builder", data: "none", attempts: [{ attempt: 1, startedAt: 1, result, checks: [], said: { source: "headline", headline: "Need an answer.", points: [], morePoints: 0, bodyBytes: 4, asks } }] }],
+    }) as unknown as ItemRecord;
+
+  it("is the question that ended a stopped item, with the text New work starts from", () => {
+    const found = unansweredQuestion(stopped("stopped"), setup);
+    expect(found).toMatchObject({ question: "Which parser?", options: ["lib", "tools"] });
+    expect(found?.start).toBe(`Speed up the parser.\n\n${found?.agent} asked: Which parser?\n- lib\n- tools`);
+  });
+
+  it("is none for an item that did not stop on a question", () => {
+    expect(unansweredQuestion(stopped("done"), setup)).toBeUndefined();
+    expect(unansweredQuestion(stopped("stopped", "failed"), setup)).toBeUndefined();
   });
 });
 

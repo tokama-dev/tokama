@@ -187,6 +187,14 @@ describe("Claude Code args, agent step", () => {
     }
   });
 
+  it("continues an earlier session with --resume=<id> after the headless flags, and only when asked to", () => {
+    const argv = args(request(FULL, { resume: { sessionId: "3f2c9a10-0b4e-4c55-9d1a-7e6f5a4b3c21" } }));
+    expect(argv.slice(0, 5)).toEqual(["-p", "--input-format=stream-json", "--output-format=stream-json", "--verbose", "--resume=3f2c9a10-0b4e-4c55-9d1a-7e6f5a4b3c21"]);
+    expect(args(request(FULL)).some((word) => word.startsWith("--resume"))).toBe(false);
+    // Only an id the CLI wrote (a UUID) continues a session: not a flag, not a session's name, not an empty word.
+    for (const bad of ["--dangerously-skip-permissions", "my-session", "{session}", ""]) expect(buildArgs(request(FULL, { resume: { sessionId: bad } })).ok).toBe(false);
+  });
+
   it("refuses a model that could be read as a flag, or an empty one", () => {
     expect(buildArgs(request(undefined, { model: "--dangerously-skip-permissions" })).ok).toBe(false);
     expect(buildArgs(request(undefined, { model: "" })).ok).toBe(false);
@@ -250,8 +258,9 @@ describe("argGroups", () => {
       const groups = argGroups(req, options);
       const whole = buildArgs(req, options);
       if (!groups.ok || !whole.ok) throw new Error("expected both to build");
-      const { headless, model, permission, instructions } = groups.value;
-      expect([...headless, ...model, ...permission, ...instructions]).toEqual(whole.value);
+      const { headless, resume, model, permission, instructions } = groups.value;
+      expect(resume).toEqual([]);
+      expect([...headless, ...resume, ...model, ...permission, ...instructions]).toEqual(whole.value);
       expect(instructions).toEqual(["--append-system-prompt=Be brief."]);
       // With a shell, the call limits the settings itself; without one the restricted launch already ignores them.
       expect(permission.includes("--setting-sources=project,local")).toBe(limits.shell);

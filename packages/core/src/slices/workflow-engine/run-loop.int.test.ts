@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { systemClock, type Clock } from "../../kernel/clock/index.js";
@@ -29,7 +29,7 @@ import { type AgentCallFact, createRunLoop, parseVerdict, type RunLoop, type Run
 import { mayHandOverCheckOutput } from "./run-loop.js";
 import * as RULES from "./testing/rules-text.js";
 import { VERDICT_RULE } from "./verdict.js";
-import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenCutLine, editsThenHangs, editsThenLeavesRunning, editsThenStoppedProcesses, FAKE_PID, fakeRuntime, hangs, loops, says } from "./testing/fake-runtime.js";
+import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenCutLine, editsThenHangs, editsThenLeavesRunning, editsThenStoppedProcesses, FAKE_PID, fakeRuntime, hangs, loops, refusesSession, says, saysInSession } from "./testing/fake-runtime.js";
 
 const SLOW = { timeout: 60_000 };
 const HOST = HostIdSchema.parse("host_0190a000-0000-7000-8000-000000000001");
@@ -2589,17 +2589,17 @@ describe("run loop: a step you approve says no change is needed", () => {
       // Fix and Change: a step that only works gets the headline rule.
       const fix = fakeRuntime([edits(FIXED)]);
       await start(engine(fix), workflow([{ id: "build" }]));
-      startsWith(after(fix, 0, "build"), RULES.HEADLINE);
+      startsWith(after(fix, 0, "build"), RULES.HEADLINE + RULES.ASK);
       for (const rule of [RULES.PLAN, RULES.MUST, RULES.FINDINGS, RULES.NO_CHANGE]) expect(after(fix, 0, "build")).not.toContain(rule);
 
-      // Plan: headline, plan, no change. Build of Plan and build: the headline rule only.
+      // Plan: headline, plan, no change, then the question rule every step but a reviewer's gets. Build of Plan and build: the headline rule and the question rule.
       const plan = fakeRuntime([says("A plan.\nHEADLINE: x")]);
       await start(engine(plan), PLAN_BUILD());
-      startsWith(after(plan, 0, "plan"), RULES.HEADLINE + RULES.PLAN + RULES.NO_CHANGE);
+      startsWith(after(plan, 0, "plan"), RULES.HEADLINE + RULES.PLAN + RULES.NO_CHANGE + RULES.ASK);
       const built = fakeRuntime([says("A plan.\nHEADLINE: x"), edits(FIXED)]);
       const id = await started(built);
       await answer(current, id, "approve");
-      startsWith(after(built, 1, "build"), RULES.HEADLINE);
+      startsWith(after(built, 1, "build"), RULES.HEADLINE + RULES.ASK);
 
       // Plan after Build anyway: the plan rule stays, the no-change line goes.
       const again = fakeRuntime([says("The answer.\nHEADLINE: Half a day.\nNO_CHANGE: yes"), says("The plan.\nHEADLINE: Add it.")]);
@@ -2607,17 +2607,17 @@ describe("run loop: a step you approve says no change is needed", () => {
       const resolved = await current.resolveDecision(asked, openDecision(asked)!.id, "request_changes", "Build it anyway.");
       if (!resolved.ok) throw new Error(resolved.error.message);
       await current.settled(asked);
-      startsWith(after(again, 1, "plan"), RULES.HEADLINE + RULES.PLAN);
+      startsWith(after(again, 1, "plan"), RULES.HEADLINE + RULES.PLAN + RULES.ASK);
       expect(after(again, 1, "plan")).not.toContain(RULES.NO_CHANGE);
 
-      // The last step of a document finish: the headline rule only. A findings workflow's last step: headline, findings.
+      // The last step of a document finish: the headline rule and the question rule. A findings workflow's last step: headline, findings, question.
       const document = fakeRuntime([says("Doc.\nHEADLINE: x")]);
       await start(engine(document), FINDINGS_WORKFLOW([{ id: "write" }], ["document"]));
-      startsWith(after(document, 0, "write"), RULES.HEADLINE);
+      startsWith(after(document, 0, "write"), RULES.HEADLINE + RULES.ASK);
       expect(after(document, 0, "write")).not.toContain("EVIDENCE:");
       const findings = fakeRuntime([says(FOUND)]);
       await start(engine(findings), FINDINGS_WORKFLOW());
-      startsWith(after(findings, 0, "investigate"), RULES.HEADLINE + RULES.FINDINGS);
+      startsWith(after(findings, 0, "investigate"), RULES.HEADLINE + RULES.FINDINGS + RULES.ASK);
 
       // Plan and build's Review: the reviewer's headline rule, the must-fix rule, the verdict rule last.
       const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
@@ -3366,7 +3366,7 @@ describe("run loop: processes a step left running", () => {
 
   describe("extra environment variables of the agent call", () => {
     it("records their names, and only names, on the attempt that ended after the call", SLOW, async () => {
-      const id = await start(engine(fakeRuntime([edits(FIXED)], ["AZURE_CONFIG_DIR", "KUBECONFIG"])), workflow([BUILD_CHECKED]));
+      const id = await start(engine(fakeRuntime([edits(FIXED)], { envNames: ["AZURE_CONFIG_DIR", "KUBECONFIG"] })), workflow([BUILD_CHECKED]));
       expect(item(id).state).toBe("done");
       expect(log(id).filter((event) => event.type === "attempt_ended")).toEqual([expect.objectContaining({ result: "passed", passedEnv: ["AZURE_CONFIG_DIR", "KUBECONFIG"] })]);
       expect(item(id).steps[0]?.attempts[0]?.passedEnv).toEqual(["AZURE_CONFIG_DIR", "KUBECONFIG"]);
@@ -3722,6 +3722,234 @@ describe("run loop: Commit by itself when the checks pass", () => {
     const refused = await begin(loop, workflow([BUILD_CHECKED]), true);
     expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(store.list()).toEqual([]);
+  });
+
+  it("on: an agent's question still asks, with no check and no commit, and the item commits after the reply passes", SLOW, async () => {
+    const loop = engine(fakeRuntime([says("Too vague.\nHEADLINE: Need an answer.\nASK: Which parser?\nOPTION: lib"), edits(FIXED)]));
+    const started = await begin(loop, workflow([CHANGE]), true);
+    if (!started.ok) throw new Error(started.error.message);
+    const id = started.value;
+    expect(item(id).state).toBe("needs_you");
+    expect(openDecision(id)).toMatchObject({ kind: "agent_question", stepId: "change" });
+    expect(story(id).filter((line) => line.startsWith("check"))).toEqual([]);
+    expect(item(id).outcome).toBeUndefined();
+    const replied = await loop.resolveDecision(id, openDecision(id)!.id, "reply", "Use lib.");
+    if (!replied.ok) throw new Error(replied.error.message);
+    await loop.settled(id);
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["asked", "passed"]);
+    expect(item(id).state).toBe("done");
+    expect(await plain(repo.path, "show", `${item(id).outcome?.commits?.[0]?.commit}:app.txt`)).toBe("fixed");
+  });
+});
+
+describe("run loop: an agent's question", () => {
+  const ASKING = "I cannot tell which parser.\nHEADLINE: Need an answer.\nASK: Which parser?\nOPTION: lib\nOPTION: tools";
+  const BUILD = () => workflow([BUILD_CHECKED]);
+  let current: RunLoop;
+  const started = async (runtime: AgentRuntime, tpl = BUILD()): Promise<ItemId> => {
+    current = engine(runtime);
+    return start(current, tpl);
+  };
+  /** Answers the open question with the reply choice and waits for the loop. */
+  const reply = async (id: ItemId, note: string): Promise<void> => {
+    const resolved = await current.resolveDecision(id, openDecision(id)!.id, "reply", note);
+    if (!resolved.ok) throw new Error(resolved.error.message);
+    await current.settled(id);
+  };
+
+  it("ends the attempt as asked with no check and no retry, opens the question, and does not use an attempt", SLOW, async () => {
+    const runtime = fakeRuntime([says(ASKING)]);
+    const id = await started(runtime);
+    expect(story(id)).toEqual(["item_created", "worktree_added", "baseline_recorded", "step_started build", "attempt build#1", "process_started", "usage_recorded", "attempt_ended build#1 asked", "decision agent_question build"]);
+    const asked = openDecision(id)!;
+    expect(asked).toMatchObject({ kind: "agent_question", stepId: "build", asks: { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0, session: "new", round: 1 } });
+    expect(asked.choices).toEqual([
+      { id: "reply", label: "Send to builder" },
+      { id: "stop", label: "End without answering" },
+    ]);
+    expect(item(id).state).toBe("needs_you");
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "asked", said: { asks: { question: "Which parser?" } } });
+    expect(runtime.calls).toHaveLength(1);
+    expect(runtime.calls[0]?.request.prompt).toContain(RULES.ASK);
+  });
+
+  it("ignores the lines when the agent changed a file: the step goes on as usual", SLOW, async () => {
+    const id = await started(fakeRuntime([edits(FIXED, ASKING)]));
+    expect(story(id)).not.toContain("decision agent_question build");
+    expect(item(id)).toMatchObject({ state: "done" });
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    expect(item(id).steps[0]?.attempts[0]?.said).not.toHaveProperty("asks");
+  });
+
+  it("is not read from a reviewer's reply", SLOW, async () => {
+    const builder = fakeRuntime([edits(FIXED)]);
+    const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nASK: why?\nVERDICT: approve")]);
+    const id = await start(engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) }), workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));
+    expect(story(id)).not.toContain("decision agent_question review");
+    expect(reviewer.calls[0]?.request.prompt).not.toContain("ASK:");
+  });
+
+  it("reads an ASK line even when the agent left the HEADLINE line out", SLOW, async () => {
+    const id = await started(fakeRuntime([says("Too vague to act on.\n\nASK: Which endpoint?\nOPTION: /orders")]));
+    expect(openDecision(id)).toMatchObject({ kind: "agent_question", asks: { question: "Which endpoint?", options: ["/orders"] } });
+  });
+
+  it("a reply continues the session of the asking attempt on a CLI that resumes: the answer and the rules, not the first prompt again", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), edits(FIXED)], { resumes: true });
+    const id = await started(runtime);
+    expect(openDecision(id)?.asks?.session).toBe("same");
+    expect(item(id).steps[0]?.attempts[0]?.sessionId).toBe("sess-1");
+    await reply(id, "Use lib.");
+    expect(runtime.calls).toHaveLength(2);
+    expect(runtime.calls[1]?.request.resume).toEqual({ sessionId: "sess-1" });
+    expect(runtime.calls[1]?.request.prompt).toBe(`The engineer answered your question:\nUse lib.\n${RULES.HEADLINE + RULES.ASK}\n`);
+    expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: true } });
+    expect(item(id).state).toBe("done");
+    // The first call never asked to continue anything.
+    expect(runtime.calls[0]?.request).not.toHaveProperty("resume");
+  });
+
+  it("on a CLI that cannot resume, a reply starts a new session with the question and the answer as data", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), edits(FIXED)]);
+    const id = await started(runtime);
+    expect(openDecision(id)?.asks?.session).toBe("new");
+    await reply(id, "Use lib.");
+    const second = runtime.calls[1]!.request;
+    expect(second).not.toHaveProperty("resume");
+    expect(second.prompt).toContain("Fix the app");
+    expect(second.prompt).toMatch(/name="your question"[^]*ASK: Which parser\?\nOPTION: lib\nOPTION: tools[^]*Your reply:\nI cannot tell which parser\./);
+    expect(second.prompt).toMatch(/name="the engineer's answer"[^]*\nUse lib\.\n/);
+    expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: false } });
+  });
+
+  it("a refused resume falls back once to a new session that is told the question and the answer", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), refusesSession(), edits(FIXED)], { resumes: true });
+    const id = await started(runtime);
+    await reply(id, "Use lib.");
+    expect(runtime.calls).toHaveLength(3);
+    expect(runtime.calls[1]?.request.resume).toEqual({ sessionId: "sess-1" });
+    expect(runtime.calls[2]?.request).not.toHaveProperty("resume");
+    expect(runtime.calls[2]?.request.prompt).toContain('name="the engineer\'s answer"');
+    expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: false } });
+    expect(item(id).state).toBe("done");
+  });
+
+  it("a resume that is refused and then fails again is a run failure, not a second fallback", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), refusesSession(), refusesSession("the CLI crashed")], { resumes: true });
+    const id = await started(runtime);
+    await reply(id, "Use lib.");
+    expect(runtime.calls).toHaveLength(3);
+    expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "run_failed" });
+  });
+
+  it("a reply attempt that fails to run keeps the answer for the retry, and a first call that used tools is not run again as a refused resume", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), crashes("crash"), edits(FIXED)]);
+    const id = await started(runtime);
+    await reply(id, "Use lib.");
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure" });
+    await answer(current, id, "retry_step", "run_failure");
+    expect(runtime.calls[2]?.request.prompt).toMatch(/name="the engineer's answer"[^]*\nUse lib\.\n/);
+    expect(item(id).state).toBe("done");
+
+    const usesToolThenCrashes: Behavior = async function* () {
+      yield { type: "tool_call", id: "sh-1", name: "Bash", kind: "command", input: { command: "ls" } };
+      yield { type: "end", outcome: "failed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, error: "the CLI crashed", errorKind: "crash" };
+    };
+    const tools = fakeRuntime([saysInSession(ASKING, "sess-1"), usesToolThenCrashes, edits(FIXED)], { resumes: true });
+    const second = await started(tools);
+    await reply(second, "Use lib.");
+    // The failed call had written a file: it is no refused resume, so no second call ran on its own.
+    expect(tools.calls).toHaveLength(2);
+    expect(openDecision(second)).toMatchObject({ kind: "run_failure" });
+  });
+
+  it("asks again on every round: each round opens a question with its number, and the card keeps both choices", SLOW, async () => {
+    const runtime = fakeRuntime([says(ASKING), says(ASKING), says(ASKING), says(ASKING), edits(FIXED)]);
+    const id = await started(runtime);
+    for (const round of [1, 2, 3, 4]) {
+      expect(openDecision(id)).toMatchObject({ kind: "agent_question", asks: { round } });
+      expect(openDecision(id)?.choices.map((c) => c.id)).toEqual(["reply", "stop"]);
+      await reply(id, `Answer ${round}.`);
+    }
+    expect(item(id).state).toBe("done");
+    // Every call, the later ones too, was told the rule; no attempt was used up.
+    expect(runtime.calls.every((call) => call.request.prompt.includes(RULES.ASK))).toBe(true);
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["asked", "asked", "asked", "asked", "passed"]);
+  });
+
+  it("a retry after failed checks is a new session that still knows the question and the answer", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), edits(WRONG), edits(FIXED)], { resumes: true });
+    const id = await started(runtime);
+    await reply(id, "Use lib.");
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["asked", "failed", "passed"]);
+    // The reply attempt was a resume of the asking attempt's session: only the answer.
+    expect(runtime.calls[1]?.request.prompt).not.toContain("Fix the app");
+    const retry = runtime.calls[2]!.request;
+    expect(retry).not.toHaveProperty("resume");
+    expect(retry.prompt).toMatch(/name="your question"[^]*ASK: Which parser\?\nOPTION: lib\nOPTION: tools/);
+    expect(retry.prompt).toMatch(/name="the engineer's answer"[^]*\nUse lib\.\n/);
+    expect(item(id).state).toBe("done");
+  });
+
+  it("every new session of the step gets all question and answer pairs, oldest first", SLOW, async () => {
+    const second = "Still unclear.\nHEADLINE: Need another answer.\nASK: Which folder?\nOPTION: src";
+    const runtime = fakeRuntime([says(ASKING), says(second), edits(FIXED)]);
+    const id = await started(runtime);
+    await reply(id, "Use lib.");
+    await reply(id, "Use src.");
+    const third = runtime.calls[2]!.request.prompt;
+    expect(third).toMatch(/name="your question 1"[^]*ASK: Which parser\?[^]*name="the engineer's answer 1"[^]*\nUse lib\.\n[^]*name="your question 2"[^]*ASK: Which folder\?[^]*name="the engineer's answer 2"[^]*\nUse src\.\n/);
+    // The second call had only the first pair.
+    expect(runtime.calls[1]!.request.prompt).toContain('name="the engineer\'s answer"');
+    expect(runtime.calls[1]!.request.prompt).not.toContain("Use src.");
+    expect(item(id).state).toBe("done");
+  });
+
+  it("the live log has the question and the answer as lines, and what the attempt ran counts the question once", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), edits(FIXED)], { resumes: true });
+    const id = await started(runtime);
+    const texts = async (attempt: number) => {
+      const answer = await current.attemptLines(id, 0, attempt);
+      if (!answer.ok) throw new Error(answer.error.message);
+      return answer.value.lines.map((line) => [line.by, line.kind, line.text]);
+    };
+    expect(await texts(1)).toEqual(expect.arrayContaining([["tokama", "ask", "builder asks: Which parser?"]]));
+    expect(item(id).steps[0]?.attempts[0]?.ran?.questions).toBe(1);
+    await reply(id, "Use lib.");
+    expect(await texts(1)).toEqual(expect.arrayContaining([["tokama", "event", "You answered · “Use lib.”"]]));
+    expect(await texts(2)).toEqual(expect.arrayContaining([["tokama", "event", "Attempt 2 started · your answer · same session"]]));
+    // The asking attempt's count did not change with the answer; the reply attempt asked nothing.
+    expect(item(id).steps[0]?.attempts.map((a) => a.ran?.questions)).toEqual([1, 0]);
+  });
+
+  it("the call.json of a continued session holds what was sent (the message), not the prompt that was built and not sent", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), edits(FIXED)], { resumes: true });
+    const id = await started(runtime);
+    await reply(id, `Use lib, see ${homedir()}/notes.txt.`);
+    // The message goes through the same path scrub as a prompt's inputs.
+    expect(runtime.calls[1]?.request.prompt).toContain("see ~/notes.txt.");
+    const call = JSON.parse(readFileSync(join(tokamaHome, "items", id, "attempts", "build-2", "call.json"), "utf8")) as Record<string, unknown>;
+    expect(call).toHaveProperty("resumed");
+    expect(call).not.toHaveProperty("prompt");
+  });
+
+  it("End without answering stops the item with a plain reason, never done, and removes the empty worktree", SLOW, async () => {
+    const id = await started(fakeRuntime([says(ASKING)]));
+    const before = worktreeDir(id);
+    await answer(current, id, "stop", "agent_question");
+    const ended = item(id);
+    expect(ended).toMatchObject({ state: "stopped", outcome: { kind: "stopped", detail: "Stopped at build: builder asked a question and got no answer." } });
+    expect(story(id)).not.toContain("item_ended done");
+    expect(existsSync(before)).toBe(false);
+    expect(await plain(repo.path, "branch", "--list", ended.worktrees[0]!.branch)).toBe("");
+  });
+
+  it("a blank reply is refused and the question stays open; a note is not taken by the other choice", SLOW, async () => {
+    const id = await started(fakeRuntime([says(ASKING)]));
+    const asked = openDecision(id)!;
+    expect(await current.resolveDecision(id, asked.id, "reply", "  \n")).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(await current.resolveDecision(id, asked.id, "stop", "a note")).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(openDecision(id)?.id).toBe(asked.id);
   });
 });
 

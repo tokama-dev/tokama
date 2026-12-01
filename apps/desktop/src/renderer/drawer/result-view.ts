@@ -8,7 +8,7 @@ import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { checkAttempts, checksOf, failureLine, stoppedLine } from "../../shared/item-facts.js";
 import { openedText, shortCommit } from "../../shared/item-reads.js";
 import { answeredNoChange, readTag, saidOf } from "../../shared/item-said.js";
-import { type FindingsView, followUp, leadingFindings, pointCount } from "../../shared/said-summary.js";
+import { type FindingsView, FOLLOW_UP_LIMIT, followUp, leadingFindings, pointCount } from "../../shared/said-summary.js";
 import { changeText, RISK_MARKS, riskWords, touchesText } from "../../shared/risk-words.js";
 import { agentInfo } from "../agent/agent-info.js";
 import { backendOf } from "../brand/backends/index.js";
@@ -147,7 +147,7 @@ function wordsOf(item: ItemRecord, setup: Setup | undefined): ResultWords | unde
     const more = !mustRead && said.bodyBytes > 0 && (said.points.length + said.morePoints > 0 || said.bodyBytes >= LONG_BODY_BYTES);
     const findings = leadingFindings(said);
     // From a step's second attempt on the agent was asked for the whole change: its SINCE line says it did. An attempt that was asked and wrote none is about its last run only.
-    const asked = item.steps[stepIndex]!.attempts?.some((attempt) => attempt.attempt < found.attempt && attempt.result !== undefined && attempt.result !== "run_failed") === true;
+    const asked = item.steps[stepIndex]!.attempts?.some((attempt) => attempt.attempt < found.attempt && attempt.result !== undefined && attempt.result !== "run_failed" && attempt.result !== "asked") === true;
     const scope = said.since !== undefined ? "whole" : asked ? "last_run" : undefined;
     return { kind: "said", agent, stepIndex, headline: said.headline, points: said.points, morePoints: said.morePoints, read: readTag(said), more: more ? size : undefined, ...(scope !== undefined && { scope }), ...(findings !== undefined && { findings }) };
   }
@@ -225,7 +225,7 @@ function reviewedRow(item: ItemRecord, setup: Setup | undefined, described: bool
     return { key: "reviewed", label, mark: MARKS.ok, text: `${name} approved`, ...(who.length > 0 && { detail: who.join(" · ") }) };
   }
   // A run that failed gave no verdict; the last attempt that did decides.
-  const verdict = step.attempts?.findLast((attempt) => attempt.result !== undefined && attempt.result !== "run_failed");
+  const verdict = step.attempts?.findLast((attempt) => attempt.result !== undefined && attempt.result !== "run_failed" && attempt.result !== "asked");
   if (verdict?.result === "failed") return { key: "reviewed", label, mark: MARKS.warn, text: `${name} asked for changes` };
   return { key: "reviewed", label, mark: MARKS.none, text: "Review did not run" };
 }
@@ -331,6 +331,33 @@ export function riskRow(item: Pick<ItemRecord, "risk" | "change">): ResultRow | 
     ...(words.more.length > 0 && { more: words.more }),
     help: "Rated by fixed rules from what Tokama measured. No AI judges risk.",
   };
+}
+
+/** What a stopped item's agent asked and nobody answered: its question and suggestions, and the text New work starts from. */
+export interface UnansweredQuestion {
+  readonly agent: string;
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly start: string;
+}
+
+/**
+ * The question that ended an item: it is stopped and its latest attempt asked. Undefined for any
+ * other item. The start text is the task, the question and the suggestions, so the next try begins
+ * with what the agent was missing.
+ */
+export function unansweredQuestion(item: ItemRecord, setup: Setup | undefined): UnansweredQuestion | undefined {
+  if (item.state !== "stopped") return undefined;
+  const latest = item.steps
+    .flatMap((step) => (step.attempts ?? []).map((attempt) => ({ step, attempt })))
+    .filter(({ attempt }) => attempt.endedAt !== undefined || attempt.result !== undefined)
+    .sort((a, b) => (a.attempt.startedAt ?? 0) - (b.attempt.startedAt ?? 0) || a.attempt.attempt - b.attempt.attempt)
+    .at(-1);
+  const asks = latest?.attempt.result === "asked" ? latest.attempt.said?.asks : undefined;
+  if (latest === undefined || asks === undefined) return undefined;
+  const agent = stepAgent(latest.step, setup?.agents ?? []).name;
+  const start = [item.text.trim(), "", `${agent} asked: ${asks.question}`, ...asks.options.map((option) => `- ${option}`)].join("\n");
+  return { agent, question: asks.question, options: asks.options, start: start.slice(0, FOLLOW_UP_LIMIT) };
 }
 
 /** The card of an item that has ended: done, failed or stopped. */

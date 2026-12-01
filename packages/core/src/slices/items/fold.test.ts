@@ -672,6 +672,23 @@ describe("finish events", () => {
     expect(fold([created(), { type: "step_started", stepId: BUILD }, { ...asked, proposes: undefined } as ItemEventBody]).decisions[0]).not.toHaveProperty("proposes");
   });
 
+  it("a question: an attempt ends as asked with its question, keeps the session and the reply link, and is not counted", () => {
+    const asks = { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0 };
+    const said = { source: "headline" as const, headline: "Need an answer.", points: [], morePoints: 0, bodyBytes: 10, asks };
+    const question: ItemEventBody = { type: "decision_opened", decisionId: DECISION as never, kind: "agent_question", stepId: BUILD, choices: [{ id: "reply", label: "Send" }, { id: "stop", label: "End" }], asks: { ...asks, session: "same", round: 1 } };
+    const start: ItemEventBody[] = [created(), { type: "step_started", stepId: BUILD }, { type: "attempt_started", stepId: BUILD, attempt: 1 }];
+    const asked = fold([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "asked", said, sessionId: "sess-1" }, question]);
+    expect(asked.steps[0]?.attempts[0]).toMatchObject({ result: "asked", sessionId: "sess-1", said: { asks } });
+    expect(asked.decisions[0]).toMatchObject({ kind: "agent_question", asks: { session: "same", round: 1 } });
+    expect(countedAttempts(asked.steps[0]!)).toBe(0);
+    // The reply attempt says which attempt it answers and whether it runs in the same session.
+    const replied = fold([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "asked", said }, question, { type: "decision_resolved", decisionId: DECISION as never, choice: "reply", note: "lib" }, { type: "attempt_started", stepId: BUILD, attempt: 2, reply: { toAttempt: 1, sameSession: false } }]);
+    expect(replied.steps[0]?.attempts[1]?.reply).toEqual({ toAttempt: 1, sameSession: false });
+    // A question and its result go together.
+    expect(foldError([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "asked" }])).toMatch(/a question is given exactly when result is asked/);
+    expect(foldError([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed", said }])).toMatch(/a question is given exactly when result is asked/);
+  });
+
   it("git_changes_accepted: after a refusal for changed git config or hooks, sets the new baseline and clears the refusal", () => {
     const D1 = "1".repeat(64);
     const D2 = "2".repeat(64);

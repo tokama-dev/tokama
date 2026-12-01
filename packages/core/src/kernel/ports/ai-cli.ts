@@ -16,6 +16,8 @@ export interface AiCliLaunch {
   /** Where the step's prompt goes. The agent's role is an argument. */
   readonly promptVia: "stdin" | "argument";
   readonly roleArgs: readonly string[];
+  /** What continues an earlier session (`{session}` stands for its id); empty when the CLI cannot. */
+  readonly resumeArgs: readonly string[];
   /** Names only. These are the only variables the CLI gets from Tokama's own environment. */
   readonly envNames: readonly string[];
 }

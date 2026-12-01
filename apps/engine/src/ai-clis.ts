@@ -72,6 +72,7 @@ async function supportedRow(adapter: AiCliAdapter, input: AiClisInput): Promise<
     permissionArgs: [...launch.permissionArgs],
     promptVia: launch.promptVia,
     roleArgs: [...launch.roleArgs],
+    resumeArgs: [...launch.resumeArgs],
     envNames: [...launch.envNames],
     extraEnv: (input.extraEnv?.(adapter.id) ?? []).map((row) => ({ ...row })),
     ...("problem" in models ? { models: [], modelsProblem: models.problem.slice(0, 500) } : { models: models.models.map((model) => ({ ...model })), defaultModel: models.defaultModel }),

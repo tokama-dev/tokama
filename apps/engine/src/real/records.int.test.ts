@@ -353,6 +353,43 @@ describe("toItemRecord", () => {
     expect(step.changesNote).toBeUndefined();
   });
 
+  it("serves an agent's question: the question as the row line, the suggestions, no run used, and the reply while the step runs again", () => {
+    const asks = { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0 };
+    const said = { source: "headline" as const, headline: "Need an answer.", points: [], morePoints: 0, bodyBytes: 10, asks };
+    let item = append(created(), [
+      { type: "step_started", stepId: FIX },
+      { type: "attempt_started", stepId: FIX, attempt: 1 },
+      { type: "attempt_ended", stepId: FIX, attempt: 1, result: "asked", said, sessionId: "sess-1" },
+      {
+        type: "decision_opened",
+        decisionId: DECISION,
+        kind: "agent_question",
+        stepId: FIX,
+        choices: [{ id: "reply", label: "Send to builder" }, { id: "stop", label: "End without answering" }],
+        detail: "builder asks: Which parser?",
+        asks: { ...asks, session: "same", round: 1 },
+      },
+    ]);
+    const asked = toItemRecord(item)!;
+    expect(asked.state).toBe("needs_you");
+    expect(asked.cardLine).toBe("builder asks: Which parser?");
+    expect(asked.decision).toMatchObject({ kind: "agent_question", question: "builder asks: Which parser?", asks: { ...asks, session: "same", round: 1 }, choices: [{ id: "reply" }, { id: "stop" }] });
+    expect(asked.decision).not.toHaveProperty("why");
+    expect(asked.steps[0]).toMatchObject({ runs: 0, attempts: [{ result: "asked", said: { asks } }] });
+    expect(asked.steps[0]).not.toHaveProperty("replyNote");
+    item = append(item, [
+      { type: "decision_resolved", decisionId: DECISION, choice: "reply", note: "Use lib." },
+      { type: "attempt_started", stepId: FIX, attempt: 2, reply: { toAttempt: 1, sameSession: true } },
+    ]);
+    const running = toItemRecord(item)!.steps[0]!;
+    expect(running).toMatchObject({ state: "running", runs: 1, replyNote: "Use lib." });
+    expect(running.attempts?.[1]).toMatchObject({ reply: { toAttempt: 1, sameSession: true, note: "Use lib." } });
+    // The answer stays on the attempt that carried it after that attempt ended, for the Steps tab.
+    item = append(item, [{ type: "attempt_ended", stepId: FIX, attempt: 2, result: "failed" }]);
+    const ended = toItemRecord(item)!.steps[0]!;
+    expect(ended.attempts?.[1]).toMatchObject({ result: "failed", reply: { toAttempt: 1, note: "Use lib." } });
+  });
+
   it("places a decision with no step at the step the item is in", () => {
     const item = append(created(), [{ type: "decision_opened", decisionId: DECISION, kind: "run_failure", choices: [{ id: "retry_step", label: "Check again" }], detail: "The setup command failed." }]);
     expect(toItemRecord(item)!.decision).toMatchObject({ stepIndex: 0, why: "The setup command failed." });

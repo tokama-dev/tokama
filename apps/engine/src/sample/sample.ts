@@ -30,6 +30,7 @@ import {
   ok,
   parseItemRecord,
   parseQueryResult,
+  REPLY_ID,
   REQUEST_CHANGES_ID,
   type Result,
   type StepOutputResult,
@@ -50,7 +51,7 @@ import type { MemoryItemStore } from "../store.js";
 import { SampleHelpers } from "./helpers.js";
 import { checksReply, logReply, sampleChecks, sampleLogs, sampleSetups } from "./attempts.js";
 import { sampleLinesReply } from "./lines.js";
-import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
+import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleQuestionItems, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
 
 /** A sample diff cut to the files one flag counts (all of it with no flag), as the real engine cuts a real change. */
 function cutToFlag<T extends object>(diff: T, flag: FlagKind | undefined): T {
@@ -130,7 +131,7 @@ export class SampleEngine {
     const setup = parseQueryResult("setup", missingCli === undefined ? sampleSetup : sampleSetupFor(missingCli));
     if (!setup.ok) throw new Error(`invalid sample setup: ${JSON.stringify(setup.error.issues)}`);
     this.setup = setup.value;
-    const own = historyOnly && history > 0 ? [] : [...sampleItems(clock.now()), ...sampleChangedItems(clock.now()), ...sampleSetupItems(clock.now())];
+    const own = historyOnly && history > 0 ? [] : [...sampleItems(clock.now()), ...sampleChangedItems(clock.now()), ...sampleSetupItems(clock.now()), ...sampleQuestionItems(clock.now())];
     for (const raw of [...own, ...sampleHistory(clock.now(), history)]) {
       const item = parseItemRecord(raw);
       if (!item.ok) throw new Error(`invalid sample item ${raw.id}: ${JSON.stringify(item.error.issues)}`);
@@ -346,6 +347,29 @@ export class SampleEngine {
     if (!item.decision.choices.some((choice) => choice.id === command.choice)) {
       return err({ code: "invalid_choice", message: `"${command.choice}" is not a choice of decision ${command.decisionId}` });
     }
+    if (command.choice === REPLY_ID) {
+      const note = command.note?.trim();
+      if (note === undefined || note === "") return err({ code: "invalid_request", message: "A reply needs text: say what the agent should do." });
+      // The step runs again in the same session with the answer; the tick moves the item on from here.
+      const index = item.decision.stepIndex;
+      const again = this.run(withoutDecision(item), index, "runs again with your answer · ");
+      const asked = item.steps[index]?.attempts?.at(-1)?.attempt ?? 0;
+      this.store.put({
+        ...again,
+        steps: again.steps.map((step, i) =>
+          i === index ? { ...step, replyNote: note, runs: (step.runs ?? 0) + 1, attempts: (step.attempts ?? []).map((attempt, n, all) => (n === all.length - 1 ? { ...attempt, reply: { toAttempt: asked, sameSession: item.decision?.asks?.session === "same" } } : attempt)) } : step,
+        ),
+      });
+      this.live.add(item.id);
+      return ok(null);
+    }
+    if (command.choice === "stop" && item.decision.kind === "agent_question") {
+      const step = item.steps[item.decision.stepIndex];
+      const detail = `Stopped at ${step?.name ?? "the step"}: ${this.agent(step!)?.name ?? "The agent"} asked a question and got no answer.`;
+      this.store.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() } });
+      return ok(null);
+    }
+    if (command.note !== undefined && command.note.trim() !== "" && command.choice !== REQUEST_CHANGES_ID) return err({ code: "invalid_request", message: "Only Request changes and a reply take a note." });
     if (command.choice === REQUEST_CHANGES_ID) {
       // The step runs again with the note; the tick moves the item on from here.
       const again = this.run(withoutDecision(item), item.decision.stepIndex, "runs again with your note · ");

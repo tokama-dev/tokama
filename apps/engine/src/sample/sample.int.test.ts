@@ -5,7 +5,7 @@ import { type CommandInput, type EngineEvent, type ItemRecord, itemStage, manual
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
 import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
-import { DECISION_ID, DIFF_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
+import { DECISION_ID, DIFF_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
 import { SAMPLE_TICK_MS } from "./sample.js";
 
 const NOW = 1_780_000_000_000;
@@ -129,7 +129,7 @@ describe("fake engine mode", () => {
     expect(new Set(items.map(itemStage))).toEqual(new Set(["queued", "working", "review", "done"]));
     expect(new Set(items.map((entry) => entry.kind))).toEqual(new Set(["task", "investigation"]));
     expect(new Set(items.map((entry) => entry.privacy))).toEqual(new Set(["local_only", "local_and_cloud"]));
-    expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.planNoLines, ITEM_IDS.setupFailed]);
+    expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.planNoLines, ITEM_IDS.setupFailed, ITEM_IDS.agentQuestion]);
     expect(items.filter((entry) => entry.state === "failed").map((entry) => entry.id)).toEqual([ITEM_IDS.failed]);
     // Every card has its line, and every step that has started has a detail line.
     expect(items.every((entry) => entry.cardLine !== undefined)).toBe(true);
@@ -401,6 +401,28 @@ describe("fake engine mode", () => {
     expect(await client.command(resolve)).toEqual({ ok: true, data: null });
     expect((await next()).item).toMatchObject({ id: ITEM_IDS.quickChange, state: "running", steps: [{ state: "running", detail: expect.stringContaining("runs again with your note"), changesNote: "Also log the sync id." }] });
     expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID })).toMatchObject({ ok: false, error: { code: "stale_decision" } });
+  });
+
+  it("serves an agent's question: a blank reply is refused, a reply runs the step again in the same session, and ending it stops the item", async () => {
+    const { client, next } = await sampleEngine();
+    const waiting = await item(client, ITEM_IDS.agentQuestion);
+    expect(waiting).toMatchObject({ state: "needs_you", decision: { id: QUESTION_DECISION_ID, kind: "agent_question", asks: { session: "same", round: 1 }, choices: [{ id: "reply" }, { id: "stop" }] } });
+    expect(await item(client, ITEM_IDS.agentQuestionStopped)).toMatchObject({ state: "stopped", outcome: { kind: "stopped", detail: expect.stringContaining("got no answer") } });
+    const base = { type: "resolve_decision", itemId: ITEM_IDS.agentQuestion, decisionId: QUESTION_DECISION_ID } as const;
+    expect(await client.command({ ...base, choice: "reply", note: "   " })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(await client.command({ ...base, choice: "reply" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(await client.command({ ...base, choice: "reply", note: "OrderStatus" })).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({
+      id: ITEM_IDS.agentQuestion,
+      state: "running",
+      steps: [{ state: "running", runs: 1, replyNote: "OrderStatus", attempts: [{ result: "asked" }, { attempt: 2, reply: { toAttempt: 1, sameSession: true } }] }],
+    });
+  });
+
+  it("ending an agent's question without an answer stops the item and says why", async () => {
+    const { client, next } = await sampleEngine();
+    expect(await client.command({ type: "resolve_decision", itemId: ITEM_IDS.agentQuestion, decisionId: QUESTION_DECISION_ID, choice: "stop" })).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({ id: ITEM_IDS.agentQuestion, state: "stopped", outcome: { kind: "stopped", detail: "Stopped at Change: Local builder asked a question and got no answer." } });
   });
 
   it("serves what ended items changed: the done item's branch, then the commit Merge made; the failed item's worktree; nothing for others", async () => {
