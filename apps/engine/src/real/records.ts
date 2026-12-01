@@ -3,6 +3,7 @@
 // rules come from the workflow snapshot the item started with, never from today's workflows.
 import {
   cutText,
+  type AgentCallUsage,
   type AttemptRecord,
   type AttemptSummary,
   type Decision,
@@ -25,6 +26,7 @@ import {
   type StepRecord,
   type StoredDecision,
   type StoredItem,
+  type TokenUsage,
   type WorkflowRecord,
   type WorkflowStepDef,
 } from "@tokama/core";
@@ -304,12 +306,20 @@ function answerTo(item: StoredItem, stepId: string, askingAttempt: number): stri
   return decision?.resolved?.choice === REPLY_ID ? cut(decision.resolved.note, 2000) : undefined;
 }
 
+/** The model that did most of a call's work, by the tokens the tool reported per model (subagents may use others); undefined when the tool reported none. */
+export function reportedModelOf(call: Pick<AgentCallUsage, "models">): string | undefined {
+  const total = (t: TokenUsage) => t.input + t.output + t.cacheRead + t.cacheWrite;
+  return Object.entries(call.models ?? {}).reduce<[string, number] | undefined>((best, [name, tokens]) => (best === undefined || total(tokens) > best[1] ? [name, total(tokens)] : best), undefined)?.[0];
+}
+
 function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): AttemptSummary {
   const detail = cut(attempt.detail, 500);
   const answer = attempt.reply === undefined ? undefined : answerTo(item, stepId, attempt.reply.toAttempt);
   const durationMs = attemptMs(item, attempt);
   // An attempt can make two calls (a resume, then a new session): the last one is what the attempt ended with.
-  const ownSetup = item.calls?.findLast((call) => call.stepId === stepId && call.attempt === attempt.attempt)?.ownSetup;
+  const call = item.calls?.findLast((c) => c.stepId === stepId && c.attempt === attempt.attempt);
+  const ownSetup = call?.ownSetup;
+  const reportedModel = call === undefined ? undefined : reportedModelOf(call);
   return {
     attempt: attempt.attempt,
     startedAt: attempt.startedAt,
@@ -324,6 +334,7 @@ function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): At
     ...(attempt.outputCut !== undefined && { outputCut: attempt.outputCut }),
     ...(attempt.passedEnv !== undefined && { passedEnv: attempt.passedEnv }),
     ...(attempt.launch !== undefined && { launch: attempt.launch }),
+    ...(reportedModel !== undefined && { reportedModel }),
     ...(attempt.why !== undefined && { why: attempt.why }),
     ...(attempt.reply !== undefined && { reply: { ...attempt.reply, ...(answer !== undefined && { note: answer }) } }),
     ...(attempt.delta !== undefined && { delta: attempt.delta }),

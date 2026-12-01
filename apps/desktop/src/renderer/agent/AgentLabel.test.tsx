@@ -76,6 +76,21 @@ describe("AgentLabel", () => {
     expect(words($(".al-may"))).toBe("May edits · runs commands · no web");
   });
 
+  it("shows the exact model the tool reported in the tooltip only, next to the name the agent is set to", () => {
+    render({ ...BUILTIN, reportedModel: "claude-sonnet-5-5" });
+    expect(words($(".al-button"))).toBe("Builder · sonnet");
+    act(() => $(".al-button")!.focus());
+    expect(words($(".al-run"))).toBe("sonnet ran as claude-sonnet-5-5");
+  });
+
+  it("shows the set name alone when no model was reported, or the report equals it", () => {
+    render(BUILTIN);
+    act(() => $(".al-button")!.focus());
+    expect(words($(".al-run"))).toBe("sonnet");
+    render({ ...BUILTIN, reportedModel: "sonnet" });
+    expect(words($(".al-run"))).toBe("sonnet");
+  });
+
   it("leaves the model out when it is not known", () => {
     render({ ...BUILTIN, model: undefined, cliId: undefined, access: undefined });
     expect(words($(".al-button"))).toBe("Builder");

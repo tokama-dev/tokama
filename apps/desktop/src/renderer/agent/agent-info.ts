@@ -12,6 +12,8 @@ export interface AgentInfo {
   /** The agent's icon name from the setup; the badge draws a neutral icon for none. */
   readonly icon: string | undefined;
   readonly model: string | undefined;
+  /** The exact model the tool reported for the same attempt `model` comes from (`claude-opus-5-5` for `opus`); the tooltip shows it next to `model`. */
+  readonly reportedModel?: string | undefined;
   readonly cliId: AiCliId | undefined;
   /** Absent when the engine could not resolve the agent for this step. */
   readonly access: AgentAccess | undefined;
@@ -42,12 +44,17 @@ export function agentInfo(item: Pick<ItemRecord, "workflowId" | "steps">, index:
   const resolved = workflowStep?.agentId === step.agentId ? workflowStep.agentAccess : undefined;
   // What the step's latest attempt ran with beats what the agent's file says now; only a step that never started follows the file.
   const ran = launchOf(step);
+  // The model names come from one attempt, the latest that recorded a launch or a report, so the set name and the exact model never belong to different runs. An attempt with no launch gives the reported model alone.
+  const last = step.attempts?.findLast((attempt) => attempt.launch !== undefined || attempt.reportedModel !== undefined);
+  const model = last === undefined ? (resolved?.model ?? listed?.model) : (last.launch?.model ?? last.reportedModel);
+  const reportedModel = last?.launch === undefined ? undefined : last.reportedModel;
   return {
     id: step.agentId,
     name: resolved?.name ?? stepAgent(step, agents).name,
     hue: stepAgent(step, agents).hue,
     icon: listed?.icon,
-    model: ran?.model ?? resolved?.model ?? listed?.model,
+    model,
+    reportedModel,
     cliId: ran?.cliId ?? resolved?.cliId ?? listed?.cliId,
     access:
       resolved === undefined

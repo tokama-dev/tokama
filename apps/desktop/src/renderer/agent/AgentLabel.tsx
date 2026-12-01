@@ -28,6 +28,7 @@ const TEXT = {
   webOn: "web",
   webOff: "no web",
   open: "Open in Settings →",
+  ranAs: "ran as",
   codexShell: "Codex CLI can't turn its shell off. This agent will run with shell on.",
 } as const;
 
@@ -101,6 +102,8 @@ export function AgentTip({ id, anchor, info, onOpen }: { readonly id: string; re
       {info.cliId !== undefined && (
         <div className="al-run">
           {info.model !== undefined && <span className="mono">{info.model}</span>}
+          {/* What the tool reported for the call, when it says more than the name the agent is set to. */}
+          {info.reportedModel !== undefined && info.reportedModel !== info.model && <span className="al-reported">{TEXT.ranAs} <span className="mono">{info.reportedModel}</span></span>}
           <span className="al-cli">
             <ToolMark cliId={info.cliId} tip="title" />
           </span>

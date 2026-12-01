@@ -76,6 +76,50 @@ describe("agentInfo of a step that has run", () => {
   });
 });
 
+describe("agentInfo reported model", () => {
+  const withAttempts = (attempts: Record<string, unknown>[]) => ({ ...ITEMS.queued, steps: ITEMS.queued.steps.map((step, i) => (i === 0 ? { ...step, attempts } : step)) }) as unknown as typeof ITEMS.queued;
+
+  const launch = (model: string, cliId = "claude-code") => ({ cliId, model, shell: true, web: false });
+
+  it("is the exact model of the same attempt the set name comes from", () => {
+    const item = withAttempts([
+      { attempt: 1, checks: [], launch: launch("opus"), reportedModel: "claude-opus-5-4" },
+      { attempt: 2, checks: [], launch: launch("opus"), reportedModel: "claude-opus-5-5" },
+    ]);
+    expect(agentInfo(item, 0, setup)).toMatchObject({ model: "opus", reportedModel: "claude-opus-5-5" });
+  });
+
+  it("never pairs the set name of a later attempt with the exact model of an earlier one", () => {
+    // The model was changed and the later attempt reported none (it was stopped before its result line).
+    const item = withAttempts([
+      { attempt: 1, checks: [], launch: launch("sonnet"), reportedModel: "claude-sonnet-5-5" },
+      { attempt: 2, checks: [], launch: launch("opus") },
+    ]);
+    const info = agentInfo(item, 0, setup);
+    expect(info?.model).toBe("opus");
+    expect(info?.reportedModel).toBeUndefined();
+  });
+
+  it("gives a Codex CLI retry after a Claude Code attempt its own model and no exact model of the Claude attempt", () => {
+    const item = withAttempts([
+      { attempt: 1, checks: [], launch: launch("opus"), reportedModel: "claude-opus-5-5" },
+      { attempt: 2, checks: [], launch: launch("gpt-6.2-sol", "codex-cli") },
+    ]);
+    expect(agentInfo(item, 0, setup)).toMatchObject({ model: "gpt-6.2-sol", cliId: "codex-cli", reportedModel: undefined });
+  });
+
+  it("shows the reported model alone for an attempt recorded without a launch", () => {
+    const info = agentInfo(withAttempts([{ attempt: 1, checks: [], reportedModel: "claude-opus-5-5" }]), 0, setup);
+    expect(info?.model).toBe("claude-opus-5-5");
+    expect(info?.reportedModel).toBeUndefined();
+  });
+
+  it("is absent when no attempt has one", () => {
+    expect(agentInfo(withAttempts([{ attempt: 1, checks: [] }]), 0, setup)?.reportedModel).toBeUndefined();
+    expect(agentInfo(ITEMS.queued, 0, setup)?.reportedModel).toBeUndefined();
+  });
+});
+
 describe("extraPower", () => {
   const base: AgentAccess = { owner: "repo", repoId: "orders-api", role: undefined, edit: true, shell: true, web: true };
 
