@@ -20,6 +20,83 @@ describe("cachedChecks", () => {
     expect(checks).toHaveBeenCalledTimes(2);
   });
 
+  it("a fresh ask runs the checks again at once, even inside the age limit, and shows what changed", async () => {
+    let now = 1_000;
+    let loggedIn = false;
+    const checks = vi.fn<HealthChecks>(async () => ({ git: { ok: true }, clis: [{ cliId: "claude-code", installed: true, loggedIn }] }));
+    const cached = cachedChecks(checks, () => now, 5_000);
+    expect((await cached.get()).clis[0]?.loggedIn).toBe(false);
+    loggedIn = true;
+    now += 1_000;
+    expect((await cached.get()).clis[0]?.loggedIn).toBe(false);
+    expect((await cached.get(true)).clis[0]?.loggedIn).toBe(true);
+    expect(checks).toHaveBeenCalledTimes(2);
+  });
+
+  it("fresh asks that come while a fresh run goes share it; one that comes after it ended starts another", async () => {
+    let release: () => void = () => undefined;
+    const checks = vi.fn<HealthChecks>((): ReturnType<HealthChecks> => (checks.mock.calls.length > 1 ? Promise.resolve(healthy) : new Promise((resolve) => (release = () => resolve(healthy)))));
+    const cached = cachedChecks(checks, () => 0, 5_000);
+    const first = cached.get(true);
+    const second = cached.get(true);
+    expect(checks).toHaveBeenCalledTimes(1);
+    release();
+    await Promise.all([first, second]);
+    await cached.get(true);
+    expect(checks).toHaveBeenCalledTimes(2);
+  });
+
+  it("a fresh ask does not join a plain run that is still going, and later plain asks take the fresh answer", async () => {
+    let now = 0;
+    const answerOf = (loggedIn: boolean): Awaited<ReturnType<HealthChecks>> => ({ git: { ok: true }, clis: [{ cliId: "claude-code", installed: true, loggedIn }] });
+    const answers = [answerOf(false), answerOf(true)];
+    const releases: (() => void)[] = [];
+    let started = 0;
+    const checks = vi.fn<HealthChecks>(() => {
+      const answer = answers[started++]!;
+      return new Promise((resolve) => releases.push(() => resolve(answer)));
+    });
+    const cached = cachedChecks(checks, () => now, 5_000);
+    const plain = cached.get();
+    const fresh = cached.get(true);
+    expect(checks).toHaveBeenCalledTimes(2);
+    now += 1_000;
+    // A plain ask after the fresh run began joins the fresh run, not the older plain one.
+    const late = cached.get();
+    expect(checks).toHaveBeenCalledTimes(2);
+    for (const release of releases) release();
+    expect((await plain).clis[0]?.loggedIn).toBe(false);
+    expect((await fresh).clis[0]?.loggedIn).toBe(true);
+    expect((await late).clis[0]?.loggedIn).toBe(true);
+  });
+
+  it("a fresh run that throws ends, and the next fresh ask starts a new run", async () => {
+    let started = 0;
+    const checks = vi.fn<HealthChecks>(async () => (started++ === 0 ? Promise.reject(new Error("spawn failed")) : healthy));
+    const cached = cachedChecks(checks, () => 0, 5_000);
+    expect((await cached.get(true)).git).toEqual({ ok: false, message: "The checks failed: Error: spawn failed" });
+    expect(await cached.get(true)).toEqual(healthy);
+    expect(checks).toHaveBeenCalledTimes(2);
+  });
+
+  it("stop waits for a plain run and a fresh run that go at once", async () => {
+    const finished: string[] = [];
+    let started = 0;
+    const checks = vi.fn<HealthChecks>(
+      (signal) =>
+        new Promise((resolve) => {
+          const name = started++ === 0 ? "plain" : "fresh";
+          signal?.addEventListener("abort", () => setTimeout(() => (finished.push(name), resolve(healthy)), name === "plain" ? 40 : 10), { once: true });
+        }),
+    );
+    const cached = cachedChecks(checks, () => 0, 5_000);
+    void cached.get();
+    void cached.get(true);
+    expect(checks).toHaveBeenCalledTimes(2);
+    await cached.stop();
+    expect(finished.sort()).toEqual(["fresh", "plain"]);
+  });
+
   it("stop ends a run in progress and waits until it has finished", async () => {
     let finished = false;
     const checks: HealthChecks = (signal) =>

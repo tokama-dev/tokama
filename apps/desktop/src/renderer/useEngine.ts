@@ -31,7 +31,8 @@ export interface EngineView {
   /** Loads again now. */
   readonly retry: () => void;
   /** Loads the setup again, e.g. for fresh health checks; a failure keeps the setup there is. Resolves to whether the engine answered. */
-  readonly refreshSetup: () => Promise<boolean>;
+  /** `fresh` (Check again) makes the engine run its checks now; the poll and the focus load take its recent answer. */
+  readonly refreshSetup: (fresh?: boolean) => Promise<boolean>;
 }
 
 /** Delay before the one automatic retry of a failed load. */
@@ -167,10 +168,10 @@ export function useEngine(bridge: TokamaBridge, retryDelayMs = RETRY_DELAY_MS): 
   }, [bridge, connection, countReloads]);
 
   const connected = connection.status === "connected";
-  const refreshSetup = useCallback(async (): Promise<boolean> => {
+  const refreshSetup = useCallback(async (fresh = false): Promise<boolean> => {
     if (!connected) return false;
     try {
-      const reply = await bridge.query({ type: "setup" });
+      const reply = await bridge.query({ type: "setup", ...(fresh && { fresh }) });
       if (reply.ok) setData((current) => (current === undefined ? current : { ...current, setup: reply.data }));
       return reply.ok;
     } catch {

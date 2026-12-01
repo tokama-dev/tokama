@@ -291,8 +291,9 @@ export class RealEngine {
     return config;
   }
 
-  async setup(): Promise<Setup> {
-    const [config, health] = await Promise.all([this.reload(), this.health.get()]);
+  /** With `fresh`, the health checks run again now instead of reusing an answer of the last few seconds. */
+  async setup(options: { readonly fresh?: boolean } = {}): Promise<Setup> {
+    const [config, health] = await Promise.all([this.reload(), this.health.get(options.fresh === true)]);
     return toSetup(config, { ...health, config: [] });
   }
 

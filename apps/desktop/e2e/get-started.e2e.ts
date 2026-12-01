@@ -13,6 +13,8 @@ import { flow } from "./harness.js";
 const SAMPLE_TASK = "Fix typos and unclear sentences in README.md";
 /** The engine caches its checks for 5 s, and the list asks again every 5 s: a change shows within about 10 s. */
 const CHECK_TIMEOUT_MS = 25_000;
+/** Less than the list's 10 s poll, so only a fresh answer to Check again can make it. */
+const FRESH_TIMEOUT_MS = 5_000;
 
 const list = (page: Page) => page.getByRole("region", { name: "Get started" });
 const row = (page: Page, id: "ai-cli" | "git" | "repo" | "quick-change") => list(page).locator(`[data-row="${id}"]`);
@@ -172,6 +174,28 @@ flow(
     setClaude(tmp, "ready");
   },
   { env: fakeToolsEnv },
+);
+
+flow(
+  "Check again right after the list's own check shows a login at once, with the engine's 5 s cache on",
+  async ({ page, tmp }) => {
+    await list(page).waitFor();
+    await expect.poll(() => words(page).then((all) => all[0]), { message: "logged out at first", timeout: CHECK_TIMEOUT_MS }).toBe("Logged out");
+    // The user logs in and clicks Check again within the cache's 5 s: the answer must not come from the old check, and the 10 s poll is too far off to be the reason.
+    setClaude(tmp, "ready");
+    await list(page).getByRole("button", { name: "Check again" }).click();
+    await expect.poll(() => words(page).then((all) => all[0]), { message: "ready after Check again", timeout: FRESH_TIMEOUT_MS }).toBe("Ready");
+  },
+  "real",
+  (home, tmp) => {
+    const folder = makeRepo(tmp, "orders-api", false);
+    const tokamaHome = join(home, ".tokama");
+    mkdirSync(tokamaHome, { recursive: true });
+    writeFileSync(join(tokamaHome, "repos.yaml"), `format: 1\nrepos:\n  - id: orders-api\n    path: ${folder}\n    base_branch: main\n`);
+    setClaude(tmp, "logged-out");
+  },
+  // The harness turns the cache off for every flow; this one puts the engine's default of 5 s back.
+  { env: (tmp) => ({ ...fakeToolsEnv(tmp), TOKAMA_ENGINE_CHECKS_MAX_AGE_MS: "5000" }) },
 );
 
 flow(

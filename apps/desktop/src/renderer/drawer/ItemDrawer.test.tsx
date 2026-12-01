@@ -1250,7 +1250,8 @@ describe("item drawer: Finish", () => {
 
   it("turns Open PR off with gh's state and offers Check again; a refused command is said in the engine's words", async () => {
     const fake = fakeBridge([finishable]);
-    const onCheckAgain = vi.fn();
+    let answer: () => void = () => undefined;
+    const onCheckAgain = vi.fn(() => new Promise<void>((resolve) => (answer = resolve)));
     const loggedOut = { ...setup, health: { ...setup.health, gh: { installed: true, loggedIn: false } } } as Setup;
     await act(async () => root.render(<ItemDrawer bridge={fake.bridge} itemId={finishable.id} setup={loggedOut} onClose={vi.fn()} onCheckAgain={onCheckAgain} />));
     await openMenu();
@@ -1259,6 +1260,10 @@ describe("item drawer: Finish", () => {
     expect(text(".finish-off")).toBe("✕ logged out · run gh auth login in a terminalCheck again");
     await act(async () => ($(".finish-off .btn-link") as HTMLButtonElement).click());
     expect(onCheckAgain).toHaveBeenCalledTimes(1);
+    // The link is off while the read runs, so a second click cannot join the run of the first.
+    expect(($(".finish-off .btn-link") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => answer());
+    expect(($(".finish-off .btn-link") as HTMLButtonElement).disabled).toBe(false);
     fake.replyWith(async () => ({ ok: false, error: { code: "invalid_state", message: "Merge is still running." } }));
     await act(async () => button("Merge into main").click());
     expect(text(".drawer-notice")).toContain("Merge is still running.");

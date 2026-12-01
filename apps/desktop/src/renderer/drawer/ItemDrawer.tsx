@@ -133,7 +133,7 @@ export interface ItemDrawerProps {
   /** Changes each time the engineer asks for the item's diff (Review the diff): the drawer shows its Diff tab. */
   readonly diffAsked?: number | undefined;
   /** Reads the setup again (Finish's Check again). */
-  readonly onCheckAgain?: () => void;
+  readonly onCheckAgain?: () => Promise<unknown>;
   /** An agent tooltip's "Open in Settings →". */
   readonly onOpenAgent?: (agent: AgentTarget) => void;
   /**
@@ -167,6 +167,12 @@ export interface Expanded {
 export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckAgain, onOpenAgent, request, onExpand, onRead, onStartFrom, expanded }: ItemDrawerProps) {
   const { item, usage, error, refresh } = useItem(bridge, itemId);
   const [busy, setBusy] = useState(false);
+  // Finish's Check again is off while its query runs, so a second click cannot join the run of the first and show the old answer.
+  const [checkingAgain, setCheckingAgain] = useState(false);
+  const checkAgain = onCheckAgain === undefined ? undefined : () => {
+    setCheckingAgain(true);
+    void onCheckAgain().finally(() => setCheckingAgain(false));
+  };
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [tab, setTab] = useState<Tab>("Steps");
@@ -603,7 +609,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           buttonElsewhere={full}
           onOpenCopy={openCopy}
           editorLink={item.finish?.merged === undefined ? undefined : <OpenInEditor bridge={bridge} itemId={item.id} />}
-          {...(onCheckAgain !== undefined && { onCheckAgain })}
+          {...(checkAgain !== undefined && { onCheckAgain: checkAgain, checkingAgain })}
           onFinish={finishWith(item)}
           onAcceptChanges={acceptChanges(item)}
           onShowFlag={showFlag}
