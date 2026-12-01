@@ -2,8 +2,8 @@
 // with its role, what it runs on, model and limits, and the files that do not load with their
 // problems. A list with a filter on the left, the selected agent on the right. Engine text (names,
 // roles, models, file names, problems) is rendered as React text only, never as HTML.
-import type { AgentDetail, AgentsListResult, BrokenAgentDetail, Setup, UsageReport } from "@tokama/core";
-import { type ReactNode, useState } from "react";
+import type { AgentDetail, AgentsListResult, AiCliId, BrokenAgentDetail, Setup, UsageReport } from "@tokama/core";
+import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { shortModel } from "../format/model.js";
 import { firstTry, perRunOf } from "../insights/model-record.js";
@@ -215,6 +215,9 @@ interface DetailProps {
 function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailProps) {
   const [saving, setSaving] = useState(false);
   const [resets, setResets] = useState(0);
+  // The tool just saved shows at once on the switches too; it gives way to the file's tool when the agents are read again.
+  const [toolAfter, setToolAfter] = useState<AiCliId | undefined>(undefined);
+  useEffect(() => setToolAfter(undefined), [agent.cliId]);
   const files = filesRow(agent);
   return (
     <article aria-label={agent.name}>
@@ -231,10 +234,10 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
       </header>
       <p className="agent-stored">
         {TEXT.stored} <span className="mono">{agent.source}</span> · {ownerLabel(agent.owner, agent.replacesBuiltin)}
-        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={() => { setResets((count) => count + 1); onChanged(); }} disabled={saving} onBusy={setSaving} />}
+        {agent.owner.kind === "personal" && agent.replacesBuiltin && <Reset bridge={bridge} agent={agent} onChanged={() => { setResets((count) => count + 1); setToolAfter(undefined); onChanged(); }} disabled={saving} onBusy={setSaving} />}
       </p>
       {/* A new key after a reset drops what the tool fields said about the copy that is gone ("Saved as your own copy…"). */}
-      <AgentTool key={resets} bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged} onBusy={setSaving} blocked={saving}>
+      <AgentTool key={resets} bridge={bridge} agent={agent} clis={clis} onRecheck={onRecheck} onChanged={onChanged} onToolSaved={setToolAfter} onBusy={setSaving} blocked={saving}>
         <ModelRecords agentId={agent.id} report={report} />
       </AgentTool>
       {resets > 0 && agent.owner.kind === "builtin" && (
@@ -251,7 +254,7 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
           {files.help} {TEXT.fromFile} <code className="mono">{files.source}</code>
         </p>
       </Field>
-      <AgentLimits bridge={bridge} agent={agent} onChanged={onChanged} onBusy={setSaving} blocked={saving} />
+      <AgentLimits bridge={bridge} agent={toolAfter === undefined ? agent : { ...agent, cliId: toolAfter }} onChanged={onChanged} onBusy={setSaving} blocked={saving} />
       <Field label={TEXT.role}>
         <pre className="agent-role">{agent.role}</pre>
         {agent.roleCut && <p className="agents-note">{TEXT.roleCut}</p>}

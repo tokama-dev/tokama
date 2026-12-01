@@ -394,6 +394,20 @@ describe("Settings > Agents: Shell and Web", () => {
     expect($(".agent-saved")).toBeNull();
   });
 
+  it("shows the new tool's switches as soon as the tool is saved, before the agents are read again", async () => {
+    // The fake engine keeps answering with the Claude Code agent: the page has not yet read the change.
+    const fake = await open({ agents: list(agent("builder", "Builder")), command: saved });
+    expect(shellSwitch().hasAttribute("disabled")).toBe(false);
+    await click(toolField());
+    await pickOption("Codex CLI");
+    expect(toolField().textContent).toBe("Codex CLI▾");
+    expect(switches()[0]).toEqual(["Runs commands with your access", "true", "On", true]);
+    expect(detail()).toContain("Codex CLI can’t turn its shell off yet");
+    fake.command.mockClear();
+    await click(shellSwitch());
+    expect(fake.command).not.toHaveBeenCalled();
+  });
+
   it("keeps the switches off while another save runs, so two writes of one file cannot overlap", async () => {
     const fake = await open({ agents: list(agent("builder", "Builder")), command: saved });
     let finish: (reply: Reply) => void = () => undefined;
@@ -402,6 +416,7 @@ describe("Settings > Agents: Shell and Web", () => {
     await pickOption("Codex CLI");
     expect(switches().map((row) => row[3])).toEqual([true, true]);
     await act(async () => finish(saved()));
-    expect(switches().map((row) => row[3])).toEqual([false, false]);
+    // Web is free again; Shell stays locked because the agent now runs on Codex CLI.
+    expect(switches().map((row) => row[3])).toEqual([true, false]);
   });
 });
