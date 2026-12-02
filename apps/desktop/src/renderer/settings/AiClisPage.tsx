@@ -191,7 +191,7 @@ type Can = { readonly mark: "passed" | "unknown"; readonly text: string };
 const IN_TOKAMA: Readonly<Partial<Record<AiCliId, readonly Can[]>>> = {
   "claude-code": [
     { mark: "passed", text: "Runs steps: reads, edits, runs commands, web" },
-    { mark: "passed", text: "Runs AI suggestions: Suggest with AI in Add repo (plain call: no tools, none of your setup)" },
+    { mark: "passed", text: "Runs AI suggestions: Suggest with AI in Add repo (plain call: file reads only (Read, Glob, Grep) in an empty folder, no shell, no web, none of your setup)" },
   ],
   "codex-cli": [
     { mark: "passed", text: "Runs steps: reads, edits, runs commands, web" },

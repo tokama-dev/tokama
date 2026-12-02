@@ -1,10 +1,10 @@
-// Runs a helper: one guarded agent call with no tools to act with. Tokama collects the helper's
+// Runs a helper: one guarded agent call with no way to act (no edits, shell or web). Tokama collects the helper's
 // inputs itself, so what the prompt holds is exactly what leaves the machine; the agent only
 // thinks and answers with one JSON object.
 //
 // The call runs in a folder of Tokama's own, `scratchDir`, that must hold nothing, with read-only
 // limits, and `plain`, so the person's own instruction files, hooks and skills cannot change the one
-// answer it must give. Claude Code gets no tools at all; Codex CLI, which always has a shell, runs in
+// answer it must give. Claude Code gets file reads only (Read, Glob, Grep), no shell and no web; Codex CLI, which always has a shell, runs in
 // its read-only sandbox with the network off.
 //
 // The AI tool and model are picked automatically (`chooseHelperTarget`), and one switch turns every
