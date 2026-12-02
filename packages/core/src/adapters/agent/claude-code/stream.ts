@@ -6,8 +6,11 @@ import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
-import { addTokens, type AgentCallErrorKind, type AgentCallEvent, outputHead, type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
+import { addTokens, type AgentCallErrorKind, type AgentCallEvent, MAX_SERVER_NAME, outputHead, type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
 import { isNotUserDataPath, scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
+
+/** A tool of an MCP server is named `mcp__<server>__<tool>`; group 1 is the server. */
+const MCP_TOOL = /^mcp__(.+?)__./;
 
 // A count the CLI reports. A missing or odd value counts as absent rather than dropping the line.
 const count = z.int().nonnegative().optional().catch(undefined);
@@ -143,8 +146,8 @@ export interface StreamParser {
   scrub(text: string): string;
 }
 
-/** `cwd` is the call's working directory: paths in tool calls are recorded relative to it. */
-export function createStreamParser(cwd: string, home: string = homedir()): StreamParser {
+/** `cwd` is the call's working directory: paths in tool calls are recorded relative to it. `servers` are the MCP servers the call was given: a tool call names only those. */
+export function createStreamParser(cwd: string, home: string = homedir(), servers: ReadonlySet<string> = new Set()): StreamParser {
   // Claude reports its own view of the cwd (on macOS /tmp is /private/tmp); both are tried.
   const roots = [cwd];
   let sessionId: string | undefined;
@@ -233,7 +236,10 @@ export function createStreamParser(cwd: string, home: string = homedir()): Strea
     seenTools.add(id);
     const kind = EDIT_TOOLS.has(block.name) ? "edit" : block.name === "Bash" ? "command" : "other";
     if (kind === "command") commandTools.add(id);
-    return [{ type: "tool_call", id, name: block.name, kind, input: identity(block.name, block.input ?? {}), ...(noUserData(block.input ?? {}) && { notUserData: true as const }) }];
+    // Only a server this call was given counts: a model can ask for a tool of any name.
+    const named = MCP_TOOL.exec(block.name)?.[1];
+    const server = named !== undefined && servers.has(named) ? named : undefined;
+    return [{ type: "tool_call", id, name: block.name, kind, input: identity(block.name, block.input ?? {}), ...(server !== undefined && server.length <= MAX_SERVER_NAME && { server }), ...(noUserData(block.input ?? {}) && { notUserData: true as const }) }];
   };
 
   const parseLine = (text: string): AgentCallEvent[] => {

@@ -6,6 +6,9 @@ import { AgentIdSchema, AiCliIdSchema, CallIdSchema, EpochMsSchema, ItemIdSchema
 
 const count = z.int().nonnegative();
 
+/** The longest MCP server name kept; a longer one is not a name the CLIs make. */
+export const MAX_SERVER_NAME = 100;
+
 export const TokenUsageSchema = z.strictObject({
   input: count,
   output: count,
@@ -81,6 +84,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     name: z.string().min(1),
     kind: z.enum(["edit", "command", "other"]),
     input: z.record(z.string(), z.json()),
+    /** For a call of an MCP server's tool: the server's name, as the AI CLI knows it. Never its command, address or keys. */
+    server: z.string().min(1).max(MAX_SERVER_NAME).optional(),
     /** Every path the call names outside the worktree is a system, tool or temp path or a file the CLI wrote itself, none is the person's own data. */
     notUserData: z.literal(true).optional(),
   }),

@@ -1,10 +1,10 @@
-// Changes to an agent's AI CLI, model, shell and web: the engine's `set_agent_tool`,
+// Changes to an agent's AI CLI, model, shell, web and MCP servers: the engine's `set_agent_tool`,
 // `set_agent_limits` and `reset_agent`.
 // The one file this writes is the personal agent file, `<tokama home>/agents/<id>.md`, whose path
 // is built from a checked agent id here and never comes from a client. A repo's shared file is
 // never written, and neither is a link, a file that does not load, or an agent whose limits the
 // new CLI cannot run. The text is edited by line (only the `runs_on:` and `model:` lines, or the
-// `shell:` and `web:` lines, change), checked with the load rules, then written atomically with
+// `shell:`, `web:` and `mcp:` lines, change), checked with the load rules, then written atomically with
 // mode 0600 through fs-safe.
 // Only the engine calls these, one at a time.
 import { lstat, mkdir, unlink } from "node:fs/promises";
@@ -151,21 +151,23 @@ export interface SetAgentLimitsInput {
   readonly shell?: boolean | undefined;
   /** Whether the agent searches and opens web pages; left as it is when absent. */
   readonly web?: boolean | undefined;
+  /** Whether the agent may call the person's MCP servers; left as it is when absent. */
+  readonly mcp?: boolean | undefined;
 }
 
 /**
- * `text` with the `shell:` and `web:` lines set to the values given; a line the file lacks is added
- * at the end of the front matter. Undefined when the front matter or an existing line is not in the
- * plain `key: value` form, so the engineer edits the file by hand.
+ * `text` with the `shell:`, `web:` and `mcp:` lines set to the values given; a line the file lacks is
+ * added at the end of the front matter. Undefined when the front matter or an existing line is not in
+ * the plain `key: value` form, so the engineer edits the file by hand.
  */
-export function withLimits(text: string, limits: { readonly shell?: boolean | undefined; readonly web?: boolean | undefined }): string | undefined {
+export function withLimits(text: string, limits: Omit<SetAgentLimitsInput, "agentId">): string | undefined {
   const lines = text.split("\n");
   if (!FENCE.test(lines[0] ?? "")) return undefined;
   const close = lines.findIndex((line, index) => index > 0 && FENCE.test(line));
   if (close === -1) return undefined;
   let end = close;
   const eol = lines[end]?.endsWith("\r") ? "\r" : "";
-  for (const [key, value] of [["shell", limits.shell], ["web", limits.web]] as const) {
+  for (const [key, value] of [["shell", limits.shell], ["web", limits.web], ["mcp", limits.mcp]] as const) {
     if (value === undefined) continue;
     const at = lines.flatMap((line, index) => (index > 0 && index < end && line.startsWith(`${key}:`) ? [index] : []));
     const [index] = at;
@@ -190,7 +192,7 @@ export async function setAgentLimits(options: Pick<AgentEditOptions, "tokamaHome
   const parsedId = AgentIdSchema.safeParse(input.agentId);
   if (!parsedId.success) return invalid(`The agent id must be lowercase letters, digits and hyphens (at most 64).`);
   const id: string = parsedId.data;
-  if (input.shell === undefined && input.web === undefined) return invalid(`Say whether to change shell, web or both.`);
+  if (input.shell === undefined && input.web === undefined && input.mcp === undefined) return invalid(`Say whether to change shell, web, MCP servers or several.`);
 
   const found = await locate(options, id);
   if (!found.ok) return found;
@@ -198,8 +200,8 @@ export async function setAgentLimits(options: Pick<AgentEditOptions, "tokamaHome
   if (agent.cliId === "ollama" || agent.drivenBy !== undefined) return invalid(`The agent ${id} runs a local model (ollama). Change its file by hand: ${sourceOf(id)}.`);
 
   const text = withLimits(found.value.text, input);
-  if (text === undefined) return invalid(`${sourceOf(id)} has front matter that Tokama can't add "shell:" or "web:" lines to, so it can't change it. Change the file by hand.`);
-  return store(options, id, text, { ...agent, limits: { ...agent.limits, shell: input.shell ?? agent.limits.shell, web: input.web ?? agent.limits.web } });
+  if (text === undefined) return invalid(`${sourceOf(id)} has front matter that Tokama can't add "shell:", "web:" or "mcp:" lines to, so it can't change it. Change the file by hand.`);
+  return store(options, id, text, { ...agent, limits: { ...agent.limits, shell: input.shell ?? agent.limits.shell, web: input.web ?? agent.limits.web, mcp: input.mcp ?? agent.limits.mcp ?? true } });
 }
 
 /**
@@ -228,7 +230,7 @@ async function store(options: Pick<AgentEditOptions, "tokamaHome">, id: string, 
 
 /** Everything of the two agents but the CLI and the model. */
 function sameAgent(a: Agent, b: Agent): boolean {
-  return a.name === b.name && a.role === b.role && a.icon === b.icon && a.drivenBy === b.drivenBy && a.limits.edit === b.limits.edit && a.limits.web === b.limits.web && a.limits.shell === b.limits.shell;
+  return a.name === b.name && a.role === b.role && a.icon === b.icon && a.drivenBy === b.drivenBy && a.limits.edit === b.limits.edit && a.limits.web === b.limits.web && a.limits.shell === b.limits.shell && (a.limits.mcp ?? true) === (b.limits.mcp ?? true);
 }
 
 /** Deletes the personal file of a built-in agent, so the built-in is used again. */

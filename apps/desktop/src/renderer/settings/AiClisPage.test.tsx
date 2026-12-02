@@ -138,7 +138,7 @@ describe("Settings > AI CLIs", () => {
     expect(Object.fromEntries(rows)["Shell"]).toBe("Any command");
     expect(Object.fromEntries(rows)["Denied"]).toContain("git commit, git push, gh pr create, gh pr merge and moving to another worktree.");
     expect(Object.fromEntries(rows)["Closed"]).toContain("~/.tokama and the engine's socket folder: no reading or editing");
-    expect(Object.fromEntries(rows)["Your setup"]).toContain("~/.claude/ Uses your own Claude Code settings, CLAUDE.md, hooks, skills and MCP servers");
+    expect(Object.fromEntries(rows)["Your setup"]).toContain("Your settings, CLAUDE.md, hooks and skills · ~/.claude/");
     expect(detail()).toContain("Shell off: Claude Code runs restricted, with files in the work folder only and no shell.");
     expect(detail()).toContain("Runs steps: reads, edits, runs commands, web");
     expect(detail()).toContain("Runs AI suggestions: Suggest with AI in Add repo (plain call: no tools, none of your setup)");
@@ -156,8 +156,9 @@ describe("Settings > AI CLIs", () => {
       expect(switchEl().getAttribute("aria-checked")).toBe("false");
       expect(switchEl().textContent).toContain("Off");
       expect(switchEl().getAttribute("aria-labelledby")).toBeTruthy();
-      expect(detail()).toContain("Use your own Claude Code setup");
-      expect(detail()).toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      expect(detail()).toContain("Bring my Claude Code setup");
+      expect(detail()).toContain("Off: only what's in the repo.");
+      expect(detail()).toContain("A login or provider you set only in your own settings");
       await click(switchEl());
       expect(sent(fake)).toEqual([{ type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true }]);
     });
@@ -168,7 +169,8 @@ describe("Settings > AI CLIs", () => {
       await click(switchEl());
       expect(switchEl().getAttribute("aria-checked")).toBe("true");
       expect(switchEl().textContent).toContain("On");
-      expect(detail()).not.toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      expect(detail()).toContain("Off: only what's in the repo.");
+      expect(detail()).not.toContain("A login or provider you set only in your own settings");
       await click(switchEl());
       expect(sent(fake)).toEqual([
         { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true },
@@ -194,16 +196,16 @@ describe("Settings > AI CLIs", () => {
       on = true;
       await fake.pushEvent({ type: "setup_changed" });
       expect(switchEl().getAttribute("aria-checked")).toBe("true");
-      expect(detail()).not.toContain("Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup.");
+      expect(detail()).not.toContain("A login or provider you set only in your own settings");
       // The other CLI keeps its own switch, still off.
       await click($$(".ai-cli-row").find((el) => el.textContent?.includes("Codex CLI")));
       expect(switchEl().getAttribute("aria-checked")).toBe("false");
-      expect(detail()).toContain("Use your own Codex CLI setup");
+      expect(detail()).toContain("Bring my Codex CLI setup");
     });
 
     it("says next to the switch what the own setup costs, as a note while the engine has no measure", async () => {
       await open(withClis());
-      expect($(".ai-cli-setup-cost")?.textContent).toBe("Adds your CLAUDE.md, skills and MCP servers to every turn of an agent call; usually about 10k tokens a turn.");
+      expect($(".ai-cli-setup-cost")?.textContent).toBe("Adds your CLAUDE.md and skills to every turn of an agent call; usually about 10k tokens a turn.");
     });
 
     it("says the measured cost once the engine has one", async () => {
@@ -342,7 +344,7 @@ describe("Settings > AI CLIs", () => {
     expect(rows["Web"]).toBe("On: network and live web search");
     expect(rows["Denied"]).toBe("None. Codex CLI has no deny rules; Tokama itself does not push or open a pull request without you.");
     expect(rows["Closed"]).toBe("~/.tokama and the engine's socket folder");
-    expect(rows["Your setup"]).toContain("~/.codex/config.toml Uses your own Codex CLI settings, AGENTS.md, hooks, skills and MCP servers");
+    expect(rows["Your setup"]).toContain("Your settings, AGENTS.md, hooks and skills · ~/.codex/config.toml");
     expect(detail()).toContain("Your Codex config decides which server gets the prompt.");
     expect(detail()).toContain("Codex CLI cannot install packages into your home caches (for example ~/.npm); Tokama's setup step does the installs.");
     expect(detail()).toContain("Codex CLI cannot turn the shell off yet.");

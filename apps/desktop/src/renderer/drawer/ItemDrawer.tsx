@@ -45,6 +45,7 @@ import { useItem } from "./useItem.js";
 import { UsageFact } from "./UsageFact.js";
 import { useActivity } from "./useActivity.js";
 import { ActivityLine, StepTrack } from "./Progress.js";
+import { ROW_SERVERS, serversOf, usedText } from "./log-view.js";
 import { attemptTime, stepTimes, trackOf } from "./progress-view.js";
 import { useNow } from "../useNow.js";
 import { Button, CloseButton } from "../ui/Button.js";
@@ -793,6 +794,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
         const unfolded = index === unfold ? shownAttempt(step) : undefined;
         const stopped = stepStoppedLine(step);
         const envLine = stepEnvLine(step);
+        const used = usedText(serversOf(step.attempts ?? []), ROW_SERVERS);
         return (
           <li key={index} className="step" data-state={step.state}>
             <div className="step-body">
@@ -823,7 +825,13 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
                   </span>
                 )}
               </div>
-              {(step.detail !== undefined || stepTimes(step).length > 0) && <p className="step-detail mono"><LinkedText text={[...(step.detail === undefined ? [] : [step.detail]), ...stepTimes(step)].join(" · ")} /></p>}
+              {(step.detail !== undefined || stepTimes(step).length > 0 || used !== undefined) && (
+                <p className="step-detail mono">
+                  {(step.detail !== undefined || stepTimes(step).length > 0) && <LinkedText text={[...(step.detail === undefined ? [] : [step.detail]), ...stepTimes(step)].join(" · ")} />}
+                  {/* The servers' names stay outside LinkedText: they are text, never a link. */}
+                  {used !== undefined && ((step.detail !== undefined || stepTimes(step).length > 0) ? ` · ${used}` : used)}
+                </p>
+              )}
               {stopped !== undefined && <p className="step-stopped">{stopped}</p>}
               {envLine !== undefined && <p className="step-env mono">{envLine}</p>}
               {step.attempts !== undefined && step.attempts.length > 0 && (

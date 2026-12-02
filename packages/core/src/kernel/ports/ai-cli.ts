@@ -103,6 +103,12 @@ export interface AiCliAdapter {
      * call (a helper) gets none. Absent: none.
      */
     extraEnv?: () => Readonly<Record<string, string>>;
+    /**
+     * A folder of Tokama's own that agents cannot read, absolute. A call keeps the files that hold secrets
+     * (the definitions of its MCP servers) in a new folder under it, and removes them when the call ends.
+     * Absent: no call gets an MCP server.
+     */
+    runDir?: string;
   }): AgentRuntime;
   /** Installed and logged in, read-only. `signal` ends a check that is still running, which then cleans up after itself. A stopped check reports the CLI as not answering (`timedOut: true`), never as missing or logged out. */
   status(options: { runner: ProcessRunner; timeoutMs: number; signal?: AbortSignal }): Promise<CliHealth>;

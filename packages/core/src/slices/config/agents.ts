@@ -47,6 +47,7 @@ const AgentFileSchema = z
     tools: z.enum(["read-only", "edit"]),
     shell: z.boolean().optional(),
     web: z.boolean().optional(),
+    mcp: z.boolean().optional(),
     icon: z
       .string()
       .regex(/^[a-z0-9][a-z0-9-]{0,31}$/, "must be an icon name: lowercase letters, digits and hyphens")
@@ -87,7 +88,7 @@ export function parseAgentFile(content: string, id: AgentId, owner: AgentOwner, 
     cliId: front.runs_on,
     ...(front.driven_by === undefined ? {} : { drivenBy: front.driven_by }),
     model: front.model,
-    limits: { edit: front.tools === "edit", shell: front.shell ?? true, web: front.web ?? true },
+    limits: { edit: front.tools === "edit", shell: front.shell ?? true, web: front.web ?? true, mcp: front.mcp ?? true },
     ...(front.icon === undefined ? {} : { icon: front.icon }),
     role: lines.slice(close + 1).join("\n").trim(),
     owner,

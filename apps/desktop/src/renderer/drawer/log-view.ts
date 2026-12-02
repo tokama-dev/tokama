@@ -139,6 +139,27 @@ export function ranText(ran: Ran, notCounted = 0): string | undefined {
   return parts.join(" · ");
 }
 
+/** A server's name as an item shows it: text, cut after 24 characters. */
+const MAX_SERVER_CHARS = 24;
+export const serverLabel = (name: string): string => {
+  const chars = [...name];
+  return chars.length > MAX_SERVER_CHARS ? `${chars.slice(0, MAX_SERVER_CHARS).join("")}…` : name;
+};
+
+/** The MCP servers the attempts called, in the order of their first call, each once. */
+export const serversOf = (attempts: readonly { readonly servers?: readonly string[] | undefined }[]): string[] => [...new Set(attempts.flatMap((attempt) => attempt.servers ?? []))];
+
+/** The most names the step row shows; the Log tab shows all of them. */
+export const ROW_SERVERS = 3;
+
+/** "used: sql, logs", or "used: sql, logs, mail +2 more" with a `limit`; undefined when no server was called. Names only, as text. */
+export function usedText(servers: readonly string[], limit?: number): string | undefined {
+  if (servers.length === 0) return undefined;
+  const shown = limit === undefined ? servers : servers.slice(0, limit);
+  const more = servers.length - shown.length;
+  return `used: ${shown.map(serverLabel).join(", ")}${more > 0 ? ` +${more} more` : ""}`;
+}
+
 /** How many attempts ended with no count of what they ran (a restart ended them, or they ended before the log existed). */
 export const notCountedOf = (attempts: readonly { readonly result?: unknown; readonly ran?: Ran | undefined }[]): number => attempts.filter((attempt) => attempt.result !== undefined && attempt.ran === undefined).length;
 

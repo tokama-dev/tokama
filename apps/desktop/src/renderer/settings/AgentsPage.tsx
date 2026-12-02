@@ -43,6 +43,8 @@ const TEXT = {
   resetNo: "Keep it",
   record: "This agent's record · last 90 days · models with 5 or more runs",
   whereItRuns: "Where it runs",
+  mayDo: "What this agent may do",
+  mayDoHelp: "Tokama’s rules for this agent. Your AI CLI setup (Settings › AI CLIs) does not change them.",
   fromFile: "From the file:",
   role: "Role",
   roleCut: "The role is longer; only the start is shown.",
@@ -248,6 +250,10 @@ function Detail({ agent, report, bridge, clis, onRecheck, onChanged }: DetailPro
       <Field label={TEXT.whereItRuns}>
         <p className="agent-value">{agent.runsOn === "local" ? TEXT.local : TEXT.cloud}</p>
       </Field>
+      <div className="agent-field">
+        <h3 className="agent-field-label">{TEXT.mayDo}</h3>
+        <p className="agent-help">{TEXT.mayDoHelp}</p>
+      </div>
       <Field label={files.label}>
         <p className="agent-value">{files.value}</p>
         <p className="agent-help">

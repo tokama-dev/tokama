@@ -16,7 +16,7 @@ import { markOf, StatusMark } from "../ui/status.js";
 import { type TermRow, TermLog } from "../ui/TermLog.js";
 import { useNow } from "../useNow.js";
 import { agentSteps } from "./attempt-view.js";
-import { agoText, notCountedOf, ranText, rowsOf, spanText, sumRan } from "./log-view.js";
+import { agoText, notCountedOf, ranText, rowsOf, serversOf, spanText, sumRan, usedText } from "./log-view.js";
 import { OpenFile } from "./OpenFile.js";
 import { trackOf } from "./progress-view.js";
 import { useAttemptLines } from "./useAttemptLines.js";
@@ -245,7 +245,9 @@ function StepLog({ bridge, item, index, live, markWord, markSymbol, canShowDiff,
   if (loading && held.length === 0) return <Placeholder>{TEXT.loading}</Placeholder>;
 
   const ran = sumRan(attempts);
-  const ranLine = ran === undefined ? undefined : ranText(ran, notCountedOf(attempts));
+  // The servers the step called come last on the counted line, all of them.
+  const used = usedText(serversOf(attempts));
+  const ranLine = [ran === undefined ? undefined : ranText(ran, notCountedOf(attempts)), used].filter((part) => part !== undefined).join(" · ") || undefined;
   const span = spanText(attempts);
   const worked = attempts.reduce((sum, attempt) => sum + (attempt.durationMs ?? 0), 0);
   const endedAt = attempts.findLast((attempt) => attempt.endedAt !== undefined)?.endedAt;
@@ -274,7 +276,7 @@ function StepLog({ bridge, item, index, live, markWord, markSymbol, canShowDiff,
             {span === undefined ? "" : ` · ${span}`}
             {worked > 0 ? ` · ${formatDuration(worked, "coarse")}` : ""}
           </span>
-          {ran !== undefined && ranLine !== undefined && <span className="lg-sum-ran">{ranLine}</span>}
+          {ranLine !== undefined && <span className="lg-sum-ran">{ranLine}</span>}
         </p>
       )}
       <TermLog

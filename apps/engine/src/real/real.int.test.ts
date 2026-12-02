@@ -898,13 +898,26 @@ describe("the tool of each step", () => {
     const setup = await client.query({ type: "setup" });
     expect(setup.ok && setup.data.agents.find((agent) => agent.id === "builder")).toMatchObject({ cliId: "claude-code", model: "sonnet" });
     const agents = await client.query({ type: "agents_list" });
-    expect(agents.ok && agents.data.agents.find((agent) => agent.id === "builder")?.limits).toEqual({ edit: true, shell: false, web: true });
+    expect(agents.ok && agents.data.agents.find((agent) => agent.id === "builder")?.limits).toEqual({ edit: true, shell: false, web: true, mcp: true });
     const started = await startQuickFix(client);
     if (!started.ok) throw new Error(`${started.error.code}: ${started.error.message}`);
     await waitItem(client, started.data.itemId, (i) => i.state === "done", "done");
-    expect(runtime.requests[0]).toMatchObject({ limits: { edit: true, shell: false, web: true } });
+    expect(runtime.requests[0]).toMatchObject({ limits: { edit: true, shell: false, web: true, mcp: true } });
     expect(await client.command({ type: "set_agent_limits", agentId: "builder", shell: true, web: false })).toMatchObject({ ok: true });
     expect(await client.command({ type: "set_agent_limits", agentId: "builder" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+  });
+
+  it("turns an agent's MCP servers off with set_agent_limits, in the same file as its other switches, and the next step is launched with it off and the repo's path", SLOW, async () => {
+    const runtime = scripted([{ writes: { "greeting.txt": "hello world\n" } }]);
+    const { client } = await engine(runtime, undefined, { checks: checksWith([claudeReady, codexReady]) });
+    expect(await client.command({ type: "set_agent_limits", agentId: "builder", mcp: false })).toEqual({ ok: true, data: { source: "agents/builder.md" } });
+    expect(readFileSync(join(home, "agents", "builder.md"), "utf8")).toContain("mcp: false\n---\n");
+    const agents = await client.query({ type: "agents_list" });
+    expect(agents.ok && agents.data.agents.find((agent) => agent.id === "builder")?.limits).toEqual({ edit: true, shell: true, web: true, mcp: false });
+    const started = await startQuickFix(client);
+    if (!started.ok) throw new Error(`${started.error.code}: ${started.error.message}`);
+    await waitItem(client, started.data.itemId, (i) => i.state === "done", "done");
+    expect(runtime.requests[0]).toMatchObject({ limits: { edit: true, shell: true, web: true, mcp: false }, repoPath });
   });
 
   it("refuses a change that is not allowed, with the reason, and writes nothing", SLOW, async () => {

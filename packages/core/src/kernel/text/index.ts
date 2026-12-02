@@ -2,3 +2,4 @@
 export { CUT_MARK, cutText, type CutOptions } from "./cut.js";
 export { displayPath, isNotUserDataPath, isUserDataPath, scrubPaths } from "./paths.js";
 export { REDACTED, scrubTokens } from "./tokens.js";
+export { scrubValues, textValuesIn } from "./values.js";

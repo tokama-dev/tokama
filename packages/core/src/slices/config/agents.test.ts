@@ -58,7 +58,7 @@ describe("loadAgents", () => {
       name: "Reviewer",
       cliId: "claude-code",
       model: "sonnet",
-      limits: { edit: false, shell: false, web: true },
+      limits: { edit: false, shell: false, web: true, mcp: true },
       icon: "eye",
       role: "Review the diff.\nBe strict.",
       owner: { kind: "personal" },
@@ -70,11 +70,14 @@ describe("loadAgents", () => {
       writeAgent(personal(), "reviewer", agentFile(fields));
       return value(await loadAgents({ tokamaHome: home })).find((agent) => agent.id === "reviewer")?.limits;
     };
-    expect(await limitsOf({})).toEqual({ edit: false, shell: true, web: true });
-    expect(await limitsOf({ tools: "edit" })).toEqual({ edit: true, shell: true, web: true });
-    expect(await limitsOf({ shell: "false" })).toEqual({ edit: false, shell: false, web: true });
-    expect(await limitsOf({ shell: "true", web: "false" })).toEqual({ edit: false, shell: true, web: false });
-    expect(await limitsOf({ shell: "false", web: "false", tools: "edit" })).toEqual({ edit: true, shell: false, web: false });
+    expect(await limitsOf({})).toEqual({ edit: false, shell: true, web: true, mcp: true });
+    expect(await limitsOf({ tools: "edit" })).toEqual({ edit: true, shell: true, web: true, mcp: true });
+    expect(await limitsOf({ shell: "false" })).toEqual({ edit: false, shell: false, web: true, mcp: true });
+    expect(await limitsOf({ shell: "true", web: "false" })).toEqual({ edit: false, shell: true, web: false, mcp: true });
+    expect(await limitsOf({ shell: "false", web: "false", tools: "edit" })).toEqual({ edit: true, shell: false, web: false, mcp: true });
+    // The MCP switch is its own line; it is kept whatever the shell says, and counts only with a shell where it is used.
+    expect(await limitsOf({ mcp: "false" })).toEqual({ edit: false, shell: true, web: true, mcp: false });
+    expect(await limitsOf({ shell: "false", mcp: "false" })).toEqual({ edit: false, shell: false, web: true, mcp: false });
   });
 
   it("refuses a shell or web value that is not true or false", async () => {
@@ -103,11 +106,11 @@ describe("loadAgents", () => {
   it("has the built-in Analyst, Architect, Builder, Investigator and Reviewer, and no Helper, when no folder exists", async () => {
     const agents = value(await loadAgents({ tokamaHome: join(root, "missing"), repo: { ...repo(), path: join(root, "gone") } }));
     expect(agents.map((agent) => [agent.id, agent.name, agent.cliId, agent.model, agent.limits, agent.owner, agent.icon])).toEqual([
-      ["analyst", "Analyst", "claude-code", "sonnet", { edit: false, shell: true, web: true }, { kind: "builtin" }, "circle-question"],
-      ["architect", "Architect", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }, "compass"],
-      ["builder", "Builder", "claude-code", "sonnet", { edit: true, shell: true, web: true }, { kind: "builtin" }, "hammer"],
-      ["investigator", "Investigator", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }, "magnifying-glass"],
-      ["reviewer", "Reviewer", "claude-code", "opus", { edit: false, shell: true, web: true }, { kind: "builtin" }, "eye"],
+      ["analyst", "Analyst", "claude-code", "sonnet", { edit: false, shell: true, web: true, mcp: true }, { kind: "builtin" }, "circle-question"],
+      ["architect", "Architect", "claude-code", "opus", { edit: false, shell: true, web: true, mcp: true }, { kind: "builtin" }, "compass"],
+      ["builder", "Builder", "claude-code", "sonnet", { edit: true, shell: true, web: true, mcp: true }, { kind: "builtin" }, "hammer"],
+      ["investigator", "Investigator", "claude-code", "opus", { edit: false, shell: true, web: true, mcp: true }, { kind: "builtin" }, "magnifying-glass"],
+      ["reviewer", "Reviewer", "claude-code", "opus", { edit: false, shell: true, web: true, mcp: true }, { kind: "builtin" }, "eye"],
     ]);
     const role = (id: string) => agents.find((agent) => agent.id === id)!.role;
     expect(role("builder")).toContain("worktree");

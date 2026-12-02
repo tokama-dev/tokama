@@ -45,7 +45,7 @@ function detail(agent: Agent): AgentDetail {
     ...(agent.drivenBy === undefined ? {} : { drivenBy: agent.drivenBy }),
     model: agent.model,
     runsOn: agent.cliId === "ollama" ? "local" : "cloud",
-    limits: { edit: agent.limits.edit, shell: agent.limits.shell, web: agent.limits.web },
+    limits: { edit: agent.limits.edit, shell: agent.limits.shell, web: agent.limits.web, mcp: agent.limits.mcp ?? true },
     ...(agent.icon === undefined ? {} : { icon: agent.icon }),
     ...(tier === undefined ? {} : { tier }),
     role: roleCut ? agent.role.slice(0, MAX_ROLE_CHARS) : agent.role,

@@ -67,6 +67,21 @@ function run(prompt: string): void {
       message(0, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), tmpdir: process.env["TMPDIR"] ?? null }));
       completed();
       return;
+    // The model calls two tools of the server sql and one of logs, one after the other.
+    case "mcp-calls":
+      start();
+      for (const [id, server, tool] of [["m1", "sql", "query"], ["m2", "logs", "tail"], ["m3", "sql", "describe"]] as const) {
+        emit({ type: "item.started", item: { id, type: "mcp_tool_call", server, tool, status: "in_progress" } });
+        emit({ type: "item.completed", item: { id, type: "mcp_tool_call", server, tool, status: "completed" } });
+      }
+      message(9, "done");
+      completed();
+      return;
+    // A CLI that says what is wrong with an override by quoting it: the error must not carry the values on.
+    case "mcp-error":
+      process.stderr.write(`Error: invalid value in -c/--config override: ${process.argv.find((word) => word.startsWith("mcp_servers=")) ?? "none"}\n`);
+      process.exitCode = 1;
+      return;
     // A line of 30 000 characters before the result: a test sets the line limit between that and the result lines.
     case "long-line":
       start();
@@ -152,14 +167,23 @@ function run(prompt: string): void {
   }
 }
 
-if (process.argv.includes("--version")) {
+// `codex mcp list --json`: the file FAKE_CODEX_MCP_LIST names is the listing, `fail` is a CLI that cannot read its config, and `slow` never answers.
+if (process.argv.includes("mcp") && process.argv.includes("list")) {
+  const listing = process.env["FAKE_CODEX_MCP_LIST"] ?? "[]";
+  if (listing === "fail") {
+    process.stderr.write("Error: failed to load bootstrap configuration\n");
+    process.exit(1);
+  }
+  if (listing === "slow") setInterval(() => {}, 1_000);
+  else process.stdout.write(listing.startsWith("[") ? `${listing}\n` : readFileSync(listing, "utf8"));
+} else if (process.argv.includes("--version")) {
   const version = process.env["FAKE_CODEX_VERSION"] ?? "codex-cli 0.172.0";
   if (version === "exit-3") process.exit(3);
   process.stdout.write(`${version}\n`);
   process.exit(0);
+} else {
+  let input = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk: string) => (input += chunk));
+  process.stdin.on("end", () => run(process.env["FAKE_CODEX_SCENARIO"] ?? input.trim()));
 }
-
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk: string) => (input += chunk));
-process.stdin.on("end", () => run(process.env["FAKE_CODEX_SCENARIO"] ?? input.trim()));

@@ -432,7 +432,7 @@ function wholeItemAttempts(now: number) {
   const passing = ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => check(command, true));
   const timed = (startedAgo: number, minutes: number) => ({ startedAt: ago(now, startedAgo), endedAt: ago(now, startedAgo - minutes), durationMs: minutes * MINUTE });
   return [
-    [{ attempt: 1, result: "passed", why: "first", checks: [], ownSetup: false, launch: { cliId: "claude-code", model: "sonnet", shell: false, web: false }, reportedModel: "claude-sonnet-5-5", ...timed(238, 4), ran: { commands: 3, files: 0, questions: 1, errors: 0 }, said: said("A plan with 2 choices: the state mark on the Finish line, and the write-up button filled.") }],
+    [{ attempt: 1, result: "passed", why: "first", checks: [], ownSetup: false, launch: { cliId: "claude-code", model: "sonnet", shell: false, web: false }, reportedModel: "claude-sonnet-5-5", ...timed(238, 4), ran: { commands: 3, files: 0, questions: 1, errors: 0 }, servers: ["sql", "logs"], said: said("A plan with 2 choices: the state mark on the Finish line, and the write-up button filled.") }],
     [
       { attempt: 1, result: "passed", why: "first", checks: [], ...timed(232, 6), ran: { commands: 7, files: 3, questions: 0, errors: 1 }, said: said("Added the state mark to the Finish line, with tests."), delta: { files: 5, added: 48, removed: 10 } },
       {
@@ -442,6 +442,8 @@ function wholeItemAttempts(now: number) {
         checks: [],
         ...timed(216, 3),
         ran: { commands: 4, files: 1, questions: 0, errors: 0 },
+        // Four servers over the step's attempts: its row names the first three and "+1 more".
+        servers: ["sql", "logs", "tickets", "metrics"],
         said: said("The Finish line shows its state mark, with tests.", { since: "Fixed the type error in finish-view.test.ts." }),
         delta: { files: 1, added: 3, removed: 2 },
       },

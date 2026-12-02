@@ -5,7 +5,7 @@
 import type { AiCli, AiCliId, Setup } from "@tokama/core";
 import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
-import { argLine, OWN_SETUP_BLOCK, OWN_SETUP_OFF, ownSetupCost, PERMISSION_VARIANTS, permissionRows, stateLine, stateWords } from "./aiClisText.js";
+import { argLine, OWN_SETUP_BLOCK, OWN_SETUP_OFF, OWN_SETUP_OFF_LOGIN, ownSetupCost, PERMISSION_VARIANTS, permissionRows, stateLine, stateWords } from "./aiClisText.js";
 import { AiCliExtraEnv } from "./AiCliExtraEnv.js";
 import { AiSuggestionsBox } from "./AiSuggestionsBox.js";
 import { useAiClis } from "./useAiClis.js";
@@ -40,7 +40,7 @@ const TEXT = {
   ownSetup: "Your own setup",
   inRepo: "in the repo: ",
   state: "State",
-  useOwn: (name: string) => `Use your own ${name} setup`,
+  useOwn: (name: string) => `Bring my ${name} setup`,
   setupFailed: "Could not save that.",
   note: "Tokama starts your AI CLI the way you would in that folder: with your settings, and with your access.",
   noteMore: "Tokama itself never commits to your branch, merges, pushes or opens a pull request without you. On Claude Code it also denies the plain commands git commit, git push, gh pr create and gh pr merge; a script can get around a deny rule, as it can when you run the CLI yourself. On every tool Tokama's own folder and the engine's socket folder stay closed. It never uses a skip-all-permissions flag.",
@@ -244,7 +244,8 @@ function OwnSetupSwitch({ bridge, cli }: { readonly bridge: TokamaBridge; readon
     <div className="ai-cli-setup">
       <Switch label={TEXT.useOwn(cli.name)} on={on} pending={pending} onFlip={() => void flip()} />
       <p className="ai-cli-setup-cost">{ownSetupCost(cli.cliId, cli.ownSetupTokens)}</p>
-      {!on && <p className="ai-cli-setup-off">{OWN_SETUP_OFF}</p>}
+      <p className="ai-cli-setup-off">{OWN_SETUP_OFF}</p>
+      {!on && <p className="ai-cli-setup-off">{OWN_SETUP_OFF_LOGIN}</p>}
       {failed !== undefined && (
         <p className="ai-cli-setup-failed" role="alert">
           <StatusMark status="failed" /> {TEXT.setupFailed} {failed}
@@ -265,12 +266,26 @@ function Permissions({ bridge, cli }: { readonly bridge: TokamaBridge; readonly 
           <div key={row.key} className="ai-cli-perm-row">
             <dt>{row.label}</dt>
             <dd>
-              {row.mono !== undefined && (
+              {row.key === "setup" ? (
                 <>
-                  <code className="mono">{row.mono}</code>{" "}
+                  {row.text}
+                  {row.mono !== undefined && (
+                    <>
+                      {" · "}
+                      <code className="mono">{row.mono}</code>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  {row.mono !== undefined && (
+                    <>
+                      <code className="mono">{row.mono}</code>{" "}
+                    </>
+                  )}
+                  {row.text}
                 </>
               )}
-              {row.text}
               {row.key === "setup" && <OwnSetupSwitch bridge={bridge} cli={cli} />}
             </dd>
           </div>

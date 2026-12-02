@@ -491,15 +491,11 @@ export class RealEngine {
 /** The runtime of the adapter for the CLI the agent runs on, made once per CLI. Keyed on where the agent runs, never on the CLI that drives a local model. */
 export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, ownSetup: (cliId: AiCliId) => boolean = () => false, extraEnv: (cliId: AiCliId) => Readonly<Record<string, string>> = () => ({})): (agent: Pick<Agent, "cliId">) => AgentRuntime | undefined {
   const runtimes = new Map<AiCliId, AgentRuntime>();
-  return (agent) => {
-    const adapter = list.find((candidate) => candidate.id === agent.cliId);
-    if (adapter === undefined) return undefined;
-    let runtime = runtimes.get(adapter.id);
-    if (runtime === undefined) {
-      // Read at each call, so a change of the switch counts from the next step on.
-      runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir], ownSetup: () => ownSetup(adapter.id), extraEnv: () => extraEnv(adapter.id) });
-      if (runtime !== undefined) runtimes.set(adapter.id, runtime);
-    }
-    return runtime;
-  };
+  // Made when the engine starts, not at the first step: a runtime clears what an engine killed mid-call left in the run folder, and that must not wait for a step of its CLI.
+  for (const adapter of list) {
+    // Read at each call, so a change of the switch counts from the next step on.
+    const runtime = adapter.createRuntime?.({ runner, tokamaHome, closedDirs: engineDir === undefined ? [] : [engineDir], ownSetup: () => ownSetup(adapter.id), extraEnv: () => extraEnv(adapter.id), runDir: join(tokamaHome, "run") });
+    if (runtime !== undefined) runtimes.set(adapter.id, runtime);
+  }
+  return (agent) => runtimes.get(agent.cliId);
 }

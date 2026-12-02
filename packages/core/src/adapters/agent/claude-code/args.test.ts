@@ -39,12 +39,10 @@ describe("Claude Code args, agent step", () => {
     expect(value(argv, "--permission-mode")).toBe("dontAsk");
   });
 
-  it("runs as the person would: no restricted mode, no tool list, no strict MCP, no safe mode", () => {
+  it("runs as the person would: no restricted mode, no tool list, no safe mode", () => {
     for (const limits of [FULL, { edit: false, shell: true, web: false }, { edit: true, shell: true, web: true }]) {
       const argv = args(request(limits, { role: "You build." }), { ownSetup: true, closedDirs: ["/run/tokama"] });
       expect(argv).not.toContain("--restricted");
-      expect(argv).not.toContain("--strict-mcp-config");
-      // Only with the person's own setup off does the call leave MCP servers out.
       expect(args(request(limits), { ownSetup: false })).not.toContain("--restricted");
       expect(argv).not.toContain("--safe-mode");
       expect(argv.some((word) => word.startsWith("--tools"))).toBe(false);
@@ -142,15 +140,37 @@ describe("Claude Code args, agent step", () => {
     expect(args(request(FULL), { ownSetup: true })).not.toContain("--setting-sources=project,local");
     expect(args(request(FULL), { ownSetup: false })).toContain("--setting-sources=project,local");
     expect(args(request(FULL), { ownSetup: false }).some((word) => word.startsWith("--setting-sources") && word !== "--setting-sources=project,local")).toBe(false);
-    // MCP servers of the person's own setup stay out too; with the setup on, the CLI reads its usual MCP files.
-    expect(args(request(FULL), { ownSetup: false })).toContain("--strict-mcp-config");
-    expect(args(request(FULL))).not.toContain("--strict-mcp-config");
-    expect(args(request(FULL), { ownSetup: true })).not.toContain("--strict-mcp-config");
-    // The repo's own .mcp.json is passed when it exists, so only the person's servers go.
-    expect(args(request(FULL), { ownSetup: false }).some((word) => word.startsWith("--mcp-config"))).toBe(false);
-    const withRepo = args(request(FULL), { ownSetup: false, repoMcpConfig: "/work/repo/.mcp.json" });
-    expect(withRepo).toContain("--strict-mcp-config");
-    expect(withRepo).toContain("--mcp-config=/work/repo/.mcp.json");
+  });
+
+  describe("MCP servers of an agent with a shell", () => {
+    const WITH_MCP: ClaudeArgsOptions = { mcp: { configFile: "/run/tokama/mcp-x/config.json", servers: ["sql", "logs"] } };
+
+    it("take only the servers Tokama passes, whatever the person's own setup says", () => {
+      for (const ownSetup of [undefined, true, false]) {
+        const off = args(request(FULL), { ...(ownSetup !== undefined && { ownSetup }) });
+        expect(off).toContain("--strict-mcp-config");
+        expect(off.some((word) => word.startsWith("--mcp-config"))).toBe(false);
+        expect(list(off, "--allowedTools").some((word) => word.startsWith("mcp__"))).toBe(false);
+        const on = args(request({ ...FULL, mcp: true }), { ...WITH_MCP, ...(ownSetup !== undefined && { ownSetup }) });
+        expect(on).toContain("--strict-mcp-config");
+        expect(on).toContain("--mcp-config=/run/tokama/mcp-x/config.json");
+        expect(list(on, "--allowedTools")).toEqual(expect.arrayContaining(["Bash", "mcp__sql", "mcp__logs"]));
+      }
+    });
+
+    it("never reach a step with no shell, or a call that answers from its prompt alone", () => {
+      for (const extra of [{ limits: NONE }, { limits: { ...NONE, mcp: true }, plain: true }]) {
+        const argv = args(request(extra.limits, "plain" in extra ? { plain: true } : {}), WITH_MCP);
+        expect(argv.some((word) => word.startsWith("--mcp-config"))).toBe(false);
+        expect(argv.some((word) => word.includes("mcp__"))).toBe(false);
+        expect(argv).toContain("--strict-mcp-config");
+      }
+    });
+
+    it("allow a server by name in the rules and never deny it", () => {
+      const argv = args(request(FULL), WITH_MCP);
+      expect(list(argv, "--disallowedTools").some((word) => word.startsWith("mcp__"))).toBe(false);
+    });
   });
 
   it("with the shell off and the person's own setup off, adds safe mode: `--restricted` skips the settings files but not CLAUDE.md, skills or plugins", () => {

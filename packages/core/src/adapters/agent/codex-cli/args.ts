@@ -39,6 +39,34 @@ export interface CodexArgsOptions {
    * The call's environment is only the allowlist plus the person's extras, so this passes the extras and nothing else.
    */
   readonly keepSecretNames?: boolean;
+  /**
+   * The MCP servers of the call. Each override is merged into the server's table in the person's config, so
+   * what the person set for a server (its tool limits) stays:
+   * - `approve`: servers Codex already has (the person's config is loaded); only their tools are allowed.
+   * - `servers`: definitions to pass on, each with its tools allowed, for a call whose config is not loaded.
+   * - `disable`: servers the person's config would load that this call must not.
+   * - `hide`: names of variables that hold a value of a definition; the agent's commands never get them.
+   * Allowing the tools is needed because the call's approval policy is `never`, and a tool that is not
+   * allowed is refused. Absent: the call changes nothing about the servers.
+   */
+  readonly mcp?: {
+    readonly servers: Readonly<Record<string, Readonly<Record<string, TomlValue>>>>;
+    readonly approve: readonly string[];
+    readonly disable: readonly string[];
+    readonly hide: readonly string[];
+  };
+}
+
+/** The setting that answers yes to the question Codex asks before a tool of an MCP server runs. */
+const ALLOW_TOOLS = { default_tools_approval_mode: "approve" } as const;
+
+/** The `mcp_servers` table of a call. */
+function mcpTable(mcp: NonNullable<CodexArgsOptions["mcp"]>): Record<string, TomlValue> {
+  const table: Record<string, TomlValue> = {};
+  for (const name of mcp.disable) table[name] = { enabled: false };
+  for (const name of mcp.approve) table[name] = { ...ALLOW_TOOLS };
+  for (const [name, definition] of Object.entries(mcp.servers)) table[name] = { ...definition, ...ALLOW_TOOLS };
+  return table;
 }
 
 /** The argv of `buildArgs`, by what each part is for. Flattened in this order, it is the argv. */
@@ -106,6 +134,8 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
     ...(options.keepSecretNames === true && !plain ? ([["shell_environment_policy.ignore_default_excludes", true]] as const) : []),
     // No project instruction file (`AGENTS.md` from the folder or above it) is read into a plain call. The limit does not reach `$CODEX_HOME/AGENTS.md`.
     ...(plain ? ([["project_doc_max_bytes", 0]] as const) : []),
+    ...(options.mcp !== undefined && Object.keys(mcpTable(options.mcp)).length > 0 ? ([["mcp_servers", mcpTable(options.mcp)]] as const) : []),
+    ...(options.mcp !== undefined && options.mcp.hide.length > 0 ? ([["shell_environment_policy.exclude", [...options.mcp.hide]]] as const) : []),
   ]);
   if (!permission.ok) return permission;
   const role = request.role !== undefined && request.role !== "" ? overrides([["developer_instructions", request.role]]) : ok<string[]>([]);

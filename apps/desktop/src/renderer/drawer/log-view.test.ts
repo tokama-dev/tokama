@@ -1,6 +1,6 @@
 import type { LogLine } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { agoText, FOLDED_LINES, type AttemptLines, notCountedOf, ranText, rowsOf, spanText, sumRan, tookText } from "./log-view.js";
+import { agoText, FOLDED_LINES, type AttemptLines, notCountedOf, ranText, ROW_SERVERS, rowsOf, serverLabel, serversOf, spanText, sumRan, tookText, usedText } from "./log-view.js";
 
 const T = 1_760_000_000_000;
 const line = (seq: number, kind: LogLine["kind"], text: string, extra: Partial<LogLine> = {}): LogLine => ({ seq, at: T + seq * 1000, by: "agent", kind, text, ...extra });
@@ -116,5 +116,26 @@ describe("agoText and tookText", () => {
   it("says a command's time with one decimal under ten seconds", () => {
     expect(tookText(6100)).toBe("6.1 s");
     expect(tookText(168_000)).toBe("2 m 48 s");
+  });
+});
+
+describe("the MCP servers a step called", () => {
+  it("collects the attempts' servers in the order of their first call, each once", () => {
+    expect(serversOf([{ servers: ["sql", "logs"] }, {}, { servers: ["logs", "mail", "sql"] }])).toEqual(["sql", "logs", "mail"]);
+    expect(serversOf([{}, { servers: undefined }])).toEqual([]);
+  });
+
+  it("says nothing for none, names all of them without a limit, and counts what a limit leaves out", () => {
+    expect(usedText([])).toBeUndefined();
+    expect(usedText(["sql", "logs", "mail", "tickets", "metrics"])).toBe("used: sql, logs, mail, tickets, metrics");
+    expect(usedText(["sql", "logs", "mail", "tickets", "metrics"], ROW_SERVERS)).toBe("used: sql, logs, mail +2 more");
+    expect(usedText(["sql", "logs", "mail"], ROW_SERVERS)).toBe("used: sql, logs, mail");
+  });
+
+  it("cuts a name after 24 characters with an ellipsis, and a name of 24 stays whole", () => {
+    expect(serverLabel("a".repeat(24))).toBe("a".repeat(24));
+    expect(serverLabel("a".repeat(25))).toBe(`${"a".repeat(24)}…`);
+    // Whole characters: a pair of code units is one character.
+    expect(serverLabel("😀".repeat(25))).toBe(`${"😀".repeat(24)}…`);
   });
 });
