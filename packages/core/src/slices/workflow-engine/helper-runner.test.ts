@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ManualClock, manualClock } from "../../kernel/clock/index.js";
 import { READ_ONLY } from "../../kernel/ports/index.js";
 import { err, ok } from "../../kernel/result/index.js";
@@ -485,6 +485,17 @@ describe("the helper's working folder", () => {
     expect(outcome).toMatchObject({ state: "failed", error: { code: "crash" } });
     expect(existsSync(scratch)).toBe(true);
     expect(statSync(scratch).isFile()).toBe(true);
+  });
+
+  it("is made once when two runs find it missing at the same time, and both go on", async () => {
+    let started = 0;
+    const controller = new AbortController();
+    const world = setUp({ script: [hangs(() => void started++)] });
+    const ready = [await prepared(world.runner), await prepared(world.runner)];
+    const runs = ready.map((one) => world.runner.run(one, hooksFor(), controller.signal));
+    await vi.waitFor(() => expect(started).toBe(2), { timeout: 5_000 });
+    controller.abort();
+    expect((await Promise.all(runs)).map((outcome) => outcome.state)).toEqual(["cancelled", "cancelled"]);
   });
 
   it("is not emptied while another helper call is under way", async () => {
