@@ -112,9 +112,41 @@ describe("Settings > Agents", () => {
     expect(nav.querySelector('[aria-disabled="true"]')).toBeNull();
   });
 
+  it("lists General first, above every group and outside any, with the sliders icon", async () => {
+    await open(withAgents());
+    const nav = $('nav[aria-label="Settings"]')!;
+    const general = nav.querySelector<HTMLElement>(".settings-entry")!;
+    expect(general.textContent).toBe("General");
+    expect(general.closest('[role="group"]')).toBeNull();
+    expect(general.querySelector("svg")?.classList.contains("lucide-sliders-horizontal")).toBe(true);
+    expect(general.compareDocumentPosition(nav.querySelector('[role="group"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect($$('nav[aria-label="Settings"] [role="group"]').map((group) => group.getAttribute("aria-label"))).not.toContain("General");
+  });
+
+  it("opens General from the nav: the heading, the line and the AI suggestions box once; AI CLIs has no box", async () => {
+    const fake = fakeBridge(CONNECTED, {
+      reply: (query) =>
+        query.type === "helpers"
+          ? { ok: true, data: { enabled: true, pick: { cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" }, helpers: [] } }
+          : query.type === "setup"
+            ? { ok: true, data: structuredClone(setup) }
+            : undefined,
+    });
+    await open(fake);
+    await click($$("nav button").find((el) => el.textContent === "General"));
+    expect($("nav [aria-current='page']")?.textContent).toBe("General");
+    expect($("section[aria-labelledby='general-heading'] h1")?.textContent).toBe("General");
+    expect($(".general-intro")?.textContent).toBe("Settings that apply to every AI tool.");
+    expect($$("section[aria-label='AI suggestions']")).toHaveLength(1);
+    expect($$("[role=switch]")).toHaveLength(1);
+    await click($$("nav button").find((el) => el.textContent === "AI CLIs"));
+    expect($(".ai-clis")).not.toBeNull();
+    expect($("section[aria-label='AI suggestions']")).toBeNull();
+  });
+
   it("keeps the Privacy entry, with the Shield, on every Settings page, and opens the page", async () => {
     await open(withAgents());
-    const pages = ["Notifications", "Diagnostics", "Repos", "Workflows", "Agents", "AI CLIs", "Privacy"];
+    const pages = ["General", "Notifications", "Diagnostics", "Repos", "Workflows", "Agents", "AI CLIs", "Privacy"];
     for (const name of pages) {
       await click($$("nav button").find((el) => el.textContent === name));
       const privacy = $$("nav[aria-label='Settings'] .settings-entry").find((el) => el.textContent === "Privacy")!;
@@ -138,7 +170,7 @@ describe("Settings > Agents", () => {
   it("shows a decorative icon before the label of every nav entry, and the label is the name", async () => {
     await open(withAgents());
     const entries = $$("nav[aria-label='Settings'] .settings-entry");
-    expect(entries.map((el) => el.textContent)).toEqual(["Notifications", "Diagnostics", "Privacy", "Repos", "Workflows", "Agents", "AI CLIs"]);
+    expect(entries.map((el) => el.textContent)).toEqual(["General", "Notifications", "Diagnostics", "Privacy", "Repos", "Workflows", "Agents", "AI CLIs"]);
     for (const entry of entries) {
       const icon = entry.firstElementChild!;
       expect(icon.tagName.toLowerCase()).toBe("svg");

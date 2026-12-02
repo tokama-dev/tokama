@@ -6,12 +6,13 @@
 import type { Setup } from "@tokama/core";
 import { useState, type ComponentType } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
-import { AgentIcon, BellIcon, BookIcon, PrivacyIcon, PulseIcon, WorkflowListIcon, TerminalIcon } from "../ui/icons.js";
+import { AgentIcon, BellIcon, BookIcon, GeneralIcon, PrivacyIcon, PulseIcon, WorkflowListIcon, TerminalIcon } from "../ui/icons.js";
 import { WorkflowsPage } from "../workflows/WorkflowsPage.js";
 import { AgentsPage } from "./AgentsPage.js";
 import type { AgentTarget } from "./describe.js";
 import { AiClisPage } from "./AiClisPage.js";
 import { DiagnosticsPage } from "./DiagnosticsPage.js";
+import { GeneralPage } from "./GeneralPage.js";
 import { NotificationsPage } from "./NotificationsPage.js";
 import { PrivacyPage } from "./PrivacyPage.js";
 import type { Target } from "./privacyState.js";
@@ -22,13 +23,16 @@ type NavIcon = ComponentType;
 
 const TEXT = { nav: "Settings", back: "← Back", title: "Settings" } as const;
 
-export type SettingsPage = "notifications" | "repos" | "workflows" | "agents" | "ai-clis" | "diagnostics" | "privacy";
+export type SettingsPage = "general" | "notifications" | "repos" | "workflows" | "agents" | "ai-clis" | "diagnostics" | "privacy";
 
 type Entry = { readonly group: string; readonly label: string } & (
   | { readonly shown: true; readonly id: SettingsPage; readonly icon: NavIcon }
   /** A page that is not built yet: it has no page id. */
   | { readonly shown: false; readonly id?: undefined }
 );
+
+/** The first entry of the nav, above every group and with no group name of its own. */
+const GENERAL = { id: "general", label: "General", Icon: GeneralIcon } as const;
 
 const ENTRIES: readonly Entry[] = [
   { group: "Personal", label: "Notifications", id: "notifications", icon: BellIcon, shown: true },
@@ -63,7 +67,7 @@ export interface SettingsProps {
   readonly initialPage?: SettingsPage;
   /** On the Agents page: the agent to select first. */
   readonly initialAgent?: AgentTarget;
-  /** On the AI CLIs page: scroll to the AI suggestions box and focus its switch (a greyed "with AI" button sent us). */
+  /** On the General page: scroll to the AI suggestions box and focus its switch (a greyed "with AI" button sent us). */
   readonly focusAiSuggestions?: boolean;
   /** The Privacy page's links to the screens outside Settings, and the sharing question for a changed list. */
   readonly onOpenAbout?: () => void;
@@ -97,6 +101,10 @@ export function Settings({ bridge, connection, setup, onBack, initialPage = "age
           {TEXT.back}
         </Button>
         <p className="settings-title">{TEXT.title}</p>
+        <Button variant="plain" className="settings-entry" aria-current={page === GENERAL.id ? "page" : undefined} onClick={() => setPage(GENERAL.id)}>
+          <GENERAL.Icon />
+          {GENERAL.label}
+        </Button>
         {shownGroups().map((group) => (
           <div key={group.name} className="settings-group" role="group" aria-label={group.name}>
             <span className="settings-group-name" aria-hidden="true">
@@ -111,14 +119,16 @@ export function Settings({ bridge, connection, setup, onBack, initialPage = "age
           </div>
         ))}
       </nav>
-      {page === "notifications" ? (
+      {page === "general" ? (
+        <GeneralPage bridge={bridge} connection={connection} focusSuggestions={focusAiSuggestions} onOpenPrivacy={() => setPage("privacy")} />
+      ) : page === "notifications" ? (
         <NotificationsPage bridge={bridge} />
       ) : page === "repos" ? (
         <ReposPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "workflows" ? (
         <WorkflowsPage bridge={bridge} connection={connection} agents={setup?.agents ?? []} connections={setup?.connections ?? []} onOpenAgent={openAgent} />
       ) : page === "ai-clis" ? (
-        <AiClisPage bridge={bridge} connection={connection} setup={setup} focusSuggestions={focusAiSuggestions} onOpenPrivacy={() => setPage("privacy")} />
+        <AiClisPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "diagnostics" ? (
         <DiagnosticsPage bridge={bridge} connection={connection} onOpenPrivacy={() => setPage("privacy")} />
       ) : page === "privacy" ? (

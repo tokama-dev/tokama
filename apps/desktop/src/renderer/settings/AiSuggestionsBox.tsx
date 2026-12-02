@@ -1,23 +1,23 @@
-// Settings > AI CLIs, last block: "AI suggestions", the one switch for every small AI job Tokama
+// Settings > General: "AI suggestions", the one switch for every small AI job Tokama
 // does when a button marked "with AI" is clicked, the tool and model it picked by itself, and the
 // list of those jobs. The switch is saved at once, by the engine, and is a signed command. The
 // text comes from the engine as React text, never as HTML.
 import type { HelpersResult } from "@tokama/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { Button } from "../ui/Button.js";
 import { TipRow } from "../ui/HelpTip.js";
+import { SuggestIcon } from "../ui/icons.js";
 import { Switch } from "../ui/Switch.js";
 
 export const AI_SUGGESTIONS_TEXT = {
   title: "AI suggestions",
-  line: "Small AI jobs Tokama does for you when you click a button marked 'with AI'. They use a small model on your AI tool, read only what the button says, and never change files.",
-  switch: "AI suggestions",
+  line: "Small AI jobs Tokama does for you when you click a button marked “with AI”. They use a small model on your AI tool, read only what the button says, and never change files.",
   runsOn: "Runs on",
   noTool: "No AI tool ready",
   localOnly: "Off in Local AI only · needs a cloud AI tool · ",
   privacy: "Settings › Privacy",
-  list: "AI suggestions in Tokama",
+  list: "What AI suggestions do",
   failed: "Could not save that.",
 } as const;
 
@@ -37,6 +37,7 @@ export function AiSuggestionsBox({ bridge, connection, focusSwitch = false, onOp
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const box = useRef<HTMLElement>(null);
+  const titleId = useId();
   const focused = useRef(false);
   const connected = connection.status === "connected";
 
@@ -73,21 +74,21 @@ export function AiSuggestionsBox({ bridge, connection, focusSwitch = false, onOp
   const localOnly = data.pick === undefined && data.helpers.some((helper) => helper.problem?.startsWith(LOCAL_ONLY_PREFIX) === true);
   return (
     <section ref={box} className="ai-sug" aria-label={AI_SUGGESTIONS_TEXT.title}>
-      <h2>{AI_SUGGESTIONS_TEXT.title}</h2>
-      <p className="ai-sug-line">{AI_SUGGESTIONS_TEXT.line}</p>
-      <div className="ai-sug-row">
-        <Switch label={AI_SUGGESTIONS_TEXT.switch} on={data.enabled} pending={pending} onFlip={() => void flip()} />
+      <div className="ai-sug-head">
+        <h2 id={titleId}>{AI_SUGGESTIONS_TEXT.title}</h2>
+        <Switch labelledBy={titleId} on={data.enabled} pending={pending} onFlip={() => void flip()} />
       </div>
+      <p className="ai-sug-line">{AI_SUGGESTIONS_TEXT.line}</p>
       {problem !== undefined && (
         <p className="ai-sug-failed" role="alert">
           {AI_SUGGESTIONS_TEXT.failed} {problem}
         </p>
       )}
-      <p className="ai-sug-runs">
+      <div className="ai-sug-runs">
         <span className="ai-sug-runs-label">{AI_SUGGESTIONS_TEXT.runsOn}</span>{" "}
         {data.pick !== undefined ? (
           <span>
-            {data.pick.name} · {data.pick.model}
+            {data.pick.name} · <span className="ai-sug-model">{data.pick.model}</span>
           </span>
         ) : localOnly ? (
           <span>
@@ -103,11 +104,12 @@ export function AiSuggestionsBox({ bridge, connection, focusSwitch = false, onOp
         ) : (
           <span>{AI_SUGGESTIONS_TEXT.noTool}</span>
         )}
-      </p>
+      </div>
       <ul className="ai-sug-list" aria-label={AI_SUGGESTIONS_TEXT.list}>
         {data.helpers.map((helper) => (
           <TipRow key={helper.helperId} text={helper.about} className="ai-sug-item">
-            {helper.name} · {helper.where}
+            <SuggestIcon />
+            <span>{helper.name}</span> <span className="ai-sug-where">· {helper.where}</span>
           </TipRow>
         ))}
       </ul>
