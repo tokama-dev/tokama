@@ -24,7 +24,7 @@ import { loadAgents, type Agent, type Repo } from "../config/index.js";
 import { countedAttempts, EVENTS_FILE, foldItem, ItemStore, openDecisions, readLog } from "../items/index.js";
 import { builtinWorkflowVersion, loadBuiltins } from "../workflows/index.js";
 import { createWorktree } from "../worktrees/index.js";
-import { FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
+import { EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
 import { itemRisk } from "./item-risk.js";
 import { type AgentCallFact, createRunLoop, parseVerdict, type RunLoop, type RunLoopDeps } from "./index.js";
 import { mayHandOverCheckOutput } from "./run-loop.js";
@@ -2621,11 +2621,11 @@ describe("run loop: a step you approve says no change is needed", () => {
       expect(builder.calls[0]!.request.prompt).not.toMatch(/MUST:|EVIDENCE:|NEXT:/);
     });
 
-    it("the last step of a findings workflow gets EVIDENCE and NEXT after the headline rule; a document finish and earlier steps get nothing", SLOW, async () => {
+    it("the last step of a findings workflow gets EVIDENCE and NEXT after the headline rule; a document finish and earlier steps get no EVIDENCE or NEXT line", SLOW, async () => {
       const last = fakeRuntime([says(FOUND)]);
       await start(engine(last), FINDINGS_WORKFLOW());
       expect(last.calls[0]!.request.prompt).toContain(HEADLINE_RULE + FINDINGS_RULE);
-      expect(last.calls[0]!.request.prompt).toContain("EVIDENCE: <where");
+      expect(last.calls[0]!.request.prompt).toContain("EVIDENCE: <one of the four starts below> <where");
 
       const two = fakeRuntime([says("Looked.\nHEADLINE: x"), says(FOUND)]);
       await start(engine(two), FINDINGS_WORKFLOW([{ id: "look" }, { id: "answer" }]));
@@ -2638,6 +2638,30 @@ describe("run loop: a step you approve says no change is needed", () => {
       expect(document.calls[0]!.request.prompt).not.toMatch(/EVIDENCE:|NEXT:/);
       expect(document.calls[0]!.request.prompt).toContain(HEADLINE_RULE);
       expect(document.calls[0]!.request.prompt).not.toContain(FINDINGS_RULE);
+      expect(document.calls[0]!.request.prompt).not.toContain(EVIDENCE_MARKS_RULE);
+    });
+
+    // A user-written workflow (no built-in) with no word about marks in its text: the marks come from Tokama.
+    it("every agent step of a findings workflow is told the four marks: the last with FINDINGS_RULE, earlier ones with EVIDENCE_MARKS_RULE; a reviewer step and a commit workflow get neither", SLOW, async () => {
+      const two = fakeRuntime([says("Looked.\nHEADLINE: x"), says(FOUND)]);
+      await start(engine(two), FINDINGS_WORKFLOW([{ id: "look" }, { id: "answer" }]));
+      expect(two.calls[0]!.request.prompt).toContain(HEADLINE_RULE + EVIDENCE_MARKS_RULE);
+      expect(two.calls[0]!.request.prompt).not.toContain(FINDINGS_RULE);
+      expect(two.calls[1]!.request.prompt).toContain(HEADLINE_RULE + FINDINGS_RULE);
+      expect(two.calls[1]!.request.prompt).not.toContain(EVIDENCE_MARKS_RULE);
+      for (const call of two.calls) for (const start of ['"checked:"', '"checked again:"', '"from earlier notes:"', '"not checked:"']) expect(call.request.prompt).toContain(start);
+
+      const builder = fakeRuntime([says("Looked.\nHEADLINE: x")]);
+      const reviewer = fakeRuntime([says(`Fine.\nHEADLINE: ok\nVERDICT: approve`)]);
+      const reviewed = FINDINGS_WORKFLOW([{ id: "look" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]);
+      await start(withReviewer(builder, reviewer), reviewed);
+      expect(builder.calls[0]!.request.prompt).toContain(EVIDENCE_MARKS_RULE);
+      expect(reviewer.calls[0]!.request.prompt).not.toContain(EVIDENCE_MARKS_RULE);
+      expect(reviewer.calls[0]!.request.prompt).not.toContain('"not checked:"');
+
+      const commit = fakeRuntime([edits(FIXED)]);
+      await start(engine(commit), workflow([{ id: "build" }]));
+      expect(commit.calls[0]!.request.prompt).not.toContain('"not checked:"');
     });
 
     // The guard: what each kind of step is told, against the literal text of rules.ts, and nothing else after the step's own words.
@@ -2682,6 +2706,10 @@ describe("run loop: a step you approve says no change is needed", () => {
       const findings = fakeRuntime([says(FOUND)]);
       await start(engine(findings), FINDINGS_WORKFLOW());
       startsWith(after(findings, 0, "investigate"), RULES.HEADLINE + RULES.FINDINGS + RULES.ASK);
+      // An earlier step of a findings workflow: headline, the marks, question.
+      const early = fakeRuntime([says("Looked.\nHEADLINE: x"), says(FOUND)]);
+      await start(engine(early), FINDINGS_WORKFLOW([{ id: "look" }, { id: "answer" }]));
+      startsWith(after(early, 0, "look"), RULES.HEADLINE + RULES.EVIDENCE_MARKS + RULES.ASK);
 
       // Plan and build's Review: the reviewer's headline rule, the must-fix rule, the verdict rule last.
       const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
@@ -2734,7 +2762,7 @@ describe("run loop: a step you approve says no change is needed", () => {
       const messages: string[] = [];
       const id = await start(engine(fakeRuntime([says(FOUND)]), lines(messages)), FINDINGS_WORKFLOW());
       expect(item(id).steps[0]?.attempts[0]?.said?.findings).toEqual({ evidence: [{ where: "src/export/query.ts:88", what: "the filter, added in commit 4f1c2aa" }], moreEvidence: 0, next: "Remove the filter." });
-      expect(messages).toEqual([expect.stringContaining("findings block of step investigate: full")]);
+      expect(messages).toEqual(["item " + id + ": findings block of step investigate: full, evidence lines without a mark: 1"]);
     });
 
     it("stores an empty findings record when the agent wrote no lines, and logs it", SLOW, async () => {

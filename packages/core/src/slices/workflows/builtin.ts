@@ -145,6 +145,8 @@ steps:
       Change nothing: only read. You have the engineer's own command-line logins in the shell.
       Write the report with these sections: Summary, Impact, Evidence (each query or command and its key rows),
       Root cause (with file and line when the cause is in code), Recommended fix, Prevention.
+      Write resource ids and queries in full, never shortened.
+      Under Evidence, list each check of your method that you skipped, and why you skipped it.
       If you found no cause, say what you ruled out and what access is missing.
     done_when: agent finishes
     data: repo-and-diff
@@ -153,10 +155,11 @@ steps:
     agent: investigator
     instructions: |
       Try to prove the report below wrong. Run its two strongest queries or commands again, and one that
-      would show a different cause. Read the code line it names, if it names one. Do not repeat the
-      whole investigation. Change nothing.
+      would show a different cause. Read the code line it names, if it names one. Always check the
+      deploys and the merged pull requests of the incident day, even when the report names none.
+      Do not repeat the whole investigation. Change nothing.
       Then write the final report in the same sections: keep what holds, correct what does not,
-      and start each evidence line, in the report and in the closing block, with "checked again:" or "not checked:".
+      write resource ids and queries in full, and list each check of the method that was skipped, and why.
 
       The report:
       {{ investigate.summary }}

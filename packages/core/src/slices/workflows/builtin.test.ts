@@ -80,6 +80,24 @@ describe.each([true, false])("built-in workflows, every agent in the cloud: %s",
     expect(`${investigate} ${challenge}`).not.toMatch(/azure|aws|gcp|kql|\baz\b/i);
   });
 
+  it("no built-in workflow names the starts of an evidence line: Tokama adds them to every findings workflow itself", async () => {
+    for (const load of await loadBuiltins(agents(cloud))) {
+      if (!load.ok) throw new Error(JSON.stringify(load));
+      const text = load.workflow.steps.map((step) => step.instructions.text).join("\n");
+      for (const start of ["checked:", "checked again:", "from earlier notes:", "not checked:"]) expect(text, `${load.workflow.id} names ${start}`).not.toContain(start);
+    }
+  });
+
+  it("Investigate incident: both steps list skipped checks, resource ids and queries are written in full, and Challenge always checks the incident day's changes", async () => {
+    const { workflow } = await load("investigate-incident", cloud);
+    const [investigate, challenge] = workflow.steps.map((step) => step.instructions.text.replace(/\s+/g, " "));
+    expect(investigate).toContain("list each check of your method that you skipped, and why you skipped it");
+    expect(investigate).toContain("Write resource ids and queries in full");
+    expect(challenge).toContain("Always check the deploys and the merged pull requests of the incident day");
+    expect(challenge).toContain("list each check of the method that was skipped, and why");
+    expect(challenge).toContain("write resource ids and queries in full");
+  });
+
   it("Ask: says that evidence outside the repo is a complete answer", async () => {
     const { workflow } = await load("ask", cloud);
     const text = workflow.steps[0]!.instructions.text.replace(/\s+/g, " ");

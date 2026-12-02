@@ -394,6 +394,8 @@ export {
   type AttemptReply,
   type FindingsSaid,
   type PlacedNote,
+  type EvidenceCheck,
+  type EvidenceNote,
   MAX_MUST_FIX,
   MAX_EVIDENCE,
   type ChangeSummary,

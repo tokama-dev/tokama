@@ -300,6 +300,12 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
   expect(await card.locator(".sn-where .sn-repo").allInnerTexts()).toEqual(["payments-api", "payments-api", "orders-api"]);
   expect(await card.locator(".sn-where").first().innerText()).toBe("payments-api · db/schema.sql:42");
   expect(await card.locator(".sn-label-end").innerText()).toBe("from 2 of the 3 repos read");
+  // How each line was gathered: a symbol and its words on every marked line, and a count beside the label.
+  expect(await card.locator(".sn-mk").allInnerTexts()).toEqual([expect.stringMatching(/^✓\s*checked$/), expect.stringMatching(/^✓\s*checked again$/), "from earlier notes", expect.stringMatching(/^○\s*not checked$/)]);
+  expect(await card.locator(".sn-mk").evaluateAll((marks) => marks.map((mark) => mark.getAttribute("data-check")))).toEqual(["checked", "again", "earlier", "not"]);
+  expect(await card.locator(".sn-mk .mark").allInnerTexts()).toEqual(["✓", "✓", "○"]);
+  expect(await card.locator(".sn-mk-icon svg").count()).toBe(1);
+  expect(await card.locator(".sn-checks").innerText()).toBe("1 checked · 1 checked again · 1 from earlier notes · 1 not checked");
   expect(await fact("Changed").innerText()).toContain("Nothing: read-only in all 3 repos");
   expect(await fact("Sent out").locator(".rc-detail").allInnerTexts()).toEqual([
     "orders-api · opened at least 6 files",
@@ -314,6 +320,25 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
     expect(await overflows(".drawer"), `the answer card fits at ${width}`).toBe(false);
     await screenshot(`ask-repos-5-answer-${width}`);
   }
+  // A card wider than 520 px: on a marked line the text stays beside the place, on the same line, and the mark has its column.
+  await resize(1000, 1100);
+  await drawer(page).getByRole("button", { name: "Open full view" }).click();
+  const wide = page.locator(".expanded .sn-findings");
+  await wide.waitFor();
+  expect((await wide.boundingBox())!.width).toBeGreaterThan(520);
+  const marked = wide.locator(".sn-row-marked");
+  expect(await marked.count()).toBe(4);
+  for (let index = 0; index < 4; index++) {
+    const place = (await marked.nth(index).locator(".sn-where").boundingBox())!;
+    const text = (await marked.nth(index).locator(".sn-what").boundingBox())!;
+    const mark = (await marked.nth(index).locator(".sn-mk").boundingBox())!;
+    expect(text.x, `the text of line ${index + 1} is beside its place`).toBeGreaterThan(place.x + place.width - 1);
+    expect(text.y, `the text of line ${index + 1} starts on the line of its place`).toBeLessThan(place.y + place.height);
+    expect(place.x, `the place of line ${index + 1} is beside its mark`).toBeGreaterThan(mark.x + mark.width - 1);
+  }
+  await page.keyboard.press("Escape");
+  await drawer(page).getByRole("heading").first().waitFor();
+
   await card.getByRole("button", { name: "Start work from this…" }).click();
   expect(await trigger("Repos").innerText()).toContain("Choose…");
 });

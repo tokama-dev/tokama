@@ -132,9 +132,43 @@
   font-size: var(--text-md);
 }
 
-/* A narrow card: the place gets its own line above what is wrong there. */
+/* An evidence line that says how it was gathered: the mark and its words in a column of their own, the place and the text beside it. */
+.sn-row-marked {
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+}
+
+.sn-mk {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-6);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.sn-mk-icon {
+  display: inline-flex;
+  align-self: center;
+}
+
+.sn-row-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-12);
+  min-width: 0;
+}
+
+/* The text stays beside the place and wraps there, as the board has it; a text with no place takes the whole line. */
+.sn-row-words .sn-what {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* A narrow card: the place gets its own line above what is wrong there, and a mark takes its own line above both. */
 @container (max-width: 520px) {
-  .sn-row {
+  .sn-row,
+  .sn-row-marked {
     grid-template-columns: minmax(0, 1fr);
   }
 }

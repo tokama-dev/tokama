@@ -117,6 +117,9 @@ describe("loadAgents", () => {
     expect(role("architect")).toContain("Do not write or change any file");
     expect(role("investigator")).toContain("Change nothing");
     expect(role("investigator")).toContain("zero rows is not \"no data\"");
+    expect(role("investigator")).toContain("each check above that you skip, you list with the reason");
+    expect(role("investigator")).toContain("Write resource ids and queries in full");
+    for (const id of BUILTIN_IDS) for (const start of ["checked:", "checked again:", "from earlier notes:", "not checked:"]) expect(role(id), `${id} names ${start}`).not.toContain(start);
     expect(role("reviewer")).toContain("did not write");
     // Ask is not a plan: the Analyst answers and says so when it found nothing.
     expect(role("analyst")).toContain("Answer the question");

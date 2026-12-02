@@ -35,6 +35,44 @@ describe("FindingsParts", () => {
     expect($(".sn-next")?.textContent).toBe("Remove the filter.");
   });
 
+  it("a marked line leads with a symbol and its words, a count of each kind sits by the label, and a line with no mark is drawn as before", async () => {
+    const view = findingsView({
+      evidence: [
+        { where: "src/tax/calculator.ts:41", what: "region.code is read with no null check", check: "checked" },
+        { where: "src/tax/rates.ts:9", what: "the rate table has no entry for the region", check: "again" },
+        { where: "incident notes, 12 Nov", what: "the same error, closed as a data fix", check: "earlier" },
+        { where: "the prod database", what: "no access to it", check: "not" },
+        { where: "src/b.ts:2", what: "no mark here" },
+        { what: "checked again", check: "again" },
+      ],
+      moreEvidence: 0,
+      checks: { checked: 1, again: 2, earlier: 1, not: 1 },
+    })!;
+    await show(<FindingsParts view={view} />);
+    expect($(".sn-label")?.textContent).toBe("Evidence· 6where · what it shows1 checked · 2 checked again · 1 from earlier notes · 1 not checked");
+    const rows = $$(".sn-row");
+    expect(rows.map((el) => el.querySelector(".sn-mk")?.textContent ?? null)).toEqual(["✓checked", "✓checked again", "from earlier notes", "○not checked", null, "✓checked again"]);
+    expect(rows.map((el) => el.querySelector(".sn-mk")?.getAttribute("data-check") ?? null)).toEqual(["checked", "again", "earlier", "not", null, "again"]);
+    // Each mark is its symbol and its words: the words are visible text, the symbol is hidden from screen readers.
+    expect(rows[0]!.querySelector(".sn-mk .mark")?.getAttribute("aria-hidden")).toBe("true");
+    expect(rows[2]!.querySelector(".sn-mk svg")?.getAttribute("aria-hidden")).toBe("true");
+    expect(rows[4]!.className).toBe("sn-row");
+    expect(rows[4]!.textContent).toBe("src/b.ts:2no mark here");
+    expect(rows[0]!.querySelector(".sn-where")?.textContent).toBe("src/tax/calculator.ts:41");
+  });
+
+  it("the count covers the lines that are only counted too, so it adds up to the number in the label", async () => {
+    const view = findingsView({ evidence: Array.from({ length: 5 }, (_, i) => ({ what: `w${i}`, check: "again" as const })), moreEvidence: 3, checks: { checked: 0, again: 5, earlier: 0, not: 3 } })!;
+    await show(<FindingsParts view={view} />);
+    expect($(".sn-label")?.textContent).toBe("Evidence· 8where · what it shows5 checked again · 3 not checked");
+    expect($(".sn-more")?.textContent).toBe("+3 more in the write-up");
+  });
+
+  it("no count when no line has a mark", async () => {
+    await show(<FindingsParts view={findingsView({ evidence: [{ what: "it streams" }], moreEvidence: 0 })!} />);
+    expect($(".sn-checks")).toBeNull();
+  });
+
   it("evidence without a next step says so", async () => {
     await show(<FindingsParts view={findingsView({ evidence: [{ what: "it streams" }], moreEvidence: 0 })!} />);
     expect($(".sn-next")).toBeNull();

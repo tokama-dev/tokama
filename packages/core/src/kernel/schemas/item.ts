@@ -155,6 +155,12 @@ export const MAX_EVIDENCE = 5;
 /** A line of a review or of findings: where in the code, a log or a commit it is (when the agent said), and what is wrong or shown there. */
 export const PlacedNoteSchema = z.strictObject({ where: planPart.optional(), what: planPart });
 
+/** How an evidence line says it was gathered: run or read in this item, run again in this step, taken from notes, or named and not looked at. */
+export const EvidenceCheckSchema = z.enum(["checked", "again", "earlier", "not"]);
+
+/** An evidence line: a placed note, with how it was gathered when the line starts with `checked:`, `checked again:`, `from earlier notes:` or `not checked:`. */
+export const EvidenceNoteSchema = PlacedNoteSchema.extend({ check: EvidenceCheckSchema.optional() });
+
 /** What a reviewer said must be changed before the work can be approved. */
 export const ReviewSaidSchema = z.strictObject({
   mustFix: z.array(PlacedNoteSchema).max(MAX_MUST_FIX),
@@ -164,9 +170,11 @@ export const ReviewSaidSchema = z.strictObject({
 
 /** What the last step of a findings workflow said: the evidence behind its answer and the next step it recommends. */
 export const FindingsSaidSchema = z.strictObject({
-  evidence: z.array(PlacedNoteSchema).max(MAX_EVIDENCE),
+  evidence: z.array(EvidenceNoteSchema).max(MAX_EVIDENCE),
   /** EVIDENCE lines past the ones carried. */
   moreEvidence: z.int().nonnegative(),
+  /** How many of ALL the EVIDENCE lines, also those past the ones carried, started with each marker. Absent when no line did, and in older records. */
+  checks: z.strictObject({ checked: z.int().nonnegative(), again:z.int().nonnegative(), earlier: z.int().nonnegative(), not: z.int().nonnegative() }).optional(),
   next: planPart.optional(),
 });
 
@@ -663,6 +671,8 @@ export type Asked = z.output<typeof AskedSchema>;
 export type AttemptReply = z.output<typeof AttemptReplySchema>;
 export type FindingsSaid = z.output<typeof FindingsSaidSchema>;
 export type PlacedNote = z.output<typeof PlacedNoteSchema>;
+export type EvidenceCheck = z.output<typeof EvidenceCheckSchema>;
+export type EvidenceNote = z.output<typeof EvidenceNoteSchema>;
 export type PlanChoice = z.output<typeof PlanChoiceSchema>;
 export type PlanReach = z.output<typeof PlanReachSchema>;
 export type ReachKind = z.output<typeof ReachKindSchema>;

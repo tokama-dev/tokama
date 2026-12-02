@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvedWithMustLine, findingsView, FOLLOW_UP_LIMIT, followUp, pointCount, reviewView, verdictOf } from "./said-summary.js";
+import { approvedWithMustLine, evidenceChecksLine, findingsView, FOLLOW_UP_LIMIT, followUp, pointCount, reviewView, verdictOf } from "./said-summary.js";
 
 const two = { mustFix: [{ where: "src/weather.js:41", what: "the timeout is never cleared" }, { where: "test/weather.test.js", what: "no test for the fallback" }], moreMustFix: 0 };
 const none = { mustFix: [], moreMustFix: 0 };
@@ -89,6 +89,23 @@ describe("findingsView", () => {
   });
 });
 
+describe("evidenceChecksLine", () => {
+  it("counts each kind that occurs, in the order of the marks", () => {
+    expect(evidenceChecksLine({ checked: 2, again: 3, earlier: 1, not: 1 })).toBe("2 checked · 3 checked again · 1 from earlier notes · 1 not checked");
+    expect(evidenceChecksLine({ checked: 0, again: 0, earlier: 0, not: 1 })).toBe("1 not checked");
+  });
+
+  it("says nothing when no line has a mark", () => {
+    expect(evidenceChecksLine({ checked: 0, again: 0, earlier: 0, not: 0 })).toBeUndefined();
+    expect(evidenceChecksLine(undefined)).toBeUndefined();
+  });
+
+  it("the view carries the counts of all lines, also those only counted", () => {
+    const view = findingsView({ evidence: [{ what: "a", check: "again" }], moreEvidence: 3, checks: { checked: 0, again: 1, earlier: 0, not: 3 } })!;
+    expect(evidenceChecksLine(view.checks)).toBe("1 checked again · 3 not checked");
+  });
+});
+
 describe("followUp", () => {
   const findings = findingsView({ evidence: [{ where: "a.ts:3", what: "the filter" }, { what: "no test" }], moreEvidence: 0, next: "Remove the filter." });
 
@@ -98,6 +115,11 @@ describe("followUp", () => {
 
   it("adds the evidence and the next step", () => {
     expect(followUp(" Why?\n", "Because.", [], findings)).toBe("Why?\n\nThe answer: Because.\n\nEvidence:\n- a.ts:3: the filter\n- no test\n\nNext step: Remove the filter.");
+  });
+
+  it("keeps how a line was gathered, in its words", () => {
+    const marked = findingsView({ evidence: [{ where: "a.ts:3", what: "the filter", check: "again" }, { what: "the logs", check: "not" }, { where: "notes", what: "same error", check: "earlier" }, { where: "b.ts:1", what: "the call", check: "checked" }], moreEvidence: 0 });
+    expect(followUp("Why?", "B.", [], marked)).toContain("Evidence:\n- checked again: a.ts:3: the filter\n- not checked: the logs\n- from earlier notes: notes: same error\n- checked: b.ts:1: the call");
   });
 
   it("folds line breaks inside a part into spaces", () => {

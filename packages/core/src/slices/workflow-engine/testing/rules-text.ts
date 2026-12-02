@@ -52,6 +52,20 @@ End your reply with one line that is exactly \`VERDICT: approve\` if the change 
 
 export const FINDINGS = `
 Your reply is the answer or the findings the engineer reads: HEADLINE is the answer, or the cause you found. Also write these lines in the block, after HEADLINE:
-EVIDENCE: <where: a file:line, a log, a commit or a command> | <what it shows there>   <up to 5 such lines, the strongest first>
+EVIDENCE: <one of the four starts below> <where: a file:line, a log, a commit or a command> | <what it shows there>   <up to 5 such lines, the strongest first>
 NEXT: <optional; one line: the next step you recommend>
-Each part at most 160 characters.`;
+Each part at most 160 characters.
+Each EVIDENCE line starts with one of these four:
+"checked:" means you, or an earlier step of this item, ran the command or query or read the file during this item
+"checked again:" means an earlier step of this item checked it and you ran it again yourself in this step
+"from earlier notes:" means not run in this item: from notes, docs or an earlier analysis
+"not checked:" means nobody ran or read it; say why
+A line you take from an earlier step's reply without running it again keeps the mark it has there. If you cannot tell, write "not checked:".`;
+
+export const EVIDENCE_MARKS = `
+Where your reply names evidence (a command or query, a log, a file, a commit), start each such line with one of these four:
+"checked:" means you, or an earlier step of this item, ran the command or query or read the file during this item
+"checked again:" means an earlier step of this item checked it and you ran it again yourself in this step
+"from earlier notes:" means not run in this item: from notes, docs or an earlier analysis
+"not checked:" means nobody ran or read it; say why
+A line you take from an earlier step's reply without running it again keeps the mark it has there. If you cannot tell, write "not checked:".`;
