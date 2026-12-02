@@ -345,13 +345,13 @@ describe("Suggest with AI", () => {
     expect(text()).toContain("The helper's folder is not a plain folder.");
   });
 
-  it("greys the button with 'AI suggestions are off' and a link to Settings > AI CLIs when the switch is off", async () => {
+  it("greys the button with 'AI suggestions are off' and a link to Settings > General when the switch is off", async () => {
     const opened = vi.fn();
     const fake = await mount({ enabled: false, helpers: [{ ...SUMMARY, available: false, problem: "AI suggestions are off" }], onOpenAiSuggestions: opened });
     expect((button("Suggest with AI") as HTMLButtonElement).disabled).toBe(true);
     expect(text()).toContain("AI suggestions are off");
     expect(text()).not.toContain("Suggest with AI sends");
-    await click(button("Settings › AI CLIs"));
+    await click(button("Settings › General"));
     expect(opened).toHaveBeenCalledOnce();
     // Nothing runs from a greyed button, and Try checks does not need an AI tool.
     await click(button("Suggest with AI"));

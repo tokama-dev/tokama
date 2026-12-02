@@ -45,7 +45,7 @@ const TEXT = {
   noCliWhy: "Suggest with AI needs one that is installed and logged in. Get started shows the fix.",
   openGetStarted: "Open Get started",
   aiOff: "AI suggestions are off",
-  openAiClis: "Settings › AI CLIs",
+  openGeneral: "Settings › General",
   helpLabel: "About Suggest with AI",
   localOnly: "Off in local-only mode.",
   nothingSent: "Nothing is sent.",
@@ -103,7 +103,7 @@ export interface ChecksHelpersProps {
   readonly baseBranch: string;
   readonly editing: boolean;
   readonly onOpenGetStarted?: (() => void) | undefined;
-  /** Closes the dialog and opens Settings > AI CLIs on the AI suggestions box. */
+  /** Closes the dialog and opens Settings > General on the AI suggestions box. */
   readonly onOpenAiSuggestions?: (() => void) | undefined;
 }
 
@@ -177,7 +177,7 @@ function SuggestNotice({ h, onOpenGetStarted, onOpenAiSuggestions }: { readonly 
         action={
           onOpenAiSuggestions === undefined ? undefined : (
             <Button variant="link" className="ch-action" onClick={onOpenAiSuggestions}>
-              {TEXT.openAiClis}
+              {TEXT.openGeneral}
             </Button>
           )
         }

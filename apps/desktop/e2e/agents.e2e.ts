@@ -32,7 +32,7 @@ flow("lists the built-in and personal agents, and a file that does not load with
   const rows = page.locator(".agents-list .agent-row");
   await rows.first().waitFor();
   expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Analyst", "Architect", "Builder", "Investigator", "Reviewer", "Scribe", "✕ brokentriager"]);
-  // No Helper: the small AI jobs are not an agent (they live in the AI suggestions box on Settings › AI CLIs).
+  // No Helper: the small AI jobs are not an agent (they live in the AI suggestions box on Settings › General).
   expect(await page.locator(".agents-list").getByText("Helper", { exact: true }).count()).toBe(0);
   // Planning and review on the strong model, building and answering on the standard one.
   expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· sonnet", "· opus", "· sonnet", "· opus", "· opus", "· sonnet", "agents/triager.md"]);

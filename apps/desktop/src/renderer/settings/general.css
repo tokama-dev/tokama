@@ -1,0 +1,129 @@
+/* The General page, in Settings. Colours come from theme.css tokens only. */
+.general {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  padding: var(--space-28) var(--space-32) var(--space-48);
+  overflow-y: auto;
+}
+
+.general-body {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  flex-direction: column;
+}
+
+.general-heading {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.general-intro {
+  margin: var(--space-4) 0 var(--space-18);
+  font-size: var(--text-body);
+  color: var(--text-2);
+}
+
+/* The AI suggestions box. The room under it is for a row's tooltip: with the page scrolled to its end, the tooltip still opens below the row, not over the switch and the "Runs on" line. */
+.ai-sug {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-10);
+  margin: 0 0 calc(var(--space-40) * 3);
+  padding: var(--space-14) var(--space-16);
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--input);
+}
+
+.ai-sug-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+}
+
+.ai-sug-head .switch {
+  margin-left: auto;
+}
+
+/* A row's tooltip stays under the row: flipped above it, it would cover the switch and the "Runs on" line. */
+.ai-sug .tooltip[popover] {
+  position-try-fallbacks: none;
+}
+
+.ai-sug h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  color: var(--text);
+}
+
+.ai-sug-line,
+.ai-sug-failed {
+  margin: 0;
+  max-width: 640px;
+  color: var(--text-2);
+  font-size: var(--text-base);
+}
+
+/* "Runs on": a label column and the value, bright; the model in the mono font. */
+.ai-sug-runs {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-4) var(--space-12);
+  font-size: var(--text-base);
+}
+
+.ai-sug-runs-label {
+  color: var(--text-2);
+}
+
+.ai-sug-runs > span + span {
+  min-width: 0;
+  color: var(--text);
+}
+
+.ai-sug-model {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+/* The list: one row per suggestion. Hover or keyboard focus raises the row and opens its tooltip. */
+.ai-sug-list {
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-base);
+}
+
+.ai-sug-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 34px;
+  margin: 0 calc(var(--space-6) * -1);
+  padding: 0 var(--space-6);
+  border-radius: var(--radius);
+  color: var(--text);
+  cursor: default;
+}
+
+.ai-sug-item > svg,
+.ai-sug-where {
+  color: var(--text-2);
+}
+
+.ai-sug-item:hover,
+.ai-sug-item:focus-visible {
+  background: var(--raised);
+}
+
+.ai-sug-item:focus-visible {
+  outline: var(--focus-ring-wide);
+  outline-offset: -2px;
+}

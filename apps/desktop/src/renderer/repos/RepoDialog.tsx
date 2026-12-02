@@ -99,7 +99,7 @@ export type RepoDialogProps = {
   readonly onPickAnother?: () => void;
   /** From the line that says no AI CLI is ready: closes this dialog and opens the Get started list. */
   readonly onOpenGetStarted?: () => void;
-  /** From the line that says AI suggestions are off: closes this dialog and opens Settings > AI CLIs on the AI suggestions box. */
+  /** From the line that says AI suggestions are off: closes this dialog and opens Settings > General on the AI suggestions box. */
   readonly onOpenAiSuggestions?: () => void;
   /** Edit: the cursor starts in the setup command instead of the base branch (from a failed setup's "Edit the setup command…"). */
   readonly focusSetup?: boolean;

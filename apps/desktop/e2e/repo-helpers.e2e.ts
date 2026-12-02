@@ -159,26 +159,37 @@ flow(
   async ({ app, page, tmp, screenshot, resize }) => {
     await resize(1200, 1700);
     await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
-    await page.getByRole("button", { name: "AI CLIs" }).click();
-    // The box is the last block of the page: its line, the switch On, what it runs on, and the list with its tooltip.
+    // General is the first entry of the Settings list, above every group.
+    const entries = page.locator("nav[aria-label='Settings'] .settings-entry");
+    expect(await entries.first().innerText()).toBe("General");
+    expect(await entries.first().evaluate((el) => el.closest("[role='group']") === null)).toBe(true);
+    await page.getByRole("button", { name: "General", exact: true }).click();
+    expect(await page.getByRole("heading", { name: "General", level: 1 }).count()).toBe(1);
+    // The box: its line, the switch On, what it runs on, and the list with its tooltip.
     const box = page.getByRole("region", { name: "AI suggestions" });
     await box.waitFor();
-    expect(await box.innerText()).toContain("Small AI jobs Tokama does for you when you click a button marked 'with AI'. They use a small model on your AI tool, read only what the button says, and never change files.");
+    expect(await box.innerText()).toContain("Small AI jobs Tokama does for you when you click a button marked “with AI”. They use a small model on your AI tool, read only what the button says, and never change files.");
     const flip = box.getByRole("switch", { name: "AI suggestions" });
     expect(await flip.getAttribute("aria-checked")).toBe("true");
     expect(await flip.innerText()).toContain("On");
-    expect(await box.locator(".ai-sug-runs").innerText()).toBe("Runs on Claude Code · haiku");
+    expect(await box.locator(".ai-sug-runs").innerText()).toBe("Runs on\nClaude Code · haiku");
     const row = box.getByRole("listitem");
-    expect(await row.innerText()).toBe("Suggest checks · in Add repo");
+    expect((await row.innerText()).replace(/\s+/g, " ")).toBe("Suggest checks · in Add repo");
+    // A key press first, so the focus counts as the keyboard's (:focus-visible).
+    await page.keyboard.press("Shift");
     await row.focus();
     expect(await page.getByRole("tooltip").innerText()).toBe(SUGGEST_ABOUT);
     await screenshot("ai-suggestions-a-on", box);
+    await screenshot("general-page", page.locator(".general"));
+    // A keyboard user sees which row has the focus: the raised background and the 2 px ring.
+    const ring = await row.evaluate((el) => ({ outline: getComputedStyle(el).outlineStyle, width: getComputedStyle(el).outlineWidth }));
+    expect(ring).toEqual({ outline: "solid", width: "2px" });
 
     // At the default window, with the page scrolled to its end, the row's tooltip opens under the row and covers neither the switch nor the "Runs on" line.
     await row.blur();
     await resize(1200, 768);
     await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(768);
-    await page.locator(".ai-cli-detail").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await page.locator(".general").evaluate((el) => el.scrollTo(0, el.scrollHeight));
     await row.focus();
     await page.getByRole("tooltip").waitFor();
     const tip = (await page.getByRole("tooltip").boundingBox())!;
@@ -195,7 +206,7 @@ flow(
     await flip.click();
     await box.getByRole("switch", { name: "AI suggestions", checked: false }).waitFor();
     expect(await flip.innerText()).toContain("Off");
-    expect(await box.locator(".ai-sug-runs").innerText()).toBe("Runs on Claude Code · haiku");
+    expect(await box.locator(".ai-sug-runs").innerText()).toBe("Runs on\nClaude Code · haiku");
     await screenshot("ai-suggestions-b-off", box);
 
     // Add repo: the button is greyed with its reason and a link, and the ? beside it still explains the button.
@@ -210,9 +221,10 @@ flow(
     expect(await page.getByRole("tooltip").innerText()).toBe(SUGGEST_ABOUT);
     await screenshot("ai-suggestions-c-greyed", add);
 
-    // The link closes the dialog and opens the box with the switch focused.
-    await add.getByRole("button", { name: "Settings › AI CLIs" }).click();
+    // The link closes the dialog and opens General with the switch focused.
+    await add.getByRole("button", { name: "Settings › General" }).click();
     await add.waitFor({ state: "detached" });
+    expect(await page.locator("nav[aria-label='Settings'] [aria-current='page']").innerText()).toBe("General");
     const again = page.getByRole("region", { name: "AI suggestions" }).getByRole("switch", { name: "AI suggestions" });
     await again.waitFor();
     expect(await again.evaluate((element) => element === document.activeElement)).toBe(true);

@@ -34,6 +34,7 @@ import {
   Shield,
   ShieldCheck,
   ShieldExclamationPoint,
+  SlidersHorizontal,
   Sparkles,
   Square,
   SquareTerminal,
@@ -65,6 +66,8 @@ export const AllWorkIcon = lucide(List, 12);
 export const ExpandIcon = lucide(Maximize2, 15);
 /** ⤡: close the full view. */
 export const CollapseIcon = lucide(Minimize2, 16);
+/** The General page of Settings. */
+export const GeneralIcon = lucide(SlidersHorizontal, 16);
 export const BellIcon = lucide(Bell, 16);
 export const PulseIcon = lucide(Activity, 16);
 /** The Repos page of Settings: the same branch as every other repo. */

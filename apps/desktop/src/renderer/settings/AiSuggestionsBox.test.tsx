@@ -39,10 +39,30 @@ const switchButton = () => container.querySelector<HTMLButtonElement>("[role=swi
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
 
 describe("the AI suggestions box", () => {
+  it("puts the switch in the heading row, named by the heading, with the words 'AI suggestions' shown once", async () => {
+    await mount(() => result());
+    const head = $(".ai-sug-head")!;
+    expect([...head.children].map((el) => el.tagName)).toEqual(["H2", "SPAN"]);
+    expect(head.contains(switchButton())).toBe(true);
+    expect(switchButton().getAttribute("aria-labelledby")).toBe($("h2")!.id);
+    expect(switchButton().getAttribute("aria-label")).toBeNull();
+    expect(text().split("AI suggestions")).toHaveLength(2);
+    // The order of the box: heading and switch, the line, Runs on, the list.
+    expect([...$(".ai-sug")!.children].map((el) => el.className)).toEqual(["ai-sug-head", "ai-sug-line", "ai-sug-runs", "ai-sug-list"]);
+  });
+
+  it("shows the model in the mono font and names the list 'What AI suggestions do', each row with an icon and its place dim", async () => {
+    await mount(() => result());
+    expect($(".ai-sug-model")?.textContent).toBe("haiku");
+    expect($(".ai-sug-list")?.getAttribute("aria-label")).toBe("What AI suggestions do");
+    expect($(".ai-sug-item svg")).not.toBeNull();
+    expect($(".ai-sug-item .ai-sug-where")?.textContent).toBe("· in Add repo");
+  });
+
   it("shows the title, the line, the switch On with its word, the tool and model, and the list of helpers", async () => {
     await mount(() => result());
     expect($("h2")?.textContent).toBe("AI suggestions");
-    expect(text()).toContain("Small AI jobs Tokama does for you when you click a button marked 'with AI'. They use a small model on your AI tool, read only what the button says, and never change files.");
+    expect(text()).toContain("Small AI jobs Tokama does for you when you click a button marked “with AI”. They use a small model on your AI tool, read only what the button says, and never change files.");
     expect(switchButton().getAttribute("aria-checked")).toBe("true");
     expect(switchButton().textContent).toContain("On");
     expect($(".ai-sug-runs")?.textContent).toBe("Runs on Claude Code · haiku");

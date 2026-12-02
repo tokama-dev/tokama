@@ -7,7 +7,6 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { argLine, OWN_SETUP_BLOCK, OWN_SETUP_OFF, OWN_SETUP_OFF_LOGIN, ownSetupCost, PERMISSION_VARIANTS, permissionRows, stateLine, stateWords } from "./aiClisText.js";
 import { AiCliExtraEnv } from "./AiCliExtraEnv.js";
-import { AiSuggestionsBox } from "./AiSuggestionsBox.js";
 import { useAiClis } from "./useAiClis.js";
 import { INSTALL_LINKS } from "../tools.js";
 import { BackendMark } from "../ui/agent.js";
@@ -75,12 +74,9 @@ export interface AiClisPageProps {
   readonly bridge: TokamaBridge;
   readonly connection: ConnectionState;
   readonly setup: Setup | undefined;
-  /** Opened from a greyed "with AI" button: scroll to the AI suggestions box and focus its switch. */
-  readonly focusSuggestions?: boolean;
-  readonly onOpenPrivacy?: (() => void) | undefined;
 }
 
-export function AiClisPage({ bridge, connection, setup, focusSuggestions = false, onOpenPrivacy }: AiClisPageProps) {
+export function AiClisPage({ bridge, connection, setup }: AiClisPageProps) {
   const { state, reload } = useAiClis(bridge, connection, setup);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -125,7 +121,6 @@ export function AiClisPage({ bridge, connection, setup, focusSuggestions = false
             <Detail bridge={bridge} cli={selected} checking={state.status === "loaded" && state.checking} onCheck={reload} />
           </>
         )}
-        <AiSuggestionsBox bridge={bridge} connection={connection} focusSwitch={focusSuggestions} onOpenPrivacy={onOpenPrivacy} />
       </div>
     </section>
   );

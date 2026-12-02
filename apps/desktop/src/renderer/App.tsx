@@ -475,11 +475,11 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     setEditingRepo(undefined);
     openHelp.current();
   };
-  // The repo dialog's "AI suggestions are off" link: the dialog closes and Settings opens on the AI suggestions box, with its switch focused.
+  // The repo dialog's "AI suggestions are off" link: the dialog closes and Settings opens on General, with the switch of the AI suggestions box focused.
   const openAiSuggestions = () => {
     setAddingRepo(undefined);
     setEditingRepo(undefined);
-    setSettingsPage("ai-clis");
+    setSettingsPage("general");
     setSettingsAgent(undefined);
     setFocusAiSuggestions(true);
     setPage("settings");

@@ -28,6 +28,7 @@ const DEFAULT_SIZES: Record<string, number> = {
   AllWorkIcon: 12,
   ExpandIcon: 15,
   CollapseIcon: 16,
+  GeneralIcon: 16,
   BellIcon: 16,
   PulseIcon: 16,
   BookIcon: 16,

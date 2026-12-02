@@ -69,7 +69,7 @@ const NO_TOOL_PREFIX = "No AI tool ready";
 
 export type Availability =
   | { readonly kind: "ready" }
-  /** The switch "AI suggestions" is off in Settings > AI CLIs. */
+  /** The switch "AI suggestions" is off in Settings > General. */
   | { readonly kind: "off" }
   | { readonly kind: "local_only" }
   | { readonly kind: "no_cli" }
