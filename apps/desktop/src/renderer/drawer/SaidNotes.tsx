@@ -2,13 +2,13 @@
 // mark, the places and what is wrong there, the next step, and the full text behind one closed
 // line. Everything the agent wrote is rendered as React text only; the marks come from the status
 // table, each next to its words.
-import type { PlacedNote } from "@tokama/core";
+import type { EvidenceCheck, EvidenceNote } from "@tokama/core";
 import { type ReactNode, useId } from "react";
 import { type EvidenceSpread, type ItemRead, spreadOf } from "../../shared/item-reads.js";
-import { type FindingsView, type ReviewView, approvedWithMustLine } from "../../shared/said-summary.js";
+import { EVIDENCE_CHECK_WORDS, type FindingsView, type ReviewView, approvedWithMustLine, evidenceChecksLine } from "../../shared/said-summary.js";
 import { Button } from "../ui/Button.js";
 import { Inline } from "../ui/Markdown.js";
-import { ChevronIcon } from "../ui/icons.js";
+import { ChevronIcon, HistoryIcon } from "../ui/icons.js";
 import { PathText } from "../ui/PathText.js";
 import { markOf, StatusMark } from "../ui/status.js";
 
@@ -32,30 +32,58 @@ const TEXT = {
 /** The mark of a verdict: ✕ for changes needed (also an approve with must-fix lines), ✓ for a clean approve. */
 export const verdictMark = (view: Pick<ReviewView, "tone">) => (view.tone === "changes" ? markOf("failed", "Changes needed") : markOf("passed", "Approved"));
 
-/** Places and what is wrong or shown there: the place in the mono font, the words beside it. */
-export function NoteRows({ rows, className, placed }: { readonly rows: readonly PlacedNote[]; readonly className?: string; /** Where each row sits when the item read several repos: the repo's name leads the place, in grey. A row with none is drawn as written. */ readonly placed?: EvidenceSpread["placed"] | undefined }) {
+/** How an evidence line was gathered, as a symbol and its words: ✓ checked again, the history icon and "from earlier notes", ○ not checked. */
+function EvidenceMark({ check }: { readonly check: EvidenceCheck }) {
+  return (
+    <span className="sn-mk" data-check={check}>
+      {check === "earlier" ? (
+        <span className="sn-mk-icon">
+          <HistoryIcon />
+        </span>
+      ) : (
+        <StatusMark status={check === "not" ? markOf("pending", EVIDENCE_CHECK_WORDS.not) : markOf("passed", EVIDENCE_CHECK_WORDS[check])} />
+      )}
+      {EVIDENCE_CHECK_WORDS[check]}
+    </span>
+  );
+}
+
+/** Places and what is wrong or shown there: the place in the mono font, the words beside it. An evidence line that says how it was gathered leads with that mark. */
+export function NoteRows({ rows, className, placed }: { readonly rows: readonly EvidenceNote[]; readonly className?: string; /** Where each row sits when the item read several repos: the repo's name leads the place, in grey. A row with none is drawn as written. */ readonly placed?: EvidenceSpread["placed"] | undefined }) {
   return (
     <ul className={["sn-rows", className].filter(Boolean).join(" ")}>
-      {rows.map((row, index) => (
-        <li className="sn-row" key={index}>
-          {row.where !== undefined && (
-            <code className="sn-where mono">
-              {placed?.[index] === undefined ? (
-                <PathText path={row.where} />
-              ) : (
-                <>
-                  <span className="sn-repo">{placed[index].repoId}</span>
-                  {" · "}
-                  <PathText path={placed[index].rest} />
-                </>
-              )}
-            </code>
-          )}
-          <span className="sn-what" data-alone={row.where === undefined || undefined}>
-            {row.what}
-          </span>
-        </li>
-      ))}
+      {rows.map((row, index) => {
+        const words = (
+          <>
+            {row.where !== undefined && (
+              <code className="sn-where mono">
+                {placed?.[index] === undefined ? (
+                  <PathText path={row.where} />
+                ) : (
+                  <>
+                    <span className="sn-repo">{placed[index].repoId}</span>
+                    {" · "}
+                    <PathText path={placed[index].rest} />
+                  </>
+                )}
+              </code>
+            )}
+            <span className="sn-what" data-alone={row.where === undefined || undefined}>
+              {row.what}
+            </span>
+          </>
+        );
+        return row.check === undefined ? (
+          <li className="sn-row" key={index}>
+            {words}
+          </li>
+        ) : (
+          <li className="sn-row sn-row-marked" key={index}>
+            <EvidenceMark check={row.check} />
+            <span className="sn-row-words">{words}</span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -131,6 +159,7 @@ export function ReviewSummary({ view, agent, headline, points = [], next, notes,
 export function FindingsParts({ view, reads }: { readonly view: FindingsView; /** The repos an item read, when it read several: evidence lines lead with their repo. */ readonly reads?: readonly ItemRead[] | undefined }) {
   const evidenceId = useId();
   const nextId = useId();
+  const checks = evidenceChecksLine(view.checks);
   const spread = reads === undefined ? undefined : spreadOf(view.evidence.map((row) => row.where), reads, view.more);
   return (
     <div className="sn-findings">
@@ -140,6 +169,7 @@ export function FindingsParts({ view, reads }: { readonly view: FindingsView; /*
             <span>{TEXT.evidence}</span>
             <span>{`· ${view.count}`}</span>
             <span className="sn-label-note">{spread === undefined ? TEXT.evidenceNote : TEXT.evidenceNoteRepos}</span>
+            {checks !== undefined && <span className="sn-label-note sn-checks">{checks}</span>}
             {spread !== undefined && <span className="sn-label-note sn-label-end">{TEXT.fromRepos(spread.found, reads?.length ?? 0, view.more > 0)}</span>}
           </h4>
           <NoteRows rows={view.evidence} placed={spread?.placed} />

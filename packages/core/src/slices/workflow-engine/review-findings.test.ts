@@ -191,6 +191,51 @@ describe("parseHeadline: EVIDENCE and NEXT lines", () => {
     expect(got.moreEvidence).toBe(3);
   });
 
+  it("reads checked:, checked again:, from earlier notes: and not checked: at the start of an evidence line, in any letter case, and takes the words out of the text", () => {
+    const got = findings(
+      [
+        "HEADLINE: H.",
+        "EVIDENCE: checked: src/first.ts:3 | the guard is missing",
+        "EVIDENCE: checked again: src/tax.ts:41 | region.code is read with no null check",
+        "EVIDENCE: From Earlier Notes: incident notes, 12 Nov | the same error, closed as a data fix",
+        "EVIDENCE: NOT CHECKED:  the prod database | no access to it",
+        "EVIDENCE: **checked again:** deploys list | one deploy at 14:05",
+      ].join("\n"),
+    ).evidence;
+    expect(got).toEqual([
+      { where: "src/first.ts:3", what: "the guard is missing", check: "checked" },
+      { where: "src/tax.ts:41", what: "region.code is read with no null check", check: "again" },
+      { where: "incident notes, 12 Nov", what: "the same error, closed as a data fix", check: "earlier" },
+      { where: "the prod database", what: "no access to it", check: "not" },
+      { where: "deploys list", what: "one deploy at 14:05", check: "again" },
+    ]);
+    expect(FindingsSaidSchema.safeParse({ evidence: got, moreEvidence: 0 }).success).toBe(true);
+  });
+
+  it("counts each marker over all the evidence lines, also those past the 5 carried", () => {
+    const lines = [...Array.from({ length: 5 }, (_, i) => `EVIDENCE: checked again: f${i} | n${i}`), "EVIDENCE: not checked: g | no access", "EVIDENCE: From earlier notes: h | old", "EVIDENCE: checked: i | seen", "EVIDENCE: plain | none marked"];
+    const got = findings(["HEADLINE: H.", ...lines].join("\n"));
+    expect(got.evidence).toHaveLength(5);
+    expect(got.moreEvidence).toBe(4);
+    expect(got.checks).toEqual({ checked: 1, again: 5, earlier: 1, not: 1 });
+    expect(FindingsSaidSchema.safeParse(got).success).toBe(true);
+    // No marker on any line: no counts.
+    expect(findings("HEADLINE: H.\nEVIDENCE: a | b").checks).toBeUndefined();
+  });
+
+  it("reads a marker only at the start of the line", () => {
+    expect(findings("HEADLINE: H.\nEVIDENCE: the notes say checked again: x").evidence).toEqual([{ what: "the notes say checked again: x" }]);
+    expect(findings("HEADLINE: H.\nEVIDENCE: a.ts:1 | not checked: by anyone").evidence).toEqual([{ where: "a.ts:1", what: "not checked: by anyone" }]);
+  });
+
+  it("reads a marker with a text and no place, and drops a marker with nothing after it", () => {
+    expect(findings("HEADLINE: H.\nEVIDENCE: not checked: the region's logs, no access\nEVIDENCE: checked again:\nEVIDENCE: from earlier notes: none").evidence).toEqual([{ what: "the region's logs, no access", check: "not" }]);
+  });
+
+  it("reads a marker only on an evidence line, not on a must-fix line", () => {
+    expect(parseHeadline("HEADLINE: H.\nMUST: checked again: a.ts:1 | b\nVERDICT: changes", false, "review")!.review.mustFix).toEqual([{ where: "checked again: a.ts:1", what: "b" }]);
+  });
+
   it("reads a line without | as what alone, and skips none", () => {
     expect(findings("HEADLINE: H.\nEVIDENCE: it streams\nEVIDENCE: none").evidence).toEqual([{ what: "it streams" }]);
   });

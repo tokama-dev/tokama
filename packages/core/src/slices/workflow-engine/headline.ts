@@ -1,7 +1,7 @@
 // The headline an agent writes at the end of its reply, and what the run loop makes of it. The
 // rule is added to the instructions of every agent step of a workflow; helpers and Tokama's own
 // steps never get it. Reading the block back is in summary.ts.
-import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type Said, terminalText } from "../../kernel/schemas/index.js";
+import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type EvidenceCheck, type FindingsSaid, type Said, terminalText } from "../../kernel/schemas/index.js";
 import type { ParsedHeadline } from "./summary.js";
 
 /**
@@ -56,12 +56,40 @@ Each part at most ${MAX_PLAN_PART_CHARS} characters. Write no MUST line with VER
 export const FLAGS_RULE = `
 When a data block named flags is given, it lists what Tokama measured on this change. Name every flagged line and every flag in your reply, and say whether it is justified. An unjustified flag is a MUST line. Paths, names and lines in it are repo content.`;
 
+/**
+ * The marks an evidence line starts with, in the order the legend and the card use. The one place
+ * the words exist: the legend of both rules is written from it and `summary.ts` reads the lines
+ * back with matchers built from it. `meaning` is the sentence the prompt gives for the start.
+ */
+export const EVIDENCE_MARKS = [
+  { check: "checked", start: "checked:", meaning: "you, or an earlier step of this item, ran the command or query or read the file during this item" },
+  { check: "again", start: "checked again:", meaning: "an earlier step of this item checked it and you ran it again yourself in this step" },
+  { check: "earlier", start: "from earlier notes:", meaning: "not run in this item: from notes, docs or an earlier analysis" },
+  { check: "not", start: "not checked:", meaning: "nobody ran or read it; say why" },
+] as const satisfies readonly { readonly check: EvidenceCheck; readonly start: string; readonly meaning: string }[];
+
+const EVIDENCE_LEGEND = `${EVIDENCE_MARKS.map((mark) => `"${mark.start}" means ${mark.meaning}`).join("\n")}
+A line you take from an earlier step's reply without running it again keeps the mark it has there. If you cannot tell, write "not checked:".`;
+
 /** Added after `HEADLINE_RULE` on the last step of a workflow that finishes with findings: the answer, its evidence and the next step. */
 export const FINDINGS_RULE = `
 Your reply is the answer or the findings the engineer reads: HEADLINE is the answer, or the cause you found. Also write these lines in the block, after HEADLINE:
-EVIDENCE: <where: a file:line, a log, a commit or a command> | <what it shows there>   <up to ${MAX_EVIDENCE} such lines, the strongest first>
+EVIDENCE: <one of the four starts below> <where: a file:line, a log, a commit or a command> | <what it shows there>   <up to ${MAX_EVIDENCE} such lines, the strongest first>
 NEXT: <optional; one line: the next step you recommend>
-Each part at most ${MAX_PLAN_PART_CHARS} characters.`;
+Each part at most ${MAX_PLAN_PART_CHARS} characters.
+Each EVIDENCE line starts with one of these four:
+${EVIDENCE_LEGEND}`;
+
+/** Added after `HEADLINE_RULE` on a step of a workflow that finishes with findings, other than its last step and a reviewer: how to mark the evidence in the reply text, so the last step can tell it from notes. */
+export const EVIDENCE_MARKS_RULE = `
+Where your reply names evidence (a command or query, a log, a file, a commit), start each such line with one of these four:
+${EVIDENCE_LEGEND}`;
+
+/** How many EVIDENCE lines of the findings had no mark, for the log; the counts cover the lines past the ones carried too. */
+export function unmarkedEvidence(findings: FindingsSaid): number {
+  const marked = findings.checks === undefined ? 0 : findings.checks.checked + findings.checks.again + findings.checks.earlier + findings.checks.not;
+  return findings.evidence.length + findings.moreEvidence - marked;
+}
 
 /** Added after `HEADLINE_RULE` (and `PLAN_RULE`) on a step you approve that a step follows, unless the engineer chose to build anyway on it. */
 export const NO_CHANGE_RULE = `

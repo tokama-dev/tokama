@@ -46,8 +46,7 @@ steps:
       Try to prove the report below wrong. Run its two strongest queries again and one query that
       would show a different cause. Read the code line it names, if it names one. Do not repeat the
       whole investigation. Change nothing.
-      Then write the final report in the same sections: keep what holds, correct what does not,
-      and start each evidence line, in the report and in the closing block, with "checked again:" or "not checked:".
+      Then write the final report in the same sections: keep what holds, correct what does not.
 
       The report:
       {{ investigate.summary }}

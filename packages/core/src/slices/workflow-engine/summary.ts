@@ -16,6 +16,8 @@ import {
   MAX_SUMMARY_ITEMS,
   MAX_SUMMARY_LINE_CHARS,
   type Asked,
+  type EvidenceCheck,
+  type EvidenceNote,
   type FindingsSaid,
   type OutputSummary,
   type PlacedNote,
@@ -26,7 +28,7 @@ import {
   type ReviewSaid,
 } from "../../kernel/schemas/index.js";
 import { cutText as cutTextAt } from "../../kernel/text/index.js";
-import { type BlockKind, extraLabelOf, isBlockLine, labelOf, plain, type ExtraLabel } from "./headline.js";
+import { type BlockKind, EVIDENCE_MARKS, extraLabelOf, isBlockLine, labelOf, plain, type ExtraLabel } from "./headline.js";
 import { parseVerdict, VERDICT_START } from "./verdict.js";
 
 /** Every text of a summary is cut after a whole word, so a headline or a path never ends in half a word. */
@@ -447,6 +449,26 @@ function placedOf(value: string): PlacedNote | undefined {
   return { ...(where !== undefined && { where }), what };
 }
 
+// How an agent may wrap a start: the legend shows each in quotation marks, so a copy of it carries them.
+const START_WRAPS: ReadonlyArray<readonly [string, string]> = [["", ""], ['"', '"'], ["'", "'"], ["<", ">"], ["“", "”"], ["‘", "’"]];
+
+// One matcher per mark: its start words (optionally wrapped, bold marks around them allowed, any
+// letter case, a space before the colon allowed) at the start of the line. `checked:` cannot match
+// `checked again:`: the colon follows the words directly.
+const EVIDENCE_CHECKS: ReadonlyArray<readonly [RegExp, EvidenceCheck]> = EVIDENCE_MARKS.map((mark) => {
+  const words = mark.start.slice(0, -1).replace(/ /g, "\\s+");
+  const wrapped = START_WRAPS.map(([open, close]) => `${open}${words}\\s*:${close}`).join("|");
+  return [new RegExp(`^(?:\\*\\*|__)?(?:${wrapped})(?:\\*\\*|__)?\\s*`, "i"), mark.check];
+});
+
+/** An EVIDENCE line: `placedOf` of the line without its mark (see `EVIDENCE_MARKS`), which becomes its `check`. */
+function evidenceOf(value: string): EvidenceNote | undefined {
+  const text = value.trimStart();
+  const found = EVIDENCE_CHECKS.find(([start]) => start.test(text));
+  const note = placedOf(found === undefined ? value : text.replace(found[0], ""));
+  return note === undefined || found === undefined ? note : { ...note, check: found[1] };
+}
+
 /** The MUST lines in order: 5 carried, the rest counted. */
 function parseReview(found: readonly { label: ExtraLabel; value: string }[]): ReviewSaid {
   const notes = found.flatMap((line) => (line.label === "MUST" ? [placedOf(line.value)] : [])).filter((note) => note !== undefined);
@@ -463,9 +485,12 @@ function parseAsks(found: readonly { label: ExtraLabel; value: string }[]): Aske
 
 /** The EVIDENCE lines in order (5 carried, the rest counted) and the first NEXT line that says something; NEXT is not split on `|`. */
 function parseFindings(found: readonly { label: ExtraLabel; value: string }[]): FindingsSaid {
-  const notes = found.flatMap((line) => (line.label === "EVIDENCE" ? [placedOf(line.value)] : [])).filter((note) => note !== undefined);
+  const notes = found.flatMap((line) => (line.label === "EVIDENCE" ? [evidenceOf(line.value)] : [])).filter((note) => note !== undefined);
   const next = found.flatMap((line) => (line.label === "NEXT" && !NONE_WORDS.test(line.value) && !NO_NEXT.test(line.value) ? [part(line.value)] : [])).find((text) => text !== undefined);
-  return { evidence: notes.slice(0, MAX_EVIDENCE), moreEvidence: Math.max(0, notes.length - MAX_EVIDENCE), ...(next !== undefined && { next }) };
+  const checks = { checked: 0, again: 0, earlier: 0, not: 0 };
+  for (const note of notes) if (note.check !== undefined) checks[note.check]++;
+  const marked = Object.values(checks).some((count) => count > 0);
+  return { evidence: notes.slice(0, MAX_EVIDENCE), moreEvidence: Math.max(0, notes.length - MAX_EVIDENCE), ...(marked && { checks }), ...(next !== undefined && { next }) };
 }
 
 /** Markdown emphasis and code marks out, spaces folded. */

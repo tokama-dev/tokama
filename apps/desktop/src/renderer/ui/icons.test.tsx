@@ -55,6 +55,7 @@ const DEFAULT_SIZES: Record<string, number> = {
   ErrorIcon: 13,
   UsageIcon: 13,
   FlagIcon: 12,
+  HistoryIcon: 12,
   SuggestIcon: 13,
   PlayIcon: 12,
   StopIcon: 12,

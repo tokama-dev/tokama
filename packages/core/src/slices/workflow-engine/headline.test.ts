@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SaidSchema } from "../../kernel/schemas/index.js";
-import { ASK_RULE, extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, saidOf, WHOLE_RULE } from "./headline.js";
+import { ASK_RULE, EVIDENCE_MARKS, EVIDENCE_MARKS_RULE, extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, saidOf, unmarkedEvidence, WHOLE_RULE } from "./headline.js";
 import * as RULES from "./testing/rules-text.js";
 import { parseHeadline } from "./summary.js";
 import { VERDICT_RULE } from "./verdict.js";
@@ -21,6 +21,7 @@ describe("the rules as written", () => {
     ["VERDICT_RULE", VERDICT_RULE, RULES.VERDICT],
     ["MUST_RULE", MUST_RULE, RULES.MUST],
     ["FINDINGS_RULE", FINDINGS_RULE, RULES.FINDINGS],
+    ["EVIDENCE_MARKS_RULE", EVIDENCE_MARKS_RULE, RULES.EVIDENCE_MARKS],
   ])("%s", (_name, rule, literal) => {
     expect(rule).toBe(literal);
   });
@@ -158,12 +159,66 @@ describe("MUST_RULE and FINDINGS_RULE", () => {
     expect(MUST_RULE).toContain("MUST: <where: a file:line or a file> | <what is wrong>");
     expect(MUST_RULE).toContain("up to 5 such lines");
     expect(MUST_RULE).toContain("Each part at most 160 characters. Write no MUST line with VERDICT: approve.");
-    expect(FINDINGS_RULE).toContain("EVIDENCE: <where: a file:line, a log, a commit or a command> | <what it shows there>");
+    expect(FINDINGS_RULE).toContain("EVIDENCE: <one of the four starts below> <where: a file:line, a log, a commit or a command> | <what it shows there>");
     expect(FINDINGS_RULE).toContain("up to 5 such lines");
     expect(FINDINGS_RULE).toContain("NEXT: <optional; one line: the next step you recommend>");
     expect(FINDINGS_RULE).toContain("Each part at most 160 characters.");
     expect(MUST_RULE + FINDINGS_RULE).not.toMatch(/[*`#]/);
     for (const rule of [HEADLINE_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE]) expect(rule).not.toMatch(/MUST:|EVIDENCE:|NEXT:/);
+  });
+});
+
+// The drift guard: the words the agents are told and the words the parser reads come from one table.
+describe("EVIDENCE_MARKS", () => {
+  const evidenceOf = (line: string) => parseHeadline(`HEADLINE: H.\n${line}`, false, "findings")!.findings.evidence;
+
+  it("has the four marks in the order of the card, each start ending in a colon", () => {
+    expect(EVIDENCE_MARKS.map((mark) => [mark.check, mark.start])).toEqual([
+      ["checked", "checked:"],
+      ["again", "checked again:"],
+      ["earlier", "from earlier notes:"],
+      ["not", "not checked:"],
+    ]);
+  });
+
+  it.each(EVIDENCE_MARKS)("an EVIDENCE line written the way FINDINGS_RULE shows it, with $start, is read as check $check", (mark) => {
+    expect(evidenceOf(`EVIDENCE: ${mark.start} src/a.ts:1 | the filter`)).toEqual([{ where: "src/a.ts:1", what: "the filter", check: mark.check }]);
+    expect(evidenceOf(`EVIDENCE: **${mark.start.toUpperCase()}**  src/a.ts:1 | the filter`)).toEqual([{ where: "src/a.ts:1", what: "the filter", check: mark.check }]);
+  });
+
+  it.each([["FINDINGS_RULE", FINDINGS_RULE], ["EVIDENCE_MARKS_RULE", EVIDENCE_MARKS_RULE]])("%s names every start with its meaning, and the keep-the-mark sentences", (_name, rule) => {
+    for (const mark of EVIDENCE_MARKS) expect(rule).toContain(`"${mark.start}" means ${mark.meaning}`);
+    expect(rule).toContain("keeps the mark it has there");
+    expect(rule).toContain('If you cannot tell, write "not checked:"');
+    expect(rule).not.toMatch(/[*`#]/);
+  });
+
+  // The legend shows each start in quotation marks, so an agent may copy them.
+  it.each(EVIDENCE_MARKS.flatMap((mark) => [[mark, '"', '"'], [mark, "'", "'"], [mark, "<", ">"], [mark, "“", "”"]] as const))("the start $0.start wrapped in %s and %s is read as check $0.check", (mark, open, close) => {
+    expect(evidenceOf(`EVIDENCE: ${open}${mark.start}${close} src/a.ts:1 | the filter`)).toEqual([{ where: "src/a.ts:1", what: "the filter", check: mark.check }]);
+  });
+
+  it("a wrapped checked: is not a checked again:, and an unwrapped word is not a start", () => {
+    expect(evidenceOf('EVIDENCE: "checked again:" a | b\nEVIDENCE: <checked:> c | d\nEVIDENCE: "unchecked:" e | f\nEVIDENCE: "checked: a | g')).toEqual([
+      { where: "a", what: "b", check: "again" },
+      { where: "c", what: "d", check: "checked" },
+      { where: '"unchecked:" e', what: "f" },
+      { where: '"checked: a', what: "g" },
+    ]);
+  });
+
+  it("unmarkedEvidence counts the lines with no mark over all lines, also those only counted", () => {
+    const got = parseHeadline(["HEADLINE: H.", ...Array.from({ length: 6 }, (_, i) => `EVIDENCE: ${i < 2 ? "checked: " : ""}f${i} | n${i}`)].join("\n"), false, "findings")!.findings;
+    expect(unmarkedEvidence(got)).toBe(4);
+    expect(unmarkedEvidence({ evidence: [{ what: "a" }], moreEvidence: 0 })).toBe(1);
+  });
+
+  it("a line starting with checked: is not read as checked again:, and the reverse", () => {
+    expect(evidenceOf("EVIDENCE: checked: a | b\nEVIDENCE: checked again: c | d\nEVIDENCE: Checked  Again : e | f")).toEqual([
+      { where: "a", what: "b", check: "checked" },
+      { where: "c", what: "d", check: "again" },
+      { where: "e", what: "f", check: "again" },
+    ]);
   });
 });
 

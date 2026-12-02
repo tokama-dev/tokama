@@ -2,7 +2,7 @@
 // cards, the Output tab and the reader show them: the words of each part, from what the engine
 // stored (`said.review`, `said.findings`). Pure functions; agent text passes through untouched and
 // is drawn as text by the screens. Type imports only: the renderer and its tests both use this file.
-import type { FindingsSaid, PlacedNote, ReviewSaid, Said } from "@tokama/core";
+import type { EvidenceCheck, EvidenceNote, FindingsSaid, PlacedNote, ReviewSaid, Said } from "@tokama/core";
 
 /** The verdict of a review attempt: its result is the engine's reading of the `VERDICT:` line. */
 export type Verdict = "approve" | "changes";
@@ -54,14 +54,26 @@ export function reviewView(review: ReviewSaid | undefined, verdict: Verdict | un
 /** "The verdict line said approve, so Finish went on." */
 export const approvedWithMustLine = (next: string): string => `The verdict line said approve, so ${next} went on.`;
 
+/** The words of each way an evidence line was gathered. */
+export const EVIDENCE_CHECK_WORDS: Record<EvidenceCheck, string> = { checked: "checked", again: "checked again", earlier: "from earlier notes", not: "not checked" };
+
+/** "2 checked · 3 checked again · 1 from earlier notes · 1 not checked": the kinds that occur, in that order, over all the lines the engine read; undefined when no line has a mark. */
+export function evidenceChecksLine(checks: FindingsSaid["checks"]): string | undefined {
+  if (checks === undefined) return undefined;
+  const kinds = (Object.keys(EVIDENCE_CHECK_WORDS) as EvidenceCheck[]).flatMap((kind) => (checks[kind] === 0 ? [] : [`${checks[kind]} ${EVIDENCE_CHECK_WORDS[kind]}`]));
+  return kinds.length === 0 ? undefined : kinds.join(" · ");
+}
+
 export interface FindingsView {
-  readonly evidence: readonly PlacedNote[];
+  readonly evidence: readonly EvidenceNote[];
   /** Evidence lines the engine only counted. */
   readonly more: number;
   /** The next step the agent recommended; undefined when it gave none (the card says so). */
   readonly next: string | undefined;
   /** The count in the label: "EVIDENCE · 3". */
   readonly count: number;
+  /** How many of all the lines, shown or only counted, started with each marker; undefined when none did. */
+  readonly checks: FindingsSaid["checks"];
 }
 
 /**
@@ -70,7 +82,7 @@ export interface FindingsView {
  */
 export function findingsView(findings: FindingsSaid | undefined): FindingsView | undefined {
   if (findings === undefined || (findings.evidence.length === 0 && findings.next === undefined)) return undefined;
-  return { evidence: findings.evidence, more: findings.moreEvidence, next: findings.next, count: findings.evidence.length + findings.moreEvidence };
+  return { evidence: findings.evidence, more: findings.moreEvidence, next: findings.next, count: findings.evidence.length + findings.moreEvidence, checks: findings.checks };
 }
 
 /** The findings a card leads with, from what the step said. */
@@ -89,7 +101,7 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
  */
 export function followUp(question: string, headline: string, points: readonly string[], findings: FindingsView | undefined): string {
   const head = [question.trim(), "", `The answer: ${headline}`, ...points.map((point) => `- ${point}`)];
-  const rows = findings?.evidence.map((row) => `- ${row.where === undefined ? "" : `${oneLine(row.where)}: `}${oneLine(row.what)}`) ?? [];
+  const rows = findings?.evidence.map((row) => `- ${row.check === undefined ? "" : `${EVIDENCE_CHECK_WORDS[row.check]}: `}${row.where === undefined ? "" : `${oneLine(row.where)}: `}${oneLine(row.what)}`) ?? [];
   const next = findings?.next === undefined ? undefined : `Next step: ${oneLine(findings.next)}`;
   const build = (evidence: readonly string[], withNext: boolean): string => [...head, ...(evidence.length > 0 ? ["", "Evidence:", ...evidence] : []), ...(withNext && next !== undefined ? ["", next] : [])].join("\n");
   let text = build(rows, true);

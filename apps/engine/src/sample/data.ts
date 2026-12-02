@@ -1112,11 +1112,13 @@ function rawItems(now: number): RawItem[] {
             morePoints: 0,
             findings: {
               evidence: [
-                { where: "payments-api/db/schema.sql:42", what: "customer_name is varchar(40)" },
-                { where: "payments-api/src/orders/insert.ts:18", what: "the insert cuts the name to 40 characters without an error" },
-                { where: "orders-api/src/orders/page.ts:12", what: "the page shows the name as stored" },
+                { where: "payments-api/db/schema.sql:42", what: "customer_name is varchar(40)", check: "checked" },
+                { where: "payments-api/src/orders/insert.ts:18", what: "the insert cuts the name to 40 characters without an error", check: "again" },
+                { where: "incident notes, 12 Nov", what: "the notes say names are stored in full", check: "earlier" },
+                { where: "orders-api/src/orders/page.ts:12", what: "the page shows the name as stored; the file was not opened", check: "not" },
               ],
               moreEvidence: 0,
+              checks: { checked: 1, again: 1, earlier: 1, not: 1 },
               next: "Widen the column in payments-api, then rerun the order page test.",
             },
           } }],

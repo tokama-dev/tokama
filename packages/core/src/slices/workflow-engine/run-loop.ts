@@ -121,7 +121,7 @@ import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./move
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
 import { describeFindings, digestOf, protectedInTree, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
-import { ASK_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, WHOLE_RULE, type BlockKind, findingsCoverage, planCoverage, saidOf } from "./headline.js";
+import { ASK_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, WHOLE_RULE, type BlockKind, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
 import { deltaOf } from "./attempt-delta.js";
 import { parseHeadline, parseHeadlineOfTail, withoutHeadlineBlock, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
@@ -433,6 +433,10 @@ export const blockKindOf = (workflow: WorkflowRecord, step: WorkflowStepDef): Bl
       : readsOnly(workflow) || plansWanted(workflow, step)
         ? undefined
         : "whole";
+
+/** Whether a step's agent is asked to mark the evidence in its reply text (`EVIDENCE_MARKS_RULE`): a step of a workflow that finishes with findings that is neither a reviewer step nor the last step, which has `FINDINGS_RULE`. */
+export const marksWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): boolean =>
+  workflow.finish.includes("findings") && step.doneWhen !== "reviewer approves" && workflow.steps.at(-1)?.id !== step.id;
 
 /**
  * Whether a step's agent may say that no change is needed: a step you approve with a step after
@@ -1713,7 +1717,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const kind = blockKindOf(ctx.workflow, step);
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + VERDICT_RULE
-      : (kind === "whole" && why !== "first" ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + ASK_RULE;
+      : (kind === "whole" && why !== "first" ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + ASK_RULE;
     const workflow = { ...ctx.workflow, steps: ctx.workflow.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
     const results = await resultsFor({ ...ctx, item }, step);
     // Every new session of the step (a reply that starts one, a retry after failed checks) is given every question the agent asked in the step and the engineer's answer to each, as data.
@@ -2022,7 +2026,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const said = (approvesText = false, noChangeOffered = false): Said | undefined =>
       saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.workflow, step), reviewAsked: kind === "review", findingsAsked: kind === "findings", sinceAsked });
     // How often agents leave the findings lines out is read from the log, whatever ends the step; nothing is asked again.
-    if (kind === "findings") deps.log?.(`item ${item.id}: findings block of step ${step.id}: ${findingsCoverage(said())}`);
+    if (kind === "findings") {
+      const findings = said()?.findings;
+      deps.log?.(`item ${item.id}: findings block of step ${step.id}: ${findingsCoverage(said())}${findings === undefined ? "" : `, evidence lines without a mark: ${unmarkedEvidence(findings)}`}`);
+    }
     // ASK and OPTION lines count only when the agent changed no file; otherwise they are ignored and the step goes on as usual.
     if (step.doneWhen !== "reviewer approves" && parsed?.asks !== undefined && (await changedNothing(ctx, startTree))) {
       const asking = saidOf(parsed, { approvesText: false, lastOfDocument: document, planAsked: plansWanted(ctx.workflow, step), findingsAsked: kind === "findings", sinceAsked, asked: true });
