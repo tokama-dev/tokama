@@ -29,6 +29,8 @@ export const DecisionKindSchema = z.enum([
   "tamper",
   "agent_question",
   "nothing_changed",
+  /** The last step of a workflow that ends with findings (Investigate incident) has written them: Done, Ask a follow-up or Stop. */
+  "findings_ready",
 ]);
 
 /** How an item ended. `no_action_needed` ends it early without failing. */
@@ -342,10 +344,43 @@ export const MAX_USED_SERVERS = 50;
 export const PassedEnvSchema = z.array(z.string().min(1).max(100)).min(1).max(100);
 
 /** What an attempt's agent ran with when its process started: the AI tool, the model, and the shell and web access the runtime gave it. The agent's file may say something else since. */
-export const AgentLaunchSchema = CallAccessSchema.extend({ cliId: AiCliIdSchema, model: z.string().min(1).max(200) });
+export const AgentLaunchSchema = CallAccessSchema.extend({
+  cliId: AiCliIdSchema,
+  model: z.string().min(1).max(200),
+  /** The CLI can continue this call's session: a reply or follow-up goes into it. Absent for a CLI that cannot. */
+  resumes: z.literal(true).optional(),
+});
 
-/** An attempt that answers an agent's question: the attempt that asked, and whether the agent got the answer in the same session (otherwise in a new one, with its question and the answer). */
-export const AttemptReplySchema = z.strictObject({ toAttempt: z.int().min(1), sameSession: z.boolean() });
+/**
+ * An attempt that answers an agent's question: the attempt that asked, and whether the agent got the
+ * answer in the same session (otherwise in a new one, with its question and the answer).
+ * `followUp` marks an attempt that answers the engineer's follow-up question about findings: it
+ * does not count toward `max_attempts`.
+ */
+export const AttemptReplySchema = z.strictObject({
+  toAttempt: z.int().min(1),
+  sameSession: z.boolean(),
+  followUp: z.literal(true).optional(),
+  /** For a follow-up: the decision the engineer's question was answered on, so a question is never mixed up with another one. */
+  decisionId: DecisionIdSchema.optional(),
+});
+
+/** The most follow-ups an item's record lists; the engine keeps no limit. */
+export const MAX_FOLLOW_UPS = 50;
+
+/**
+ * One follow-up the engineer asked about the findings: the question, the answer (its headline;
+ * absent while the agent works), whether the agent got it in the same session, and the evidence
+ * its answer added to what the findings listed before.
+ */
+export const FollowUpSchema = z.strictObject({
+  question: z.string().min(1).max(2000),
+  answer: z.string().min(1).max(MAX_HEADLINE_CHARS).optional(),
+  session: z.enum(["same", "new"]),
+  newEvidence: z.array(EvidenceNoteSchema).max(MAX_EVIDENCE),
+  /** When the question was asked (UTC epoch ms). */
+  at: EpochMsSchema,
+});
 
 /** The most repos an item reads besides its own (an Ask across several repos). */
 export const MAX_READ_REPOS = 2;
@@ -518,6 +553,8 @@ export const DecisionSchema = z.strictObject({
    * questions the step has asked so far (1 for the first).
    */
   asks: AskedSchema.extend({ session: z.enum(["same", "new"]), round: z.int().positive() }).optional(),
+  /** For "Done with these findings?": whether a follow-up goes into the same session or a new one, which is given the findings and the question. */
+  session: z.enum(["same", "new"]).optional(),
   /**
    * For a step that failed or reached a limit: whether it was a limit, what ran after its last
    * ended attempt, and why Tokama stopped, in plain words. What the agent said comes with the
@@ -595,6 +632,10 @@ export const ItemRecordSchema = z.strictObject({
       at: EpochMsSchema.optional(),
     })
     .optional(),
+  /** The follow-up questions the engineer asked about the findings, oldest first; absent when none was asked. */
+  followUps: z.array(FollowUpSchema).max(MAX_FOLLOW_UPS).optional(),
+  /** Present while "Ask a follow-up…" is offered on a finished item: whether the question goes into the agent's session ("same") or starts a new one that is given the findings ("new"). */
+  followUpOffer: z.strictObject({ session: z.enum(["same", "new"]) }).optional(),
   /** What a done task changed, or what the change waiting for approval would change; absent for a done item from before it was recorded. */
   change: ChangeSummarySchema.optional(),
   /** Rated from the change and the item's checks and reviews, each time it is read; absent when nothing was changed. */
@@ -673,6 +714,7 @@ export type FindingsSaid = z.output<typeof FindingsSaidSchema>;
 export type PlacedNote = z.output<typeof PlacedNoteSchema>;
 export type EvidenceCheck = z.output<typeof EvidenceCheckSchema>;
 export type EvidenceNote = z.output<typeof EvidenceNoteSchema>;
+export type FollowUp = z.output<typeof FollowUpSchema>;
 export type PlanChoice = z.output<typeof PlanChoiceSchema>;
 export type PlanReach = z.output<typeof PlanReachSchema>;
 export type ReachKind = z.output<typeof ReachKindSchema>;
@@ -710,6 +752,44 @@ export function itemStage(item: Pick<ItemRecord, "state" | "steps">): Stage {
   if (item.state === "queued") return "queued";
   if (item.state === "done" || item.state === "stopped" || item.state === "failed") return "done";
   return item.steps[currentStepIndex(item)]?.stage ?? "done";
+}
+
+/**
+ * What the last step of an item that delivers findings said, from the findings attempt (not a
+ * follow-up's): the step's latest passed attempt that is not an answer to a follow-up. Undefined
+ * for an item that delivers no findings.
+ */
+export function findingsOf(item: Pick<ItemRecord, "steps">): Said | undefined {
+  const attempts = item.steps.at(-1)?.attempts ?? [];
+  return attempts.findLast((a) => a.result === "passed" && a.reply?.followUp !== true && a.said?.findings !== undefined)?.said;
+}
+
+/**
+ * Whether a finished item offers "Ask a follow-up…": it is done, its last step wrote findings and
+ * did not wait for the engineer (an investigation asks on its waiting card), and nothing runs.
+ */
+export function followUpOffered(item: Pick<ItemRecord, "outcome" | "state" | "steps" | "finish">): boolean {
+  if (item.state !== "done" || item.outcome?.kind !== "done" || item.finish?.running !== undefined) return false;
+  // An item that committed, merged or pushed took work from the repo into its history: it is not asked about again.
+  if ((item.outcome.commits?.length ?? 0) > 0 || item.finish?.merged !== undefined || item.finish?.pullRequest !== undefined || item.finish?.pushed !== undefined) return false;
+  return item.steps.at(-1)?.doneWhen !== "you approve" && findingsOf(item) !== undefined;
+}
+
+/**
+ * Whether a workflow may take follow-ups on a finished item: it only reads its repo and neither
+ * commits nor opens a pull request, so the agent that answers can change nothing that is kept.
+ */
+export function followUpWorkflowOk(workflow: { readonly uses: { readonly repos: { readonly picked?: string | undefined } }; readonly finish: readonly string[] }): boolean {
+  return workflow.uses.repos.picked === "read" && workflow.finish.includes("findings") && !workflow.finish.some((f) => f === "commit" || f === "pull-request");
+}
+
+/**
+ * The attempt a reply or a follow-up carries on from: the step's latest attempt, not counting one
+ * that did not finish (a run failure) or a follow-up that the engineer stopped. Such an attempt
+ * leaves the question it was given unused; the next one is answered instead.
+ */
+export function replyAttemptOf<A extends { readonly result?: string | undefined; readonly reply?: { readonly followUp?: true | undefined } | undefined }>(attempts: readonly A[]): A | undefined {
+  return attempts.findLast((a) => a.result !== "run_failed" && !(a.result === "stopped" && a.reply?.followUp === true));
 }
 
 /**

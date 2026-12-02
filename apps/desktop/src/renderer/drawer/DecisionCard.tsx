@@ -1,11 +1,15 @@
 // The drawer's decision card and what follows an answer. Engine text (the question, its reason,
 // the cloud summary, agent output, the note) is rendered as React text only.
-import type { Decision, FlagKind, ItemRecord, Setup } from "@tokama/core";
+import type { Decision, FlagKind, ItemRecord, Setup, StepRecord } from "@tokama/core";
+import { useState } from "react";
+import { saidOf } from "../../shared/item-said.js";
+import { leadingFindings } from "../../shared/said-summary.js";
 import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
 import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
 import { DecisionChoices } from "./DecisionChoices.js";
 import { nextRunLine, runLine, stepAgent } from "./describe.js";
+import { FindingsBody, FollowUpForm } from "./FindingsEnd.js";
 import { FlagsBlock, FlagsLine } from "./FlagsBlock.js";
 import { measuredRows } from "./measured-view.js";
 import { NoChangeFacts } from "./NoChangeFacts.js";
@@ -28,9 +32,14 @@ const TEXT = {
   yourNote: (note: string) => `Your note: "${note}"`,
   answered: (agent: string, run: string | undefined) => `${agent} got your answer and goes on${run === undefined ? "" : ` · ${run}`}`,
   yourAnswer: (note: string) => `Your answer: "${note}"`,
+  followUpRuns: (agent: string, run: string | undefined) => `${agent} answers your follow-up${run === undefined ? "" : ` · ${run}`}`,
+  yourQuestion: (note: string) => `Your question: "${note}"`,
   wrote: (step: string, agent: string | undefined) => `${step} · what ${agent ?? "the agent"} wrote`,
   attempt: (attempt: number) => `attempt ${attempt}`,
   seeDiff: "See the changed files in the Diff tab",
+  theAgent: "The agent",
+  theStep: "The step",
+  readReport: "Read the full report →",
 } as const;
 
 interface NeedsYouProps {
@@ -76,7 +85,9 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   const fallback = asking === undefined ? undefined : planFallback(asking);
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
-      {decision?.kind === "agent_question" && decision.asks !== undefined ? (
+      {decision?.kind === "findings_ready" ? (
+        <FindingsDecision key={decision.id} item={item} decision={decision} step={step} agent={agent} busy={busy} onRead={onRead && (() => onRead(decision.stepIndex))} onChoose={(choice, note) => onChoose(decision, choice, note)} />
+      ) : decision?.kind === "agent_question" && decision.asks !== undefined ? (
         <QuestionCard key={decision.id} decision={decision} step={step} agent={agent} busy={busy} onRead={onRead && (() => onRead(decision.stepIndex))} onChoose={(choice, note) => onChoose(decision, choice, note)} />
       ) : decision?.kind === "nothing_changed" ? (
         <QuestionCard key={decision.id} decision={decision} step={step} agent={agent} busy={busy} onRead={onRead && (() => onRead(decision.stepIndex))} onChoose={(choice, note) => onChoose(decision, choice, note)}>
@@ -170,19 +181,87 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   );
 }
 
+/**
+ * "Done with these findings?": the cause, the next step in a box under it, the follow-ups so far
+ * and the evidence. Done is the filled button; Ask a follow-up… opens the reply box in place of the
+ * buttons; Stop is never done.
+ */
+export function FindingsDecision({
+  item,
+  decision,
+  step,
+  agent,
+  busy,
+  onRead,
+  onChoose,
+  compact = false,
+  primary = true,
+}: {
+  readonly item: ItemRecord;
+  readonly decision: Decision;
+  readonly step: StepRecord | undefined;
+  readonly agent: string | undefined;
+  readonly busy: boolean;
+  readonly onRead: (() => void) | undefined;
+  readonly onChoose: (choice: string, note?: string) => void;
+  /** On the Needs you page, where the row already asks the question. */
+  readonly compact?: boolean;
+  /** Done is the filled button; false draws it outlined, so one question among several holds the only filled button. */
+  readonly primary?: boolean;
+}) {
+  const [asking, setAsking] = useState(false);
+  const found = saidOf(item);
+  const who = agent ?? TEXT.theAgent;
+  const asked = decision.choices.find((choice) => choice.id === "reply");
+  return (
+    <div className="findings-decision">
+      {!compact && (
+        <p className="needs-you-question">
+          <StatusMark status="needs_you" />
+          {decision.question}
+        </p>
+      )}
+      {found !== undefined && <SaidLine said={found.said} agent={agent} />}
+      <FindingsBody item={item} view={leadingFindings(found?.said)} agent={who} reads={item.reads} />
+      {asking && asked !== undefined ? (
+        <FollowUpForm step={step?.name ?? TEXT.theStep} agent={who} session={decision.session ?? "new"} busy={busy} onSend={(question) => onChoose("reply", question)} onCancel={() => setAsking(false)} />
+      ) : (
+        <div className="choices">
+          {decision.choices.map((choice) => (
+            <Button
+              key={choice.id}
+              variant={choice.id === "findings_done" ? (primary ? "primary" : "secondary") : choice.id === "stop" ? "danger" : "secondary"}
+              disabled={busy}
+              onClick={() => (choice.id === "reply" ? setAsking(true) : onChoose(choice.id))}
+            >
+              {choice.label}
+            </Button>
+          ))}
+          {onRead !== undefined && (
+            <Button variant="link" onClick={onRead}>
+              {TEXT.readReport}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** What happened after a decision: the step running again with the note of Request changes. */
 export function After({ item, setup }: { readonly item: ItemRecord; readonly setup: Setup | undefined }) {
   const step = item.steps.find((candidate) => candidate.state === "running" && (candidate.changesNote !== undefined || candidate.replyNote !== undefined));
   const note = step?.changesNote ?? step?.replyNote;
   if (step === undefined || note === undefined) return null;
   const agent = stepAgent(step, setup?.agents ?? []).name;
-  const line = step.changesNote === undefined ? TEXT.answered(agent, runLine(step)) : TEXT.makingChanges(agent, runLine(step));
+  const followUp = step.changesNote === undefined && step.attempts?.at(-1)?.reply?.followUp === true;
+  const line = followUp ? TEXT.followUpRuns(agent, runLine(step)) : step.changesNote === undefined ? TEXT.answered(agent, runLine(step)) : TEXT.makingChanges(agent, runLine(step));
   return (
     <section className="after" data-tone="live" aria-label={line}>
       <StatusMark status="running" />
       <div className="after-body">
         <p className="after-head">{line}</p>
-        <p className="after-text">{step.changesNote === undefined ? TEXT.yourAnswer(note) : TEXT.yourNote(note)}</p>
+        <p className="after-text">{followUp ? TEXT.yourQuestion(note) : step.changesNote === undefined ? TEXT.yourAnswer(note) : TEXT.yourNote(note)}</p>
       </div>
     </section>
   );

@@ -88,7 +88,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
   if (next.deleted) return fail("nothing may follow a tombstone");
   // A call that a stop ended reports its usage after the item ended; finish actions follow a done item.
   const finishEvent = FINISH_EVENTS.has(event.type);
-  if (next.outcome !== undefined && event.type !== "tombstone" && event.type !== "usage_recorded" && event.type !== "read_copy_kept" && event.type !== "read_copy_removed" && event.type !== "worktree_kept" && !finishEvent) return fail(`the item has ended; ${event.type} is not allowed`);
+  if (next.outcome !== undefined && event.type !== "tombstone" && event.type !== "usage_recorded" && event.type !== "read_copy_kept" && event.type !== "read_copy_removed" && event.type !== "worktree_kept" && event.type !== "item_reopened" && !finishEvent) return fail(`the item has ended; ${event.type} is not allowed`);
   if ((event.type === "read_copy_kept" || event.type === "read_copy_removed" || event.type === "worktree_kept") && next.outcome === undefined) return fail(`${event.type} is allowed only once the item has ended`);
   if (finishEvent && next.outcome?.kind !== "done" && !(DISCARDABLE.has(next.outcome?.kind ?? "") && isDiscard(event))) return fail(`${event.type} is allowed only once the item is done`);
 
@@ -278,6 +278,22 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       break;
     }
 
+    case "item_reopened": {
+      const target = must(step);
+      if (next.outcome?.kind !== "done") return fail("only a done item can be reopened");
+      if (next.finish?.running !== undefined) return fail(`${next.finish.running} is still running`);
+      if (next.steps.at(-1)?.id !== target.id || target.state !== "passed") return fail(`step ${target.id} is not the last step, passed`);
+      // What a merge, a pull request or a push recorded stays in the log: such an item is never reopened.
+      if (next.finish?.merged !== undefined || next.finish?.pullRequest !== undefined || next.finish?.pushed !== undefined || (next.outcome.commits?.length ?? 0) > 0) return fail("an item that committed, merged or pushed cannot be reopened");
+      delete next.outcome;
+      delete next.finish;
+      delete next.keptReads;
+      delete next.keptWorktree;
+      next.currentStepId = target.id;
+      target.state = "running";
+      break;
+    }
+
     case "decision_opened":
       if (next.decisions.some((d) => d.id === event.decisionId)) return fail(`decision ${event.decisionId} exists`);
       next.decisions.push({
@@ -292,6 +308,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         ...(event.proposes !== undefined && { proposes: event.proposes }),
         ...(event.setupFailed !== undefined && { setupFailed: event.setupFailed }),
         ...(event.asks !== undefined && { asks: event.asks }),
+        ...(event.session !== undefined && { session: event.session }),
       });
       if (step !== undefined && step.state === "running") step.state = "needs_you";
       // The log shows the question on the step's newest attempt. When that attempt has ended its
@@ -457,9 +474,12 @@ export function roundAttempts(step: StoredStep): AttemptRecord[] {
 /** Whether an attempt counts toward `max_attempts`: a run that failed, an attempt that asked a question and an attempt that changed nothing do not. */
 export const countsAsRun = (attempt: { readonly result?: string | undefined }): boolean => attempt.result !== "run_failed" && attempt.result !== "asked" && attempt.result !== "no_change";
 
+/** Whether an attempt counts toward the step's attempt limit: a run that counts, and not an answer to a follow-up about findings (only the time budget limits those). */
+export const countsTowardLimit = (attempt: { readonly result?: string | undefined; readonly reply?: { readonly followUp?: true | undefined } | undefined }): boolean => countsAsRun(attempt) && attempt.reply?.followUp !== true;
+
 /** Attempts of the current round that count toward `max_attempts`. */
 export function countedAttempts(step: StoredStep): number {
-  return roundAttempts(step).filter(countsAsRun).length;
+  return roundAttempts(step).filter(countsTowardLimit).length;
 }
 
 function itemState(item: StoredItem): ItemState {

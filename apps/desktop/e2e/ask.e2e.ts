@@ -125,10 +125,12 @@ flow(
     expect(await card.locator(".rc-headline").innerText()).toBe("About half a day: the list query already streams, so export is one new endpoint and one test file.");
     expect(await card.locator(".rc-points li").allInnerTexts()).toEqual(["4 files in orders-api would change, no database change", "Main risk: memory on ranges over 31 days"]);
     // The evidence the agent wrote, each with its place in the mono font, and the next step; the markup in a line is text.
-    expect(await card.locator(".sn-label").allInnerTexts()).toEqual([expect.stringMatching(/^EVIDENCE\s*· 2/i), expect.stringMatching(/^NEXT STEP$/i)]);
+    expect(await card.locator(".sn-label").allInnerTexts()).toEqual([expect.stringMatching(/^EVIDENCE\s*· 2/i)]);
+    expect(await card.locator(".fe-next-label").innerText()).toMatch(/^→ Next step$/i);
+    expect(await card.locator(".rc-label").first().innerText()).toMatch(/^Done · findings delivered$/i);
     expect(await card.locator(".sn-where").allInnerTexts()).toEqual(["src/orders/list.ts:30", "src/orders/routes.ts"]);
     expect(await card.locator(".sn-what").allInnerTexts()).toEqual(["the list query already returns a cursor", "4 routes, none writes a file yet <b>today</b>"]);
-    expect(await card.locator(".sn-next").innerText()).toBe("Add GET /orders/export and one test file.");
+    expect(await card.locator(".fe-next-text").innerText()).toBe("Add GET /orders/export and one test file.");
     expect(await card.locator("b").count()).toBe(0);
     // The rows fill the card: a label is one line, and the place sits beside its words, not squeezed to a letter wide.
     expect((await card.locator(".sn-label").first().boundingBox())!.height).toBeLessThan(40);
@@ -146,7 +148,7 @@ flow(
     expect(await drawer(page).getByRole("button", { name: "Discard…" }).count()).toBe(0);
     // Its agent wrote no evidence or next step: the card is what it always was, with no rows.
     expect(await drawer(page).locator(".result-card .rc-headline").innerText()).toContain("About half a day");
-    expect(await drawer(page).locator(".result-card .sn-findings").count()).toBe(0);
+    expect(await drawer(page).locator(".result-card .fe-next").count()).toBe(0);
     await drawer(page).getByRole("button", { name: "Close" }).click();
 
     await openRow(page, ANSWERED);
@@ -323,7 +325,7 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
   // A card wider than 520 px: on a marked line the text stays beside the place, on the same line, and the mark has its column.
   await resize(1000, 1100);
   await drawer(page).getByRole("button", { name: "Open full view" }).click();
-  const wide = page.locator(".expanded .sn-findings");
+  const wide = page.locator(".expanded .fe-part");
   await wide.waitFor();
   expect((await wide.boundingBox())!.width).toBeGreaterThan(520);
   const marked = wide.locator(".sn-row-marked");

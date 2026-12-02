@@ -235,6 +235,12 @@ const AttemptEndedSchema = z.strictObject({
   ran: RanSchema.optional(),
 });
 const StepEndedSchema = z.strictObject({ type: z.literal("step_ended"), stepId: StepIdSchema, result: StepResultSchema });
+/**
+ * An item that finished with its findings runs its last step again: the engineer asked a
+ * follow-up. The item is not ended any more and the step is running; the follow-up and the
+ * attempt that answers it follow in the same write. Only for a done item.
+ */
+const ItemReopenedSchema = z.strictObject({ type: z.literal("item_reopened"), stepId: StepIdSchema });
 /** The event's `at` is when the engine asked. */
 const DecisionOpenedSchema = z.strictObject({
   type: z.literal("decision_opened"),
@@ -256,6 +262,8 @@ const DecisionOpenedSchema = z.strictObject({
   setupFailed: SetupFailedSchema.optional(),
   /** For an agent's question: the question, the suggested answers, whether the reply resumes the session, and how many questions the step has asked. */
   asks: AskedSchema.extend({ session: z.enum(["same", "new"]), round: z.int().positive() }).optional(),
+  /** For "Done with these findings?": whether a follow-up continues the session. */
+  session: z.enum(["same", "new"]).optional(),
 });
 /** The id of the approval key whose signature the engine checked before it took the command: the first 16 hex characters of the SHA-256 of the public key. */
 const ApproverIdSchema = z.string().regex(/^[0-9a-f]{16}$/);
@@ -348,6 +356,7 @@ export const ItemEventBodySchema = z.discriminatedUnion("type", [
   ServerUsedSchema,
   AttemptEndedSchema,
   StepEndedSchema,
+  ItemReopenedSchema,
   DecisionOpenedSchema,
   DecisionResolvedSchema,
   ItemEndedSchema,
@@ -388,6 +397,7 @@ export const ItemEventSchema = z.discriminatedUnion("type", [
   ServerUsedSchema.extend(envelope),
   AttemptEndedSchema.extend(envelope),
   StepEndedSchema.extend(envelope),
+  ItemReopenedSchema.extend(envelope),
   DecisionOpenedSchema.extend(envelope),
   DecisionResolvedSchema.extend(envelope),
   ItemEndedSchema.extend(envelope),
@@ -484,6 +494,7 @@ export const StoredDecisionSchema = z.strictObject({
   proposes: z.literal("no_change").optional(),
   setupFailed: SetupFailedSchema.optional(),
   asks: AskedSchema.extend({ session: z.enum(["same", "new"]), round: z.int().positive() }).optional(),
+  session: z.enum(["same", "new"]).optional(),
   resolved: z.strictObject({ choice: z.string(), note: z.string().optional(), at: EpochMsSchema }).optional(),
 });
 

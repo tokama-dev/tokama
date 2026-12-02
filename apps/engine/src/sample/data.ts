@@ -2,7 +2,8 @@
 // every board stage, of both kinds and both privacy modes, one of them waiting for a decision.
 // Plain JSON shapes; sample.ts parses them with the engine's schemas when it loads them.
 // The "working" investigation is the one the tick moves (and loops); the others stay put.
-import type { AgentAccess, CliHealth, FlagKind } from "@tokama/core";
+import { randomUUID } from "node:crypto";
+import type { AgentAccess, CliHealth, DecisionId, EvidenceNote, FlagKind } from "@tokama/core";
 import { agentTool } from "../real/clis.js";
 
 /**
@@ -53,7 +54,40 @@ export const QUESTION_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b
 /** The Nothing changed item's question: its Change step ended with no file changed, so no check ran. */
 export const NOTHING_CHANGED_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b72";
 
+/** The Findings ready item's question: "Done with these findings?" */
+export const FINDINGS_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b73";
+
+/** The row text of an investigation that waits on its findings. */
+export function findingsLine(next: string | undefined): string {
+  return next === undefined ? "Findings are ready" : `Findings are ready · Next: ${next}`;
+}
+
+/** "Done with these findings?" as the engine asks it, again after each follow-up: Done, Ask a follow-up… and Stop. */
+export function findingsDecision(now: number, stepIndex: number, id: string = `decision_${randomUUID()}`) {
+  return {
+    id: id as DecisionId,
+    askedAt: now,
+    kind: "findings_ready" as const,
+    stepIndex,
+    question: "Done with these findings?",
+    session: "same" as const,
+    choices: [
+      { id: "findings_done", label: "Done" },
+      { id: "reply", label: "Ask a follow-up…" },
+      { id: "stop", label: "Stop" },
+    ],
+  };
+}
+
+/** What the sample agent answers to a follow-up, one after the other: a headline and the one piece of evidence it adds. */
+export const FOLLOW_UP_ANSWERS: readonly { readonly headline: string; readonly evidence: EvidenceNote }[] = [
+  { headline: "No: the same query for the day before the deploy shows no payment timeouts.", evidence: { where: "error log, the 24 hours before 14:02", what: "no payment timeouts", check: "checked" } },
+  { headline: "Only card payments are affected: orders paid by invoice went through.", evidence: { where: "orders-api/src/payments/invoice.ts:21", what: "invoice orders do not call the payments client", check: "checked" } },
+];
+
 export const ITEM_IDS = {
+  /** An Investigate incident item whose last step waits on its findings: Done, Ask a follow-up… or Stop. */
+  findingsReady: "item_1a2b3c4d-0021-4a1b-8c1d-000000000021",
   /** A Quick change task whose agent declined and changed no file: it waits for your note, with no Approve. */
   nothingChanged: "item_1a2b3c4d-001f-4a1b-8c1d-00000000001f",
   /** A Quick change task that you ended after its agent changed nothing: stopped, its empty worktree removed. */
@@ -1085,7 +1119,7 @@ function rawItems(now: number): RawItem[] {
         // The agent's commands wrote two files (a build cache and a temp file); Tokama put them back.
         attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_ANSWER, discarded: 2 }],
       })),
-      outcome: { kind: "done", detail: "Nothing changed: the output is the result." },
+      outcome: { kind: "done", detail: "Findings delivered." },
       finish: { worktreeRemoved: true },
     },
     {
@@ -1123,7 +1157,7 @@ function rawItems(now: number): RawItem[] {
             },
           } }],
       })),
-      outcome: { kind: "done", detail: "Nothing changed: the output is the result." },
+      outcome: { kind: "done", detail: "Findings delivered." },
       finish: { worktreeRemoved: true },
     },
     {
@@ -1399,8 +1433,58 @@ export function sampleQuestionItems(now: number): RawItem[] {
           : step,
       ),
     },
+    // An investigation whose Challenge step wrote its findings: the card asks "Done with these findings?".
+    {
+      ...base,
+      id: ITEM_IDS.findingsReady,
+      kind: "investigation",
+      workflowId: workflows.investigate.id,
+      title: "Card payments fail since the 14:02 deploy",
+      text: "Alert: orders-api returns 502 on POST /payments for card orders since the 14:02 deploy.",
+      repoIds: ["orders-api"],
+      privacy: "local_and_cloud",
+      state: "needs_you",
+      createdAt: ago(now, 35),
+      cardLine: findingsLine(SAID_INCIDENT.findings.next),
+      decision: findingsDecision(ago(now, 4), 1, FINDINGS_DECISION_ID),
+      steps: steps(workflows.investigate, ["passed", "needs_you"], { 1: "waits for you" }).map((step, index) => ({
+        ...step,
+        runs: 1,
+        maxAttempts: 3,
+        attempts: [{ attempt: 1, result: "passed", checks: [], said: index === 0 ? SAID_INCIDENT_FIRST : SAID_INCIDENT }],
+      })),
+    },
   ];
 }
+
+/** The first pass of the investigation that waits on its findings: its report, without the findings block. */
+const SAID_INCIDENT_FIRST = {
+  source: "headline",
+  headline: "Card payments time out in orders-api; invoice orders are fine.",
+  points: ["The failures start at 14:02, the minute the deploy finished."],
+  morePoints: 0,
+  bodyBytes: 1_200,
+};
+
+/** What Challenge said after it tried to break the first report: the cause, the evidence and the next step. */
+const SAID_INCIDENT = {
+  source: "headline",
+  headline: "Card payments fail because the 14:02 deploy set the retries of the payments client to 0.",
+  points: ["212 payment timeouts since 14:02, none before.", "Invoice orders do not call the payments client."],
+  morePoints: 0,
+  bodyBytes: 2_400,
+  readMinutes: 3,
+  findings: {
+    evidence: [
+      { where: "orders-api/src/payments/client.ts:48", what: "retries is 0 since the deploy; it was 3", check: "checked" },
+      { where: "error log 14:02 to 14:30", what: "212 payment timeouts, none before the deploy", check: "again" },
+      { where: "deploy 14:02", what: "the only change that touches the payments client", check: "checked" },
+    ],
+    moreEvidence: 0,
+    checks: { checked: 2, again: 1, earlier: 0, not: 0 },
+    next: "Put the retries back to 3 and watch the error rate for 15 minutes.",
+  },
+};
 
 /** What each attempt's agent wrote last, by item and step index, oldest attempt first. */
 export const sampleOutputs: Readonly<Record<string, Readonly<Record<number, readonly string[]>>>> = {

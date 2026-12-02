@@ -7,7 +7,7 @@
 // records where). `max_attempts` limits each round on its own, so the review after a fix always
 // runs; the round trips per step that sends the work back are capped instead.
 import type { AttemptRecord, StoredDecision, StoredItem, StoredStep } from "../../kernel/schemas/index.js";
-import { countsAsRun, roundAttempts } from "../items/index.js";
+import { countsTowardLimit, roundAttempts } from "../items/index.js";
 
 export const RETRY_ID = "retry_step";
 export const ONE_MORE_ID = "one_more_attempt";
@@ -16,7 +16,7 @@ export const CONTINUE_ID = "continue";
 /** Round trips a step may send the work back before the engineer decides. */
 export const ROUND_TRIPS = 3;
 
-const counted = (attempt: AttemptRecord) => countsAsRun(attempt);
+const counted = (attempt: AttemptRecord) => countsTowardLimit(attempt);
 
 /**
  * An answer that runs the step again: Retry step or Retry once more after a failure, or Run again

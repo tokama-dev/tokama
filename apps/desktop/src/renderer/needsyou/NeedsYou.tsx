@@ -15,6 +15,7 @@ import { StatusMark } from "../ui/status.js";
 import { PlanCard, PlanFallback } from "../drawer/PlanSummary.js";
 import { DecisionChoices } from "../drawer/DecisionChoices.js";
 import { NothingChangedWords } from "../drawer/NothingChangedWords.js";
+import { FindingsDecision } from "../drawer/DecisionCard.js";
 import { QuestionCard } from "../drawer/QuestionCard.js";
 import { NoChangeFacts } from "../drawer/NoChangeFacts.js";
 import { SetupFailedFacts } from "../drawer/SetupFailedFacts.js";
@@ -326,7 +327,10 @@ function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRe
           <NothingChangedWords attempt={item.steps[decision.stepIndex]?.attempts?.findLast((attempt) => attempt.result === "no_change")} agent={row.agent?.name} />
         </QuestionCard>
       )}
-      {plan === undefined && decision !== undefined && decision.kind !== "nothing_changed" && !(decision.kind === "agent_question" && decision.asks !== undefined) && (
+      {decision?.kind === "findings_ready" && (
+        <FindingsDecision key={decision.id} compact primary={index === 0} item={item} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={() => onRead(item.id, decision.stepIndex)} onChoose={(choice, note) => void choose(choice, note)} />
+      )}
+      {plan === undefined && decision !== undefined && decision.kind !== "nothing_changed" && decision.kind !== "findings_ready" && !(decision.kind === "agent_question" && decision.asks !== undefined) && (
         <DecisionChoices
           key={decision.id}
           decision={decision}

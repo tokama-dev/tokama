@@ -87,6 +87,16 @@ describe("engineApi.command", () => {
     expect(command).toHaveBeenCalledWith({ type: "stop_item", itemId: ITEM_ID });
   });
 
+  it("forwards a follow-up question, and refuses a blank one", async () => {
+    const { client, command } = fakeClient();
+    const ask = { type: "ask_follow_up", itemId: ITEM_ID, question: "Did it fail before?" };
+    await expect(engineApi(() => client).command(ask)).resolves.toEqual({ ok: true, data: null });
+    expect(command).toHaveBeenCalledWith(ask);
+    command.mockClear();
+    expect(await engineApi(() => client).command({ ...ask, question: "  " })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(command).not.toHaveBeenCalled();
+  });
+
   it("refuses an invalid command, naming the bad field, without reaching the engine", async () => {
     const { client, command } = fakeClient();
     const reply = await engineApi(() => client).command({ type: "start_item", workflowId: "builtin/quick-fix", repoIds: [], text: "   " });

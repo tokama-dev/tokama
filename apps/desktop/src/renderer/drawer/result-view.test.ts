@@ -648,3 +648,32 @@ describe("the agent's side of an item whose step ran again", () => {
     expect(scopeOf([attempt({ said: said() })])).toEqual([undefined, "Receipt total now includes tax."]);
   });
 });
+
+describe("a findings item that was asked a follow-up", () => {
+  const findings = { evidence: [{ where: "src/total.ts:12", what: "the rounding" }], moreEvidence: 0, next: "Revert the deploy." };
+  const answer = { name: "Answer", stage: "review", state: "passed", agentId: "analyst", data: "repo-and-diff", doneWhen: "agent finishes", attempts: [attempt({ said: said({ headline: "Rounding drops cents.", findings }) }), attempt({ attempt: 2, said: said({ headline: "Not before 14:05." }), reply: { toAttempt: 1, sameSession: true, followUp: true } })] };
+  const asked = [{ question: "Did it fail before?", answer: "Not before 14:05.", session: "same", newEvidence: [{ where: "error log", what: "no errors" }], at: 1 }];
+  const delivered = (over: Record<string, unknown> = {}) => item([answer], { kind: "investigation", workflowId: "builtin/ask", outcome: { kind: "done", detail: "Findings delivered." }, followUps: asked, ...over });
+
+  it("is titled Done · findings delivered, and says the cause of the findings, not the answer to the follow-up", () => {
+    const view = resultView(delivered(), setup);
+    expect(view.heading).toBe("Done · findings delivered");
+    expect(view.failure).toBeUndefined();
+    expect(view.words).toMatchObject({ kind: "said", headline: "Rounding drops cents.", findings: { next: "Revert the deploy." } });
+  });
+
+  it("is a stopped result when the engineer stopped at the findings: a grey ■ and the findings stay", () => {
+    const view = resultView(delivered({ state: "stopped", outcome: { kind: "stopped", detail: "Stopped at the findings." } }), setup);
+    expect(view.failure).toBe("Stopped · you stopped at the findings");
+    expect(view.failureMark.word).toBe("stopped");
+    expect(view.words).toMatchObject({ headline: "Rounding drops cents.", findings: { next: "Revert the deploy." } });
+  });
+
+  it("takes the follow-ups and what they added into Start work from this…", () => {
+    const text = followUpText(delivered()) ?? "";
+    expect(text).toContain("Follow-ups:\n- You asked: Did it fail before?\n  The answer: Not before 14:05.");
+    expect(text).toContain("- error log: no errors");
+    expect(text.indexOf("Evidence:")).toBeGreaterThan(text.indexOf("Follow-ups:"));
+    expect(text).toContain("Next step: Revert the deploy.");
+  });
+});

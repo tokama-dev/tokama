@@ -12,6 +12,7 @@ export {
   itemBranch,
   pointsHome,
   removeWorktree,
+  restoreWorktree,
   shortItemId,
   worktreePath,
   type ItemWorktree,

@@ -349,6 +349,8 @@ export interface EventContext {
   readonly attemptOf: (stepId: StepId) => number | undefined;
   /** The step an open decision belongs to. */
   readonly stepOfDecision: (decisionId: DecisionId) => StepId | undefined;
+  /** Whether the decision asked about the findings: its reply is a follow-up question. */
+  readonly isFollowUp?: (decisionId: DecisionId) => boolean;
   /** How many checks (not the setup) the attempt has recorded, the one just recorded included. */
   readonly checkCount: (stepId: StepId, attempt: number) => number;
 }
@@ -375,7 +377,9 @@ export function linesForEvent(event: ItemEventBody, context: EventContext): Even
     case "attempt_started": {
       // The run after a question says it carries the engineer's answer, and in which session.
       const why =
-        event.reply !== undefined
+        event.reply?.followUp === true
+          ? ` · your follow-up · ${event.reply.sameSession ? "same session" : "new session, with the findings and your question"}`
+          : event.reply !== undefined
           ? ` · your answer · ${event.reply.sameSession ? "same session" : "new session, with your answer"}`
           : event.why === undefined || event.why === "first"
             ? ""
@@ -416,6 +420,7 @@ export function linesForEvent(event: ItemEventBody, context: EventContext): Even
       const attempt = stepId === undefined ? undefined : context.attemptOf(stepId);
       if (stepId === undefined || attempt === undefined) return [];
       // The reply to an agent's question is the words themselves, not the name of the choice.
+      if (event.choice === REPLY_ID && event.note !== undefined && context.isFollowUp?.(event.decisionId) === true) return [tokama(stepId, attempt, { kind: "event", text: `You asked · follow-up · “${event.note}”` })];
       if (event.choice === REPLY_ID && event.note !== undefined) return [tokama(stepId, attempt, { kind: "event", text: `You answered · “${event.note}”` })];
       return [tokama(stepId, attempt, { kind: "event", text: `You answered: ${event.choice}${event.note === undefined ? "" : ` · “${event.note}”`}` })];
     }

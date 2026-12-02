@@ -310,6 +310,13 @@ describe("Tokama's lines", () => {
     expect(one({ type: "attempt_started", stepId: STEP, attempt: 2, reply: { toAttempt: 1, sameSession: false } })?.text).toBe("Attempt 2 started · your answer · new session, with your answer");
   });
 
+  it("writes a follow-up as a question and its run as a follow-up, never as an answer", () => {
+    const resolved: ItemEventBody = { type: "decision_resolved", decisionId: "decision_1" as DecisionId, choice: "reply", note: "Since when?" };
+    expect(linesForEvent(resolved, context({ isFollowUp: () => true })).map(({ line }) => line.text)).toEqual(["You asked · follow-up · “Since when?”"]);
+    expect(one({ type: "attempt_started", stepId: STEP, attempt: 2, reply: { toAttempt: 1, sameSession: true, followUp: true } })?.text).toBe("Attempt 2 started · your follow-up · same session");
+    expect(one({ type: "attempt_started", stepId: STEP, attempt: 2, reply: { toAttempt: 1, sameSession: false, followUp: true } })?.text).toBe("Attempt 2 started · your follow-up · new session, with the findings and your question");
+  });
+
   it("writes a run that failed as an error and a stop as an event, and nothing for the events that need no line", () => {
     expect(one({ type: "attempt_ended", stepId: STEP, attempt: 2, result: "run_failed", failure: "crash", detail: "Claude Code was silent for 5 min." })).toMatchObject({ kind: "error", text: "The run failed · Claude Code was silent for 5 min." });
     expect(one({ type: "attempt_ended", stepId: STEP, attempt: 2, result: "stopped" })).toMatchObject({ kind: "event", text: "Stopped" });

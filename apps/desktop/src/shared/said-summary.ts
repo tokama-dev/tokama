@@ -64,6 +64,13 @@ export function evidenceChecksLine(checks: FindingsSaid["checks"]): string | und
   return kinds.length === 0 ? undefined : kinds.join(" · ");
 }
 
+/** The counts of the findings plus the marks of the lines a follow-up added, so the kinds add up to the label's number; undefined when no line has a mark. */
+export function checksWithAdded(checks: FindingsSaid["checks"], added: readonly EvidenceNote[]): FindingsSaid["checks"] {
+  const sum = { checked: 0, again: 0, earlier: 0, not: 0, ...checks };
+  for (const note of added) if (note.check !== undefined) sum[note.check] += 1;
+  return sum.checked + sum.again + sum.earlier + sum.not === 0 ? undefined : sum;
+}
+
 export interface FindingsView {
   readonly evidence: readonly EvidenceNote[];
   /** Evidence lines the engine only counted. */
@@ -99,9 +106,10 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
  * (the line the work starts from stays longest), then the end of the text is cut (never between
  * the two halves of an emoji).
  */
-export function followUp(question: string, headline: string, points: readonly string[], findings: FindingsView | undefined): string {
-  const head = [question.trim(), "", `The answer: ${headline}`, ...points.map((point) => `- ${point}`)];
-  const rows = findings?.evidence.map((row) => `- ${row.check === undefined ? "" : `${EVIDENCE_CHECK_WORDS[row.check]}: `}${row.where === undefined ? "" : `${oneLine(row.where)}: `}${oneLine(row.what)}`) ?? [];
+export function followUp(question: string, headline: string, points: readonly string[], findings: FindingsView | undefined, asked: readonly { readonly question: string; readonly answer?: string | undefined; readonly newEvidence?: readonly EvidenceNote[] | undefined }[] = []): string {
+  const answered = asked.flatMap((entry) => [`- You asked: ${oneLine(entry.question)}`, ...(entry.answer === undefined ? [] : [`  The answer: ${oneLine(entry.answer)}`])]);
+  const head = [question.trim(), "", `The answer: ${headline}`, ...points.map((point) => `- ${point}`), ...(answered.length > 0 ? ["", "Follow-ups:", ...answered] : [])];
+  const rows = [...(findings?.evidence ?? []), ...asked.flatMap((entry) => entry.newEvidence ?? [])].map((row) => `- ${row.check === undefined ? "" : `${EVIDENCE_CHECK_WORDS[row.check]}: `}${row.where === undefined ? "" : `${oneLine(row.where)}: `}${oneLine(row.what)}`);
   const next = findings?.next === undefined ? undefined : `Next step: ${oneLine(findings.next)}`;
   const build = (evidence: readonly string[], withNext: boolean): string => [...head, ...(evidence.length > 0 ? ["", "Evidence:", ...evidence] : []), ...(withNext && next !== undefined ? ["", next] : [])].join("\n");
   let text = build(rows, true);

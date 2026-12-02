@@ -1,6 +1,6 @@
 import type { ItemRecord, Said } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { answeredNoChange, noChangeLine, nothingChangedLine, readTag, saidOf, saidTag } from "./item-said.js";
+import { answeredNoChange, findingsDeliveredLine, findingsEndOf, findingsReadyLine, noChangeLine, nothingChangedLine, readTag, saidOf, saidTag } from "./item-said.js";
 
 const said = (headline: string, more: Partial<Said> = {}): Said => ({ source: "headline", headline, points: [], morePoints: 0, bodyBytes: 100, ...more });
 type Step = ItemRecord["steps"][number];
@@ -92,5 +92,40 @@ describe("saidTag", () => {
   it("has no points tag for first lines: they are lines of the reply, not points", () => {
     expect(saidTag(said("First line", { source: "first_lines", points: ["Second", "Third"] }))).toBeUndefined();
     expect(saidTag(said("First line", { source: "first_lines", readMinutes: 2 }))).toBe("2 min read");
+  });
+});
+
+describe("findings of an item that was asked a follow-up", () => {
+  const findings = { evidence: [{ where: "src/total.ts:12", what: "the rounding" }], moreEvidence: 0, next: "Revert the deploy." };
+  const withFollowUp = (state: Step["state"]) => {
+    const built = step("Answer", state, [{ said: said("Rounding drops cents.", { findings }) }, { said: said("Not before 14:05.") }]);
+    return { ...built, attempts: built.attempts!.map((attempt, index) => (index === 1 ? { ...attempt, reply: { toAttempt: 1, sameSession: true, followUp: true as const } } : attempt)) };
+  };
+
+  it("takes the cause and the next step from the findings attempt, never from the answer to a follow-up", () => {
+    expect(saidOf({ steps: [withFollowUp("passed")] })).toMatchObject({ said: { headline: "Rounding drops cents." }, attempt: 1 });
+    expect(saidOf({ steps: [withFollowUp("needs_you")] })).toMatchObject({ said: { headline: "Rounding drops cents." }, attempt: 1 });
+  });
+
+  it("words the row of an item that waits on its findings, and of one that answered a follow-up", () => {
+    const waiting = { state: "needs_you" as const, decision: { kind: "findings_ready" } as ItemRecord["decision"], steps: [withFollowUp("needs_you")] };
+    expect(findingsReadyLine(waiting)).toBe("Findings are ready · Next: Revert the deploy.");
+    expect(findingsReadyLine({ ...waiting, followUps: [{ question: "Why?", answer: "Not before 14:05.", session: "same", newEvidence: [], at: 1 }] }, "Investigator")).toBe("Investigator answered your follow-up · Next: Revert the deploy.");
+    expect(findingsReadyLine({ ...waiting, decision: { kind: "agent_question" } as ItemRecord["decision"] })).toBeUndefined();
+    const bare = { ...waiting, steps: [step("Answer", "needs_you", [{ said: said("Done.", { findings: { evidence: [], moreEvidence: 0 } }) }])] };
+    expect(findingsReadyLine(bare)).toBe("Findings are ready");
+  });
+
+  it("words the row of a delivered item with its follow-ups and next step, and of one stopped at the findings", () => {
+    const delivered = { state: "done" as const, outcome: { kind: "done" as const, detail: "Findings delivered." }, steps: [withFollowUp("passed")] };
+    expect(findingsDeliveredLine(delivered)).toBe("findings delivered · Next: Revert the deploy.");
+    expect(findingsDeliveredLine({ ...delivered, followUps: [{ question: "Why?", session: "same", newEvidence: [], at: 1 }] })).toBe("findings delivered · 1 follow-up · Next: Revert the deploy.");
+    expect(findingsDeliveredLine({ ...delivered, steps: [step("Answer", "passed", [{ said: said("Done.") }])] })).toBe("findings delivered · no next step given");
+    const stopped = { state: "stopped" as const, outcome: { kind: "stopped" as const, detail: "Stopped at the findings." }, steps: delivered.steps };
+    expect(findingsDeliveredLine(stopped)).toBe("stopped at the findings");
+    expect(findingsEndOf(stopped)).toBe("stopped");
+    expect(findingsEndOf(delivered)).toBe("delivered");
+    expect(findingsEndOf({ state: "done", outcome: { kind: "done", detail: "Committed abc." } })).toBeUndefined();
+    expect(findingsDeliveredLine({ ...delivered, outcome: { kind: "done" as const, detail: "Nothing changed: the output is the result." } })).toBeUndefined();
   });
 });

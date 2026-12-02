@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { systemClock, type Clock } from "../../kernel/clock/index.js";
 import { createGit, SNAPSHOT_LIMITS, type Git } from "../../kernel/git/index.js";
 import type { AgentRuntime } from "../../kernel/ports/index.js";
@@ -2288,7 +2288,7 @@ describe("run loop: a workflow that reads its repo and commits nothing", () => {
     const id = await start(engine(fakeRuntime([says("Rounding is in total.ts.\nHEADLINE: Totals round down.\nPOINT: total.ts:12")])), ask());
     const done = item(id);
     expect(done.state).toBe("done");
-    expect(done.outcome).toMatchObject({ kind: "done", detail: "Nothing changed: the output is the result." });
+    expect(done.outcome).toMatchObject({ kind: "done", detail: "Findings delivered." });
     expect(done.outcome?.commits).toBeUndefined();
     expect(said(id)).toMatchObject({ headline: "Totals round down.", points: ["total.ts:12"], readMinutes: 1 });
     expect(story(id).slice(-3)).toEqual(["item_ended done", "finish_started", "discarded"]);
@@ -2312,7 +2312,7 @@ describe("run loop: a workflow that reads its repo and commits nothing", () => {
     const id = await start(engine(fakeRuntime([edits({ "notes.txt": "wrote\n" }, "Done.\nHEADLINE: Wrote a note.")])), ask());
     const done = item(id);
     expect(done.state).toBe("done");
-    expect(done.outcome).toMatchObject({ kind: "done", detail: "Nothing changed: the output is the result." });
+    expect(done.outcome).toMatchObject({ kind: "done", detail: "Findings delivered." });
     expect(done.outcome?.commits).toBeUndefined();
     expect(done.steps[0]?.attempts[0]?.discarded).toBe(1);
     expect(done.finish?.worktreeRemoved).toBe(true);
@@ -4390,7 +4390,7 @@ describe("run loop: the built-in Investigate incident workflow", () => {
   }
   const mainTip = () => plain(repo.path, "rev-parse", "main");
 
-  it("investigates, challenges, waits for you, re-runs only Challenge on Request changes, and ends with findings and no commit", SLOW, async () => {
+  it("investigates, challenges, asks Done, a follow-up or Stop, runs only Challenge again for a follow-up, and ends with findings and no commit", SLOW, async () => {
     const { investigator, workflow: investigate } = await builtIn();
     const before = await mainTip();
     const runtime = fakeRuntime([says(REPORT), says("The challenge found a hole."), says(FINAL)]);
@@ -4401,8 +4401,12 @@ describe("run loop: the built-in Investigate incident workflow", () => {
     expect(item(id).state).toBe("needs_you");
     expect(story(id).filter((line) => line.startsWith("check"))).toEqual([]);
     const asked = openDecision(id);
-    expect(asked).toMatchObject({ kind: "plan_approval", stepId: "challenge" });
-    expect(asked?.detail).toBe("Investigator finished step Challenge. The item ends after you approve.");
+    expect(asked).toMatchObject({ kind: "findings_ready", stepId: "challenge", detail: "Done with these findings?", session: "new" });
+    expect(asked?.choices).toEqual([
+      { id: "findings_done", label: "Done" },
+      { id: "reply", label: "Ask a follow-up…" },
+      { id: "stop", label: "Stop" },
+    ]);
     expect(runtime.calls).toHaveLength(2);
     const [first, second] = runtime.calls.map((call) => call.request);
     expect(first?.limits?.edit).toBe(false);
@@ -4412,26 +4416,27 @@ describe("run loop: the built-in Investigate incident workflow", () => {
     expect(second?.prompt).toContain("Try to prove the report below wrong.");
     expect(second?.prompt).toContain("ORDERS-DEPLOY-1405");
 
-    // Request changes runs Challenge again with the note; Investigate does not run again.
-    const resolved = await loop.resolveDecision(id, asked!.id, "request_changes", "Check the staging deploy too.");
-    if (!resolved.ok) throw new Error(resolved.error.message);
+    // A follow-up runs Challenge again with the question; Investigate does not run again. This tool keeps no session, so it is a new one, told the findings and the question.
+    await loop.resolveDecision(id, asked!.id, "reply", "Did anything fail before 14:05?");
     await loop.settled(id);
     expect(runtime.calls).toHaveLength(3);
     const third = runtime.calls[2]!.request;
+    expect(third).not.toHaveProperty("resume");
     expect(third.prompt).toContain("Try to prove the report below wrong.");
-    expect(third.prompt).toContain("Check the staging deploy too.");
-    expect(third.prompt).not.toContain("Find the cause.");
-    // The reply of Challenge attempt 1, which you read, goes with the note, before it; Challenge attempt 1 did not get one.
-    expect(third.prompt).toContain("your previous reply, the version the engineer read");
+    expect(third.prompt).toContain("You delivered these findings.");
     expect(third.prompt).toContain("The challenge found a hole.");
-    expect(third.prompt.indexOf("The challenge found a hole.")).toBeLessThan(third.prompt.indexOf("You asked for changes:\nCheck the staging deploy too."));
-    expect(second?.prompt).not.toContain("your previous reply");
+    expect(third.prompt).toContain("Follow-up question: Did anything fail before 14:05?");
+    expect(third.prompt).toContain("The engineer asked a follow-up question about your findings.");
+    expect(third.prompt).not.toContain("Find the cause.");
     expect(item(id).steps.map((step) => step.attempts.length)).toEqual([1, 2]);
+    expect(item(id).steps[1]?.attempts[1]?.reply).toMatchObject({ toAttempt: 1, sameSession: false, followUp: true });
+    // The answer comes back to the same question: no limit, no approval, no commit.
+    expect(openDecision(id)).toMatchObject({ kind: "findings_ready", stepId: "challenge" });
 
-    await answer(loop, id, "approve");
+    await answer(loop, id, "findings_done");
     const done = item(id);
     expect(done.state).toBe("done");
-    expect(done.outcome?.kind).toBe("done");
+    expect(done.outcome).toMatchObject({ kind: "done", detail: "Findings delivered." });
     expect(done.outcome?.commits).toBeUndefined();
     expect(done.steps[1]?.attempts[1]?.said).toMatchObject({ headline: "A rounding change in the 14:05 deploy broke order totals.", findings: { evidence: [{ where: "src/total.ts:12" }], next: "Revert the rounding change." } });
     expect(story(id).filter((line) => line.startsWith("check"))).toEqual([]);
@@ -4445,10 +4450,323 @@ describe("run loop: the built-in Investigate incident workflow", () => {
     const before = await mainTip();
     const loop = engine(fakeRuntime([edits({ "notes.txt": "scratch\n" }, REPORT), says(FINAL)]), { agent: () => investigator });
     const id = await start(loop, investigate, "Orders fail with a 500 since 14:05 UTC");
-    await answer(loop, id, "approve");
+    await answer(loop, id, "findings_done");
     expect(item(id).outcome?.commits).toBeUndefined();
     expect(await mainTip()).toBe(before);
     expect(await plain(repo.path, "branch", "--list", item(id).worktrees[0]!.branch)).toBe("");
+  });
+
+  it("Stop at the findings stops the item (it is not done), keeps the findings and removes the unused worktree", SLOW, async () => {
+    const { investigator, workflow: investigate } = await builtIn();
+    const loop = engine(fakeRuntime([says(REPORT), says(FINAL)]), { agent: () => investigator });
+    const id = await start(loop, investigate, "Orders fail with a 500 since 14:05 UTC");
+    await answer(loop, id, "stop");
+    expect(item(id).state).toBe("stopped");
+    expect(item(id).outcome).toMatchObject({ kind: "stopped", detail: "Stopped at the findings." });
+    expect(item(id).steps[1]?.attempts[0]?.said?.findings?.next).toBe("Revert the rounding change.");
+    expect(existsSync(worktreeDir(id))).toBe(false);
+  });
+});
+
+describe("run loop: a follow-up about findings", () => {
+  const REPORT = "Report.\nHEADLINE: The deploy broke totals.\nEVIDENCE: src/total.ts:12 | the rounding";
+  const FOUND = "Found.\nHEADLINE: Rounding drops cents.\nEVIDENCE: src/total.ts:12 | the rounding\nEVIDENCE: deploy log | one deploy at 14:05\nNEXT: Revert it.";
+  const ANSWERED = "No.\nHEADLINE: Nothing failed before 14:05.\nEVIDENCE: src/total.ts:12 | the rounding\nEVIDENCE: error log 13:00 to 14:05 | no errors\nNEXT: Revert it.";
+  const READ = { uses: { repos: { picked: "read", named: [] }, connections: [] }, finish: ["findings"] };
+  /** Investigate and Challenge: Challenge waits for you on the findings, and has three attempts. */
+  const investigation = () => workflow([{ id: "investigate" }, { id: "challenge", doneWhen: "you approve", maxAttempts: 3 }], READ);
+  /** Ask: one step that ends by itself. */
+  const ask = () => workflow([{ id: "answer" }], READ);
+  const ask1 = (loop: RunLoop, id: ItemId, question: string) => loop.resolveDecision(id, openDecision(id)!.id, "reply", question);
+
+  it("continues the session of the findings on a CLI that resumes: the question and the rules, not the first prompt again", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(REPORT, "s1"), saysInSession(FOUND, "s2"), saysInSession(ANSWERED, "s3")], { resumes: true });
+    const loop = engine(runtime);
+    const id = await start(loop, investigation());
+    expect(openDecision(id)).toMatchObject({ kind: "findings_ready", session: "same" });
+    expect(item(id).steps[1]?.attempts[0]?.sessionId).toBe("s2");
+    await ask1(loop, id, "Did anything fail earlier?");
+    await loop.settled(id);
+    expect(runtime.calls[2]?.request.resume).toEqual({ sessionId: "s2" });
+    expect(runtime.calls[2]?.request.prompt).toBe(`The engineer asks a follow-up question about your findings:\nDid anything fail earlier?\n${RULES.HEADLINE}${RULES.FINDINGS}\nThe engineer asked a follow-up question about your findings. Answer that question only: do not repeat the whole work, and change nothing.\nThen write the headline block again for the findings as they stand now: keep every evidence line that still holds and add the ones you found for this answer.\nA line you keep without running it again keeps the mark it had. A line you ran again to answer this question starts with "checked again:". A line you ran for the first time starts with "checked:".\n${RULES.ASK}\n`);
+    expect(item(id).steps[1]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: true, followUp: true } });
+    expect(openDecision(id)).toMatchObject({ kind: "findings_ready", session: "same" });
+  });
+
+  it("uses no attempt: three follow-ups on a step with three attempts never reach its limit", SLOW, async () => {
+    const runtime = fakeRuntime([says(REPORT), says(FOUND), says(ANSWERED), says(ANSWERED), says(ANSWERED), says(ANSWERED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, investigation());
+    for (const question of ["One?", "Two?", "Three?", "Four?"]) {
+      await ask1(loop, id, question);
+      await loop.settled(id);
+      expect(openDecision(id)).toMatchObject({ kind: "findings_ready" });
+    }
+    const challenge = item(id).steps[1]!;
+    expect(challenge.attempts).toHaveLength(5);
+    expect(countedAttempts(challenge)).toBe(1);
+    expect(item(id).decisions.filter((d) => d.kind === "after_failure")).toEqual([]);
+    expect(runtime.calls).toHaveLength(6);
+    await answer(loop, id, "findings_done");
+    expect(item(id).outcome).toMatchObject({ kind: "done", detail: "Findings delivered." });
+  });
+
+  it("ends an Ask by itself, and a follow-up on it runs the step again without ever waiting on Needs you", SLOW, async () => {
+    const states: string[] = [];
+    store.subscribe((changed) => states.push(changed.state));
+    const runtime = fakeRuntime([says(FOUND), says(ANSWERED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, ask());
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." } });
+    expect(existsSync(worktreeDir(id))).toBe(false);
+    states.length = 0;
+
+    const asked = await loop.askFollowUp(id, "Since when?");
+    expect(asked.ok).toBe(true);
+    await loop.settled(id);
+    expect(runtime.calls).toHaveLength(2);
+    expect(runtime.calls[1]?.request.prompt).toContain("Follow-up question: Since when?");
+    expect(runtime.calls[1]?.request.prompt).toContain("You delivered these findings.");
+    // The item is running while the agent answers, and finishes again by itself.
+    expect(states).not.toContain("needs_you");
+    expect(states).toContain("running");
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." } });
+    expect(item(id).steps[0]?.attempts.map((a) => [a.result, a.reply?.followUp])).toEqual([["passed", undefined], ["passed", true]]);
+    expect(countedAttempts(item(id).steps[0]!)).toBe(1);
+    expect(openDecisions(item(id))).toEqual([]);
+    // The worktree came back at the recorded base commit for the answer, and went again.
+    expect(existsSync(worktreeDir(id))).toBe(false);
+    expect(item(id).finish?.worktreeRemoved).toBe(true);
+
+    // It can be asked again, and it answers from the same code.
+    expect((await loop.askFollowUp(id, "And before?")).ok).toBe(true);
+    await loop.settled(id);
+    expect(item(id).steps[0]?.attempts).toHaveLength(3);
+    expect(item(id).state).toBe("done");
+  });
+
+  it("a follow-up on a finished Ask that cannot run ends delivered again, with the question unanswered", SLOW, async () => {
+    const runtime = fakeRuntime([says(FOUND), crashes("crash", "the call failed")]);
+    const loop = engine(runtime);
+    const id = await start(loop, ask());
+    await loop.askFollowUp(id, "Since when?");
+    await loop.settled(id);
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
+    expect(openDecisions(item(id))).toEqual([]);
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["passed", "run_failed"]);
+    expect(story(id).filter((line) => line.startsWith("decision"))).toEqual(["decision findings_ready answer"]);
+  });
+
+  it("Stop during a follow-up on a finished Ask keeps the delivered findings: done, the question unanswered", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const loop = engine(fakeRuntime([says(FOUND), hangs(() => running())]));
+    const id = await start(loop, ask());
+    expect((await loop.askFollowUp(id, "Since when?")).ok).toBe(true);
+    await underWay;
+    expect(item(id).state).toBe("running");
+    expect((await loop.stopItem(id)).ok).toBe(true);
+    await loop.settled(id);
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." } });
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["passed", "stopped"]);
+    expect(openDecisions(item(id))).toEqual([]);
+    expect(existsSync(worktreeDir(id))).toBe(false);
+    // The findings are still those of the first attempt.
+    expect(item(id).steps[0]?.attempts[0]?.said?.findings).toBeDefined();
+  });
+
+  it("an engine restart in the middle of a follow-up on a finished Ask ends delivered again, with the question unanswered", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const first = engine(fakeRuntime([says(FOUND), hangs(() => running())]));
+    const id = await start(first, ask());
+    await first.askFollowUp(id, "Since when?");
+    await underWay;
+    await first.close();
+    expect(item(id).state).toBe("running");
+
+    const second = engine(fakeRuntime([]));
+    await second.ready;
+    await second.settled(id);
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." } });
+    expect(item(id).steps[0]?.attempts.map((a) => [a.result, a.failure])).toEqual([["passed", undefined], ["run_failed", "engine_restart"]]);
+    expect(openDecisions(item(id))).toEqual([]);
+    expect(existsSync(worktreeDir(id))).toBe(false);
+  });
+
+  it("ignores an ASK line in the answer to a follow-up on a finished item", SLOW, async () => {
+    const runtime = fakeRuntime([says(FOUND), says("Which one?\nHEADLINE: Need more.\nASK: Which deploy?")]);
+    const loop = engine(runtime);
+    const id = await start(loop, ask());
+    await loop.askFollowUp(id, "Since when?");
+    await loop.settled(id);
+    expect(openDecisions(item(id)).map((d) => [d.kind, d.detail])).toEqual([]);
+    expect(item(id).state).toBe("done");
+    expect(item(id).decisions.filter((d) => d.kind === "agent_question")).toEqual([]);
+  });
+
+  it("refuses a follow-up on an item that is not a finished findings item, or that waits on its findings", SLOW, async () => {
+    const loop = engine(fakeRuntime([says(REPORT), says(FOUND), edits(FIXED)]));
+    const waiting = await start(loop, investigation());
+    expect((await loop.askFollowUp(waiting, "Why?")).ok).toBe(false);
+    const built = await start(loop, workflow([{ id: "build" }]));
+    expect(await loop.askFollowUp(built, "Why?")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(await loop.askFollowUp(built, "  ")).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    const missing = await loop.askFollowUp("item-000000000000000000000000" as ItemId, "Why?");
+    expect(missing.ok).toBe(false);
+  });
+
+  it("refuses a follow-up on a done item of a workflow that also commits or opens a pull request, and keeps its record", SLOW, async () => {
+    const loop = engine(fakeRuntime([says(FOUND)]));
+    const id = await start(loop, workflow([{ id: "answer" }], { ...READ, finish: ["commit", "findings"] }));
+    expect(item(id).state).toBe("done");
+    const before = item(id);
+    expect(await loop.askFollowUp(id, "Why?")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(item(id)).toEqual(before);
+    expect(item(id).worktrees[0]?.branch).toBeDefined();
+    expect(await plain(repo.path, "branch", "--list", item(id).worktrees[0]!.branch)).toBe("");
+  });
+
+  it("Stop, then ask again: the next question is answered and no attempt is used, with one attempt allowed or three", SLOW, async () => {
+    for (const maxAttempts of [1, 3]) {
+      let running!: () => void;
+      const underWay = new Promise<void>((resolve) => (running = resolve));
+      const runtime = fakeRuntime([says(FOUND), hangs(() => running()), says(ANSWERED)]);
+      const loop = engine(runtime);
+      const id = await start(loop, workflow([{ id: "answer", maxAttempts }], READ));
+      await loop.askFollowUp(id, "Q1?");
+      await underWay;
+      await loop.stopItem(id);
+      await loop.settled(id);
+      expect(item(id).state).toBe("done");
+      expect((await loop.askFollowUp(id, "Q2?")).ok).toBe(true);
+      await loop.settled(id);
+      expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." } });
+      expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["passed", "stopped", "passed"]);
+      expect(runtime.calls[2]?.request.prompt).toContain("Q2?");
+      expect(runtime.calls[2]?.request.prompt).not.toContain("Q1?");
+      expect(item(id).decisions.filter((d) => d.kind === "after_failure")).toEqual([]);
+      expect(item(id).steps[0]?.attempts[0]?.said?.findings).toBeDefined();
+    }
+  });
+
+  it("a follow-up that did not run is not asked again: the next question is the one the agent gets, and each attempt names its own", SLOW, async () => {
+    const runtime = fakeRuntime([says(FOUND), crashes("crash", "the call failed"), says(ANSWERED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, ask());
+    await loop.askFollowUp(id, "Q1?");
+    await loop.settled(id);
+    await loop.askFollowUp(id, "Q2?");
+    await loop.settled(id);
+    expect(runtime.calls[2]?.request.prompt).toContain("Q2?");
+    expect(runtime.calls[2]?.request.prompt).not.toContain("Q1?");
+    const noteOf = (n: number) => item(id).decisions.find((d) => d.id === item(id).steps[0]?.attempts[n]?.reply?.decisionId)?.resolved?.note;
+    expect([noteOf(1), noteOf(2)]).toEqual(["Q1?", "Q2?"]);
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["passed", "run_failed", "passed"]);
+  });
+
+  it("an engine restart in the middle of the first follow-up, then another question: the second is the one answered", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const first = engine(fakeRuntime([says(FOUND), hangs(() => running())]));
+    const id = await start(first, ask());
+    await first.askFollowUp(id, "Q1?");
+    await underWay;
+    await first.close();
+    const runtime = fakeRuntime([says(ANSWERED)]);
+    const second = engine(runtime);
+    await second.ready;
+    await second.settled(id);
+    expect((await second.askFollowUp(id, "Q2?")).ok).toBe(true);
+    await second.settled(id);
+    expect(runtime.calls[0]?.request.prompt).toContain("Q2?");
+    expect(runtime.calls[0]?.request.prompt).not.toContain("Q1?");
+  });
+
+  it("a refused session keeps the attempt a follow-up: it uses no attempt and its question stays listed", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(FOUND, "s1"), refusesSession(), says(ANSWERED)], { resumes: true });
+    const loop = engine(runtime);
+    const id = await start(loop, workflow([{ id: "answer", maxAttempts: 1 }], READ));
+    await loop.askFollowUp(id, "Q1?");
+    await loop.settled(id);
+    expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: false, followUp: true } });
+    expect(countedAttempts(item(id).steps[0]!)).toBe(1);
+    expect(item(id).state).toBe("done");
+  });
+
+  it("a finished item whose time budget is spent still takes a follow-up and ends delivered again", SLOW, async () => {
+    // The first run used more than the budget: the time of the item is over.
+    const runtime = fakeRuntime([after(() => (clockOffset += 5 * 60_000), says(FOUND)), says(ANSWERED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, { ...ask(), budget: { timeMinutes: 1 } });
+    expect(item(id).state).toBe("done");
+    expect((await loop.askFollowUp(id, "Q?")).ok).toBe(true);
+    await loop.settled(id);
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." } });
+    expect(item(id).decisions.filter((d) => d.kind === "budget")).toEqual([]);
+  });
+
+  it("a follow-up on the waiting card of an investigation whose time budget is spent opens the budget card, and Continue sends the question", SLOW, async () => {
+    // The work itself took 5 minutes; the time spent waiting on the card does not count toward the budget.
+    const runtime = fakeRuntime([says(REPORT), after(() => (clockOffset += 5 * 60_000), says(FOUND)), says(ANSWERED)]);
+    const loop = engine(runtime);
+    const id = await start(loop, { ...investigation(), budget: { timeMinutes: 1 } });
+    expect(openDecision(id)).toMatchObject({ kind: "findings_ready" });
+    await ask1(loop, id, "Q?");
+    await loop.settled(id);
+    expect(item(id).state).toBe("needs_you");
+    expect(openDecision(id)).toMatchObject({ kind: "budget" });
+    expect(runtime.calls).toHaveLength(2);
+    await answer(loop, id, "continue");
+    await loop.settled(id);
+    expect(runtime.calls).toHaveLength(3);
+    expect(runtime.calls[2]?.request.prompt).toContain("Q?");
+    expect(openDecision(id)).toMatchObject({ kind: "findings_ready" });
+  });
+
+  it("makes the branch of the item again inside the ref ledger: another item that is running in the repo is not stopped", SLOW, async () => {
+    let following: ItemId | undefined;
+    const meanwhile: Behavior = async function* (call) {
+      expect((await loop.askFollowUp(finished!, "Q?")).ok).toBe(true);
+      following = finished;
+      yield* edits(FIXED)(call);
+    };
+    // The follow-up keeps running (and its branch exists) while the Build item's agent call ends and its refs are checked.
+    const runtime = fakeRuntime([says(FOUND), meanwhile, hangs(() => undefined)]);
+    const loop: RunLoop = engine(runtime);
+    const finished = await start(loop, ask());
+    const id = await start(loop, workflow([BUILD_CHECKED]));
+    expect(following).toBe(finished);
+    expect(item(id).state).toBe("done");
+    expect(item(finished).state).toBe("running");
+    expect(await plain(repo.path, "branch", "--list", item(finished).worktrees[0]!.branch)).not.toBe("");
+    await loop.stopItem(finished);
+    await loop.settled(finished);
+    expect(item(finished)).toMatchObject({ state: "done", outcome: { kind: "done" } });
+  });
+
+  it("removes the worktree and branch it made again when the write of the question is refused", SLOW, async () => {
+    const runtime = fakeRuntime([says(FOUND)]);
+    const loop = engine(runtime);
+    const id = await start(loop, ask());
+    const before = item(id);
+    vi.spyOn(store, "append").mockReturnValueOnce(err({ code: "other_host", message: "refused" }) as never);
+    expect(await loop.askFollowUp(id, "Q?")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(existsSync(worktreeDir(id))).toBe(false);
+    expect(await plain(repo.path, "branch", "--list", item(id).worktrees[0]!.branch)).toBe("");
+    expect(item(id)).toEqual(before);
+    expect(runtime.calls).toHaveLength(1);
+  });
+
+  it("refuses to make the worktree again when its folder is not inside the repo's current worktree folder", SLOW, async () => {
+    const runtime = fakeRuntime([says(FOUND)]);
+    const loop = engine(runtime);
+    const id = await start(loop, ask());
+    repo = { ...repo, worktreeFolder: ".tokama/elsewhere" };
+    expect(await loop.askFollowUp(id, "Q?")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(existsSync(worktreeDir(id))).toBe(false);
+    expect(await plain(repo.path, "branch", "--list", item(id).worktrees[0]!.branch)).toBe("");
+    expect(runtime.calls).toHaveLength(1);
   });
 });
 

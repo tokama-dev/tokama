@@ -8,7 +8,7 @@
 import { systemClock, type Clock } from "../../kernel/clock/index.js";
 // leftover.js, not the process index, so the public entry does not load the runner.
 import { killLeftoverTree, type LeftoverOutcome, type ProcessTable } from "../../kernel/process/leftover.js";
-import { DecisionIdSchema, newId, type ItemEventBody, type ItemId, type StepId } from "../../kernel/schemas/index.js";
+import { DecisionIdSchema, newId, type ItemEventBody, type ItemId, type StepId, type StoredItem } from "../../kernel/schemas/index.js";
 import { openAttempt, openDecisions } from "./fold.js";
 import type { ItemStore, StoreError } from "./store.js";
 
@@ -24,6 +24,8 @@ export interface RecoveryOptions {
   readonly graceMs?: number;
   /** Stops recovery before the next kill or write; items not reached yet are left for the next start. */
   readonly signal?: AbortSignal;
+  /** Whether the step's findings end the item by themselves (Ask, Review code), so a follow-up that was running ends delivered again instead of asking Retry step / Stop. */
+  readonly deliveredBefore?: (item: StoredItem, stepId: StepId) => boolean;
 }
 
 export type KillReport =
@@ -81,6 +83,14 @@ export async function recoverItems(store: ItemStore, options: RecoveryOptions): 
         failure: "engine_restart",
         detail: "The engine stopped while this attempt ran.",
       });
+    }
+    // A follow-up on a finished item: its findings were delivered before, so the step passes again and the item ends delivered, with the question unanswered. Nobody is asked.
+    if (open !== undefined && open.attempt.reply?.followUp === true && options.deliveredBefore?.(item, open.step.id) === true) {
+      events.push({ type: "step_ended", stepId: open.step.id, result: "passed" });
+      if (options.signal?.aborted) break;
+      const appended = store.append(item.id, events);
+      recovered.push({ itemId: item.id, stepId: step.id, kills, ...(!appended.ok && { error: appended.error }) });
+      continue;
     }
     events.push({
       type: "decision_opened",

@@ -327,6 +327,8 @@ export function usageAction(command: Command, item: (id: string) => { kind: stri
     }
     case "resolve_decision":
       return command.choice === "approve" ? "approve" : command.choice === REQUEST_CHANGES_ID ? "request_changes" : "answer_decision";
+    case "ask_follow_up":
+      return "answer_decision";
     case "stop_item":
       return "stop_item";
     case "finish_item":

@@ -5,7 +5,7 @@ import { type CommandInput, type EngineEvent, type ItemRecord, itemStage, manual
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
 import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
-import { DECISION_ID, DIFF_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, NOTHING_CHANGED_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
+import { DECISION_ID, DIFF_DECISION_ID, FINDINGS_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, NOTHING_CHANGED_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
 import { SAMPLE_TICK_MS } from "./sample.js";
 
 const NOW = 1_780_000_000_000;
@@ -58,6 +58,12 @@ function itemUpdate(event: ClientEvent): { seq: number; item: ItemRecord } | und
   if (event.kind !== "event") return undefined;
   const engineEvent: EngineEvent = event.event;
   return engineEvent.type === "item_updated" ? { seq: event.seq, item: engineEvent.item } : undefined;
+}
+
+/** The first update of the item received after the first `from` updates; the moving sample items send updates of their own in between. */
+async function updateOf(updates: readonly { item: ItemRecord }[], from: number, itemId: string): Promise<ItemRecord> {
+  await waitFor(() => updates.slice(from).some((update) => update.item.id === itemId), 5_000, `an update of ${itemId}`);
+  return updates.slice(from).find((update) => update.item.id === itemId)!.item;
 }
 
 /** Every item: the board's open ones, then the done and failed ones from item_list. */
@@ -129,7 +135,7 @@ describe("fake engine mode", () => {
     expect(new Set(items.map(itemStage))).toEqual(new Set(["queued", "working", "review", "done"]));
     expect(new Set(items.map((entry) => entry.kind))).toEqual(new Set(["task", "investigation"]));
     expect(new Set(items.map((entry) => entry.privacy))).toEqual(new Set(["local_only", "local_and_cloud"]));
-    expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.planNoLines, ITEM_IDS.setupFailed, ITEM_IDS.agentQuestion, ITEM_IDS.nothingChanged]);
+    expect(items.filter((entry) => entry.state === "needs_you").map((entry) => entry.id)).toEqual([ITEM_IDS.needsYou, ITEM_IDS.quickChange, ITEM_IDS.planApproval, ITEM_IDS.reviewLimit, ITEM_IDS.planNoLines, ITEM_IDS.setupFailed, ITEM_IDS.agentQuestion, ITEM_IDS.nothingChanged, ITEM_IDS.findingsReady]);
     expect(items.filter((entry) => entry.state === "failed").map((entry) => entry.id)).toEqual([ITEM_IDS.failed]);
     // Every card has its line, and every step that has started has a detail line.
     expect(items.every((entry) => entry.cardLine !== undefined)).toBe(true);
@@ -425,6 +431,78 @@ describe("fake engine mode", () => {
     const { client, next } = await sampleEngine();
     expect(await client.command({ type: "resolve_decision", itemId: ITEM_IDS.agentQuestion, decisionId: QUESTION_DECISION_ID, choice: "stop" })).toEqual({ ok: true, data: null });
     expect((await next()).item).toMatchObject({ id: ITEM_IDS.agentQuestion, state: "stopped", outcome: { kind: "stopped", detail: "Stopped at Change: Local builder asked a question and got no answer." } });
+  });
+
+  describe("findings", () => {
+    const resolve = (choice: string, note?: string) => ({ type: "resolve_decision", itemId: ITEM_IDS.findingsReady, decisionId: FINDINGS_DECISION_ID, choice, ...(note !== undefined && { note }) }) as const;
+
+    it("serves the investigation that waits on its findings: Done, Ask a follow-up… and Stop", async () => {
+      const { client } = await sampleEngine();
+      expect(await item(client, ITEM_IDS.findingsReady)).toMatchObject({
+        state: "needs_you",
+        decision: { id: FINDINGS_DECISION_ID, kind: "findings_ready", session: "same", question: "Done with these findings?", choices: [{ id: "findings_done", label: "Done" }, { id: "reply", label: "Ask a follow-up…" }, { id: "stop", label: "Stop" }] },
+      });
+    });
+
+    it("a follow-up runs the step again, then the same question comes back with the answer in followUps; Done delivers the findings", async () => {
+      const { client, clock, updates } = await sampleEngine();
+      expect(await client.command(resolve("reply", "  "))).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+      expect(await client.command(resolve("findings_done", "a note"))).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+      let mark = updates.length;
+      expect(await client.command(resolve("reply", "Did it also fail before?"))).toEqual({ ok: true, data: null });
+      const running = await updateOf(updates, mark, ITEM_IDS.findingsReady);
+      expect(running).toMatchObject({ id: ITEM_IDS.findingsReady, state: "running", followUps: [{ question: "Did it also fail before?", session: "same", newEvidence: [] }] });
+      expect(running.decision).toBeUndefined();
+      expect(running.steps[1]?.attempts?.at(-1)).toMatchObject({ attempt: 2, reply: { toAttempt: 1, sameSession: true, followUp: true } });
+
+      mark = updates.length;
+      clock.advance(SAMPLE_TICK_MS);
+      const answered = await updateOf(updates, mark, ITEM_IDS.findingsReady);
+      expect(answered).toMatchObject({ state: "needs_you", decision: { kind: "findings_ready" }, followUps: [{ question: "Did it also fail before?", answer: expect.stringContaining("No:"), newEvidence: [{ what: "no payment timeouts" }] }] });
+      expect(answered.decision?.id).not.toBe(FINDINGS_DECISION_ID);
+
+      expect(await client.command({ ...resolve("findings_done"), decisionId: FINDINGS_DECISION_ID })).toMatchObject({ ok: false, error: { code: "stale_decision" } });
+      mark = updates.length;
+      expect(await client.command({ ...resolve("findings_done"), decisionId: answered.decision!.id })).toEqual({ ok: true, data: null });
+      expect(await updateOf(updates, mark, ITEM_IDS.findingsReady)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." }, followUps: [{ question: "Did it also fail before?" }] });
+    });
+
+    it("Stop at the findings ends the item stopped at the findings", async () => {
+      const { client, updates } = await sampleEngine();
+      expect(await client.command(resolve("stop"))).toEqual({ ok: true, data: null });
+      expect(await updateOf(updates, 0, ITEM_IDS.findingsReady)).toMatchObject({ id: ITEM_IDS.findingsReady, state: "stopped", outcome: { kind: "stopped", detail: "Stopped at the findings." } });
+    });
+
+    it("a finished Ask answers a follow-up and finishes again by itself, and Stop on a follow-up keeps it done", async () => {
+      const { client, clock, updates } = await sampleEngine();
+      const done = await item(client, ITEM_IDS.ask);
+      expect(done).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." } });
+      let mark = updates.length;
+      expect(await client.command({ type: "ask_follow_up", itemId: ITEM_IDS.ask, question: "Which routes change?" })).toEqual({ ok: true, data: null });
+      expect(await updateOf(updates, mark, ITEM_IDS.ask)).toMatchObject({ state: "running", followUps: [{ question: "Which routes change?" }] });
+      expect(await client.command({ type: "ask_follow_up", itemId: ITEM_IDS.ask, question: "Again?" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+      mark = updates.length;
+      clock.advance(SAMPLE_TICK_MS);
+      expect(await updateOf(updates, mark, ITEM_IDS.ask)).toMatchObject({ state: "done", outcome: { detail: "Findings delivered." }, followUps: [{ question: "Which routes change?", answer: expect.any(String), newEvidence: [expect.anything()] }] });
+
+      // Another follow-up that is stopped: the item is done again, the question is unanswered.
+      mark = updates.length;
+      await client.command({ type: "ask_follow_up", itemId: ITEM_IDS.ask, question: "And the tests?" });
+      await updateOf(updates, mark, ITEM_IDS.ask);
+      mark = updates.length;
+      expect(await client.command({ type: "stop_item", itemId: ITEM_IDS.ask })).toEqual({ ok: true, data: null });
+      const stopped = await updateOf(updates, mark, ITEM_IDS.ask);
+      expect(stopped).toMatchObject({ state: "done", outcome: { kind: "done" } });
+      expect(stopped.followUps?.map((followUp) => [followUp.question, followUp.answer !== undefined])).toEqual([["Which routes change?", true], ["And the tests?", false]]);
+    });
+
+    it("refuses a follow-up on an item that waits on its findings, one that is not done and an unknown one", async () => {
+      const { client } = await sampleEngine();
+      for (const itemId of [ITEM_IDS.findingsReady, ITEM_IDS.done, ITEM_IDS.working]) {
+        expect(await client.command({ type: "ask_follow_up", itemId, question: "Why?" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+      }
+      expect(await client.command({ type: "ask_follow_up", itemId: "item_00000000-0000-4000-8000-000000000000", question: "Why?" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+    });
   });
 
   it("serves an attempt that changed nothing: no Approve, a blank note is refused, a note runs the step again, and ending stops the item with its worktree removed", async () => {

@@ -216,6 +216,32 @@ export async function createWorktree(git: Git, repo: WorktreeRepo, itemId: ItemI
 }
 
 /**
+ * Makes the worktree of a finished item again, where it was and at its base commit, so a follow-up
+ * about its findings reads the code the findings were about. Nothing is done when the folder is
+ * still there. A folder outside the repo's current worktree folder is refused: only the parts of
+ * that folder are checked for links. Returns whether this call made the worktree.
+ */
+export async function restoreWorktree(git: Git, repo: WorktreeRepo, worktree: ItemWorktree): Promise<Result<boolean, WorktreeError>> {
+  const path = worktreePath(repo.path, worktree);
+  if (await lstat(path).then(() => true, () => false)) return ok(false);
+  if (!posix.normalize(worktree.folder).startsWith(`${normalizeFolder(repo.worktreeFolder)}/`)) {
+    return err({ reason: "folder", message: `the worktree folder of the item is not inside ${normalizeFolder(repo.worktreeFolder)}` });
+  }
+  if ((await git.revParse(repo.path, `refs/heads/${worktree.branch}`)).ok) return err({ reason: "exists", message: `branch ${worktree.branch} exists already` });
+  const folder = await checkWorktreeFolder(repo, { create: true });
+  if (!folder.ok) return folder;
+  const created = await git.worktreeAdd(repo.path, path, worktree.branch, worktree.baseCommit);
+  const added = created.ok ? await git.blockPush(repo.path, path) : created;
+  if (!added.ok) {
+    const entries = await entriesFor(git, repo.path, path, worktree.branch);
+    if (entries.ok) await removeEntries(git, repo.path, entries.value.filter((entry) => entry.branch === `refs/heads/${worktree.branch}`), true);
+    if ((await git.revParse(repo.path, `refs/heads/${worktree.branch}`)).ok) await git.branchDelete(repo.path, worktree.branch);
+    return fail("add", added.error);
+  }
+  return ok(true);
+}
+
+/**
  * The item's worktree when git has it registered at the item's folder on the item's branch, with
  * the branch's commit as its base: for a start that crashed after `createWorktree` and before the
  * worktree was recorded. Only for an item that has not started a step, so nothing ran in it.

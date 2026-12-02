@@ -23,8 +23,11 @@ import {
   type FlagKind,
   type ItemDiffResult,
   err,
+  findingsOf,
   finishActions,
   type FinishAction,
+  type FollowUp,
+  followUpOffered,
   type ItemId,
   type ItemRecord,
   ok,
@@ -51,7 +54,7 @@ import type { MemoryItemStore } from "../store.js";
 import { SampleHelpers } from "./helpers.js";
 import { checksReply, logReply, sampleChecks, sampleLogs, sampleSetups } from "./attempts.js";
 import { sampleLinesReply } from "./lines.js";
-import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleQuestionItems, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
+import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, findingsDecision, findingsLine, FOLLOW_UP_ANSWERS, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleQuestionItems, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
 
 /** A sample diff cut to the files one flag counts (all of it with no flag), as the real engine cuts a real change. */
 function cutToFlag<T extends object>(diff: T, flag: FlagKind | undefined): T {
@@ -110,6 +113,8 @@ export class SampleEngine {
   private readonly live = new Set<string>([ITEM_IDS.working]);
   /** Started items that wait for approval before a step that sends data to a cloud agent. */
   private readonly askBeforeCloud = new Set<string>();
+  /** Items whose agent answers a follow-up now: the tick delivers the answer. */
+  private readonly following = new Set<string>();
 
   /** The next action of each moving item's agent, by item. */
   private readonly actions = new Map<string, number>();
@@ -135,7 +140,7 @@ export class SampleEngine {
     for (const raw of [...own, ...sampleHistory(clock.now(), history)]) {
       const item = parseItemRecord(raw);
       if (!item.ok) throw new Error(`invalid sample item ${raw.id}: ${JSON.stringify(item.error.issues)}`);
-      store.put(item.value);
+      store.put(withOffer(item.value));
       const still = STILL[item.value.id];
       if (still !== undefined) this.report(item.value, still(clock.now()));
     }
@@ -172,6 +177,8 @@ export class SampleEngine {
         return this.startItem(command);
       case "resolve_decision":
         return this.resolveDecision(command);
+      case "ask_follow_up":
+        return this.askFollowUp(command.itemId, command.question);
       case "stop_item":
         return this.stopItem(command.itemId);
       case "finish_item":
@@ -198,7 +205,7 @@ export class SampleEngine {
       finish.worktreeRemoved = true;
       finish.readCopiesRemoved = item.onDisk?.readCopies.length ?? 0;
       // Nothing is left on disk: the record has no `onDisk`.
-      this.store.put({ ...item, onDisk: undefined, finish } as ItemRecord);
+      this.put({ ...item, onDisk: undefined, finish } as ItemRecord);
       return ok(null);
     }
     delete finish.failed;
@@ -217,7 +224,7 @@ export class SampleEngine {
       // Only an item with a commit loses something; discarding the others leaves their line.
       if ((item.outcome?.commits?.length ?? 0) > 0) cardLine = "discarded";
     }
-    this.store.put({ ...item, finish, ...(cardLine !== undefined && { cardLine }) });
+    this.put({ ...item, finish, ...(cardLine !== undefined && { cardLine }) });
     return ok(null);
   }
 
@@ -251,10 +258,11 @@ export class SampleEngine {
         continue;
       }
       const index = currentStepIndex(item);
-      if (item.state === "queued") this.store.put(this.enter(item, 0));
+      if (item.state === "queued") this.put(this.enter(item, 0));
       else if (item.steps[index]?.state !== "running") continue;
-      else if (id === ITEM_IDS.working && index === item.steps.length - 1) this.store.put(this.restart(item));
-      else this.store.put(this.advance(item));
+      else if (this.following.has(id)) this.put(this.answerFollowUp(item));
+      else if (id === ITEM_IDS.working && index === item.steps.length - 1) this.put(this.restart(item));
+      else this.put(this.advance(item));
     }
   }
 
@@ -332,7 +340,7 @@ export class SampleEngine {
       cardLine: `queued · ${workflow.steps.length} steps`,
       steps: workflow.steps.map(({ name, stage, agentId, data, uses }) => ({ name, stage, ...(agentId && { agentId }), data, ...(uses && { uses }), state: "pending" })),
     };
-    this.store.put(item);
+    this.put(item);
     this.live.add(item.id);
     if (command.options?.askBeforeCloud ?? false) this.askBeforeCloud.add(item.id);
     return ok({ itemId: item.id });
@@ -347,6 +355,7 @@ export class SampleEngine {
     if (!item.decision.choices.some((choice) => choice.id === command.choice)) {
       return err({ code: "invalid_choice", message: `"${command.choice}" is not a choice of decision ${command.decisionId}` });
     }
+    if (item.decision.kind === "findings_ready") return this.resolveFindings(item, command);
     if (command.choice === REPLY_ID) {
       const note = command.note?.trim();
       if (note === undefined || note === "") return err({ code: "invalid_request", message: "A reply needs text: say what the agent should do." });
@@ -354,7 +363,7 @@ export class SampleEngine {
       const index = item.decision.stepIndex;
       const again = this.run(withoutDecision(item), index, "runs again with your answer · ");
       const asked = item.steps[index]?.attempts?.at(-1)?.attempt ?? 0;
-      this.store.put({
+      this.put({
         ...again,
         steps: again.steps.map((step, i) =>
           i === index ? { ...step, replyNote: note, runs: (step.runs ?? 0) + 1, attempts: (step.attempts ?? []).map((attempt, n, all) => (n === all.length - 1 ? { ...attempt, reply: { toAttempt: asked, sameSession: item.decision?.asks?.session !== "new" } } : attempt)) } : step,
@@ -366,13 +375,13 @@ export class SampleEngine {
     if (command.choice === "stop" && item.decision.kind === "agent_question") {
       const step = item.steps[item.decision.stepIndex];
       const detail = `Stopped at ${step?.name ?? "the step"}: ${this.agent(step!)?.name ?? "The agent"} asked a question and got no answer.`;
-      this.store.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() } });
+      this.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() } });
       return ok(null);
     }
     if (command.choice === "stop" && item.decision.kind === "nothing_changed") {
       const step = item.steps[item.decision.stepIndex];
       const detail = `Nothing changed · ended at ${step?.name ?? "the step"}`;
-      this.store.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() }, finish: { worktreeRemoved: true } });
+      this.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() }, finish: { worktreeRemoved: true } });
       return ok(null);
     }
     if (command.note !== undefined && command.note.trim() !== "" && command.choice !== REQUEST_CHANGES_ID) return err({ code: "invalid_request", message: "Only Request changes and a reply take a note." });
@@ -380,24 +389,130 @@ export class SampleEngine {
       // The step runs again with the note; the tick moves the item on from here.
       const again = this.run(withoutDecision(item), item.decision.stepIndex, "runs again with your note · ");
       const note = command.note?.trim();
-      this.store.put(note ? { ...again, steps: again.steps.map((step, i) => (i === item.decision!.stepIndex ? { ...step, changesNote: note, runs: (step.runs ?? 0) + 1 } : step)) } : again);
+      this.put(note ? { ...again, steps: again.steps.map((step, i) => (i === item.decision!.stepIndex ? { ...step, changesNote: note, runs: (step.runs ?? 0) + 1 } : step)) } : again);
       this.live.add(item.id);
       return ok(null);
     }
     // Run setup again, or hand its output to the agent: the step runs again.
     if (command.choice === ONE_MORE || command.choice === "rerun_setup" || command.choice === "send_to_agent") {
-      this.store.put(this.run(withoutDecision(item), item.decision.stepIndex, "runs again · "));
+      this.put(this.run(withoutDecision(item), item.decision.stepIndex, "runs again · "));
       this.live.add(item.id);
       return ok(null);
     }
     if (command.choice !== APPROVE) {
-      this.store.put(stop(item));
+      this.put(stop(item));
       return ok(null);
     }
     // Approved: the waiting step runs now, and the tick moves the item on from here.
-    this.store.put(this.run(withoutDecision(item), item.decision.stepIndex, "approved · "));
+    this.put(this.run(withoutDecision(item), item.decision.stepIndex, "approved · "));
     this.live.add(item.id);
     return ok(null);
+  }
+
+  /** The answer to "Done with these findings?": Done delivers them, a follow-up asks the agent, Stop ends the item at the findings. */
+  private resolveFindings(item: ItemRecord, command: Extract<Command, { type: "resolve_decision" }>): Result<null, CommandError> {
+    const now = this.clock.now();
+    if (command.choice === REPLY_ID) {
+      const question = command.note?.trim();
+      if (question === undefined || question === "") return err({ code: "invalid_request", message: "A reply needs text: say what the agent should do." });
+      this.put(this.startFollowUp(item, question));
+      return ok(null);
+    }
+    if (command.note !== undefined && command.note.trim() !== "") return err({ code: "invalid_request", message: "Only Request changes and a reply take a note." });
+    if (command.choice === "stop") {
+      const detail = "Stopped at the findings.";
+      this.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: now }, finish: { worktreeRemoved: true } });
+      return ok(null);
+    }
+    this.put(this.delivered(item, "findings delivered"));
+    return ok(null);
+  }
+
+  /** The findings are delivered: the item is done, its last step passed and its worktree is gone. */
+  private delivered(item: ItemRecord, cardLine: string): ItemRecord {
+    const now = this.clock.now();
+    const last = item.steps.length - 1;
+    const steps = item.steps.map((step, i): StepRecord => {
+      if (i !== last) return step;
+      const rest = { ...step, state: "passed" as const };
+      delete rest.detail;
+      return rest;
+    });
+    return { ...withoutDecision(item), state: "done", cardLine, steps, outcome: { kind: "done", detail: "Findings delivered.", at: now }, finish: { worktreeRemoved: true } };
+  }
+
+  /**
+   * A follow-up on a finished Ask or Review code: the item runs its last step again, and finishes
+   * again by itself when the agent has answered. An item that waits on its findings has its own
+   * follow-up through the decision.
+   */
+  /** Puts an item into the store with the follow-up offer that the real engine's record carries. */
+  private put(item: ItemRecord): void {
+    this.store.put(withOffer(item));
+  }
+
+  private askFollowUp(itemId: ItemId, question: string): Result<null, CommandError> {
+    const item = this.store.get(itemId);
+    if (!item) return err({ code: "not_found", message: `no item ${itemId}` });
+    if (!followUpOffered(item)) return err({ code: "invalid_state", message: "Only an item that finished with findings, and that did not wait for you on them, takes a follow-up here." });
+    this.put(this.startFollowUp(item, question.trim()));
+    return ok(null);
+  }
+
+  /** The last step runs again with the question, in the same session; the item is running while the agent answers. */
+  private startFollowUp(item: ItemRecord, question: string): ItemRecord {
+    const last = item.steps.length - 1;
+    const findings = item.steps[last]?.attempts?.findLast((attempt) => attempt.result === "passed" && attempt.reply?.followUp !== true);
+    const again = this.run(withoutDecision(item), last, "answers your follow-up · ");
+    delete again.outcome;
+    delete again.finish;
+    const asked: FollowUp = { question, session: "same", newEvidence: [], at: this.clock.now() };
+    this.following.add(item.id);
+    this.live.add(item.id);
+    return {
+      ...again,
+      followUps: [...(item.followUps ?? []), asked],
+      steps: again.steps.map((step, i) =>
+        i === last ? { ...step, attempts: (step.attempts ?? []).map((attempt, n, all) => (n === all.length - 1 ? { ...attempt, reply: { toAttempt: findings?.attempt ?? 1, sameSession: true, followUp: true as const } } : attempt)) } : step,
+      ),
+    };
+  }
+
+  /** The agent answered the follow-up: the answer joins the findings, and the item asks "Done with these findings?" again, or finishes again by itself. */
+  private answerFollowUp(item: ItemRecord): ItemRecord {
+    this.following.delete(item.id);
+    const now = this.clock.now();
+    const last = item.steps.length - 1;
+    const findings = findingsOf(item)?.findings;
+    const earlier = item.followUps?.filter((followUp) => followUp.answer !== undefined).length ?? 0;
+    const canned = FOLLOW_UP_ANSWERS[earlier % FOLLOW_UP_ANSWERS.length]!;
+    const said = {
+      source: "headline" as const,
+      headline: canned.headline,
+      points: [],
+      morePoints: 0,
+      bodyBytes: 260,
+      findings: {
+        evidence: [...(findings?.evidence ?? []), canned.evidence],
+        moreEvidence: 0,
+        ...(findings?.checks !== undefined && canned.evidence.check !== undefined && { checks: { ...findings.checks, [canned.evidence.check]: findings.checks[canned.evidence.check] + 1 } }),
+        ...(findings?.next !== undefined && { next: findings.next }),
+      },
+    };
+    const step = item.steps[last]!;
+    const attempts = (step.attempts ?? []).map((attempt, n, all) =>
+      n === all.length - 1 && attempt.startedAt !== undefined ? { ...attempt, result: "passed" as const, endedAt: now, durationMs: Math.max(0, now - attempt.startedAt), said } : attempt,
+    );
+    const followUps = (item.followUps ?? []).map((followUp, n, all) => (n === all.length - 1 ? { ...followUp, answer: canned.headline, newEvidence: [canned.evidence] } : followUp));
+    const answered: ItemRecord = { ...item, followUps, steps: item.steps.map((s, i) => (i === last ? { ...s, attempts } : s)) };
+    if (step.doneWhen !== "you approve") return this.delivered(answered, findingsOf(item)?.headline ?? "findings delivered");
+    return {
+      ...answered,
+      state: "needs_you",
+      cardLine: findingsLine(findings?.next),
+      steps: answered.steps.map((s, i) => (i === last ? { ...s, state: "needs_you" as const, detail: "waits for you" } : s)),
+      decision: findingsDecision(now, last),
+    };
   }
 
   /** The canned change of the Quick change item, while its question is open. */
@@ -478,7 +593,18 @@ export class SampleEngine {
     const item = this.store.get(itemId);
     if (!item) return err({ code: "not_found", message: `no item ${itemId}` });
     if (ended(item)) return err({ code: "invalid_state", message: `item ${itemId} has already ended (${item.state})` });
-    this.store.put(stop(item));
+    const last = item.steps.length - 1;
+    if (this.following.has(itemId) && item.steps[last]?.doneWhen !== "you approve") {
+      // A follow-up on a finished item that you stop: the delivered findings stay, and the question stays unanswered.
+      this.following.delete(itemId);
+      const now = this.clock.now();
+      const open = item.steps.map((step, i) =>
+        i === last ? { ...step, attempts: (step.attempts ?? []).map((attempt, n, all) => (n === all.length - 1 ? { ...attempt, result: "stopped" as const, endedAt: now, ...(attempt.startedAt !== undefined && { durationMs: Math.max(0, now - attempt.startedAt) }) } : attempt)) } : step,
+      );
+      this.put(this.delivered({ ...item, steps: open }, findingsOf(item)?.headline ?? "findings delivered"));
+      return ok(null);
+    }
+    this.put(stop(item));
     return ok(null);
   }
 
@@ -607,6 +733,13 @@ function stop(item: ItemRecord): ItemRecord {
 
 function replaceStep(steps: readonly StepRecord[], index: number, step: StepRecord): StepRecord[] {
   return steps.map((current, i) => (i === index ? step : current));
+}
+
+/** The item with the follow-up offer its state calls for: the sample's agents keep their session. */
+function withOffer(item: ItemRecord): ItemRecord {
+  const rest: ItemRecord = { ...item };
+  delete rest.followUpOffer;
+  return followUpOffered(item) ? { ...rest, followUpOffer: { session: "same" } } : rest;
 }
 
 function withoutDecision(item: ItemRecord): ItemRecord {

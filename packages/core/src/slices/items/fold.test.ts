@@ -67,6 +67,16 @@ const call = (n: number, attempt = 1) => ({
 });
 
 const startBuild: ItemEventBody[] = [created(), { type: "step_started", stepId: BUILD }, { type: "attempt_started", stepId: BUILD, attempt: 1 }];
+/** Both steps of the sample workflow passed; the item has not ended. */
+const passedSteps: ItemEventBody[] = [
+  ...startBuild,
+  { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed" },
+  { type: "step_ended", stepId: BUILD, result: "passed" },
+  { type: "step_started", stepId: REVIEW },
+  { type: "attempt_started", stepId: REVIEW, attempt: 1 },
+  { type: "attempt_ended", stepId: REVIEW, attempt: 1, result: "passed" },
+  { type: "step_ended", stepId: REVIEW, result: "passed" },
+];
 
 describe("foldItem", () => {
   it("item_created: a queued item with pending steps and the workflow snapshot", () => {
@@ -518,6 +528,23 @@ describe("foldItem", () => {
     expect(foldError([...startBuild, { type: "item_ended", outcome: "stopped" }])).toMatch(/attempt is still running/);
   });
 
+  it("item_reopened: a done item runs its last step again; no other item can be reopened", () => {
+    const delivered: ItemEventBody[] = [...passedSteps, { type: "item_ended", outcome: "done" }];
+    const reopened = fold([...delivered, { type: "item_reopened", stepId: REVIEW }]);
+    expect(reopened).toMatchObject({ state: "running", currentStepId: REVIEW });
+    expect(reopened.outcome).toBeUndefined();
+    expect(reopened.steps.at(-1)?.state).toBe("running");
+    expect(fold([...delivered, { type: "item_reopened", stepId: REVIEW }, { type: "attempt_started", stepId: REVIEW, attempt: 2 }]).steps.at(-1)?.attempts).toHaveLength(2);
+
+    expect(foldError([...startBuild, { type: "item_reopened", stepId: BUILD }])).toMatch(/only a done item/);
+    expect(foldError([...passedSteps, { type: "item_ended", outcome: "stopped" }, { type: "item_reopened", stepId: REVIEW }])).toMatch(/only a done item/);
+    expect(foldError([...delivered, { type: "item_reopened", stepId: BUILD }])).toMatch(/not the last step/);
+    // What a commit or a merge recorded stays: such an item is never reopened.
+    const commit = "a".repeat(40);
+    expect(foldError([...passedSteps, { type: "item_ended", outcome: "done", commits: [{ repoId: "orders-api" as never, commit }] }, { type: "item_reopened", stepId: REVIEW }])).toMatch(/cannot be reopened/);
+    expect(foldError([...delivered, { type: "item_reopened", stepId: "deploy" as never }])).toMatch(/no step deploy/);
+  });
+
   it("an ended item has no open decisions", () => {
     const item = fold([
       created(),
@@ -695,6 +722,18 @@ describe("finish events", () => {
     expect(fold([created(), { type: "step_started", stepId: BUILD }, { ...asked, proposes: undefined } as ItemEventBody]).decisions[0]).not.toHaveProperty("proposes");
   });
 
+  it("a follow-up attempt about findings is not counted toward the attempt limit", () => {
+    const item = fold([
+      ...startBuild,
+      { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed" },
+      { type: "attempt_started", stepId: BUILD, attempt: 2, reply: { toAttempt: 1, sameSession: true, followUp: true } },
+      { type: "attempt_ended", stepId: BUILD, attempt: 2, result: "passed" },
+      { type: "attempt_started", stepId: BUILD, attempt: 3 },
+    ]);
+    expect(item.steps[0]?.attempts[1]?.reply).toEqual({ toAttempt: 1, sameSession: true, followUp: true });
+    expect(countedAttempts(item.steps[0]!)).toBe(2);
+  });
+
   it("a question: an attempt ends as asked with its question, keeps the session and the reply link, and is not counted", () => {
     const asks = { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0 };
     const said = { source: "headline" as const, headline: "Need an answer.", points: [], morePoints: 0, bodyBytes: 10, asks };
@@ -818,7 +857,9 @@ describe("folding a whole log on one working copy", () => {
     fold(reading);
     const keptLog: ItemEventBody[] = [...reading, { type: "item_ended", outcome: "stopped" }, { type: "read_copy_kept", repoId: "payments-api" as never, reason: "changed", files: 1 }, { type: "worktree_kept", commits: 0, files: 0 }, { type: "read_copy_removed", repoId: "payments-api" as never }];
     fold(keptLog);
-    const used = new Set([...opened, ...merged, ...keptLog].map((body) => body.type));
+    const reopened: ItemEventBody[] = [...passedSteps, { type: "item_ended", outcome: "done" }, { type: "item_reopened", stepId: REVIEW }];
+    fold(reopened);
+    const used = new Set([...opened, ...merged, ...keptLog, ...reopened].map((body) => body.type));
     const all = ItemEventSchema.options.map((option) => option.shape.type.value);
     expect(all.filter((type) => !used.has(type))).toEqual([]);
   });

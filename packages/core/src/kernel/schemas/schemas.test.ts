@@ -8,6 +8,10 @@ import {
   COMMAND_ERROR_CODES,
   parseCommandResult,
   finishActions,
+  findingsOf,
+  followUpOffered,
+  followUpWorkflowOk,
+  replyAttemptOf,
   itemStage,
   PullRequestUrlSchema,
   PushUrlSchema,
@@ -759,6 +763,51 @@ describe("itemStage", () => {
     ["stopped", ["stopped", "pending"], "done"],
   ])("puts a %s item with steps %j in %s", (state, stepStates, stage) => {
     expect(stageOf(state, stepStates)).toBe(stage);
+  });
+});
+
+describe("findings of a finished item", () => {
+  const findings = (cause: string) => ({ source: "findings" as const, headline: cause, points: [], morePoints: 0, bodyBytes: 10, findings: { cause, evidence: [] } });
+  const attempt = (n: number, cause: string, followUp = false) => ({ attempt: n, result: "passed" as const, said: findings(cause), ...(followUp && { reply: { toAttempt: 1, sameSession: true, followUp: true as const } }) });
+  const step = (doneWhen: string, ...attempts: object[]) => ({ doneWhen, attempts });
+  const ended = { state: "done" as const, outcome: { kind: "done" as const }, finish: undefined };
+
+  it("findingsOf: the findings attempt, never a follow-up's answer; nothing for a step that wrote no findings", () => {
+    const steps = [step("agent finishes", attempt(1, "Pool is too small."), attempt(2, "Answer to a follow-up.", true))];
+    expect(findingsOf({ steps } as never)?.headline).toBe("Pool is too small.");
+    expect(findingsOf({ steps: [step("agent finishes", { attempt: 1, result: "passed", said: { ...findings("x"), findings: undefined } })] } as never)).toBeUndefined();
+    expect(findingsOf({ steps: [] } as never)).toBeUndefined();
+  });
+
+  it("followUpOffered: a done item whose last step wrote findings by itself; not one that waited for you, one that runs, or one stopped", () => {
+    const by = { ...ended, steps: [step("agent finishes", attempt(1, "Pool is too small."))] } as never;
+    expect(followUpOffered(by)).toBe(true);
+    expect(followUpOffered({ ...(by as object), steps: [step("you approve", attempt(1, "Pool is too small."))] } as never)).toBe(false);
+    expect(followUpOffered({ ...(by as object), finish: { worktreeRemoved: false, running: "discard" } } as never)).toBe(false);
+    expect(followUpOffered({ ...(by as object), state: "running", outcome: undefined } as never)).toBe(false);
+    expect(followUpOffered({ ...(by as object), state: "stopped", outcome: { kind: "stopped" } } as never)).toBe(false);
+    // An item that committed, merged or pushed is not asked about again.
+    const done = (by as { outcome: object }).outcome;
+    expect(followUpOffered({ ...(by as object), outcome: { ...done, commits: [{ repoId: "orders-api", commit: "a".repeat(40) }] } } as never)).toBe(false);
+    expect(followUpOffered({ ...(by as object), finish: { worktreeRemoved: true, merged: { baseBranch: "main", commit: "a".repeat(40) } } } as never)).toBe(false);
+    expect(followUpOffered({ ...(by as object), finish: { worktreeRemoved: false, pushed: true } } as never)).toBe(false);
+  });
+
+  it("followUpWorkflowOk: a workflow that only reads and delivers findings, and neither commits nor opens a pull request", () => {
+    const reads = { uses: { repos: { picked: "read" } }, finish: ["findings"] };
+    expect(followUpWorkflowOk(reads)).toBe(true);
+    expect(followUpWorkflowOk({ ...reads, finish: ["commit", "findings"] })).toBe(false);
+    expect(followUpWorkflowOk({ ...reads, finish: ["pull-request", "findings"] })).toBe(false);
+    expect(followUpWorkflowOk({ ...reads, finish: ["commit"] })).toBe(false);
+    expect(followUpWorkflowOk({ ...reads, uses: { repos: { picked: "edit" } } })).toBe(false);
+  });
+
+  it("replyAttemptOf: steps over a run failure and a follow-up that was stopped, not over a plain stopped attempt", () => {
+    const attempts = [{ result: "passed" }, { result: "stopped", reply: { followUp: true as const } }, { result: "run_failed" }];
+    expect(replyAttemptOf(attempts)).toBe(attempts[0]);
+    const plain = [{ result: "passed" }, { result: "stopped" }];
+    expect(replyAttemptOf(plain)).toBe(plain[1]);
+    expect(replyAttemptOf([])).toBeUndefined();
   });
 });
 
