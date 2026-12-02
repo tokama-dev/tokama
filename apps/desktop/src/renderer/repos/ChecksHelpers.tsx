@@ -11,6 +11,7 @@ import { useNow } from "../useNow.js";
 import { Button, CloseButton } from "../ui/Button.js";
 import { CopyButton, toClipboard } from "../ui/CopyButton.js";
 import { ChevronIcon, CopyIcon, PencilIcon, PlayIcon, StopIcon, SuggestIcon } from "../ui/icons.js";
+import { HelpTip } from "../ui/HelpTip.js";
 import { OutputText } from "../ui/OutputText.js";
 import { StatusMark } from "../ui/status.js";
 import { breaksRule, type CheckLine, checksNotRun, couldNotStartText, failedWithoutSetup, lineOf, RULE_TEXT, SETUP_RULE_TEXT, sendsOf, setupFailed, setupLineOf, summaryOf, targetOf, trialTitle } from "./checks-model.js";
@@ -43,6 +44,9 @@ const TEXT = {
   noCli: "No AI CLI is ready on this computer.",
   noCliWhy: "Suggest with AI needs one that is installed and logged in. Get started shows the fix.",
   openGetStarted: "Open Get started",
+  aiOff: "AI suggestions are off",
+  openAiClis: "Settings › AI CLIs",
+  helpLabel: "About Suggest with AI",
   localOnly: "Off in local-only mode.",
   nothingSent: "Nothing is sent.",
   notAvailable: "Suggest with AI is not available.",
@@ -99,6 +103,8 @@ export interface ChecksHelpersProps {
   readonly baseBranch: string;
   readonly editing: boolean;
   readonly onOpenGetStarted?: (() => void) | undefined;
+  /** Closes the dialog and opens Settings > AI CLIs on the AI suggestions box. */
+  readonly onOpenAiSuggestions?: (() => void) | undefined;
 }
 
 /** The sentence under the buttons that says what Suggest with AI sends where. */
@@ -130,7 +136,7 @@ function Notice({ mark, head, children, action }: { readonly mark: "failed" | "u
 }
 
 /** The line under Suggest with AI for every state of the helper but a running one and an answer. */
-function SuggestNotice({ h, onOpenGetStarted }: { readonly h: ChecksHelpers; readonly onOpenGetStarted: (() => void) | undefined }) {
+function SuggestNotice({ h, onOpenGetStarted, onOpenAiSuggestions }: { readonly h: ChecksHelpers; readonly onOpenGetStarted: (() => void) | undefined; readonly onOpenAiSuggestions: (() => void) | undefined }) {
   const state = h.suggest;
   const target = h.summary === undefined ? undefined : targetOf(h.summary);
   if (state.kind === "failed") {
@@ -163,6 +169,21 @@ function SuggestNotice({ h, onOpenGetStarted }: { readonly h: ChecksHelpers; rea
     );
   }
   const availability = h.availability;
+  if (availability?.kind === "off") {
+    return (
+      <Notice
+        mark="unknown"
+        head={TEXT.aiOff}
+        action={
+          onOpenAiSuggestions === undefined ? undefined : (
+            <Button variant="link" className="ch-action" onClick={onOpenAiSuggestions}>
+              {TEXT.openAiClis}
+            </Button>
+          )
+        }
+      />
+    );
+  }
   if (availability?.kind === "no_cli") {
     return (
       <Notice
@@ -243,29 +264,33 @@ function Consent({ h }: { readonly h: ChecksHelpers }) {
 }
 
 /** Suggest with AI and the line under it, for the "No checks found" box, where Try checks would have nothing to run. */
-export function SuggestInBox({ h, onOpenGetStarted }: Pick<ChecksHelpersProps, "h" | "onOpenGetStarted">) {
+export function SuggestInBox({ h, onOpenGetStarted, onOpenAiSuggestions }: Pick<ChecksHelpersProps, "h" | "onOpenGetStarted" | "onOpenAiSuggestions">) {
   if (!h.loaded || h.availability === undefined) return null;
   return (
     <div className="ch-box">
       <div className="ch-buttons">
         <SuggestButton h={h} />
       </div>
-      <SuggestNotice h={h} onOpenGetStarted={onOpenGetStarted} />
+      <SuggestNotice h={h} onOpenGetStarted={onOpenGetStarted} onOpenAiSuggestions={onOpenAiSuggestions} />
     </div>
   );
 }
 
+/** The button, and beside it the "?" that says what it does and sends: shown in every state, a greyed button included. */
 function SuggestButton({ h }: { readonly h: ChecksHelpers }) {
   return (
-    <Button disabled={h.availability?.kind !== "ready"} onClick={h.startSuggest}>
-      <SuggestIcon />
-      {TEXT.suggest}
-    </Button>
+    <span className="ch-suggest">
+      <Button disabled={h.availability?.kind !== "ready"} onClick={h.startSuggest}>
+        <SuggestIcon />
+        {TEXT.suggest}
+      </Button>
+      {h.summary !== undefined && <HelpTip text={h.summary.about} label={TEXT.helpLabel} />}
+    </span>
   );
 }
 
 /** The two buttons under the Checks field, the line under them, and the lists they open. */
-export function ChecksHelpersRow({ h, lines, onAdd, setup, onUseSetup, baseBranch, editing, onOpenGetStarted }: ChecksHelpersProps) {
+export function ChecksHelpersRow({ h, lines, onAdd, setup, onUseSetup, baseBranch, editing, onOpenGetStarted, onOpenAiSuggestions }: ChecksHelpersProps) {
   const suggestShown = h.loaded && h.availability !== undefined;
   const trying = h.trial.kind === "running";
   const answered = h.suggest.kind === "answer";
@@ -291,7 +316,7 @@ export function ChecksHelpersRow({ h, lines, onAdd, setup, onUseSetup, baseBranc
             {suggestShown && (h.suggest.kind === "running" ? <Running h={h} state={h.suggest} /> : <SuggestButton h={h} />)}
           </div>
           {h.canTry && h.tryProblem !== undefined && <p className="repo-hint">{h.tryProblem}</p>}
-          {suggestShown && h.suggest.kind !== "running" && (answered ? <Disclosure h={h} /> : <SuggestNotice h={h} onOpenGetStarted={onOpenGetStarted} />)}
+          {suggestShown && h.suggest.kind !== "running" && (answered ? <Disclosure h={h} /> : <SuggestNotice h={h} onOpenGetStarted={onOpenGetStarted} onOpenAiSuggestions={onOpenAiSuggestions} />)}
           {suggestShown && h.suggest.kind === "running" && <RunningLine h={h} />}
         </>
       )}

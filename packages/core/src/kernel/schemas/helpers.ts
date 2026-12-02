@@ -5,7 +5,6 @@
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
 import { AiCliIdSchema, CheckTrialIdSchema, EpochMsSchema, type HelperId, HelperIdSchema, HelperRunIdSchema, HostIdSchema } from "./ids.js";
-import { AgentSummarySchema } from "./setup.js";
 import { AgentCallUsageSchema, TokenUsageSchema } from "./usage.js";
 
 /** What each helper takes in, by helper id. */
@@ -54,8 +53,15 @@ export const HelperRunResultSchema = z.discriminatedUnion("helperId", [
   z.strictObject({ helperId: z.literal("suggest-checks"), value: SuggestChecksResultSchema }),
 ]);
 
-/** The agent a helper runs on, as the Agents page shows it. */
-export const HelperAgentSchema = AgentSummarySchema.omit({ id: true }).extend({ agentId: AgentSummarySchema.shape.id });
+/** The AI tool and model every helper runs on: the automatic pick, never an agent. */
+export const HelperAgentSchema = z.strictObject({
+  cliId: AiCliIdSchema,
+  /** The tool's name, such as "Claude Code". */
+  name: z.string().min(1).max(100),
+  model: z.string().min(1).max(100),
+  /** Where the model runs: on this machine or at a cloud provider. */
+  runsOn: z.enum(["local", "cloud"]),
+});
 
 /** One helper as the `helpers` query lists it. */
 export const HelperSummarySchema = z
@@ -64,15 +70,28 @@ export const HelperSummarySchema = z
     name: z.string().min(1).max(100),
     /** The helper's content version; it changes when its instructions do. */
     version: z.int().min(1),
+    /** Where the person finds it, such as "in Add repo". */
+    where: z.string().min(1).max(60),
+    /** What it does and what it sends, in plain words: the text of its tooltip. */
+    about: z.string().min(1).max(400),
     available: z.boolean(),
     /** Why it cannot run now, in plain words; set exactly when `available` is false. */
     problem: z.string().min(1).max(500).optional(),
-    /** Absent when the agent cannot be resolved (a broken file). */
+    /** The tool and model it runs on now; absent when no tool can run it. */
     agent: HelperAgentSchema.optional(),
     /** What a run sends, as plain-word labels such as "file names" and "build files", in order. */
     sends: z.array(z.string().min(1).max(60)).max(10),
   })
   .refine((summary) => summary.available === (summary.problem === undefined), { message: "problem is set exactly when not available", path: ["problem"] });
+
+/** The reply of the `helpers` query: the one switch for all helpers, the automatic pick, and the helpers. */
+export const HelpersResultSchema = z.strictObject({
+  /** The switch "AI suggestions". Off: no helper runs, and every "with AI" button is greyed out. */
+  enabled: z.boolean(),
+  /** The tool and model picked automatically; absent when no AI tool is ready (or local-only mode is on). */
+  pick: HelperAgentSchema.optional(),
+  helpers: z.array(HelperSummarySchema).max(20),
+});
 
 export const HelperRunStateSchema = z.enum(["running", "done", "failed", "cancelled"]);
 /** Where a running helper is: collecting its inputs, waiting for the agent, or asking again after a bad answer. */
@@ -197,7 +216,7 @@ export const CheckTrialSchema = z
  */
 const logEnvelope = { format: z.literal(1), hostId: HostIdSchema, at: z.iso.datetime(), runId: HelperRunIdSchema };
 export const HelperLogLineSchema = z.discriminatedUnion("type", [
-  z.object({ ...logEnvelope, type: z.literal("helper_run_started"), helperId: HelperIdSchema, version: z.int().min(1), agentId: z.string().min(1), cliId: AiCliIdSchema, model: z.string().min(1) }),
+  z.object({ ...logEnvelope, type: z.literal("helper_run_started"), helperId: HelperIdSchema, version: z.int().min(1), cliId: AiCliIdSchema, model: z.string().min(1) }),
   z.object({ ...logEnvelope, type: z.literal("process_started"), pid: z.int().min(2), startedAt: EpochMsSchema, bootTime: EpochMsSchema }),
   z.object({ ...logEnvelope, type: z.literal("usage_recorded"), usage: AgentCallUsageSchema }),
   z.object({ ...logEnvelope, type: z.literal("helper_run_ended"), state: z.enum(["done", "failed", "cancelled"]), errorCode: z.string().optional() }),
@@ -211,8 +230,7 @@ export type SuggestedCheck = z.output<typeof SuggestedCheckSchema>;
 export type SuggestChecksResult = z.output<typeof SuggestChecksResultSchema>;
 export type HelperResult<T extends HelperId = HelperId> = z.output<(typeof HelperResultSchemas)[T]>;
 export type HelperAgent = z.output<typeof HelperAgentSchema>;
-export type HelperSummary = z.output<typeof HelperSummarySchema>;
-export type HelperRunState = z.output<typeof HelperRunStateSchema>;
+export type HelperSummary = z.output<typeof HelperSummarySchema>;export type HelperRunState = z.output<typeof HelperRunStateSchema>;
 export type HelperRunPhase = z.output<typeof HelperRunPhaseSchema>;
 export type HelperRun = z.output<typeof HelperRunSchema>;
 export type CheckTrialCheckState = z.output<typeof CheckTrialCheckStateSchema>;

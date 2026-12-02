@@ -96,8 +96,8 @@ export const GROUPS: readonly Group[] = [
       },
       {
         id: "helpers",
-        name: "Helpers",
-        when: "Only when you click one. Today: Suggest with AI, in Add repo.",
+        name: "AI suggestions",
+        when: "Only when you click a button marked \"with AI\". Today: Suggest with AI, in Add repo.",
         goes: [{ text: "The AI tool you set up, for example Claude Code." }],
         sent: "The file names of that repo and its build files (for example `package.json`). No other file contents.",
       },

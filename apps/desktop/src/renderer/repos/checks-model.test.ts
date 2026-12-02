@@ -1,4 +1,4 @@
-import { HELPER_LOCAL_ONLY, HELPER_NO_CLI } from "@tokama/core";
+import { HELPER_LOCAL_ONLY, HELPER_NO_CLI, HELPER_OFF } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { availability, breaksRule, checkLines, couldNotStartText, failedWithoutSetup, failureOf, lineOf, setupLineOf, setupText, summaryOf, tryProblem } from "./checks-model.js";
 
@@ -30,16 +30,18 @@ describe("checkLines and tryProblem", () => {
 });
 
 describe("availability", () => {
-  const base = { helperId: "suggest-checks", name: "Suggest checks", version: 1, sends: [] as string[] } as const;
-  it("reads the engine's words for no AI CLI and local-only mode (pinned to the engine's constants)", () => {
+  const base = { helperId: "suggest-checks", name: "Suggest checks", version: 1, where: "in Add repo", about: "Proposes checks.", sends: [] as string[] } as const;
+  it("reads the engine's words for no AI tool and local-only mode (pinned to the engine's constants)", () => {
     expect(availability({ ...base, available: false, problem: HELPER_NO_CLI })).toEqual({ kind: "no_cli" });
     expect(availability({ ...base, available: false, problem: HELPER_LOCAL_ONLY })).toEqual({ kind: "local_only" });
-    // Only Codex CLI is ready: it cannot run helpers yet, so the engine's own text shows instead of "no AI CLI is ready".
-    const codexOnly = `${HELPER_NO_CLI} Helpers can't run on Codex CLI yet.`;
-    expect(availability({ ...base, available: false, problem: codexOnly })).toEqual({ kind: "unavailable", problem: codexOnly });
-    expect(availability({ ...base, available: false, problem: "The agent helper is not set up." })).toEqual({ kind: "unavailable", problem: "The agent helper is not set up." });
+    expect(availability({ ...base, available: false, problem: "The helper's folder is not a plain folder." })).toEqual({ kind: "unavailable", problem: "The helper's folder is not a plain folder." });
     expect(availability({ ...base, available: true })).toEqual({ kind: "ready" });
     expect(availability(undefined)).toBeUndefined();
+  });
+
+  it("is off whenever the switch is off, whatever else is wrong", () => {
+    expect(availability({ ...base, available: false, problem: HELPER_OFF }, false)).toEqual({ kind: "off" });
+    expect(availability({ ...base, available: true }, false)).toEqual({ kind: "off" });
   });
 });
 

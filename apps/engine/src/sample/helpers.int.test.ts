@@ -40,7 +40,7 @@ async function sampleEngine(): Promise<Fixture> {
 }
 
 const runHelper = (client: EngineClient, folder: string, cloud = true) =>
-  client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: `/work/${folder}` } }, ...(cloud && { cloud: "accepted" as const }) });
+  client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: `/work/${folder}` } }, ...(cloud && { cloud: { accepted: "claude-code" as const } }) });
 
 async function startRun(fixture: Fixture, folder: string): Promise<string> {
   const reply = await runHelper(fixture.client, folder);
@@ -75,20 +75,35 @@ async function startTrial(client: EngineClient, checks: string[], setup?: string
 }
 
 describe("sample helpers", () => {
-  it("lists suggest-checks as available on the built-in cloud helper agent", async () => {
+  it("lists suggest-checks as available on Claude Code, with the switch On, where it is and what it does", async () => {
     const { client } = await sampleEngine();
     const reply = await client.query({ type: "helpers" });
     if (!reply.ok) throw new Error(reply.error.message);
+    expect(reply.data.enabled).toBe(true);
+    expect(reply.data.pick).toEqual({ cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" });
     expect(reply.data.helpers).toEqual([
       {
         helperId: "suggest-checks",
         name: "Suggest checks",
         version: 3,
+        where: "in Add repo",
+        about: "Proposes up to four check commands from the folder's file names and build files. Sends those names and files to your AI tool; asks you before the first send.",
         available: true,
-        agent: { agentId: "helper", name: "Helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" },
+        agent: { cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" },
         sends: ["file names", "build files"],
       },
     ]);
+  });
+
+  it("turns every helper off with the signed switch, refuses a run, and runs again when it is on", async () => {
+    const { client } = await sampleEngine();
+    expect(await client.command({ type: "set_ai_suggestions", on: false })).toEqual({ ok: true, data: { on: false } });
+    const off = await client.query({ type: "helpers" });
+    if (!off.ok) throw new Error(off.error.message);
+    expect(off.data).toMatchObject({ enabled: false, helpers: [{ available: false, problem: "AI suggestions are off" }] });
+    expect(await runHelper(client, "orders-api")).toMatchObject({ ok: false, error: { code: "helper_unavailable", message: "AI suggestions are off" } });
+    expect(await client.command({ type: "set_ai_suggestions", on: true })).toEqual({ ok: true, data: { on: true } });
+    expect(await runHelper(client, "orders-api")).toMatchObject({ ok: true });
   });
 
   it("refuses a cloud helper without the cloud OK and says what would be sent", async () => {

@@ -126,12 +126,12 @@ describe("engineApi.command and repo paths written with ~", () => {
     const api = engineApi(() => client, "/home/ada");
     await api.command({ type: "try_checks", path: "~/code/orders-api", checks: [{ command: "pnpm test" }] });
     await api.command({ type: "try_checks", path: "/srv/orders-api", checks: [{ command: "pnpm test" }] });
-    await api.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: "~/code/orders-api" } }, cloud: "accepted" });
+    await api.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: "~/code/orders-api" } }, cloud: { accepted: "claude-code" } });
     await api.command({ type: "stop_item", itemId: ITEM_ID });
     expect(command.mock.calls).toEqual([
       [{ type: "try_checks", path: "/home/ada/code/orders-api", checks: [{ command: "pnpm test" }] }],
       [{ type: "try_checks", path: "/srv/orders-api", checks: [{ command: "pnpm test" }] }],
-      [{ type: "run_helper", run: { helperId: "suggest-checks", input: { path: "/home/ada/code/orders-api" } }, cloud: "accepted" }],
+      [{ type: "run_helper", run: { helperId: "suggest-checks", input: { path: "/home/ada/code/orders-api" } }, cloud: { accepted: "claude-code" } }],
       [{ type: "stop_item", itemId: ITEM_ID }],
     ]);
   });

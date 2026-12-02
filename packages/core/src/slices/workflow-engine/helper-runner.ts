@@ -3,12 +3,13 @@
 // thinks and answers with one JSON object.
 //
 // The call runs in a folder of Tokama's own, `scratchDir`, that must hold nothing, with read-only
-// limits whatever the agent file says, and `plain`, so the person's own instruction files, hooks and
-// skills cannot change the one answer it must give. With no shell in its limits the CLI is given none,
-// and its file tools are confined to the working folder.
+// limits, and `plain`, so the person's own instruction files, hooks and skills cannot change the one
+// answer it must give. Claude Code gets no tools at all; Codex CLI, which always has a shell, runs in
+// its read-only sandbox with the network off.
 //
-// `prepare` makes every refusal, before a run exists; `run` then gathers, asks and reads the
-// answer. A bad answer gets one more try with a note of what was wrong; both tries are recorded.
+// The AI tool and model are picked automatically (`chooseHelperTarget`), and one switch turns every
+// helper off. `prepare` makes every refusal, before a run exists; `run` then gathers, asks and reads
+// the answer. A bad answer gets one more try with a note of what was wrong; both tries are recorded.
 import { lstat, chmod, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
@@ -27,7 +28,8 @@ import {
   type HelperResult,
   type HelperRunPhase,
   type HelperRunRequest,
-  type HelperSummary,
+  type HelpersResult,
+  AgentIdSchema,
   newId,
   StepIdSchema,
   terminalText,
@@ -35,16 +37,18 @@ import {
   addTokens,
 } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths } from "../../kernel/text/index.js";
-import type { Agent, LoadedAgents } from "../config/index.js";
+import type { Agent } from "../config/index.js";
 import { type GuardReport, callUsage, helperGuardDefaults, runGuardedCall } from "../execution/index.js";
 import { type HelperDefinition, type HelperInputName, HELPER_INPUTS, definitionProblem, findHelper, inputLabels, readAnswer, retryNote } from "../helpers/index.js";
 import { buildHelperPrompt } from "../prompting/index.js";
-import { type CliStatus, chooseHelperAgent, type HelperAgentChoice } from "./helper-agent.js";
+import { type CliStatus, chooseHelperTarget, HELPER_OFF, type HelperTargetChoice } from "./helper-target.js";
 
 const TEXT_CHARS = 300;
 const MAX_TRIES = 2;
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const NOT_BUILT_IN = "This helper is not in this engine yet.";
+/** The agent id the usage rows of a helper call carry: a helper is no agent, and the rows need a name. */
+const USAGE_AGENT = AgentIdSchema.parse("ai-suggestions");
 
 /** What a gatherer returns: the text of each input the helper asked for, or why it could not. */
 export type HelperGatherer = (input: HelperInput, signal: AbortSignal) => Promise<Result<Partial<Record<HelperInputName, string>>, string>>;
@@ -54,14 +58,14 @@ export interface HelperRunnerDeps {
   readonly definitions: readonly HelperDefinition[];
   /** Collects a helper's inputs. A helper with no gatherer is listed as unavailable. */
   readonly gatherers: Readonly<Partial<Record<HelperId, HelperGatherer>>>;
-  /** Personal and built-in agents, read again for every question; never a repo's. */
-  readonly agents: () => Promise<LoadedAgents>;
+  /** The switch "AI suggestions", read for every question. Off: every helper is listed as unavailable and a run is refused. */
+  readonly enabled: () => boolean;
   readonly cliStatus: (cliId: AiCliId) => Promise<CliStatus>;
+  /** The small model of a CLI, or undefined when it has none to name. */
+  readonly smallModel: (cliId: AiCliId) => Promise<string | undefined>;
   readonly cliName: (cliId: AiCliId) => string;
-  readonly runtime: (agent: Agent) => AgentRuntime | undefined;
+  readonly runtime: (agent: Pick<Agent, "cliId">) => AgentRuntime | undefined;
   readonly localOnly: () => boolean;
-  /** Why this agent cannot answer as a helper, or undefined. */
-  readonly plainProblem?: (agent: Agent, call: { readonly plain: boolean }) => string | undefined;
   /** The empty folder the calls run in. Its parent must exist. */
   readonly scratchDir: string;
   /** Folders written as a name in every text that comes from a CLI, as `[path, name]`. Give each folder in every form it may take (a link and its real path). */
@@ -77,9 +81,8 @@ export interface HelperCommandError {
 export interface PreparedHelperRun {
   readonly definition: HelperDefinition;
   readonly request: HelperRunRequest;
-  /** The agent that answers, as the run record and the log show it. */
+  /** The AI tool and model that answer, as the run record and the log show them. */
   readonly agent: HelperAgent;
-  readonly target: Agent;
   readonly runtime: AgentRuntime;
 }
 
@@ -95,7 +98,7 @@ export interface HelperRunHooks {
 export interface HelperCallRecord {
   readonly helperId: HelperId;
   readonly helperVersion: number;
-  readonly target: { readonly agentId: string; readonly cliId: AiCliId; readonly model: string };
+  readonly target: { readonly cliId: AiCliId; readonly model: string };
   readonly sentToCloud: boolean;
   readonly inputs: readonly { readonly name: string; readonly bytes: number }[];
   readonly tries: readonly { readonly attempt: number; readonly end: Extract<AgentCallEvent, { type: "end" }>; readonly guard: GuardReport }[];
@@ -113,10 +116,10 @@ export interface HelperOutcome {
 }
 
 export interface HelperRunner {
-  /** The `helpers` query: each helper, whether it can run now, and what a run sends where. */
-  list(): Promise<HelperSummary[]>;
-  /** Every refusal, in order, before anything is gathered or asked. `cloud: "accepted"` is the person's OK to send to a cloud agent. */
-  prepare(request: HelperRunRequest, cloud?: "accepted"): Promise<Result<PreparedHelperRun, HelperCommandError>>;
+  /** The `helpers` query: the switch, the automatic pick, and each helper with whether it can run now and what a run sends where. */
+  list(): Promise<HelpersResult>;
+  /** Every refusal, in order, before anything is gathered or asked. `acceptedCli` is the cloud tool the person agreed to send to; a pick of another tool is refused. */
+  prepare(request: HelperRunRequest, acceptedCli?: AiCliId): Promise<Result<PreparedHelperRun, HelperCommandError>>;
   /** Gathers, asks and reads the answer. Never throws. Cancelling `signal` ends the run as cancelled. */
   run(prepared: PreparedHelperRun, hooks: HelperRunHooks, signal: AbortSignal): Promise<HelperOutcome>;
 }
@@ -163,52 +166,57 @@ export function createHelperRunner(deps: HelperRunnerDeps): HelperRunner {
   // Helper calls under way, so a call never empties the folder under another.
   let active = 0;
 
-  const choose = async (definition: HelperDefinition): Promise<HelperAgentChoice> => {
-    const choice = await chooseHelperAgent(definition, {
-      agents: await deps.agents(),
+  const choose = async (): Promise<HelperTargetChoice> => {
+    const choice = await chooseHelperTarget({
       cliStatus: deps.cliStatus,
+      smallModel: deps.smallModel,
       runtime: deps.runtime,
       cliName: deps.cliName,
       localOnly: deps.localOnly(),
-      ...(deps.plainProblem !== undefined && { plainProblem: deps.plainProblem }),
     });
     return choice.ok ? choice : { ...choice, problem: clean(choice.problem, 400) };
   };
 
   return {
     async list() {
-      return Promise.all(
-        deps.definitions.map(async (definition): Promise<HelperSummary> => {
-          const choice = await choose(definition);
-          const problem = deps.gatherers[definition.id] === undefined ? NOT_BUILT_IN : choice.ok ? undefined : choice.problem;
-          const { summary: agent } = choice;
+      // One pick for every helper. It shows even with the switch off, so the person sees what a click would use.
+      const choice = await choose();
+      const enabled = deps.enabled();
+      return {
+        enabled,
+        ...(choice.ok && { pick: choice.summary }),
+        helpers: deps.definitions.map((definition) => {
+          const problem = deps.gatherers[definition.id] === undefined ? NOT_BUILT_IN : !enabled ? HELPER_OFF : choice.ok ? undefined : choice.problem;
           return {
             helperId: definition.id,
             name: definition.name,
             version: definition.version,
+            where: definition.where,
+            about: definition.about,
             available: problem === undefined,
             ...(problem !== undefined && { problem }),
-            ...(agent !== undefined && { agent }),
+            ...(choice.ok && { agent: choice.summary }),
             sends: inputLabels(definition),
           };
         }),
-      );
+      };
     },
 
-    async prepare(request, cloud) {
+    async prepare(request, acceptedCli) {
       const refuse = (code: CommandErrorCode, message: string) => err<HelperCommandError>({ code, message });
       const definition = findHelper(deps.definitions, request.helperId);
       if (definition === undefined || deps.gatherers[definition.id] === undefined) return refuse("helper_unavailable", NOT_BUILT_IN);
-      const choice = await choose(definition);
+      if (!deps.enabled()) return refuse("helper_unavailable", HELPER_OFF);
+      const choice = await choose();
       if (!choice.ok) return refuse("helper_unavailable", choice.problem);
-      if (choice.summary.runsOn === "cloud" && cloud !== "accepted") {
-        return refuse("cloud_not_accepted", helperDisclosure(inputLabels(definition), deps.cliName(choice.agent.cliId), choice.agent.model));
+      if (choice.summary.runsOn === "cloud" && acceptedCli !== choice.summary.cliId) {
+        return refuse("cloud_not_accepted", helperDisclosure(inputLabels(definition), choice.summary.name, choice.summary.model));
       }
-      return ok({ definition, request, agent: choice.summary, target: choice.agent, runtime: choice.runtime });
+      return ok({ definition, request, agent: choice.summary, runtime: choice.runtime });
     },
 
     async run(prepared, hooks, signal) {
-      const { definition, request, target, runtime } = prepared;
+      const { definition, request, agent: target, runtime } = prepared;
       let included: { name: string; bytes: number }[] = [];
       let sentToCloud = false;
       const tries: { attempt: number; end: Extract<AgentCallEvent, { type: "end" }>; guard: GuardReport }[] = [];
@@ -221,7 +229,7 @@ export function createHelperRunner(deps: HelperRunnerDeps): HelperRunner {
         record: {
           helperId: definition.id,
           helperVersion: definition.version,
-          target: { agentId: target.id, cliId: target.cliId, model: target.model },
+          target: { cliId: target.cliId, model: target.model },
           sentToCloud,
           inputs: included,
           tries,
@@ -245,7 +253,7 @@ export function createHelperRunner(deps: HelperRunnerDeps): HelperRunner {
             instructions: definition.instructions,
             answerExample: definition.example,
             inputs: inputs.map((input) => ({ name: input.name, text: input.text ?? "", maxBytes: input.maxBytes })),
-            agent: { id: target.id, cliId: target.cliId, role: target.role },
+            cliId: target.cliId,
             localOnly: deps.localOnly(),
             ...(note !== undefined && { retryNote: note }),
           });
@@ -276,7 +284,7 @@ export function createHelperRunner(deps: HelperRunnerDeps): HelperRunner {
             active--;
           }
 
-          const usage = callUsage({ callId: CallIdSchema.parse(newId("call", call.startedAt)), stepId: StepIdSchema.parse(definition.id), attempt, agentId: target.id, cliId: target.cliId, model: target.model, call });
+          const usage = callUsage({ callId: CallIdSchema.parse(newId("call", call.startedAt)), stepId: StepIdSchema.parse(definition.id), attempt, agentId: USAGE_AGENT, cliId: target.cliId, model: target.model, call });
           tokens = addTokens(tokens ?? NO_TOKENS, call.end.usage);
           cost = cost !== undefined && call.end.costUsd !== undefined ? cost + call.end.costUsd : undefined;
           const { error: endError, ...endRest } = call.end;

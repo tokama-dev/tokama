@@ -99,6 +99,8 @@ export type RepoDialogProps = {
   readonly onPickAnother?: () => void;
   /** From the line that says no AI CLI is ready: closes this dialog and opens the Get started list. */
   readonly onOpenGetStarted?: () => void;
+  /** From the line that says AI suggestions are off: closes this dialog and opens Settings > AI CLIs on the AI suggestions box. */
+  readonly onOpenAiSuggestions?: () => void;
   /** Edit: the cursor starts in the setup command instead of the base branch (from a failed setup's "Edit the setup command…"). */
   readonly focusSetup?: boolean;
 } & (
@@ -123,7 +125,7 @@ function size(bytes: number): string {
 
 const plural = (count: number, word: string) => `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 
-export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother, onOpenGetStarted, focusSetup = false }: RepoDialogProps) {
+export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother, onOpenGetStarted, onOpenAiSuggestions, focusSetup = false }: RepoDialogProps) {
   const titleId = useId();
   const editing = repo !== undefined;
   const [loaded, setLoaded] = useState<Loaded | undefined>(undefined);
@@ -445,6 +447,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
             baseBranch={baseBranch}
             editing={editing}
             onOpenGetStarted={onOpenGetStarted}
+            onOpenAiSuggestions={onOpenAiSuggestions}
           />
         ) : undefined
       }
@@ -465,7 +468,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
           {suggestion?.fallbackFromPackage === true && <span className="rd-dim">{TEXT.fromPackageMain(fallback.replace(/^node --check /, ""))}</span>}
         </p>
       )}
-      {suggestInBox && <SuggestInBox h={helpers} onOpenGetStarted={onOpenGetStarted} />}
+      {suggestInBox && <SuggestInBox h={helpers} onOpenGetStarted={onOpenGetStarted} onOpenAiSuggestions={onOpenAiSuggestions} />}
     </div>
   );
 

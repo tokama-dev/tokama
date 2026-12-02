@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { SAMPLE_SLOW_MS, SampleHelpers } from "./helpers.js";
 
 const start = (helpers: SampleHelpers, folder: string, cloud = true) => {
-  const reply = helpers.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: `/work/${folder}` } }, ...(cloud && { cloud: "accepted" as const }) });
+  const reply = helpers.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: `/work/${folder}` } }, ...(cloud && { cloud: { accepted: "claude-code" as const } }) });
   if (!reply.ok) throw new Error(reply.error.message);
   return (reply.value as { runId: string }).runId;
 };

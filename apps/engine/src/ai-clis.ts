@@ -88,6 +88,17 @@ export function modelLists(runner: ProcessRunner): ModelsOf {
   };
 }
 
+/**
+ * The model a helper runs on for one CLI: its small ("light") model. Without one in its list, Claude
+ * Code's is `haiku` and any other CLI's is the model it offers first; undefined when there is none.
+ */
+export async function helperModel(adapter: AiCliAdapter, input: Pick<AiClisInput, "clis" | "env" | "models">): Promise<string | undefined> {
+  const health = input.clis.find((cli) => cli.cliId === adapter.id);
+  const models = await input.models(adapter, health, findOnPath(adapter.launch().command, input.env));
+  if ("problem" in models) return adapter.id === "claude-code" ? "haiku" : undefined;
+  return models.tiers.light ?? (adapter.id === "claude-code" ? "haiku" : models.defaultModel);
+}
+
 async function supportedRow(adapter: AiCliAdapter, input: AiClisInput): Promise<AiCli> {
   const launch = adapter.launch();
   const health = input.clis.find((cli) => cli.cliId === adapter.id);

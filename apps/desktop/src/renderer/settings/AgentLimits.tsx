@@ -2,8 +2,7 @@
 // engine, to the agent's personal file; the page never writes a file itself. Codex CLI cannot turn
 // its shell off, so that switch shows On and is locked there, and an agent whose file says
 // shell: false and whose tool is Codex CLI shows a warning (it runs with the shell on). An agent a
-// repo shares, one on a local model, or the Helper (its calls always run read-only), shows both
-// switches locked. Engine text is rendered as
+// repo shares, or one on a local model, shows both switches locked. Engine text is rendered as
 // React text only.
 import type { AgentDetail } from "@tokama/core";
 import { useEffect, useState } from "react";
@@ -22,7 +21,6 @@ const TEXT = {
   shellOffReads: "Only reads files in the worktree. Checks still run after the step.",
   shared: (repo: string) => `Shared in ${repo}. Tokama never changes files in a repo: set shell and web in the agent file there.`,
   local: "This agent runs a local model. Change shell and web in the agent file, in your own editor.",
-  helper: "Helpers always run read-only.",
   saved: "Saved.",
   savedCopy: (builtIn: string) => `Saved as your own copy. The built-in ${builtIn} is unchanged.`,
   later: "The change counts for steps that start after it.",
@@ -51,8 +49,7 @@ export function AgentLimits({ bridge, agent, onChanged, onBusy, blocked }: Agent
   const shared = agent.owner.kind === "repo";
   const local = agent.drivenBy !== undefined || agent.cliId === "ollama";
   const codex = agent.cliId === "codex-cli";
-  const helper = agent.id === "helper";
-  const locked = shared || local || helper;
+  const locked = shared || local;
 
   const flip = async (key: "shell" | "web"): Promise<void> => {
     if (busy || blocked || locked || (key === "shell" && codex)) return;
@@ -88,7 +85,7 @@ export function AgentLimits({ bridge, agent, onChanged, onBusy, blocked }: Agent
             <StatusMark status={markOf("warning")} className="symbol" /> {CODEX_SHELL_WARNING}
           </p>
         )}
-        {!shellOn && !codex && !helper && <p className="agent-help">{agent.limits.edit ? TEXT.shellOffEdits : TEXT.shellOffReads}</p>}
+        {!shellOn && !codex && <p className="agent-help">{agent.limits.edit ? TEXT.shellOffEdits : TEXT.shellOffReads}</p>}
       </div>
       <div className="agent-field">
         <h3 className="agent-field-label">{TEXT.web}</h3>
@@ -96,7 +93,6 @@ export function AgentLimits({ bridge, agent, onChanged, onBusy, blocked }: Agent
       </div>
       {agent.owner.kind === "repo" && <p className="agent-help">{TEXT.shared(agent.owner.repoId)}</p>}
       {local && <p className="agent-help">{TEXT.local}</p>}
-      {helper && !shared && !local && <p className="agent-help">{TEXT.helper}</p>}
       {saved !== undefined && (
         <p role="status" className="agent-saved">
           <StatusMark status={markOf("passed")} className="symbol" /> {saved} {TEXT.later}

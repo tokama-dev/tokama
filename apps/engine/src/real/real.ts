@@ -47,7 +47,6 @@ import {
   err,
   type Git,
   ItemStore,
-  loadAgents,
   ok,
   type ProcessRunner,
   type ProcessTable,
@@ -77,7 +76,7 @@ import {
 import type { MemoryItemStore } from "../store.js";
 import { agentsFor, type Config, findWorkflow, loadConfig, resolveAgent, startProblem, stepProblems, toolProblems, toSetup } from "./config.js";
 import { cachedChecks, type HealthChecks } from "./health.js";
-import { cliName, cliReadiness } from "./clis.js";
+import { cliName, cliReadiness, cliState } from "./clis.js";
 import { HelperRuns } from "./helpers.js";
 import { type Suggestion, suggestFrom } from "./suggest.js";
 import { CheckTrials } from "./trials.js";
@@ -96,7 +95,7 @@ export interface RealEngineOptions {
   /** How long the answer of the health checks is reused. Default 5 s; the UI flow tests set 0 so a click on Check again runs them. */
   readonly checksMaxAgeMs?: number;
   /** The runtime for an agent. Default: Claude Code for claude-code agents, none for others. */
-  readonly runtime?: (agent: Agent) => AgentRuntime | undefined;
+  readonly runtime?: (agent: Pick<Agent, "cliId">) => AgentRuntime | undefined;
   /** Whether the agents of a CLI load the person's own setup; read at each agent call. Default: never. Not used with a `runtime`. */
   readonly ownSetup?: (cliId: AiCliId) => boolean;
   /** The extra environment variables the agents of a CLI get, with their values; read at each agent call. Default: none. Not used with a `runtime`. */
@@ -118,6 +117,10 @@ export interface RealEngineOptions {
   readonly onAgentCall?: RunLoopDeps["onAgentCall"];
   /** Where helper runs send their events: `helper_run_updated` and `usage_changed`. Default: nowhere. */
   readonly emit?: (event: EngineEvent) => void;
+  /** The switch "AI suggestions", read for every helper question. Default: always on. */
+  readonly aiSuggestions?: () => boolean;
+  /** The model a helper runs on for a CLI, given the CLIs' health. Default: `haiku` on Claude Code, none for another CLI. */
+  readonly smallModel?: (cliId: AiCliId, clis: readonly CliHealth[]) => Promise<string | undefined>;
   /** The helpers this engine offers and how it collects their inputs. Default: the built-in list, with the repo gatherer. */
   readonly helpers?: { readonly definitions: readonly HelperDefinition[]; readonly gatherers: Readonly<Partial<Record<HelperId, HelperGatherer>>> };
 }
@@ -211,13 +214,20 @@ export class RealEngine {
         clock: options.clock,
         definitions: helpers.definitions,
         gatherers: helpers.gatherers,
-        agents: () => loadAgents({ tokamaHome: home }),
-        cliStatus: async (cliId) => cliReadiness(cliId, (await this.health.get()).clis),
+        enabled: options.aiSuggestions ?? (() => true),
+        cliStatus: async (cliId) => {
+          const { clis } = await this.health.get();
+          const status = cliReadiness(cliId, clis);
+          // A helper on Codex CLI runs in its sandbox: a Codex whose check found a problem (too old, sandbox not working) is not ready for it.
+          const health = clis.find((entry) => entry.cliId === cliId);
+          if (status.ready && cliId === "codex-cli" && cliState(health) !== "ready") return { ready: false, problem: health?.message ?? `${cliName(cliId)} is not ready.` };
+          return status;
+        },
+        smallModel: async (cliId) => (options.smallModel === undefined ? (cliId === "claude-code" ? "haiku" : undefined) : options.smallModel(cliId, (await this.health.get()).clis)),
         cliName: (cliId) => cliName(cliId),
         runtime,
         // Local-only mode is not built yet; the helper checks it for every call from the day it is.
         localOnly: () => false,
-        plainProblem: (agent, call) => (call.plain ? aiCliAdapters.find((adapter) => adapter.id === agent.cliId)?.plainProblem : undefined),
         scratchDir: join(home, HELPER_FOLDER),
         // Longest first is scrubPaths' own job: the helper folder, the Tokama home and the user's home, each in both forms.
         folders: [...homes.map((path) => [join(path, HELPER_FOLDER), "~/.tokama/helper-scratch"] as const), ...homes.map((path) => [path, "~/.tokama"] as const), ...forms(homedir()).map((path) => [path, "~"] as const)],
@@ -479,7 +489,7 @@ export class RealEngine {
 }
 
 /** The runtime of the adapter for the CLI the agent runs on, made once per CLI. Keyed on where the agent runs, never on the CLI that drives a local model. */
-export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, ownSetup: (cliId: AiCliId) => boolean = () => false, extraEnv: (cliId: AiCliId) => Readonly<Record<string, string>> = () => ({})): (agent: Agent) => AgentRuntime | undefined {
+export function defaultRuntime(runner: ProcessRunner, tokamaHome: string, engineDir?: string, list: readonly AiCliAdapter[] = aiCliAdapters, ownSetup: (cliId: AiCliId) => boolean = () => false, extraEnv: (cliId: AiCliId) => Readonly<Record<string, string>> = () => ({})): (agent: Pick<Agent, "cliId">) => AgentRuntime | undefined {
   const runtimes = new Map<AiCliId, AgentRuntime>();
   return (agent) => {
     const adapter = list.find((candidate) => candidate.id === agent.cliId);

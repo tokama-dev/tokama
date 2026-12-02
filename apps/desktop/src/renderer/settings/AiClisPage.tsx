@@ -7,6 +7,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { argLine, OWN_SETUP_BLOCK, OWN_SETUP_OFF, ownSetupCost, PERMISSION_VARIANTS, permissionRows, stateLine, stateWords } from "./aiClisText.js";
 import { AiCliExtraEnv } from "./AiCliExtraEnv.js";
+import { AiSuggestionsBox } from "./AiSuggestionsBox.js";
 import { useAiClis } from "./useAiClis.js";
 import { INSTALL_LINKS } from "../tools.js";
 import { BackendMark } from "../ui/agent.js";
@@ -74,9 +75,12 @@ export interface AiClisPageProps {
   readonly bridge: TokamaBridge;
   readonly connection: ConnectionState;
   readonly setup: Setup | undefined;
+  /** Opened from a greyed "with AI" button: scroll to the AI suggestions box and focus its switch. */
+  readonly focusSuggestions?: boolean;
+  readonly onOpenPrivacy?: (() => void) | undefined;
 }
 
-export function AiClisPage({ bridge, connection, setup }: AiClisPageProps) {
+export function AiClisPage({ bridge, connection, setup, focusSuggestions = false, onOpenPrivacy }: AiClisPageProps) {
   const { state, reload } = useAiClis(bridge, connection, setup);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -121,6 +125,7 @@ export function AiClisPage({ bridge, connection, setup }: AiClisPageProps) {
             <Detail bridge={bridge} cli={selected} checking={state.status === "loaded" && state.checking} onCheck={reload} />
           </>
         )}
+        <AiSuggestionsBox bridge={bridge} connection={connection} focusSwitch={focusSuggestions} onOpenPrivacy={onOpenPrivacy} />
       </div>
     </section>
   );
@@ -191,11 +196,12 @@ type Can = { readonly mark: "passed" | "unknown"; readonly text: string };
 const IN_TOKAMA: Readonly<Partial<Record<AiCliId, readonly Can[]>>> = {
   "claude-code": [
     { mark: "passed", text: "Runs steps: reads, edits, runs commands, web" },
-    { mark: "passed", text: "Runs helpers (plain call: no tools, none of your setup)" },
+    { mark: "passed", text: "Runs AI suggestions: Suggest with AI in Add repo (plain call: no tools, none of your setup)" },
   ],
   "codex-cli": [
     { mark: "passed", text: "Runs steps: reads, edits, runs commands, web" },
-    { mark: "unknown", text: "Not yet: helpers (Suggest with AI), plan limits in Insights" },
+    { mark: "passed", text: "Runs AI suggestions: Suggest with AI in Add repo (read-only sandbox, network off, your config and rules not loaded; your own ~/.codex/AGENTS.md can still be read)" },
+    { mark: "unknown", text: "Not yet: plan limits in Insights" },
   ],
 };
 

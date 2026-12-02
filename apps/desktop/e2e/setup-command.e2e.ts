@@ -180,7 +180,7 @@ flow(
     // With the field empty, the answer's setup row says Use as setup; with another command, Replace setup.
     await failed.getByRole("button", { name: "Close the results" }).click();
     await setupOf(add).fill("");
-    await add.getByRole("button", { name: "Suggest with AI" }).click();
+    await add.getByRole("button", { name: "Suggest with AI", exact: true }).click();
     await add.getByRole("button", { name: "Send and suggest" }).click();
     const card = add.getByRole("region", { name: "Suggested checks" });
     await card.waitFor();

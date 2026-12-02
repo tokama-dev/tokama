@@ -1,0 +1,47 @@
+/* The "?" beside a control and a list row with a tooltip (ui/HelpTip.tsx). */
+
+.help-tip {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 32 px to click, a 20 px mark to look at. */
+.help-tip-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: help;
+}
+
+.help-tip-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  font-size: var(--text-sm);
+}
+
+.help-tip-button:hover .help-tip-mark,
+.help-tip-button[aria-expanded="true"] .help-tip-mark {
+  color: var(--text);
+}
+
+.help-tip-text {
+  max-width: 320px;
+  padding: var(--space-10) var(--space-12);
+  line-height: 1.4;
+}
+
+.tip-row {
+  list-style: none;
+}

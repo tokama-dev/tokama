@@ -911,7 +911,8 @@ describe("the tool of each step", () => {
     const { client } = await engine(scripted([{ writes: {} }]));
     const refused = (command: CommandInput) => client.command(command).then((reply) => (reply.ok ? "done" : `${reply.error.code}: ${reply.error.message}`));
     expect(await refused({ type: "set_agent_tool", agentId: "nobody", cliId: "codex-cli", model: "gpt-6.2-sol" })).toMatch(/^invalid_request: No agent has the id nobody/);
-    expect(await refused({ type: "set_agent_tool", agentId: "helper", cliId: "codex-cli", model: "gpt-6.2-sol" })).toMatch(/^invalid_request: Helpers can't run on Codex CLI yet/);
+    // There is no Helper agent any more.
+    expect(await refused({ type: "set_agent_tool", agentId: "helper", cliId: "codex-cli", model: "gpt-6.2-sol" })).toMatch(/^invalid_request: No agent has the id helper/);
     expect(await refused({ type: "set_agent_tool", agentId: "builder", cliId: "ollama", model: "qwen3" })).toMatch(/^invalid_request: Tokama cannot run agents on ollama yet/);
     expect(await refused({ type: "reset_agent", agentId: "builder" })).toMatch(/^invalid_request: The agent builder already uses the built-in/);
     expect(existsSync(join(home, "agents"))).toBe(false);

@@ -19,7 +19,7 @@ export {
   type PreparedCheckTrial,
 } from "./check-trial.js";
 export { summarizeOutput, withoutHeadlineBlock } from "./summary.js";
-export { chooseHelperAgent, HELPER_LOCAL_ONLY, HELPER_NO_CLI, HELPER_TARGETS, type CliStatus, type HelperAgentChoice, type HelperAgentDeps } from "./helper-agent.js";
+export { chooseHelperTarget, HELPER_CLIS, HELPER_LOCAL_ONLY, HELPER_NO_CLI, HELPER_OFF, type CliStatus, type HelperTargetChoice, type HelperTargetDeps } from "./helper-target.js";
 export {
   cleanCliText,
   createHelperRunner,

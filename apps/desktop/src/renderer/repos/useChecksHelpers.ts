@@ -71,6 +71,7 @@ export function useChecksHelpers({ bridge, path, baseBranch, checks, setup: setu
   const setup = setupText(setupField);
   const [summary, setSummary] = useState<HelperSummary | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
+  const [enabled, setEnabled] = useState(true);
   // The AI tools the user already agreed to send to, remembered by the app.
   const [consent, setConsent] = useState<readonly AiCliId[]>([]);
   const [suggest, setSuggest] = useState<SuggestState>({ kind: "idle" });
@@ -88,16 +89,28 @@ export function useChecksHelpers({ bridge, path, baseBranch, checks, setup: setu
   const closed = useRef(false);
   const lines = checkLines(checks);
 
+  // The switch "AI suggestions" is read with the list, and again when the engine says the setup changed (the switch was flipped).
+  const [reads, setReads] = useState(0);
+  useEffect(() => bridge.onEvent(({ event }) => event.type === "setup_changed" && setReads((count) => count + 1)), [bridge]);
   useEffect(() => {
     let live = true;
     void bridge
       .query({ type: "helpers" })
       .then((reply) => {
         if (!live) return;
-        if (reply.ok) setSummary(reply.data.helpers.find((helper) => helper.helperId === "suggest-checks"));
+        if (reply.ok) {
+          setSummary(reply.data.helpers.find((helper) => helper.helperId === "suggest-checks"));
+          setEnabled(reply.data.enabled);
+        }
         setLoaded(true);
       })
       .catch(() => live && setLoaded(true));
+    return () => {
+      live = false;
+    };
+  }, [bridge, reads]);
+  useEffect(() => {
+    let live = true;
     void bridge
       .getDesktopState()
       .then((state) => live && setConsent((now) => mergeTools(now, state.helperConsent ?? [])))
@@ -189,19 +202,26 @@ export function useChecksHelpers({ bridge, path, baseBranch, checks, setup: setu
 
   const send = async () => {
     if (path === undefined) return;
-    const cloud = summary?.agent?.runsOn === "cloud";
+    // The OK names the tool the screen showed; the engine refuses it when its pick is another tool by now.
+    const shown = summary?.agent;
+    const cloud = shown?.runsOn === "cloud" ? shown.cliId : undefined;
     setSuggest({ kind: "running", since: Date.now(), phase: "gathering" });
     startingRun.current = true;
     const mine = { stop: false };
     pendingRun.current = mine;
     earlyRun.current.clear();
     const reply = await bridge
-      .command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path } }, ...(cloud ? { cloud: "accepted" as const } : {}) })
+      .command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path } }, ...(cloud !== undefined ? { cloud: { accepted: cloud } } : {}) })
       .catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
     startingRun.current = false;
     if (pendingRun.current === mine) pendingRun.current = undefined;
     // Stop already ended the line, and a closed dialog has none: either way only the run itself is left to cancel.
     const gone = closed.current || mine.stop;
+    if (!reply.ok && reply.error.code === "cloud_not_accepted" && !gone) {
+      // The pick moved to another tool since the list was read: read it again and ask for that tool.
+      setReads((count) => count + 1);
+      return setSuggest({ kind: "consent" });
+    }
     if (!reply.ok) return gone ? undefined : setSuggest({ kind: "failed", failure: failureOf(reply.error) });
     if (gone) return void bridge.command({ type: "cancel_helper", runId: reply.data.runId }).catch(() => undefined);
     runId.current = reply.data.runId;
@@ -259,7 +279,7 @@ export function useChecksHelpers({ bridge, path, baseBranch, checks, setup: setu
   const tool = summary?.agent?.cliId;
   return {
     summary,
-    availability: path === undefined ? undefined : availability(summary),
+    availability: path === undefined ? undefined : availability(summary, enabled),
     loaded,
     suggest,
     trial,

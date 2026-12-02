@@ -29,7 +29,7 @@ export interface AgentEditOptions {
   /** Tokama's home folder (`~/.tokama`). */
   readonly tokamaHome: string;
   /** The AI CLIs this build can run, for the CLI to pick and what each cannot run. */
-  readonly adapters: readonly Pick<AiCliAdapter, "id" | "name" | "plainProblem">[];
+  readonly adapters: readonly Pick<AiCliAdapter, "id" | "name">[];
 }
 
 export interface SetAgentToolInput {
@@ -139,8 +139,6 @@ export async function setAgentTool(options: AgentEditOptions, input: SetAgentToo
   if (!found.ok) return found;
   const { agent } = found.value;
   if (agent.cliId === "ollama" || agent.drivenBy !== undefined) return invalid(`The agent ${id} runs a local model (ollama). Change its file by hand: ${sourceOf(id)}.`);
-  const plain = id === "helper" ? adapter.plainProblem : undefined;
-  if (plain !== undefined) return invalid(plain);
 
   const text = withTool(found.value.text, input.cliId, model);
   if (text === undefined) return invalid(`${sourceOf(id)} has no plain "runs_on: ..." and "model: ..." lines, so Tokama can't change it. Change the file by hand.`);

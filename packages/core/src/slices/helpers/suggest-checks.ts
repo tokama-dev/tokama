@@ -3,7 +3,7 @@
 // steer the agent, so the answer must pass `check` before anyone sees it, and a command only runs
 // when a person clicks it.
 import { posixSh, simpleCommandProblem } from "../../kernel/command-policy/index.js";
-import type { AgentId, HelperResult } from "../../kernel/schemas/index.js";
+import type { HelperResult } from "../../kernel/schemas/index.js";
 import type { HelperDefinition } from "./definition.js";
 
 /** Commands that are never a check. A speed bump for a steered answer, not a boundary: a person still reads the command before it runs. */
@@ -73,7 +73,8 @@ export const suggestChecks: HelperDefinition = {
   name: "Suggest checks",
   inputs: ["repo-file-names", "repo-build-files"],
   maxTimeMs: 90_000,
-  agentId: "helper" as AgentId,
+  where: "in Add repo",
+  about: "Proposes up to four check commands from the folder's file names and build files. Sends those names and files to your AI tool; asks you before the first send.",
   instructions: INSTRUCTIONS,
   example: { checks: [{ command: "pnpm test", why: "Runs the unit tests.", minutes: 5 }], setup: { command: "pnpm install --frozen-lockfile", why: "Installs the packages pnpm-lock.yaml lists.", minutes: 1 }, note: "Found from package.json scripts." },
   check: checksProblem,

@@ -1,6 +1,6 @@
 // What the person chose per AI CLI, kept in `ai-cli-settings.json` in Tokama's home: the switch
 // "Use my own setup" (off unless the file says on) and the extra environment variables the CLI's
-// agents get. Each choice is saved at once and read at each agent call, so it counts from the next
+// agents get, and the switch "AI suggestions" (on unless the file says off). Each choice is saved at once and read at each agent call, so it counts from the next
 // step on. Without a file (sample mode) the choices live in memory.
 import { type AiCliEnvVar, AiCliEnvVarSchema, type AiCliId, AiCliIdSchema, err, MAX_EXTRA_ENV, ok, readTextFile, refusedEnvName, replaceTextSync, type Result } from "@tokama/core";
 
@@ -16,9 +16,11 @@ interface State {
   readonly on: ReadonlySet<AiCliId>;
   /** The extra variables per CLI; a CLI without any is absent. */
   readonly env: ReadonlyMap<AiCliId, readonly AiCliEnvVar[]>;
+  /** The switch "AI suggestions" for every helper: on unless the file says off. */
+  readonly aiSuggestions: boolean;
 }
 
-const EMPTY: State = { on: new Set(), env: new Map() };
+const EMPTY: State = { on: new Set(), env: new Map(), aiSuggestions: true };
 
 /** The choices a file keeps; a CLI id or an entry that does not fit is left out, never the whole file. */
 const parse = (text: string): State | undefined => {
@@ -28,7 +30,7 @@ const parse = (text: string): State | undefined => {
     const format = (data as { format?: unknown }).format;
     // Format 1 listed the switches that were off and the default was on: its switches count as never set, so off. Its variables stay.
     if (format !== 1 && format !== FORMAT) return undefined;
-    const { ownSetup, env } = data as { ownSetup?: unknown; env?: unknown };
+    const { ownSetup, env, aiSuggestions } = data as { ownSetup?: unknown; env?: unknown; aiSuggestions?: unknown };
     const on = new Set<AiCliId>();
     if (format === FORMAT && typeof ownSetup === "object" && ownSetup !== null) {
       for (const [key, value] of Object.entries(ownSetup)) {
@@ -52,7 +54,7 @@ const parse = (text: string): State | undefined => {
         if (kept.length > 0) vars.set(id.data, kept.slice(0, MAX_EXTRA_ENV));
       }
     }
-    return { on, env: vars };
+    return { on, env: vars, aiSuggestions: aiSuggestions !== false };
   } catch {
     return undefined;
   }
@@ -95,7 +97,17 @@ export class AiCliSettings {
     const on = new Set(this.state.on);
     if (value) on.add(cliId);
     else on.delete(cliId);
-    return this.change({ on, env: this.state.env });
+    return this.change({ ...this.state, on });
+  }
+
+  /** Whether helpers may run: the switch "AI suggestions". On unless the person turned it off. */
+  aiSuggestions(): boolean {
+    return this.state.aiSuggestions;
+  }
+
+  /** Sets and saves the switch. When the file cannot be written the value stays as it was. */
+  setAiSuggestions(value: boolean): Result<void, string> {
+    return this.change({ ...this.state, aiSuggestions: value });
   }
 
   /** Replaces and saves the CLI's extra variables. When the file cannot be written the list stays as it was. */
@@ -103,7 +115,7 @@ export class AiCliSettings {
     const env = new Map(this.state.env);
     if (vars.length === 0) env.delete(cliId);
     else env.set(cliId, vars);
-    return this.change({ on: this.state.on, env });
+    return this.change({ ...this.state, env });
   }
 
   /** Writes the whole state: a setting never drops another. */
@@ -111,7 +123,7 @@ export class AiCliSettings {
     if (this.file !== undefined) {
       const ownSetup = Object.fromEntries(AiCliIdSchema.options.filter((id) => next.on.has(id)).map((id) => [id, true]));
       const env = Object.fromEntries(AiCliIdSchema.options.flatMap((id) => (next.env.has(id) ? [[id, next.env.get(id)]] : [])));
-      const text = `${JSON.stringify({ format: FORMAT, ownSetup, ...(Object.keys(env).length > 0 && { env }) }, null, 2)}\n`;
+      const text = `${JSON.stringify({ format: FORMAT, ownSetup, ...(Object.keys(env).length > 0 && { env }), ...(!next.aiSuggestions && { aiSuggestions: false }) }, null, 2)}\n`;
       // A file the next start refuses to read would drop every setting: never write one.
       if (Buffer.byteLength(text) > MAX_BYTES) return err("the settings would be too large; shorten the values");
       const written = replaceTextSync(this.file, text);

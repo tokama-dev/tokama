@@ -76,6 +76,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   const [settingsPage, setSettingsPage] = useState<SettingsPage | undefined>(undefined);
   // The agent Settings selects on its Agents page: the one an agent tooltip linked to.
   const [settingsAgent, setSettingsAgent] = useState<AgentTarget | undefined>(undefined);
+  // Settings opens on the AI suggestions box with its switch focused: set by the repo dialog's link, cleared when Settings closes.
+  const [focusAiSuggestions, setFocusAiSuggestions] = useState(false);
   const openAgent = useCallback((target: AgentTarget) => {
     setSettingsPage("agents");
     setSettingsAgent(target);
@@ -473,6 +475,15 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     setEditingRepo(undefined);
     openHelp.current();
   };
+  // The repo dialog's "AI suggestions are off" link: the dialog closes and Settings opens on the AI suggestions box, with its switch focused.
+  const openAiSuggestions = () => {
+    setAddingRepo(undefined);
+    setEditingRepo(undefined);
+    setSettingsPage("ai-clis");
+    setSettingsAgent(undefined);
+    setFocusAiSuggestions(true);
+    setPage("settings");
+  };
   const removeRepo = async (repoId: string) => {
     const reply = await bridge.command({ type: "remove_repo", repoId });
     return reply.ok ? undefined : reply.error.message;
@@ -514,7 +525,10 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   if (page === "settings") {
     return (
       <div className="shell">
-        <Settings key={settingsPage} bridge={bridge} connection={connection} setup={setup} onBack={() => setPage("board")} {...(settingsPage !== undefined && { initialPage: settingsPage })} {...(settingsAgent !== undefined && { initialAgent: settingsAgent })} onOpenAbout={() => setPage("about")} onOpenInsights={() => openInsights()} onOpenGetStarted={openGetStarted} onReviewSharing={sharing.reopen} />
+        <Settings key={settingsPage} bridge={bridge} connection={connection} setup={setup} onBack={() => {
+          setFocusAiSuggestions(false);
+          setPage("board");
+        }} focusAiSuggestions={focusAiSuggestions} {...(settingsPage !== undefined && { initialPage: settingsPage })} {...(settingsAgent !== undefined && { initialAgent: settingsAgent })} onOpenAbout={() => setPage("about")} onOpenInsights={() => openInsights()} onOpenGetStarted={openGetStarted} onReviewSharing={sharing.reopen} />
         {crashPrompt}
         {sharingNodes}
       </div>
@@ -705,12 +719,13 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
             void pickRepoFolder();
           }}
           onOpenGetStarted={openGetStarted}
+          onOpenAiSuggestions={openAiSuggestions}
         />
       )}
       {crashPrompt}
       {sharingNodes}
       {setUpNote !== undefined && <RepoNote note={setUpNote} onStart={() => startIn({ kind: "repo", id: setUpNote.id })} onDismiss={() => setSetUpNote(undefined)} />}
-      {editedRepo !== undefined && <RepoDialog bridge={bridge} repo={editedRepo} onClose={() => setEditingRepo(undefined)} onOpenGetStarted={openGetStarted} />}
+      {editedRepo !== undefined && <RepoDialog bridge={bridge} repo={editedRepo} onClose={() => setEditingRepo(undefined)} onOpenGetStarted={openGetStarted} onOpenAiSuggestions={openAiSuggestions} />}
       {itemShown && (
         <ItemDrawer
           bridge={bridge}

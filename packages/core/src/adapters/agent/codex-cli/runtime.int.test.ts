@@ -267,11 +267,42 @@ describe("createCodexCliRuntime: calls", () => {
     });
   });
 
-  it("refuses a call that must answer from its prompt alone (a helper), before any check", SLOW, async () => {
-    let checked = false;
-    const rt = runtime(undefined, { sandboxCheck: async () => ((checked = true), { ok: true }) });
-    expect(endOf(await run(rt, request("read-only", { plain: true })))).toMatchObject({ outcome: "failed", error: "Helpers can't run on Codex CLI yet: it always gives the model a shell." });
-    expect(checked).toBe(false);
+  describe("a call that must answer from its prompt alone (a helper)", () => {
+    const plainRun = (extra: Partial<CodexCliOptions> = {}) => run(runtime(undefined, { ownSetup: () => true, extraEnv: () => ({ KUBECONFIG: "/opt/kube" }), ...extra }), request("echo", { plain: true, limits: { edit: true, shell: true, web: true } }));
+
+    it("runs in the read-only sandbox with the network off, whatever limits it asks for", SLOW, async () => {
+      const events = await plainRun();
+      expect(endOf(events).outcome).toBe("completed");
+      const { argv } = seenBy(events);
+      expect(argv).toContain('permissions.tokama.extends=":read-only"');
+      expect(argv).toContain("permissions.tokama.network.enabled=false");
+      expect(argv).toContain('web_search="disabled"');
+      expect(filesystemOf(argv)).not.toContain(":slash_tmp");
+    });
+
+    it("loads nothing of the person's setup, even with 'Use my own setup' on, and gets none of their variables", SLOW, async () => {
+      const events = await plainRun();
+      const { argv, env } = seenBy(events);
+      expect(argv).toEqual(expect.arrayContaining(["--ignore-user-config", "--ignore-rules"]));
+      expect(argv).toContain("project_doc_max_bytes=0");
+      expect(env).not.toContain("KUBECONFIG");
+      const started = events.find((event) => event.type === "started");
+      expect(started).toMatchObject({ ownSetup: false, access: { shell: true, web: false } });
+      expect(started).not.toHaveProperty("envNames");
+      expect(started).not.toMatchObject({ access: { shellForcedOn: true } });
+    });
+
+    it("checks the read-only sandbox, not the workspace one", SLOW, async () => {
+      const shells: boolean[] = [];
+      await run(runtime(undefined, { sandboxCheck: async (shell) => (shells.push(shell), { ok: true }) }), request("echo", { plain: true }));
+      expect(shells).toEqual([false]);
+    });
+
+    it("does not tell a failure to turn on 'Use my own setup': the call loads none", SLOW, async () => {
+      const end = endOf(await run(runtime(undefined, { ownSetup: () => false }), request("auth-failed", { plain: true })));
+      expect(end).toMatchObject({ outcome: "failed", errorKind: "auth" });
+      expect(end).not.toMatchObject({ error: expect.stringContaining("Use my own setup") });
+    });
   });
 
   it("classifies a failure by the CLI's words, and keeps what was used", SLOW, async () => {

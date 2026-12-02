@@ -31,10 +31,12 @@ flow("lists the built-in and personal agents, and a file that does not load with
   await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Agents" }).click();
   const rows = page.locator(".agents-list .agent-row");
   await rows.first().waitFor();
-  expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Analyst", "Architect", "Builder", "Helper", "Investigator", "Reviewer", "Scribe", "✕ brokentriager"]);
-  // Planning and review on the strong model, building and answering on the standard one, helpers on the light one.
-  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· sonnet", "· opus", "· sonnet", "· haiku no shell no web", "· opus", "· opus", "· sonnet", "agents/triager.md"]);
-  expect(await rows.locator(".agent-row-line img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(Array(7).fill("Claude Code"));
+  expect(await rows.locator(".agent-row-name").allInnerTexts()).toEqual(["Analyst", "Architect", "Builder", "Investigator", "Reviewer", "Scribe", "✕ brokentriager"]);
+  // No Helper: the small AI jobs are not an agent (they live in the AI suggestions box on Settings › AI CLIs).
+  expect(await page.locator(".agents-list").getByText("Helper", { exact: true }).count()).toBe(0);
+  // Planning and review on the strong model, building and answering on the standard one.
+  expect((await rows.locator(".agent-row-line").allInnerTexts()).map((text) => text.trim())).toEqual(["· sonnet", "· opus", "· sonnet", "· opus", "· opus", "· sonnet", "agents/triager.md"]);
+  expect(await rows.locator(".agent-row-line img").evaluateAll((imgs) => imgs.map((img) => img.getAttribute("alt")))).toEqual(Array(6).fill("Claude Code"));
 
   const detail = page.locator(".agent-detail");
   expect(await detail.getByRole("heading", { name: "Analyst", level: 2 }).count()).toBe(1);

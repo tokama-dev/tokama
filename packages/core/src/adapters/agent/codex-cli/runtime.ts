@@ -7,7 +7,7 @@ import { createProcessRunner, findCli, interruptTree, LINE_CUT_EXPLANATION, posi
 import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage } from "../../../kernel/schemas/index.js";
-import { buildArgs, DEFAULT_TOKAMA_HOME, PLAIN_PROBLEM } from "./args.js";
+import { buildArgs, DEFAULT_TOKAMA_HOME } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { checkCodexSandbox } from "./support.js";
@@ -98,12 +98,9 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         return;
       }
       const command = start.command;
-      const limits = request.limits ?? READ_ONLY;
-      // A call that must answer from its prompt alone (a helper) cannot be given a model without a shell.
-      if (request.plain === true) {
-        yield refused(PLAIN_PROBLEM);
-        return;
-      }
+      // A plain call (a helper) answers from its prompt alone: the read-only profile, no network, none of the person's setup.
+      const plain = request.plain === true;
+      const limits = plain ? READ_ONLY : (request.limits ?? READ_ONLY);
       // The version is read on every call: the runtime outlives updates and downgrades of the CLI.
       const read = await readCodexVersion({ command, runner, signal, cwd: request.cwd, ...(options.env !== undefined && { env: options.env }) });
       if (read.kind === "aborted") {
@@ -115,11 +112,11 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         yield refused(read.kind === "unknown" ? `${problem} (${read.why})` : problem, read.kind === "unknown" && read.missing ? "cli_missing" : undefined);
         return;
       }
-      // Codex always gives the model a shell: the workspace profile is the one to check.
-      const passKey = `${read.kind === "version" ? read.version : ""}`;
+      // Codex always gives the model a shell: the workspace profile is the one to check, and for a plain call the read-only one.
+      const passKey = `${read.kind === "version" ? read.version : ""}${plain ? "\0plain" : ""}`;
       if (!passed.has(passKey)) {
         // The stream never throws: a check that fails by throwing is a check that failed.
-        const support = await sandboxCheck(true, signal, request.cwd).catch((error: unknown): SandboxCheck => ({ ok: false, problem: `Tokama could not check Codex CLI's sandbox: ${String(error).slice(0, ERROR_CHARS)}` }));
+        const support = await sandboxCheck(!plain, signal, request.cwd).catch((error: unknown): SandboxCheck => ({ ok: false, problem: `Tokama could not check Codex CLI's sandbox: ${String(error).slice(0, ERROR_CHARS)}` }));
         if (signal.aborted) {
           yield aborted;
           return;
@@ -131,9 +128,10 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         passed.add(passKey);
       }
 
-      const ownSetup = options.ownSetup?.() ?? false;
+      // A plain call never loads the person's setup and gets none of their extra variables.
+      const ownSetup = plain ? false : (options.ownSetup?.() ?? false);
       // What Tokama sets itself wins over the person's extra variables.
-      const extra = options.extraEnv?.() ?? {};
+      const extra = plain ? {} : (options.extraEnv?.() ?? {});
       const extraNames = Object.keys(extra).filter((name) => name !== "TMPDIR" && options.env?.[name] === undefined);
       // Codex drops names with KEY, SECRET or TOKEN from its commands unless told to keep them; the call's environment holds only the allowlist and these extras.
       const keepSecretNames = extraNames.some((name) => /KEY|SECRET|TOKEN/i.test(name));
@@ -198,7 +196,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
           onSpawn: (spawned) => {
             pid = spawned;
             // Codex cannot take its shell away: with the shell off the agent still runs with it on.
-            events.push({ type: "started", pid: spawned, ownSetup, access: { shell: true, web: limits.web, ...(!limits.shell && { shellForcedOn: true as const }) }, ...(extraNames.length > 0 && { envNames: extraNames }) });
+            events.push({ type: "started", pid: spawned, ownSetup, access: { shell: true, web: limits.web, ...(!limits.shell && !plain && { shellForcedOn: true as const }) }, ...(extraNames.length > 0 && { envNames: extraNames }) });
             // An abort that came while the process started.
             if (signal.aborted) stopTree("abort");
           },
@@ -212,7 +210,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         })
         .then(
           (result) => {
-            const end = endEvent(result, parser, stderr.join("\n"), reason, timeoutMs, request.cwd, ownSetup);
+            const end = endEvent(result, parser, stderr.join("\n"), reason, timeoutMs, request.cwd, ownSetup, plain);
             return { ...end, ...sweepFields(result) };
           },
           (error: unknown) => failed(parser, `the call failed: ${String(error)}`, "crash"),
@@ -243,8 +241,10 @@ type EndEvent = Extract<AgentCallEvent, { type: "end" }>;
 const UPDATE_CODEX = `Update Codex CLI (for example with \`${UPDATE_COMMAND}\`), then try again.`;
 
 /** The call's end, marked when a line of its output was cut and the end does not already say so (the no-result failure does). */
-function endEvent(result: RunResult, parser: StreamParser, stderr: string, reason: StopReason | undefined, timeoutMs: number, cwd: string, ownSetup: boolean): EndEvent {
-  const end = withConfigNote(endOf(result, parser, stderr, reason, timeoutMs, cwd, ownSetup), ownSetup);
+function endEvent(result: RunResult, parser: StreamParser, stderr: string, reason: StopReason | undefined, timeoutMs: number, cwd: string, ownSetup: boolean, plain: boolean): EndEvent {
+  // A plain call loads no config of the person's, so no note about "Use my own setup" fits its failure.
+  const ended = endOf(result, parser, stderr, reason, timeoutMs, cwd, ownSetup);
+  const end = plain ? ended : withConfigNote(ended, ownSetup);
   return result.kind === "finished" && result.stdoutCut && !end.error?.includes(LINE_CUT_EXPLANATION) ? { ...end, outputCut: true } : end;
 }
 

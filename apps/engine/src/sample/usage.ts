@@ -326,7 +326,7 @@ export function sampleHelperCalls(now: number): HelperCallRow[] {
         callId: `call_5a3e1000-${hex(daysAgo, 4)}-7000-8000-${hex(n, 12)}` as AgentCallUsage["callId"],
         stepId: "suggest-checks" as AgentCallUsage["stepId"],
         attempt: 1,
-        agentId: "helper" as AgentCallUsage["agentId"],
+        agentId: "ai-suggestions" as AgentCallUsage["agentId"],
         cliId: "claude-code",
         model: HAIKU,
         outcome: "completed",

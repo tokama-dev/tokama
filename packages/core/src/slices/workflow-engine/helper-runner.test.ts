@@ -6,9 +6,8 @@ import { type ManualClock, manualClock } from "../../kernel/clock/index.js";
 import { READ_ONLY } from "../../kernel/ports/index.js";
 import { err, ok } from "../../kernel/result/index.js";
 import type { AgentCallEvent, AgentCallUsage, AiCliId, HelperRunPhase, HelperRunRequest } from "../../kernel/schemas/index.js";
-import { loadAgents } from "../config/index.js";
 import type { HelperDefinition } from "../helpers/index.js";
-import { HELPER_LOCAL_ONLY, HELPER_NO_CLI } from "./helper-agent.js";
+import { HELPER_LOCAL_ONLY, HELPER_NO_CLI, HELPER_OFF } from "./helper-target.js";
 import { HEADLINE_RULE } from "./headline.js";
 import { cleanCliText, createHelperRunner, type HelperGatherer, type HelperRunnerDeps, type HelperRunHooks, type PreparedHelperRun } from "./helper-runner.js";
 import { crashes, FAKE_PID, fakeRuntime, hangs, type Behavior, type FakeRuntime } from "./testing/fake-runtime.js";
@@ -55,14 +54,13 @@ interface Setup {
   cliStatus?: HelperRunnerDeps["cliStatus"];
   localOnly?: boolean;
   noRuntime?: boolean;
-  personal?: string;
+  /** The switch "AI suggestions". Default: on. */
+  enabled?: boolean;
+  /** The small model of each CLI. Default: haiku on Claude Code. */
+  small?: Partial<Record<AiCliId, string>>;
 }
 
 function setUp(setup: Setup = {}) {
-  if (setup.personal !== undefined) {
-    mkdirSync(join(home, "agents"), { recursive: true });
-    writeFileSync(join(home, "agents", "helper.md"), setup.personal);
-  }
   const runtime: FakeRuntime = fakeRuntime(setup.script ?? [answers()]);
   const gathered: unknown[] = [];
   const gather: HelperGatherer =
@@ -75,8 +73,9 @@ function setUp(setup: Setup = {}) {
     clock,
     definitions: setup.definitions ?? [testSuggestChecks],
     gatherers: { "suggest-checks": gather },
-    agents: () => loadAgents({ tokamaHome: home }),
+    enabled: () => setup.enabled !== false,
     cliStatus: setup.cliStatus ?? (async () => ({ ready: true })),
+    smallModel: async (cliId: AiCliId) => (setup.small ?? { "claude-code": "haiku" })[cliId],
     cliName: (cliId: AiCliId) => (cliId === "claude-code" ? "Claude Code" : cliId),
     runtime: () => (setup.noRuntime === true ? undefined : runtime),
     localOnly: () => setup.localOnly === true,
@@ -95,7 +94,8 @@ const hooksFor = (): HelperRunHooks & { phases: HelperRunPhase[]; pids: number[]
 };
 
 async function prepared(runner: ReturnType<typeof setUp>["runner"]): Promise<PreparedHelperRun> {
-  const result = await runner.prepare(REQUEST, "accepted");
+  // The person agrees to the tool the screen shows, which is the pick.
+  const result = await runner.prepare(REQUEST, (await runner.list()).pick?.cliId);
   if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`);
   return result.value;
 }
@@ -115,7 +115,7 @@ describe("a helper run", () => {
     expect(hooks.phases).toEqual(["asking"]);
     expect(hooks.pids).toEqual([FAKE_PID]);
     expect(hooks.usage).toHaveLength(1);
-    expect(hooks.usage[0]).toMatchObject({ stepId: "suggest-checks", attempt: 1, agentId: "helper", cliId: "claude-code", model: "haiku", outcome: "completed", tokens: TOKENS });
+    expect(hooks.usage[0]).toMatchObject({ stepId: "suggest-checks", attempt: 1, agentId: "ai-suggestions", cliId: "claude-code", model: "haiku", outcome: "completed", tokens: TOKENS });
   });
 
   it("asks with exactly the request a read-only helper needs: Tokama's folder, read-only limits (no edit, no shell, no web), the helper's time", async () => {
@@ -190,13 +190,10 @@ describe("a helper run", () => {
     expect(runtime.calls[1]!.request.prompt).toContain("(answer)");
   });
 
-  it("keeps read-only limits for a personal agent file that allows edits, the shell and the web, and uses the file's model", async () => {
-    const personal = "---\nformat: 1\nname: My helper\nruns_on: claude-code\nmodel: sonnet\ntools: edit\nshell: true\nweb: true\n---\nBe brief.\n";
-    const { runtime } = await run({ personal });
-    const { request } = runtime.calls[0]!;
-    expect(request.limits).toEqual({ edit: false, shell: false, web: false });
-    expect(request.model).toBe("sonnet");
-    expect(request.role).toContain("Be brief.");
+  it("asks Codex CLI with its small model when Claude Code is not ready, with the same read-only limits and a plain call", async () => {
+    const { runtime, hooks } = await run({ cliStatus: async (cliId) => ({ ready: cliId === "codex-cli" }), small: { "claude-code": "haiku", "codex-cli": "gpt-small" } });
+    expect(runtime.calls[0]!.request).toMatchObject({ model: "gpt-small", limits: { edit: false, shell: false, web: false }, plain: true });
+    expect(hooks.usage[0]).toMatchObject({ cliId: "codex-cli", model: "gpt-small" });
   });
 
   it("takes the time of the definition for the call, per try", async () => {
@@ -209,7 +206,7 @@ describe("a helper run", () => {
     expect(outcome.record).toMatchObject({
       helperId: "suggest-checks",
       helperVersion: 3,
-      target: { agentId: "helper", cliId: "claude-code", model: "haiku" },
+      target: { cliId: "claude-code", model: "haiku" },
       sentToCloud: true,
       inputs: [
         { name: "repo-file-names", bytes: Buffer.byteLength(NAMES) },
@@ -328,7 +325,7 @@ describe("a helper run", () => {
 describe("the refusals, before anything is gathered or asked", () => {
   async function refused(setup: Setup, accepted = true) {
     const world = setUp(setup);
-    const result = await world.runner.prepare(REQUEST, accepted ? "accepted" : undefined);
+    const result = await world.runner.prepare(REQUEST, accepted ? "claude-code" : undefined);
     if (result.ok) throw new Error("expected a refusal");
     expect(world.gathered).toEqual([]);
     expect(world.runtime.calls).toEqual([]);
@@ -344,28 +341,24 @@ describe("the refusals, before anything is gathered or asked", () => {
       clock,
       definitions: [testSuggestChecks],
       gatherers: {},
-      agents: () => loadAgents({ tokamaHome: home }),
+      enabled: () => true,
       cliStatus: async () => ({ ready: true }),
+      smallModel: async () => "haiku",
       cliName: () => "Claude Code",
       runtime: () => fakeRuntime([]),
       localOnly: () => false,
       scratchDir: scratch,
       folders: [],
     });
-    const result = await runner.prepare(REQUEST, "accepted");
+    const result = await runner.prepare(REQUEST, "claude-code");
     expect(result).toEqual({ ok: false, error: { code: "helper_unavailable", message: "This helper is not in this engine yet." } });
   });
 
-  it("refuses a broken agent file with its problem", async () => {
-    expect(await refused({ personal: "nonsense" })).toMatchObject({ code: "helper_unavailable", message: expect.stringContaining("The agent helper does not load") });
+  it("refuses with the switch off, before anything is picked or asked", async () => {
+    expect(await refused({ enabled: false })).toEqual({ code: "helper_unavailable", message: HELPER_OFF });
   });
 
-  it("refuses an ollama agent", async () => {
-    const ollama = "---\nformat: 1\nname: Local\nruns_on: ollama\ndriven_by: claude-code\nmodel: qwen3-coder:30b\ntools: read-only\n---\n";
-    expect(await refused({ personal: ollama })).toMatchObject({ code: "helper_unavailable", message: expect.stringContaining("ollama") });
-  });
-
-  it("refuses a cloud agent in local-only mode", async () => {
+  it("refuses a cloud tool in local-only mode", async () => {
     expect(await refused({ localOnly: true })).toEqual({ code: "helper_unavailable", message: HELPER_LOCAL_ONLY });
   });
 
@@ -374,51 +367,68 @@ describe("the refusals, before anything is gathered or asked", () => {
     expect(await refused({ cliStatus: async () => ({ ready: false, problem: "Claude Code is installed but not logged in." }) })).toEqual({ code: "helper_unavailable", message: HELPER_NO_CLI });
   });
 
-  it("refuses a personal agent whose CLI is logged out with the CLI's words, and cleans them", async () => {
-    const personal = "---\nformat: 1\nname: My helper\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\n---\n";
-    const cliStatus = async () => ({ ready: false, problem: `\u001b[1mNot logged in\u001b[0m (see ${home}/login.log)` });
-    expect(await refused({ personal, cliStatus })).toEqual({ code: "helper_unavailable", message: "Not logged in (see ~/.tokama/login.log)" });
-  });
-
-  it("refuses a cloud agent without the person's OK, saying what would be sent where", async () => {
+  it("refuses a cloud tool without the person's OK, saying what would be sent where", async () => {
     expect(await refused({}, false)).toEqual({ code: "cloud_not_accepted", message: "Sends file names and build files of this folder to Claude Code · haiku." });
   });
 
-  it("takes a cloud agent with the OK, and shows the agent it chose", async () => {
+  it("takes a cloud tool with the OK, and shows the tool and model it picked", async () => {
     const world = setUp();
-    const result = await world.runner.prepare(REQUEST, "accepted");
-    expect(result).toMatchObject({ ok: true, value: { agent: { agentId: "helper", name: "Helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" } } });
+    const result = await world.runner.prepare(REQUEST, "claude-code");
+    expect(result).toMatchObject({ ok: true, value: { agent: { cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" } } });
+    expect(result.ok && result.value.agent).not.toHaveProperty("agentId");
+  });
+
+  it("does not take the OK for one cloud tool as the OK for another the pick moved to, and asks again with that tool's disclosure", async () => {
+    // The screen showed Claude Code and the person agreed to it; its login ended before the click, so the pick is Codex CLI now.
+    const world = setUp({ cliStatus: async (cliId) => ({ ready: cliId === "codex-cli" }), small: { "claude-code": "haiku", "codex-cli": "gpt-small" } });
+    const result = await world.runner.prepare(REQUEST, "claude-code");
+    if (result.ok) throw new Error("expected a refusal");
+    expect(result.error).toEqual({ code: "cloud_not_accepted", message: "Sends file names and build files of this folder to codex-cli · gpt-small." });
+    expect(world.runtime.calls).toEqual([]);
+    expect((await world.runner.prepare(REQUEST, "codex-cli")).ok).toBe(true);
   });
 });
 
 describe("the helpers list", () => {
-  it("lists an available helper with its agent and what it sends", async () => {
-    expect(await setUp().runner.list()).toEqual([
-      {
-        helperId: "suggest-checks",
-        name: "Suggest checks",
-        version: 3,
-        available: true,
-        agent: { agentId: "helper", name: "Helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" },
-        sends: ["file names", "build files"],
-      },
-    ]);
+  it("reports the switch, the pick and each helper with where it is, what it does and what it sends", async () => {
+    expect(await setUp().runner.list()).toEqual({
+      enabled: true,
+      pick: { cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" },
+      helpers: [
+        {
+          helperId: "suggest-checks",
+          name: "Suggest checks",
+          version: 3,
+          where: "in Add repo",
+          about: testSuggestChecks.about,
+          available: true,
+          agent: { cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" },
+          sends: ["file names", "build files"],
+        },
+      ],
+    });
   });
 
-  it("says why a helper cannot run, and names no agent when none is chosen", async () => {
-    const [summary] = await setUp({ cliStatus: async () => ({ ready: false }) }).runner.list();
-    expect(summary).toMatchObject({ available: false, problem: HELPER_NO_CLI });
-    expect(summary).not.toHaveProperty("agent");
+  it("picks Codex CLI with its small model when Claude Code is not ready, and none when no tool is ready", async () => {
+    const codex = await setUp({ cliStatus: async (cliId) => ({ ready: cliId === "codex-cli" }), small: { "codex-cli": "gpt-small" } }).runner.list();
+    expect(codex.pick).toEqual({ cliId: "codex-cli", name: "codex-cli", model: "gpt-small", runsOn: "cloud" });
+    const none = await setUp({ cliStatus: async () => ({ ready: false }) }).runner.list();
+    expect(none).toMatchObject({ enabled: true, helpers: [{ available: false, problem: HELPER_NO_CLI }] });
+    expect(none).not.toHaveProperty("pick");
+    expect(none.helpers[0]).not.toHaveProperty("agent");
   });
 
-  it("names a personal agent that is not ready, with the problem", async () => {
-    const personal = "---\nformat: 1\nname: My helper\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\n---\n";
-    const [summary] = await setUp({ personal, cliStatus: async () => ({ ready: false, problem: "Claude Code is installed but not logged in." }) }).runner.list();
-    expect(summary).toMatchObject({ available: false, problem: "Claude Code is installed but not logged in.", agent: { name: "My helper", model: "sonnet" } });
+  it("lists every helper as unavailable with the switch off, and still shows the pick", async () => {
+    const list = await setUp({ enabled: false }).runner.list();
+    expect(list).toMatchObject({ enabled: false, pick: { cliId: "claude-code" }, helpers: [{ available: false, problem: HELPER_OFF }] });
+  });
+
+  it("says why in local-only mode", async () => {
+    expect(await setUp({ localOnly: true }).runner.list()).toMatchObject({ helpers: [{ available: false, problem: HELPER_LOCAL_ONLY }] });
   });
 
   it("is empty when the engine has no helpers", async () => {
-    expect(await setUp({ definitions: [] }).runner.list()).toEqual([]);
+    expect((await setUp({ definitions: [] }).runner.list()).helpers).toEqual([]);
   });
 });
 
@@ -502,8 +512,9 @@ describe("definitions", () => {
     clock,
     definitions,
     gatherers: {},
-    agents: () => loadAgents({ tokamaHome: home }),
+    enabled: () => true,
     cliStatus: async () => ({ ready: true }),
+    smallModel: async () => "haiku",
     cliName: () => "Claude Code",
     runtime: () => undefined,
     localOnly: () => false,

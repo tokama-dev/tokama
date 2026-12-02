@@ -21,7 +21,7 @@ const TRIAL_ID = "trial_1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 const LINE_SEPARATOR = String.fromCharCode(0x2028);
 
 const check = () => ({ command: "pnpm test", why: "Runs the unit tests.", minutes: 3 });
-const agent = () => ({ agentId: "helper", name: "Helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" });
+const agent = () => ({ cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" });
 const run = (patch: Record<string, unknown> = {}) => ({
   runId: RUN_ID,
   helperId: "suggest-checks",
@@ -34,7 +34,7 @@ const run = (patch: Record<string, unknown> = {}) => ({
 });
 const done = () => ({ state: "done", endedAt: 2000, result: { helperId: "suggest-checks", value: { checks: [check()] } } });
 const trial = (patch: Record<string, unknown> = {}) => ({ trialId: TRIAL_ID, state: "running", startedAt: 1000, checks: [{ command: "pnpm test", state: "waiting" }], ...patch });
-const summary = (patch: Record<string, unknown> = {}) => ({ helperId: "suggest-checks", name: "Suggest checks", version: 1, available: true, agent: agent(), sends: ["file names"], ...patch });
+const summary = (patch: Record<string, unknown> = {}) => ({ helperId: "suggest-checks", name: "Suggest checks", version: 1, where: "in Add repo", about: "Proposes check commands.", available: true, agent: agent(), sends: ["file names"], ...patch });
 
 /** A run record with `phase` removed, as an ended run has it. */
 const ended = (patch: Record<string, unknown>) => {
@@ -86,7 +86,7 @@ describe("run_helper command", () => {
 
   it("takes a helper with its input, and the cloud OK", () => {
     expect(parse(request())).toBe(true);
-    expect(parse(request({ cloud: "accepted" }))).toBe(true);
+    expect(parse(request({ cloud: { accepted: "claude-code" } }))).toBe(true);
   });
 
   it("refuses an unknown helper, a missing path, an extra field and any other cloud value", () => {
@@ -96,6 +96,10 @@ describe("run_helper command", () => {
     expect(parse(request({ run: { helperId: "suggest-checks", input: { path: "/work/orders-api", extra: 1 } } }))).toBe(false);
     expect(parse(request({ cloud: true }))).toBe(false);
     expect(parse(request({ cloud: "yes" }))).toBe(false);
+    // The OK names the tool; the bare word of the old shape, an unknown tool and an extra field are refused.
+    expect(parse(request({ cloud: "accepted" }))).toBe(false);
+    expect(parse(request({ cloud: { accepted: "gemini-cli" } }))).toBe(false);
+    expect(parse(request({ cloud: { accepted: "claude-code", extra: 1 } }))).toBe(false);
     expect(parse(request({ extra: 1 }))).toBe(false);
   });
 });
@@ -160,8 +164,8 @@ describe("helper summary", () => {
     expect(parse(run({ agent: { ...agent(), extra: 1 } }))).toBe(false);
   });
 
-  it("may have no agent when the agent file is broken", () => {
-    const record: Record<string, unknown> = summary({ available: false, problem: "The helper agent file is broken." });
+  it("may have no tool when none is ready", () => {
+    const record: Record<string, unknown> = summary({ available: false, problem: "No AI tool ready." });
     delete record["agent"];
     expect(parse(record)).toBe(true);
   });
@@ -234,7 +238,7 @@ describe("API messages", () => {
 
   it("round-trips each new command and query", () => {
     const commands = [
-      { type: "run_helper", run: { helperId: "suggest-checks", input: { path: "/work/orders-api" } }, cloud: "accepted" },
+      { type: "run_helper", run: { helperId: "suggest-checks", input: { path: "/work/orders-api" } }, cloud: { accepted: "claude-code" } },
       { type: "cancel_helper", runId: RUN_ID },
       { type: "try_checks", path: "/work/orders-api", baseBranch: "main", setup: "pnpm install", checks: [{ command: "pnpm test", minutes: 3 }, { command: "pnpm lint" }] },
       { type: "cancel_check_trial", trialId: TRIAL_ID },
@@ -278,7 +282,9 @@ describe("API messages", () => {
     expect(parseCommandResult("cancel_helper", null).ok).toBe(true);
     expect(parseCommandResult("try_checks", { trialId: TRIAL_ID }).ok).toBe(true);
     expect(parseCommandResult("cancel_check_trial", null).ok).toBe(true);
-    expect(parseQueryResult("helpers", { helpers: [summary()] }).ok).toBe(true);
+    expect(parseQueryResult("helpers", { enabled: true, pick: agent(), helpers: [summary()] }).ok).toBe(true);
+    expect(parseQueryResult("helpers", { enabled: false, helpers: [] }).ok).toBe(true);
+    expect(parseQueryResult("helpers", { helpers: [summary()] }).ok).toBe(false);
     expect(parseQueryResult("helper_run", { run: run() }).ok).toBe(true);
     expect(parseQueryResult("check_trial", { trial: trial() }).ok).toBe(true);
     expect(parseQueryResult("helper_run", { run: run({ phase: undefined }) }).ok).toBe(false);
@@ -304,7 +310,7 @@ describe("HelperLogLineSchema", () => {
     callId: "call_0190a000-0000-7000-8000-000000000001",
     stepId: "suggest-checks",
     attempt: 1,
-    agentId: "helper",
+    agentId: "ai-suggestions",
     cliId: "claude-code",
     model: "haiku",
     outcome: "completed",
@@ -314,7 +320,7 @@ describe("HelperLogLineSchema", () => {
   };
 
   it.each([
-    { type: "helper_run_started", helperId: "suggest-checks", version: 1, agentId: "helper", cliId: "claude-code", model: "haiku" },
+    { type: "helper_run_started", helperId: "suggest-checks", version: 1, cliId: "claude-code", model: "haiku" },
     { type: "process_started", pid: 4242, startedAt: 1, bootTime: 2 },
     { type: "usage_recorded", usage },
     { type: "helper_run_ended", state: "failed", errorCode: "timeout" },

@@ -63,6 +63,31 @@ describe("AiCliSettings", () => {
     expect(broken.ownSetup("codex-cli")).toBe(false);
   });
 
+  describe("the switch AI suggestions", () => {
+    it("is on without a file or a value, and a value that is not false", async () => {
+      expect((await AiCliSettings.open(fileIn(), () => {})).aiSuggestions()).toBe(true);
+      expect((await AiCliSettings.open(fileIn(JSON.stringify({ format: 2, ownSetup: {}, aiSuggestions: "no" })), () => {})).aiSuggestions()).toBe(true);
+    });
+
+    it("is saved at once, survives a reopen, and keeps the other settings", async () => {
+      const file = fileIn();
+      const settings = await AiCliSettings.open(file, () => {});
+      settings.setOwnSetup("codex-cli", true);
+      expect(settings.setAiSuggestions(false).ok).toBe(true);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 2, ownSetup: { "codex-cli": true }, aiSuggestions: false });
+      const again = await AiCliSettings.open(file, () => {});
+      expect([again.aiSuggestions(), again.ownSetup("codex-cli")]).toEqual([false, true]);
+      again.setAiSuggestions(true);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ format: 2, ownSetup: { "codex-cli": true } });
+    });
+
+    it("stays as it was when the file cannot be written", async () => {
+      const broken = await AiCliSettings.open(join(fileIn(), "inside-a-file", "x.json"), () => {});
+      expect(broken.setAiSuggestions(false).ok).toBe(false);
+      expect(broken.aiSuggestions()).toBe(true);
+    });
+  });
+
   describe("extra environment variables", () => {
     const vars = [{ name: "AZURE_CONFIG_DIR", value: "~/.azure-reader" }, { name: "KUBECONFIG" }];
 

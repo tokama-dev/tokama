@@ -141,7 +141,7 @@ describe("Settings > AI CLIs", () => {
     expect(Object.fromEntries(rows)["Your setup"]).toContain("~/.claude/ Uses your own Claude Code settings, CLAUDE.md, hooks, skills and MCP servers");
     expect(detail()).toContain("Shell off: Claude Code runs restricted, with files in the work folder only and no shell.");
     expect(detail()).toContain("Runs steps: reads, edits, runs commands, web");
-    expect(detail()).toContain("Runs helpers (plain call: no tools, none of your setup)");
+    expect(detail()).toContain("Runs AI suggestions: Suggest with AI in Add repo (plain call: no tools, none of your setup)");
     expect(detail()).toContain("~/.claude/ · in the repo: .claude/ · in the repo: CLAUDE.md");
     expect(detail()).not.toContain("Holds an agent to its list of commands");
   });
@@ -347,7 +347,7 @@ describe("Settings > AI CLIs", () => {
     expect(detail()).toContain("Codex CLI cannot install packages into your home caches (for example ~/.npm); Tokama's setup step does the installs.");
     expect(detail()).toContain("Codex CLI cannot turn the shell off yet.");
     expect($(".ai-cli-can .cx-bang")).toBeNull();
-    expect($$(".ai-cli-can-list li").map((li) => li.textContent)).toEqual(["✓Runs steps: reads, edits, runs commands, web", "–Not yet: helpers (Suggest with AI), plan limits in Insights"]);
+    expect($$(".ai-cli-can-list li").map((li) => li.textContent)).toEqual(["✓Runs steps: reads, edits, runs commands, web", "✓Runs AI suggestions: Suggest with AI in Add repo (read-only sandbox, network off, your config and rules not loaded; your own ~/.codex/AGENTS.md can still be read)", "–Not yet: plan limits in Insights"]);
   });
 
   it("says where to install a missing tool", async () => {
