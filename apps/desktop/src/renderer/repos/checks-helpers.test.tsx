@@ -351,6 +351,9 @@ describe("Suggest with AI", () => {
     expect((button("Suggest with AI") as HTMLButtonElement).disabled).toBe(true);
     expect(text()).toContain("AI suggestions are off");
     expect(text()).not.toContain("Suggest with AI sends");
+    // The head, the separator and the link share one row, in that order.
+    const notice = $(".ch-notice-inline") as HTMLElement;
+    expect([...notice.children].map((child) => child.textContent)).toEqual(["AI suggestions are off", "·", "Settings › General"]);
     await click(button("Settings › General"));
     expect(opened).toHaveBeenCalledOnce();
     // Nothing runs from a greyed button, and Try checks does not need an AI tool.

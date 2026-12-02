@@ -215,7 +215,14 @@ flow(
     const suggest = add.getByRole("button", { name: "Suggest with AI", exact: true });
     await suggest.waitFor();
     expect(await suggest.isDisabled()).toBe(true);
-    await add.getByText("AI suggestions are off").waitFor();
+    const off = add.getByText("AI suggestions are off");
+    await off.waitFor();
+    // The off line reads on one line, "AI suggestions are off · Settings › General", at the dialog's normal width.
+    const notice = add.getByRole("status").filter({ hasText: "AI suggestions are off" });
+    expect((await notice.innerText()).replace(/\s+/g, " ").trim()).toBe("– AI suggestions are off · Settings › General");
+    const offBox = await off.boundingBox();
+    const linkBox = await add.getByRole("button", { name: "Settings › General" }).boundingBox();
+    expect(Math.abs((offBox?.y ?? 0) + (offBox?.height ?? 0) / 2 - ((linkBox?.y ?? 100) + (linkBox?.height ?? 0) / 2))).toBeLessThan(4);
     const help = add.getByRole("button", { name: "About Suggest with AI" });
     await help.focus();
     expect(await page.getByRole("tooltip").innerText()).toBe(SUGGEST_ABOUT);

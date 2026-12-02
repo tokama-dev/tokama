@@ -122,13 +122,18 @@ function Disclosure({ h }: { readonly h: ChecksHelpers }) {
 }
 
 /** A mark, a head, and what follows it: the shape of every line about a helper that did not give an answer. */
-function Notice({ mark, head, children, action }: { readonly mark: "failed" | "unknown" | "warning"; readonly head: string; readonly children?: ReactNode; readonly action?: ReactNode }) {
+function Notice({ mark, head, children, action, inline = false }: { readonly mark: "failed" | "unknown" | "warning"; readonly head: string; readonly children?: ReactNode; readonly action?: ReactNode; readonly inline?: boolean }) {
   return (
     <div className="ch-notice" role="status">
       <StatusMark status={mark} />
-      <div className="ch-notice-body">
+      <div className={inline ? "ch-notice-body ch-notice-inline" : "ch-notice-body"}>
         <p className="ch-notice-head">{head}</p>
         {children !== undefined && <p className="ch-line">{children}</p>}
+        {inline && action !== undefined && (
+          <span className="ch-sep" aria-hidden="true">
+            ·
+          </span>
+        )}
         {action}
       </div>
     </div>
@@ -174,6 +179,7 @@ function SuggestNotice({ h, onOpenGetStarted, onOpenAiSuggestions }: { readonly 
       <Notice
         mark="unknown"
         head={TEXT.aiOff}
+        inline
         action={
           onOpenAiSuggestions === undefined ? undefined : (
             <Button variant="link" className="ch-action" onClick={onOpenAiSuggestions}>
