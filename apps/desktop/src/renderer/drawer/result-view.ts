@@ -7,7 +7,7 @@
 import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { checkAttempts, checksOf, failureLine, stoppedLine } from "../../shared/item-facts.js";
 import { openedText, shortCommit } from "../../shared/item-reads.js";
-import { answeredNoChange, latestAttemptOf, readTag, saidOf } from "../../shared/item-said.js";
+import { answeredNoChange, findingsEndOf, latestAttemptOf, readTag, saidOf } from "../../shared/item-said.js";
 import { type FindingsView, FOLLOW_UP_LIMIT, followUp, leadingFindings, pointCount } from "../../shared/said-summary.js";
 import { changeText, RISK_MARKS, riskWords, touchesText } from "../../shared/risk-words.js";
 import { agentInfo } from "../agent/agent-info.js";
@@ -369,7 +369,7 @@ function readRow(item: ItemRecord): ResultRow | undefined {
 export function followUpText(item: ItemRecord): string | undefined {
   const said = saidOf(item)?.said;
   if (said === undefined) return undefined;
-  return followUp(item.text, said.headline, said.points, leadingFindings(said));
+  return followUp(item.text, said.headline, said.points, leadingFindings(said), item.followUps);
 }
 
 /** An investigation whose agent wrote evidence or a next step can start work from it, whatever its workflow. */
@@ -501,8 +501,10 @@ export function resultView(item: ItemRecord, setup: Setup | undefined): ResultVi
   const words = wordsOf(item, setup);
   // With no worker step that said anything, the Reviewer's words stand for the item already: they are not shown twice.
   const reviewer = failure === undefined ? reviewerWordsOf(item, setup) : undefined;
+  const ending = findingsEndOf(item);
   return {
-    failure,
+    failure: ending === "stopped" ? "Stopped · you stopped at the findings" : failure,
+    ...(ending === "delivered" && { heading: "Done · findings delivered" }),
     failureMark: stopped ? markOf("stopped") : MARKS.fail,
     // What an item that did not finish says is what its agent wrote, not the first lines of its output.
     words: failure !== undefined && !(words?.kind === "said") ? undefined : words,

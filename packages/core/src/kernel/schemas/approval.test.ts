@@ -11,6 +11,7 @@ const SAMPLES: Record<string, { command: unknown; signed: boolean }> = {
   start_item: { command: { type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "Why is checkout slow?" }, signed: false },
   resolve_decision: { command: { type: "resolve_decision", itemId: ITEM, decisionId: DECISION, choice: "approve" }, signed: true },
   stop_item: { command: { type: "stop_item", itemId: ITEM }, signed: false },
+  ask_follow_up: { command: { type: "ask_follow_up", itemId: ITEM, question: "Did the retry setting change?" }, signed: true },
   finish_item: { command: { type: "finish_item", itemId: ITEM, action: "merge" }, signed: true },
   accept_git_changes: { command: { type: "accept_git_changes", itemId: ITEM }, signed: true },
   add_repo: { command: { type: "add_repo", path: "/work/orders-api" }, signed: true },
@@ -45,9 +46,9 @@ describe("which commands need approval", () => {
     expect(Object.keys(SAMPLES).sort()).toEqual(CommandSchema.options.map((option) => option.shape.type.value).sort());
   });
 
-  it("needs the signature for exactly the signed set: Finish, decisions, accepted git changes, and every command that stores or runs a command line or changes an agent's tool", () => {
+  it("needs the signature for exactly the signed set: Finish, decisions, follow-ups, accepted git changes, and every command that stores or runs a command line or changes an agent's tool", () => {
     const signed = Object.entries(SAMPLES).filter(([, sample]) => needsApproval(parsed(sample.command)));
-    expect(signed.map(([type]) => type).sort()).toEqual(["accept_git_changes", "add_repo", "finish_item", "remove_repo", "reset_agent", "resolve_decision", "set_agent_limits", "set_agent_tool", "set_ai_cli_env", "set_ai_cli_own_setup", "set_ai_suggestions", "try_checks", "update_repo"]);
+    expect(signed.map(([type]) => type).sort()).toEqual(["accept_git_changes", "add_repo", "ask_follow_up", "finish_item", "remove_repo", "reset_agent", "resolve_decision", "set_agent_limits", "set_agent_tool", "set_ai_cli_env", "set_ai_cli_own_setup", "set_ai_suggestions", "try_checks", "update_repo"]);
     for (const [, sample] of Object.entries(SAMPLES)) expect(needsApproval(parsed(sample.command))).toBe(sample.signed);
   });
 

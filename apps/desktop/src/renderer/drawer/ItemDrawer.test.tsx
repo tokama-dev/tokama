@@ -1707,6 +1707,43 @@ describe("item drawer: the result card of an ended item", () => {
       expect(onStartFrom).toHaveBeenCalledWith({ repoId: "orders-api", text: "How hard is it to add CSV export to orders?\n\nThe answer: About half a day: one new endpoint and one test file.\n- 4 files would change." });
     });
 
+    it("offers Ask a follow-up… only when the record says so, says which session the question goes into, and the box takes the place of the read and start-work actions", async () => {
+      const delivered = { ...answer, outcome: { kind: "done", detail: "Findings delivered." } } as ItemRecord;
+      await renderDrawer(fakeBridge([delivered]).bridge, delivered.id);
+      expect(button("Ask a follow-up…")).toBeUndefined();
+      for (const session of ["same", "new"] as const) {
+        const offered = { ...delivered, followUpOffer: { session } } as ItemRecord;
+        await act(async () => root.render(<ItemDrawer bridge={fakeBridge([offered]).bridge} itemId={offered.id} setup={setup} onClose={vi.fn()} onRead={vi.fn()} onStartFrom={vi.fn()} />));
+        await click(button("Ask a follow-up…"));
+        expect($(".question-then")?.textContent).toContain(session === "same" ? "in the same session" : "in a new session");
+        expect(button("Read the answer")).toBeUndefined();
+        expect(button("Start work from this…")).toBeUndefined();
+      }
+    });
+
+    it("counts the marks of the evidence beside its label, the lines a follow-up added included", async () => {
+      const marked = {
+        ...answer,
+        steps: [
+          {
+            ...answer.steps[0]!,
+            attempts: [
+              {
+                ...answer.steps[0]!.attempts![0]!,
+                said: said({ headline: "Rounding drops cents.", findings: { evidence: [{ where: "src/total.ts:12", what: "the rounding", check: "checked" }], moreEvidence: 0, checks: { checked: 1, again: 0, earlier: 0, not: 0 }, next: "Revert it." } }),
+              },
+            ],
+          },
+        ],
+      } as unknown as ItemRecord;
+      await renderDrawer(fakeBridge([marked]).bridge, marked.id);
+      expect(text(".sn-checks")).toBe("1 checked");
+      const asked = { ...marked, followUps: [{ question: "Again?", answer: "Yes.", session: "same", newEvidence: [{ where: "error log", what: "no errors", check: "again" }], at: 1 }] } as unknown as ItemRecord;
+      await renderDrawer(fakeBridge([asked]).bridge, asked.id);
+      expect(text(".sn-checks")).toBe("1 checked · 1 checked again");
+      expect($$(".fe-part .fe-label > span:first-child").map((el) => el.textContent)).toContain("Evidence · 2");
+    });
+
     it("says the worktree was removed with nothing committed, and has no Discard", async () => {
       await renderDrawer(fakeBridge([answer]).bridge, answer.id);
       expect(text(".finish-ended-title")).toBe("done: Nothing committed");

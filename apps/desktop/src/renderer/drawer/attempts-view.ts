@@ -110,6 +110,10 @@ function whyOf(entry: Entry, before: Entry | undefined, reviewer: string): strin
   // A review follows the work it reviews.
   if (isReviewer(entry.step)) return before === undefined ? "first run" : `after ${before.name}`;
   // The run after a question: the answer went into the same session, or into a new one that was told the question too.
+  if (entry.attempt.reply?.followUp === true) {
+    const session = entry.attempt.reply.sameSession ? "same session" : "new session, with the findings and your question";
+    return entry.attempt.result === "passed" ? `answered · ${session} · added to the findings` : `follow-up · ${session}`;
+  }
   if (entry.attempt.reply !== undefined) return entry.attempt.reply.sameSession ? "your answer · same session" : "your answer · new session, with your answer";
   switch (entry.attempt.why) {
     case "first":
@@ -202,10 +206,10 @@ export function attemptsView(item: ItemRecord, setup: Setup | undefined, usage: 
     // The engineer's answer sits between the question and the run that carried it on, and stays there once that run ended.
     // A retry of a reply that did not run carries the same answer: it shows once.
     const reply = entry.attempt.reply;
-    const answerKey = reply === undefined ? undefined : `${entry.stepIndex}:${reply.toAttempt}`;
+    const answerKey = reply === undefined ? undefined : `${entry.stepIndex}:${reply.decisionId ?? reply.toAttempt}`;
     if (reply?.note !== undefined && answerKey !== undefined && !answered.has(answerKey)) {
       answered.add(answerKey);
-      rows.push({ key: `${key}:answer`, name: "You", why: "answered", answer: reply.note });
+      rows.push({ key: `${key}:answer`, name: "You", why: reply.followUp === true ? "asked · follow-up" : "answered", answer: reply.note });
     }
     if (entry.attempt.result === "asked") {
       const question = entry.attempt.said?.asks?.question;

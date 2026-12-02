@@ -144,6 +144,11 @@ const setup = { workflows: [{ id: "builtin/plan-and-build", name: "Plan and buil
 const context = { setup, now: NOW, platform: "darwin" as const };
 
 describe("noteText", () => {
+  it("says the findings are ready, with the item and its repo, when the decision is the findings", () => {
+    const ready = asking("d1", { decision: { ...decision("d1"), kind: "findings_ready", question: "Done with these findings?" } });
+    expect(noteText("needsYou", ready, context)).toEqual({ title: "Findings are ready", body: "Add order export endpoint · orders-api" });
+  });
+
   it("names a decision with its question, and the workflow and repo", () => {
     expect(noteText("needsYou", asking(), context)).toEqual({ title: "Needs you: Add order export endpoint", body: "Build it this way?\nPlan and build · orders-api" });
   });

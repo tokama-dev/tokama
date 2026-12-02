@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvedWithMustLine, evidenceChecksLine, findingsView, FOLLOW_UP_LIMIT, followUp, pointCount, reviewView, verdictOf } from "./said-summary.js";
+import { approvedWithMustLine, checksWithAdded, evidenceChecksLine, findingsView, FOLLOW_UP_LIMIT, followUp, pointCount, reviewView, verdictOf } from "./said-summary.js";
 
 const two = { mustFix: [{ where: "src/weather.js:41", what: "the timeout is never cleared" }, { where: "test/weather.test.js", what: "no test for the fallback" }], moreMustFix: 0 };
 const none = { mustFix: [], moreMustFix: 0 };
@@ -120,6 +120,14 @@ describe("followUp", () => {
   it("keeps how a line was gathered, in its words", () => {
     const marked = findingsView({ evidence: [{ where: "a.ts:3", what: "the filter", check: "again" }, { what: "the logs", check: "not" }, { where: "notes", what: "same error", check: "earlier" }, { where: "b.ts:1", what: "the call", check: "checked" }], moreEvidence: 0 });
     expect(followUp("Why?", "B.", [], marked)).toContain("Evidence:\n- checked again: a.ts:3: the filter\n- not checked: the logs\n- from earlier notes: notes: same error\n- checked: b.ts:1: the call");
+  });
+
+  it("keeps the words of a line a follow-up added, and counts its mark with the findings'", () => {
+    const view = findingsView({ evidence: [{ where: "a.ts:3", what: "the filter", check: "checked" }], moreEvidence: 0, checks: { checked: 1, again: 0, earlier: 0, not: 0 } });
+    const added = [{ where: "log", what: "no errors", check: "again" as const }];
+    expect(followUp("Why?", "B.", [], view, [{ question: "And?", answer: "Fine.", newEvidence: added }])).toContain("Evidence:\n- checked: a.ts:3: the filter\n- checked again: log: no errors");
+    expect(evidenceChecksLine(checksWithAdded(view?.checks, added))).toBe("1 checked · 1 checked again");
+    expect(checksWithAdded(undefined, [{ what: "x" }])).toBeUndefined();
   });
 
   it("folds line breaks inside a part into spaces", () => {

@@ -11,7 +11,7 @@ import { AgentBadge } from "../agent/AgentBadge.js";
 import { workingAgent } from "../agent/agent-info.js";
 import { formatDuration } from "../format/duration.js";
 import { useNow } from "../useNow.js";
-import { workflowOf } from "../drawer/describe.js";
+import { stepAgent, workflowOf } from "../drawer/describe.js";
 import { finishNote } from "../drawer/finish-view.js";
 import { askOf, type GroupKey, type ItemGroup, listEntries, rowLine, rowMark, stoppedTimeOf, timeOf } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
@@ -26,7 +26,7 @@ import { Tooltip } from "../ui/Tooltip.js";
 import { useHostTip } from "../ui/useTip.js";
 import { factsOf, onDiskFacts, stoppedAtWords } from "../../shared/item-facts.js";
 import { moreRepos } from "../../shared/item-reads.js";
-import { noChangeLine, nothingChangedLine, saidOf, saidTag } from "../../shared/item-said.js";
+import { findingsDeliveredLine, findingsReadyLine, noChangeLine, nothingChangedLine, saidOf, saidTag } from "../../shared/item-said.js";
 
 const TEXT = {
   nothing: { needs: "Nothing waiting", running: "Nothing running", done: "Nothing finished", failed: "Nothing failed", stopped: "Nothing stopped" },
@@ -197,7 +197,8 @@ function Row({ item, kept, setup, now, selected, onSelect, onFinish, onDiscard, 
   const workflow = workflowOf(item, setup);
   // The working agent's badge is the row's running mark; a step Tokama runs itself (the checks) shows its own mark.
   const info = workingAgent(item, setup);
-  const ask = item.state === "needs_you" ? (askOf(item.decision) ?? mark.word) : undefined;
+  const waitingStep = item.decision === undefined ? undefined : item.steps[item.decision.stepIndex];
+  const ask = item.state === "needs_you" ? (findingsReadyLine(item, waitingStep === undefined ? undefined : stepAgent(waitingStep, setup?.agents ?? []).name) ?? askOf(item.decision) ?? mark.word) : undefined;
   // A row of the on-disk group says what is left on disk where a finished row says how it ended.
   const finished = kept ? undefined : finishNote(item);
   // Until Merge or Open PR, a done row and a failed row say what was measured where the steps were.
@@ -206,7 +207,7 @@ function Row({ item, kept, setup, now, selected, onSelect, onFinish, onDiscard, 
   // A done row's third line is what the step's agent said; a failed row keeps its facts.
   const said = item.state === "done" ? saidOf(item) : undefined;
   const tag = said === undefined ? undefined : saidTag(said.said);
-  const noChange = noChangeLine(item) ?? nothingChangedLine(item);
+  const noChange = noChangeLine(item) ?? nothingChangedLine(item) ?? findingsDeliveredLine(item);
   const separator = (
     <span aria-hidden="true" className="pl-sep">
       ·

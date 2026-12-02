@@ -13,13 +13,14 @@ const isReviewer = (step: Pick<StepRecord, "doneWhen">): boolean => step.doneWhe
 
 /** What the step's last attempt said: of a passed step, the attempt that passed; an earlier attempt's words describe work that was not kept. */
 function lastSaid(step: Pick<StepRecord, "attempts">): { said: Said; attempt: number } | undefined {
-  const last = step.attempts?.at(-1);
+  // An answer to a follow-up adds to the findings; the cause and the next step stay those of the findings attempt.
+  const last = step.attempts?.findLast((attempt) => attempt.reply?.followUp !== true);
   return last?.said === undefined ? undefined : { said: last.said, attempt: last.attempt };
 }
 
 /** The latest attempt of the step that said something, for a step that did not pass. */
 function latestSaid(step: Pick<StepRecord, "attempts">): { said: Said; attempt: number } | undefined {
-  const found = step.attempts?.findLast((attempt) => attempt.said !== undefined);
+  const found = step.attempts?.findLast((attempt) => attempt.said !== undefined && attempt.reply?.followUp !== true);
   return found?.said === undefined ? undefined : { said: found.said, attempt: found.attempt };
 }
 
@@ -32,6 +33,11 @@ function latestSaid(step: Pick<StepRecord, "attempts">): { said: Said; attempt: 
 export function saidOf(item: Pick<ItemRecord, "steps"> & Partial<Pick<ItemRecord, "outcome">>): ItemSaid | undefined {
   const answered = noChangeSaidOf(item);
   if (answered !== undefined) return answered;
+  // The findings of the last step, whether it passed, waits on them or was stopped at them: the cause and the next step are theirs.
+  const lastIndex = item.steps.length - 1;
+  const last = item.steps[lastIndex];
+  const delivered = last?.attempts?.findLast((attempt) => attempt.result === "passed" && attempt.reply?.followUp !== true && attempt.said?.findings !== undefined);
+  if (last !== undefined && delivered?.said !== undefined && (!isReviewer(last) || item.steps.length === 1)) return { said: delivered.said, stepIndex: lastIndex, attempt: delivered.attempt };
   const pick = (accept: (step: StepRecord) => boolean, find: typeof lastSaid): ItemSaid | undefined => {
     for (let stepIndex = item.steps.length - 1; stepIndex >= 0; stepIndex--) {
       const step = item.steps[stepIndex]!;
@@ -67,6 +73,36 @@ export function noChangeLine(item: Pick<ItemRecord, "outcome" | "steps">): strin
   const found = noChangeSaidOf(item);
   const step = found === undefined ? undefined : item.steps[found.stepIndex];
   return found === undefined || step === undefined ? undefined : `no change needed · ended at ${step.name}, step ${found.stepIndex + 1} of ${item.steps.length}`;
+}
+
+/** How the engine words the end of a findings item: Done on the waiting card, or an Ask or Review code that finished by itself. */
+export const FINDINGS_DELIVERED = "Findings delivered.";
+/** How the engine words Stop on the waiting findings card. */
+export const FINDINGS_STOPPED = "Stopped at the findings.";
+
+/** How a findings item ended: its findings were delivered (Done, or by itself), or the engineer stopped at them. Undefined for any other item. */
+export function findingsEndOf(item: Pick<ItemRecord, "state" | "outcome">): "delivered" | "stopped" | undefined {
+  if (item.state === "stopped" && item.outcome?.detail === FINDINGS_STOPPED) return "stopped";
+  return item.state === "done" && item.outcome?.kind === "done" && item.outcome.detail === FINDINGS_DELIVERED ? "delivered" : undefined;
+}
+
+const nextOf = (item: Pick<ItemRecord, "steps">): string | undefined => saidOf(item)?.said.findings?.next;
+
+/** The row text of an item that waits on its findings: "Findings are ready · Next: …", or that its agent answered a follow-up. */
+export function findingsReadyLine(item: Pick<ItemRecord, "state" | "decision" | "steps" | "followUps">, agent?: string): string | undefined {
+  if (item.state !== "needs_you" || item.decision?.kind !== "findings_ready") return undefined;
+  const head = item.followUps?.at(-1)?.answer === undefined ? "Findings are ready" : `${agent ?? "The agent"} answered your follow-up`;
+  const next = nextOf(item);
+  return next === undefined ? head : `${head} · Next: ${next}`;
+}
+
+/** The row text of an item that ended on its findings: delivered, with the follow-ups and the next step, or stopped at them. */
+export function findingsDeliveredLine(item: Pick<ItemRecord, "state" | "outcome" | "steps" | "followUps">): string | undefined {
+  const end = findingsEndOf(item);
+  if (end !== "delivered") return end === undefined ? undefined : "stopped at the findings";
+  const count = item.followUps?.length ?? 0;
+  const next = nextOf(item);
+  return ["findings delivered", ...(count > 0 ? [`${count} ${count === 1 ? "follow-up" : "follow-ups"}`] : []), next === undefined ? "no next step given" : `Next: ${next}`].join(" · ");
 }
 
 /** The attempt that ran last in the item, with its step and the step's place in the item. */

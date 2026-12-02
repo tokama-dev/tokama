@@ -30,7 +30,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 63;
+export const API_VERSION = 64;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -85,6 +85,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
     /** With Request changes on a step you approve: what to change, for the step's next attempt. With `reply` on an agent's question: the answer, which the engine refuses blank. */
     note: z.string().max(MAX_NOTE_CHARS).optional(),
   }),
+  // A follow-up question about the findings of a finished item that ended by itself (Ask, Review
+  // code): the item runs its last step again, in the same session where the AI tool can continue
+  // one, and finishes again with the question and the answer added to its findings. Refused
+  // (`invalid_state`) for an item that is not done, delivers no findings, or waits for you on them.
+  z.strictObject({ type: z.literal("ask_follow_up"), itemId: ItemIdSchema, question: z.string().max(MAX_NOTE_CHARS).regex(/\S/, "must not be blank") }),
   z.strictObject({ type: z.literal("stop_item"), itemId: ItemIdSchema }),
   // A change outside the worktree on a done item, which Tokama runs itself: merge its commit into
   // the base branch, push it and open a pull request, or remove its worktree and branch. Replies
@@ -224,6 +229,7 @@ type ApprovalRule<C> = "always" | "never" | ((command: C) => boolean);
 const APPROVAL_RULES: { readonly [K in z.output<typeof CommandSchema>["type"]]: ApprovalRule<Extract<z.output<typeof CommandSchema>, { type: K }>> } = {
   start_item: "never",
   resolve_decision: "always",
+  ask_follow_up: "always",
   stop_item: "never",
   finish_item: "always",
   accept_git_changes: "always",
@@ -536,6 +542,7 @@ export const QueryResultSchemas = {
 export const CommandResultSchemas = {
   start_item: z.strictObject({ itemId: ItemIdSchema }),
   resolve_decision: z.null(),
+  ask_follow_up: z.null(),
   stop_item: z.null(),
   finish_item: z.null(),
   accept_git_changes: z.null(),

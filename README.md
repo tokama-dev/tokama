@@ -60,7 +60,7 @@ Five workflows ship with Tokama:
 - **Plan and build**: an architect writes a plan and you approve it. A builder implements it until the checks pass, and a reviewer checks the change against the plan. Then it commits.
 - **Ask**: an agent answers a question about the repo. It changes no file.
 - **Review code**: a reviewer reads the code you point at and reports findings. It changes no file.
-- **Investigate incident**: paste a complaint or an alert. The Investigator agent reads the logs, telemetry and code your own command-line logins can reach, and reports the cause with its evidence. A second step, Challenge, tries to prove the report wrong; you approve it or ask for another go. It changes no file and commits nothing, and it has a 45 minute budget. A sample for a team on Azure is in `docs/workflows/investigate-incident-azure.yaml`.
+- **Investigate incident**: paste a complaint or an alert. The Investigator agent reads the logs, telemetry and code your own command-line logins can reach, and reports the cause with its evidence. A second step, Challenge, tries to prove the report wrong, and then asks "Done with these findings?": you say Done, ask the agent a follow-up question (as often as you like), or stop. It changes no file and commits nothing, and it has a 45 minute budget. A sample for a team on Azure is in `docs/workflows/investigate-incident-azure.yaml`.
 
 ## Agents and workflows
 

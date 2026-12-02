@@ -96,6 +96,7 @@ export function durationText(ms: number): string {
   return rest === 0 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 60)} h ${rest} min`;
 }
 
+const FINDINGS_READY = "Findings are ready";
 const TITLE: Record<NoteKind, string> = { needsYou: "Needs you", finished: "Finished", failed: "Failed" };
 
 function bodyLine(kind: NoteKind, item: ItemRecord, now: number): string {
@@ -118,6 +119,10 @@ export function noteText(kind: NoteKind, item: ItemRecord, context: { readonly s
   const workflow = context.setup?.workflows.find((candidate) => candidate.id === item.workflowId)?.name ?? item.workflowId;
   const where = [workflow, ...(item.repoIds.length === 0 ? [] : [item.repoIds.join(", ")])].join(" · ");
   const text = (value: string, max: number) => plainText(value, max, context.platform);
+  // The findings of an investigation are not a question: the banner says they are ready, and which item they are of.
+  if (kind === "needsYou" && item.decision?.kind === "findings_ready") {
+    return { title: text(FINDINGS_READY, TITLE_MAX), body: text([item.title, ...(item.repoIds.length === 0 ? [] : [item.repoIds.join(", ")])].join(" · "), BODY_MAX) };
+  }
   // A finished item opens with what its agent said, when the agent wrote a headline.
   const said = kind === "finished" ? saidOf(item) : undefined;
   const headline = said?.said.source === "headline" ? [text(said.said.headline, BODY_MAX)] : [];

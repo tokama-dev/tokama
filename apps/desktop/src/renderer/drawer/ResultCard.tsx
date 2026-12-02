@@ -6,7 +6,7 @@
 import type { FlagKind, ItemRecord, ItemUsage, Setup } from "@tokama/core";
 import { useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
-import { answeredNoChange } from "../../shared/item-said.js";
+import { answeredNoChange, findingsEndOf } from "../../shared/item-said.js";
 import { Button } from "../ui/Button.js";
 import { Inline, Markdown } from "../ui/Markdown.js";
 import { Pill } from "../ui/Pill.js";
@@ -19,7 +19,8 @@ import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
 import { ASK_ID } from "../newwork/needs.js";
 import { endedNothingChanged, type FetchWords, followUpText, hasFindings, type LinesWords, MARKS, type ResultRow, type ReviewerWords, type SaidWords, resultView, unansweredQuestion } from "./result-view.js";
-import { FindingsParts } from "./SaidNotes.js";
+import { FindingsBody, FollowUpForm } from "./FindingsEnd.js";
+import { stepAgent } from "./describe.js";
 import { useStepOutput } from "./StepOutput.js";
 
 const TEXT = {
@@ -34,6 +35,8 @@ const TEXT = {
   readWriteUp: "Read the write-up",
   readAnswer: "Read the answer",
   startFrom: "Start work from this…",
+  readReport: "Read the full report →",
+  askFollowUp: "Ask a follow-up…",
   asked: (agent: string) => `${agent} asked, and got no answer`,
   morePoints: (count: number) => `+${count} more in the output`,
   more: (count: number) => `+${count} more`,
@@ -65,10 +68,18 @@ export interface ResultCardProps {
   readonly onAddChecks?: (() => void) | undefined;
   /** An Ask answer's "Start work from this…": New work opens with the question and the answer, and no workflow. Without it the card has no such link. */
   readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly noRepo?: true; readonly text: string }) => void) | undefined;
+  /** "Ask a follow-up…" on a finished Ask or Review code: sends the question. Without it the card has no such button. */
+  readonly onAskFollowUp?: ((question: string) => void) | undefined;
+  readonly busy?: boolean | undefined;
 }
 
-export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onOpenLog, onAddChecks, onStartFrom }: ResultCardProps) {
+export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onOpenLog, onAddChecks, onStartFrom, onAskFollowUp, busy = false }: ResultCardProps) {
   const { failure, failureMark, words, reviewer, rows, heading } = resultView(item, setup);
+  const [asking, setAsking] = useState(false);
+  const ending = findingsEndOf(item);
+  const canAsk = onAskFollowUp !== undefined && item.followUpOffer !== undefined;
+  const lastStep = item.steps.at(-1);
+  const agentName = lastStep === undefined ? "The agent" : stepAgent(lastStep, setup?.agents ?? []).name;
   // The item's one filled button is Finish while it is offered; the write-up button is then plain.
   // Without a commit only Discard is offered, and that is never the item's main action.
   const offered = finishView(item, setup);
@@ -108,6 +119,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
                     ))}
                   </ul>
                 )}
+                {ending === "stopped" && <FindingsBody item={item} view={words.findings} agent={words.agent} reads={item.reads} />}
               </>
             )}
             {empty !== undefined && onStartFrom !== undefined && (
@@ -139,7 +151,27 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
             )}
           </>
         )}
-        {failure === undefined && words?.kind === "said" && <Said words={words} reads={item.reads} filled={!finishOffered} answer={answer} onReadMore={onReadMore} onRead={onRead} onStartFrom={startFrom} />}
+        {failure === undefined && words?.kind === "said" && <Said item={item} words={words} reads={item.reads} filled={!finishOffered} answer={answer} onReadMore={onReadMore} onRead={onRead} onStartFrom={asking && canAsk ? undefined : startFrom} quiet={asking && canAsk} />}
+        {ending !== undefined && words?.kind === "said" && (
+          <div className="rc-action">
+            {asking && canAsk ? (
+              <FollowUpForm step={lastStep?.name ?? "The step"} agent={agentName} session={item.followUpOffer?.session ?? "new"} busy={busy} onSend={(question) => onAskFollowUp?.(question)} onCancel={() => setAsking(false)} />
+            ) : (
+              <>
+                {words.read === undefined && (
+                  <Button variant="link" onClick={() => onRead(words.stepIndex)}>
+                    {TEXT.readReport}
+                  </Button>
+                )}
+                {canAsk && (
+                  <Button variant="secondary" disabled={busy} onClick={() => setAsking(true)}>
+                    {TEXT.askFollowUp}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        )}
         {failure === undefined && words?.kind === "lines" && <Lines words={words} onReadMore={onReadMore} />}
         {failure === undefined && words?.kind === "fetch" && <FetchedLines bridge={bridge} itemId={item.id} words={words} onReadMore={onReadMore} />}
         {reviewer !== undefined && <ReviewerSays words={reviewer} onReadMore={onReadMore} />}
@@ -162,6 +194,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
 }
 
 function Said({
+  item,
   words,
   reads,
   filled,
@@ -169,8 +202,12 @@ function Said({
   onReadMore,
   onRead,
   onStartFrom,
+  quiet,
 }: {
+  readonly item: ItemRecord;
   readonly words: SaidWords;
+  /** The follow-up box is open and takes the place of the read and start-work actions. */
+  readonly quiet: boolean;
   readonly reads: ItemRecord["reads"];
   readonly filled: boolean;
   readonly answer: boolean;
@@ -197,8 +234,8 @@ function Said({
         </ul>
       )}
       {words.morePoints > 0 && <p className="rc-who">{TEXT.morePoints(words.morePoints)}</p>}
-      {words.findings !== undefined && <FindingsParts view={words.findings} reads={reads} />}
-      {words.read !== undefined && (
+      {words.findings !== undefined && <FindingsBody item={item} view={words.findings} agent={words.agent} reads={reads} />}
+      {words.read !== undefined && !quiet && (
         <div className="rc-action">
           <Button variant={filled ? "primary" : "secondary"} onClick={() => onRead(words.stepIndex)}>
             {answer ? TEXT.readAnswer : TEXT.readWriteUp}

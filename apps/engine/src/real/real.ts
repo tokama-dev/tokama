@@ -138,7 +138,7 @@ const forms = (path: string): string[] => {
 };
 
 /** The commands about items; repo commands are the engine's own. */
-type ItemCommand = Extract<Command, { type: "start_item" | "resolve_decision" | "stop_item" | "finish_item" | "accept_git_changes" }>;
+type ItemCommand = Extract<Command, { type: "start_item" | "resolve_decision" | "ask_follow_up" | "stop_item" | "finish_item" | "accept_git_changes" }>;
 
 const fail = (code: CommandError["code"], message: string): Result<never, CommandError> => err({ code, message });
 
@@ -325,6 +325,8 @@ export class RealEngine {
         return this.startItem(command);
       case "resolve_decision":
         return this.loop.resolveDecision(command.itemId, command.decisionId, command.choice, command.note, approver);
+      case "ask_follow_up":
+        return this.loop.askFollowUp(command.itemId, command.question, approver);
       case "stop_item":
         return this.loop.stopItem(command.itemId);
       case "finish_item":

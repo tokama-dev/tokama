@@ -598,6 +598,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onOpenLog={showTab("Log")}
           onAddChecks={checkedRepo === undefined ? undefined : () => setEditingSetup("checks")}
           onStartFrom={onStartFrom}
+          busy={busy}
+          onAskFollowUp={(question) => void send({ type: "ask_follow_up", itemId: item.id, question })}
         />
       )}
 

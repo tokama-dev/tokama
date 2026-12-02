@@ -11,7 +11,14 @@ import {
   countedAttempts,
   type DecisionChoice,
   type DecisionKind,
+  type EvidenceCheck,
   explainStop,
+  followUpOffered,
+  followUpWorkflowOk,
+  replyAttemptOf,
+  type FollowUp,
+  MAX_FOLLOW_UPS,
+  type PlacedNote,
   REPLY_ID,
   REQUEST_CHANGES_ID,
   hostedRepo,
@@ -49,6 +56,7 @@ const QUESTIONS: Readonly<Record<DecisionKind, string>> = {
   tamper: "Files changed after they were checked or approved. How do you want to go on?",
   agent_question: "The agent asks a question. Answer it, or end the item?",
   nothing_changed: "The agent changed nothing. Send it a note, or end the item?",
+  findings_ready: "Done with these findings?",
 };
 
 /** Step names that read as a command, so "Build it this way?" makes sense; any other name is asked as "Go on to <name> this way?". */
@@ -185,6 +193,13 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   const durationMs = itemMs(item);
   const { change, risk } = itemRisk(item, workflow);
   const reads = readsOf(item);
+  const followUps = followUpsOf(item);
+  // "Ask a follow-up…" is offered when the workflow only reads and delivers findings; the question goes into the session of the attempt it carries on from, when its CLI keeps one.
+  const carried = replyAttemptOf(item.steps.at(-1)?.attempts ?? []);
+  const followUpOffer =
+    workflow !== undefined && followUpWorkflowOk(workflow) && followUpOffered({ state: item.state, outcome, steps, finish })
+      ? { session: carried?.sessionId !== undefined && carried.launch?.resumes === true ? ("same" as const) : ("new" as const) }
+      : undefined;
 
   const record = {
     schemaVersion: 1,
@@ -205,6 +220,8 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     steps,
     ...(durationMs !== undefined && { durationMs }),
     ...(outcome && { outcome }),
+    ...(followUps !== undefined && { followUps }),
+    ...(followUpOffer !== undefined && { followUpOffer }),
     ...(change !== undefined && { change }),
     ...(risk !== undefined && { risk }),
     ...(item.setupWrote !== undefined && { setupWrote: item.setupWrote }),
@@ -302,7 +319,7 @@ function finishLine(finish: ItemRecord["finish"], committed: boolean): string | 
 function answerTo(item: StoredItem, stepId: string, askingAttempt: number): string | undefined {
   const asking = item.steps.find((step) => step.id === stepId)?.attempts.find((attempt) => attempt.attempt === askingAttempt);
   if (asking?.endedAt === undefined) return undefined;
-  const decision = item.decisions.find((d) => (d.kind === "agent_question" || d.kind === "nothing_changed") && d.stepId === stepId && d.askedAt >= asking.endedAt!);
+  const decision = item.decisions.find((d) => (d.kind === "agent_question" || d.kind === "nothing_changed" || d.kind === "findings_ready") && d.stepId === stepId && d.askedAt >= asking.endedAt!);
   return decision?.resolved?.choice === REPLY_ID ? cut(decision.resolved.note, 2000) : undefined;
 }
 
@@ -314,7 +331,13 @@ export function reportedModelOf(call: Pick<AgentCallUsage, "models">): string | 
 
 function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): AttemptSummary {
   const detail = cut(attempt.detail, 500);
-  const answer = attempt.reply === undefined ? undefined : answerTo(item, stepId, attempt.reply.toAttempt);
+  // A follow-up knows the decision its question was asked on; any other reply is the first one after the attempt it answers.
+  const answer =
+    attempt.reply === undefined
+      ? undefined
+      : attempt.reply.decisionId !== undefined
+        ? cut(item.decisions.find((d) => d.id === attempt.reply?.decisionId)?.resolved?.note, 2000)
+        : answerTo(item, stepId, attempt.reply.toAttempt);
   const durationMs = attemptMs(item, attempt);
   // An attempt can make two calls (a resume, then a new session): the last one is what the attempt ended with.
   const call = item.calls?.findLast((c) => c.stepId === stepId && c.attempt === attempt.attempt);
@@ -377,7 +400,36 @@ function changesNoteOf(item: StoredItem, stepId: string): string | undefined {
 /** The reply to the agent's question, when it is the step's latest answer: the step runs again with it. */
 function replyNoteOf(item: StoredItem, stepId: string): string | undefined {
   const last = item.decisions.findLast((d) => d.stepId === stepId && d.resolved !== undefined);
-  return (last?.kind === "agent_question" || last?.kind === "nothing_changed") && last.resolved?.choice === REPLY_ID ? last.resolved.note : undefined;
+  return (last?.kind === "agent_question" || last?.kind === "nothing_changed" || last?.kind === "findings_ready") && last.resolved?.choice === REPLY_ID ? last.resolved.note : undefined;
+}
+
+/**
+ * The follow-ups the engineer asked about the findings, oldest first: the question, the answer's
+ * headline, whether it went into the same session, and the evidence the answer added to what the
+ * findings and the answers before it listed. A follow-up that was retried is listed once.
+ */
+function followUpsOf(item: StoredItem): FollowUp[] | undefined {
+  const attempts = item.steps.at(-1)?.attempts ?? [];
+  const key = (note: PlacedNote) => `${note.where ?? ""}\u0000${note.what}`;
+  // The mark each line has now: a line is new when it was not listed before, and also when a follow-up ran it again and changed its mark.
+  const known = new Map<string, EvidenceCheck | undefined>();
+  // One entry per question, as the decision it was asked on: a question that was retried is listed once, one that never ran has no answer.
+  const byQuestion = new Map<string, FollowUp>();
+  for (const attempt of attempts) {
+    const reply = attempt.reply;
+    if (reply?.followUp !== true) {
+      if (attempt.result === "passed") for (const note of attempt.said?.findings?.evidence ?? []) known.set(key(note), note.check);
+      continue;
+    }
+    const question = cut(item.decisions.find((d) => d.id === reply.decisionId)?.resolved?.note, 2000);
+    if (question === undefined || reply.decisionId === undefined) continue;
+    const answered = attempt.result === "passed";
+    const added = answered ? (attempt.said?.findings?.evidence ?? []).filter((note) => !known.has(key(note)) || known.get(key(note)) !== note.check) : [];
+    for (const note of added) known.set(key(note), note.check);
+    byQuestion.set(reply.decisionId, { question, ...(answered && attempt.said !== undefined && { answer: attempt.said.headline }), session: reply.sameSession ? "same" : "new", newEvidence: added, at: attempt.startedAt });
+  }
+  const listed = [...byQuestion.values()].slice(-MAX_FOLLOW_UPS);
+  return listed.length === 0 ? undefined : listed;
 }
 
 /** The latest attempt whose checks all passed on exactly this tree: the same rule as the risk's "checked". Absent when no check ran on the tree. */
@@ -403,7 +455,7 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
   const why =
     open.kind === "commit_failure"
       ? cut(open.detail?.split("\n").slice(1).join(" "), 500)
-      : (open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "")) || open.kind === "agent_question" || open.kind === "nothing_changed"
+      : (open.setupFailed !== undefined && !/cloud agent/.test(open.detail ?? "")) || open.kind === "agent_question" || open.kind === "nothing_changed" || open.kind === "findings_ready"
         ? undefined
         : cut(open.detail, 500);
   const stopped = explainStop(item, open, workflow);
@@ -426,6 +478,7 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
     ...(open.kind === "plan_approval" && open.proposes !== undefined && { proposes: open.proposes }),
     ...(open.setupFailed !== undefined && { setupFailed: open.setupFailed }),
     ...(open.asks !== undefined && { asks: open.asks }),
+    ...(open.session !== undefined && { session: open.session }),
     ...(stopped !== undefined && { stopped }),
     choices: choicesOf(open, workflow).slice(0, 5),
   };
@@ -478,5 +531,7 @@ function cardLineOf(item: StoredItem, steps: readonly StepRecord[], question: st
   const at = steps.findIndex((step) => step.state !== "passed");
   const step = steps[at];
   if (step === undefined || step.state === "pending") return item.state === "queued" ? "starting" : undefined;
-  return step.detail === undefined ? step.name : `${step.name} · ${step.detail}`;
+  // The agent that is answering a follow-up says so on the running row.
+  const answering = item.steps[at]?.attempts.findLast((a) => a.result === undefined)?.reply?.followUp === true ? "answers your follow-up · " : "";
+  return `${answering}${step.detail === undefined ? step.name : `${step.name} · ${step.detail}`}`;
 }

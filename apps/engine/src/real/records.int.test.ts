@@ -21,6 +21,8 @@ interface Shape {
   readonly names?: readonly [string, string];
   readonly finish?: readonly string[];
   readonly budget?: number;
+  /** An Ask: one step that only reads the repo and ends by itself with findings. */
+  readonly ask?: true;
 }
 
 function workflow(shape: Shape = {}): WorkflowRecord {
@@ -45,11 +47,13 @@ function workflow(shape: Shape = {}): WorkflowRecord {
     id: "careful-fix",
     source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/careful-fix.yaml" },
     name: "Careful fix",
-    uses: { repos: { picked: "edit", named: [] }, connections: [], commands: [] },
+    uses: { repos: { picked: shape.ask ? "read" : "edit", named: [] }, connections: [], commands: [] },
     start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
-    finish: shape.finish ?? ["commit"],
+    finish: shape.ask ? ["findings"] : (shape.finish ?? ["commit"]),
     ...(shape.budget !== undefined && { budget: { timeMinutes: shape.budget } }),
-    steps: [step("fix", { doneWhen: "checks pass", checks: { from: "repo" }, data: "repo-and-diff" }), step("review", { doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } })],
+    steps: shape.ask
+      ? [step("fix", { data: "repo-and-diff" })]
+      : [step("fix", { doneWhen: "checks pass", checks: { from: "repo" }, data: "repo-and-diff" }), step("review", { doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } })],
   });
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
   return parsed.value;
@@ -833,5 +837,115 @@ describe("toItemRecord", () => {
     const item = created();
     const record = toItemRecord({ ...item, workflow: { ...item.workflow, record: { schemaVersion: 99 } } })!;
     expect(record).toMatchObject({ privacy: "local_and_cloud", steps: [{ name: "fix", data: "repo-and-diff" }, { name: "review" }] });
+  });
+});
+
+describe("toItemRecord: follow-ups on findings", () => {
+  const ASK_1 = "decision_0190a000-0000-7000-8000-00000000000e" as DecisionId;
+  const ASK_2 = "decision_0190a000-0000-7000-8000-00000000000f" as DecisionId;
+  const said = (headline: string, evidence: Array<{ where?: string; what: string; check?: "checked" | "again" | "earlier" | "not" }>) => ({
+    source: "headline" as const,
+    headline,
+    points: [],
+    morePoints: 0,
+    bodyBytes: 10,
+    findings: { evidence, moreEvidence: 0 },
+  });
+  const LOG = { where: "error log", what: "no errors" };
+  const ROUNDING = { where: "src/total.ts:12", what: "the rounding" };
+  /** An Ask that delivered its findings: the item is done. */
+  function delivered(options: { resumes?: true; sessionId?: string } = {}): StoredItem {
+    const launch = { cliId: "codex-cli" as const, model: "gpt-5", shell: false, web: false, ...(options.resumes && { resumes: options.resumes }) };
+    return append(created({ ask: true }), [
+      { type: "step_started", stepId: FIX },
+      { type: "attempt_started", stepId: FIX, attempt: 1 },
+      { type: "process_started", stepId: FIX, attempt: 1, role: "agent", pid: 4242, bootTime: T0, launch },
+      { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed", said: said("Rounding drops cents.", [ROUNDING]), ...(options.sessionId && { sessionId: options.sessionId }) },
+      { type: "step_ended", stepId: FIX, result: "passed" },
+      { type: "item_ended", outcome: "done" },
+    ]);
+  }
+  /** The engineer asks: the item is reopened, the question is the note of the decision, and attempt `attempt` carries it. */
+  const asks = (item: StoredItem, decisionId: DecisionId, question: string, attempt: number, sameSession: boolean): StoredItem =>
+    append(item, [
+      { type: "item_reopened", stepId: FIX },
+      { type: "decision_opened", decisionId, kind: "findings_ready", stepId: FIX, choices: [{ id: "reply", label: "Ask a follow-up" }] },
+      { type: "decision_resolved", decisionId, choice: "reply", note: question },
+      { type: "attempt_started", stepId: FIX, attempt, reply: { toAttempt: 1, sameSession, followUp: true, decisionId } },
+    ]);
+
+  it("offers a follow-up on a delivered Ask, in the session of the findings only when its CLI resumes and kept one", () => {
+    expect(toItemRecord(delivered())!.followUpOffer).toEqual({ session: "new" });
+    expect(toItemRecord(delivered({ resumes: true }))!.followUpOffer).toEqual({ session: "new" });
+    expect(toItemRecord(delivered({ sessionId: "s1" }))!.followUpOffer).toEqual({ session: "new" });
+    expect(toItemRecord(delivered({ resumes: true, sessionId: "s1" }))!.followUpOffer).toEqual({ session: "same" });
+  });
+
+  it("offers none while the item runs, for a workflow that edits or commits, or when the item did not finish with findings", () => {
+    const item = delivered();
+    expect(toItemRecord(asks(item, ASK_1, "Q1?", 2, true))!.followUpOffer).toBeUndefined();
+    const edits = append(created(), [
+      { type: "step_started", stepId: FIX },
+      { type: "attempt_started", stepId: FIX, attempt: 1 },
+      { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed", said: said("Fixed.", [ROUNDING]) },
+      { type: "step_ended", stepId: FIX, result: "passed" },
+      { type: "step_started", stepId: REVIEW },
+      { type: "attempt_started", stepId: REVIEW, attempt: 1 },
+      { type: "attempt_ended", stepId: REVIEW, attempt: 1, result: "passed", said: said("Fine.", [ROUNDING]) },
+      { type: "step_ended", stepId: REVIEW, result: "passed" },
+      { type: "item_ended", outcome: "done" },
+    ]);
+    expect(toItemRecord(edits)!.followUpOffer).toBeUndefined();
+    const stopped = append(created({ ask: true }), [{ type: "step_started", stepId: FIX }, { type: "attempt_started", stepId: FIX, attempt: 1 }, { type: "attempt_ended", stepId: FIX, attempt: 1, result: "stopped" }, { type: "item_ended", outcome: "stopped" }]);
+    expect(toItemRecord(stopped)!.followUpOffer).toBeUndefined();
+  });
+
+  it("lists one entry per question: an answer with the evidence it added, a question that did not run with no answer, a stopped one too", () => {
+    let item = delivered({ resumes: true, sessionId: "s1" });
+    expect(toItemRecord(item)!.followUps).toBeUndefined();
+    item = asks(item, ASK_1, "Anything earlier?", 2, true);
+    item = append(item, [{ type: "attempt_ended", stepId: FIX, attempt: 2, result: "passed", said: said("Nothing failed before 14:05.", [ROUNDING, LOG]) }, { type: "step_ended", stepId: FIX, result: "passed" }, { type: "item_ended", outcome: "done" }]);
+    item = asks(item, ASK_2, "And at night?", 3, false);
+    item = append(item, [{ type: "attempt_ended", stepId: FIX, attempt: 3, result: "run_failed", failure: "engine_restart" }, { type: "step_ended", stepId: FIX, result: "passed" }, { type: "item_ended", outcome: "done" }]);
+    const record = toItemRecord(item)!;
+    expect(record.followUps).toEqual([
+      { question: "Anything earlier?", answer: "Nothing failed before 14:05.", session: "same", newEvidence: [LOG], at: expect.any(Number) },
+      { question: "And at night?", session: "new", newEvidence: [], at: expect.any(Number) },
+    ]);
+    expect(record.followUps![1]).not.toHaveProperty("answer");
+    // The follow-ups do not replace the findings: the offer stays.
+    expect(record.followUpOffer).toBeDefined();
+  });
+
+  it("lists a line the follow-up ran again as new, with its new mark, and a line it kept with the same mark as not new", () => {
+    let item = append(created({ ask: true }), [
+      { type: "step_started", stepId: FIX },
+      { type: "attempt_started", stepId: FIX, attempt: 1 },
+      { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed", said: said("Found.", [{ ...ROUNDING, check: "checked" }, { ...LOG, check: "earlier" }]) },
+      { type: "step_ended", stepId: FIX, result: "passed" },
+      { type: "item_ended", outcome: "done" },
+    ]);
+    item = asks(item, ASK_1, "Is the log right?", 2, false);
+    item = append(item, [
+      {
+        type: "attempt_ended",
+        stepId: FIX,
+        attempt: 2,
+        result: "passed",
+        said: said("Yes.", [{ ...ROUNDING, check: "checked" }, { ...LOG, check: "again" }, { where: "deploy 14:02", what: "the only change", check: "checked" }]),
+      },
+      { type: "step_ended", stepId: FIX, result: "passed" },
+      { type: "item_ended", outcome: "done" },
+    ]);
+    expect(toItemRecord(item)!.followUps![0]!.newEvidence).toEqual([{ ...LOG, check: "again" }, { where: "deploy 14:02", what: "the only change", check: "checked" }]);
+  });
+
+  it("does not mix a question up with another one: the next question has its own entry", () => {
+    let item = delivered();
+    for (const [decisionId, question, attempt] of [[ASK_1, "Q1?", 2], [ASK_2, "Q2?", 3]] as const) {
+      item = asks(item, decisionId, question, attempt, false);
+      item = append(item, [{ type: "attempt_ended", stepId: FIX, attempt, result: "passed", said: said(`Answer ${attempt}.`, [ROUNDING]) }, { type: "step_ended", stepId: FIX, result: "passed" }, { type: "item_ended", outcome: "done" }]);
+    }
+    expect(toItemRecord(item)!.followUps!.map((f) => [f.question, f.answer])).toEqual([["Q1?", "Answer 2."], ["Q2?", "Answer 3."]]);
   });
 });
