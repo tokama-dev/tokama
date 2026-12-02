@@ -56,6 +56,18 @@
   min-width: 0;
 }
 
+/* The head, a separator and the action on one line; they wrap only when the dialog is narrow. */
+.ch-notice-inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-6);
+}
+
+.ch-sep {
+  color: var(--muted);
+}
+
 .ch-notice-head {
   margin: 0;
   color: var(--text);
