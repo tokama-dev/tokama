@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
 import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, WorkflowRefSchema } from "./ids.js";
-import { CheckTrialSchema, HelperRunRequestSchema, HelperRunSchema, HelperSummarySchema, MAX_TRIAL_CHECKS } from "./helpers.js";
+import { CheckTrialSchema, HelperRunRequestSchema, HelperRunSchema, HelpersResultSchema, MAX_TRIAL_CHECKS } from "./helpers.js";
 import {
   DiagnosticReportSchema,
   DiagnosticsListSchema,
@@ -30,7 +30,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 58;
+export const API_VERSION = 60;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -157,9 +157,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // collecting is on, and does nothing when it is off. `appVersion` is the client app's version.
   z.strictObject({ type: z.literal("report_diagnostic"), report: DiagnosticReportSchema, appVersion: VersionLabelSchema.optional() }),
   // Starts a helper. Replies at once with the run id; the result comes in helper_run_updated.
-  // `cloud: "accepted"` is the user's OK to send the helper's inputs to a cloud agent; without it a
-  // cloud helper is refused.
-  z.strictObject({ type: z.literal("run_helper"), run: HelperRunRequestSchema, cloud: z.literal("accepted").optional() }),
+  // `cloud: { accepted: cliId }` is the user's OK to send the helper's inputs to that AI tool, the one
+  // the screen named; without it, or when the automatic pick is another tool now, a cloud helper is refused.
+  z.strictObject({ type: z.literal("run_helper"), run: HelperRunRequestSchema, cloud: z.strictObject({ accepted: AiCliIdSchema }).optional() }),
   z.strictObject({ type: z.literal("cancel_helper"), runId: HelperRunIdSchema }),
   // Runs the commands once in a temporary worktree at the base branch. No AI. Replies at once with
   // the trial id; progress comes in check_trial_updated. `minutes` is the time the command is
@@ -191,6 +191,10 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // Turns "Use my own setup" on or off for one AI CLI, and keeps the choice. It counts from the next
   // agent call on. Refused for a CLI this engine cannot run agents on. Replies with the value now set.
   z.strictObject({ type: z.literal("set_ai_cli_own_setup"), cliId: AiCliIdSchema, ownSetup: z.boolean() }),
+  // Turns "AI suggestions" on or off: the one switch for every helper (the small AI jobs started by
+  // a button marked "with AI"). On unless set off. Off: a helper run is refused. It counts from the
+  // next run. Replies with the value now set.
+  z.strictObject({ type: z.literal("set_ai_suggestions"), on: z.boolean() }),
   // Changes the extra environment variables the agents of one AI CLI get, on top of the engine's
   // default list, by one step: `set` adds a variable at the end of the list or replaces the one of
   // that name where it stands (a name with a typed value, or without one: the value of the engine's
@@ -232,7 +236,7 @@ const APPROVAL_RULES: { readonly [K in z.output<typeof CommandSchema>["type"]]: 
   diagnostics_settings: (command) => command.sharing === "share" || command.includeEarlier === true,
   diagnostics_mark_sent: "never",
   report_diagnostic: "never",
-  run_helper: (command) => command.cloud === "accepted",
+  run_helper: (command) => command.cloud !== undefined,
   cancel_helper: "never",
   try_checks: "always",
   cancel_check_trial: "never",
@@ -240,6 +244,7 @@ const APPROVAL_RULES: { readonly [K in z.output<typeof CommandSchema>["type"]]: 
   set_agent_limits: "always",
   reset_agent: "always",
   set_ai_cli_own_setup: (command) => command.ownSetup,
+  set_ai_suggestions: "always",
   set_ai_cli_env: "always",
 };
 
@@ -522,7 +527,7 @@ export const QueryResultSchemas = {
   machine: MachineReportSchema,
   diagnostics_list: DiagnosticsListSchema,
   diagnostics_settings: DiagnosticsSettingsSchema,
-  helpers: z.strictObject({ helpers: z.array(HelperSummarySchema).max(20) }),
+  helpers: HelpersResultSchema,
   helper_run: z.strictObject({ run: HelperRunSchema }),
   check_trial: z.strictObject({ trial: CheckTrialSchema }),
 } as const satisfies Record<z.output<typeof QuerySchema>["type"], z.ZodType>;
@@ -553,6 +558,7 @@ export const CommandResultSchemas = {
   set_agent_limits: z.strictObject({ source: z.string().min(1).max(300) }),
   reset_agent: z.strictObject({}),
   set_ai_cli_own_setup: z.strictObject({ cliId: AiCliIdSchema, ownSetup: z.boolean() }),
+  set_ai_suggestions: z.strictObject({ on: z.boolean() }),
   set_ai_cli_env: z.strictObject({ cliId: AiCliIdSchema, extraEnv: z.array(AiCliEnvRowSchema).max(MAX_EXTRA_ENV) }),
 } as const satisfies Record<z.output<typeof CommandSchema>["type"], z.ZodType>;
 
@@ -568,9 +574,9 @@ export const COMMAND_ERROR_CODES = [
   /** repos.yaml (or another config file) has problems the engineer must fix first. */
   "invalid_config",
   "write_failed",
-  /** No agent can run this helper now; the message says why. */
+  /** No helper can run now (AI suggestions are off, or no AI tool is ready); the message says why. */
   "helper_unavailable",
-  /** The helper's agent is a cloud agent and the command did not carry `cloud: "accepted"`; the message says what would be sent where. */
+  /** The helper's AI tool is a cloud tool and the command did not carry `cloud: { accepted }` for that tool (the pick may have changed since the screen read it); the message says what would be sent where. */
   "cloud_not_accepted",
   /** Too many helper runs, or a check trial, already run; or another change to an agent file is still being written. */
   "busy",
@@ -846,5 +852,6 @@ export type SetAgentToolResult = CommandResult<"set_agent_tool">;
 export type SetAgentLimitsResult = CommandResult<"set_agent_limits">;
 export type ResetAgentResult = CommandResult<"reset_agent">;
 export type SetAiCliOwnSetupResult = CommandResult<"set_ai_cli_own_setup">;
+export type SetAiSuggestionsResult = CommandResult<"set_ai_suggestions">;
 export type SetAiCliEnvResult = CommandResult<"set_ai_cli_env">;
 export type CommandErrorCode = (typeof COMMAND_ERROR_CODES)[number];

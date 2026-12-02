@@ -64,22 +64,25 @@ export function sendsOf(summary: Pick<HelperSummary, "sends">): string {
 /** The engine's words for "local-only mode is on"; the dialog gives that case its own line. */
 export const LOCAL_ONLY_PREFIX = "Local-only mode";
 
-const HELPERS_NOT_YET = /Helpers can.t run on .+ yet\./;
+/** The engine's words for "no AI tool is ready"; the dialog gives that case its own line. */
+const NO_TOOL_PREFIX = "No AI tool ready";
 
 export type Availability =
   | { readonly kind: "ready" }
+  /** The switch "AI suggestions" is off in Settings > AI CLIs. */
+  | { readonly kind: "off" }
   | { readonly kind: "local_only" }
   | { readonly kind: "no_cli" }
   | { readonly kind: "unavailable"; readonly problem: string };
 
-/** Why Suggest with AI can or cannot run now, from the `helpers` query. `undefined` when the engine does not list the helper at all. */
-export function availability(summary: HelperSummary | undefined): Availability | undefined {
+/** Why Suggest with AI can or cannot run now, from the `helpers` query. `undefined` when the engine does not list the helper at all. `enabled` is the switch. */
+export function availability(summary: HelperSummary | undefined, enabled = true): Availability | undefined {
   if (summary === undefined) return undefined;
+  if (!enabled) return { kind: "off" };
   if (summary.available) return { kind: "ready" };
   const problem = summary.problem ?? "";
   if (problem.startsWith(LOCAL_ONLY_PREFIX)) return { kind: "local_only" };
-  // The engine adds "Helpers can't run on Codex CLI yet." for each tool that is ready but cannot run helpers: then a tool IS ready, and "no AI CLI is ready" would be wrong. The engine's own text is shown instead.
-  if (summary.agent === undefined && problem.startsWith("No AI CLI") && !HELPERS_NOT_YET.test(problem)) return { kind: "no_cli" };
+  if (summary.agent === undefined && problem.startsWith(NO_TOOL_PREFIX)) return { kind: "no_cli" };
   return { kind: "unavailable", problem };
 }
 

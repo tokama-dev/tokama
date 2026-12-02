@@ -67,7 +67,7 @@ describe("UsageTree: what a screen reader hears", () => {
     render();
     const grid = container.querySelector('[role="treegrid"]');
     expect(grid?.getAttribute("aria-label")).toBe("Claude Code: Weekly limit");
-    expect(names()).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
+    expect(names()).toEqual(["Plan and build", "AI suggestions", "Outside Tokama"]);
     expect(levels()).toEqual(["1", "1", "1"]);
     expect(rows().map((row) => row.getAttribute("aria-expanded"))).toEqual(["false", null, null]);
     expect(rows().map((row) => `${row.getAttribute("aria-posinset")}/${row.getAttribute("aria-setsize")}`)).toEqual(["1/3", "2/3", "3/3"]);
@@ -108,7 +108,7 @@ describe("UsageTree: the mouse", () => {
     await click(rows()[1]);
     expect(rows()[1]?.getAttribute("aria-expanded")).toBe("false");
     await click(rows()[0]);
-    expect(names()).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
+    expect(names()).toEqual(["Plan and build", "AI suggestions", "Outside Tokama"]);
   });
 
   it("opens an item by its title only", async () => {
@@ -133,7 +133,7 @@ describe("UsageTree: the keyboard", () => {
     await press("ArrowDown");
     expect(focused()).toBe("Plan");
     await press("ArrowDown");
-    expect(focused()).toBe("Tokama helpers");
+    expect(focused()).toBe("AI suggestions");
     await press("ArrowUp");
     expect(focused()).toBe("Plan");
     await press("End");
@@ -161,9 +161,9 @@ describe("UsageTree: the keyboard", () => {
     await press("ArrowRight");
     expect(focused()).toBe(ITEMS.verifying.title);
     // A row that opens nothing does nothing either.
-    await focusRow("Tokama helpers");
+    await focusRow("AI suggestions");
     await press("ArrowRight");
-    expect(focused()).toBe("Tokama helpers");
+    expect(focused()).toBe("AI suggestions");
   });
 
   it("closes an open row with the left arrow, and goes to the row it belongs to otherwise", async () => {
@@ -182,7 +182,7 @@ describe("UsageTree: the keyboard", () => {
     await press("ArrowLeft");
     expect(focused()).toBe("Plan and build");
     await press("ArrowLeft");
-    expect(names()).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
+    expect(names()).toEqual(["Plan and build", "AI suggestions", "Outside Tokama"]);
     expect(focused()).toBe("Plan and build");
     // A top row that is closed has nowhere to go.
     await press("ArrowLeft");
@@ -224,14 +224,14 @@ describe("UsageTree: the keyboard", () => {
       week: { ...planReport.week!, steps: Array.from({ length: 10 }, (_, n) => ({ ...planReport.week!.steps[1]!, workflowId: `flow-${n}`, sharePercent: 10 - n * 0.5, items: [] })) },
     } as unknown as UsageReport;
     render(listOf(many, "claude-code"));
-    expect(names()).toEqual(["flow-0", "flow-1", "flow-2", "flow-3", "flow-4", "flow-5", "flow-6", "flow-7", "Tokama helpers", "Outside Tokama"]);
+    expect(names()).toEqual(["flow-0", "flow-1", "flow-2", "flow-3", "flow-4", "flow-5", "flow-6", "flow-7", "AI suggestions", "Outside Tokama"]);
     expect(container.querySelector(".ins-rank-more")?.previousElementSibling?.querySelector(".ins-rank-name")?.textContent).toBe("flow-7");
     await focusRow("flow-7");
     await press("ArrowDown");
-    expect(focused()).toBe("Tokama helpers");
-    expect(rows().find((row) => label(row) === "Tokama helpers")?.getAttribute("aria-setsize")).toBe("10");
+    expect(focused()).toBe("AI suggestions");
+    expect(rows().find((row) => label(row) === "AI suggestions")?.getAttribute("aria-setsize")).toBe("10");
     await click(container.querySelector(".ins-rank-more .btn"));
-    expect(names().slice(7, 11)).toEqual(["flow-7", "flow-8", "flow-9", "Tokama helpers"]);
+    expect(names().slice(7, 11)).toEqual(["flow-7", "flow-8", "flow-9", "AI suggestions"]);
   });
 
   it("leaves a key with Cmd, Ctrl or Alt to the app and the browser: no move, no toggle, not prevented", async () => {
@@ -242,7 +242,7 @@ describe("UsageTree: the keyboard", () => {
       await act(async () => document.activeElement?.dispatchEvent(event));
       expect(event.defaultPrevented, `${modifier}+${key}`).toBe(false);
       expect(focused()).toBe("Plan and build");
-      expect(names()).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
+      expect(names()).toEqual(["Plan and build", "AI suggestions", "Outside Tokama"]);
     }
   });
 });

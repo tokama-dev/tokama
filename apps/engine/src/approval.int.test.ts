@@ -114,10 +114,13 @@ describe("approvals", () => {
       resolve,
       { ...resolve, choice: "stop" },
       { type: "accept_git_changes", itemId: ITEM_IDS.finished },
-      { type: "run_helper", run: helper, cloud: "accepted" },
+      { type: "run_helper", run: helper, cloud: { accepted: "claude-code" } },
       { type: "diagnostics_settings", sharing: "share" },
       { type: "diagnostics_settings", includeEarlier: true },
       { type: "set_ai_cli_own_setup", cliId: "claude-code", ownSetup: true },
+      // The one switch of the helpers, in both directions: the token alone never turns it on or off.
+      { type: "set_ai_suggestions", on: false },
+      { type: "set_ai_suggestions", on: true },
       // Even a removal: the token alone never changes what reaches agents.
       { type: "set_ai_cli_env", cliId: "claude-code", set: { name: "KUBECONFIG" } },
       { type: "set_ai_cli_env", cliId: "claude-code", remove: "KUBECONFIG" },

@@ -11,6 +11,7 @@ import {
   type AgentCallEvent,
   type AgentCallRequest,
   type AgentRuntime,
+  type AiCliId,
   type EngineEvent,
   type HelperDefinition,
   type HelperRun,
@@ -25,6 +26,7 @@ import {
   type UsageReport,
 } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
+import type { ModelsOf } from "../ai-clis.js";
 import { startEngine } from "../engine.js";
 import { rawConnect, tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
 import type { HealthChecks } from "./health.js";
@@ -49,7 +51,8 @@ const suggestChecks: HelperDefinition = {
   name: "Suggest checks",
   inputs: ["repo-file-names", "repo-build-files"],
   maxTimeMs: 90_000,
-  agentId: "helper" as HelperDefinition["agentId"],
+  where: "in Add repo",
+  about: "Proposes check commands from the folder's file names and build files.",
   instructions: "Propose the commands that prove a change to this repository is correct.",
   example: { checks: [{ command: "pnpm test", why: "Runs the unit tests.", minutes: 5 }] },
 };
@@ -108,7 +111,7 @@ interface Fixture {
 }
 
 async function engine(
-  options: { runtime?: AgentRuntime; helpers?: RealEngineOptions["helpers"]; checks?: HealthChecks; processTable?: ProcessTable; runner?: ProcessRunner; clock?: Clock; prepare?: (home: string, clock: Clock) => void } = {},
+  options: { runtime?: AgentRuntime; helpers?: RealEngineOptions["helpers"]; models?: ModelsOf; checks?: HealthChecks; processTable?: ProcessTable; runner?: ProcessRunner; clock?: Clock; prepare?: (home: string, clock: Clock) => void } = {},
 ): Promise<Fixture> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "tk-helpers-")));
   const home = join(root, "home");
@@ -128,6 +131,7 @@ async function engine(
     approver: testApprover.publicKey,
     ...(options.runtime !== undefined && { runtime: () => options.runtime }),
     ...(options.helpers !== undefined && { helpers: options.helpers }),
+    ...(options.models !== undefined && { models: options.models }),
     ...(options.runner !== undefined && { runner: options.runner }),
   });
   if (!started.ok) throw new Error(started.error.message);
@@ -147,11 +151,11 @@ async function engine(
   return { client: connected.value, clock, events, home, root, socketPath: started.value.endpoint.socketPath, tokenPath: started.value.endpoint.tokenPath, stop };
 }
 
-const runHelper = (client: EngineClient, cloud = true) =>
-  client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: "/work/orders-api" } }, ...(cloud && { cloud: "accepted" as const }) });
+const runHelper = (client: EngineClient, cloud: AiCliId | boolean = true) =>
+  client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: "/work/orders-api" } }, ...(cloud !== false && { cloud: { accepted: cloud === true ? ("claude-code" as const) : cloud } }) });
 
-async function startRun(fixture: Fixture): Promise<string> {
-  const reply = await runHelper(fixture.client);
+async function startRun(fixture: Fixture, cloud: AiCliId = "claude-code"): Promise<string> {
+  const reply = await runHelper(fixture.client, cloud);
   if (!reply.ok) throw new Error(reply.error.message);
   return reply.data.runId;
 }
@@ -181,17 +185,21 @@ const logLines = (home: string): Record<string, unknown>[] =>
     .flatMap((name) => readFileSync(join(home, "helper-runs", name), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>));
 
 describe("a real engine with the built-in helpers", () => {
-  it("lists suggest-checks as available, with the built-in Helper agent and what it sends", async () => {
+  it("lists suggest-checks as available, with the automatic pick, where it is and what it sends", async () => {
     const { client } = await engine();
     expect(await client.query({ type: "helpers" })).toMatchObject({
       ok: true,
-      data: { helpers: [{ helperId: "suggest-checks", name: "Suggest checks", version: 3, available: true, agent: { agentId: "helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" }, sends: ["file names", "build files"] }] },
+      data: {
+        enabled: true,
+        pick: { cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" },
+        helpers: [{ helperId: "suggest-checks", name: "Suggest checks", version: 3, where: "in Add repo", available: true, agent: { cliId: "claude-code", model: "haiku", runsOn: "cloud" }, sends: ["file names", "build files"] }],
+      },
     });
   });
 
   it("lists none and refuses to run one when the engine is given none", async () => {
     const { client } = await engine({ helpers: { definitions: [], gatherers: {} } });
-    expect(await client.query({ type: "helpers" })).toMatchObject({ ok: true, data: { helpers: [] } });
+    expect(await client.query({ type: "helpers" })).toMatchObject({ ok: true, data: { enabled: true, helpers: [] } });
     expect(await runHelper(client)).toMatchObject({ ok: false, error: { code: "helper_unavailable", message: "This helper is not in this engine yet." } });
   });
 
@@ -246,7 +254,7 @@ describe("suggest-checks on a folder, with the built-in helper and its gatherer"
     });
     return { fixture, repo };
   }
-  const runOn = (client: EngineClient, path: string) => client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path } }, cloud: "accepted" });
+  const runOn = (client: EngineClient, path: string) => client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path } }, cloud: { accepted: "claude-code" } });
 
   it("sends the folder's file names and build files, never a secret file, and returns the answer", async () => {
     const runtime = scripted([{ says: JSON.stringify(ANSWER) }]);
@@ -292,43 +300,88 @@ describe("suggest-checks on a folder, with the built-in helper and its gatherer"
 });
 
 describe("the helpers query", () => {
-  it("lists a helper with the built-in Helper agent and what it sends", async () => {
-    const { client } = await engine({ helpers });
-    expect(await client.query({ type: "helpers" })).toMatchObject({
-      ok: true,
-      data: { helpers: [{ helperId: "suggest-checks", name: "Suggest checks", version: 3, available: true, agent: { agentId: "helper", name: "Helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" }, sends: ["file names", "build files"] }] },
-    });
-  });
-
-  it("says why a helper cannot run, with no agent, when no AI CLI is ready", async () => {
+  it("says why a helper cannot run, with no pick, when no AI tool is ready", async () => {
     const { client } = await engine({ helpers, checks: loggedOut });
     const reply = await client.query({ type: "helpers" });
     if (!reply.ok) throw new Error(reply.error.message);
-    expect(reply.data.helpers[0]).toMatchObject({ available: false, problem: "No AI CLI is ready. Set up an AI CLI: install Claude Code and log in, then try again." });
+    expect(reply.data.helpers[0]).toMatchObject({ available: false, problem: "No AI tool ready. Set up an AI CLI: install Claude Code or Codex CLI and log in, then try again." });
     expect(reply.data.helpers[0]).not.toHaveProperty("agent");
+    expect(reply.data).not.toHaveProperty("pick");
     expect(await runHelper(client)).toMatchObject({ ok: false, error: { code: "helper_unavailable" } });
   });
+});
 
-  it("names a personal agent whose CLI is logged out, with the CLI's words, and never falls back", async () => {
-    const { client } = await engine({
-      helpers,
-      checks: loggedOut,
-      prepare: (home) => {
-        mkdirSync(join(home, "agents"));
-        writeFileSync(join(home, "agents", "helper.md"), "---\nformat: 1\nname: My helper\nruns_on: claude-code\nmodel: sonnet\ntools: read-only\n---\n");
-      },
-    });
+describe("the automatic pick", () => {
+  const ready = (...ids: string[]): HealthChecks => async () => ({ git: { ok: true, version: "git version 2.54.0" }, clis: ids.map((cliId) => ({ cliId: cliId as "claude-code", installed: true, loggedIn: true })) });
+  const models: ModelsOf = async (adapter) =>
+    adapter.id === "codex-cli" ? { models: [{ id: "gpt-small" }, { id: "gpt-big" }], defaultModel: "gpt-big", tiers: { light: "gpt-small" } } : { models: [{ id: "sonnet" }, { id: "haiku" }], defaultModel: "sonnet", tiers: { light: "haiku" } };
+  const pickOf = async (client: EngineClient) => {
     const reply = await client.query({ type: "helpers" });
     if (!reply.ok) throw new Error(reply.error.message);
-    expect(reply.data.helpers[0]).toMatchObject({ available: false, problem: "Claude Code is installed but not logged in.", agent: { name: "My helper", model: "sonnet" } });
+    return reply.data.pick;
+  };
+
+  it("takes Claude Code with haiku when both tools are ready", async () => {
+    const { client } = await engine({ helpers, models, checks: ready("claude-code", "codex-cli") });
+    expect(await pickOf(client)).toEqual({ cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" });
+  });
+
+  it("takes Codex CLI with its small model when only Codex CLI is ready, and asks that tool", async () => {
+    const runtime = scripted(["answers"]);
+    const fixture = await engine({ helpers, models, runtime, checks: ready("codex-cli") });
+    expect(await pickOf(fixture.client)).toEqual({ cliId: "codex-cli", name: "Codex CLI", model: "gpt-small", runsOn: "cloud" });
+    await ended(fixture, await startRun(fixture, "codex-cli"));
+    expect(runtime.requests[0]).toMatchObject({ model: "gpt-small", plain: true, limits: { edit: false, shell: false, web: false } });
+  });
+
+  it("takes none when no tool is ready", async () => {
+    const { client } = await engine({ helpers, models, checks: ready() });
+    expect(await pickOf(client)).toBeUndefined();
+  });
+
+  it("does not take a Codex CLI whose own check found a problem", async () => {
+    const problem: HealthChecks = async () => ({ git: { ok: true, version: "git version 2.54.0" }, clis: [{ cliId: "codex-cli", installed: true, loggedIn: true, message: "Codex CLI is too old." }] });
+    const { client } = await engine({ helpers, models, checks: problem });
+    expect(await pickOf(client)).toBeUndefined();
+  });
+});
+
+describe("the switch AI suggestions", () => {
+  it("is on at first, is set by a signed command, and turns every helper off and on again", async () => {
+    const runtime = scripted(["answers"]);
+    const fixture = await engine({ runtime, helpers });
+    const { client } = fixture;
+    expect(await client.command({ type: "set_ai_suggestions", on: false })).toEqual({ ok: true, data: { on: false } });
+    const reply = await client.query({ type: "helpers" });
+    if (!reply.ok) throw new Error(reply.error.message);
+    expect(reply.data).toMatchObject({ enabled: false, pick: { cliId: "claude-code" }, helpers: [{ available: false, problem: "AI suggestions are off" }] });
+    expect(await runHelper(client)).toMatchObject({ ok: false, error: { code: "helper_unavailable", message: "AI suggestions are off" } });
+    expect(runtime.requests).toHaveLength(0);
+    expect(await client.command({ type: "set_ai_suggestions", on: true })).toEqual({ ok: true, data: { on: true } });
+    await ended(fixture, await startRun(fixture));
+    expect(runtime.requests).toHaveLength(1);
+  });
+
+  it("is kept in the settings file and announced to every client", async () => {
+    const fixture = await engine({ helpers });
+    await fixture.client.command({ type: "set_ai_suggestions", on: false });
+    expect(JSON.parse(readFileSync(join(fixture.home, "ai-cli-settings.json"), "utf8"))).toMatchObject({ aiSuggestions: false });
+    await waitFor(() => fixture.events.some((event) => event.type === "setup_changed"), 2_000, "setup_changed");
   });
 });
 
 describe("run_helper", () => {
-  it("refuses a cloud agent without the person's OK, saying what would be sent where", async () => {
+  it("refuses a cloud tool without the person's OK, saying what would be sent where", async () => {
     const runtime = scripted(["answers"]);
     const { client } = await engine({ runtime, helpers });
     expect(await runHelper(client, false)).toMatchObject({ ok: false, error: { code: "cloud_not_accepted", message: DISCLOSURE } });
+    expect(runtime.requests).toHaveLength(0);
+  });
+
+  it("does not send to Claude Code on the OK the person gave for Codex CLI: the OK names the tool the screen showed", async () => {
+    const runtime = scripted(["answers"]);
+    const { client } = await engine({ runtime, helpers });
+    expect(await runHelper(client, "codex-cli")).toMatchObject({ ok: false, error: { code: "cloud_not_accepted", message: DISCLOSURE } });
     expect(runtime.requests).toHaveLength(0);
   });
 
@@ -340,7 +393,7 @@ describe("run_helper", () => {
     expect(updates(fixture.events, runId)).toEqual([]);
 
     const run = await ended(fixture, runId);
-    expect(run).toMatchObject({ runId, helperId: "suggest-checks", helperVersion: 3, state: "done", result: { helperId: "suggest-checks", value: GOOD }, agent: { agentId: "helper", cliId: "claude-code", model: "haiku" }, usage: { tokens: TOKENS, costUsd: 0.004 } });
+    expect(run).toMatchObject({ runId, helperId: "suggest-checks", helperVersion: 3, state: "done", result: { helperId: "suggest-checks", value: GOOD }, agent: { cliId: "claude-code", model: "haiku" }, usage: { tokens: TOKENS, costUsd: 0.004 } });
     expect(run.phase).toBeUndefined();
     expect(await fixture.client.query({ type: "helper_run", runId: runId as never })).toMatchObject({ ok: true, data: { run: { runId, state: "done" } } });
     await waitFor(() => fixture.events.some((event) => event.type === "usage_changed"), 5_000, "usage_changed");
@@ -372,7 +425,7 @@ describe("run_helper", () => {
     expect(updates(fixture.events, runId).map((run) => run.phase ?? run.state)).toEqual(["asking", "retrying", "done"]);
   });
 
-  it("asks the agent with read-only limits in the helper folder, whatever an agent file allows", async () => {
+  it("asks the tool with read-only limits in the helper folder, whatever agent file a person has", async () => {
     const runtime = scripted(["answers"]);
     const fixture = await engine({
       runtime,
@@ -384,7 +437,7 @@ describe("run_helper", () => {
     });
     await ended(fixture, await startRun(fixture));
     const request = runtime.requests[0]!;
-    expect(request).toMatchObject({ model: "sonnet", cwd: join(fixture.home, "helper-scratch"), limits: { edit: false, shell: false, web: false }, timeoutMs: 90_000 });
+    expect(request).toMatchObject({ model: "haiku", cwd: join(fixture.home, "helper-scratch"), limits: { edit: false, shell: false, web: false }, timeoutMs: 90_000 });
   });
 
   it("fails a run with bad_answer after two bad answers, and records both calls as usage", async () => {
@@ -436,16 +489,16 @@ describe("what a run leaves behind", () => {
     await ended(fixture, runId);
     const lines = logLines(fixture.home);
     expect(lines.map((line) => line["type"])).toEqual(["helper_run_started", "process_started", "usage_recorded", "helper_run_ended"]);
-    expect(lines[0]).toMatchObject({ format: 1, runId, helperId: "suggest-checks", version: 3, agentId: "helper", cliId: "claude-code", model: "haiku" });
+    expect(lines[0]).toMatchObject({ format: 1, runId, helperId: "suggest-checks", version: 3, cliId: "claude-code", model: "haiku" });
     expect(lines[1]).toMatchObject({ pid: 4242, bootTime: Date.UTC(2026, 10, 1) });
-    expect(lines[2]).toMatchObject({ usage: { stepId: "suggest-checks", attempt: 1, agentId: "helper", tokens: TOKENS } });
+    expect(lines[2]).toMatchObject({ usage: { stepId: "suggest-checks", attempt: 1, agentId: "ai-suggestions", tokens: TOKENS } });
     expect(lines[3]).toMatchObject({ state: "done" });
 
     const kept = everythingIn(join(fixture.home, "helper-runs"));
     for (const secret of [fixture.root, fixture.home, "package.json", "orders.ts", "vitest run", "pnpm test", "Propose the commands", "/work/orders-api"]) expect(kept).not.toContain(secret);
 
     const record = JSON.parse(readFileSync(join(fixture.home, "helper-runs", runId, "call.json"), "utf8")) as Record<string, unknown>;
-    expect(record).toMatchObject({ runId, state: "done", helperId: "suggest-checks", sentToCloud: true, target: { agentId: "helper", cliId: "claude-code", model: "haiku" } });
+    expect(record).toMatchObject({ runId, state: "done", helperId: "suggest-checks", sentToCloud: true, target: { cliId: "claude-code", model: "haiku" } });
     expect(record["inputs"]).toEqual([
       { name: "repo-file-names", bytes: Buffer.byteLength(NAMES) },
       { name: "repo-build-files", bytes: Buffer.byteLength(BUILDS) },
@@ -512,7 +565,7 @@ describe("usage from an earlier log", () => {
       at: new Date(endedAt).toISOString(),
       runId,
       type: "usage_recorded",
-      usage: { callId: "call_0190a000-0000-7000-8000-000000000001", stepId, attempt: 1, agentId: "helper", cliId: "claude-code", model: "haiku", outcome: "completed", startedAt: endedAt - 1_000, endedAt, tokens: TOKENS },
+      usage: { callId: "call_0190a000-0000-7000-8000-000000000001", stepId, attempt: 1, agentId: "ai-suggestions", cliId: "claude-code", model: "haiku", outcome: "completed", startedAt: endedAt - 1_000, endedAt, tokens: TOKENS },
     });
 
   it("counts the helper calls of the last log files, and drops a row whose helper id is not one", async () => {
@@ -566,7 +619,7 @@ describe("the stop path", () => {
 });
 
 describe("a restart", () => {
-  const started = (hostId: string, runId: string) => ({ format: 1, hostId, at: new Date(NOW).toISOString(), runId, type: "helper_run_started", helperId: "suggest-checks", version: 3, agentId: "helper", cliId: "claude-code", model: "haiku" });
+  const started = (hostId: string, runId: string) => ({ format: 1, hostId, at: new Date(NOW).toISOString(), runId, type: "helper_run_started", helperId: "suggest-checks", version: 3, cliId: "claude-code", model: "haiku" });
   const processLine = (hostId: string, runId: string, pid: number) => ({ format: 1, hostId, at: new Date(NOW).toISOString(), runId, type: "process_started", pid, startedAt: NOW - 60_000, bootTime: Date.UTC(2026, 10, 1) });
 
   it("stops the process of a run that never ended, and ends it in the log", async () => {
@@ -684,7 +737,7 @@ describe("recorded Suggest checks answers through the real Claude Code adapter",
       mkdirSync(join(folder, path, ".."), { recursive: true });
       writeFileSync(join(folder, path), text);
     }
-    const reply = await fixture.client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: folder } }, cloud: "accepted" });
+    const reply = await fixture.client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: folder } }, cloud: { accepted: "claude-code" } });
     if (!reply.ok) throw new Error(reply.error.message);
     expect(await ended(fixture, reply.data.runId)).toMatchObject({ state: "done", helperVersion: sample.version, result: { helperId: "suggest-checks", value: sample.answer } });
     expect(prompts).toHaveLength(1);

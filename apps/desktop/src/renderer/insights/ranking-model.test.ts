@@ -61,10 +61,10 @@ describe("ranking-model: the tree", () => {
 
   it("keeps the helpers and Outside Tokama out of every workflow, as rows of their own on the list's scale", () => {
     const claude = listFor(planReport, "claude-code");
-    expect(claude.rows.map((row) => [row.kind, row.name, row.model])).toEqual([["helpers", "Tokama helpers", "haiku"]]);
+    expect(claude.rows.map((row) => [row.kind, row.name, row.model])).toEqual([["helpers", "AI suggestions", "haiku"]]);
     expect(claude.outside).toMatchObject({ kind: "outside", name: "Outside Tokama", text: "~20%" });
     expect(claude.scale).toBeCloseTo(43.4);
-    expect(claude.workflows.flatMap((node) => node.steps.map((entry) => entry.stepName))).not.toContain("Tokama helpers");
+    expect(claude.workflows.flatMap((node) => node.steps.map((entry) => entry.stepName))).not.toContain("AI suggestions");
     expect(claude.header).toBe("Weekly limit");
   });
 

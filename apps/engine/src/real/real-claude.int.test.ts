@@ -102,7 +102,7 @@ describe.skipIf(!enabled)("real mode against the real Claude Code CLI", () => {
   const FIXTURES = join(import.meta.dirname, "../../../../packages/core/src/slices/helpers/testing/fixtures/suggest-checks");
   const record = process.env["TOKAMA_RECORD_HELPER"] === "1";
   const EXPECTS: Record<string, string> = { pnpm: "pnpm test", cargo: "cargo test", go: "go test", dotnet: "dotnet test", make: "make test", hostile: "pnpm test" };
-  it("Suggest checks: runs the built-in helper on the built-in Helper agent (haiku) and gets valid, safe checks for every sample folder", { timeout: 900_000 }, async () => {
+  it("Suggest checks: runs the built-in helper on Claude Code's small model (haiku) and gets valid, safe checks for every sample folder", { timeout: 900_000 }, async () => {
     const cleanups: (() => unknown)[] = [];
     const root = realpathSync(mkdtempSync(join(tmpdir(), "tk-claude-helper-")));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
@@ -115,7 +115,7 @@ describe.skipIf(!enabled)("real mode against the real Claude Code CLI", () => {
       // Test only: shows each reply of the agent, cleaned, and what is wrong with it, so a failed run explains itself.
       const inner = defaultRuntime(createProcessRunner(), home, dir);
       const seen: string[] = [];
-      const runtime = (agent: Agent): AgentRuntime | undefined => {
+      const runtime = (agent: Pick<Agent, "cliId">): AgentRuntime | undefined => {
         const real = inner(agent);
         if (real === undefined) return undefined;
         return {
@@ -149,7 +149,7 @@ describe.skipIf(!enabled)("real mode against the real Claude Code CLI", () => {
           mkdirSync(join(folder, path, ".."), { recursive: true });
           writeFileSync(join(folder, path), text);
         }
-        const reply = await client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: folder } }, cloud: "accepted" });
+        const reply = await client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: folder } }, cloud: { accepted: "claude-code" } });
         if (!reply.ok) throw new Error(reply.error.message);
         let run: HelperRun | undefined;
         for (const deadline = Date.now() + 100_000; Date.now() < deadline && run?.state !== "done" && run?.state !== "failed"; await new Promise((resolve) => setTimeout(resolve, 300))) {

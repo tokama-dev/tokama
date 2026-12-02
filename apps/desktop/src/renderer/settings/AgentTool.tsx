@@ -13,12 +13,12 @@ import { Button } from "../ui/Button.js";
 import { CommandCopy } from "../ui/CommandCopy.js";
 import { ExternalLink } from "../ui/ExternalLink.js";
 import { markOf, StatusMark } from "../ui/status.js";
-import { canRun, INSTALL_LINKS, LOGIN_COMMANDS, refusalFor, stateDetail, stateSentence, toolName } from "../tools.js";
+import { canRun, INSTALL_LINKS, LOGIN_COMMANDS, stateDetail, stateSentence, toolName } from "../tools.js";
 
 export type SupportedCli = Extract<AiCli, { supported: true }>;
 
 /** What a built-in agent's tier is for, as the save line names the reason for its model. */
-const TIER_JOB = { strong: "planning and review", standard: "building and answering", light: "small helper tasks" } as const satisfies Record<NonNullable<AgentDetail["tier"]>, string>;
+const TIER_JOB = { strong: "planning and review", standard: "building and answering", light: "small tasks" } as const satisfies Record<NonNullable<AgentDetail["tier"]>, string>;
 
 const TEXT = {
   tool: "AI tool",
@@ -123,13 +123,12 @@ export function AgentTool({ bridge, agent: fromFile, clis, onRecheck, onChanged,
   const toolGroups: ComboboxGroup[] = [
     {
       options: (clis ?? []).map((entry) => {
-        const refusal = refusalFor(agent, entry.cliId);
         const current = entry.cliId === agent.cliId;
-        const off = !current && (refusal !== undefined || !canRun(entry.state) || entry.defaultModel === undefined);
+        const off = !current && (!canRun(entry.state) || entry.defaultModel === undefined);
         return {
           value: entry.cliId,
           label: toolName(entry.cliId),
-          detail: refusal ?? (!current && canRun(entry.state) && entry.defaultModel === undefined ? TEXT.noModels : stateDetail(entry)),
+          detail: !current && canRun(entry.state) && entry.defaultModel === undefined ? TEXT.noModels : stateDetail(entry),
           mark: <BackendMark cliId={entry.cliId} size={16} />,
           disabled: off,
         };

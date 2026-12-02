@@ -54,6 +54,7 @@ import {
   type SetAgentToolResult,
   type SetAiCliEnvResult,
   type SetAiCliOwnSetupResult,
+  type SetAiSuggestionsResult,
   type WorkflowRecord,
   type AddRepoResult,
   type UpdateRepoResult,
@@ -162,7 +163,7 @@ import { type LinesNotice, LinesFeed } from "./lines-feed.js";
 import { EngineDiagnostics, isDiagnosticsCommand } from "./diagnostics.js";
 import { isHelperCommand } from "./helpers.js";
 import { listAgents } from "./agents-list.js";
-import { aiClis, modelLists } from "./ai-clis.js";
+import { aiClis, helperModel, type ModelsOf, modelLists } from "./ai-clis.js";
 import { AI_CLI_SETTINGS_FILE, AiCliSettings } from "./ai-cli-settings.js";
 import { ItemIndex } from "./item-index.js";
 import { boardCounts, COUNTS_BUDGET, groupOf, listDay, listPage, listTime, nameHits } from "./item-list.js";
@@ -212,11 +213,13 @@ export interface EngineOptions {
   /** Real mode: runs git, setup and check commands and the AI CLIs. Default: a new process runner. */
   readonly runner?: ProcessRunner;
   /** Real mode: the runtime for an agent. Default: Claude Code for claude-code agents. */
-  readonly runtime?: (agent: Agent) => AgentRuntime | undefined;
+  readonly runtime?: (agent: Pick<Agent, "cliId">) => AgentRuntime | undefined;
   /** Real mode: the startup checks. Default: git's version and Claude Code's login, on this machine. */
   readonly checks?: HealthChecks;
   /** How long the answer of the health checks is reused (default 5 s); 0 runs them at every ask. */
   readonly checksMaxAgeMs?: number;
+  /** Where the models of each AI CLI come from. Default: asked of the CLI itself, once per file and version. */
+  readonly models?: ModelsOf;
   /** Real mode: the helpers this engine offers and how their inputs are collected. Default: the built-in list, with the repo gatherer. */
   readonly helpers?: RealEngineOptions["helpers"];
   /** Real mode: time between SIGTERM and SIGKILL for a leftover agent tree at start. */
@@ -446,6 +449,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   const lines = new LinesFeed(options.clock ?? systemClock, (notice) => pushLines(notice));
   const sample = options.sample ? new SampleEngine(store, options.clock ?? systemClock, activity, options.sampleHistory, options.sampleHistoryOnly, (event) => broadcast(event), options.sampleMissingCli) : undefined;
   const runner = options.runner ?? createProcessRunner();
+  // The models of each AI CLI, asked once for a CLI file and version.
+  const models = options.models ?? modelLists(runner);
   // The person's choices per AI CLI. Sample mode keeps them in memory: it never writes the Tokama home.
   const cliSettings = await AiCliSettings.open(options.home !== undefined && !options.sample ? join(options.home, AI_CLI_SETTINGS_FILE) : undefined, log);
   // Real mode: the engine stores items. Its run loop starts restart recovery at once. If it cannot
@@ -470,6 +475,11 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           ...(options.recoveryGraceMs !== undefined && { recoveryGraceMs: options.recoveryGraceMs }),
           ...(options.ghCommand !== undefined && { ghCommand: options.ghCommand }),
           ...(options.helpers !== undefined && { helpers: options.helpers }),
+          aiSuggestions: () => cliSettings.aiSuggestions(),
+          smallModel: async (cliId, clis) => {
+            const adapter = aiCliAdapters.find((candidate) => candidate.id === cliId);
+            return adapter === undefined ? undefined : helperModel(adapter, { clis, env: process.env, models });
+          },
           emit: (event) => helperEvent(event),
           onActivity: (itemId, latest) => activity.update(itemId, latest),
           onLines: (itemId, stepIndex, attempt, last) => lines.saved({ itemId, stepIndex, attempt, last }),
@@ -650,9 +660,6 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     return { ok: true, data: command.type === "add_repo" ? ({ repo, ...(warning === undefined ? {} : { warning }) } satisfies AddRepoResult) : ({ repo } satisfies UpdateRepoResult) };
   };
 
-  // The models of each AI CLI, asked once for a CLI file and version.
-  const models = modelLists(runner);
-
   // Agent files change one at a time, and a change that comes while another is written is refused.
   let agentChanging = false;
   const agentCommand = async (command: AgentCommand): Promise<ReplyResult> => {
@@ -683,10 +690,19 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   const envRows = (cliId: AiCliId): AiCliEnvRow[] =>
     cliSettings.extraEnv(cliId).map((entry) => ({ name: entry.name, typed: entry.value !== undefined, set: entry.value !== undefined || (options.agentEnvSource ?? process.env)[entry.name] !== undefined }));
 
-  const isAiCliCommand = (command: Command): command is Extract<Command, { type: "set_ai_cli_own_setup" | "set_ai_cli_env" }> => command.type === "set_ai_cli_own_setup" || command.type === "set_ai_cli_env";
+  const isAiCliCommand = (command: Command): command is Extract<Command, { type: "set_ai_cli_own_setup" | "set_ai_cli_env" | "set_ai_suggestions" }> =>
+    command.type === "set_ai_cli_own_setup" || command.type === "set_ai_cli_env" || command.type === "set_ai_suggestions";
 
   // The setting is saved before the reply, and the agent runtime reads it at each call, so it counts from the next step on.
-  const aiCliCommand = (command: Extract<Command, { type: "set_ai_cli_own_setup" | "set_ai_cli_env" }>): ReplyResult => {
+  const aiCliCommand = (command: Extract<Command, { type: "set_ai_cli_own_setup" | "set_ai_cli_env" | "set_ai_suggestions" }>): ReplyResult => {
+    if (command.type === "set_ai_suggestions") {
+      const savedSwitch = cliSettings.setAiSuggestions(command.on);
+      if (!savedSwitch.ok) return { ok: false, error: { code: "write_failed" satisfies CommandErrorCode, message: `Tokama could not save the setting: ${savedSwitch.error}` } };
+      // Every client re-reads the helpers query, so an open Add repo greys its button at once.
+      broadcast({ type: "setup_changed" });
+      log(`${command.on ? "turned on" : "turned off"} AI suggestions`);
+      return { ok: true, data: { on: command.on } satisfies SetAiSuggestionsResult };
+    }
     if (!aiCliAdapters.some((adapter) => adapter.id === command.cliId)) {
       return { ok: false, error: { code: "not_found" satisfies CommandErrorCode, message: `Tokama cannot run ${command.cliId} agents, so it has no setting for it.` } };
     }
@@ -797,7 +813,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           return cancelled.ok ? { ok: true, data: null } : { ok: false, error: cancelled.error };
         }
         if (command.type === "run_helper") {
-          const started = await real.helpers.start(command.run, command.cloud);
+          const started = await real.helpers.start(command.run, command.cloud?.accepted);
           return started.ok ? { ok: true, data: started.value satisfies RunHelperResult } : { ok: false, error: started.error };
         }
         if (command.type === "cancel_helper") {
@@ -859,7 +875,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       if (isDiagnosticsCommand(command)) return diagnostics?.command(command) ?? noDiagnostics;
       if (isHelperCommand(command)) {
         if (sample === undefined) return noHelpers;
-        const result = sample.helpers.command(command);
+        const result = sample.helpers.command(command, cliSettings.aiSuggestions());
         return result.ok ? { ok: true, data: result.value } : { ok: false, error: result.error };
       }
       if (!sample) {
@@ -996,7 +1012,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       case "diagnostics_settings":
         return diagnostics?.query(query) ?? noDiagnostics;
       case "helpers":
-        return sample === undefined ? noHelpers : { ok: true, data: sample.helpers.helpers() satisfies HelpersResult };
+        return sample === undefined ? noHelpers : { ok: true, data: sample.helpers.helpers(cliSettings.aiSuggestions()) satisfies HelpersResult };
       case "helper_run": {
         if (sample === undefined) return noHelpers;
         const run = sample.helpers.helperRun(query.runId);

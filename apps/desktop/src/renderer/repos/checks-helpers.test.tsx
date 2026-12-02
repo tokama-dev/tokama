@@ -43,8 +43,9 @@ const SUGGESTION = {
   firstCommit: null,
   problem: null,
 };
-const AGENT = { agentId: "helper", name: "Helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" };
-const SUMMARY = { helperId: "suggest-checks", name: "Suggest checks", version: 1, available: true, agent: AGENT, sends: ["file names", "build files"] };
+const AGENT = { cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" };
+const ABOUT = "Proposes up to four check commands from the folder's file names and build files. Sends those names and files to your AI tool; asks you before the first send.";
+const SUMMARY = { helperId: "suggest-checks", name: "Suggest checks", version: 1, where: "in Add repo", about: ABOUT, available: true, agent: AGENT, sends: ["file names", "build files"] };
 const RUN_ID = "hrun_1";
 const TRIAL_ID = "trial_1";
 const run = (patch: Record<string, unknown>) => ({ runId: RUN_ID, helperId: "suggest-checks", helperVersion: 1, state: "running", phase: "gathering", startedAt: 1, agent: AGENT, ...patch });
@@ -59,6 +60,9 @@ const ANSWER = {
 
 interface Options {
   helpers?: unknown;
+  /** The switch "AI suggestions". Default: on. */
+  enabled?: boolean;
+  onOpenAiSuggestions?: () => void;
   suggestion?: Record<string, unknown>;
   consent?: readonly string[];
   commandReply?: (command: { type: string; [key: string]: unknown }) => Reply;
@@ -73,7 +77,7 @@ async function mount(options: Options = {}) {
     reply: (query) => {
       const custom = options.query?.(query);
       if (custom !== undefined) return custom;
-      if (query.type === "helpers") return { ok: true, data: { helpers: options.helpers === undefined ? [SUMMARY] : options.helpers } };
+      if (query.type === "helpers") return { ok: true, data: { enabled: options.enabled ?? true, pick: AGENT, helpers: options.helpers === undefined ? [SUMMARY] : options.helpers } };
       if (query.type === "suggest_repo") return { ok: true, data: { ...SUGGESTION, ...options.suggestion } };
       if (query.type === "repo_branches") return { ok: true, data: { defaultBranch: "main", branches: [{ name: "main", group: "default" }], moreBranches: 0 } };
       return undefined;
@@ -81,7 +85,7 @@ async function mount(options: Options = {}) {
     commandReply: (command) => options.commandReply?.(command as never) ?? { ok: true, data: null },
   });
   const props = options.repo === undefined ? { path: FOLDER } : { repo: options.repo as never };
-  await act(async () => root.render(<RepoDialog bridge={fake.bridge} onClose={() => undefined} {...(options.onOpenGetStarted === undefined ? {} : { onOpenGetStarted: options.onOpenGetStarted })} {...props} />));
+  await act(async () => root.render(<RepoDialog bridge={fake.bridge} onClose={() => undefined} {...(options.onOpenGetStarted === undefined ? {} : { onOpenGetStarted: options.onOpenGetStarted })} {...(options.onOpenAiSuggestions === undefined ? {} : { onOpenAiSuggestions: options.onOpenAiSuggestions })} {...props} />));
   return fake;
 }
 
@@ -121,15 +125,40 @@ describe("Suggest with AI", () => {
     expect(button("Suggest with AI")).toBeDefined();
     await click(button("Suggest with AI"));
     await click(button("Send and suggest"));
-    expect(fake.command).toHaveBeenCalledWith({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: FOLDER } }, cloud: "accepted" });
+    expect(fake.command).toHaveBeenCalledWith({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: FOLDER } }, cloud: { accepted: "claude-code" } });
     expect(fake.saveLayout).toHaveBeenCalledWith({ helperConsent: ["claude-code"] });
+  });
+
+  it("names the tool it showed in the OK, and when the engine's pick moved to another tool asks again for that one", async () => {
+    // The person agreed to Claude Code; its login ended, so the engine now picks Codex CLI and refuses the OK.
+    const codex = { cliId: "codex-cli", name: "Codex CLI", model: "gpt-small", runsOn: "cloud" };
+    let moved = false;
+    const fake = await mount({
+      consent: ["claude-code"],
+      commandReply: (command) => {
+        if (command.type !== "run_helper") return { ok: true, data: null };
+        moved = true;
+        return { ok: false, error: { code: "cloud_not_accepted", message: "Sends file names and build files of this folder to Codex CLI · gpt-small." } };
+      },
+      query: (query) => (query.type === "helpers" && moved ? { ok: true, data: { enabled: true, pick: codex, helpers: [{ ...SUMMARY, agent: codex }] } } : undefined),
+    });
+    await click(button("Suggest with AI"));
+    expect(fake.command).toHaveBeenCalledWith({ type: "run_helper", run: { helperId: "suggest-checks", input: { path: FOLDER } }, cloud: { accepted: "claude-code" } });
+    expect(text()).toContain("Send this folder's file names and build files to Codex CLI?");
+    expect(text()).toContain("Codex CLI · gpt-small, a cloud AI tool. It leaves this computer.");
+    expect($(".ch-status")).toBeNull();
+    // Agreeing now names Codex CLI, and is remembered next to the Claude Code one.
+    fake.command.mockClear();
+    await click(button("Send and suggest"));
+    expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "run_helper", cloud: { accepted: "codex-cli" } }));
+    expect(fake.saveLayout).toHaveBeenCalledWith({ helperConsent: ["claude-code", "codex-cli"] });
   });
 
   it("runs at once when the tool was agreed to before, and shows the phases with a Stop that cancels", async () => {
     const fake = await mount({ consent: ["claude-code"], commandReply: replies(START) });
     await click(button("Suggest with AI"));
     expect(text()).not.toContain("Send this folder's");
-    expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "run_helper", cloud: "accepted" }));
+    expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "run_helper", cloud: { accepted: "claude-code" } }));
     expect($(".ch-status")?.textContent).toContain("Reading file names and build files");
     expect(text()).toContain("Sending the file names and build files of this folder to Claude Code · haiku.");
     await fake.pushEvent({ type: "helper_run_updated", run: run({ phase: "asking" }) } as never);
@@ -298,6 +327,7 @@ describe("Suggest with AI", () => {
     await mount({ helpers: [{ ...SUMMARY, available: false, problem: HELPER_NO_CLI, agent: undefined }], onOpenGetStarted: opened });
     expect((button("Suggest with AI") as HTMLButtonElement).disabled).toBe(true);
     expect(text()).toContain("No AI CLI is ready on this computer.");
+    expect(button("About Suggest with AI")).toBeDefined();
     await click(button("Open Get started"));
     expect(opened).toHaveBeenCalledOnce();
     // Try checks does not need an AI tool.
@@ -310,9 +340,56 @@ describe("Suggest with AI", () => {
     expect(text()).toContain("Nothing is sent.");
     act(() => root.unmount());
     root = createRoot(container);
-    await mount({ helpers: [{ ...SUMMARY, available: false, problem: "The agent helper does not load: bad file." }] });
+    await mount({ helpers: [{ ...SUMMARY, available: false, problem: "The helper's folder is not a plain folder." }] });
     expect(text()).toContain("Suggest with AI is not available.");
-    expect(text()).toContain("The agent helper does not load: bad file.");
+    expect(text()).toContain("The helper's folder is not a plain folder.");
+  });
+
+  it("greys the button with 'AI suggestions are off' and a link to Settings > AI CLIs when the switch is off", async () => {
+    const opened = vi.fn();
+    const fake = await mount({ enabled: false, helpers: [{ ...SUMMARY, available: false, problem: "AI suggestions are off" }], onOpenAiSuggestions: opened });
+    expect((button("Suggest with AI") as HTMLButtonElement).disabled).toBe(true);
+    expect(text()).toContain("AI suggestions are off");
+    expect(text()).not.toContain("Suggest with AI sends");
+    await click(button("Settings › AI CLIs"));
+    expect(opened).toHaveBeenCalledOnce();
+    // Nothing runs from a greyed button, and Try checks does not need an AI tool.
+    await click(button("Suggest with AI"));
+    expect(fake.command).not.toHaveBeenCalled();
+    expect((button("Try checks") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("greys the button live when the switch is turned off while the dialog is open, and brings it back on", async () => {
+    let enabled = true;
+    const fake = await mount({ query: (query) => (query.type === "helpers" ? { ok: true, data: { enabled, pick: AGENT, helpers: [{ ...SUMMARY, available: enabled, ...(enabled ? {} : { problem: "AI suggestions are off" }) }] } } : undefined) });
+    expect((button("Suggest with AI") as HTMLButtonElement).disabled).toBe(false);
+    enabled = false;
+    await fake.pushEvent({ type: "setup_changed" } as never);
+    expect((button("Suggest with AI") as HTMLButtonElement).disabled).toBe(true);
+    expect(text()).toContain("AI suggestions are off");
+    enabled = true;
+    await fake.pushEvent({ type: "setup_changed" } as never);
+    expect((button("Suggest with AI") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows a '?' beside the button, in every state, with the same text as the list row; it opens on focus and on click", async () => {
+    vi.useFakeTimers();
+    await mount({ enabled: false, helpers: [{ ...SUMMARY, available: false, problem: "AI suggestions are off" }] });
+    const help = button("About Suggest with AI") as HTMLButtonElement;
+    expect(help).toBeDefined();
+    expect(help.disabled).toBe(false);
+    expect($("[role=tooltip]")).toBeNull();
+    await act(async () => help.focus());
+    expect($("[role=tooltip]")?.textContent).toBe(ABOUT);
+    await act(async () => {
+      help.blur();
+      vi.advanceTimersByTime(300);
+    });
+    expect($("[role=tooltip]")).toBeNull();
+    await click(help);
+    expect($("[role=tooltip]")?.textContent).toBe(ABOUT);
+    await click(help);
+    expect($("[role=tooltip]")).toBeNull();
   });
 
   it("offers no Suggest with AI when the engine lists no helper", async () => {

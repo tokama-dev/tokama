@@ -8,7 +8,6 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../kernel/clock/index.js";
 import type { HelperResult } from "../../kernel/schemas/index.js";
-import { loadAgents } from "../config/index.js";
 import { BUILTIN_HELPERS, createRepoGatherer, findHelper, readAnswer } from "../helpers/index.js";
 import { createHelperRunner, type HelperRunHooks } from "./helper-runner.js";
 import { type Behavior, fakeRuntime } from "./testing/fake-runtime.js";
@@ -43,8 +42,9 @@ function world(script: Behavior[]) {
     clock: manualClock(Date.UTC(2026, 10, 27, 9)),
     definitions: [suggestChecks],
     gatherers: { "suggest-checks": createRepoGatherer({ tokamaHome: home, userHome: join(root, "user"), worktreeFolders: () => [".tokama/wt"] }) },
-    agents: () => loadAgents({ tokamaHome: home }),
+    enabled: () => true,
     cliStatus: async () => ({ ready: true }),
+    smallModel: async () => "haiku",
     cliName: () => "Claude Code",
     runtime: () => runtime,
     localOnly: () => false,
@@ -52,7 +52,7 @@ function world(script: Behavior[]) {
     folders: [[home, "~/.tokama"]],
   });
   const start = async (path = repo) => {
-    const prepared = await runner.prepare({ helperId: "suggest-checks", input: { path } }, "accepted");
+    const prepared = await runner.prepare({ helperId: "suggest-checks", input: { path } }, "claude-code");
     if (!prepared.ok) throw new Error(`${prepared.error.code}: ${prepared.error.message}`);
     return runner.run(prepared.value, NO_HOOKS, new AbortController().signal);
   };

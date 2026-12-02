@@ -137,7 +137,7 @@ describe("Insights: what uses the weekly limits", () => {
   it("ranks each tool's workflows by its own measure, with the helpers, then the outside row last on the same scale, and shares of two tools never in one list", () => {
     render();
     const claude = listOf("Claude Code");
-    expect(namesIn(claude)).toEqual(["Plan and build", "Tokama helpers", "Outside Tokama"]);
+    expect(namesIn(claude)).toEqual(["Plan and build", "AI suggestions", "Outside Tokama"]);
     expect(valuesIn(claude)).toEqual(["~43%", "~1%", "~20%"]);
     expect(rowsIn(claude)[0]?.textContent).toContain("33 runs · 12 items");
     expect(namesIn(listOf("Codex CLI"))).toEqual(["Plan and build", "Outside Tokama"]);

@@ -1,7 +1,7 @@
 // What a helper is: its id and version, the inputs Tokama collects for it, its instructions and
 // how long one call may take. The answer's shape is not here: it is part of the engine API
 // (`HelperResultSchemas`), so a definition can never change it.
-import { type AgentId, type HelperId, type HelperResult, HelperResultSchemas } from "../../kernel/schemas/index.js";
+import { type HelperId, type HelperResult, HelperResultSchemas } from "../../kernel/schemas/index.js";
 
 /**
  * The inputs a helper can ask for. Each has a plain-word label for the line that says what is
@@ -27,8 +27,10 @@ export interface HelperDefinition {
   readonly inputs: readonly HelperInputName[];
   /** One call may take this long, at most `MAX_HELPER_TIME_MS`. */
   readonly maxTimeMs: number;
-  /** The agent that answers. */
-  readonly agentId: AgentId;
+  /** Where the person finds it, after the name: `in Add repo`. */
+  readonly where: string;
+  /** What it does and what it sends, in plain words, as the tooltip of its row and of its "?" shows it. */
+  readonly about: string;
   readonly instructions: string;
   /**
    * One answer, shown to the agent as the shape to follow (a model asked for "JSON of this schema"
@@ -53,6 +55,7 @@ export function definitionProblem(definition: HelperDefinition): string | undefi
   if (!Number.isInteger(definition.version) || definition.version < 1) return `${id}: version must be a whole number from 1`;
   if (definition.name.trim() === "") return `${id}: name is empty`;
   if (definition.instructions.trim() === "") return `${id}: instructions are empty`;
+  if (definition.where.trim() === "" || definition.about.trim() === "") return `${id}: where or about is empty`;
   if (!Number.isInteger(definition.maxTimeMs) || definition.maxTimeMs < 1_000 || definition.maxTimeMs > MAX_HELPER_TIME_MS) {
     return `${id}: maxTimeMs must be from 1000 to ${MAX_HELPER_TIME_MS}`;
   }

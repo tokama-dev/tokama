@@ -3,11 +3,11 @@
 // second time, at the last point before anything is sent. It takes tokens out of every input, as an
 // input may be command output (a check run's, for example). Never throws: every problem is a refusal.
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import type { AgentId } from "../../kernel/schemas/index.js";
+import type { AiCliId } from "../../kernel/schemas/index.js";
 import { scrubTokens } from "../../kernel/text/index.js";
 import { chooseMark, fence, randomMark } from "./fence.js";
 import { HELPER_RULES } from "./rules.js";
-import { type PromptAgent, runsInCloud } from "./build-prompt.js";
+import { runsInCloud } from "./build-prompt.js";
 
 /** What every helper input together may be. Larger is refused, never cut. */
 export const HELPER_PROMPT_LIMITS = { totalBytes: 96 * 1024 } as const;
@@ -19,8 +19,9 @@ export interface HelperPromptInput {
   readonly answerExample: unknown;
   /** Each input in order. `maxBytes` is the cap of that input. */
   readonly inputs: readonly { readonly name: string; readonly text: string; readonly maxBytes: number }[];
-  readonly agent: PromptAgent;
-  /** Local-only mode: a cloud agent is refused. */
+  /** The AI tool that answers. */
+  readonly cliId: AiCliId;
+  /** Local-only mode: a cloud tool is refused. */
   readonly localOnly?: boolean;
   /** For a second try: what was wrong with the first answer (from `retryNote`). */
   readonly retryNote?: string;
@@ -37,8 +38,7 @@ export interface HelperPromptRefusal {
 
 /** What went into the call, for the helper's record: names and sizes only, never the text. */
 export interface HelperPromptRecord {
-  readonly agentId: AgentId;
-  /** The prompt left the machine: the agent runs in the cloud. */
+  /** The prompt left the machine: the AI tool runs in the cloud. */
   readonly sentToCloud: boolean;
   readonly included: readonly { readonly name: string; readonly bytes: number }[];
 }
@@ -53,11 +53,10 @@ export interface BuiltHelperPrompt {
 const bytesOf = (text: string) => Buffer.byteLength(text, "utf8");
 
 export function buildHelperPrompt(input: HelperPromptInput): Result<BuiltHelperPrompt, HelperPromptRefusal> {
-  const { agent } = input;
   // Scrubbed first, so the size limits and the record count what is sent.
   const items = input.inputs.map((item) => ({ ...item, text: scrubTokens(item.text) }));
-  const cloud = runsInCloud(agent.cliId);
-  if (cloud && input.localOnly === true) return err({ code: "local-only", message: `Agent ${JSON.stringify(agent.id)} runs in the cloud, and local-only mode is on.` });
+  const cloud = runsInCloud(input.cliId);
+  if (cloud && input.localOnly === true) return err({ code: "local-only", message: `${input.cliId} runs in the cloud, and local-only mode is on.` });
 
   const sizes = items.map((item) => bytesOf(item.text));
   const over = items.findIndex((item, index) => sizes[index]! > item.maxBytes);
@@ -71,8 +70,6 @@ export function buildHelperPrompt(input: HelperPromptInput): Result<BuiltHelperP
   );
   if (!mark.ok) return err({ code: "mark", message: mark.error });
 
-  const role = agent.role.trim();
-  const system = role === "" ? HELPER_RULES : `${HELPER_RULES}\n\n${role}`;
   const user =
     [
       `Data blocks in this message use the mark ${mark.value}.`,
@@ -81,5 +78,5 @@ export function buildHelperPrompt(input: HelperPromptInput): Result<BuiltHelperP
       ...items.map((item) => fence(item.name, item.text, mark.value)),
       ...(input.retryNote === undefined ? [] : [input.retryNote]),
     ].join("\n\n") + "\n";
-  return ok({ system, user, record: { agentId: agent.id, sentToCloud: cloud, included: items.map((item, index) => ({ name: item.name, bytes: sizes[index]! })) } });
+  return ok({ system: HELPER_RULES, user, record: { sentToCloud: cloud, included: items.map((item, index) => ({ name: item.name, bytes: sizes[index]! })) } });
 }

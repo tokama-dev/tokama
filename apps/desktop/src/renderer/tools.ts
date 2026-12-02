@@ -2,7 +2,7 @@
 // to fix that, and why an agent cannot move to a tool. Pure functions of the engine's data, so every
 // screen says the same words. The engine's own sentences (`agentTool.problem`, `AiCli.message`) are
 // carried as they come.
-import type { AgentDetail, AiCli, AiCliId, AiCliState } from "@tokama/core";
+import type { AiCli, AiCliId, AiCliState } from "@tokama/core";
 import { backendOf } from "./brand/backends/index.js";
 
 /** Pages on the product site that explain how to install each tool; the main process opens only the addresses it lists. */
@@ -82,12 +82,4 @@ const nameList = (names: readonly string[]): string => (names.length < 2 ? (name
 export function runsOnSentence(agentNames: readonly string[], cliId: AiCliId, state: AiCliState): string {
   const clause = state === "not_installed" ? "which is not installed" : state === "not_logged_in" ? "which is not logged in" : undefined;
   return `${nameList(agentNames)} ${agentNames.length > 1 ? "run" : "runs"} on ${toolName(cliId)}${clause === undefined ? "" : `, ${clause}`}.`;
-}
-
-/**
- * Why an agent cannot be set to a tool, in a few words for the list item; undefined when it can. The
- * engine refuses the same case when asked to write the file, so this only keeps the picker honest.
- */
-export function refusalFor(agent: Pick<AgentDetail, "id">, cliId: AiCliId): string | undefined {
-  return cliId === "codex-cli" && agent.id === "helper" ? "can’t run helpers yet" : undefined;
 }

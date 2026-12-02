@@ -42,7 +42,9 @@ const CHECK_MS = 1_200;
 const SETUP_MS = 1_500;
 const SETUP_FAIL_OUTPUT = "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install with \"frozen-lockfile\" because pnpm-lock.yaml is not up to date with package.json";
 
-const AGENT: HelperAgent = { agentId: "helper" as HelperAgent["agentId"], name: "Helper", cliId: "claude-code", model: "haiku", runsOn: "cloud" };
+const AGENT: HelperAgent = { cliId: "claude-code", name: "Claude Code", model: "haiku", runsOn: "cloud" };
+/** The words the sample shows when the switch is off, as the real engine says them. */
+const OFF = "AI suggestions are off";
 const SENDS = ["file names", "build files"];
 const DISCLOSURE = `Sends ${SENDS.join(" and ")} of this folder to Claude Code · haiku.`;
 
@@ -126,8 +128,24 @@ export class SampleHelpers {
     this.trials = new Table(clock);
   }
 
-  helpers(): HelpersResult {
-    return { helpers: [{ helperId: "suggest-checks", name: "Suggest checks", version: 3, available: true, agent: AGENT, sends: SENDS }] };
+  helpers(enabled: boolean): HelpersResult {
+    return {
+      enabled,
+      pick: AGENT,
+      helpers: [
+        {
+          helperId: "suggest-checks",
+          name: "Suggest checks",
+          version: 3,
+          where: "in Add repo",
+          about: "Proposes up to four check commands from the folder's file names and build files. Sends those names and files to your AI tool; asks you before the first send.",
+          available: enabled,
+          ...(!enabled && { problem: OFF }),
+          agent: AGENT,
+          sends: SENDS,
+        },
+      ],
+    };
   }
 
   helperRun(runId: string): Result<HelperRun, CommandError> {
@@ -140,10 +158,11 @@ export class SampleHelpers {
     return entry === undefined ? err({ code: "not_found", message: `no check trial ${trialId}` }) : ok(entry.value);
   }
 
-  command(command: HelperCommand): Result<CommandResult<HelperCommand["type"]>, CommandError> {
+  command(command: HelperCommand, enabled = true): Result<CommandResult<HelperCommand["type"]>, CommandError> {
     switch (command.type) {
       case "run_helper":
-        return this.runHelper(command.run.input.path, command.cloud === "accepted");
+        if (!enabled) return err({ code: "helper_unavailable", message: OFF });
+        return this.runHelper(command.run.input.path, command.cloud?.accepted === AGENT.cliId);
       case "cancel_helper":
         return this.cancelRun(command.runId);
       case "try_checks":

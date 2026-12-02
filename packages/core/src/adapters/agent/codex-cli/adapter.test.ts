@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { PLAIN_PROBLEM, SHELL_OFF_WARNING } from "./args.js";
+import { SHELL_OFF_WARNING } from "./args.js";
 import { codexCliAdapter } from "./adapter.js";
 
-describe("codexCliAdapter.plainProblem", () => {
-  it("is the reason a call that must answer from its prompt alone cannot run, in words a person reads", () => {
-    expect(codexCliAdapter.plainProblem).toBe(PLAIN_PROBLEM);
-    expect(PLAIN_PROBLEM).toBe("Helpers can't run on Codex CLI yet: it always gives the model a shell.");
+describe("codexCliAdapter", () => {
+  it("has no reason a call that must answer from its prompt alone (a helper) cannot run: it can", () => {
+    expect("plainProblem" in codexCliAdapter).toBe(false);
   });
 
   it("says the shell cannot be turned off, for the engine to warn about such an agent", () => {

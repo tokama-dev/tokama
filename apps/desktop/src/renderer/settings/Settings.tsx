@@ -63,6 +63,8 @@ export interface SettingsProps {
   readonly initialPage?: SettingsPage;
   /** On the Agents page: the agent to select first. */
   readonly initialAgent?: AgentTarget;
+  /** On the AI CLIs page: scroll to the AI suggestions box and focus its switch (a greyed "with AI" button sent us). */
+  readonly focusAiSuggestions?: boolean;
   /** The Privacy page's links to the screens outside Settings, and the sharing question for a changed list. */
   readonly onOpenAbout?: () => void;
   readonly onOpenInsights?: () => void;
@@ -73,7 +75,7 @@ export interface SettingsProps {
 /** The Settings page each Privacy link opens; the others leave Settings. */
 const INNER: Partial<Record<Target, SettingsPage>> = { diagnostics: "diagnostics", workflows: "workflows", "ai-clis": "ai-clis", repos: "repos" };
 
-export function Settings({ bridge, connection, setup, onBack, initialPage = "agents", initialAgent, onOpenAbout, onOpenInsights, onOpenGetStarted, onReviewSharing }: SettingsProps) {
+export function Settings({ bridge, connection, setup, onBack, initialPage = "agents", initialAgent, focusAiSuggestions = false, onOpenAbout, onOpenInsights, onOpenGetStarted, onReviewSharing }: SettingsProps) {
   const [page, setPage] = useState<SettingsPage>(initialPage);
   // The agent the Agents page selects first: the one a screen sent us to, then the one picked on another page.
   const [agent, setAgent] = useState<AgentTarget | undefined>(initialAgent);
@@ -116,7 +118,7 @@ export function Settings({ bridge, connection, setup, onBack, initialPage = "age
       ) : page === "workflows" ? (
         <WorkflowsPage bridge={bridge} connection={connection} agents={setup?.agents ?? []} connections={setup?.connections ?? []} onOpenAgent={openAgent} />
       ) : page === "ai-clis" ? (
-        <AiClisPage bridge={bridge} connection={connection} setup={setup} />
+        <AiClisPage bridge={bridge} connection={connection} setup={setup} focusSuggestions={focusAiSuggestions} onOpenPrivacy={() => setPage("privacy")} />
       ) : page === "diagnostics" ? (
         <DiagnosticsPage bridge={bridge} connection={connection} onOpenPrivacy={() => setPage("privacy")} />
       ) : page === "privacy" ? (

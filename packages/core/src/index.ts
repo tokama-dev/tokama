@@ -85,7 +85,7 @@ export {
   explainStop,
   HELPER_LOCAL_ONLY,
   HELPER_NO_CLI,
-  HELPER_TARGETS,
+  HELPER_OFF,
   itemRisk,
   lastEnded,
   checkReadRepoIds,
@@ -554,6 +554,7 @@ export {
   type SetAgentToolResult,
   type SetAiCliEnvResult,
   type SetAiCliOwnSetupResult,
+  type SetAiSuggestionsResult,
 } from "./kernel/schemas/index.js";
 // Workflow files for the Workflows page: the validator, for the engine service's sample
 // workflows, and the records the page shows.

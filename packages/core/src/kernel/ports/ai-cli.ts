@@ -81,8 +81,6 @@ export interface AiCliAdapter {
   /** What a person types in a terminal to sign in. */
   readonly loginCommand: string;
   readonly updateCommand?: string;
-  /** Why a call that must answer from its prompt alone (a helper) cannot run on this CLI, in plain words. Absent: it can. */
-  readonly plainProblem?: string;
   /** Said where an agent with the shell turned off (`shell: false`) runs on this CLI, which cannot take the shell away: the agent runs with it on. Absent: this CLI can. */
   readonly shellOffWarning?: string;
   /** The oldest version that runs everything Tokama asks of it. */

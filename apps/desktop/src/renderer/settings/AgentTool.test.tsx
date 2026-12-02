@@ -147,13 +147,13 @@ describe("Settings > Agents: AI tool and model", () => {
       expect($(".agent-saved")?.textContent).toContain("Model set to gpt-5-codex, Codex CLI’s model for building and answering.");
     });
 
-    it("gets the tool's light model for small helper tasks", async () => {
+    it("gets the tool's light model for small tasks", async () => {
       const claudeOnly = cli("claude-code", "Claude Code", { tiers: { strong: "opus", standard: "sonnet", light: "haiku" } });
-      const fake = await open({ agents: list(agent("helper", "Helper", { tier: "light", cliId: "codex-cli", model: "gpt-5-codex" })), clis: clisOf(claudeOnly, CODEX), command: () => ({ ok: true, data: { source: "agents/helper.md" } }) });
+      const fake = await open({ agents: list(agent("scout", "Scout", { tier: "light", cliId: "codex-cli", model: "gpt-5-codex" })), clis: clisOf(claudeOnly, CODEX), command: () => ({ ok: true, data: { source: "agents/scout.md" } }) });
       await click(toolField());
       await pickOption("Claude Code");
-      expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "helper", cliId: "claude-code", model: "haiku" });
-      expect($(".agent-saved")?.textContent).toContain("Model set to haiku, Claude Code’s model for small helper tasks.");
+      expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_tool", agentId: "scout", cliId: "claude-code", model: "haiku" });
+      expect($(".agent-saved")?.textContent).toContain("Model set to haiku, Claude Code’s model for small tasks.");
     });
 
     it("gets the tool's default, said as before, when the tool has no model for its tier", async () => {
@@ -204,14 +204,6 @@ describe("Settings > Agents: AI tool and model", () => {
     await click(toolField());
     const codex = options().find((option) => option.textContent?.includes("Codex CLI"))!;
     expect(codex.getAttribute("aria-disabled")).not.toBe("true");
-  });
-
-  it("keeps Helper on Claude Code, with the reason", async () => {
-    await open({ agents: list(agent("helper", "Helper", { limits: { edit: false, shell: true, web: false }, model: "haiku" })) });
-    await click(toolField());
-    const codex = options().find((option) => option.textContent?.includes("Codex CLI"))!;
-    expect(codex.getAttribute("aria-disabled")).toBe("true");
-    expect(codex.textContent).toContain("can’t run helpers yet");
   });
 
   it("lists a tool that is not installed, off, with its state", async () => {
@@ -375,16 +367,6 @@ describe("Settings > Agents: Shell and Web", () => {
     await open({ agents: list(agent("local", "Local investigator", { cliId: "ollama", drivenBy: "claude-code", model: "qwen3-coder:30b", runsOn: "local" })), clis: clisOf(CLAUDE, CODEX, cli("ollama", "Ollama", { models: [] })) });
     expect(switches().map((row) => row[3])).toEqual([true, true]);
     expect(detail()).toContain("This agent runs a local model. Change shell and web in the agent file");
-  });
-
-  it("locks both switches for the Helper, whose calls always run read-only", async () => {
-    const fake = await open({ agents: list(agent("helper", "Helper", { limits: { edit: false, shell: false, web: false }, model: "haiku" })), command: saved });
-    expect(switches()).toEqual([["Runs commands with your access", "false", "Off", true], ["Searches and opens web pages", "false", "Off", true]]);
-    expect(detail()).toContain("Helpers always run read-only.");
-    expect(detail()).not.toContain("Only reads");
-    await click(shellSwitch());
-    await click(webSwitch());
-    expect(fake.command).not.toHaveBeenCalled();
   });
 
   it("says what went wrong in the engine's words, and the switch goes back to what the file says", async () => {

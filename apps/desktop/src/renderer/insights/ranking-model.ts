@@ -224,7 +224,7 @@ export function listsOf(week: Week, clis: readonly CliPlan[], group: Group, only
         key: `helpers:${cliId}:${helper.model}`,
         kind: "helpers",
         cliId,
-        name: "Tokama helpers",
+        name: "AI suggestions",
         model: helper.model,
         facts: plural(helper.calls, "call"),
       });

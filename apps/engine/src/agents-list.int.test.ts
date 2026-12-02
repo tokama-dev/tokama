@@ -49,7 +49,6 @@ describe("agents_list", () => {
       ["analyst", { kind: "builtin" }, "builtin/analyst.md", "claude-code", "sonnet", "cloud", false],
       ["architect", { kind: "builtin" }, "builtin/architect.md", "claude-code", "opus", "cloud", false],
       ["builder", { kind: "builtin" }, "builtin/builder.md", "claude-code", "sonnet", "cloud", true],
-      ["helper", { kind: "builtin" }, "builtin/helper.md", "claude-code", "haiku", "cloud", false],
       ["investigator", { kind: "builtin" }, "builtin/investigator.md", "claude-code", "opus", "cloud", false],
       ["reviewer",{ kind: "builtin" }, "builtin/reviewer.md", "claude-code", "opus", "cloud", false],
     ]);
@@ -66,7 +65,6 @@ describe("agents_list", () => {
       ["analyst", "standard"],
       ["architect", "strong"],
       ["builder", "standard"],
-      ["helper", "light"],
       ["investigator", "strong"],
       ["reviewer", "strong"],
       ["scribe", undefined],
@@ -102,7 +100,6 @@ describe("agents_list", () => {
       ["analyst", "Analyst", { kind: "builtin" }, "builtin/analyst.md"],
       ["architect", "Architect", { kind: "builtin" }, "builtin/architect.md"],
       ["builder", "Builder", { kind: "builtin" }, "builtin/builder.md"],
-      ["helper", "Helper", { kind: "builtin" }, "builtin/helper.md"],
       ["investigator", "Investigator", { kind: "builtin" }, "builtin/investigator.md"],
       ["reviewer", "My reviewer", { kind: "personal" }, "agents/reviewer.md"],
       ["scribe", "Scribe", { kind: "personal" }, "agents/scribe.md"],
@@ -167,7 +164,7 @@ describe("agents_list", () => {
     write(join(home, "agents"), "builder.md", agentFile("Bad builder", { runs_on: "claud-code" }));
     write(join(home, "agents"), "scribe.md", agentFile("Scribe"));
     const data = await list(client);
-    expect(data.agents.map((agent) => [agent.id, agent.replacesBuiltin])).toEqual([["analyst", false], ["architect", false], ["helper", false], ["investigator", false], ["reviewer", true], ["scribe", false]]);
+    expect(data.agents.map((agent) => [agent.id, agent.replacesBuiltin])).toEqual([["analyst", false], ["architect", false], ["investigator", false], ["reviewer", true], ["scribe", false]]);
     expect(data.broken.map((entry) => [entry.id, entry.replacesBuiltin])).toEqual([["builder", true]]);
   });
 

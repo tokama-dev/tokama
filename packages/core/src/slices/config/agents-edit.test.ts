@@ -2,16 +2,12 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { AiCliAdapter } from "../../kernel/ports/index.js";
 import { BUILTIN_AGENT_FILES, loadAgents } from "./agents.js";
 import { type AgentEditOptions, resetAgent, setAgentLimits, setAgentTool, withLimits, withTool } from "./agents-edit.js";
 
-const PLAIN = "PLAIN: Helpers can't run on Codex CLI yet.";
-
-// What each CLI says it cannot run, as the real adapters do: Codex CLI refuses a plain call (a helper).
 const adapters: AgentEditOptions["adapters"] = [
   { id: "claude-code", name: "Claude Code" },
-  { id: "codex-cli", name: "Codex CLI", plainProblem: PLAIN } satisfies Pick<AiCliAdapter, "id" | "name" | "plainProblem">,
+  { id: "codex-cli", name: "Codex CLI" },
 ];
 
 let root: string;
@@ -180,13 +176,9 @@ describe("setAgentTool", () => {
     expect(readFileSync(join(behind, "reviewer.md"), "utf8")).toBe(PERSONAL);
   });
 
-  it("refuses Helper on Codex CLI with the CLI's own words, and writes nothing", async () => {
-    expect(await set("helper", "codex-cli", "m")).toEqual({ ok: false, error: { code: "invalid_request", message: PLAIN } });
-    expect(existsSync(agentFile("helper"))).toBe(false);
-    // Any other agent takes Codex CLI, whatever its shell and web say; Helper stays changeable on Claude Code.
+  it("takes Codex CLI for any agent, whatever its shell and web say", async () => {
     writeAgent("builder", PERSONAL.replace("web: true", "web: false\nshell: false"));
     expect((await set("builder", "codex-cli", "m")).ok).toBe(true);
-    expect((await set("helper", "claude-code", "sonnet")).ok).toBe(true);
   });
 
   it("keeps the shell and web lines of a personal file when the CLI changes", async () => {

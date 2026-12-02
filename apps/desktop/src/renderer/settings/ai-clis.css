@@ -100,6 +100,56 @@
   margin: 0 auto;
 }
 
+/* The AI suggestions box: the last block of the page, the same whichever CLI is selected. The room under it is for a row's tooltip: with the page scrolled to its end, the tooltip still opens below the row, not over the switch and the "Runs on" line. */
+.ai-sug {
+  max-width: 820px;
+  margin: var(--space-28) auto calc(var(--space-40) * 3);
+  padding: var(--space-16) var(--space-18);
+  box-sizing: border-box;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+}
+
+/* A row's tooltip stays under the row: flipped above it, it would cover the switch and the "Runs on" line. */
+.ai-sug .tooltip[popover] {
+  position-try-fallbacks: none;
+}
+
+.ai-sug h2 {
+  margin: 0 0 var(--space-10);
+  font-size: var(--text-lg);
+}
+
+.ai-sug-line,
+.ai-sug-runs {
+  margin: 0 0 var(--space-10);
+  color: var(--text-2);
+  font-size: var(--text-base);
+}
+
+.ai-sug-runs-label {
+  color: var(--muted);
+}
+
+.ai-sug-failed {
+  margin: 0 0 var(--space-10);
+  color: var(--text-2);
+  font-size: var(--text-base);
+}
+
+.ai-sug-list {
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.ai-sug-item {
+  display: block;
+  padding: var(--space-6) 0;
+  cursor: default;
+}
+
 .ai-cli-head {
   display: flex;
   align-items: flex-start;

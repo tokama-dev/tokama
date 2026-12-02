@@ -34,7 +34,7 @@ const TEXT = {
   top: (n: number) => `top ${n}`,
   tokens: "tokens",
   agentTime: "agent time",
-  helperCalls: (n: number) => `${n} ${n === 1 ? "helper call" : "helper calls"}`,
+  helperCalls: (n: number) => `${n} AI ${n === 1 ? "suggestion" : "suggestions"}`,
 } as const;
 
 /** The head's right side: how many items ran today, with "top 3" when the list leaves some out. */

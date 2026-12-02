@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentCallRequest, ToolLimits } from "../../../kernel/ports/index.js";
-import { buildArgs, forbiddenIn, PLAIN_PROBLEM, profileOverrides, SHELL_OFF_WARNING } from "./args.js";
+import { buildArgs, forbiddenIn, profileOverrides, SHELL_OFF_WARNING } from "./args.js";
 
 const request = (extra: Partial<AgentCallRequest> = {}): AgentCallRequest => ({ model: "gpt-6.2-sol", prompt: "p", cwd: "/work/repo", ...extra });
 const argv = (extra: Partial<AgentCallRequest> = {}, options = {}): string[] => {
@@ -149,10 +149,69 @@ describe("buildArgs", () => {
     expect(argv({ model: "gpt-6.2-sol" })).toContain("--model=gpt-6.2-sol");
   });
 
-  it("refuses a call that must answer from its prompt alone (a helper): Codex CLI always gives the model a shell", () => {
-    expect(buildArgs(request({ plain: true }))).toEqual({ ok: false, error: PLAIN_PROBLEM });
-    expect(PLAIN_PROBLEM).toBe("Helpers can't run on Codex CLI yet: it always gives the model a shell.");
-    expect(buildArgs(request({ plain: false })).ok).toBe(true);
+  describe("a call that must answer from its prompt alone (a helper)", () => {
+    const plain = (extra: Partial<AgentCallRequest> = {}, options = {}) => argv({ plain: true, ...extra }, { tokamaHome: "/home/northwind-dev/.tokama", ...options });
+
+    it("builds the exact argv: read-only profile, no network, no web, none of the person's setup", () => {
+      expect(plain()).toEqual([
+        "--no-daemon",
+        "exec",
+        "--disable",
+        "daemon_auto_start",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "network_proxy",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--disable",
+        "hooks",
+        "--disable",
+        "plugins",
+        "--disable",
+        "apps",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--strict-config",
+        "--json",
+        "--cd=/work/repo",
+        "--model=gpt-6.2-sol",
+        "-c",
+        'approval_policy="never"',
+        "-c",
+        'approvals_reviewer="user"',
+        "-c",
+        'default_permissions="tokama"',
+        "-c",
+        'permissions.tokama.extends=":read-only"',
+        "-c",
+        'permissions.tokama.filesystem={"/home/northwind-dev/.tokama"="none"}',
+        "-c",
+        "permissions.tokama.network.enabled=false",
+        "-c",
+        'web_search="disabled"',
+        "-c",
+        "project_doc_max_bytes=0",
+        "-",
+      ]);
+    });
+
+    it("ignores the limits asked for, the person's own setup and the secret-name option", () => {
+      const asked = plain({ limits: { edit: true, shell: true, web: true } }, { ownSetup: true, keepSecretNames: true });
+      expect(asked).toEqual(plain());
+      expect(asked).toContain("--ignore-user-config");
+      expect(setting(asked, "permissions.tokama.network.enabled")).toBe("false");
+      expect(asked).not.toContain("shell_environment_policy.ignore_default_excludes=true");
+    });
+
+    it("passes no flag or setting that no call ever passes", () => {
+      expect(forbiddenIn(plain())).toBeUndefined();
+    });
+
+    it("leaves a call that is not plain as it was", () => {
+      expect(argv({ plain: false })).toEqual(argv());
+      expect(setting(argv({ plain: false }), "permissions.tokama.extends")).toBe('":workspace"');
+    });
   });
 });
 

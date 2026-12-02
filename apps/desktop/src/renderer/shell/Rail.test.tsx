@@ -220,7 +220,7 @@ describe("Rail: the AI tools", () => {
           [ITEMS.needsYou.title, "Local builder", "63k · 18 m"],
         ]);
         expect(today?.querySelector(".it-total")?.textContent).toBe("210k tokens · 37 m agent time");
-        expect(today?.querySelector(".it-note")?.textContent).toBe("includes 2 helper calls");
+        expect(today?.querySelector(".it-note")?.textContent).toBe("includes 2 AI suggestions");
         // Another tool shows only its own part of the same item, and no helper line without helper calls.
         escape();
         blur("Claude Code");
@@ -250,12 +250,12 @@ describe("Rail: the AI tools", () => {
         expect(today?.querySelector(".it-section-head")?.textContent).toBe("Todayno items");
         expect(today?.querySelector(".it-items")).toBeNull();
         expect(today?.querySelector(".it-total")?.textContent).toBe("32k tokens · 7 m agent time");
-        expect(today?.querySelector(".it-note")?.textContent).toBe("2 helper calls, in no item");
+        expect(today?.querySelector(".it-note")?.textContent).toBe("2 AI suggestions, in no item");
       });
 
       it("says '1 helper call' for one", () => {
         render({ usage: codexToday({ helperCalls: 1 }), setup: { ...setup, health } });
-        expect(block("Codex CLI")?.querySelector(".it-note")?.textContent).toBe("includes 1 helper call");
+        expect(block("Codex CLI")?.querySelector(".it-note")?.textContent).toBe("includes 1 AI suggestion");
       });
 
       it("lists the items as text, with no button or link", () => {

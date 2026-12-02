@@ -49,11 +49,11 @@ flow(
     await screenshot("repo-helpers-a-buttons", add);
 
     // The first send to a cloud AI tool asks once, and nothing is sent before the answer.
-    await add.getByRole("button", { name: "Suggest with AI" }).click();
+    await add.getByRole("button", { name: "Suggest with AI", exact: true }).click();
     await add.getByText("Send this folder's file names and build files to Claude Code?").waitFor();
     await screenshot("repo-helpers-g-consent", add);
     await add.getByRole("button", { name: "Not now" }).click();
-    await add.getByRole("button", { name: "Suggest with AI" }).click();
+    await add.getByRole("button", { name: "Suggest with AI", exact: true }).click();
     await add.getByRole("button", { name: "Send and suggest" }).click();
     await add.locator(".ch-status").waitFor();
     await screenshot("repo-helpers-h-running", add);
@@ -107,7 +107,7 @@ flow(
     // The agreement is remembered: the next folder sends at once, and the app wrote it down.
     await expect.poll(() => (JSON.parse(readFileSync(join(home, ".tokama", "desktop.json"), "utf8")) as { helperConsent?: string[] }).helperConsent).toEqual(["claude-code"]);
     const second = await openAdd(app, page, makeRepo(tmp, "checkout-web"));
-    await second.getByRole("button", { name: "Suggest with AI" }).click();
+    await second.getByRole("button", { name: "Suggest with AI", exact: true }).click();
     await second.locator(".ch-status").waitFor();
     expect(await second.getByText("Send this folder's file names").count()).toBe(0);
     await second.getByRole("button", { name: "Stop" }).click();
@@ -123,7 +123,7 @@ flow(
     await resize(1200, 1700);
     const consent =(dialog: Locator) => dialog.getByRole("button", { name: "Send and suggest" });
     const failing = await openAdd(app, page, makeRepo(tmp, "fail-api"));
-    await failing.getByRole("button", { name: "Suggest with AI" }).click();
+    await failing.getByRole("button", { name: "Suggest with AI", exact: true }).click();
     await consent(failing).click();
     await failing.getByText("No usable answer.").waitFor();
     await screenshot("repo-helpers-j-failed", failing);
@@ -131,7 +131,7 @@ flow(
     await failing.waitFor({ state: "detached" });
 
     const retrying = await openAdd(app, page, makeRepo(tmp, "retry-api"));
-    await retrying.getByRole("button", { name: "Suggest with AI" }).click();
+    await retrying.getByRole("button", { name: "Suggest with AI", exact: true }).click();
     await retrying.getByText("Asking again, the first answer could not be read").waitFor();
     await page.keyboard.press("Escape");
 
@@ -145,10 +145,85 @@ flow(
     const empty = await openAdd(app, page, emptyFolder);
     await empty.getByText("No checks found in this folder.").waitFor();
     await screenshot("repo-helpers-b-no-checks", empty);
-    await empty.getByRole("button", { name: "Suggest with AI" }).click();
+    await empty.getByRole("button", { name: "Suggest with AI", exact: true }).click();
     await empty.getByText("Claude Code · haiku suggested no checks").waitFor();
     expect(await empty.locator(".ch-note").textContent()).toContain("No build files found.");
     await screenshot("repo-helpers-i3-empty", empty);
+  },
+);
+
+const SUGGEST_ABOUT = "Proposes up to four check commands from the folder's file names and build files. Sends those names and files to your AI tool; asks you before the first send.";
+
+flow(
+  "turns AI suggestions off in Settings: the box, the greyed Suggest with AI with its reason and its ?, and the link back to the switch",
+  async ({ app, page, tmp, screenshot, resize }) => {
+    await resize(1200, 1700);
+    await page.getByRole("button", { name: /^Settings(?: · .+)?$/ }).click();
+    await page.getByRole("button", { name: "AI CLIs" }).click();
+    // The box is the last block of the page: its line, the switch On, what it runs on, and the list with its tooltip.
+    const box = page.getByRole("region", { name: "AI suggestions" });
+    await box.waitFor();
+    expect(await box.innerText()).toContain("Small AI jobs Tokama does for you when you click a button marked 'with AI'. They use a small model on your AI tool, read only what the button says, and never change files.");
+    const flip = box.getByRole("switch", { name: "AI suggestions" });
+    expect(await flip.getAttribute("aria-checked")).toBe("true");
+    expect(await flip.innerText()).toContain("On");
+    expect(await box.locator(".ai-sug-runs").innerText()).toBe("Runs on Claude Code · haiku");
+    const row = box.getByRole("listitem");
+    expect(await row.innerText()).toBe("Suggest checks · in Add repo");
+    await row.focus();
+    expect(await page.getByRole("tooltip").innerText()).toBe(SUGGEST_ABOUT);
+    await screenshot("ai-suggestions-a-on", box);
+
+    // At the default window, with the page scrolled to its end, the row's tooltip opens under the row and covers neither the switch nor the "Runs on" line.
+    await row.blur();
+    await resize(1200, 768);
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(768);
+    await page.locator(".ai-cli-detail").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await row.focus();
+    await page.getByRole("tooltip").waitFor();
+    const tip = (await page.getByRole("tooltip").boundingBox())!;
+    for (const covered of [flip, box.locator(".ai-sug-runs")]) {
+      const at = (await covered.boundingBox())!;
+      const apart = tip.y >= at.y + at.height || tip.y + tip.height <= at.y || tip.x >= at.x + at.width || tip.x + tip.width <= at.x;
+      expect(apart, "the tooltip covers the switch or the Runs on line").toBe(true);
+    }
+    expect(tip.y).toBeGreaterThanOrEqual((await row.boundingBox())!.y + (await row.boundingBox())!.height);
+    await row.blur();
+    await resize(1200, 1700);
+
+    // Off: only the word and the switch change; the engine keeps it.
+    await flip.click();
+    await box.getByRole("switch", { name: "AI suggestions", checked: false }).waitFor();
+    expect(await flip.innerText()).toContain("Off");
+    expect(await box.locator(".ai-sug-runs").innerText()).toBe("Runs on Claude Code · haiku");
+    await screenshot("ai-suggestions-b-off", box);
+
+    // Add repo: the button is greyed with its reason and a link, and the ? beside it still explains the button.
+    await page.getByRole("button", { name: "← Back" }).click();
+    const add = await openAdd(app, page, makeRepo(tmp, "orders-api"));
+    const suggest = add.getByRole("button", { name: "Suggest with AI", exact: true });
+    await suggest.waitFor();
+    expect(await suggest.isDisabled()).toBe(true);
+    await add.getByText("AI suggestions are off").waitFor();
+    const help = add.getByRole("button", { name: "About Suggest with AI" });
+    await help.focus();
+    expect(await page.getByRole("tooltip").innerText()).toBe(SUGGEST_ABOUT);
+    await screenshot("ai-suggestions-c-greyed", add);
+
+    // The link closes the dialog and opens the box with the switch focused.
+    await add.getByRole("button", { name: "Settings › AI CLIs" }).click();
+    await add.waitFor({ state: "detached" });
+    const again = page.getByRole("region", { name: "AI suggestions" }).getByRole("switch", { name: "AI suggestions" });
+    await again.waitFor();
+    expect(await again.evaluate((element) => element === document.activeElement)).toBe(true);
+    await again.click();
+    await page.getByRole("region", { name: "AI suggestions" }).getByRole("switch", { name: "AI suggestions", checked: true }).waitFor();
+
+    // On again: Add repo has a working button.
+    await page.getByRole("button", { name: "← Back" }).click();
+    const back =await openAdd(app, page, makeRepo(tmp, "ledger-api"));
+    await back.getByRole("button", { name: "Suggest with AI", exact: true }).waitFor();
+    expect(await back.getByRole("button", { name: "Suggest with AI", exact: true }).isDisabled()).toBe(false);
   },
 );
 
@@ -180,7 +255,7 @@ flow(
     // The helper list arrives after the dialog opens, so wait for it instead of counting at once.
     // The note and the button appear together, once the helper list has answered.
     await edit.getByText("No AI CLI is ready on this computer.").waitFor();
-    expect(await edit.getByRole("button", { name: "Suggest with AI" }).isDisabled()).toBe(true);
+    expect(await edit.getByRole("button", { name: "Suggest with AI", exact: true }).isDisabled()).toBe(true);
     await screenshot("repo-helpers-e-edit", edit);
     await edit.getByRole("button", { name: "Try checks" }).click();
     await edit.getByRole("region", { name: "Try checks results" }).waitFor({ timeout: 60_000 });

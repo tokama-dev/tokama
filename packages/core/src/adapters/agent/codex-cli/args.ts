@@ -11,9 +11,6 @@ const GLOB_CHARS = /[*?[\]{}]/;
 // A filesystem entry that gives access to the whole disk or the whole home folder: `":root"="write"`, `"/"="read"`, `"~"="write"`.
 const OPEN_ROOT = /"(?::root|\/|~|~\/)"\s*=\s*"(?:read|write)"/;
 
-/** Why a call that must answer from its prompt alone (a helper) cannot run on Codex CLI: it always gives the model a shell. */
-export const PLAIN_PROBLEM = "Helpers can't run on Codex CLI yet: it always gives the model a shell.";
-
 /** Said where an agent has `shell: false` and runs on Codex CLI, which cannot take the shell away from the model. */
 export const SHELL_OFF_WARNING = "Codex CLI can't turn its shell off. This agent will run with shell on.";
 
@@ -70,10 +67,17 @@ export interface ArgGroups {
  *   network on, and only Tokama's own folders closed. A step without a shell gets the read-only
  *   profile with the network off.
  * - Single-value flags use `--flag=value`, so a value that starts with `-` is never read as a flag.
+ * - A plain call (a helper) answers from its prompt alone: the read-only profile with the network off
+ *   and no web search, and little of the person's setup. It loads no config (`--ignore-user-config`,
+ *   whatever `ownSetup` says), no execution-policy rules, hooks, plugins or apps, and no project
+ *   instruction files, and it gets no extra variables. The personal `$CODEX_HOME/AGENTS.md` can still
+ *   be read: no flag of Codex CLI 0.172.0 turns it off. Codex still hands the model a shell, but inside that sandbox
+ *   it can neither write nor reach the network.
  */
 export function buildArgs(request: AgentCallRequest, options: CodexArgsOptions = {}): Result<string[], string> {
-  // Codex CLI cannot take its shell away, so a step with the shell off runs with it on (the engine warns).
-  const groups = argGroups({ ...request, limits: { ...(request.limits ?? READ_ONLY), shell: true } }, options);
+  // Codex CLI cannot take its shell away, so a step with the shell off runs with it on (the engine warns). A plain call is never given the workspace profile.
+  const limits = request.plain === true ? { edit: false, shell: false, web: false } : { ...(request.limits ?? READ_ONLY), shell: true };
+  const groups = argGroups({ ...request, limits }, options);
   if (!groups.ok) return groups;
   const { headless, model, permission, instructions } = groups.value;
   const argv = [...headless, ...model, ...permission, ...instructions, "-"];
@@ -84,7 +88,7 @@ export function buildArgs(request: AgentCallRequest, options: CodexArgsOptions =
 export function argGroups(request: AgentCallRequest, options: CodexArgsOptions = {}): Result<ArgGroups, string> {
   const limits = request.limits ?? READ_ONLY;
   if (request.model === "" || request.model.startsWith("-")) return err(`not a model name: "${request.model}"`);
-  if (request.plain === true) return err(PLAIN_PROBLEM);
+  const plain = request.plain === true;
   const closed = closedPaths(options);
   if (!closed.ok) return closed;
 
@@ -99,7 +103,9 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
     [`permissions.${PROFILE}.filesystem`, { ...Object.fromEntries(closed.value.map((path) => [path, "none"])), ...(limits.shell && { ":slash_tmp": "read" }) }],
     [`permissions.${PROFILE}.network.enabled`, limits.shell],
     ["web_search", limits.web ? "live" : "disabled"],
-    ...(options.keepSecretNames === true ? ([["shell_environment_policy.ignore_default_excludes", true]] as const) : []),
+    ...(options.keepSecretNames === true && !plain ? ([["shell_environment_policy.ignore_default_excludes", true]] as const) : []),
+    // No project instruction file (`AGENTS.md` from the folder or above it) is read into a plain call. The limit does not reach `$CODEX_HOME/AGENTS.md`.
+    ...(plain ? ([["project_doc_max_bytes", 0]] as const) : []),
   ]);
   if (!permission.ok) return permission;
   const role = request.role !== undefined && request.role !== "" ? overrides([["developer_instructions", request.role]]) : ok<string[]>([]);
@@ -115,7 +121,8 @@ export function argGroups(request: AgentCallRequest, options: CodexArgsOptions =
       "multi_agent",
       "--disable",
       "network_proxy",
-      ...(options.ownSetup === false ? ["--ignore-user-config"] : []),
+      ...(options.ownSetup === false || plain ? ["--ignore-user-config"] : []),
+      ...(plain ? ["--ignore-rules", "--disable", "hooks", "--disable", "plugins", "--disable", "apps"] : []),
       "--ephemeral",
       "--skip-git-repo-check",
       "--strict-config",

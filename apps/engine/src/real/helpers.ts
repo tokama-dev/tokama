@@ -6,6 +6,7 @@
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type AiCliId,
   type Clock,
   type CommandError,
   type EngineEvent,
@@ -107,14 +108,14 @@ export class HelperRuns {
   }
 
   async helpers(): Promise<HelpersResult> {
-    return { helpers: await this.options.runner.list() };
+    return this.options.runner.list();
   }
 
   /** Every refusal comes before the run id; once there is one, the run's end is an event. */
-  async start(request: HelperRunRequest, cloud?: "accepted"): Promise<Result<{ runId: HelperRunId }, CommandError>> {
+  async start(request: HelperRunRequest, acceptedCli?: AiCliId): Promise<Result<{ runId: HelperRunId }, CommandError>> {
     await this.ready;
     if (this.closing) return fail("invalid_state", "The engine is stopping.");
-    const prepared = await this.options.runner.prepare(request, cloud);
+    const prepared = await this.options.runner.prepare(request, acceptedCli);
     if (!prepared.ok) return err(prepared.error);
     if (this.closing) return fail("invalid_state", "The engine is stopping.");
     if (this.running() >= MAX_RUNNING) return fail("busy", "Two helpers are running. Wait for one to end, then try again.");
@@ -123,8 +124,8 @@ export class HelperRuns {
     const run: HelperRun = { runId, helperId: request.helperId, helperVersion: prepared.value.definition.version, state: "running", phase: "gathering", startedAt: clock.now(), agent: prepared.value.agent };
     const entry: Entry = { run, controller: new AbortController(), done: Promise.resolve(), timers: [], announced: false };
     this.entries.set(runId, entry);
-    const { target, definition } = prepared.value;
-    this.log.append(runId, { type: "helper_run_started", helperId: definition.id, version: definition.version, agentId: target.id, cliId: target.cliId, model: target.model });
+    const { agent, definition } = prepared.value;
+    this.log.append(runId, { type: "helper_run_started", helperId: definition.id, version: definition.version, cliId: agent.cliId, model: agent.model });
     // The reply goes out first: the first update comes from a timer, so a client knows the id
     // before it hears of the run. It carries the run as it is by then.
     entry.timers.push(
