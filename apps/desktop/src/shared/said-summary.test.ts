@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvedWithMustLine, checksWithAdded, evidenceChecksLine, findingsView, FOLLOW_UP_LIMIT, followUp, pointCount, reviewView, verdictOf } from "./said-summary.js";
+import { approvedWithMustLine, checksWithAdded, evidenceChecksLine, findingsView, FOLLOW_UP_LIMIT, followUp, mergeEvidence, pointCount, reviewView, verdictOf } from "./said-summary.js";
 
 const two = { mustFix: [{ where: "src/weather.js:41", what: "the timeout is never cleared" }, { where: "test/weather.test.js", what: "no test for the fallback" }], moreMustFix: 0 };
 const none = { mustFix: [], moreMustFix: 0 };
@@ -128,6 +128,24 @@ describe("followUp", () => {
     expect(followUp("Why?", "B.", [], view, [{ question: "And?", answer: "Fine.", newEvidence: added }])).toContain("Evidence:\n- checked: a.ts:3: the filter\n- checked again: log: no errors");
     expect(evidenceChecksLine(checksWithAdded(view?.checks, added))).toBe("1 checked · 1 checked again");
     expect(checksWithAdded(undefined, [{ what: "x" }])).toBeUndefined();
+  });
+
+  it("writes a line a follow-up ran again once, with its new mark, and takes the old mark out of the count", () => {
+    const view = findingsView({ evidence: [{ where: "a.ts:3", what: "the filter", check: "checked" }, { what: "no test", check: "checked" }], moreEvidence: 0, checks: { checked: 2, again: 0, earlier: 0, not: 0 } })!;
+    const again = [{ where: "a.ts:3", what: "the filter", check: "again" as const }];
+    const text = followUp("Why?", "B.", [], view, [{ question: "And?", newEvidence: again }]);
+    expect(text).toContain("Evidence:\n- checked: no test\n- checked again: a.ts:3: the filter");
+    expect(text.match(/a\.ts:3/g)).toHaveLength(1);
+    const { added, replaced } = mergeEvidence(view.evidence, again);
+    expect(added).toEqual(again);
+    expect([...replaced]).toEqual([0]);
+    expect(evidenceChecksLine(checksWithAdded(view.checks, added, view.evidence.filter((_, index) => replaced.has(index))))).toBe("1 checked · 1 checked again");
+  });
+
+  it("keeps the later of two follow-up lines with the same place and words", () => {
+    const first = { where: "log", what: "no errors", check: "checked" as const };
+    const second = { ...first, check: "again" as const };
+    expect(mergeEvidence([], [first, { what: "other" }, second]).added).toEqual([second, { what: "other" }]);
   });
 
   it("folds line breaks inside a part into spaces", () => {

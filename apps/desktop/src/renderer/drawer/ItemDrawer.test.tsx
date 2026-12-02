@@ -1744,6 +1744,35 @@ describe("item drawer: the result card of an ended item", () => {
       expect($$(".fe-part .fe-label > span:first-child").map((el) => el.textContent)).toContain("Evidence · 2");
     });
 
+    it("draws a line a follow-up ran again once, with the new mark and the new tag, and counts it once", async () => {
+      const marked = {
+        ...answer,
+        steps: [
+          {
+            ...answer.steps[0]!,
+            attempts: [
+              {
+                ...answer.steps[0]!.attempts![0]!,
+                said: said({
+                  headline: "Rounding drops cents.",
+                  findings: { evidence: [{ where: "src/total.ts:12", what: "the rounding", check: "checked" }, { what: "no test", check: "checked" }], moreEvidence: 0, checks: { checked: 2, again: 0, earlier: 0, not: 0 }, next: "Revert it." },
+                }),
+              },
+            ],
+          },
+        ],
+        followUps: [{ question: "Again?", answer: "Yes.", session: "same", newEvidence: [{ where: "src/total.ts:12", what: "the rounding", check: "again" }], at: 1 }],
+      } as unknown as ItemRecord;
+      await renderDrawer(fakeBridge([marked]).bridge, marked.id);
+      const rows = $$(".fe-part .sn-rows li").map((el) => el.textContent ?? "");
+      expect(rows.filter((row) => row.includes("the rounding"))).toHaveLength(1);
+      expect(rows.filter((row) => row.includes("the rounding"))[0]).toContain("checked again");
+      expect(rows).toHaveLength(2);
+      expect($$(".fe-part .fe-new").map((el) => el.textContent)).toContain("new");
+      expect(text(".sn-checks")).toBe("1 checked · 1 checked again");
+      expect($$(".fe-part .fe-label > span:first-child").map((el) => el.textContent)).toContain("Evidence · 2");
+    });
+
     it("says the worktree was removed with nothing committed, and has no Discard", async () => {
       await renderDrawer(fakeBridge([answer]).bridge, answer.id);
       expect(text(".finish-ended-title")).toBe("done: Nothing committed");

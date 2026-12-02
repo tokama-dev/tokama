@@ -5,7 +5,7 @@
 import type { ItemRecord } from "@tokama/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { type ItemRead, spreadOf } from "../../shared/item-reads.js";
-import { checksWithAdded, evidenceChecksLine, type FindingsView } from "../../shared/said-summary.js";
+import { checksWithAdded, evidenceChecksLine, type FindingsView, mergeEvidence } from "../../shared/said-summary.js";
 import { Button } from "../ui/Button.js";
 import { Inline } from "../ui/Markdown.js";
 import { MAX_NOTE_CHARS } from "./DecisionChoices.js";
@@ -85,18 +85,19 @@ export function FollowUpsBlock({ followUps, agent }: { readonly followUps: NonNu
 /** The evidence of the findings, then what the follow-ups added, marked "new". */
 export function EvidenceBlock({ view, followUps, reads }: { readonly view: FindingsView; readonly followUps: NonNullable<ItemRecord["followUps"]>; readonly reads?: readonly ItemRead[] | undefined }) {
   const labelId = useId();
-  const added = followUps.flatMap((followUp) => followUp.newEvidence);
+  const { added, replaced } = mergeEvidence(view.evidence, followUps.flatMap((followUp) => followUp.newEvidence));
   if (view.evidence.length === 0 && added.length === 0) return null;
-  const checks = evidenceChecksLine(checksWithAdded(view.checks, added));
+  const checks = evidenceChecksLine(checksWithAdded(view.checks, added, view.evidence.filter((_, index) => replaced.has(index))));
   const spread = reads === undefined ? undefined : spreadOf(view.evidence.map((row) => row.where), reads, view.more);
+  const kept = view.evidence.filter((_, index) => !replaced.has(index));
   return (
     <section className="fe-part" aria-labelledby={labelId}>
       <h4 className="fe-label sn-label" id={labelId}>
-        <span>{`${TEXT.evidence} · ${view.count + added.length}`}</span>
+        <span>{`${TEXT.evidence} · ${view.count + added.length - replaced.size}`}</span>
         {checks !== undefined && <span className="sn-label-note sn-checks">{checks}</span>}
         {spread !== undefined && <span className="sn-label-note sn-label-end">{TEXT.fromRepos(spread.found, reads?.length ?? 0, view.more > 0)}</span>}
       </h4>
-      <NoteRows rows={view.evidence} placed={spread?.placed} />
+      <NoteRows rows={kept} placed={spread?.placed.filter((_, index) => !replaced.has(index))} />
       {spread?.quiet.map((name) => (
         <p key={name} className="sn-more">
           {TEXT.quiet(name)}
