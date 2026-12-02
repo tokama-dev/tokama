@@ -141,7 +141,7 @@ describe("Settings > AI CLIs", () => {
     expect(Object.fromEntries(rows)["Your setup"]).toContain("Your settings, CLAUDE.md, hooks and skills · ~/.claude/");
     expect(detail()).toContain("Shell off: Claude Code runs restricted, with files in the work folder only and no shell.");
     expect(detail()).toContain("Runs steps: reads, edits, runs commands, web");
-    expect(detail()).toContain("Runs AI suggestions: Suggest with AI in Add repo (plain call: no tools, none of your setup)");
+    expect(detail()).toContain("Runs AI suggestions: Suggest with AI in Add repo (plain call: file reads only (Read, Glob, Grep) in an empty folder, no shell, no web, none of your setup)");
     expect(detail()).toContain("~/.claude/ · in the repo: .claude/ · in the repo: CLAUDE.md");
     expect(detail()).not.toContain("Holds an agent to its list of commands");
   });
