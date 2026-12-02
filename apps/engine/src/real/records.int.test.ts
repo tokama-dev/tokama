@@ -268,6 +268,17 @@ describe("toItemRecord", () => {
     expect(parseItemRecord(record).ok).toBe(true);
   });
 
+  it("sends the model a Codex call was rerouted to as the reported model, next to the model it was set to", () => {
+    const tokens = { input: 60, output: 5, cacheRead: 40, cacheWrite: 0 };
+    const usage = {
+      type: "usage_recorded" as const,
+      usage: { callId: "call_0190a000-0000-7000-8000-000000000301" as never, stepId: FIX, attempt: 1, agentId: "builder" as never, cliId: "codex-cli" as const, model: "gpt-5.5", outcome: "completed" as const, startedAt: T0, endedAt: T0 + 1, tokens, models: { "gpt-5.5-mini": tokens } },
+    };
+    const record = toItemRecord(append(created(), [{ type: "step_started", stepId: FIX }, { type: "attempt_started", stepId: FIX, attempt: 1 }, usage, { type: "attempt_ended", stepId: FIX, attempt: 1, result: "failed" }]))!;
+    expect(record.steps[0]!.attempts![0]!.reportedModel).toBe("gpt-5.5-mini");
+    expect(parseItemRecord(record).ok).toBe(true);
+  });
+
   it("sends what the attempt's agent ran with, from its process start; an attempt recorded without it sends none", () => {
     const launch = { cliId: "codex-cli" as const, model: "gpt-5", shell: true, shellForcedOn: true as const, web: false };
     const record = toItemRecord(

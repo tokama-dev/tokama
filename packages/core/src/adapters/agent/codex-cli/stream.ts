@@ -58,6 +58,8 @@ const Line = z.discriminatedUnion("type", [
 type ItemLine = z.output<typeof Item>;
 type ToolInput = Record<string, string | number | boolean>;
 const hash = (value: string) => sha256Hex(value, 16);
+/** The whole message of the item Codex emits when it moves a call to another model, with the reason it may add in parentheses; group 2 is the model it moved to. */
+const REROUTE = /^\s*model rerouted: (\S+) -> (\S+)(?: \([^()]*\))?\s*$/i;
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 export interface StreamOptions {
@@ -82,6 +84,8 @@ export interface StreamState {
   readonly lastError?: string;
   /** What the call did that its step does not allow. The call must stop. */
   readonly violation?: string;
+  /** The model Codex moved the call to, from the last `model rerouted: X -> Y` item; the call's tokens are Y's. */
+  readonly reroutedTo?: string;
   readonly usage: TokenUsage;
 }
 
@@ -102,6 +106,7 @@ export function createStreamParser(options: StreamOptions): StreamParser {
   let fatal: string | undefined;
   let lastError: string | undefined;
   let violation: string | undefined;
+  let reroutedTo: string | undefined;
   let usage = NO_TOKENS;
   // The model starts a new turn at its first output, and again at its first output after a tool result.
   let needTurn = true;
@@ -170,6 +175,12 @@ export function createStreamParser(options: StreamOptions): StreamParser {
   const itemEvents = (item: ItemLine, done: boolean): AgentCallEvent[] => {
     if (item.type === "agent_message") return done && item.text ? [...turn(), { type: "text", text: item.text }] : [];
     if (item.type === "error") {
+      // A reroute is news, not a failure: it must neither fail the call nor stand as its last error.
+      const target = REROUTE.exec(item.message ?? "")?.[2];
+      if (target !== undefined) {
+        reroutedTo = target;
+        return [];
+      }
       // An error item before the turn started is as fatal as an `error` event, though Codex goes on with
       // the turn after it: a setting it did not apply (a path it does not know) would otherwise drop a
       // guard without a word. The warning Codex prints on Linux for a `**` pattern is why the profile
@@ -247,6 +258,7 @@ export function createStreamParser(options: StreamOptions): StreamParser {
       ...(fatal !== undefined && { fatal }),
       ...(lastError !== undefined && { lastError }),
       ...(violation !== undefined && { violation }),
+      ...(reroutedTo !== undefined && { reroutedTo }),
       usage,
     }),
   };

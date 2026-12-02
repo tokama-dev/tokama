@@ -9,7 +9,7 @@ import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage } from "../../../kernel/schemas/index.js";
 import { buildArgs, DEFAULT_TOKAMA_HOME, PLAIN_PROBLEM } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
-import { classifyFailure, createStreamParser, type StreamParser } from "./stream.js";
+import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { checkCodexSandbox } from "./support.js";
 import { readCodexVersion, UPDATE_COMMAND, versionProblem } from "./version.js";
 
@@ -276,7 +276,7 @@ function endOf(result: RunResult, parser: StreamParser, stderr: string, reason: 
   // An error before the turn started fails the call, though the turn may have gone on and ended.
   if (state.fatal !== undefined) return failed(parser, `Codex CLI reported an error before the step started: ${state.fatal}`, classifyFailure(state.fatal), durationMs);
   // The turn ended: its result wins over a stop that came after it.
-  if (state.completed) return { type: "end", outcome: "completed", usage: state.usage, durationMs };
+  if (state.completed) return { type: "end", outcome: "completed", usage: state.usage, ...modelUsageOf(state), durationMs };
   if (state.failure !== undefined) return failed(parser, state.failure, classifyFailure(state.failure), durationMs);
   if (reason === "abort") return { type: "end", outcome: "aborted", usage: NO_TOKENS, durationMs };
   if (reason === "timeout") return failed(parser, `timed out after ${timeoutMs} ms`, "timeout", durationMs);
@@ -295,11 +295,17 @@ function endOf(result: RunResult, parser: StreamParser, stderr: string, reason: 
   return failed(parser, said, kind, durationMs, unreadable);
 }
 
+/** Codex reports no model otherwise, so only a reroute names one: the call's tokens are then the target model's. */
+function modelUsageOf(state: StreamState): { modelUsage?: Record<string, TokenUsage> } {
+  return state.reroutedTo === undefined ? {} : { modelUsage: { [state.reroutedTo]: state.usage } };
+}
+
 function failed(parser: StreamParser, error: string, errorKind: AgentCallErrorKind, durationMs?: number, problem?: AgentCallProblem): EndEvent {
   return {
     type: "end",
     outcome: "failed",
     usage: parser.state().usage,
+    ...modelUsageOf(parser.state()),
     error: parser.scrub(error).slice(0, ERROR_CHARS),
     errorKind,
     ...(problem !== undefined && { problem }),
