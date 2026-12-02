@@ -143,7 +143,8 @@ async function prepareScratch(dir: string, empty: boolean): Promise<string | und
   try {
     let info = await lstat(dir).catch((error: unknown) => (hasCode(error, "ENOENT") ? undefined : Promise.reject(error)));
     if (info === undefined) {
-      await mkdir(dir, { mode: 0o700 });
+      // A call that started at the same moment may have made it first: the checks below still apply.
+      await mkdir(dir, { mode: 0o700 }).catch((error: unknown) => (hasCode(error, "EEXIST") ? undefined : Promise.reject(error)));
       info = await lstat(dir);
     }
     if (info.isSymbolicLink() || !info.isDirectory()) return "The helper's working folder is not a plain folder.";

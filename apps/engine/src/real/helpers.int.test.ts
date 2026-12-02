@@ -450,9 +450,12 @@ describe("run_helper", () => {
   });
 
   it("answers a third run at once with busy while two run", async () => {
-    const fixture = await engine({ runtime: scripted(["hangs"]), helpers });
+    const runtime = scripted(["hangs"]);
+    const fixture = await engine({ runtime, helpers });
     await startRun(fixture);
     await startRun(fixture);
+    // Both calls are under way and held open until the test ends, so neither can have ended by the third ask.
+    await waitFor(() => runtime.requests.length === 2, 5_000, "both calls to start");
     expect(await runHelper(fixture.client)).toMatchObject({ ok: false, error: { code: "busy" } });
   });
 
