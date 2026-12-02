@@ -38,7 +38,7 @@ function command(): number {
   return child.pid ?? 0;
 }
 
-const REPLAYS: Record<string, number> = { "read-only": 0, edit: 0, subagent: 0, "web-search": 0, "warning-before-turn": 0, "auth-failed": 1, quota: 1, "rate-limited": 1 };
+const REPLAYS: Record<string, number> = { "read-only": 0, edit: 0, subagent: 0, "web-search": 0, "warning-before-turn": 0, reroute: 0, "auth-failed": 1, quota: 1, "rate-limited": 1 };
 
 function run(prompt: string): void {
   const exit = REPLAYS[prompt];

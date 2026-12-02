@@ -107,6 +107,12 @@ describe("createCodexCliRuntime: calls", () => {
     expect(endOf(events)).toMatchObject({ outcome: "completed", usage: { input: 31935 - 15744, output: 238, cacheRead: 15744, cacheWrite: 0 } });
   });
 
+  it("reports the model a call was rerouted to as the model of its tokens", SLOW, async () => {
+    const end = endOf(await run(runtime(), request("reroute")));
+    expect(end).toMatchObject({ outcome: "completed", modelUsage: { "gpt-5-mini": { input: 60, output: 5, cacheRead: 40, cacheWrite: 0 } } });
+    expect(endOf(await run(runtime(), request("read-only")))).not.toHaveProperty("modelUsage");
+  });
+
   it("names the cut line as the cause when a call ends without a result because every line was over the line limit", SLOW, async () => {
     const limited = runtime(undefined, { runner: createProcessRunner({ killGraceMs: 200, drainMs: 500, maxLineChars: 20 }) });
     const events = await run(limited, request("read-only"));

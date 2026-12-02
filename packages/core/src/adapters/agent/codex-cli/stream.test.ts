@@ -184,6 +184,35 @@ describe("createStreamParser: failures", () => {
     expect(after.state.lastError).toBe("Falling back to HTTPS");
   });
 
+  it("records the model a call was rerouted to, and is not failed or told apart as an error by it", () => {
+    const { state } = parse(fixture("reroute"));
+    expect(state.reroutedTo).toBe("gpt-5-mini");
+    expect(state.completed).toBe(true);
+    expect(state.fatal).toBeUndefined();
+    expect(state.lastError).toBeUndefined();
+    // The reason in parentheses is optional, a reroute can come before the turn started, and the last one wins.
+    const again = parse([
+      JSON.stringify({ type: "item.completed", item: { id: "a", type: "error", message: "model rerouted: a -> b" } }),
+      JSON.stringify({ type: "turn.started" }),
+      JSON.stringify({ type: "item.completed", item: { id: "b", type: "error", message: "model rerouted: b -> c" } }),
+    ]).state;
+    expect(again.reroutedTo).toBe("c");
+    expect(again.fatal).toBeUndefined();
+  });
+
+  it("does not take an item that only mentions a model for a reroute", () => {
+    const lines = [
+      JSON.stringify({ type: "turn.started" }),
+      JSON.stringify({ type: "item.completed", item: { id: "a", type: "error", message: "The model gpt-5.5 is busy, retrying" } }),
+      JSON.stringify({ type: "item.completed", item: { id: "b", type: "error", message: "model rerouted: only-one-name" } }),
+      JSON.stringify({ type: "item.completed", item: { id: "c", type: "agent_message", text: "model rerouted: a -> b" } }),
+      JSON.stringify({ type: "item.completed", item: { id: "d", type: "error", message: "see: model rerouted: a -> b for details" } }),
+    ];
+    const { state } = parse(lines);
+    expect(state.reroutedTo).toBeUndefined();
+    expect(state.lastError).toBe("see: model rerouted: a -> b for details");
+  });
+
   it("flags a web search in a step that has web search off, and allows it in one that has it on", () => {
     expect(parse(fixture("web-search")).state.violation).toMatch(/web search turned off/);
     const allowed = parse(fixture("web-search"), { web: true });
