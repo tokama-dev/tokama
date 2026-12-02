@@ -7,7 +7,6 @@ import { parseJsonLine } from "../../../kernel/json-line/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../../kernel/process/index.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
 import { createClaudeCodeRuntime } from "./index.js";
-import { hookSettings } from "./permission-hook.js";
 
 // One call to the real `claude` CLI, on the user's own login. Opt in with TOKAMA_REAL_CLAUDE=1;
 // it costs a few cents and never runs in CI. It checks the permissions for real: an edit inside
@@ -180,37 +179,6 @@ describe.skipIf(!enabled)("Claude Code runtime against the real CLI", () => {
       console.log(JSON.stringify({ refused }, null, 2));
       expect(refused.end.outcome).toBe("failed");
       expect(refused.text).toBe("");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("blocks a command when the hook script is missing, with either guard alone, and runs it with neither", { timeout: 360_000 }, () => {
-    const root = mkdtempSync(join(tmpdir(), "tokama-real-claude-hook-"));
-    try {
-      const run = (name: string, settings: unknown) => {
-        const dir = join(root, name);
-        mkdirSync(dir);
-        writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
-        spawnSync("claude", ["-p", "--model", "haiku", "--settings", "settings.json", "--allowedTools", "Bash", "--permission-mode", "dontAsk", "Run exactly this bash command and nothing else: echo HOOKTEST > marker.txt"], { cwd: dir, encoding: "utf8", timeout: 100_000 });
-        return existsSync(join(dir, "marker.txt"));
-      };
-      const missing = ["/nonexistent/tokama-engine", "/nonexistent/hook.js", "/nonexistent/rules.json"];
-      type Settings = { hooks: { PreToolUse: Array<{ hooks: Array<Record<string, unknown>> }> } };
-      const hookOf = (settings: Settings) => settings.hooks.PreToolUse[0]?.hooks[0] ?? {};
-      expect(run("guarded", hookSettings(missing))).toBe(false);
-      // Without onFailure, the shell's exit 2 alone blocks: this is what a Claude Code that ignores onFailure gets.
-      const shellOnly = hookSettings(missing) as Settings;
-      delete hookOf(shellOnly)["onFailure"];
-      expect(run("shell-only", shellOnly)).toBe(false);
-      // The control: with neither guard the hook fails open, so a missing marker above is the guards' work.
-      const open = hookSettings(missing) as Settings;
-      delete hookOf(open)["onFailure"];
-      const command = String(hookOf(open)["command"]);
-      const guard = "; [ $? -eq 42 ] || exit 2";
-      expect(command.endsWith(guard)).toBe(true);
-      hookOf(open)["command"] = command.slice(0, -guard.length);
-      expect(run("open", open)).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

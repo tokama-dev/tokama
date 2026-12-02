@@ -60,8 +60,6 @@ const CLIENT_WAIT_MS = 2 * 60 * 1000;
 export interface SessionFacts {
   /** The health checks: git and the AI CLIs. */
   readonly health: () => Promise<Health>;
-  /** Whether the sandbox of the AI CLIs can run on this machine. */
-  readonly sandboxOk: () => Promise<boolean>;
 }
 
 export class EngineDiagnostics {
@@ -210,7 +208,7 @@ export class EngineDiagnostics {
       if (facts === undefined) return;
       const deletions = this.deletedAll;
       const session = this.store.sessionId;
-      const [health, sandboxOk] = await Promise.all([facts.health(), facts.sandboxOk()]);
+      const health = await facts.health();
       if (renewal) {
         if (this.store.sessionId !== session) return;
         this.carriedReason = undefined;
@@ -226,7 +224,6 @@ export class EngineDiagnostics {
           clis: health.clis.map((cli) => ({ cliId: cli.cliId, state: cliState(cli) })),
           // A git that printed a version but is refused is too old; one with none is missing.
           git: health.git.ok ? "ok" : health.git.version !== undefined ? "too_old" : "missing",
-          sandbox: sandboxOk ? "ok" : "unavailable",
           repos: reposRange(this.known.repos.length),
         },
       });

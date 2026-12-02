@@ -1,9 +1,8 @@
 // What the macOS and Linux package checks share: the report, the readers of the small YAML files
 // (app-update.yml and the latest-*.yml update feeds), and the checks on the files that sit in the
-// resources folder of every platform: its layout, the engine's Node and hook, the fuses and the feed.
+// resources folder of every platform: its layout, the engine's Node, the fuses and the feed.
 import { createHash } from "node:crypto";
-import { accessSync, constants, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { accessSync, constants, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { SOUND_FILES } from "../src/main/sound/files.ts";
 import { appVersion, run } from "./package.ts";
@@ -117,7 +116,7 @@ function repoNotes(): string[] {
 /** Why the resources folder of a packaged app lacks a file every platform ships, or undefined. `feed` says whether the build has an update feed (app-update.yml). */
 export function resourcesProblem(resources: string, feed: boolean): string | undefined {
   const engine = join(resources, "engine");
-  const files = [...repoNotes().map((name) => join(resources, "whats-new", name)), join(engine, "tokama-engine"), join(engine, "LICENSE-node"), join(engine, "package.json"), join(engine, "dist", "main.js"), join(engine, "dist", "hook.js"), join(resources, "LICENSE-electron"), join(resources, "LICENSES.chromium.html"), join(resources, "THIRD_PARTY_NOTICES.md"), join(resources, "app.asar"), ...Object.values(SOUND_FILES).map((file) => join(resources, file))];
+  const files = [...repoNotes().map((name) => join(resources, "whats-new", name)), join(engine, "tokama-engine"), join(engine, "LICENSE-node"), join(engine, "package.json"), join(engine, "dist", "main.js"), join(resources, "LICENSE-electron"), join(resources, "LICENSES.chromium.html"), join(resources, "THIRD_PARTY_NOTICES.md"), join(resources, "app.asar"), ...Object.values(SOUND_FILES).map((file) => join(resources, file))];
   for (const file of feed ? [...files, join(resources, "app-update.yml")] : files) {
     try {
       statSync(file);
@@ -126,7 +125,7 @@ export function resourcesProblem(resources: string, feed: boolean): string | und
     }
   }
   const dist = readdirSync(join(engine, "dist")).sort().join(",");
-  if (dist !== "hook.js,main.js") return `engine/dist holds ${dist}`;
+  if (dist !== "main.js") return `engine/dist holds ${dist}`;
   try {
     accessSync(join(engine, "tokama-engine"), constants.X_OK);
   } catch {
@@ -176,17 +175,4 @@ export function feedProblem(resources: string, feedUrl: string): string | undefi
   const feed = parseYamlScalars(readFileSync(join(resources, "app-update.yml"), "utf8"));
   if (feed.get("provider") !== "generic") return `app-update.yml provider is ${feed.get("provider") ?? "missing"}`;
   return feed.get("url") === feedUrl ? undefined : `app-update.yml url is ${feed.get("url") ?? "missing"}, not ${feedUrl}`;
-}
-
-/** The bundled Node runs the bundled hook: a command no rule allows is denied. */
-export function hookProblem(engine: string): string | undefined {
-  const scratch = mkdtempSync(join(tmpdir(), "tk-verify-"));
-  try {
-    const rules = join(scratch, "rules.json");
-    writeFileSync(rules, JSON.stringify({ commands: [] }));
-    const hook = run(join(engine, "tokama-engine"), [join(engine, "dist", "hook.js"), rules], JSON.stringify({ tool_name: "Bash", tool_input: { command: "rm -rf /tmp/x" } }));
-    return hook.status === 42 && hook.stdout.includes('"permissionDecision":"deny"') ? undefined : `unexpected reply: ${hook.stdout}${hook.stderr}`;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
 }

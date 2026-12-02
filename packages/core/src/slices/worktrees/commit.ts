@@ -12,7 +12,6 @@ import type { Git } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
-import { removeSandboxPlaceholders } from "./placeholders.js";
 import type { ItemWorktree } from "./worktree.js";
 
 export type CommitErrorReason = "nothing-to-commit" | "embedded-repo" | "index-bits" | "git";
@@ -93,8 +92,7 @@ async function absentPaths(worktreePath: string, flaggedAtStart: ReadonlySet<str
  * tree comes from a new index file that starts at the tree of `baseCommit` and holds no stat data,
  * so every file on disk is hashed again: nothing in the worktree's own index (stat data, flags,
  * cached trees) can keep old content out of the tree, whatever a setup script or an agent did to it.
- * On Linux it first removes the placeholders a killed sandboxed call left behind. `flaggedAtStart`
- * is the set of paths that `indexBits` listed when the item started; those with no file now stay in
+ * `flaggedAtStart` is the set of paths that `indexBits` listed when the item started; those with no file now stay in
  * the tree as the base commit has them. A flagged path that has a file now is staged like any other
  * path, so no refusal is needed for it. `setupFiles` are the files the repo's setup command wrote at
  * Start: those still as setup left them are put back to the base commit's in the tree.
@@ -106,7 +104,6 @@ export async function stageItem(
   flaggedAtStart: ReadonlySet<string> = new Set(),
   setupFiles: ReadonlyMap<string, SetupFile> = new Map(),
 ): Promise<Result<string, CommitError>> {
-  await removeSandboxPlaceholders(git, worktreePath);
   // `add -A` would record a new repo inside the worktree (git lists it as an untracked folder) as a
   // bare commit pointer, and every later `status` or `add` would enter it and run its own filter
   // drivers. A nested repo already in the base commit (a submodule that setup filled) stays as it is.

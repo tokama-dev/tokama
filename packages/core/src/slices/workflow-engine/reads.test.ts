@@ -54,7 +54,7 @@ describe("readFolders", () => {
     expect(readFolders(["orders-api", "orders-api"])).toMatchObject({ ok: false, error: expect.stringContaining("share the folder") });
   });
 
-  it("refuses a name with a leading dot or one the sandbox makes placeholders for", () => {
+  it("refuses a name with a leading dot", () => {
     for (const name of [".claude", ".idea", ".vscode", ".bashrc", "../x", "A", "a/b", ""]) expect(readFolders(["orders-api", name]).ok, name).toBe(false);
   });
 });

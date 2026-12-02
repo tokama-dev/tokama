@@ -1,5 +1,5 @@
-// Bundles the engine service and the Claude Code hook into two self-contained files for an app
-// bundle: `node scripts/bundle.ts --out <dir>` writes `<dir>/main.js` and `<dir>/hook.js`.
+// Bundles the engine service into one self-contained file for an app bundle:
+// `node scripts/bundle.ts --out <dir>` writes `<dir>/main.js`.
 // Everything but Node's own modules is inlined, so the files run with no node_modules beside them.
 // The output never goes to `apps/engine/dist`, which holds the files `pnpm dev` runs.
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -11,10 +11,9 @@ import { build, type InlineConfig } from "vite";
 const engineDir = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(engineDir, "..", "..");
 
-/** The two files a bundle holds, by name: the entry source of each. */
+/** The files a bundle holds, by name: the entry source of each. */
 const ENTRIES = {
   main: join(engineDir, "src", "main.ts"),
-  hook: join(repoRoot, "packages", "core", "src", "adapters", "agent", "claude-code", "hook.ts"),
 } as const;
 
 type EntryName = keyof typeof ENTRIES;
@@ -42,7 +41,7 @@ export function bundleConfig(name: EntryName, outDir: string): InlineConfig {
   };
 }
 
-/** Builds both entries into `outDir` (emptied first) and checks the result. */
+/** Builds every entry into `outDir` (emptied first) and checks the result. */
 export async function bundleEngine(outDir: string): Promise<void> {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -63,10 +62,10 @@ const HELPER_REQUIRE = /\b__require\s*\(/g;
 const HELPER_REQUIRE_LITERAL = /\b__require\s*\(\s*(["'])([^"']+)\1\s*\)/g;
 const URL_PACKAGE = /new\s+URL\(\s*(["'])\.\.\/package\.json\1\s*,\s*import\.meta\.url\s*\)/;
 
-/** Throws unless `dir` holds exactly `hook.js` and `main.js`, each importing only Node's own modules and nothing lazily. */
+/** Throws unless `dir` holds exactly `main.js`, importing only Node's own modules and nothing lazily. */
 export function checkBundle(dir: string): void {
   const files = readdirSync(dir).sort();
-  if (files.join(",") !== "hook.js,main.js") throw new Error(`the bundle must hold exactly hook.js and main.js, found: ${files.join(", ") || "nothing"}`);
+  if (files.join(",") !== "main.js") throw new Error(`the bundle must hold exactly main.js, found: ${files.join(", ") || "nothing"}`);
   for (const file of files) {
     const text = readFileSync(join(dir, file), "utf8");
     for (const match of text.matchAll(STATIC_IMPORT)) {

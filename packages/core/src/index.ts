@@ -56,8 +56,8 @@ export {
   type RecoveryOptions,
   type StoreError,
 } from "./slices/items/index.js";
-// The Linux sandbox hints and their help page, so the desktop app's tests hold its link list to them; the package registries a command may reach, so the Privacy page's list is held to it.
-export { BWRAP_BLOCKED_HINT, createSandboxSupport, LINUX_SANDBOX_DOCS_URL, NESTED_BLOCKED_HINT, PACKAGE_REGISTRY_HOSTS } from "./kernel/sandbox/index.js";
+// The Linux sandbox hints and their help page, so the desktop app's tests hold its link list to them.
+export { BWRAP_BLOCKED_HINT, LINUX_SANDBOX_DOCS_URL } from "./kernel/sandbox/index.js";
 export { killLeftoverTree,posixProcessTable, type LeftoverOutcome, type ProcessInfo, type ProcessTable } from "./kernel/process/leftover.js";
 // The engine's lock and the per-OS process parts around it.
 export { posixEngineProcesses, probeSocket, readEngineLock, type EngineLock, type EngineProcesses, type Liveness } from "./kernel/process/own-engine.js";
@@ -297,6 +297,7 @@ export {
   newSupportId,
   SessionStartFieldsSchema,
   SHARING_DIALOG_V1,
+  SHARING_DIALOG_V2,
   SHARING_LIST_VERSION,
   StepRefSchema,
   SupportIdSchema,

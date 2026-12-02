@@ -489,7 +489,7 @@ describe("DiagnosticsStore", () => {
       const store = await open();
       store.updateSettings({ sharing: "share" });
       const { sharingSince } = store.settings();
-      store.sessionStart({ reason: "start", previousAppVersion: null, client: "desktop", setup: { clis: [], git: "ok", sandbox: "ok", repos: "0" } });
+      store.sessionStart({ reason: "start", previousAppVersion: null, client: "desktop", setup: { clis: [], git: "ok", repos: "0" } });
       store.warning("engine", "index_rebuilt");
       const [warning, start] = [store.list({ types: ["warning"] }).entries[0]!, store.list({ types: ["session_start"] }).entries[0]!];
       expect(start.at).toBe(sharingSince! + 1);

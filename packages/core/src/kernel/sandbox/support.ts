@@ -8,8 +8,3 @@ export type SandboxCheck =
       /** What to do about it, when there is something to do. */
       readonly fix?: string;
     };
-
-export interface SandboxSupport {
-  /** Never cached by the caller: a tool may be installed between two calls. */
-  check(signal: AbortSignal): Promise<SandboxCheck>;
-}

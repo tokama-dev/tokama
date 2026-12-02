@@ -168,9 +168,8 @@ async function emptyTree(path: string): Promise<boolean> {
 
 /**
  * Removes an item's folder once nothing of the item is left in it. The empty files and folders
- * Claude Code's sandbox leaves in its working directory (the placeholders on Linux, `.claude/`
- * on every system) do not keep it; any other entry does, and nothing is deleted then. Returns
- * the names that kept the folder.
+ * an agent leaves in its working directory (an empty `.claude/`, say) do not keep it; any other
+ * entry does, and nothing is deleted then. Returns the names that kept the folder.
  */
 export async function removeItemFolder(path: string): Promise<{ readonly removed: boolean; readonly left: string[] }> {
   let names: string[];

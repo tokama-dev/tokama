@@ -3,7 +3,6 @@ import { posix } from "node:path";
 import type { AgentCallEvent, CommandErrorCode, RepoId, WorkflowRecord } from "../../kernel/schemas/index.js";
 import { MAX_READ_REPOS } from "../../kernel/schemas/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import { SANDBOX_PLACEHOLDER_PATHS } from "../../kernel/sandbox/index.js";
 
 /** True when the workflow may be started with `readRepoIds`: its steps only read the repos (`uses: repos: read`), built-in or the repo's own. */
 export const mayReadRepos = (workflow: Pick<WorkflowRecord, "uses">): boolean => workflow.uses.repos.picked === "read";
@@ -52,14 +51,13 @@ export function checkReadRepoIds(input: {
 /**
  * The folder name of each repo of an item that reads several repos, in the same order: one core
  * rule for every place that names a folder. Names are unique inside the item's folder, have no
- * leading dot and are never a name the sandbox makes placeholders for (all of those start with a
- * dot). The folder is the repo's id, which is lower-case words and hyphens.
+ * leading dot. The folder is the repo's id, which is lower-case words and hyphens.
  */
 export function readFolders(repoIds: readonly string[]): Result<readonly string[], string> {
   const seen = new Set<string>();
   for (const id of repoIds) {
     const folder = id;
-    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(folder) || SANDBOX_PLACEHOLDER_PATHS.some((path) => path.split("/")[0] === folder)) {
+    if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(folder)) {
       return err(`${id} cannot be a folder name in an item that reads several repos.`);
     }
     if (seen.has(folder)) return err(`Two repos would share the folder ${folder}.`);

@@ -156,7 +156,6 @@ import {
   type ProcessRunner,
   type MachineFacts,
   type AgentCallFact,
-  createSandboxSupport,
 } from "@tokama/core";
 import { ActivityFeed } from "./activity-feed.js";
 import { type LinesNotice, LinesFeed } from "./lines-feed.js";
@@ -1295,7 +1294,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   if (real !== undefined && diagnostics !== undefined) {
     const known = diagnostics;
     void real.setup().then((current) => known.setClis(current.health.clis), () => undefined);
-    known.beginSession({ health: async () => (await real.setup()).health, sandboxOk: async () => (await createSandboxSupport(runner).check(new AbortController().signal)).ok });
+    known.beginSession({ health: async () => (await real.setup()).health });
   }
   if (real !== undefined && !shuttingDown) {
     const recoveryFailed = (error: unknown) => {
