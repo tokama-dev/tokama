@@ -55,6 +55,10 @@ One section per version, written for people who use Tokama.
 - The Diff tab of an item that is stopped or failed no longer reads every new file in its worktree. A new file over 100 MB, and new files past the first 10,000 (or 1 GB together), are left out and named in the file list, for example `big file, not shown: dist/app.bin 2.1 GB`. Before, a very large new file could keep the tab busy for minutes each time it opened.
 - A workflow that lists `commands` under `uses`, for the workflow or for a step, is now refused with a message. Before, the field was accepted and ignored, so the commands never reached an agent. The commands an agent may run are set in its agent file.
 
+## 0.0.2 (2026-12-02)
+
+- Test build for checking the Keychain prompt of signed approvals on a signed macOS app. Not released.
+
 ## 0.0.1 (2026-11-26)
 
 Signing test build. Not for general use.

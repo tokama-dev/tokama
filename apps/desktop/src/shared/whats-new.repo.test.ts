@@ -22,5 +22,5 @@ it("every note in the repo and every e2e fixture parses and carries its own file
 });
 
 it("finds the e2e fixtures, so the check above is not empty", () => {
-  expect(notesIn(FIXTURES).map((file) => relative(FIXTURES, file)).sort()).toEqual(["fixes/0.0.1.md", "highlights/0.0.0.md", "highlights/0.0.1.md"]);
+  expect(notesIn(FIXTURES).map((file) => relative(FIXTURES, file)).sort()).toEqual(["fixes/0.0.2.md", "highlights/0.0.0.md", "highlights/0.0.2.md"]);
 });
