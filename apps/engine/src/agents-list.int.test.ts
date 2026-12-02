@@ -106,7 +106,7 @@ describe("agents_list", () => {
       ["triager", "Triager", { kind: "repo", repoId: "ledger-api" }, "ledger-api/.tokama/agents/triager.md"],
     ]);
     expect(agents.find((agent) => agent.id === "reviewer")).toMatchObject({ replacesBuiltin: true, cliId: "ollama", drivenBy: "claude-code", runsOn: "local", model: "qwen3-coder:30b" });
-    expect(agents.find((agent) => agent.id === "scribe")).toMatchObject({ role: "Write <b>docs</b>.", limits: { edit: true, shell: true, web: true } });
+    expect(agents.find((agent) => agent.id === "scribe")).toMatchObject({ role: "Write <b>docs</b>.", limits: { edit: true, shell: true, web: true, mcp: true } });
     expect(broken).toEqual([
       {
         id: "broken",
@@ -137,12 +137,12 @@ describe("agents_list", () => {
     expect(JSON.stringify(data)).not.toContain(root);
   });
 
-  it("lists the shell and web switches of a file, and a file that still has a commands list as broken", async () => {
+  it("lists the shell, web and MCP switches of a file, and a file that still has a commands list as broken", async () => {
     const { home, client } = await setUp();
-    write(join(home, "agents"), "quiet.md", agentFile("Quiet").replace("tools: read-only\n", "tools: read-only\nshell: false\nweb: false\n"));
+    write(join(home, "agents"), "quiet.md", agentFile("Quiet").replace("tools: read-only\n", "tools: read-only\nshell: false\nweb: false\nmcp: false\n"));
     write(join(home, "agents"), "old.md", agentFile("Old", { tools: "edit" }).replace("tools: edit\n", "tools: edit\ncommands:\n  - pnpm test\n"));
     const data = await list(client);
-    expect(data.agents.find((agent) => agent.id === "quiet")?.limits).toEqual({ edit: false, shell: false, web: false });
+    expect(data.agents.find((agent) => agent.id === "quiet")?.limits).toEqual({ edit: false, shell: false, web: false, mcp: false });
     expect(data.agents.find((agent) => agent.id === "old")).toBeUndefined();
     expect(data.broken.find((entry) => entry.id === "old")?.problems.join(" ")).toContain("`commands:` is no longer read. Use `shell: true` or `shell: false`.");
   });

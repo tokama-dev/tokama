@@ -341,6 +341,7 @@ function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): At
     ...(attempt.discarded !== undefined && { discarded: attempt.discarded }),
     ...(attempt.readRefs !== undefined && { readRefs: attempt.readRefs }),
     ...(attempt.ran !== undefined && { ran: attempt.ran }),
+    ...(attempt.servers !== undefined && { servers: attempt.servers }),
     ...(ownSetup !== undefined && { ownSetup }),
     checks: attempt.checks.slice(-MAX_CHECKS_SHOWN).map(({ command, passed, exitCode }) => ({ command, passed, exitCode })),
     ...(attempt.setup !== undefined && { setup: { command: attempt.setup.command, passed: attempt.setup.passed, exitCode: attempt.setup.exitCode } }),

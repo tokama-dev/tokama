@@ -22,8 +22,11 @@ export interface ClaudeArgsOptions {
   readonly closedDirs?: readonly string[];
   /** False: the call loads the repo's own setup only, not the person's settings, instruction file, hooks, skills, plugins or MCP servers. Default: true. */
   readonly ownSetup?: boolean;
-  /** With `ownSetup` false: the repo's own MCP config file, which the call still loads; only the person's servers are left out. */
-  readonly repoMcpConfig?: string;
+  /**
+   * The MCP servers the call may use: the config file Tokama wrote for it and the servers in it, by name.
+   * Absent: the call uses none. A step with a shell never loads the CLI's own MCP files, whatever `ownSetup` says.
+   */
+  readonly mcp?: { readonly configFile: string; readonly servers: readonly string[] };
 }
 
 /**
@@ -37,6 +40,8 @@ export interface ClaudeArgsOptions {
  * - `--disallowedTools`: a commit, push or pull request from the shell (Tokama does those), Tokama's
  *   own folders, `EnterWorktree`, and by name every tool the step may not use.
  * - `--setting-sources`: only when the person's own setup is off.
+ * - `--strict-mcp-config`, with `--mcp-config` when the agent's MCP switch is on: the call's MCP servers
+ *   are the ones in Tokama's own file, and each is allowed by name (`mcp__<server>`).
  *
  * A call that must answer from its prompt alone (`plain`, a helper) gets none of that: it starts
  * restricted, with three read tools, no MCP servers and none of the person's customizations. So does
@@ -90,7 +95,7 @@ export function argGroups(request: AgentCallRequest, options: ClaudeArgsOptions 
 }
 
 function agentPermission(limits: NonNullable<AgentCallRequest["limits"]>, home: string, options: ClaudeArgsOptions): string[] {
-  const allow = [...(limits.shell ? ["Bash"] : []), ...(limits.edit ? ["Edit(./**)"] : []), ...(limits.web ? WEB_TOOLS : [])];
+  const allow = [...(limits.shell ? ["Bash"] : []), ...(limits.edit ? ["Edit(./**)"] : []), ...(limits.web ? WEB_TOOLS : []), ...(options.mcp?.servers ?? []).map((name) => `mcp__${name}`)];
   const closed = [home, ...(options.closedDirs ?? []).map(permissionPath)];
   const deny = [
     ...(limits.shell ? GIT_DENIED : ["Bash"]),
@@ -99,7 +104,8 @@ function agentPermission(limits: NonNullable<AgentCallRequest["limits"]>, home: 
     ...(limits.edit ? [] : FILE_WRITE_TOOLS),
     ...(limits.web ? [] : WEB_TOOLS),
   ];
-  const permission = ["--permission-mode=dontAsk", ...(options.ownSetup === false ? [REPO_SETTING_SOURCES, "--strict-mcp-config", ...(options.repoMcpConfig === undefined ? [] : [`--mcp-config=${options.repoMcpConfig}`])] : [])];
+  // Strict always: the servers a step gets are the ones Tokama passes in its own file, never what the CLI finds by itself.
+  const permission = ["--permission-mode=dontAsk", ...(options.ownSetup === false ? [REPO_SETTING_SOURCES] : []), "--strict-mcp-config", ...(options.mcp === undefined ? [] : [`--mcp-config=${options.mcp.configFile}`])];
   // The list flags take every following word up to the next flag.
   if (allow.length > 0) permission.push("--allowedTools", ...allow);
   permission.push("--disallowedTools", ...deny);

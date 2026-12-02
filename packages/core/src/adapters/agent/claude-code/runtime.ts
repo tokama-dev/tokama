@@ -1,13 +1,16 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { createAsyncQueue } from "../../../kernel/async-queue/index.js";
 import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock/index.js";
 import { createProcessRunner, findCli, LINE_CUT_EXPLANATION, sweepFields, type ProcessRunner, type RunResult } from "../../../kernel/process/index.js";
-import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
+import { mcpOn, READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage } from "../../../kernel/schemas/index.js";
 import { buildArgs, userMessage } from "./args.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { CLAUDE_CODE_COMMAND } from "./command.js";
+import { scrubValues } from "../../../kernel/text/index.js";
+import { readMcpServers, sweepMcpConfigs, writeMcpConfig } from "./mcp-servers.js";
 import { UPDATE_COMMAND } from "./version.js";
 
 export interface ClaudeCodeOptions {
@@ -28,11 +31,16 @@ export interface ClaudeCodeOptions {
   readonly ownSetup?: () => boolean;
   /** Read at each call: extra variables for the agent, under `env` and what the runtime forces; none for a plain call. */
   readonly extraEnv?: () => Readonly<Record<string, string>>;
+  /** A folder of Tokama's own, private to it: the config file of a call's MCP servers is made in a new folder under it for the call and removed after. Absent: no call gets an MCP server. */
+  readonly runDir?: string;
+  /** The CLI's own global file, where the person's MCP servers are. Default: `.claude.json` in the CLI's config folder (`CLAUDE_CONFIG_DIR`, else the home folder). */
+  readonly globalFile?: string;
 }
 
 /**
  * The account's own connectors (mail, drive, calendar) are MCP servers the CLI adds outside every settings
- * source; this switch is the only way to leave them out when the person's own setup is off.
+ * source and outside `--strict-mcp-config`; this switch is the only way to leave them out. A step gets MCP
+ * servers only through its agent's switch, so they are always left out.
  */
 const NO_ACCOUNT_CONNECTORS = { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } as const;
 
@@ -56,6 +64,9 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
   // A relative path in a permission rule would mean the call's folder.
   const customHome = options.tokamaHome === undefined ? undefined : resolve(options.tokamaHome);
   const closedDirs = (options.closedDirs ?? []).map((dir) => resolve(dir));
+  if (options.runDir !== undefined) sweepMcpConfigs(options.runDir);
+  // The CLI reads its global file from the config folder of the call's own environment (an extra variable can set it), never the engine's.
+  const globalFile = (env: Readonly<Record<string, string>>): string => options.globalFile ?? join(env["CLAUDE_CONFIG_DIR"] ?? homedir(), ".claude.json");
   // The CLI itself, never a wrapper script earlier on the PATH that adds flags of its own (a bypass flag, for one).
   const startCommand = (): { readonly command: readonly [string, ...string[]] } | { readonly problem: string } => {
     if (options.command !== undefined) return { command: options.command };
@@ -79,15 +90,16 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         return;
       }
       const command = start.command;
-      // The repo's own MCP servers stay when the person's setup is off.
-      const repoMcp = resolve(request.cwd, ".mcp.json");
-      const args = buildArgs(request, { ...(customHome !== undefined && { tokamaHome: customHome }), closedDirs, ownSetup, ...(!ownSetup && existsSync(repoMcp) && { repoMcpConfig: repoMcp }) });
+      // The servers of an agent with a shell whose MCP switch is on, in a file of this call that goes when the call ends.
+      const mcp = mcpOn(limits) && request.plain !== true && options.runDir !== undefined ? writeMcpConfig(options.runDir, await readMcpServers({ globalFile: globalFile({ ...options.extraEnv?.(), ...options.env }), cwd: request.cwd, repoPath: request.repoPath })) : undefined;
+      const args = buildArgs(request, { ...(customHome !== undefined && { tokamaHome: customHome }), closedDirs, ownSetup, ...(mcp !== undefined && { mcp: { configFile: mcp.path, servers: mcp.servers } }) });
       if (!args.ok) {
+        mcp?.remove();
         yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: args.error, errorKind: "crash" };
         return;
       }
       // What Tokama sets itself wins over the person's extra variables.
-      const forced = ownSetup || request.plain === true ? options.env : { ...options.env, ...NO_ACCOUNT_CONNECTORS };
+      const forced = request.plain === true ? options.env : { ...options.env, ...NO_ACCOUNT_CONNECTORS };
       const extra = request.plain === true ? {} : (options.extraEnv?.() ?? {});
       const passed = Object.keys(extra).filter((name) => forced?.[name] === undefined);
       const runEnv = passed.length === 0 ? forced : { ...extra, ...forced };
@@ -96,7 +108,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       const stop = new AbortController();
       let grace: TimerHandle | undefined;
       const events = createAsyncQueue<AgentCallEvent>();
-      const parser = createStreamParser(request.cwd);
+      const parser = createStreamParser(request.cwd, undefined, new Set(mcp?.servers));
       const stderr: string[] = [];
       let wrongMode = false;
       const onLine = (line: string, cut?: boolean) => {
@@ -132,7 +144,8 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         .then(
           (result) => {
             const end = endEvent(result, parser, stderr.join("\n"), signal, timeoutMs, request.cwd, !ownSetup && request.plain !== true);
-            return { ...end, ...sweepFields(result) };
+            // The CLI may repeat a bad definition in its error: the servers' own values never leave the call.
+            return { ...(end.error !== undefined && mcp !== undefined ? { ...end, error: scrubValues(end.error, mcp.secrets) } : end), ...sweepFields(result) };
           },
           (error: unknown) => failed(parser.state(), `the call failed: ${String(error)}`, "crash"),
         )
@@ -145,6 +158,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       } finally {
         stop.abort();
         await run;
+        mcp?.remove();
         if (grace !== undefined) clock.clearTimeout(grace);
       }
     },
@@ -161,7 +175,7 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, signa
   return result.kind === "finished" && result.stdoutCut && !end.error?.includes(LINE_CUT_EXPLANATION) ? { ...end, outputCut: true } : end;
 }
 
-export const OWN_SETUP_OFF_NOTE = "Your Claude Code setup is off for Tokama; if you sign in through its settings, turn on 'Use my own setup' in Settings › AI CLIs.";
+export const OWN_SETUP_OFF_NOTE = "Your Claude Code setup is off for Tokama; if you sign in through its settings, turn on 'Bring my Claude Code setup' in Settings › AI CLIs.";
 
 /** A login or key error with the person's own setup off: a login kept in their settings.json (`env`, `apiKeyHelper`) is not loaded, so the cause may be the switch. */
 function withOffNote(end: EndEvent, ownSetupOff: boolean): EndEvent {

@@ -1,4 +1,7 @@
 import { type Agent, type AgentId, type AgentRuntime, type AiCliAdapter, aiCliAdapters, type CliHealth, type ProcessRunner } from "@tokama/core";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeAiCli } from "../testing/fake-ai-cli.js";
 import { agentTool, cliName, cliReadiness, cliState, defaultCli, toolProblem } from "./clis.js";
@@ -173,5 +176,18 @@ describe("defaultRuntime", () => {
 
   it("gives the Claude Code agent a runtime from the built-in list", () => {
     expect(defaultRuntime(runner, "/tokama-home")(agent("claude-code"))).toBeDefined();
+  });
+
+  it("removes what an engine killed in the middle of a call left in the run folder when the engine starts, before any step", () => {
+    const home = mkdtempSync(join(tmpdir(), "tokama-engine-start-"));
+    try {
+      mkdirSync(join(home, "run", "mcp-leftover"), { recursive: true });
+      writeFileSync(join(home, "run", "mcp-leftover", "config.json"), "{}");
+      mkdirSync(join(home, "run", "other"), { recursive: true });
+      defaultRuntime(runner, home);
+      expect(readdirSync(join(home, "run"))).toEqual(["other"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

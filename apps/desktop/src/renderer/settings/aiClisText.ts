@@ -120,8 +120,8 @@ function codexRows(args: readonly string[]): PermissionRow[] {
 
 /** What the person's own setup is called for each CLI, for the "Your setup" row. */
 const OWN_SETUP_WORDS: Readonly<Partial<Record<AiCliId, string>>> = {
-  "claude-code": "settings, CLAUDE.md, hooks, skills and MCP servers",
-  "codex-cli": "settings, AGENTS.md, hooks, skills and MCP servers",
+  "claude-code": "settings, CLAUDE.md, hooks and skills",
+  "codex-cli": "settings, AGENTS.md, hooks and skills",
 };
 
 /**
@@ -131,7 +131,7 @@ const OWN_SETUP_WORDS: Readonly<Partial<Record<AiCliId, string>>> = {
 export function permissionRows(cli: { readonly cliId: AiCliId; readonly name: string; readonly permissionArgs: readonly string[]; readonly ownSetupPaths: readonly string[] }): PermissionRow[] {
   const rows = cli.cliId === "codex-cli" ? codexRows(cli.permissionArgs) : claudeRows(cli.permissionArgs);
   const mono = cli.ownSetupPaths.join(", ");
-  return [...rows, { key: "setup", label: "Your setup", ...(mono !== "" && { mono }), text: `Uses your own ${cli.name} ${OWN_SETUP_WORDS[cli.cliId] ?? "settings"}` }];
+  return [...rows, { key: "setup", label: "Your setup", ...(mono !== "" && { mono }), text: `Your ${OWN_SETUP_WORDS[cli.cliId] ?? "settings"}` }];
 }
 
 /** The sentence under the rows: what a read-only step and a step without a shell do. */
@@ -140,13 +140,16 @@ export const PERMISSION_VARIANTS: Readonly<Partial<Record<AiCliId, string>>> = {
   "codex-cli": "A read-only step keeps the workspace sandbox, and Tokama discards what it writes after the step. Codex CLI cannot turn the shell off yet.",
 };
 
-/** The text of the switch in "Your setup", for each state. */
-export const OWN_SETUP_OFF = "Off: Tokama's agents skip your own settings, hooks and MCP servers, and use the repo's own setup. A login or provider you set only in your own settings (an API key helper, a base URL, a custom provider) is skipped too: turn the switch on if you sign in that way.";
+/** The line under the switch in "Your setup": what Off leaves. */
+export const OWN_SETUP_OFF = "Off: only what's in the repo.";
+
+/** Shown with the switch when it is Off: a login or provider set only in the person's own settings is not used either. */
+export const OWN_SETUP_OFF_LOGIN = "A login or provider you set only in your own settings (an API key helper, a base URL, a custom provider) is skipped too: turn the switch on if you sign in that way.";
 
 /** What the own setup puts into every turn of an agent call, for the cost line when nothing was measured. */
 const OWN_SETUP_ADDS: Readonly<Partial<Record<AiCliId, string>>> = {
-  "claude-code": "CLAUDE.md, skills and MCP servers",
-  "codex-cli": "AGENTS.md, skills and MCP servers",
+  "claude-code": "CLAUDE.md and skills",
+  "codex-cli": "AGENTS.md and skills",
 };
 
 /**
@@ -162,7 +165,7 @@ export function ownSetupCost(cliId: AiCliId, measured: number | undefined): stri
 export const OWN_SETUP_BLOCK: Readonly<Partial<Record<AiCliId, { readonly repo: readonly string[]; readonly notes: readonly string[] }>>> = {
   "claude-code": {
     repo: [".claude/", "CLAUDE.md"],
-    notes: ["Your permission rules and hooks apply. An MCP tool runs only if your own settings allow it. If you turned on Claude Code's sandbox, it is on here too."],
+    notes: ["Your permission rules and hooks apply. If you turned on Claude Code's sandbox, it is on here too."],
   },
   "codex-cli": {
     repo: ["AGENTS.md"],

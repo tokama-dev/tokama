@@ -1,6 +1,6 @@
 import type { AiCli } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { argLine, OWN_SETUP_OFF, ownSetupCost, permissionRows, stateLine, stateWords } from "./aiClisText.js";
+import { argLine, OWN_SETUP_OFF, OWN_SETUP_OFF_LOGIN, ownSetupCost, permissionRows, stateLine, stateWords } from "./aiClisText.js";
 
 const supported = (state: "ready" | "needs_fix" | "not_logged_in" | "not_installed" | "no_answer" | "not_checked") => ({ supported: true, state }) as unknown as AiCli;
 
@@ -29,7 +29,7 @@ describe("permissionRows", () => {
     expect(by["web"]?.text).toBe("On: fetch and search");
     expect(by["denied"]).toMatchObject({ mono: "git commit, git push, gh pr create, gh pr merge", text: "and moving to another worktree. A deny rule stops the plain command; a script can get around it." });
     expect(by["closed"]).toMatchObject({ mono: "~/.tokama", text: "and the engine's socket folder: no reading or editing" });
-    expect(by["setup"]).toMatchObject({ label: "Your setup", mono: "~/.claude/", text: "Uses your own Claude Code settings, CLAUDE.md, hooks, skills and MCP servers" });
+    expect(by["setup"]).toMatchObject({ label: "Your setup", mono: "~/.claude/", text: "Your settings, CLAUDE.md, hooks and skills" });
   });
 
   it("follows the argument list: no shell, read only, no web and no deny rule change the words", () => {
@@ -52,7 +52,7 @@ describe("permissionRows", () => {
     expect(by["web"]?.text).toBe("On: network and live web search");
     expect(by["denied"]?.text).toBe("None. Codex CLI has no deny rules; Tokama itself does not push or open a pull request without you.");
     expect(by["closed"]).toMatchObject({ mono: "~/.tokama, /run/tokama", text: "and the engine's socket folder" });
-    expect(by["setup"]).toMatchObject({ mono: "~/.codex/config.toml", text: "Uses your own Codex CLI settings, AGENTS.md, hooks, skills and MCP servers" });
+    expect(by["setup"]).toMatchObject({ mono: "~/.codex/config.toml", text: "Your settings, AGENTS.md, hooks and skills" });
   });
 
   it("reads the read-only Codex profile and the web variants", () => {
@@ -74,8 +74,9 @@ describe("stateLine", () => {
 });
 
 describe("OWN_SETUP_OFF", () => {
-  it("says that a login or provider kept only in the person's own settings is skipped too", () => {
-    expect(OWN_SETUP_OFF).toContain("A login or provider you set only in your own settings (an API key helper, a base URL, a custom provider) is skipped too");
+  it("says what Off leaves, and that a login or provider kept only in the person's own settings is skipped too", () => {
+    expect(OWN_SETUP_OFF).toBe("Off: only what's in the repo.");
+    expect(OWN_SETUP_OFF_LOGIN).toContain("A login or provider you set only in your own settings (an API key helper, a base URL, a custom provider) is skipped too");
   });
 });
 
@@ -89,8 +90,8 @@ describe("ownSetupCost", () => {
   });
 
   it("names what each CLI adds when nothing was measured", () => {
-    expect(ownSetupCost("claude-code", undefined)).toBe("Adds your CLAUDE.md, skills and MCP servers to every turn of an agent call; usually about 10k tokens a turn.");
-    expect(ownSetupCost("codex-cli", undefined)).toBe("Adds your AGENTS.md, skills and MCP servers to every turn of an agent call; usually about 10k tokens a turn.");
+    expect(ownSetupCost("claude-code", undefined)).toBe("Adds your CLAUDE.md and skills to every turn of an agent call; usually about 10k tokens a turn.");
+    expect(ownSetupCost("codex-cli", undefined)).toBe("Adds your AGENTS.md and skills to every turn of an agent call; usually about 10k tokens a turn.");
   });
 });
 

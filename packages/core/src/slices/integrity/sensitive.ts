@@ -69,6 +69,8 @@ function isInfrastructure(path: string, name: string): boolean {
 
 function isSecret(path: string, name: string, kinds: ReadonlySet<RepoKind>): boolean {
   if (name.startsWith(".env") || path.split("/").some((part) => part.startsWith("secrets"))) return true;
+  // What starts a program when an AI CLI opens the repo: its MCP servers and its settings, hooks and commands.
+  if (name === ".mcp.json" || folders(path).includes(".claude")) return true;
   if (/^appsettings.*\.json$/.test(name)) return true;
   return kindsAny(kinds, "python") && /^settings.*\.py$/.test(name);
 }

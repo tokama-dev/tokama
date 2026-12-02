@@ -672,13 +672,13 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         command.type === "set_agent_tool"
           ? await setAgentTool({ tokamaHome: home, adapters: aiCliAdapters }, { agentId: command.agentId, cliId: command.cliId, model: command.model })
           : command.type === "set_agent_limits"
-            ? await setAgentLimits({ tokamaHome: home }, { agentId: command.agentId, shell: command.shell, web: command.web })
+            ? await setAgentLimits({ tokamaHome: home }, { agentId: command.agentId, shell: command.shell, web: command.web, mcp: command.mcp })
             : await resetAgent({ tokamaHome: home }, { agentId: command.agentId });
       if (!changed.ok) return { ok: false, error: changed.error };
       // The run loop reads agents from this config for every step it starts, so the change counts from the next step on.
       await (await realEngine)?.refresh();
       broadcast({ type: "setup_changed" });
-      log(`${{ set_agent_tool: "changed the tool of", set_agent_limits: "changed the shell or web of", reset_agent: "reset" }[command.type]} agent ${command.agentId}`);
+      log(`${{ set_agent_tool: "changed the tool of", set_agent_limits: "changed the shell, web or MCP servers of", reset_agent: "reset" }[command.type]} agent ${command.agentId}`);
       if (command.type === "reset_agent") return { ok: true, data: {} satisfies ResetAgentResult };
       return { ok: true, data: { source: `agents/${command.agentId}.md` } satisfies SetAgentToolResult & SetAgentLimitsResult };
     } finally {

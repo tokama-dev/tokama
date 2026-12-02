@@ -167,6 +167,14 @@ describe("foldItem", () => {
     expect(item.steps[0]?.attempts[0]).not.toHaveProperty("stoppedAtStart");
   });
 
+  it("server_used names each MCP server once, in the order of its first call, on the running attempt only", () => {
+    const used = (server: string) => ({ type: "server_used" as const, stepId: BUILD, attempt: 1, server });
+    const item = fold([...startBuild, used("sql"), used("logs"), used("sql")]);
+    expect(item.steps[0]?.attempts[0]?.servers).toEqual(["sql", "logs"]);
+    expect(fold([...startBuild]).steps[0]?.attempts[0]).not.toHaveProperty("servers");
+    expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed" }, used("sql")])).toMatch(/not running/);
+  });
+
   it("processes_stopped: a command is given exactly for a setup or a check, and only a running attempt takes it", () => {
     const stopped = { type: "processes_stopped" as const, stepId: BUILD, attempt: 1, count: 1, names: ["node"] };
     expect(foldError([...startBuild, { ...stopped, during: "check" }])).toMatch(/command is given exactly/);
@@ -793,6 +801,7 @@ describe("folding a whole log on one working copy", () => {
       { type: "process_started", stepId: BUILD, attempt: 1, role: "agent", pid: 4242, bootTime: T0 },
       { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm test", exitCode: 0, passed: true },
       { type: "processes_stopped", stepId: BUILD, attempt: 1, during: "agent", count: 1, names: ["node"] },
+      { type: "server_used", stepId: BUILD, attempt: 1, server: "sql" },
       { type: "decision_opened", decisionId, kind: "run_failure", stepId: BUILD, choices: [{ id: "stop", label: "Stop" }] },
       { type: "decision_resolved", decisionId, choice: "stop" },
       { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed" },

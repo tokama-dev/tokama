@@ -7,8 +7,10 @@ import { createProcessRunner, findCli, interruptTree, LINE_CUT_EXPLANATION, posi
 import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage } from "../../../kernel/schemas/index.js";
-import { buildArgs, DEFAULT_TOKAMA_HOME } from "./args.js";
+import { scrubValues } from "../../../kernel/text/index.js";
+import { buildArgs, type CodexArgsOptions, DEFAULT_TOKAMA_HOME } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
+import { hideSecrets, readCodexMcpServers } from "./mcp-servers.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { checkCodexSandbox } from "./support.js";
 import { readCodexVersion, UPDATE_COMMAND, versionProblem } from "./version.js";
@@ -39,6 +41,7 @@ export interface CodexCliOptions {
   readonly extraEnv?: () => Readonly<Record<string, string>>;
 }
 
+const MCP_OFF_UNREADABLE = "Tokama could not read the MCP servers of your Codex CLI setup, so it could not switch them off for this agent, and the step did not start. Check that `codex mcp list --json` works, or turn off 'Bring my Codex CLI setup' in Settings › AI CLIs.";
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const STDERR_LINES = 20;
 const ERROR_CHARS = 1_000;
@@ -135,9 +138,42 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       const extraNames = Object.keys(extra).filter((name) => name !== "TMPDIR" && options.env?.[name] === undefined);
       // Codex drops names with KEY, SECRET or TOKEN from its commands unless told to keep them; the call's environment holds only the allowlist and these extras.
       const keepSecretNames = extraNames.some((name) => /KEY|SECRET|TOKEN/i.test(name));
-      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, ownSetup, keepSecretNames });
+      // The agent's MCP switch decides, whatever the person's own setup says. Codex always has a shell, so the switch is the only condition.
+      // Asked of Codex itself: with the switch on, the servers to pass on; off while the person's own config loads, the names to switch off.
+      const mcpOn = limits.mcp === true;
+      let mcp: CodexArgsOptions["mcp"];
+      let secrets: ReadonlySet<string> = new Set();
+      // The servers the call is given, and the values of their definitions that go in the process's environment.
+      let given: ReadonlySet<string> = new Set();
+      let secretEnv: Readonly<Record<string, string>> = {};
+      if (mcpOn || ownSetup) {
+        const known = await readCodexMcpServers({ command, runner, cwd: request.cwd, env: { ...extra, ...options.env }, signal });
+        if (signal.aborted) {
+          yield aborted;
+          return;
+        }
+        if (known !== undefined) {
+          secrets = known.secrets;
+          if (!mcpOn) mcp = { servers: {}, approve: [], disable: known.names, hide: [] };
+          else if (ownSetup) {
+            // Codex has the definitions: only the approval is passed, so the person's tool limits stay and no value is in the argument list.
+            mcp = { servers: {}, approve: known.enabled, disable: [], hide: [] };
+            given = new Set(known.enabled);
+          } else {
+            const hidden = hideSecrets(known.servers, new Set(Object.keys({ ...extra, ...options.env })));
+            mcp = { servers: hidden.servers, approve: [], disable: [], hide: Object.keys(hidden.env) };
+            secretEnv = hidden.env;
+            given = new Set(Object.keys(hidden.servers));
+          }
+        } else if (!mcpOn) {
+          // Without the names, the servers of the person's own config cannot be switched off, and the switch says none.
+          yield refused(MCP_OFF_UNREADABLE);
+          return;
+        }
+      }
+      const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, ownSetup, keepSecretNames, ...(mcp !== undefined && { mcp }) });
       if (!args.ok) {
-        yield refused(args.error);
+        yield refused(scrubValues(args.error, secrets));
         return;
       }
 
@@ -158,7 +194,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       // The runner's own stop (SIGTERM, then SIGKILL, to the group) is only the last resort behind `stopTree`.
       const backstop = new AbortController();
       const events = createAsyncQueue<AgentCallEvent>();
-      const parser = createStreamParser({ cwd: request.cwd, web: limits.web });
+      const parser = createStreamParser({ cwd: request.cwd, web: limits.web, servers: given });
       const stderr: string[] = [];
       let pid: number | undefined;
       let reason: StopReason | undefined;
@@ -188,7 +224,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         .run({
           command: { argv: [...command, ...args.value] },
           cwd: request.cwd,
-          env: { ...extra, ...options.env, TMPDIR: tempDir },
+          env: { ...secretEnv, ...extra, ...options.env, TMPDIR: tempDir },
           stdin: request.prompt,
           sweepOrphans: true,
           timeoutMs: timeoutMs + stopGraceMs + RUNNER_SLACK_MS,
@@ -211,7 +247,8 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         .then(
           (result) => {
             const end = endEvent(result, parser, stderr.join("\n"), reason, timeoutMs, request.cwd, ownSetup, plain);
-            return { ...end, ...sweepFields(result) };
+            // Codex may repeat a value of a server's definition in its error: those never leave the call.
+            return { ...(end.error !== undefined && secrets.size > 0 ? { ...end, error: scrubValues(end.error, secrets) } : end), ...sweepFields(result) };
           },
           (error: unknown) => failed(parser, `the call failed: ${String(error)}`, "crash"),
         )
@@ -251,7 +288,7 @@ function endEvent(result: RunResult, parser: StreamParser, stderr: string, reaso
 /** An error that names the person's own config, its provider, or a model that is not there: it may be theirs, not Tokama's. A model named in passing ("the model's context window") is not one. */
 const CONFIG_ERROR = /\bconfig(?:uration)?\b|unknown (?:configuration )?(?:field|variant|key)|\bprovider\b|\bmodel\b[^\n]{0,80}\b(?:not (?:available|found|supported)|unavailable|does not exist)\b/i;
 export const OWN_CONFIG_NOTE = "Codex CLI loads your own config (~/.codex/config.toml).";
-export const OWN_SETUP_OFF_NOTE = "Your Codex CLI setup is off for Tokama; if you sign in or choose a provider in its config, turn on 'Use my own setup' in Settings › AI CLIs.";
+export const OWN_SETUP_OFF_NOTE = "Your Codex CLI setup is off for Tokama; if you sign in or choose a provider in its config, turn on 'Bring my Codex CLI setup' in Settings › AI CLIs.";
 
 function withConfigNote(end: EndEvent, ownSetup: boolean): EndEvent {
   if (end.outcome !== "failed" || end.error === undefined) return end;

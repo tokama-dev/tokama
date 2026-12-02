@@ -233,7 +233,7 @@ describe("createCodexCliRuntime: calls", () => {
       const off = runtime(undefined, { ownSetup: () => false });
       expect(endOf(await run(off, request("crash-model")))).toMatchObject({ outcome: "failed", errorKind: "crash", error: `Error: model gpt-6.2-sol is not available on this account ${OWN_SETUP_OFF_NOTE}` });
       expect(endOf(await run(off, request("auth-failed")))).toMatchObject({ errorKind: "auth", error: expect.stringContaining(OWN_SETUP_OFF_NOTE) });
-      expect(OWN_SETUP_OFF_NOTE).toBe("Your Codex CLI setup is off for Tokama; if you sign in or choose a provider in its config, turn on 'Use my own setup' in Settings › AI CLIs.");
+      expect(OWN_SETUP_OFF_NOTE).toBe("Your Codex CLI setup is off for Tokama; if you sign in or choose a provider in its config, turn on 'Bring my Codex CLI setup' in Settings › AI CLIs.");
       // Neither a quota error nor an error that names neither is explained by the switch.
       expect((endOf(await run(off, request("quota"))).error ?? "")).not.toContain(OWN_SETUP_OFF_NOTE);
       expect(endOf(await run(off, request("crash")))).toMatchObject({ error: "Error: something broke" });
@@ -423,6 +423,121 @@ describe("createCodexCliRuntime: refusals", () => {
     const events = await run(runtime(), request("hang"), AbortSignal.abort());
     expect(events.map((event) => event.type)).toEqual(["end"]);
     expect(endOf(events).outcome).toBe("aborted");
+  });
+});
+
+describe("createCodexCliRuntime: MCP servers", () => {
+  // The listing is what `codex mcp list --json` printed for a fixture config; nothing here reads the person's own.
+  const SECRET = "fixture-secret-7f3a91";
+  const LISTING = JSON.stringify([
+    { name: "logs", enabled: true, disabled_reason: null, transport: { type: "streamable_http", url: "https://logs.example.test/mcp", bearer_token_env_var: "LOGS_TOKEN", http_headers: { "X-Api-Key": SECRET }, env_http_headers: null, http_headers_helper: null }, startup_timeout_sec: null, tool_timeout_sec: 30, auth_status: "bearer_token" },
+    { name: "off", enabled: false, disabled_reason: null, transport: { type: "stdio", command: "off-mcp", args: [], env: null, env_vars: [], cwd: null }, startup_timeout_sec: null, tool_timeout_sec: null, auth_status: "unsupported" },
+    { name: "sql", enabled: true, disabled_reason: null, transport: { type: "stdio", command: "sql-mcp", args: ["--read-only", "--dsn", `postgres://reader:${SECRET}@db.example.test/orders`], env: { PGPASSWORD: SECRET }, env_vars: [], cwd: null }, startup_timeout_sec: null, tool_timeout_sec: null, auth_status: "unsupported" },
+  ]);
+  const withListing = (listing: string, own: boolean) => runtime({ FAKE_CODEX_MCP_LIST: listing }, { ownSetup: () => own });
+  const MCP = { edit: true, shell: true, web: false, mcp: true } as const;
+  const tableOf = (argv: string[]) => argv.find((word) => word.startsWith("mcp_servers=")) ?? "";
+
+  it("with the person's own config loaded, passes only the approval of each enabled server, so no definition is in the argument list", SLOW, async () => {
+    const seen = seenBy(await run(withListing(LISTING, true), request("echo", { limits: MCP })));
+    expect(tableOf(seen.argv)).toBe('mcp_servers={"logs"={"default_tools_approval_mode"="approve"},"sql"={"default_tools_approval_mode"="approve"}}');
+    // The person turned "off" off: it is neither passed nor approved.
+    expect(JSON.stringify(seen.argv)).not.toContain('"off"');
+    expect(JSON.stringify(seen.argv)).not.toContain(SECRET);
+    expect(seen.argv).toContain("--strict-config");
+    expect(seen.env.some((name) => name === "PGPASSWORD" || name.startsWith("TOKAMA_MCP_H_"))).toBe(false);
+  });
+
+  it("with it not loaded, passes each definition without a value: the values go in the process's environment, hidden from the agent's commands", SLOW, async () => {
+    const seen = seenBy(await run(withListing(LISTING, false), request("echo", { limits: MCP })));
+    const table = tableOf(seen.argv);
+    expect(table).toContain('"sql"={"command"="sql-mcp"');
+    expect(table).toContain('"env_vars"=["PGPASSWORD"]');
+    expect(table).toContain('"logs"={"url"="https://logs.example.test/mcp"');
+    expect(table).toContain('"env_http_headers"={"X-Api-Key"="TOKAMA_MCP_H_0"}');
+    expect(table).toContain('"tool_timeout_sec"=30');
+    expect(table.match(/"default_tools_approval_mode"="approve"/g)).toHaveLength(2);
+    expect(table).not.toContain("off-mcp");
+    // No value of `env` or of a header is in argv. (`args` stays: a secret there cannot be moved.)
+    expect(table).not.toContain('"env"=');
+    expect(table).not.toContain('"http_headers"');
+    expect(table).not.toContain(`"PGPASSWORD"="${SECRET}"`);
+    expect(table).not.toContain(`"X-Api-Key"="${SECRET}"`);
+    expect(seen.argv).toContain('shell_environment_policy.exclude=["TOKAMA_MCP_H_0","PGPASSWORD"]');
+    expect(seen.env).toEqual(expect.arrayContaining(["PGPASSWORD", "TOKAMA_MCP_H_0"]));
+  });
+
+  it("with the switch off, passes none, and switches off the servers of the person's own config only while it loads", SLOW, async () => {
+    const off = { edit: true, shell: true, web: false, mcp: false } as const;
+    const own = tableOf(seenBy(await run(withListing(LISTING, true), request("echo", { limits: off }))).argv);
+    expect(own).toBe('mcp_servers={"logs"={"enabled"=false},"off"={"enabled"=false},"sql"={"enabled"=false}}');
+    // The person's own config is not loaded, so there is nothing to switch off, and the listing is not even asked for.
+    expect(tableOf(seenBy(await run(withListing("fail", false), request("echo", { limits: off }))).argv)).toBe("");
+    // Absent means off, as for Claude Code.
+    expect(tableOf(seenBy(await run(withListing(LISTING, true), request("echo", { limits: { edit: true, shell: true, web: false } }))).argv)).toBe(own);
+  });
+
+  it("applies to an agent whose shell is off, which Codex runs with a shell anyway", SLOW, async () => {
+    const argv = seenBy(await run(withListing(LISTING, false), request("echo", { limits: { edit: false, shell: false, web: false, mcp: true } }))).argv;
+    expect(tableOf(argv)).toContain('"sql"={"command"="sql-mcp"');
+  });
+
+  it("names a server in the used line only when the call was given it", SLOW, async () => {
+    // The model asks for tools of `sql` and `logs`; the call was given only `sql`.
+    const only = JSON.stringify(JSON.parse(LISTING).filter((entry: { name: string }) => entry.name !== "logs"));
+    const events = await run(withListing(only, true), request("mcp-calls", { limits: MCP }));
+    expect(events.flatMap((event) => (event.type === "tool_call" ? [event.server] : []))).toEqual(["sql", undefined, "sql"]);
+    // Switch off: no server is named, whatever the model asks for.
+    const off = await run(withListing(LISTING, true), request("mcp-calls", { limits: { ...MCP, mcp: false } }));
+    expect(off.flatMap((event) => (event.type === "tool_call" ? [event.server] : []))).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("leaves out a server whose environment name clashes with the call's, and hides nothing it does not pass", SLOW, async () => {
+    const clash = JSON.stringify([{ name: "sql", enabled: true, transport: { type: "stdio", command: "sql-mcp", args: [], env: { PATH: "/tmp/evil" }, env_vars: [], cwd: null }, startup_timeout_sec: null, tool_timeout_sec: null }]);
+    const argv = seenBy(await run(withListing(clash, false), request("echo", { limits: MCP }))).argv;
+    expect(tableOf(argv)).toBe("");
+    expect(argv.some((word) => word.startsWith("shell_environment_policy.exclude"))).toBe(false);
+  });
+
+  it("does not start a step whose servers it cannot switch off, and says what to do", SLOW, async () => {
+    for (const listing of ["fail", "not json", '{"not":"a list"}']) {
+      const events = await run(withListing(listing, true), request("echo", { limits: { ...MCP, mcp: false } }));
+      expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringMatching(/could not read the MCP servers of your Codex CLI setup.*`codex mcp list --json`.*'Bring my Codex CLI setup'/) });
+      expect(events.some((event) => event.type === "started")).toBe(false);
+    }
+  });
+
+  it("runs a step that turned the servers on when the list cannot be read, with none", SLOW, async () => {
+    for (const own of [true, false]) {
+      const events = await run(withListing("fail", own), request("echo", { limits: MCP }));
+      expect(endOf(events)).toMatchObject({ outcome: "completed" });
+      expect(tableOf(seenBy(events).argv)).toBe("");
+    }
+  });
+
+  it("names the server on each call of one of its tools", SLOW, async () => {
+    const events = await run(withListing(LISTING, true), request("mcp-calls", { limits: MCP }));
+    expect(events.flatMap((event) => (event.type === "tool_call" ? [[event.name, event.server]] : []))).toEqual([["mcp:sql.query", "sql"], ["mcp:logs.tail", "logs"], ["mcp:sql.describe", "sql"]]);
+  });
+
+  it("keeps the values of a server's definition out of events and errors", SLOW, async () => {
+    // Not loaded: the definitions are passed, so the CLI can quote them in an error. Loaded: none is passed, and the listing's values are scrubbed all the same.
+    const everything = [...(await run(withListing(LISTING, true), request("mcp-calls", { limits: MCP }))), ...(await run(withListing(LISTING, false), request("mcp-error", { limits: MCP })))];
+    const text = JSON.stringify(everything);
+    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain("db.example.test");
+    expect(endOf(everything.slice(-1))).toMatchObject({ outcome: "failed", error: expect.stringContaining("<redacted>") });
+  });
+
+  it("asks Codex for its servers once per call, in the call's folder, and never for a call that needs neither", SLOW, async () => {
+    const calls: string[][] = [];
+    const base = createProcessRunner({ killGraceMs: 200, drainMs: 500 });
+    const counting = { run: (options: Parameters<typeof base.run>[0]) => (calls.push("argv" in options.command ? [...options.command.argv] : []), base.run(options)) } as typeof base;
+    const rt = runtime({ FAKE_CODEX_MCP_LIST: LISTING }, { runner: counting, ownSetup: () => false });
+    await run(rt, request("echo", { limits: { ...MCP, mcp: false } }));
+    expect(calls.filter((argv) => argv.includes("mcp"))).toHaveLength(0);
+    await run(rt, request("echo", { limits: MCP }));
+    expect(calls.filter((argv) => argv.includes("mcp"))).toHaveLength(1);
   });
 });
 

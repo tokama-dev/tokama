@@ -3,7 +3,7 @@
 // wrote it and the UTC time (epoch ms). Records hold no absolute paths and no user names: repos
 // are referenced by id, files by a path relative to the item's or the repo's folder.
 import { z } from "zod";
-import { AgentCallProblemSchema, AgentCallUsageSchema } from "./usage.js";
+import { AgentCallProblemSchema, AgentCallUsageSchema, MAX_SERVER_NAME } from "./usage.js";
 import {
   DecisionIdSchema,
   EpochMsSchema,
@@ -28,6 +28,7 @@ import {
   ItemOutcomeSchema,
   ItemStateSchema,
   MAX_READ_REPOS,
+  MAX_USED_SERVERS,
   PassedEnvSchema,
   PullRequestUrlSchema,
   PushUrlSchema,
@@ -190,6 +191,11 @@ const ProcessesStoppedSchema = z.strictObject({
   count: z.int().positive(),
   names: StoppedNamesSchema,
 });
+/**
+ * The attempt's agent called a tool of an MCP server for the first time. Only the server's name, as
+ * the AI CLI knows it: never its command, address or keys, and never what a call sent or got back.
+ */
+const ServerUsedSchema = z.strictObject({ type: z.literal("server_used"), stepId: StepIdSchema, attempt, server: z.string().min(1).max(MAX_SERVER_NAME) });
 const OpenedSchema = z.array(z.strictObject({ repoId: RepoIdSchema, files: z.int().nonnegative() })).max(1 + MAX_READ_REPOS);
 const AttemptEndedSchema = z.strictObject({
   type: z.literal("attempt_ended"),
@@ -339,6 +345,7 @@ export const ItemEventBodySchema = z.discriminatedUnion("type", [
   ProcessStartedSchema,
   CheckResultSchema,
   ProcessesStoppedSchema,
+  ServerUsedSchema,
   AttemptEndedSchema,
   StepEndedSchema,
   DecisionOpenedSchema,
@@ -378,6 +385,7 @@ export const ItemEventSchema = z.discriminatedUnion("type", [
   ProcessStartedSchema.extend(envelope),
   CheckResultSchema.extend(envelope),
   ProcessesStoppedSchema.extend(envelope),
+  ServerUsedSchema.extend(envelope),
   AttemptEndedSchema.extend(envelope),
   StepEndedSchema.extend(envelope),
   DecisionOpenedSchema.extend(envelope),
@@ -439,6 +447,8 @@ export const AttemptRecordSchema = z.strictObject({
   discarded: z.int().positive().optional(),
   readRefs: ReadRefsSchema.optional(),
   ran: RanSchema.optional(),
+  /** The MCP servers the agent called, by name, in the order of their first call; absent when none. */
+  servers: z.array(z.string().min(1).max(MAX_SERVER_NAME)).max(MAX_USED_SERVERS).optional(),
   processes: z.array(ProcessRecordSchema),
   checks: z.array(CheckRecordSchema),
   /** The latest setup run before the checks; kept apart so counts, risk and repeats read only real checks. */

@@ -239,10 +239,15 @@ describe("Settings > Agents: AI tool and model", () => {
     expect(lineOf("Builder").querySelector(".pill")).toBeNull();
     expect(lineOf("Builder").querySelector(".agent-row-warn")).toBeNull();
     expect($(".agent-tool-row .cx-bang")).toBeNull();
-    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false]]);
+    // One heading over Files, Shell, Web and MCP servers says whose rules they are.
+    const fields = $$(".agent-field").map((field) => field.textContent ?? "");
+    const heading = fields.findIndex((text) => text.startsWith("What this agent may do"));
+    expect(fields[heading]).toBe("What this agent may doTokama’s rules for this agent. Your AI CLI setup (Settings › AI CLIs) does not change them.");
+    expect(fields[heading + 1]?.startsWith("Files")).toBe(true);
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false], ["Your Codex CLI servers and the repo’s", "true", "On", false]]);
     await click($$(".agent-row").find((row) => row.textContent?.includes("Reviewer")));
     expect($$(".agent-field").find((field) => field.textContent?.startsWith("Files"))?.textContent).toContain("Read-only");
-    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "false", "Off", false]]);
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "false", "Off", false], ["Your Codex CLI servers and the repo’s", "true", "On", false]]);
   });
 
   it("turns both lists off for an agent a repo shares, and names the file to change", async () => {
@@ -296,18 +301,68 @@ describe("Settings > Agents: AI tool and model", () => {
   });
 });
 
+const CLAUDE_SERVERS = "Your Claude Code servers and the repo’s";
+
+describe("Settings > Agents: MCP servers", () => {
+  const saved = () => ({ ok: true, data: { source: "agents/builder.md" } }) as const;
+  const mcpSwitch = () => $$(".agent-detail [role='switch']")[2] as HTMLButtonElement;
+
+  it("turns MCP servers off and back on, each flip saved on its own, with a line that says what Off means", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder", { owner: { kind: "personal" }, source: "agents/builder.md" })), command: saved });
+    expect(detail()).not.toContain("call no MCP server");
+    // While On, one line says what a server that reads a key from the environment needs.
+    expect(detail()).toContain("A server that reads a key from an environment variable needs that variable added in Settings › AI CLIs, under Environment and models.");
+    await click(mcpSwitch());
+    expect(fake.command).toHaveBeenLastCalledWith({ type: "set_agent_limits", agentId: "builder", mcp: false });
+    expect(mcpSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(detail()).toContain("Steps this agent runs call no MCP server.");
+    expect(detail()).not.toContain("A server that reads a key from an environment variable");
+    expect($(".agent-saved")?.textContent).toContain("Saved.");
+    await click(mcpSwitch());
+    expect(fake.command).toHaveBeenLastCalledWith({ type: "set_agent_limits", agentId: "builder", mcp: true });
+    expect(mcpSwitch().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows the saved choice as Off, locked, while there is no shell, and keeps the choice for when there is", async () => {
+    const fake = await open({ agents: list(agent("builder", "Builder", { limits: { edit: true, shell: false, web: true, mcp: true } })), command: saved });
+    expect(mcpSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(mcpSwitch().hasAttribute("disabled")).toBe(true);
+    await click(mcpSwitch());
+    expect(fake.command).not.toHaveBeenCalled();
+  });
+
+  it("shows the list chip only for a choice made: not for an agent that has no shell, and for a Codex CLI agent that has one anyway", async () => {
+    await open({
+      agents: list(
+        agent("builder", "Builder", { limits: { edit: true, shell: true, web: true, mcp: false } }),
+        agent("reviewer", "Reviewer", { limits: { edit: false, shell: false, web: true, mcp: false } }),
+        agent("codexer", "Codexer", { cliId: "codex-cli", model: "gpt-5-codex", limits: { edit: false, shell: false, web: true, mcp: false } }),
+        agent("analyst", "Analyst"),
+      ),
+    });
+    const chips = (name: string) => [...$$(".agent-row").find((row) => row.textContent?.includes(name))!.querySelectorAll(".pill")].map((el) => el.textContent);
+    expect(chips("Builder")).toEqual(["no MCP"]);
+    expect(chips("Reviewer")).toEqual(["no shell"]);
+    expect(chips("Codexer")).toEqual(["no shell", "no MCP"]);
+    expect(chips("Analyst")).toEqual([]);
+  });
+});
+
 describe("Settings > Agents: Shell and Web", () => {
   const saved = () => ({ ok: true, data: { source: "agents/builder.md" } }) as const;
 
   it("turns Shell off on a Claude Code agent at once, says what is left, and sends only that switch", async () => {
     const fake = await open({ agents: list(agent("builder", "Builder")), command: saved });
-    expect(switches()).toEqual([["Runs commands with your access", "true", "On", false], ["Searches and opens web pages", "true", "On", false]]);
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", false], ["Searches and opens web pages", "true", "On", false], [CLAUDE_SERVERS, "true", "On", false]]);
     expect($$(".agent-help").some((el) => el.textContent?.includes("Only reads"))).toBe(false);
     await click(shellSwitch());
     expect(fake.command).toHaveBeenCalledWith({ type: "set_agent_limits", agentId: "builder", shell: false });
     expect(shellSwitch().getAttribute("aria-checked")).toBe("false");
     expect(shellSwitch().textContent).toContain("Off");
     expect(webSwitch().getAttribute("aria-checked")).toBe("true");
+    // No shell, no MCP servers: the switch is Off and locked, and says why.
+    expect(switches()[2]).toEqual([CLAUDE_SERVERS, "false", "Off", true]);
+    expect(detail()).toContain("Needs Shell. An agent without a shell calls no MCP server.");
     expect(detail()).toContain("Only reads and edits files in the worktree. Checks still run after the step.");
     expect($(".agent-saved")?.textContent).toContain("Saved as your own copy. The built-in Builder is unchanged.");
   });
@@ -339,7 +394,8 @@ describe("Settings > Agents: Shell and Web", () => {
 
   it("locks the Shell switch On for a Codex CLI agent, says why, and keeps Web working", async () => {
     const fake = await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5-codex" })), command: saved });
-    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false]]);
+    // A Codex CLI agent always has a shell, so its MCP switch always works.
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false], ["Your Codex CLI servers and the repo’s", "true", "On", false]]);
     expect(detail()).toContain("Codex CLI can’t turn its shell off yet");
     expect($(".agent-limit-warn")).toBeNull();
     await click(shellSwitch());
@@ -357,16 +413,16 @@ describe("Settings > Agents: Shell and Web", () => {
 
   it("locks both switches for an agent a repo shares, and names where to set them", async () => {
     const fake = await open({ agents: list(agent("orders-builder", "Orders builder", { owner: { kind: "repo", repoId: "orders-api" }, source: "orders-api/.tokama/agents/orders-builder.md", limits: { edit: true, shell: false, web: true } })), command: saved });
-    expect(switches()).toEqual([["Runs commands with your access", "false", "Off", true], ["Searches and opens web pages", "true", "On", true]]);
-    expect(detail()).toContain("Shared in orders-api. Tokama never changes files in a repo: set shell and web in the agent file there.");
+    expect(switches()).toEqual([["Runs commands with your access", "false", "Off", true], ["Searches and opens web pages", "true", "On", true], [CLAUDE_SERVERS, "false", "Off", true]]);
+    expect(detail()).toContain("Shared in orders-api. Tokama never changes files in a repo: set shell, web and mcp in the agent file there.");
     await click(webSwitch());
     expect(fake.command).not.toHaveBeenCalled();
   });
 
   it("locks both switches for an agent on a local model", async () => {
     await open({ agents: list(agent("local", "Local investigator", { cliId: "ollama", drivenBy: "claude-code", model: "qwen3-coder:30b", runsOn: "local" })), clis: clisOf(CLAUDE, CODEX, cli("ollama", "Ollama", { models: [] })) });
-    expect(switches().map((row) => row[3])).toEqual([true, true]);
-    expect(detail()).toContain("This agent runs a local model. Change shell and web in the agent file");
+    expect(switches().map((row) => row[3])).toEqual([true, true, true]);
+    expect(detail()).toContain("This agent runs a local model. Change shell, web and mcp in the agent file");
   });
 
   it("says what went wrong in the engine's words, and the switch goes back to what the file says", async () => {
@@ -397,9 +453,9 @@ describe("Settings > Agents: Shell and Web", () => {
     fake.command.mockImplementationOnce(() => new Promise<Reply>((resolve) => (finish = resolve)));
     await click(toolField());
     await pickOption("Codex CLI");
-    expect(switches().map((row) => row[3])).toEqual([true, true]);
+    expect(switches().map((row) => row[3])).toEqual([true, true, true]);
     await act(async () => finish(saved()));
-    // Web is free again; Shell stays locked because the agent now runs on Codex CLI.
-    expect(switches().map((row) => row[3])).toEqual([true, false]);
+    // Web and MCP servers are free again; Shell stays locked because the agent now runs on Codex CLI.
+    expect(switches().map((row) => row[3])).toEqual([true, false, false]);
   });
 });

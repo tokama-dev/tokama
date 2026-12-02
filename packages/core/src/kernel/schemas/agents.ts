@@ -31,6 +31,8 @@ export const AgentDetailSchema = z.strictObject({
     edit: z.boolean(),
     shell: z.boolean(),
     web: z.boolean(),
+    /** The saved choice for MCP servers, which only counts with a shell. The engine always sends it. */
+    mcp: z.boolean().optional(),
   }),
   icon: IconNameSchema.optional(),
   /** Set on an agent with the id of a built-in agent, whoever owns the file: what its job asks of a model. */

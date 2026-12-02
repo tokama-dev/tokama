@@ -13,8 +13,21 @@ export function summaryLine(agent: AgentDetail): string {
 /** "Claude Code", or "Ollama, driven by Claude Code". */
 export const runsOnName = (agent: AgentDetail): string => (agent.drivenBy === undefined ? cliName(agent.cliId) : `${cliName(agent.cliId)}, driven by ${cliName(agent.drivenBy)}`);
 
-/** What an agent has switched off, for the list row: "no shell" and/or "no web"; nothing when both are on. */
-export const offChips = (agent: Pick<AgentDetail, "limits">): string[] => [...(agent.limits.shell ? [] : ["no shell"]), ...(agent.limits.web ? [] : ["no web"])];
+/**
+ * Whether an agent's MCP servers are on as the switch shows them: the saved choice (on when the file says nothing),
+ * and a shell. Codex CLI always has a shell, so its switch only ever shows the choice.
+ */
+export const mcpShownOn = (agent: Pick<AgentDetail, "cliId" | "limits">): boolean => (agent.cliId === "codex-cli" || agent.limits.shell) && agent.limits.mcp !== false;
+
+/** The switch can be turned on and off only when the agent has a shell to call the servers from. */
+export const mcpNeedsShell = (agent: Pick<AgentDetail, "cliId" | "limits">): boolean => agent.cliId !== "codex-cli" && !agent.limits.shell;
+
+/** What an agent has switched off, for the list row: "no shell", "no web" and "no MCP"; nothing when all are on. "no MCP" is for a choice made: "no shell" already says it for an agent without one. */
+export const offChips = (agent: Pick<AgentDetail, "cliId" | "limits">): string[] => [
+  ...(agent.limits.shell ? [] : ["no shell"]),
+  ...(agent.limits.web ? [] : ["no web"]),
+  ...(agent.limits.mcp === false && !mcpNeedsShell(agent) ? ["no MCP"] : []),
+];
 
 /** Codex CLI cannot turn its shell off: an agent that asks for it runs with the shell on, and the row says so. */
 export const CODEX_SHELL_WARNING = "Codex CLI can't turn its shell off. This agent will run with shell on.";

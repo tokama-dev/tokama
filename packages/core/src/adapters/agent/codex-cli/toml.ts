@@ -1,10 +1,10 @@
-// The part of TOML a `codex -c key=value` override needs: strings, booleans, integers and inline
+// The part of TOML a `codex -c key=value` override needs: strings, booleans, integers, arrays and inline
 // tables. Codex reads a value that does not parse as TOML as a plain string, so a value that is
 // built wrong would not fail: it would silently mean something else. Every value is therefore
 // built here, with every character that could end a string early escaped.
 import { err, ok, type Result } from "../../../kernel/result/index.js";
 
-export type TomlValue = string | boolean | number | { readonly [key: string]: TomlValue };
+export type TomlValue = string | boolean | number | readonly TomlValue[] | { readonly [key: string]: TomlValue };
 
 const NAMED_ESCAPES: Readonly<Record<string, string>> = { "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\" };
 
@@ -25,8 +25,17 @@ export function tomlValue(value: TomlValue): Result<string, string> {
   if (typeof value === "string") return tomlString(value);
   if (typeof value === "boolean") return ok(String(value));
   if (typeof value === "number") return Number.isSafeInteger(value) ? ok(String(value)) : err(`${value} is not an integer Codex CLI can be given`);
+  if (Array.isArray(value)) {
+    const items: string[] = [];
+    for (const inner of value as readonly TomlValue[]) {
+      const text = tomlValue(inner);
+      if (!text.ok) return text;
+      items.push(text.value);
+    }
+    return ok(`[${items.join(",")}]`);
+  }
   const parts: string[] = [];
-  for (const [key, inner] of Object.entries(value)) {
+  for (const [key, inner] of Object.entries(value as { readonly [key: string]: TomlValue })) {
     const quoted = tomlString(key);
     const text = tomlValue(inner);
     if (!quoted.ok) return quoted;

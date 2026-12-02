@@ -266,6 +266,17 @@ describe("Log tab: a finished step", () => {
     expect(words()).toEqual(["tokama", "± edit"]);
   });
 
+  it("ends the counted line with all the servers the step called, and shows them even when no count was kept", async () => {
+    const { bridge } = fakeBridge({ 1: [line(1, "event", "Attempt 1 started")] });
+    const call = (servers: string[], ran?: object) => item([step("Build", [{ ...ENDED, result: "passed", ran, servers }], { state: "passed" })], { state: "done" });
+    await show(bridge, call(["sql", "logs", "mail", "tickets", "x".repeat(30)], { commands: 7, files: 0, questions: 0, errors: 0 }));
+    expect(text(".lg-sum-ran")).toBe(`7 commands · used: sql, logs, mail, tickets, ${"x".repeat(24)}…`);
+    await show(bridge, call(["sql"], undefined));
+    expect(text(".lg-sum-ran")).toBe("used: sql");
+    await show(bridge, finished);
+    expect(text(".lg-sum-ran")).not.toContain("used");
+  });
+
   it("names a gap and opens the saved file when the first lines are not in the answer", async () => {
     const lines = [line(3, "say", "Third line."), line(4, "say", "Fourth line.")];
     const { bridge } = fakeBridge({ 1: lines });

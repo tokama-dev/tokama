@@ -10,7 +10,7 @@ import { isAbsolute, normalize, relative, sep } from "node:path";
 import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
-import { type AgentCallErrorKind, type AgentCallEvent, outputHead, type TokenUsage } from "../../../kernel/schemas/index.js";
+import { type AgentCallErrorKind, type AgentCallEvent, MAX_SERVER_NAME, outputHead, type TokenUsage } from "../../../kernel/schemas/index.js";
 import { scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
 
 // A count the CLI reports. A missing or odd value counts as absent rather than dropping the line.
@@ -68,6 +68,8 @@ export interface StreamOptions {
   /** Whether the step may search the web. A search in a step that may not is a violation. */
   readonly web: boolean;
   readonly home?: string;
+  /** The MCP servers the call was given: a tool call names only those. Default: none. */
+  readonly servers?: ReadonlySet<string>;
 }
 
 /** What the stream said about the call so far. */
@@ -133,7 +135,7 @@ export function createStreamParser(options: StreamOptions): StreamParser {
   };
 
   /** The name, kind and identity of the tool call an item stands for; undefined for an item that is no tool call. */
-  const toolCall = (item: ItemLine): { name: string; kind: "edit" | "command" | "other"; input: ToolInput } | undefined => {
+  const toolCall = (item: ItemLine): { name: string; kind: "edit" | "command" | "other"; input: ToolInput; server?: string } | undefined => {
     switch (item.type) {
       case "command_execution":
         return { name: "command", kind: "command", input: { command: scrub(item.command ?? "") } };
@@ -142,7 +144,7 @@ export function createStreamParser(options: StreamOptions): StreamParser {
         return { name: "apply_patch", kind: "edit", input: { changes: changes.join(",") } };
       }
       case "mcp_tool_call":
-        return { name: `mcp:${item.server ?? ""}.${item.tool ?? ""}`, kind: "other", input: {} };
+        return { name: `mcp:${item.server ?? ""}.${item.tool ?? ""}`, kind: "other", input: {}, ...(item.server !== undefined && item.server.length <= MAX_SERVER_NAME && options.servers?.has(item.server) === true && { server: item.server }) };
       case "web_search":
         return { name: "web_search", kind: "other", input: { query: scrub(item.query ?? "") } };
       // A sub-agent call. Codex cannot turn sub-agents off, so the loop guards count these calls.
@@ -197,7 +199,7 @@ export function createStreamParser(options: StreamOptions): StreamParser {
     if (!started.has(item.id)) {
       started.add(item.id);
       const input = item.type === "collab_tool_call" && item.tool === "wait" ? { ...call.input, wait: ++waits } : call.input;
-      events.push(...turn(), { type: "tool_call", id: item.id, name: call.name, kind: call.kind, input });
+      events.push(...turn(), { type: "tool_call", id: item.id, name: call.name, kind: call.kind, input, ...(call.server !== undefined && { server: call.server }) });
     }
     if (done && !ended.has(item.id)) {
       ended.add(item.id);

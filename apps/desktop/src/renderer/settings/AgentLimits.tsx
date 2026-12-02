@@ -1,4 +1,4 @@
-// The Shell and Web switches of an agent on Settings > Agents. A flip is saved at once, by the
+// The Shell, Web and MCP servers switches of an agent on Settings > Agents. A flip is saved at once, by the
 // engine, to the agent's personal file; the page never writes a file itself. Codex CLI cannot turn
 // its shell off, so that switch shows On and is locked there, and an agent whose file says
 // shell: false and whose tool is Codex CLI shows a warning (it runs with the shell on). An agent a
@@ -9,18 +9,24 @@ import { useEffect, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { Switch } from "../ui/Switch.js";
-import { CODEX_SHELL_WARNING, codexShellOff } from "./describe.js";
+import { cliName } from "../model.js";
+import { CODEX_SHELL_WARNING, codexShellOff, mcpNeedsShell, mcpShownOn } from "./describe.js";
 
 const TEXT = {
   shell: "Shell",
   shellSwitch: "Runs commands with your access",
   web: "Web",
   webSwitch: "Searches and opens web pages",
+  mcp: "MCP servers",
+  mcpSwitch: (cli: string) => `Your ${cli} servers and the repo’s`,
+  mcpNeedsShell: "Needs Shell. An agent without a shell calls no MCP server.",
+  mcpOff: "Steps this agent runs call no MCP server.",
+  mcpEnv: "A server that reads a key from an environment variable needs that variable added in Settings › AI CLIs, under Environment and models.",
   codexLocked: "Codex CLI can’t turn its shell off yet",
   shellOffEdits: "Only reads and edits files in the worktree. Checks still run after the step.",
   shellOffReads: "Only reads files in the worktree. Checks still run after the step.",
-  shared: (repo: string) => `Shared in ${repo}. Tokama never changes files in a repo: set shell and web in the agent file there.`,
-  local: "This agent runs a local model. Change shell and web in the agent file, in your own editor.",
+  shared: (repo: string) => `Shared in ${repo}. Tokama never changes files in a repo: set shell, web and mcp in the agent file there.`,
+  local: "This agent runs a local model. Change shell, web and mcp in the agent file, in your own editor.",
   saved: "Saved.",
   savedCopy: (builtIn: string) => `Saved as your own copy. The built-in ${builtIn} is unchanged.`,
   later: "The change counts for steps that start after it.",
@@ -41,7 +47,7 @@ export interface AgentLimitsProps {
 export function AgentLimits({ bridge, agent, onChanged, onBusy, blocked }: AgentLimitsProps) {
   // What was just saved shows at once; it gives way to the file's values when the agents are read again.
   const [after, setAfter] = useState<AgentDetail["limits"] | undefined>(undefined);
-  useEffect(() => setAfter(undefined), [agent.limits.shell, agent.limits.web]);
+  useEffect(() => setAfter(undefined), [agent.limits.shell, agent.limits.web, agent.limits.mcp]);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string | undefined>(undefined);
   const [failed, setFailed] = useState<string | undefined>(undefined);
@@ -51,10 +57,12 @@ export function AgentLimits({ bridge, agent, onChanged, onBusy, blocked }: Agent
   const codex = agent.cliId === "codex-cli";
   const locked = shared || local;
 
-  const flip = async (key: "shell" | "web"): Promise<void> => {
-    if (busy || blocked || locked || (key === "shell" && codex)) return;
+  const mcpOn = mcpShownOn({ cliId: agent.cliId, limits });
+  const flip = async (key: "shell" | "web" | "mcp"): Promise<void> => {
+    if (busy || blocked || locked || (key === "shell" && codex) || (key === "mcp" && mcpNeedsShell({ cliId: agent.cliId, limits }))) return;
     const replacedBuiltIn = agent.owner.kind === "builtin" && !agent.replacesBuiltin;
-    const value = !limits[key];
+    // The choice is flipped, not what the switch shows: with no shell it is locked, so the two only differ there.
+    const value = key === "mcp" ? !mcpOn : !limits[key];
     setBusy(true);
     onBusy(true);
     setFailed(undefined);
@@ -90,6 +98,13 @@ export function AgentLimits({ bridge, agent, onChanged, onBusy, blocked }: Agent
       <div className="agent-field">
         <h3 className="agent-field-label">{TEXT.web}</h3>
         <Switch label={TEXT.webSwitch} on={limits.web} pending={pending} disabled={locked} onFlip={() => void flip("web")} />
+      </div>
+      <div className="agent-field">
+        <h3 className="agent-field-label">{TEXT.mcp}</h3>
+        <Switch label={TEXT.mcpSwitch(cliName(agent.cliId))} on={mcpOn} pending={pending} disabled={locked || mcpNeedsShell({ cliId: agent.cliId, limits })} onFlip={() => void flip("mcp")} />
+        {mcpNeedsShell({ cliId: agent.cliId, limits }) &&<p className="agent-help">{TEXT.mcpNeedsShell}</p>}
+        {!mcpNeedsShell({ cliId: agent.cliId, limits }) && !mcpOn && <p className="agent-help">{TEXT.mcpOff}</p>}
+        {mcpOn && !locked && <p className="agent-help">{TEXT.mcpEnv}</p>}
       </div>
       {agent.owner.kind === "repo" && <p className="agent-help">{TEXT.shared(agent.owner.repoId)}</p>}
       {local && <p className="agent-help">{TEXT.local}</p>}

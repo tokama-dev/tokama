@@ -31,10 +31,19 @@ export interface ToolLimits {
   readonly shell: boolean;
   /** Web search and fetch. */
   readonly web: boolean;
+  /**
+   * The person's chosen MCP servers (their AI CLI's own and the repo's). This is the saved choice:
+   * it only counts for a call with a shell (`mcpOn`). Absent: no servers, so a plain call or a limit
+   * written without it never reaches one.
+   */
+  readonly mcp?: boolean;
 }
 
 /** Read only: no edits, no shell, no web. */
 export const READ_ONLY: ToolLimits = { edit: false, shell: false, web: false };
+
+/** Whether a call with these limits may call MCP servers: the switch is on and the call has a shell. */
+export const mcpOn = (limits: ToolLimits): boolean => limits.shell && limits.mcp === true;
 
 export interface AgentCallRequest {
   readonly model: string;
@@ -45,6 +54,12 @@ export interface AgentCallRequest {
   readonly role?: string;
   /** Default: READ_ONLY. */
   readonly limits?: ToolLimits;
+  /**
+   * The repo's main checkout, absolute: the folder under which the person's own per-project CLI
+   * settings are kept (the worktree has another path). Used to find the MCP servers the person set
+   * up for this repo; absent: only the ones for every repo and the repo's own file.
+   */
+  readonly repoPath?: string;
   /** The call is stopped and fails once it runs this long. */
   readonly timeoutMs?: number;
   /**

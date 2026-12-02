@@ -11,8 +11,8 @@
 //
 // Run with `node fake-claude.ts <claude args...>`; Node runs the TypeScript as is.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
 const SESSION = "44444444-4444-4444-8444-444444444444";
@@ -23,6 +23,60 @@ const hang = () => setInterval(() => {}, 1_000);
 const init = () => emit({ type: "system", subtype: "init", cwd: process.cwd(), session_id: SESSION, tools: [], model: "fake" });
 const text = (value: string) => emit({ type: "assistant", message: { id: "msg_fake", content: [{ type: "text", text: value }] }, session_id: SESSION });
 const success = () => emit({ type: "result", subtype: "success", is_error: false, result: "done", session_id: SESSION, usage: { input_tokens: 1, output_tokens: 1 } });
+
+/** The `--mcp-config` file of this call, described without its content. */
+function mcpFile(): { path: string | null; fileMode?: number; dirMode?: number; servers?: string[]; secretsSeenInArgv: boolean } {
+  const flag = process.argv.find((word) => word.startsWith("--mcp-config="));
+  const secretsSeenInArgv = process.argv.some((word) => word.includes("fixture-secret"));
+  if (flag === undefined) return { path: null, secretsSeenInArgv };
+  const path = flag.slice("--mcp-config=".length);
+  const servers = Object.keys((JSON.parse(readFileSync(path, "utf8")) as { mcpServers: Record<string, unknown> }).mcpServers);
+  return { path, fileMode: statSync(path).mode & 0o777, dirMode: statSync(dirname(path)).mode & 0o777, servers, secretsSeenInArgv };
+}
+
+/** One request and its answer, with a server over stdio. */
+function pingServer(command: string, args: string[], env: Record<string, string>): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const server = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "ignore"] });
+    let pending = "";
+    const send = (message: unknown) => server.stdin.write(`${JSON.stringify(message)}\n`);
+    server.on("error", reject);
+    server.stdout.setEncoding("utf8");
+    server.stdout.on("data", (chunk: string) => {
+      pending += chunk;
+      for (let at = pending.indexOf("\n"); at >= 0; at = pending.indexOf("\n")) {
+        const message = JSON.parse(pending.slice(0, at)) as { id?: number; result?: { content?: Array<{ text: string }> } };
+        pending = pending.slice(at + 1);
+        if (message.id === 1) {
+          send({ jsonrpc: "2.0", method: "notifications/initialized" });
+          send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ping", arguments: {} } });
+        } else if (message.id === 2) {
+          server.kill();
+          resolve(message.result?.content?.[0]?.text ?? "");
+        }
+      }
+    });
+    send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "0.0.0" } } });
+  });
+}
+
+async function mcpLive(): Promise<void> {
+  init();
+  const flag = process.argv.find((word) => word.startsWith("--mcp-config="));
+  const servers = flag === undefined ? {} : (JSON.parse(readFileSync(flag.slice("--mcp-config=".length), "utf8")) as { mcpServers: Record<string, { command?: string; args?: string[]; env?: Record<string, string> }> }).mcpServers;
+  let n = 0;
+  const answers: string[] = [];
+  for (const [name, server] of Object.entries(servers)) {
+    if (server.command === undefined) continue;
+    const id = `live-${++n}`;
+    emit({ type: "assistant", message: { id: `msg_${id}`, content: [{ type: "tool_use", id, name: `mcp__${name}__ping`, input: {} }] }, session_id: SESSION });
+    const answer = await pingServer(server.command, server.args ?? [], server.env ?? {});
+    emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: answer }] }, session_id: SESSION });
+    answers.push(answer);
+  }
+  text(answers.length === 0 ? "no servers" : answers.join(" | "));
+  success();
+}
 
 const REPLAYS: Record<string, number> = { success: 0, "logged-out": 1, quota: 1, "rate-limited": 1, "execution-error": 1 };
 
@@ -38,6 +92,36 @@ function run(prompt: string): void {
     case "echo":
       init();
       text(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env: Object.keys(process.env).sort(), connectors: process.env["ENABLE_CLAUDEAI_MCP_SERVERS"] ?? null }));
+      success();
+      return;
+    // What the call's MCP config file looks like while the call runs: where it is, its modes, and the names of its servers (never a definition).
+    case "mcp-file":
+    case "mcp-file-hang":
+      init();
+      text(JSON.stringify(mcpFile()));
+      if (prompt === "mcp-file-hang") hang();
+      else success();
+      return;
+    // A CLI that says what is wrong with its MCP config by quoting it: the error must not carry the definitions on.
+    case "mcp-error": {
+      init();
+      const flag = process.argv.find((word) => word.startsWith("--mcp-config="));
+      process.stderr.write(`Error: invalid MCP configuration: ${flag === undefined ? "none" : readFileSync(flag.slice("--mcp-config=".length), "utf8")}\n`);
+      process.exitCode = 3;
+      return;
+    }
+    // The agent reaches each stdio server of its `--mcp-config` file, as the CLI would: starts it with the file's command, arguments and
+    // environment, asks it to `ping`, and reports the answer as the result of a tool call named for the server.
+    case "mcp-live":
+      void mcpLive();
+      return;
+    // The agent calls two tools of the server sql and one of logs, and one built-in tool.
+    case "mcp-calls":
+      init();
+      for (const [id, name] of [["t1", "mcp__sql__query"], ["t2", "mcp__logs__tail"], ["t3", "Read"], ["t4", "mcp__sql__describe"]] as const) {
+        emit({ type: "assistant", message: { id: `msg_${id}`, content: [{ type: "tool_use", id, name, input: name === "Read" ? { file_path: "README.md" } : {} }] }, session_id: SESSION });
+        emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] }, session_id: SESSION });
+      }
       success();
       return;
     // A line of 30 000 characters before the result: a test sets the line limit between that and the result lines.
@@ -125,5 +209,6 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => (input += chunk));
 process.stdin.on("end", () => {
   const message = JSON.parse(input.split("\n")[0] ?? "") as { message: { content: Array<{ text: string }> } };
-  run(message.message.content[0]?.text ?? "");
+  // A run loop writes its own prompt: FAKE_CLAUDE_SCENARIO names the scenario then.
+  run(process.env["FAKE_CLAUDE_SCENARIO"] ?? message.message.content[0]?.text ?? "");
 });

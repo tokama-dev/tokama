@@ -6,7 +6,7 @@ import { claudeCodeLaunch } from "./launch.js";
 describe("claudeCodeLaunch", () => {
   it("describes the same argv that buildArgs gives a step with a shell, edits and the web, with placeholders for the step's values", () => {
     const launch = claudeCodeLaunch();
-    const real = buildArgs({ model: "{model}", prompt: "", cwd: "", role: "{role}", limits: { edit: true, shell: true, web: true } });
+    const real = buildArgs({ model: "{model}", prompt: "", cwd: "", role: "{role}", limits: { edit: true, shell: true, web: true, mcp: true } }, { mcp: { configFile: "{mcp-config}", servers: [] } });
     expect(real.ok).toBe(true);
     expect([...launch.headlessArgs, ...launch.modelArgs, ...launch.permissionArgs, ...launch.roleArgs]).toEqual(real.ok ? real.value : []);
     expect(launch.modelArgs).toEqual(["--model={model}"]);

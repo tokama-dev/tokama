@@ -185,7 +185,7 @@ describe("setAgentTool", () => {
     writeAgent("builder", PERSONAL.replace("web: true", "web: false\nshell: false"));
     expect((await set("builder", "codex-cli", "gpt-6.2-sol")).ok).toBe(true);
     expect(readFileSync(agentFile("builder"), "utf8")).toBe(PERSONAL.replace("web: true", "web: false\nshell: false").replace("runs_on: claude-code", "runs_on: codex-cli").replace('model: "sonnet"', "model: gpt-6.2-sol"));
-    expect((await loadAgents({ tokamaHome: home })).agents.find((agent) => agent.id === "builder")?.limits).toEqual({ edit: true, shell: false, web: false });
+    expect((await loadAgents({ tokamaHome: home })).agents.find((agent) => agent.id === "builder")?.limits).toEqual({ edit: true, shell: false, web: false, mcp: true });
   });
 
   it("refuses an agent that runs a local model, and one with driven_by, and says to change the file", async () => {
@@ -251,17 +251,29 @@ describe("setAgentLimits", () => {
     writeAgent("builder", PERSONAL);
     expect((await setAgentLimits(options, { agentId: "builder", web: false })).ok).toBe(true);
     expect(readFileSync(agentFile("builder"), "utf8")).toBe(PERSONAL.replace("web: true", "web: false"));
-    expect(await limitsOf("builder")).toEqual({ edit: true, shell: true, web: false });
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: true, web: false, mcp: true });
     expect((await setAgentLimits(options, { agentId: "builder", shell: false, web: true })).ok).toBe(true);
-    expect(await limitsOf("builder")).toEqual({ edit: true, shell: false, web: true });
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: false, web: true, mcp: true });
     expect((await setAgentLimits(options, { agentId: "builder", shell: true })).ok).toBe(true);
-    expect(await limitsOf("builder")).toEqual({ edit: true, shell: true, web: true });
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: true, web: true, mcp: true });
+  });
+
+  it("changes only the mcp line, adds it when the file has none, and keeps the choice while the shell is off", async () => {
+    writeAgent("builder", PERSONAL);
+    expect((await setAgentLimits(options, { agentId: "builder", mcp: false })).ok).toBe(true);
+    expect(readFileSync(agentFile("builder"), "utf8")).toBe(PERSONAL.replace("web: true", "web: true\nmcp: false"));
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: true, web: true, mcp: false });
+    expect((await setAgentLimits(options, { agentId: "builder", shell: false })).ok).toBe(true);
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: false, web: true, mcp: false });
+    expect((await setAgentLimits(options, { agentId: "builder", shell: true, mcp: true })).ok).toBe(true);
+    expect(readFileSync(agentFile("builder"), "utf8")).toBe(PERSONAL.replace("web: true", "web: true\nmcp: true\nshell: true"));
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: true, web: true, mcp: true });
   });
 
   it("changes a Codex CLI agent's web line without touching its shell line", async () => {
     writeAgent("builder", PERSONAL.replace("runs_on: claude-code", "runs_on: codex-cli").replace("web: true", "web: true\nshell: false"));
     expect((await setAgentLimits(options, { agentId: "builder", web: false })).ok).toBe(true);
-    expect(await limitsOf("builder")).toEqual({ edit: true, shell: false, web: false });
+    expect(await limitsOf("builder")).toEqual({ edit: true, shell: false, web: false, mcp: true });
   });
 
   it("refuses a call that asks for nothing, an agent a repo shares, a local model, a bad id and an id no agent has", async () => {

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -142,7 +142,7 @@ describe("Claude Code runtime", SLOW, () => {
     expect(echo.argv).toContain("--append-system-prompt=You review code.");
     expect(echo.env).toContain("EXTRA_VAR");
     expect(echo.env).not.toContain("SSH_AUTH_SOCK");
-    expect(echo.env.every((name) => ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM", "EXTRA_VAR", "TOKAMA_RUN_ID", "__CF_USER_TEXT_ENCODING"].includes(name))).toBe(true);
+    expect(echo.env.every((name) => ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TERM", "EXTRA_VAR", "TOKAMA_RUN_ID", "__CF_USER_TEXT_ENCODING", "ENABLE_CLAUDEAI_MCP_SERVERS"].includes(name))).toBe(true);
   });
 
   it("passes no settings of its own, no restricted mode and no tool list to an agent step", async () => {
@@ -150,7 +150,6 @@ describe("Claude Code runtime", SLOW, () => {
     expect(echo.argv).toContain("--permission-mode=dontAsk");
     expect(echo.argv.some((word) => word.startsWith("--settings"))).toBe(false);
     expect(echo.argv).not.toContain("--restricted");
-    expect(echo.argv).not.toContain("--strict-mcp-config");
     expect(echo.argv.some((word) => word.startsWith("--tools"))).toBe(false);
   });
 
@@ -164,11 +163,10 @@ describe("Claude Code runtime", SLOW, () => {
     const echoWith = async (ownSetup: (() => boolean) | undefined, extra: Partial<AgentCallRequest> = {}) =>
       echoOf(await collect((ownSetup === undefined ? unhooked() : runtime(undefined, { ownSetup })).launch(request("echo", { limits: { edit: true, shell: true, web: true }, ...extra }), new AbortController().signal)));
 
-    it("is on when asked: no setting-sources flag, no connector switch", async () => {
+    it("is on when asked: no setting-sources flag; the account's connectors are off either way", async () => {
       const echo = await echoWith(() => true);
       expect(echo.argv.some((word) => word.startsWith("--setting-sources"))).toBe(false);
-      expect(echo.env).not.toContain("ENABLE_CLAUDEAI_MCP_SERVERS");
-      expect(echo.connectors).toBeNull();
+      expect(echo.connectors).toBe("false");
     });
 
     it("is off when the runtime is given no hook", async () => {
@@ -179,11 +177,11 @@ describe("Claude Code runtime", SLOW, () => {
       const failure = async (own: boolean, prompt: string) => end(await collect(runtime(undefined, { ownSetup: () => own }).launch(request(prompt), new AbortController().signal)));
       const off = await failure(false, "logged-out");
       expect(off).toMatchObject({ outcome: "failed", errorKind: "auth", error: `Not logged in · Please run /login ${OWN_SETUP_OFF_NOTE}` });
-      expect(OWN_SETUP_OFF_NOTE).toBe("Your Claude Code setup is off for Tokama; if you sign in through its settings, turn on 'Use my own setup' in Settings › AI CLIs.");
+      expect(OWN_SETUP_OFF_NOTE).toBe("Your Claude Code setup is off for Tokama; if you sign in through its settings, turn on 'Bring my Claude Code setup' in Settings › AI CLIs.");
       expect(await failure(true, "logged-out")).toMatchObject({ error: "Not logged in · Please run /login" });
       // Only a login or key error is explained by the switch.
-      expect((await failure(false, "quota")).error).not.toContain("Use my own setup");
-      expect((await failure(false, "crash")).error).not.toContain("Use my own setup");
+      expect((await failure(false, "quota")).error).not.toContain("Bring my Claude Code setup");
+      expect((await failure(false, "crash")).error).not.toContain("Bring my Claude Code setup");
     });
 
     it("when off, limits the settings to the repo's and turns the account's connectors off", async () => {
@@ -193,16 +191,13 @@ describe("Claude Code runtime", SLOW, () => {
       expect(echo.connectors).toBe("false");
     });
 
-    it("when off, keeps the repo's own .mcp.json, and only when the file is there", async () => {
-      const absent = await echoWith(() => false);
-      expect(absent.argv).toContain("--strict-mcp-config");
-      expect(absent.argv.some((word) => word.startsWith("--mcp-config"))).toBe(false);
-      writeFileSync(join(dir, ".mcp.json"), '{"mcpServers":{}}\n');
-      const present = await echoWith(() => false);
-      expect(present.argv).toContain("--strict-mcp-config");
-      expect(present.argv).toContain(`--mcp-config=${join(dir, ".mcp.json")}`);
-      // With the person's setup on, the CLI reads the MCP files itself.
-      expect((await echoWith(() => true)).argv.some((word) => word.startsWith("--mcp-config"))).toBe(false);
+    it("does not decide the MCP servers: a step with a shell reads none of the CLI's own MCP files either way", async () => {
+      writeFileSync(join(dir, ".mcp.json"), '{"mcpServers":{"tickets":{"type":"stdio","command":"x"}}}\n');
+      for (const own of [() => true, () => false]) {
+        const echo = await echoWith(own);
+        expect(echo.argv).toContain("--strict-mcp-config");
+        expect(echo.argv.some((word) => word.startsWith("--mcp-config"))).toBe(false);
+      }
     });
 
     it("keeps the connector switch next to the variables the caller added", async () => {
@@ -483,5 +478,147 @@ describe("Claude Code runtime", SLOW, () => {
   it("puts the error subtype in the message and no absolute path", async () => {
     const result = end(await collect(runtime().launch(request("execution-error"), new AbortController().signal)));
     expect(result.error).toBe("error_during_execution");
+  });
+
+  describe("MCP servers", () => {
+    // Fixtures: a global file made here, never the person's own `~/.claude.json`.
+    const SECRET = "fixture-secret-7f3a91";
+    const MCP = { edit: true, shell: true, web: true, mcp: true } as const;
+    let home: string;
+    beforeEach(() => {
+      home = mkdtempSync(join(tmpdir(), "tokama-claude-home-"));
+      writeFileSync(
+        join(home, ".claude.json"),
+        JSON.stringify({
+          mcpServers: {
+            sql: { type: "stdio", command: "sql-mcp", args: ["--read-only"], env: { PGPASSWORD: SECRET } },
+            logs: { type: "http", url: "https://logs.example.test/mcp", headers: { Authorization: `Bearer ${SECRET}` } },
+          },
+          projects: { [dir]: { mcpServers: { tickets: { type: "stdio", command: "tickets-mcp" } } } },
+        }),
+      );
+    });
+    afterEach(() => rmSync(home, { recursive: true, force: true }));
+    const runDir = () => join(home, "run");
+    const withMcp = (extra: Partial<ClaudeCodeOptions> = {}) => runtime(undefined, { runDir: runDir(), globalFile: join(home, ".claude.json"), ...extra });
+    const leftInRunDir = () => (existsSync(runDir()) ? readdirSync(runDir()) : []);
+    const fileOf = (events: AgentCallEvent[]) => {
+      const said = events.find((event) => event.type === "text");
+      if (said?.type !== "text") throw new Error("no text event");
+      return JSON.parse(said.text) as { path: string | null; fileMode: number; dirMode: number; servers: string[]; secretsSeenInArgv: boolean };
+    };
+
+    it("passes the person's servers in a private file, allows each by name, and removes the file after the call", async () => {
+      const events = await collect(withMcp().launch(request("mcp-file", { limits: MCP, repoPath: dir }), new AbortController().signal));
+      const file = fileOf(events);
+      expect(file.servers.sort()).toEqual(["logs", "sql", "tickets"]);
+      expect(file.path?.startsWith(runDir())).toBe(true);
+      expect(file.fileMode).toBe(0o600);
+      expect(file.dirMode).toBe(0o700);
+      expect(file.secretsSeenInArgv).toBe(false);
+      expect(end(events).outcome).toBe("completed");
+      expect(leftInRunDir()).toEqual([]);
+      const echo = echoOf(await collect(withMcp().launch(request("echo", { limits: MCP, repoPath: dir }), new AbortController().signal)));
+      expect(echo.argv).toContain("--strict-mcp-config");
+      expect(echo.argv).toEqual(expect.arrayContaining(["mcp__sql", "mcp__logs", "mcp__tickets"]));
+      expect(leftInRunDir()).toEqual([]);
+    });
+
+    it("gives the same servers whether the person's own setup is on or off", async () => {
+      for (const own of [true, false]) {
+        const file = fileOf(await collect(withMcp({ ownSetup: () => own }).launch(request("mcp-file", { limits: MCP, repoPath: dir }), new AbortController().signal)));
+        expect(file.servers.sort()).toEqual(["logs", "sql", "tickets"]);
+      }
+    });
+
+    it("passes none when the agent's switch is off, the step has no shell, the call is plain, or the runtime has no run folder", async () => {
+      const none = async (runner: AgentRuntime, extra: Partial<AgentCallRequest>) => {
+        const echo = echoOf(await collect(runner.launch(request("echo", extra), new AbortController().signal)));
+        expect(echo.argv.some((word) => word.startsWith("--mcp-config") || word.includes("mcp__"))).toBe(false);
+        expect(echo.argv).toContain("--strict-mcp-config");
+      };
+      await none(withMcp(), { limits: { ...MCP, mcp: false } });
+      await none(withMcp(), { limits: { edit: true, shell: true, web: true } });
+      await none(withMcp(), { limits: { edit: false, shell: false, web: false, mcp: true } });
+      await none(withMcp(), { limits: { edit: false, shell: false, web: false, mcp: true }, plain: true });
+      await none(runtime(undefined, { globalFile: join(home, ".claude.json") }), { limits: MCP });
+      expect(leftInRunDir()).toEqual([]);
+    });
+
+    it("passes none, and still runs, when the person's file cannot be read", async () => {
+      writeFileSync(join(home, ".claude.json"), `{ not json ${SECRET}`);
+      const events = await collect(withMcp().launch(request("echo", { limits: MCP }), new AbortController().signal));
+      expect(echoOf(events).argv.some((word) => word.startsWith("--mcp-config"))).toBe(false);
+      expect(end(events).outcome).toBe("completed");
+      expect(JSON.stringify(events)).not.toContain(SECRET);
+    });
+
+    it("removes the file when the call is stopped", async () => {
+      const controller = new AbortController();
+      let held: string | null = null;
+      for await (const event of withMcp().launch(request("mcp-file-hang", { limits: MCP }), controller.signal)) {
+        if (event.type === "text") {
+          held = (JSON.parse(event.text) as { path: string | null }).path;
+          expect(held !== null && existsSync(held)).toBe(true);
+          controller.abort();
+        }
+      }
+      expect(held).not.toBeNull();
+      expect(existsSync(held!)).toBe(false);
+      expect(leftInRunDir()).toEqual([]);
+    });
+
+    it("removes the file when the caller stops reading", async () => {
+      let held: string | null = null;
+      const stream = withMcp().launch(request("mcp-file-hang", { limits: MCP }), new AbortController().signal)[Symbol.asyncIterator]();
+      for (;;) {
+        const next = await stream.next();
+        if (next.done === true) break;
+        if (next.value.type === "text") {
+          held = (JSON.parse(next.value.text) as { path: string | null }).path;
+          await stream.return?.();
+          break;
+        }
+      }
+      expect(held).not.toBeNull();
+      expect(leftInRunDir()).toEqual([]);
+    });
+
+    it("keeps no server definition in any event, error or end of the call", async () => {
+      const everything: AgentCallEvent[] = [];
+      for (const prompt of ["mcp-file", "mcp-calls", "echo", "crash", "mcp-error"]) everything.push(...(await collect(withMcp().launch(request(prompt, { limits: MCP, repoPath: dir }), new AbortController().signal))));
+      const text = JSON.stringify(everything);
+      expect(text).not.toContain(SECRET);
+      expect(text).not.toContain("sql-mcp");
+      expect(text).not.toContain("logs.example.test");
+      // The error that quotes the config is still an error, with the values hidden.
+      const quoted = end(await collect(withMcp().launch(request("mcp-error", { limits: MCP }), new AbortController().signal)));
+      expect(quoted).toMatchObject({ outcome: "failed", error: expect.stringContaining("invalid MCP configuration") });
+      expect(quoted.error).toContain("<redacted>");
+    });
+
+    it("names the server on each call of one of its tools, and on no other call", async () => {
+      const events = await collect(withMcp().launch(request("mcp-calls", { limits: MCP }), new AbortController().signal));
+      const calls = events.flatMap((event) => (event.type === "tool_call" ? [[event.name, event.server]] : []));
+      expect(calls).toEqual([["mcp__sql__query", "sql"], ["mcp__logs__tail", "logs"], ["Read", undefined], ["mcp__sql__describe", "sql"]]);
+    });
+
+    it("names no server a call was not given: switch off, or a server the person turned off for the repo", async () => {
+      const named = (events: AgentCallEvent[]) => events.flatMap((event) => (event.type === "tool_call" ? [event.server] : []));
+      expect(named(await collect(withMcp().launch(request("mcp-calls", { limits: { ...MCP, mcp: false } }), new AbortController().signal)))).toEqual([undefined, undefined, undefined, undefined]);
+      writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { sql: { type: "stdio", command: "sql-mcp" }, logs: { type: "stdio", command: "logs-mcp" } }, projects: { [dir]: { disabledMcpServers: ["logs"] } } }));
+      expect(named(await collect(withMcp().launch(request("mcp-calls", { limits: MCP, repoPath: dir }), new AbortController().signal)))).toEqual(["sql", undefined, undefined, "sql"]);
+    });
+
+    it("reads the CLI's global file from the config folder of the call's own environment, not the engine's", async () => {
+      const other = mkdtempSync(join(tmpdir(), "tokama-claude-other-"));
+      try {
+        writeFileSync(join(other, ".claude.json"), JSON.stringify({ mcpServers: { workacct: { type: "stdio", command: "work-mcp" } } }));
+        const file = fileOf(await collect(runtime(undefined, { runDir: runDir(), extraEnv: () => ({ CLAUDE_CONFIG_DIR: other }) }).launch(request("mcp-file", { limits: MCP, repoPath: dir }), new AbortController().signal)));
+        expect(file.servers).toEqual(["workacct"]);
+      } finally {
+        rmSync(other, { recursive: true, force: true });
+      }
+    });
   });
 });

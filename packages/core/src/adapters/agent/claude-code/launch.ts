@@ -26,7 +26,7 @@ export interface ClaudeCodeLaunch {
 const SAMPLE_SESSION = "00000000-0000-4000-8000-000000000000";
 
 export function claudeCodeLaunch(): ClaudeCodeLaunch {
-  const groups = argGroups({ model: "{model}", prompt: "", cwd: "", role: "{role}", limits: { edit: true, shell: true, web: true } }, { closedDirs: [] });
+  const groups = argGroups({ model: "{model}", prompt: "", cwd: "", role: "{role}", limits: { edit: true, shell: true, web: true, mcp: true } }, { closedDirs: [], mcp: { configFile: "{mcp-config}", servers: [] } });
   // The sample request is fixed and valid.
   if (!groups.ok) throw new Error(groups.error);
   // A real id is checked as a UUID, so the sample carries one and the settings page shows its placeholder in its place.

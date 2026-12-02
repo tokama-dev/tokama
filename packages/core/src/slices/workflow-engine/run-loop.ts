@@ -62,6 +62,7 @@ import {
   type ItemDiff,
   type ItemId,
   type ItemOutcome,
+  MAX_USED_SERVERS,
   type ReadRef,
   type RepoId,
   type Said,
@@ -1781,6 +1782,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     let lastText = "";
     // Whether the call used a tool: a call that did has side effects, so it is never run a second time.
     let calledTools = false;
+    // The MCP servers the attempt's agent called, by name: each is written to the item's log at its first call, so a running step shows it.
+    const calledServers = new Set<string>();
     // The transcript is written as the agent works, so a running attempt can be read: its
     // messages as written, and one line per tool call.
     const dir = attemptDir(stepId, attempt);
@@ -1813,6 +1816,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         prompt: text,
         role: sent.system,
         cwd: callFolder,
+        repoPath: ctx.repo.path,
         limits,
         timeoutMs: guard.timeoutMs,
         ...(resume !== undefined && { resume }),
@@ -1845,6 +1849,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           }
           if (event.type === "tool_call") {
             calledTools = true;
+            if (event.server !== undefined && !calledServers.has(event.server) && calledServers.size < MAX_USED_SERVERS) {
+              calledServers.add(event.server);
+              append(item.id, [{ type: "server_used", stepId, attempt, server: event.server }]);
+            }
             record(toolLine(event, callFolder), "tool");
             const opened = several && openedLines.length < MAX_OPENED_LINES ? openedEntry(event, openedIds) : undefined;
             if (opened !== undefined) openedLines.push(`${opened.repoId}\t${opened.path}`);

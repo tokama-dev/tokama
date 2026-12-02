@@ -1,0 +1,130 @@
+// The MCP servers a Claude Code step gets: the ones the person set up for every repo (user scope), for
+// this repo (local scope, kept in the CLI's own global file under the repo's main checkout), and the
+// repo's own `.mcp.json` (project scope). Later scopes win over earlier ones, as in the CLI.
+//
+// A server's definition can hold secrets (`env`, `headers`, a token in a URL). So the definitions go
+// from the CLI's files to one file of this call, mode 0600 in a folder of mode 0700, and nowhere else:
+// no log line, event, record or error carries one, and a file that cannot be read or parsed is left
+// out without a word about its text. Only the names leave this module.
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { realpath } from "node:fs/promises";
+import { join } from "node:path";
+import { readTextFile, replaceTextSync } from "../../../kernel/fs-safe/index.js";
+import { textValuesIn } from "../../../kernel/text/index.js";
+
+/** The CLI's global file is often several MB, one entry for each project the person ever opened. */
+const MAX_GLOBAL_BYTES = 64 * 1024 * 1024;
+const MAX_REPO_FILE_BYTES = 1024 * 1024;
+const MAX_SERVERS = 100;
+/** A name the CLI would not change when it builds the tool names (`mcp__<name>__<tool>`), so the permission rule matches. */
+const SAFE_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+type ServerDefinition = Readonly<Record<string, unknown>>;
+export type McpServerSet = Readonly<Record<string, ServerDefinition>>;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The `mcpServers` of a parsed file, without the entries that are no object or have an unsafe name. */
+function serversOf(value: unknown): McpServerSet {
+  if (!isRecord(value) || !isRecord(value["mcpServers"])) return {};
+  const found: Record<string, ServerDefinition> = {};
+  for (const [name, definition] of Object.entries(value["mcpServers"])) {
+    if (SAFE_NAME.test(name) && isRecord(definition)) found[name] = definition;
+  }
+  return found;
+}
+
+/** The strings of a list in a project entry of the CLI's global file. */
+function namesOf(entry: unknown, key: string): string[] {
+  const list = isRecord(entry) ? entry[key] : undefined;
+  return Array.isArray(list) ? list.filter((name): name is string => typeof name === "string") : [];
+}
+
+/** The parsed JSON of a file; undefined when it cannot be read or parsed, whatever the reason. */
+async function readJson(path: string, maxBytes: number): Promise<unknown> {
+  const text = await readTextFile(path, { maxBytes });
+  if (!text.ok) return undefined;
+  try {
+    return JSON.parse(text.value);
+  } catch {
+    return undefined;
+  }
+}
+
+export interface McpSources {
+  /** The CLI's own global file (`~/.claude.json`); the person's own, so a link at its path is followed. */
+  readonly globalFile: string;
+  /** The call's working directory: the worktree, where the branch's own `.mcp.json` is. */
+  readonly cwd: string;
+  /** The repo's main checkout: the key of the repo's local-scope servers in the global file, and the place of `.mcp.json` when `cwd` has none. */
+  readonly repoPath?: string | undefined;
+}
+
+/** Every server of the three scopes, merged by name. Never throws; a source that cannot be read adds nothing. */
+export async function readMcpServers(sources: McpSources): Promise<McpServerSet> {
+  const global = await readJson(await realpath(sources.globalFile).catch(() => sources.globalFile), MAX_GLOBAL_BYTES);
+  const user = serversOf(global);
+  let local: McpServerSet = {};
+  // The person's own "no" for this repo, kept by the CLI in the repo's entry: servers turned off, and servers of `.mcp.json` rejected.
+  const disabled = new Set<string>();
+  const rejected = new Set<string>();
+  const projects = isRecord(global) ? global["projects"] : undefined;
+  if (isRecord(projects) && sources.repoPath !== undefined) {
+    // The CLI keys a project by the path it was started in: the path as given, or with its links resolved.
+    const real = await realpath(sources.repoPath).catch(() => sources.repoPath);
+    for (const key of new Set([sources.repoPath, real])) {
+      const entry = projects[key as string];
+      local = { ...local, ...serversOf(entry) };
+      for (const name of namesOf(entry, "disabledMcpServers")) disabled.add(name);
+      for (const name of namesOf(entry, "disabledMcpjsonServers")) rejected.add(name);
+    }
+  }
+  let project = serversOf(await readJson(join(sources.cwd, ".mcp.json"), MAX_REPO_FILE_BYTES));
+  if (Object.keys(project).length === 0 && sources.repoPath !== undefined) project = serversOf(await readJson(join(sources.repoPath, ".mcp.json"), MAX_REPO_FILE_BYTES));
+  const merged = { ...user, ...Object.fromEntries(Object.entries(project).filter(([name]) => !rejected.has(name))), ...local };
+  return Object.fromEntries(Object.entries(merged).filter(([name]) => !disabled.has(name)).slice(0, MAX_SERVERS));
+}
+
+/** The config file of one call. `remove` deletes its folder; call it once the call is over, whatever way it ended. */
+export interface McpConfigFile {
+  readonly path: string;
+  /** The names of the servers in the file. */
+  readonly servers: readonly string[];
+  /** The texts in the definitions that could be secrets: what an error of the call must not repeat. */
+  readonly secrets: ReadonlySet<string>;
+  remove(): void;
+}
+
+/**
+ * Removes the folders an earlier engine left when it was killed mid-call. Only for a runtime that is
+ * made once per engine start, before any call: a folder of a running call would go too.
+ */
+export function sweepMcpConfigs(runDir: string): void {
+  try {
+    for (const name of readdirSync(runDir)) if (name.startsWith("mcp-")) rmSync(join(runDir, name), { recursive: true, force: true });
+  } catch {
+    // No folder yet, or it cannot be listed: nothing to remove.
+  }
+}
+
+/**
+ * Writes the servers to a new file of mode 0600 in a new folder of mode 0700 under `runDir`. Undefined
+ * when there is no server, or the file cannot be written (the call then runs with no MCP server).
+ */
+export function writeMcpConfig(runDir: string, servers: McpServerSet): McpConfigFile | undefined {
+  const names = Object.keys(servers);
+  if (names.length === 0) return undefined;
+  let folder: string | undefined;
+  try {
+    mkdirSync(runDir, { recursive: true, mode: 0o700 });
+    folder = mkdtempSync(join(runDir, "mcp-"));
+    const path = join(folder, "config.json");
+    const written = replaceTextSync(path, `${JSON.stringify({ mcpServers: servers })}\n`, 0o600);
+    if (!written.ok) throw new Error("not written");
+    const made = folder;
+    return { path, servers: names, secrets: textValuesIn(servers), remove: () => rmSync(made, { recursive: true, force: true }) };
+  } catch {
+    if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
+    return undefined;
+  }
+}

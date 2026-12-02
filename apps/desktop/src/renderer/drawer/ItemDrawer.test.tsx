@@ -1135,6 +1135,45 @@ describe("item drawer with real-mode records", () => {
     expect(text('[aria-label="What ran"] .how-line')).toBe("3 commands · 1 file changed · 1 attempt not counted · Open the log →");
   });
 
+  describe("the MCP servers a step called", () => {
+    const withServers = (...perAttempt: (string[] | undefined)[]) => {
+      const attempts = committed.steps[0]!.attempts!;
+      return { ...committed, steps: [{ ...committed.steps[0]!, attempts: perAttempt.map((servers, index) => ({ ...attempts[0]!, attempt: index + 1, ...(servers !== undefined && { servers }) })) }] } as unknown as ItemRecord;
+    };
+    const facts = () => $$(".step-detail").map((el) => el.textContent);
+
+    it("come last on the step's line of facts, in the order of the first call, once each", async () => {
+      const called = withServers(["sql", "logs"], ["logs", "mail"]);
+      await renderDrawer(fakeBridge([called]).bridge, called.id);
+      await showTab("Steps");
+      expect(facts().join("|")).toMatch(/ · used: sql, logs, mail$/);
+    });
+
+    it("name the first three and count the rest, and cut a long name after 24 characters", async () => {
+      const called = withServers(["a", "b", "c", "d", "e", "x".repeat(30)]);
+      await renderDrawer(fakeBridge([called]).bridge, called.id);
+      await showTab("Steps");
+      expect(facts().join("|")).toMatch(/used: a, b, c \+3 more$/);
+      const long = withServers(["x".repeat(30)]);
+      await renderDrawer(fakeBridge([long]).bridge, long.id);
+      await showTab("Steps");
+      expect(facts().join("|")).toContain(`used: ${"x".repeat(24)}…`);
+      expect(facts().join("|")).not.toContain("x".repeat(25));
+    });
+
+    it("show nothing when the step called none, and draw a name as text, never as markup or a link", async () => {
+      await renderDrawer(fakeBridge([withServers(undefined)]).bridge, committed.id);
+      await showTab("Steps");
+      expect(facts().join("|")).not.toContain("used:");
+      const odd = withServers(["<img src=x onerror=a()>", "https://example.test/x"]);
+      await renderDrawer(fakeBridge([odd]).bridge, odd.id);
+      await showTab("Steps");
+      expect($$(".step-detail img")).toEqual([]);
+      expect($$(".step-detail a")).toEqual([]);
+      expect(facts().join("|")).toContain("used: <img src=x onerror=a()>, https://example.test/x");
+    });
+  });
+
   it("has no What ran line when no attempt counted what ran", async () => {
     await renderDrawer(fakeBridge([committed]).bridge, committed.id);
     expect($('[aria-label="What ran"]')).toBeNull();
