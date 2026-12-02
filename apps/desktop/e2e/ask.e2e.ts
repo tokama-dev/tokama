@@ -292,7 +292,10 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
     expect.stringContaining("orders-api main · a1b2c3d · main repo"),
     expect.stringContaining("payments-api main · b2c3d4e · also read"),
     expect.stringContaining("inventory-service develop · c3d4e5f · also read"),
+    // A branch the agent made in a repo it only read: a point with its mark and words, and the item went on.
+    expect.stringContaining("Branch side was created in payments-api during a step"),
   ]);
+  expect(await fact("Read").locator(".rc-detail").last().innerText()).toMatch(/^!/);
   // Each evidence line leads with its repo, in words; the count says how many repos the lines come from.
   expect(await card.locator(".sn-where .sn-repo").allInnerTexts()).toEqual(["payments-api", "payments-api", "orders-api"]);
   expect(await card.locator(".sn-where").first().innerText()).toBe("payments-api · db/schema.sql:42");

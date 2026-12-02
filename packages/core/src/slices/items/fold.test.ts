@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import { ItemEventSchema, StoredItemSchema, type DecisionId, type ItemEvent, type ItemEventBody, type StoredItem } from "../../kernel/schemas/index.js";
+import { ItemEventSchema, StoredItemSchema, type DecisionId, type ItemEvent, type ItemEventBody, type RepoId, type StoredItem } from "../../kernel/schemas/index.js";
 import { applyEvent, countedAttempts, foldItem, openAttempt, openDecisions, type FoldError } from "./fold.js";
 import { BUILD, created, DECISION, events, HOST, ITEM, REVIEW, T0, WORKFLOW_REF } from "./testing/events.js";
 
@@ -264,6 +264,18 @@ describe("foldItem", () => {
     ]);
     expect(item.steps[0]?.attempts.map((a) => a.discarded)).toEqual([2, undefined]);
     expect(item.steps[0]?.attempts[1]).not.toHaveProperty("discarded");
+  });
+
+  it("attempt_ended: readRefs lands on the attempt's record, and only when it was given", () => {
+    const readRefs = [{ repoId: "payments-api" as RepoId, changes: ["branch side was created"] }];
+    const item = fold([
+      ...startBuild,
+      { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed", readRefs },
+      { type: "attempt_started", stepId: BUILD, attempt: 2 },
+      { type: "attempt_ended", stepId: BUILD, attempt: 2, result: "passed" },
+    ]);
+    expect(item.steps[0]?.attempts.map((a) => a.readRefs)).toEqual([readRefs, undefined]);
+    expect(item.steps[0]?.attempts[1]).not.toHaveProperty("readRefs");
   });
 
   it("attempt_ended: discarded is a positive whole number, in the event and in the stored attempt", () => {

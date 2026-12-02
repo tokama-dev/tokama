@@ -1105,7 +1105,8 @@ function rawItems(now: number): RawItem[] {
       cardLine: "The cause is in payments-api: a 40-character column.",
       steps: steps(workflows.ask, ["passed"]).map((step) => ({
         ...step,
-        attempts: [{ attempt: 1, result: "passed", checks: [], ran: { commands: 9, files: 0, questions: 0, errors: 0, read: 11, outsideFiles: 1, outsideCommands: 2 }, said: { ...SAID_ANSWER, headline: "The cause is in payments-api: customer_name is a 40-character column and the insert cuts it silently.", points: ["payments-api/db/schema.sql:42 declares varchar(40).", "orders-api sends the whole name."],
+        // A command of the agent made a branch in payments-api, a repo it only read: the item went on, and the card says so.
+        attempts: [{ attempt: 1, result: "passed", checks: [], readRefs: [{ repoId: "payments-api", changes: ["branch side was created"] }], ran: { commands: 9, files: 0, questions: 0, errors: 0, read: 11, outsideFiles: 1, outsideCommands: 2 }, said: { ...SAID_ANSWER, headline: "The cause is in payments-api: customer_name is a 40-character column and the insert cuts it silently.", points: ["payments-api/db/schema.sql:42 declares varchar(40).", "orders-api sends the whole name."],
             morePoints: 0,
             findings: {
               evidence: [

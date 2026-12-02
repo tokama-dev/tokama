@@ -460,8 +460,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const commandTimeoutMs = deps.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
   const live = new Map<ItemId, Live>();
   const refLedger = createRefLedger(git);
-  /** The branches and tags an item's latest attempt started from; only that attempt is judged by it. */
-  const refWatches = new Map<ItemId, { readonly stepId: StepId; readonly attempt: number; readonly watch: RefWatch }>();
+  /** The branches and tags an item's latest attempt started from, in its own repo and in each repo it reads (`repoId`); only that attempt is judged by it. */
+  const refWatches = new Map<ItemId, { readonly stepId: StepId; readonly attempt: number; readonly watches: ReadonlyArray<{ readonly repoId?: RepoId; readonly watch: RefWatch }> }>();
   const finisher = createFinisher({
     store,
     git,
@@ -506,13 +506,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return entry;
   };
 
+  const closeWatches = (itemId: ItemId) => {
+    for (const { watch } of refWatches.get(itemId)?.watches ?? []) watch.close();
+    refWatches.delete(itemId);
+  };
+
   /** An ended item keeps nothing in memory. */
   const forget = (itemId: ItemId) => {
     live.delete(itemId);
     for (const key of [...lineLogs.keys()]) if (key.startsWith(`${itemId}/`)) lineLogs.delete(key);
     roots.delete(itemId);
-    refWatches.get(itemId)?.watch.close();
-    refWatches.delete(itemId);
+    closeWatches(itemId);
     void releaseReads(itemId);
     void noteLeftovers(itemId);
   };
@@ -592,6 +596,22 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return count === undefined ? event : { ...event, discarded: count };
   };
 
+  /** Per attempt, the branches and tags that changed in each repo the item only reads (in words, in the order seen), until its end is recorded. */
+  const readRefAttempts = new Map<string, Map<RepoId, string[]>>();
+
+  /** An ended attempt says which branches and tags changed in the repos its item only reads. */
+  const withReadRefs = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
+    if (event.type !== "attempt_ended") return event;
+    const key = cutKey(itemId, event.stepId, event.attempt);
+    const found = readRefAttempts.get(key);
+    readRefAttempts.delete(key);
+    if (found === undefined) return event;
+    return {
+      ...event,
+      readRefs: [...found].map(([repoId, changes]) => ({ repoId, changes: changes.slice(0, 20).map((change) => change.slice(0, 200)), ...(changes.length > 20 && { more: changes.length - 20 }) })),
+    };
+  };
+
   /** The open log of each attempt that writes lines, until its end is recorded or its item is forgotten. */
   const lineLogs = new Map<string, LineLog>();
 
@@ -659,7 +679,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (before !== undefined) for (const event of events) if (event.type === "attempt_ended") writeEventLines(before, event);
     const appended = store.append(
       itemId,
-      events.map((event) => withRan(itemId, withSession(itemId, withDiscarded(itemId, withEnding(itemId, withPassedEnv(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event))))))))),
+      events.map((event) => withRan(itemId, withSession(itemId, withReadRefs(itemId, withDiscarded(itemId, withEnding(itemId, withPassedEnv(itemId, withOutputCut(itemId, withOpened(itemId, withTranscript(itemId, event)))))))))),
     );
     if (!appended.ok) throw new Error(`cannot record ${events.map((e) => e.type).join(", ")}: ${appended.error.message}`);
     for (const event of events) if (event.type !== "attempt_ended") writeEventLines(appended.value, event);
@@ -1224,27 +1244,56 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /**
    * Starts (or restarts) the attempt's list of the repo's branches and tags: before the agent's
    * call, and again before the checks, so the time the engineer took to answer a question does not
-   * count against the step.
+   * count against the step. An item that reads other repos lists each of those repos too: an agent
+   * command in a read-only copy can write that repo's refs.
    */
   const watchRefs = async (item: StoredItem, stepId: StepId, attempt: number, repoPath: string, ownBranch: string): Promise<Next | undefined> => {
-    refWatches.get(item.id)?.watch.close();
-    refWatches.delete(item.id);
-    const watch = await refLedger.watch(repoPath, ownBranch);
-    if (!watch.ok) return runFailed(item, stepId, attempt, "crash", `Cannot read the repo's branches and tags: ${watch.error}`);
-    refWatches.set(item.id, { stepId, attempt, watch: watch.value });
+    closeWatches(item.id);
+    const targets: Array<{ readonly repoId?: RepoId; readonly path: string; readonly ownBranch?: string }> = [{ path: repoPath, ownBranch }];
+    for (const read of item.reads ?? []) {
+      const other = deps.repo(read.repoId);
+      if (other === undefined) return runFailed(item, stepId, attempt, "crash", `Repo ${read.repoId} is not set up on this machine. Add it, then retry.`);
+      targets.push({ repoId: read.repoId, path: other.path });
+    }
+    const watches: Array<{ readonly repoId?: RepoId; readonly watch: RefWatch }> = [];
+    for (const target of targets) {
+      const watch = await refLedger.watch(target.path, target.ownBranch);
+      if (!watch.ok) {
+        for (const { watch: opened } of watches) opened.close();
+        return runFailed(item, stepId, attempt, "crash", `Cannot read the branches and tags of ${target.repoId === undefined ? "the repo" : `repo ${target.repoId}`}: ${watch.error}`);
+      }
+      watches.push({ ...(target.repoId !== undefined && { repoId: target.repoId }), watch: watch.value });
+    }
+    refWatches.set(item.id, { stepId, attempt, watches });
     return undefined;
   };
 
   /**
-   * Stops the attempt when a branch or tag of other work changed since its list was taken (the
-   * agent's call, or setup and checks it wrote code for); nothing is undone. Retry step is offered.
+   * Stops the attempt when a branch or tag of other work changed in the item's own repo since its
+   * list was taken (the agent's call, or setup and checks it wrote code for); nothing is undone.
+   * Retry step is offered. A change in a repo the item only reads does not stop it: the attempt
+   * records it, and the result card shows it.
    */
   const refsMoved = async (item: StoredItem, stepId: StepId, attempt: number): Promise<Next | undefined> => {
     const watched = refWatches.get(item.id);
     if (watched === undefined || watched.stepId !== stepId || watched.attempt !== attempt) return undefined;
-    const moved = await watched.watch.moved();
-    if (!moved.ok) return runFailed(item, stepId, attempt, "crash", `Cannot read the repo's branches and tags: ${moved.error}`);
-    return moved.value.length > 0 ? runFailed(item, stepId, attempt, "crash", movedRefsText(moved.value)) : undefined;
+    // The item's own repo goes last: its stop ends the attempt, which takes what was recorded for it until then.
+    for (const { repoId, watch } of [...watched.watches].sort((a, b) => Number(a.repoId === undefined) - Number(b.repoId === undefined))) {
+      const moved = await watch.moved();
+      if (repoId === undefined) {
+        if (!moved.ok) return runFailed(item, stepId, attempt, "crash", `Cannot read the branches and tags of the repo: ${moved.error}`);
+        if (moved.value.length > 0) return runFailed(item, stepId, attempt, "crash", movedRefsText(moved.value));
+      } else if (!moved.ok) {
+        deps.log?.(`item ${item.id}: the branches and tags of repo ${repoId} could not be read: ${moved.error}`);
+      } else if (moved.value.length > 0) {
+        const key = cutKey(item.id, stepId, attempt);
+        const seen = readRefAttempts.get(key) ?? new Map<RepoId, string[]>();
+        // The same change is seen again at each look of the attempt: it is kept once.
+        seen.set(repoId, [...new Set([...(seen.get(repoId) ?? []), ...moved.value])]);
+        readRefAttempts.set(key, seen);
+      }
+    }
+    return undefined;
   };
 
   /**

@@ -32,6 +32,7 @@ import {
   PullRequestUrlSchema,
   PushUrlSchema,
   RanSchema,
+  ReadRefsSchema,
   RunFailureSchema,
   SaidSchema,
   SetupFailedSchema,
@@ -222,6 +223,8 @@ const AttemptEndedSchema = z.strictObject({
   passedEnv: PassedEnvSchema.optional(),
   /** On a step that may not edit: how many files its commands wrote that Tokama put back as they were. */
   discarded: z.int().positive().optional(),
+  /** On an item that reads several repos: the branches and tags that changed in a repo it only reads during the attempt. */
+  readRefs: ReadRefsSchema.optional(),
   /** What the attempt ran, counted from its log lines; absent when no lines were kept. */
   ran: RanSchema.optional(),
 });
@@ -434,6 +437,7 @@ export const AttemptRecordSchema = z.strictObject({
   /** What the agent ran with, from its latest process start. */
   launch: AgentLaunchSchema.optional(),
   discarded: z.int().positive().optional(),
+  readRefs: ReadRefsSchema.optional(),
   ran: RanSchema.optional(),
   processes: z.array(ProcessRecordSchema),
   checks: z.array(CheckRecordSchema),

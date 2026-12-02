@@ -550,6 +550,44 @@ describe("an Ask item that read several repos", () => {
     expect(rows(early).read?.repoLines).toEqual(["orders-api · main repo", "payments-api main · 9be07d3 · also read"]);
   });
 
+  describe("a branch or tag that changed in a repo it only read", () => {
+    const withRefs = (...refs: object[]) => ask({ steps: [{ ...answer, attempts: [attempt({ said: said(), readRefs: refs })] }] });
+
+    it("raises one point under Read, with the repo and the words", () => {
+      expect(rows(withRefs({ repoId: "payments-api", changes: ["branch side was created"] })).read?.points).toEqual(["Branch side was created in payments-api during a step"]);
+    });
+
+    it("lists every ref of a repo in one point, and one point for each repo", () => {
+      const refs = [
+        { repoId: "payments-api", changes: ["branch side was created", "tag v1 was created"] },
+        { repoId: "inventory-service", changes: ["branch main changed"] },
+      ];
+      expect(rows(withRefs(...refs)).read?.points).toEqual(["Branch side was created; tag v1 was created in payments-api during a step", "Branch main changed in inventory-service during a step"]);
+    });
+
+    it("counts the changes the record did not keep in its \"and N more\"", () => {
+      const kept = Array.from({ length: 20 }, (_, index) => `tag t${index} was created`);
+      const record = withRefs({ repoId: "payments-api", changes: kept, more: 6 });
+      expect(rows(record).read?.points).toEqual(["Tag t0 was created; tag t1 was created; tag t2 was created; tag t3 was created; tag t4 was created; and 21 more in payments-api during a step"]);
+    });
+
+    it("joins the attempts, names a ref once, and cuts a long list", () => {
+      const many = Array.from({ length: 7 }, (_, index) => `branch b${index} was created`);
+      const record = ask({ steps: [{ ...answer, attempts: [attempt({ readRefs: [{ repoId: "payments-api", changes: ["tag v1 was created"] }] }), attempt({ attempt: 2, readRefs: [{ repoId: "payments-api", changes: ["tag v1 was created", ...many] }] })] }] });
+      expect(rows(record).read?.points).toEqual(["Tag v1 was created; branch b0 was created; branch b1 was created; branch b2 was created; branch b3 was created; and 3 more in payments-api during a step"]);
+    });
+
+    it("has no point when no ref changed", () => {
+      expect(rows(ask()).read?.points).toBeUndefined();
+    });
+
+    it("shows the Read row with the point also on the card of an answer that changed nothing", () => {
+      const noChange = ask({ outcome: { kind: "done", detail: "Nothing changed: no change needed." }, steps: [{ ...answer, attempts: [attempt({ said: said({ headline: "No change needed." }), readRefs: [{ repoId: "payments-api", changes: ["tag v1 was created"] }] })] }] });
+      const view = resultView(noChange, setup);
+      expect(view.rows.find((row) => row.key === "read")?.points).toEqual(["Tag v1 was created in payments-api during a step"]);
+    });
+  });
+
   it("says read-only in all the repos under Changed", () => {
     expect(rows(ask()).changed?.text).toBe("Nothing: read-only in all 3 repos");
   });

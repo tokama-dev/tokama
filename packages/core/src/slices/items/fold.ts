@@ -245,6 +245,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (event.outputCut !== undefined) running.outputCut = event.outputCut;
       if (event.passedEnv !== undefined) running.passedEnv = event.passedEnv;
       if (event.discarded !== undefined) running.discarded = event.discarded;
+      if (event.readRefs !== undefined) running.readRefs = event.readRefs;
       if (event.ran !== undefined) running.ran = event.ran;
       if (event.sessionId !== undefined) running.sessionId = event.sessionId;
       if (event.reply !== undefined) running.reply = event.reply;
