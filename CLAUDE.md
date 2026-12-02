@@ -17,11 +17,12 @@ Tokama is a desktop engineering companion: it runs AI agents (Claude Code, Codex
 - TypeScript only, strict. No Python anywhere in Tokama, no sidecars.
 - `core` is headless: no Electron, no UI. The engine runs as its own background service; desktop, CLI and later mobile are clients of the versioned engine API, never of core directly.
 - Platforms: macOS first, then Linux, then Windows. OS-specific code (process control, shell parsing, secrets, metrics, paths) only behind an interface with one implementation per OS; CI on macOS and Linux.
-- Vertical slices; only `workflow-engine` composes slices. Security primitives (process, git, command policy, egress, secrets, safe file reads) exist once in the kernel. Backends and connectors are adapters (a folder plus one line in `composition.ts`). Boundaries are enforced by lint and CI.
+- Vertical slices; only `workflow-engine` composes slices. The primitives Tokama relies on for its own safety (process, git, command policy for Tokama's own check and setup commands, approvals, egress for Tokama's own calls, secrets, safe file reads) exist once in the kernel. They hold Tokama's own frame; they are not a wall around an agent. Backends and connectors are adapters (a folder plus one line in `composition.ts`). Boundaries are enforced by lint and CI.
 - Code comments and READMEs explain the code itself; they never point to docs, specs or their sections. The specs are written so they can be matched to the code without such links.
 - Write tests with the code. When porting a part of ai-pipeline, port its tests first.
-- Loop guards on every agent call are required. Never launch an agent with a skip-all-permissions flag.
-- Never send data to a cloud agent beyond the step's data rule; in local-only mode, nothing leaves the machine.
+- Tokama trusts the AI CLI during a step and checks the result. It builds no sandbox and no command list of its own around an agent: the CLI's permission model, the repo's CLI settings and, when the user brings them, the user's own decide which commands, files and hosts a step reaches. Tokama guarantees the frame: the item's own worktree and branch, only Tokama commits (and only where the workflow says), merge, push and pull request happen only on the user's click, and loop guards, the time budget and Stop apply. Never describe a deny rule as a wall: a script can get around it. Say what is enforced and what is only asked of the agent, in the code, the app and the docs.
+- Loop guards on every agent call are required. Never launch an agent with a skip-all-permissions flag. Claude Code runs in `dontAsk` with the CLI's own rules plus deny rules for `git commit`, `git push`, `gh pr create` and `gh pr merge`; Codex CLI keeps its own workspace sandbox.
+- Never send data to a cloud agent beyond the step's data rule; in Local AI only mode, no cloud AI is called (git, GitHub and other services still work; it never means offline).
 - Resolve dependency versions with `npm view` when adding them; pin exactly; commit the lockfile.
 
 ## UI
@@ -43,6 +44,6 @@ GitHub issues in `tokama-dev/tokama` track actual implementation work only: code
 - Labels: exactly one type label, plus area labels for the packages touched, plus modifiers when they apply.
   - Type: `feature` (new capability), `bug` (something broken), `improvement` (better version of something built), `documentation`, `chore` (tooling, CI, deps, repo setup).
   - Area: `area:core`, `area:cli`, `area:desktop`.
-  - Modifiers: `security` (sandboxing, process spawn, input handling, egress), `question` (decision needed from a maintainer).
+  - Modifiers: `security` (process spawn, agent launch rules, input handling, egress), `question` (decision needed from a maintainer).
   - Closing: `duplicate`, `wontfix`.
 - Use only these labels. Add a new one only when an existing label can't express it and it will be used on more than one issue; remove labels that stop being used. Update this list when the label set changes.

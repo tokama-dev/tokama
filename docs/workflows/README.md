@@ -4,6 +4,20 @@ A workflow is a YAML file with steps. Each step names an agent and says what to 
 
 Write in a step's `instructions` what the agent must do and check. Tokama adds how the agent writes the closing block of its reply. Do not describe that block in the step text. The step text may still name the sections of a report the agent writes (Summary, Evidence, Root cause).
 
+## What a step can do, and what only your text asks for
+
+An agent with a shell runs with your access: it reads what you can read, uses your logins (`az`, `gh`) and reaches any host. Tokama has no command list and no sandbox of its own, so a sentence in `instructions` such as "change nothing" or "do not run `az group delete`" is a request to the agent, not a rule Tokama enforces.
+
+What Tokama does enforce, whatever the text says:
+
+- The step works in the item's own worktree and branch, and Tokama makes the commit (where the workflow says to commit). Nothing is merged, pushed or opened as a pull request until you click.
+- With `uses: repos: read` the agent gets no edit tools in Claude Code, and files its commands change in the worktree or a read copy are put back, counted on the result card and never committed. Git-ignored files, such as caches, stay. Such a workflow can read up to 2 more repos (Also read in New work), as fresh read-only copies with the push address blocked.
+- Stop, the loop guards and the `budget` always apply.
+
+To limit what a step can reach, use what the AI CLI offers: a read-only login for the step (the Azure sample says how), or deny rules in the repo's `.claude/settings.json`. A deny rule stops a plain command; a script can get around it.
+
+The agent's MCP servers, your own setup and the Shell and Web switches are set per agent and per AI CLI in Settings, not in the workflow file.
+
 ## What Tokama adds to a step by itself
 
 - Every agent step ends with a short block: `HEADLINE:` (the most important thing the agent did or found), optional `POINT:` lines and a `READ:` line when the engineer must read the whole reply. A step that cannot go on without an answer may also write `ASK:` and `OPTION:` lines.
@@ -15,7 +29,7 @@ Write in a step's `instructions` what the agent must do and check. Tokama adds h
 
 ## The four marks on evidence lines
 
-Each evidence line starts with one of these:
+Tokama asks the agent to start each evidence line with one of these:
 
 | Start | Meaning |
 |---|---|
