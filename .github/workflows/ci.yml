@@ -177,7 +177,7 @@ jobs:
             pnpm --filter @tokama/desktop e2e
           fi
       # The packaged app, installed as a user installs it: unsigned (ad-hoc) on CI. The package
-      # step runs the layout, fuse, feed and hook checks on the build and its zip; the smoke test
+      # step runs the layout, fuse and feed checks on the build and its zip; the smoke test
       # then installs the dmg and runs the app.
       - if: runner.os == 'macOS' && needs.plan.outputs.docs_only != 'true'
         name: Package the app and smoke-test the installed copy

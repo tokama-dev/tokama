@@ -15,7 +15,7 @@ export const SAMPLE_MACHINE: MachineFacts = { os: "linux", osVersion: "24.04", d
 export function sampleEvents(): DiagnosticEntry[] {
   const envelope = (n: number) => ({ schemaVersion: 2, id: `diag_0197a3b0-0000-7000-8000-00000000010${n}`, at: SAMPLE_AT + n * 1000, sessionId: SAMPLE_SESSION, appVersion: "0.1.1", engineVersion: "0.1.1" });
   return [
-    { ...envelope(0), type: "session_start", reason: "start", previousAppVersion: "0.1.0", client: "desktop", setup: { clis: [{ cliId: "claude-code", state: "ready" }], git: "ok", sandbox: "ok", repos: "2-5" } },
+    { ...envelope(0), type: "session_start", reason: "start", previousAppVersion: "0.1.0", client: "desktop", setup: { clis: [{ cliId: "claude-code", state: "ready" }], git: "ok", repos: "2-5" } },
     {
       ...envelope(1),
       type: "agent_call",

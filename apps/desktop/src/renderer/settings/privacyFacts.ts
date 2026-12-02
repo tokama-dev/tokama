@@ -194,7 +194,7 @@ export const FULL_LIST = {
   sent: [
     "Your support id, and which version of this list you agreed to.",
     "App and engine version; your system and its version; processor family, memory and graphics as ranges.",
-    "The AI tools found on this computer and their versions; whether git and the sandbox were found; the number of repos as a range.",
+    "The AI tools found on this computer and their versions; whether git was found; the number of repos as a range.",
     "Feature counts per day, for example “started a task: 6”.",
     "For each agent run: AI tool and version, model, workflow, step and agent role, attempt, how it ended and why, time, turns and token counts.",
     "For each item: how it ended, how long, how many attempts, how many checks failed.",

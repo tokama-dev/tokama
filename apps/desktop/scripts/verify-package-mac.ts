@@ -1,12 +1,12 @@
 // The checks on a packaged Tokama.app, run by verify-package.ts: its layout, versions, fuses, update
-// feed and bundled hook in every mode, and in signed mode its signatures, entitlements, stapled
+// feed in every mode, and in signed mode its signatures, entitlements, stapled
 // ticket and Gatekeeper assessment. Parsers and tables are pure and exported for tests; the
 // runners call codesign, plutil, stapler and spctl and so need macOS.
 import { closeSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { run } from "./package.ts";
-import { type LatestFeed, Report, engineVersionProblem, feedProblem, fusesProblem, hookProblem, minSafeProblem, nodeVersionProblem, parseLatestFeed, resourcesProblem, sha512Base64 } from "./verify-package-common.ts";
+import { type LatestFeed, Report, engineVersionProblem, feedProblem, fusesProblem,minSafeProblem, nodeVersionProblem, parseLatestFeed, resourcesProblem, sha512Base64 } from "./verify-package-common.ts";
 
 export type Mode = { readonly kind: "unsigned" } | { readonly kind: "signed"; readonly team: string };
 
@@ -211,7 +211,6 @@ export async function checkApp(report: Report, app: string, options: VerifyOptio
   await report.check(`${label} fuses`, () => fusesProblem(join(app, "Contents", "MacOS", "Tokama")));
   if (feed) await report.check(`${label} update feed`, () => feedProblem(resourcesOf(app), options.feedUrl));
   else report.skip(`${label} update feed`, "dir build");
-  await report.check(`${label} bundled hook denies a command`, () => hookProblem(engineOf(app)));
   if (options.mode.kind === "signed") {
     await checkSignatures(report, app, options.mode.team, label);
     await checkNotarized(report, app, "app", label, options.allowGatekeeperOff === true);

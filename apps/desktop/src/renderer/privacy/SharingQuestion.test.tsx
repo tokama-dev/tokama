@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { SHARING_DIALOG_V1 } from "@tokama/core";
+import { SHARING_DIALOG_V2 } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -60,14 +60,14 @@ describe("the sharing question", () => {
     const app = start();
     await app.show();
     const text = dialog()?.textContent ?? "";
-    expect(dialog()?.querySelector("h2")?.textContent).toBe(SHARING_DIALOG_V1.title);
-    for (const piece of [SHARING_DIALOG_V1.intro, SHARING_DIALOG_V1.sharedLabel, ...SHARING_DIALOG_V1.shared, SHARING_DIALOG_V1.neverLabel, SHARING_DIALOG_V1.never, SHARING_DIALOG_V1.closing, SHARING_DIALOG_V1.privacyLink]) {
+    expect(dialog()?.querySelector("h2")?.textContent).toBe(SHARING_DIALOG_V2.title);
+    for (const piece of [SHARING_DIALOG_V2.intro, SHARING_DIALOG_V2.sharedLabel, ...SHARING_DIALOG_V2.shared, SHARING_DIALOG_V2.neverLabel, SHARING_DIALOG_V2.never, SHARING_DIALOG_V2.closing, SHARING_DIALOG_V2.privacyLink]) {
       expect(text).toContain(piece);
     }
     expect(dialog()?.querySelectorAll(".sq-list li")).toHaveLength(4);
     expect(text).toContain("To report a problem, send your support id to hello@tokama.dev ↗. Do not post it in a public issue.");
     expect(dialog()?.querySelector("a[href='mailto:hello@tokama.dev']")).not.toBeNull();
-    expect(text).not.toContain(SHARING_DIALOG_V1.updateNote);
+    expect(text).not.toContain(SHARING_DIALOG_V2.updateNote);
     expect(app.command.mock.calls.filter(([command]) => (command as { asked?: true }).asked === true)).toHaveLength(1);
     expect(app.setSharing).not.toHaveBeenCalled();
   });
@@ -99,7 +99,7 @@ describe("the sharing question", () => {
     const app = start();
     await app.show();
     const [dontShare, share] = [...(dialog()?.querySelectorAll(".dlg-foot .btn") ?? [])];
-    expect([dontShare?.textContent, share?.textContent]).toEqual([SHARING_DIALOG_V1.dontShare, SHARING_DIALOG_V1.share]);
+    expect([dontShare?.textContent, share?.textContent]).toEqual([SHARING_DIALOG_V2.dontShare, SHARING_DIALOG_V2.share]);
     expect(dontShare?.className).toBe(share?.className);
     expect(dontShare?.classList.contains("btn-secondary")).toBe(true);
     expect(dontShare?.classList.contains("btn-primary")).toBe(false);
@@ -113,7 +113,7 @@ describe("the sharing question", () => {
   it("adds the line on what changes for a user who used Tokama before sharing existed", async () => {
     const app = start(undefined, { used: true });
     await app.show();
-    expect(dialog()?.querySelector(".sq-note")?.textContent).toBe(SHARING_DIALOG_V1.updateNote);
+    expect(dialog()?.querySelector(".sq-note")?.textContent).toBe(SHARING_DIALOG_V2.updateNote);
   });
 
   it("Share and Don't share send the answer, close the dialog and show the line, which goes after 8 seconds", async () => {

@@ -211,7 +211,7 @@ describe("layoutProblem", () => {
     mkdirSync(join(engine, "dist"), { recursive: true });
     mkdirSync(join(resources(), "whats-new"));
     for (const note of readdirSync(join(import.meta.dirname, "..", "..", "..", "whats-new")).filter((name) => /^\d+\.\d+\.\d+\.md$/.test(name))) writeFileSync(join(resources(), "whats-new", note), "");
-    for (const file of ["LICENSE-node", "package.json", "dist/main.js", "dist/hook.js", "tokama-engine"]) writeFileSync(join(engine, file), "");
+    for (const file of ["LICENSE-node", "package.json", "dist/main.js","tokama-engine"]) writeFileSync(join(engine, file), "");
     chmodSync(join(engine, "tokama-engine"), 0o755);
     for (const file of ["LICENSE-electron", "LICENSES.chromium.html", "THIRD_PARTY_NOTICES.md", "app.asar", ...Object.values(SOUND_FILES)]) writeFileSync(join(resources(), file), "");
   };

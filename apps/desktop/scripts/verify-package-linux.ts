@@ -9,7 +9,7 @@ import { basename, join, resolve } from "node:path";
 import { readNodeRuntime, sha256File, tarballName } from "./fetch-node.ts";
 import { run } from "./package.ts";
 import { debName, rpmName } from "./package-signed.ts";
-import { type LatestFeed, Report, engineVersionProblem, feedProblem, fusesProblem, hookProblem, minSafeProblem, nodeVersionProblem, parseLatestFeed, resourcesProblem, sha512Base64 } from "./verify-package-common.ts";
+import { type LatestFeed, Report, engineVersionProblem, feedProblem, fusesProblem,minSafeProblem, nodeVersionProblem, parseLatestFeed, resourcesProblem, sha512Base64 } from "./verify-package-common.ts";
 
 const appDir = resolve(import.meta.dirname, "..");
 
@@ -32,9 +32,9 @@ export const PACKAGE_NAME = "tokama";
 export const MAINTAINER = "Tokama <hello@tokama.dev>";
 export const INSTALL_DIR = "opt/Tokama";
 
-/** Electron's libraries, then what Tokama runs: the library of the engine's Node (it links libatomic), git, and bubblewrap and socat for the agents' sandbox. */
-export const DEB_DEPENDS: readonly string[] = ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libatomic1", "git", "bubblewrap", "socat"];
-export const RPM_DEPENDS: readonly string[] = ["gtk3", "libnotify", "nss", "libXScrnSaver", "(libXtst or libXtst6)", "xdg-utils", "at-spi2-core", "(libuuid or libuuid1)", "libatomic", "git", "bubblewrap", "socat"];
+/** Electron's libraries, then what Tokama runs: the library of the engine's Node (it links libatomic), git, and bubblewrap for Codex CLI's sandbox. */
+export const DEB_DEPENDS: readonly string[] = ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libatomic1", "git", "bubblewrap"];
+export const RPM_DEPENDS: readonly string[] = ["gtk3", "libnotify", "nss", "libXScrnSaver", "(libXtst or libXtst6)", "xdg-utils", "at-spi2-core", "(libuuid or libuuid1)", "libatomic", "git", "bubblewrap"];
 
 /** What rpmbuild adds to the requirements of every package whatever the spec says: the RPM features it uses, and the shell of the install scripts. */
 export const RPM_AUTO_REQUIRES =/^(rpmlib\(.+\)(\s.*)?|\/bin\/(ba)?sh)$/;
@@ -272,7 +272,6 @@ export async function checkTree(report: Report, root: string, kind: PackageKind,
   await report.check(`${label} fuses`, () => fusesProblem(join(install, "tokama")));
   await report.check(`${label} update feed`, () => feedProblem(resources, options.feedUrl));
   await report.check(`${label} update signing key`, () => updateKeyProblem(readFileSync(join(resources, "app.asar")), readFileSync(join(appDir, "packaging", "linux-update.pub"), "utf8")));
-  await report.check(`${label} bundled hook denies a command`, () => hookProblem(join(resources, "engine")));
   await report.check(`${label} window matches the launcher entry (desktopName)`, () => desktopNameProblem(readFileSync(join(resources, "app.asar"))));
   await report.check(`${label} launcher entry`, () => {
     const path = `usr/share/applications/${DESKTOP_FILE}`;

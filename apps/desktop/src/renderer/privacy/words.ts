@@ -1,5 +1,5 @@
 // The words of the sharing question. The window cannot import values from the core package, so
-// the pinned text of list version 1 is repeated here; words.test.ts holds it equal to the core's.
+// the pinned text of list version 2 is repeated here; words.test.ts holds it equal to the core's.
 import { NOT_PUBLIC, SUPPORT_EMAIL } from "../ui/SupportMail.js";
 
 export const QUESTION = {
@@ -10,7 +10,7 @@ export const QUESTION = {
     "Which features you use, and how often.",
     "How agent runs end: finished or stopped and why, how long, token counts, and which AI tool, model and workflow step ran.",
     "Errors and crashes of Tokama itself, with paths and names removed.",
-    "The app version, your system (for example macOS 15 or Ubuntu 24.04), your hardware as ranges, how setup went (which AI tools, git and the sandbox were found, number of repos as a range), and a random support id for this install.",
+    "The app version, your system (for example macOS 15 or Ubuntu 24.04), your hardware as ranges, how setup went (which AI tools and git were found, number of repos as a range), and a random support id for this install.",
   ],
   neverLabel: "Never shared",
   never: "Your code, task texts, chats, agent answers, file paths, repo and branch names.",

@@ -31,7 +31,7 @@ async function open(): Promise<EngineDiagnostics> {
   return diagnostics;
 }
 
-const facts = (over: Partial<SessionFacts> = {}): SessionFacts => ({ health: async () => HEALTHY, sandboxOk: async () => true, ...over });
+const facts = (over: Partial<SessionFacts> = {}): SessionFacts => ({ health: async () => HEALTHY, ...over });
 const starts = (diagnostics: EngineDiagnostics) => diagnostics.store.list({ types: ["session_start"] }).entries.flatMap((entry) => (entry.type === "session_start" ? [entry] : []));
 const report = (diagnostics: EngineDiagnostics, appVersion = "0.2.0") => diagnostics.command({ type: "report_diagnostic", report: { type: "usage", action: "expand_view" }, appVersion });
 const settings = (diagnostics: EngineDiagnostics, change: object) => diagnostics.command({ type: "diagnostics_settings", ...change } as never);
@@ -39,7 +39,7 @@ const settings = (diagnostics: EngineDiagnostics, change: object) => diagnostics
 describe("the start of a session", () => {
   it("is recorded once a client has reported, with the facts of the setup", async () => {
     const diagnostics = await open();
-    diagnostics.beginSession(facts({ sandboxOk: async () => false }));
+    diagnostics.beginSession(facts());
     expect(starts(diagnostics)).toEqual([]);
     report(diagnostics);
     await settle();
@@ -49,7 +49,7 @@ describe("the start of a session", () => {
         client: "desktop",
         previousAppVersion: null,
         appVersion: "0.2.0",
-        setup: { clis: [{ cliId: "claude-code", state: "ready" }, { cliId: "codex-cli", state: "not_installed" }], git: "ok", sandbox: "unavailable", repos: "0" },
+        setup: { clis: [{ cliId: "claude-code", state: "ready" }, { cliId: "codex-cli", state: "not_installed" }], git: "ok", repos: "0" },
       }),
     ]);
     // A second report, or the two minutes after it, record nothing more.

@@ -3065,16 +3065,6 @@ describe("the repo's setup command", () => {
     expect(runsOf(counter)).toBe(2);
   });
 
-  // On Linux a killed Claude Code call leaves empty read-only files at its sandbox's placeholder paths; staging sweeps them, with a setup command in the run too.
-  it.runIf(process.platform === "linux")("with a setup command and a left-over sandbox placeholder, the checks pass and nothing extra is committed", SLOW, async () => {
-    await countingSetup([]);
-    const loop = engine(fakeRuntime([edits({ ...FIXED, ".bashrc": "" })]));
-    const id = await start(loop, workflow([BUILD_CHECKED]));
-    expect(item(id).state).toBe("done");
-    const commit = item(id).outcome?.commits?.[0]?.commit;
-    expect(await plain(repo.path, "show", "--name-only", "--format=", commit!)).toBe("app.txt");
-  });
-
   it("Stop on a failed setup ends the item as stopped", SLOW, async () => {
     await countingSetup([2]);
     const loop = engine(fakeRuntime([edits(FIXED)]));

@@ -37,7 +37,7 @@ describe("THIRD_PARTY_NOTICES.md against the built app", () => {
     const renderer = join(dist, "renderer", "assets");
     const rendererFile = existsSync(renderer) ? readdirSync(renderer).find((file) => /^index-.*\.js$/.test(file)) : undefined;
     const built = [
-      ...packagesIn(engine, ["main.js", "hook.js"]),
+      ...packagesIn(engine, ["main.js"]),
       ...packagesIn(join(dist, "main"), ["index.js"]),
       ...packagesIn(join(dist, "preload"), []),
       ...packagesIn(renderer, rendererFile === undefined ? ["index-<hash>.js"] : [rendererFile]),

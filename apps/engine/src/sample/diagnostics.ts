@@ -33,7 +33,7 @@ const OUTCOME: ItemOutcomeFields = {
 const SAMPLES: readonly { readonly ago: number; readonly record: (diagnostics: EngineDiagnostics) => void }[] = [
   {
     ago: 2 * DAY + 4 * HOUR,
-    record: (d) => d.store.sessionStart({ reason: "start", previousAppVersion: null, client: "desktop", setup: { clis: [{ cliId: "claude-code", state: "ready" }], git: "ok", sandbox: "ok", repos: "2-5" } }),
+    record: (d) => d.store.sessionStart({ reason: "start", previousAppVersion: null, client: "desktop", setup: { clis: [{ cliId: "claude-code", state: "ready" }], git: "ok", repos: "2-5" } }),
   },
   { ago: 2 * DAY + 3 * HOUR, record: (d) => usage(d, ["start_task", "start_task", "approve", "finish_merge"]) },
   { ago: 2 * DAY + 2 * HOUR, record: (d) => CALLS.forEach((call) => d.store.agentCall(call)) },

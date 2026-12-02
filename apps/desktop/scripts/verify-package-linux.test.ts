@@ -67,8 +67,8 @@ describe("dependsProblem", () => {
     expect(dependsProblem([...DEB_DEPENDS].reverse(), DEB_DEPENDS)).toBeUndefined();
   });
 
-  it("refuses a package without socat, bubblewrap or git", () => {
-    for (const name of ["socat", "bubblewrap", "git"]) {
+  it("refuses a package without bubblewrap or git", () => {
+    for (const name of ["bubblewrap", "git"]) {
       expect(dependsProblem(DEB_DEPENDS.filter((entry) => entry !== name), DEB_DEPENDS)).toBe(`it does not depend on ${name}`);
       expect(dependsProblem(RPM_DEPENDS.filter((entry) => entry !== name), RPM_DEPENDS)).toBe(`it does not depend on ${name}`);
     }
@@ -85,8 +85,8 @@ describe("dependsProblem", () => {
   });
 
   it("names the Debian and the Fedora spelling of the same libraries", () => {
-    expect(DEB_DEPENDS).toEqual(expect.arrayContaining(["git", "bubblewrap", "socat", "libgtk-3-0", "libuuid1", "libatomic1"]));
-    expect(RPM_DEPENDS).toEqual(expect.arrayContaining(["git", "bubblewrap", "socat", "gtk3", "(libXtst or libXtst6)", "(libuuid or libuuid1)", "libatomic"]));
+    expect(DEB_DEPENDS).toEqual(expect.arrayContaining(["git", "bubblewrap", "libgtk-3-0", "libuuid1", "libatomic1"]));
+    expect(RPM_DEPENDS).toEqual(expect.arrayContaining(["git", "bubblewrap", "gtk3", "(libXtst or libXtst6)", "(libuuid or libuuid1)", "libatomic"]));
   });
 });
 

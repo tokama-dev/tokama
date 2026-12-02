@@ -11,6 +11,7 @@ import {
   MAX_BATCH_EVENTS,
   SessionStartFieldsSchema,
   SHARING_DIALOG_V1,
+  SHARING_DIALOG_V2,
   SHARING_LIST_VERSION,
   API_VERSION,
   ClientMessageSchema,
@@ -30,15 +31,16 @@ const ENVELOPE = ["schemaVersion", "id", "at", "sessionId", "appVersion", "engin
 const without = (value: object, ...keys: string[]): Record<string, unknown> => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)));
 
 describe("the sharing question", () => {
-  // The text the user agreed to at list version 1 is on file here. A change to any word must come
+  // The text the user agreed to at each list version is on file here. A change to any word must come
   // with a new list version and a new constant, not with a new hash.
   it("is pinned: its words, and the list version they belong to", () => {
-    expect(SHARING_LIST_VERSION).toBe(1);
+    expect(SHARING_LIST_VERSION).toBe(2);
     expect(createHash("sha256").update(JSON.stringify(SHARING_DIALOG_V1)).digest("hex")).toBe("bdc154964824ea3f7841f924cbb4b34362ae35c67fec499a3b538b4ed3ec2d5e");
+    expect(createHash("sha256").update(JSON.stringify(SHARING_DIALOG_V2)).digest("hex")).toBe("18a96d9007991bf084e36635084f5a2731054f0b910de3f38001c936d9d46261");
   });
 
   it("names everything the legal check asked it to: hardware ranges, setup facts, automatic sending, 90 days and the lookup", () => {
-    const text = JSON.stringify(SHARING_DIALOG_V1);
+    const text = JSON.stringify(SHARING_DIALOG_V2);
     for (const phrase of ["your hardware as ranges", "how setup went", "random support id", "sent by themselves", "kept 90 days", "only when you send us its support id", "Tokama’s maker"]) expect(text).toContain(phrase);
   });
 });

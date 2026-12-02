@@ -1,8 +1,7 @@
 // A PATH for the app and its engine that holds a fake `claude` and a fake `codex`, so a flow decides
 // what the AI CLI checks find: missing, logged out, too old, or ready. The folder is made at every start of the
 // app, inside the test's temp dir. Besides it, the PATH has only the system folders: `node` is a
-// wrapper to the node that runs the tests, `git` comes from /usr/bin, and a fake `bwrap` and
-// `socat` let Claude Code's sandbox check pass on Linux.
+// wrapper to the node that runs the tests, and `git` comes from /usr/bin.
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -86,7 +85,5 @@ export function fakeToolsEnv(tmp: string): Record<string, string> {
   const bin = binOf(tmp);
   mkdirSync(bin, { recursive: true });
   put(join(bin, "node"), script(`exec "${process.execPath}" "$@"`));
-  put(join(bin, "bwrap"), script("echo bubblewrap 0.9.0"));
-  put(join(bin, "socat"), script("echo socat 1.8.0.0"));
   return { PATH: `${bin}:/usr/bin:/bin` };
 }

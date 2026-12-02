@@ -163,7 +163,7 @@ describe("engine diagnostics", () => {
   it("answers the sharing commands, marks entries sent, and refuses forget without Don't share", async () => {
     const { client } = await engine();
     const shared = await client.command({ type: "diagnostics_settings", sharing: "share" });
-    expect(shared).toMatchObject({ ok: true, data: { sharing: { answer: "share", listVersion: 1 }, supportId: expect.stringMatching(/^support_/) } });
+    expect(shared).toMatchObject({ ok: true, data: { sharing: { answer: "share", listVersion: 2 }, supportId: expect.stringMatching(/^support_/) } });
     expect(await client.command({ type: "diagnostics_settings", sharing: "share", forget: true })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     await client.command({ type: "report_diagnostic", report: { type: "warning", source: "desktop", code: "renderer_unresponsive" } });
     await client.command({ type: "report_diagnostic", report: { type: "warning", source: "desktop", code: "index_rebuilt" } });

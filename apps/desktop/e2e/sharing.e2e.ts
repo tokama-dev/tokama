@@ -157,7 +157,7 @@ flow(
     await screenshot("sharing-10-after-share");
     const { supportId, sharing } = settingsOf(session);
     expect(supportId).toMatch(/^support_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(sharing).toMatchObject({ answer: "share", listVersion: 1, asked: 0 });
+    expect(sharing).toMatchObject({ answer: "share", listVersion: 2, asked: 0 });
 
     // Nothing waits that came after the answer: the sample entries are older.
     expect(await waiting(page)).toBe(0);
@@ -174,7 +174,7 @@ flow(
     expect(request?.headers["content-encoding"]).toBe("gzip");
     expect(request?.headers["cookie"]).toBeUndefined();
     const batch = JSON.parse(request?.body ?? "") as { mode: string; supportId: string; consentVersion: number; events: { type: string; name?: string }[] };
-    expect(batch).toMatchObject({ mode: "shared", supportId, consentVersion: 1 });
+    expect(batch).toMatchObject({ mode: "shared", supportId, consentVersion: 2 });
     expect(batch.events).toHaveLength(1);
     expect(batch.events[0]).toMatchObject({ type: "error", name: "TypeError" });
     // No private word, no path, no install id.

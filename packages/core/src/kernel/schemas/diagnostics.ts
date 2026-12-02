@@ -21,7 +21,7 @@ export const DIAGNOSTICS_SCHEMA_VERSION = 2;
  * is already listed does not raise it. Every shared batch carries the version it was agreed to, and
  * the text the user saw for each version stays in this file's history.
  */
-export const SHARING_LIST_VERSION = 1;
+export const SHARING_LIST_VERSION = 2;
 
 /**
  * The words of the question for list version 1, as the user reads them. A change to any word
@@ -36,6 +36,31 @@ export const SHARING_DIALOG_V1 = {
     "How agent runs end: finished or stopped and why, how long, token counts, and which AI tool, model and workflow step ran.",
     "Errors and crashes of Tokama itself, with paths and names removed.",
     "The app version, your system (for example macOS 15 or Ubuntu 24.04), your hardware as ranges, how setup went (which AI tools, git and the sandbox were found, number of repos as a range), and a random support id for this install.",
+  ],
+  neverLabel: "Never shared",
+  never: "Your code, task texts, chats, agent answers, file paths, repo and branch names.",
+  closing:
+    "Entries are sent by themselves while Tokama runs, and are kept 90 days. We open the entries of this install only when you send us its support id with a problem report. You can turn sharing off, or delete what was sent, at any time in Settings › Privacy.",
+  privacyLink: "Privacy notice · tokama.dev/privacy",
+  dontShare: "Don’t share",
+  share: "Share",
+  /** Shown above the question once, after the update that adds sharing. */
+  updateNote: "Until now nothing was sent unless you pressed Send. That stays so unless you choose Share.",
+} as const;
+
+/**
+ * The words of the question for list version 2: the setup facts no longer include whether the
+ * sandbox was found. The test pins this one too.
+ */
+export const SHARING_DIALOG_V2 = {
+  title: "Share usage and diagnostics with Tokama?",
+  intro: "This helps us see what works and fix what breaks. The data goes to Tokama’s own server, run by Tokama’s maker. Tokama works the same with either answer.",
+  sharedLabel: "What is shared",
+  shared: [
+    "Which features you use, and how often.",
+    "How agent runs end: finished or stopped and why, how long, token counts, and which AI tool, model and workflow step ran.",
+    "Errors and crashes of Tokama itself, with paths and names removed.",
+    "The app version, your system (for example macOS 15 or Ubuntu 24.04), your hardware as ranges, how setup went (which AI tools and git were found, number of repos as a range), and a random support id for this install.",
   ],
   neverLabel: "Never shared",
   never: "Your code, task texts, chats, agent answers, file paths, repo and branch names.",
@@ -305,7 +330,6 @@ export const SessionStartFieldsSchema = z.strictObject({
   setup: z.strictObject({
     clis: z.array(z.strictObject({ cliId: AiCliIdSchema, state: AiCliStateSchema })).max(AiCliIdSchema.options.length),
     git: z.enum(["ok", "too_old", "missing"]),
-    sandbox: z.enum(["ok", "unavailable"]),
     /** How many repos are added, as a range. */
     repos: z.enum(["0", "1", "2-5", "6+"]),
   }),

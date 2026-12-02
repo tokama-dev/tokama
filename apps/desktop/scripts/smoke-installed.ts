@@ -5,7 +5,7 @@
 //   node scripts/smoke-installed.ts --rpm-engine-only [--out <dir>] [--home <dir>]
 // It mounts the dmg, copies Tokama.app into the install folder (or installs the deb with apt-get),
 // starts the app with a temporary HOME and a PATH without node, and checks that the engine starts
-// from the app's own folder, answers through the client, runs the bundled hook, and outlives the app
+// from the app's own folder, answers through the client, and outlives the app
 // until it is asked to stop. There are no test switches in the app and no UI driver: the app's own
 // files are all it looks at.
 // The deb run needs a display (run it under xvfb-run), sudo without a password, and no Tokama
@@ -246,7 +246,7 @@ interface Run {
   appExit: string | undefined;
 }
 
-/** The engine folder of the app under test: where its Node, `dist/main.js` and `dist/hook.js` are. Undefined while nothing is installed. */
+/** The engine folder of the app under test: where its Node and `dist/main.js` are. Undefined while nothing is installed. */
 function engineFolder(state: Run): string | undefined {
   if (state.installed === undefined) return undefined;
   return state.args.target.kind === "dmg" ? join(state.installed, "Contents", "Resources", "engine") : join(state.installed, "resources", "engine");
@@ -291,7 +291,6 @@ async function main(): Promise<void> {
   const common: [string, () => Promise<void>][] = [
     ["engine lock and process", () => engineProcess(state)],
     ["client answers", () => clientChecks(state)],
-    ["bundled hook denies", () => hook(state)],
   ];
   const steps: [string, () => Promise<void>][] =
     args.target.kind === "dmg"
@@ -508,19 +507,6 @@ async function clientChecks(state: Run): Promise<void> {
 async function sandbox(): Promise<void> {
   const problem = sandboxProblem(run("ps", ["-eww", "-o", "args="]).stdout, LINUX_ROOT);
   if (problem !== undefined) throw new Error(problem);
-}
-
-async function hook(state: Run): Promise<void> {
-  const engine = engineFolderOf(state);
-  const rules = join(homeOf(state), "rules-smoke.json");
-  writeFileSync(rules, JSON.stringify({ commands: [] }));
-  const reply = spawnSync(join(engine, "tokama-engine"), [join(engine, "dist", "hook.js"), rules], {
-    input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "rm -rf /tmp/x" } }),
-    env: reducedEnv(homeOf(state), process.env),
-    encoding: "utf8",
-    timeout: 20_000,
-  });
-  if (reply.status !== 42 || !reply.stdout.includes('"permissionDecision":"deny"')) throw new Error(`unexpected reply (exit ${String(reply.status)}): ${`${reply.stdout}${reply.stderr}`.slice(0, 500)}`);
 }
 
 async function quit(state: Run): Promise<void> {
