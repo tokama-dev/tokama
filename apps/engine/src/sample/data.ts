@@ -96,6 +96,8 @@ export const ITEM_IDS = {
   agentQuestion: "item_1a2b3c4d-001d-4a1b-8c1d-00000000001d",
   /** A Quick change task whose agent asked a question that you ended without answering: stopped, nothing changed. */
   agentQuestionStopped: "item_1a2b3c4d-001e-4a1b-8c1d-00000000001e",
+  /** A Quick change task whose agent asked, got an answer, and ran: a script it ran committed on the item branch, so the item stopped. */
+  answeredThenStopped: "item_1a2b3c4d-0022-4a1b-8c1d-000000000022",
   /** A Quick change task (Commit by itself on) whose setup command failed before its checks: the checks did not run, and it waits for you. */
   setupFailed: "item_1a2b3c4d-0017-4a1b-8c1d-000000000017",
   queued: "item_1a2b3c4d-0001-4a1b-8c1d-000000000001",
@@ -1339,6 +1341,55 @@ export function sampleQuestionItems(now: number): RawItem[] {
                     bodyBytes: 140,
                     asks: { question: "Which list is slow, and how slow is it now?", options: ["The orders page", "The export to CSV"], moreOptions: 0 },
                   },
+                },
+              ],
+            }
+          : step,
+      ),
+    },
+    // The agent asked, the engineer answered, and the run that followed was stopped: a script it ran committed on the item branch. The card tells that run, not the question.
+    {
+      ...base,
+      id: ITEM_IDS.answeredThenStopped,
+      kind: "task",
+      workflowId: workflows.quickChange.id,
+      title: "Add the restock list to orders-api",
+      text: "Add a restockList function to src/stock.ts and run the whole test suite before you finish.",
+      repoIds: ["orders-api"],
+      privacy: "local_only",
+      state: "failed",
+      createdAt: ago(now, 40),
+      cardLine: "Stopped: the item branch tokama/00000022 moved off its base commit.",
+      outcome: { kind: "failed", detail: "Stopped: the item branch tokama/00000022 moved off its base commit.", at: ago(now, 38) },
+      steps: steps(workflows.quickChange, ["running"], { 0: "stopped" }).map((step, index) =>
+        index === 0
+          ? {
+              ...step,
+              state: "stopped" as const,
+              runs: 1,
+              maxAttempts: 3,
+              attempts: [
+                {
+                  attempt: 1,
+                  result: "asked",
+                  why: "first",
+                  checks: [],
+                  said: {
+                    source: "headline",
+                    headline: "Nothing changed or tested: the test suite runs scripts/sync.sh, which commits everything.",
+                    points: [],
+                    morePoints: 0,
+                    bodyBytes: 160,
+                    asks: { question: "Run the suite anyway?", options: ["Run it, the commit is expected"], moreOptions: 0 },
+                  },
+                },
+                {
+                  attempt: 2,
+                  result: "failed",
+                  why: "your_answer",
+                  detail: "Stopped: the item branch tokama/00000022 moved off its base commit.",
+                  reply: { toAttempt: 1, sameSession: true, note: "Run it, the commit is expected." },
+                  checks: [],
                 },
               ],
             }

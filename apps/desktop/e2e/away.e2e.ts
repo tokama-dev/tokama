@@ -3,7 +3,7 @@
 // a flow seeds the desktop.json a returning user would have: `due` set, with "seen until" before
 // the sample items asked and ended. The sample items are in apps/engine/src/sample/data.ts: four
 // questions (asked 7 to 38 minutes ago), two finished items (ended 90 and 110 minutes ago), one
-// failed (100 minutes ago) and five running.
+// two failed (100 and 38 minutes ago) and five running.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
@@ -30,17 +30,17 @@ flow(
   async (session) => {
     const { page, home, screenshot } = session;
     await strip(page).waitFor();
-    expect(words(await strip(page).innerText())).toMatch(/^While you were away .*\d h \d\d m ⏸ 9 need you ✓ 2 finished ✕ 1 failed 6 still running Show Got it$/);
+    expect(words(await strip(page).innerText())).toMatch(/^While you were away .*\d h \d\d m ⏸ 9 need you ✓ 2 finished ✕ 2 failed 6 still running Show Got it$/);
     expect((await away(page)).due).toBe(true);
     await screenshot("away-closed");
     await screenshot("away-closed-strip", strip(page));
 
     await strip(page).getByRole("button", { name: "Show" }).click();
     // The headings are set in capitals by the style sheet, and their count sits in its own span.
-    await expect.poll(() => strip(page).locator(".away-group-heading").allTextContents()).toEqual(["⏸Needs you9", "✓Finished2", "✕Failed1"]);
+    await expect.poll(() => strip(page).locator(".away-group-heading").allTextContents()).toEqual(["⏸Needs you9", "✓Finished2", "✕Failed2"]);
     // The oldest question first, and its button is the one filled button.
     const lines = strip(page).locator(".away-line");
-    expect(await lines.count()).toBe(8);
+    expect(await lines.count()).toBe(9);
     expect(words(await lines.first().innerText())).toContain("Orders API returns 500 after deploy");
     expect(await strip(page).locator(".btn-primary").count()).toBe(1);
     expect(await lines.first().locator(".btn-primary").count()).toBe(1);

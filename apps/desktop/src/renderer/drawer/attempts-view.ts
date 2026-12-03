@@ -126,6 +126,8 @@ function whyOf(entry: Entry, before: Entry | undefined, reviewer: string): strin
       return `${reviewer} asked for changes`;
     case "your_note":
       return "your note";
+    case "your_answer":
+      return "your answer";
     case undefined:
       // A later run that no feedback explains: a retry the engineer asked for.
       return entry.attempt.attempt === 1 ? "first run" : "ran again";

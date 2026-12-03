@@ -18,9 +18,15 @@ function lastSaid(step: Pick<StepRecord, "attempts">): { said: Said; attempt: nu
   return last?.said === undefined ? undefined : { said: last.said, attempt: last.attempt };
 }
 
-/** The latest attempt of the step that said something, for a step that did not pass. */
+/**
+ * What the latest attempt of the step said, for a step that did not pass. An attempt that failed
+ * without saying anything is the latest: the item was stopped during it (as when a script moved the
+ * branch after the agent ran) or at its start (its agent may never have run). The words of an
+ * attempt before it, a question for one, do not stand for it.
+ * A run that failed and one the engineer stopped produced nothing to say; the attempt before them stands.
+ */
 function latestSaid(step: Pick<StepRecord, "attempts">): { said: Said; attempt: number } | undefined {
-  const found = step.attempts?.findLast((attempt) => attempt.said !== undefined && attempt.reply?.followUp !== true);
+  const found = step.attempts?.findLast((attempt) => attempt.reply?.followUp !== true && (attempt.said !== undefined || attempt.result === "failed"));
   return found?.said === undefined ? undefined : { said: found.said, attempt: found.attempt };
 }
 

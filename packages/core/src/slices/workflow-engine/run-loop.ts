@@ -1525,6 +1525,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return stepDef(ctx.workflow, latest.step.id).doneWhen === "reviewer approves" ? "changes_requested" : "checks_failed";
   };
 
+  /** Whether an attempt of the step before this one counted as a run: from then on the agent is asked for the whole change. */
+  const ranBefore = (item: StoredItem, stepId: StepId, attempt: number): boolean => storedStep(item, stepId).attempts.some((a) => a.attempt < attempt && countsAsRun(a));
+
   /**
    * The tree the agent of an attempt left, and what it changed since the latest attempt before it
    * that recorded a tree (the base commit when there is none). This is accounting: a tree or a
@@ -1689,8 +1692,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const runAttempt = async (ctx: Context, stepId: StepId, signal: AbortSignal, reviewed?: string): Promise<Next> => {
     const step = stepDef(ctx.workflow, stepId);
     const attempt = storedStep(ctx.item, stepId).attempts.length + 1;
-    const why = whyOf(ctx, stepId);
     const answered = replyTo(ctx.item, stepId);
+    // An answer to the agent's question (or the note after "nothing changed") is why the attempt runs, unless failed checks or a review sent the step back before it.
+    const feedbackWhy = whyOf(ctx, stepId);
+    const why = answered !== undefined && answered.attempt.result !== "passed" && (feedbackWhy === "first" || feedbackWhy === undefined) ? "your_answer" : feedbackWhy;
     // A session that cannot be continued (no id, or a CLI that keeps none) starts a new one that is told the question and the answer.
     const sameSession = answered !== undefined && answered.attempt.sessionId !== undefined && canResume(ctx, step);
     const item = append(ctx.item.id, [
@@ -1753,7 +1758,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const kind = blockKindOf(ctx.workflow, step);
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + VERDICT_RULE
-      : (kind === "whole" && why !== "first" ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + (answered?.attempt.result === "passed" ? FOLLOW_UP_RULE : "") + ASK_RULE;
+      : (kind === "whole" && ranBefore(item, stepId, attempt) ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + (answered?.attempt.result === "passed" ? FOLLOW_UP_RULE : "") + ASK_RULE;
     const workflow = { ...ctx.workflow, steps: ctx.workflow.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
     const results = await resultsFor({ ...ctx, item }, step);
     // Every new session of the step (a reply that starts one, a retry after failed checks) is given every question the agent asked in the step and the engineer's answer to each, as data.
@@ -2085,7 +2090,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const asked = plansWanted(ctx.workflow, step);
     const kind = blockKindOf(ctx.workflow, step);
     // The attempt's own record says whether it was asked for the whole change; it survives a restart.
-    const sinceAsked = kind === "whole" && storedStep(item, stepId).attempts.find((a) => a.attempt === attempt)?.why !== "first";
+    const sinceAsked = kind === "whole" && ranBefore(item, stepId, attempt);
     if (kind === "whole") await measureEnd(ctx, stepId, attempt);
     const parsed = whole === undefined ? await headlineOfLongReply(item.id, replyFile, asked, kind) : parseHeadline(whole, asked, kind);
     const document = ctx.workflow.steps.at(-1)?.id === stepId && ctx.workflow.finish.some((finish) => finish === "findings" || finish === "document");

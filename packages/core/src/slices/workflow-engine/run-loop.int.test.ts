@@ -4099,6 +4099,8 @@ describe("run loop: an agent's question", () => {
     expect(runtime.calls).toHaveLength(2);
     expect(runtime.calls[1]?.request.resume).toEqual({ sessionId: "sess-1" });
     expect(runtime.calls[1]?.request.prompt).toBe(`The engineer answered your question:\nUse lib.\n${RULES.HEADLINE + RULES.ASK}\n`);
+    // The answer is why it ran: not "first", though no attempt counted before it, and the rules still ask for this run only.
+    expect(item(id).steps[0]?.attempts.map((attempt) => attempt.why)).toEqual(["first", "your_answer"]);
     expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: true } });
     expect(item(id).state).toBe("done");
     // The first call never asked to continue anything.
@@ -4178,6 +4180,8 @@ describe("run loop: an agent's question", () => {
     const id = await started(runtime);
     await reply(id, "Use lib.");
     expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["asked", "failed", "passed"]);
+    // The answer is why the second attempt ran; the failed checks are why the third did.
+    expect(item(id).steps[0]?.attempts.map((a) => a.why)).toEqual(["first", "your_answer", "checks_failed"]);
     // The reply attempt was a resume of the asking attempt's session: only the answer.
     expect(runtime.calls[1]?.request.prompt).not.toContain("Fix the app");
     const retry = runtime.calls[2]!.request;
