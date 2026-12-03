@@ -18,7 +18,7 @@ import {
 } from "../../kernel/schemas/index.js";
 import { scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import { CHECK_OUTPUT_MAX_BYTES, chooseMark, fence, randomMark, tail } from "./fence.js";
-import { TOKAMA_RULES } from "./rules.js";
+import { tokamaRules } from "./rules.js";
 
 /** Larger inputs are refused, never cut: a cut diff or file would mislead the agent. */
 export const PROMPT_LIMITS = {
@@ -67,6 +67,8 @@ export interface PromptInput {
   readonly workflow: WorkflowRecord;
   readonly stepId: StepId;
   readonly agent: PromptAgent;
+  /** Whether the call can run commands: the agent's Shell switch, or a CLI that cannot take the shell away. Absent: it can. */
+  readonly shell?: boolean;
   readonly results: StepResults;
   /** What the engineer asked for: the item's text. */
   readonly itemText: string;
@@ -369,7 +371,8 @@ function build(input: PromptInput): BuiltPrompt {
   });
 
   const role = agent.role.trim();
-  const system = role === "" ? TOKAMA_RULES : `${TOKAMA_RULES}\n\n${role}`;
+  const rules = tokamaRules(input.shell !== false);
+  const system = role === "" ? rules : `${rules}\n\n${role}`;
   const user = [`Data blocks in this message use the mark ${markValue}.`, instructions.trim(), ...(workspace === undefined ? [] : [workspace]), ...blocks.map(render)].join("\n\n") + "\n";
   const userBytes = bytesOf(user);
   if (userBytes > PROMPT_LIMITS.userBytes) refuse("too-large", `${name}: the prompt is ${userBytes} bytes, over the ${PROMPT_LIMITS.userBytes}-byte limit.`);

@@ -27,4 +27,4 @@ export {
   type HelperPromptRefusal,
   type HelperPromptRefusalCode,
 } from "./helper-prompt.js";
-export { HELPER_RULES, TOKAMA_RULES } from "./rules.js";
+export { HELPER_RULES, TOKAMA_RULES, tokamaRules } from "./rules.js";

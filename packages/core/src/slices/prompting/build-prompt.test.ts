@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { WorkflowRecordSchema, type AgentId, type StepId, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import { buildPrompt, itemTextSent, PROMPT_LIMITS, runsInCloud, scrubPromptText, type PromptAgent, type PromptInput, type StepResults } from "./build-prompt.js";
 import { CHECK_OUTPUT_MAX_BYTES } from "./fence.js";
-import { TOKAMA_RULES } from "./rules.js";
+import { TOKAMA_RULES, tokamaRules } from "./rules.js";
 
 const MARK = "0123456789abcdef0123456789abcdef";
 const OTHER_MARK = "fedcba9876543210fedcba9876543210";
@@ -617,12 +617,39 @@ describe("buildPrompt: an item that reads several repos", () => {
   });
 });
 
-describe("buildPrompt: a Codex CLI step whose agent file says shell off", () => {
-  it("tells the agent it may run commands, and never that it has no shell: the prompt does not depend on the file's shell line", () => {
-    // The reviewer runs on Codex CLI. The prompt takes no limits, so a `shell: false` on the agent changes nothing.
-    const shellOff = { ...AGENTS.reviewer, limits: { edit: true, shell: false, web: true } };
-    const prompt = built(base("review", { agent: shellOff }));
-    expect(prompt.system).toContain("You may run commands, for example the repo's tests.");
-    expect(`${prompt.system}\n${prompt.user}`).not.toMatch(/no shell|no commands|cannot run commands|can't run commands|without a shell/i);
+describe("buildPrompt: the agent's Shell switch", () => {
+  const ON = "You may run commands, for example the repo's tests.";
+  const OFF = "You cannot run commands in this step; read the code instead.";
+
+  it("says the agent may run commands when the call can, and when the caller says nothing", () => {
+    for (const over of [{ shell: true }, {}]) {
+      const { system } = built(base("review", over));
+      expect(system).toContain(`- Do what the step instructions ask. ${ON} If a command or tool is refused`);
+      expect(system).not.toContain(OFF);
+    }
+  });
+
+  it("says the step cannot run commands when the call cannot, and never that it may", () => {
+    const { system } = built(base("review", { shell: false }));
+    expect(system).toContain(`- Do what the step instructions ask. ${OFF} If a command or tool is refused`);
+    expect(system).not.toContain("You may run commands");
+  });
+
+  it("keeps the role after the rules for both, and the rest of the rules the same", () => {
+    const on = built(base("review", { shell: true })).system;
+    const off = built(base("review", { shell: false })).system;
+    expect(off.replace(OFF, ON)).toBe(on);
+    expect(off.endsWith("\n\nYou are reviewer.")).toBe(true);
+  });
+
+  it("sends the Analyst's role after rules that match the switch, so with the shell off the two never contradict", () => {
+    // The role text itself is checked in the config slice; here the role is only carried through.
+    const role = "You are Analyst. When you can run commands, run the code to check what you claim.";
+    const wf = workflow([{ id: "answer", agentId: "analyst", text: "Answer." }]);
+    for (const shell of [true, false]) {
+      const prompt = built({ workflow: wf, stepId: "answer" as StepId, agent: agent("analyst", "ollama", role), results: {}, itemText: "Why?", drawMark: () => MARK, shell });
+      expect(prompt.system).toBe(`${tokamaRules(shell)}\n\n${role}`);
+      expect(prompt.system).toContain(shell ? ON : OFF);
+    }
   });
 });

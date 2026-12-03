@@ -100,6 +100,8 @@ export interface AgentCallRequest {
 export interface AgentRuntime {
   /** The CLI can continue an earlier session by its id (`AgentCallRequest.resume`). Absent: it cannot. */
   readonly resumes?: boolean;
+  /** The CLI cannot take the shell away: a step with the shell off still runs commands. Absent: it can. */
+  readonly shellAlwaysOn?: boolean;
   /**
    * Starts one agent call. The stream never throws and always ends with exactly one `end` event:
    * `completed`, `failed` (with `error`), or `aborted` once `signal` fires.

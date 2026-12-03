@@ -1810,6 +1810,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         workflow,
         stepId,
         agent,
+        shell: agent.limits.shell || runtime.shellAlwaysOn === true,
         results,
         itemText: item.text,
         ...(notesText !== undefined && { notes: notesText }),

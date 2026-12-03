@@ -102,6 +102,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
   const aborted: EndEvent = { type: "end", outcome: "aborted", usage: NO_TOKENS };
 
   return {
+    shellAlwaysOn: true,
     async *launch(request, signal) {
       if (request.timeoutMs === undefined) {
         yield refused("a Codex CLI call needs timeoutMs");

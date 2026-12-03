@@ -111,7 +111,8 @@ describe.each([true, false])("built-in workflows, every agent in the cloud: %s",
     const text = workflow.steps[0]!.instructions.text.replace(/\s+/g, " ");
     expect(text).toContain("If the cause is not in this repository, say where the evidence points");
     expect(text).toContain("That is a complete answer, not a failure.");
-    expect(text).toContain("Do not change any file.");
+    expect(text).toContain("Do not edit the repo's files.");
+    expect(text).not.toContain("Do not change any file.");
   });
 });
 

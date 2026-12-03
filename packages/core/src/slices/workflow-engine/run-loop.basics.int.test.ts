@@ -183,6 +183,22 @@ describe("run loop: done_when", () => {
     expect(runtime.calls[0]?.request).not.toHaveProperty("sandbox");
   });
 
+  it("tells the agent it may run commands only when its Shell switch is on, or its CLI cannot take the shell away", SLOW, async () => {
+    const ON = "You may run commands, for example the repo's tests.";
+    const OFF = "You cannot run commands in this step; read the code instead.";
+    const shellOff = { ...AGENTS["builder"]!, limits: { edit: true, shell: false, web: false } };
+    const sent = async (options: { shellAlwaysOn?: boolean }, who = AGENTS["builder"]!) => {
+      const runtime = fakeRuntime([edits(FIXED)], options);
+      await start(engine(runtime, { agent: () => who }), workflow([BUILD_CHECKED]));
+      return runtime.calls[0]!.request.role;
+    };
+    expect(await sent({})).toContain(ON);
+    expect(await sent({}, shellOff)).toContain(OFF);
+    expect(await sent({}, shellOff)).not.toContain("You may run commands");
+    // Codex CLI cannot turn its shell off, so it is told the truth: it runs commands.
+    expect(await sent({ shellAlwaysOn: true }, shellOff)).toContain(ON);
+  });
+
   it("reports what the item does now: the agent's actions, then Tokama running each command, and nothing once each ends", SLOW, async () => {
     const seen: Array<ItemActivity | undefined> = [];
     const loop = engine(fakeRuntime([edits(FIXED)]), { onActivity: (_id, activity) => seen.push(activity) });
