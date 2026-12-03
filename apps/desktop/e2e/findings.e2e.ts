@@ -54,6 +54,11 @@ flow(
     expect(await result.locator(".rc-label").first().innerText()).toMatch(/^Done · findings delivered$/i);
     expect(await result.locator(".fe-next-text").innerText()).toContain("Put the retries back to 3");
     expect(await result.locator(".fe-label").first().innerText()).toBe("Follow-ups · 1");
+    // The follow-up is told as a follow-up: not as a second attempt, not as a retry, and the approval is no check.
+    const how = await result.getByRole("region", { name: "How it got here" }).locator(".how-line").innerText();
+    expect(how).toContain("1 follow-up");
+    expect(how).not.toMatch(/attempts|retries/);
+    expect(await result.locator(".rc-row").filter({ hasText: /^Checked/ }).count()).toBe(0);
     // Its follow-ups were asked on the waiting card: no such button on the finished investigation.
     expect(await result.getByRole("button", { name: "Ask a follow-up…" }).count()).toBe(0);
     await screenshot("findings-4-delivered");

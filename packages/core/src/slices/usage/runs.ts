@@ -4,7 +4,9 @@
 // failed (quota, crash, timeout) or was stopped is not the work's attempt, but its tokens still count.
 // A run is one step done once on an item: it closes at each passed attempt and holds the counted
 // attempts since the last pass, with the attempts that did not count. A retry is a counted attempt
-// that is not the first one of its step on the item.
+// that is not the first one of its step on the item. An attempt that belongs to a follow-up question
+// about the findings (its answer, and the answers to questions the agent asked inside it) is neither
+// a run nor a retry.
 import type { AgentCallUsage, AgentId, AttemptResult, DoneWhen, ItemId, RepoId, StepId } from "../../kernel/schemas/index.js";
 
 export interface RunAttempt {
@@ -13,6 +15,8 @@ export interface RunAttempt {
   readonly startedAt: number;
   readonly endedAt?: number;
   readonly checks: readonly { readonly command: string; readonly passed: boolean }[];
+  /** Present on an attempt that carries the engineer's words: an answer to the agent's question, or (`followUp`) a follow-up question about its findings. */
+  readonly reply?: { readonly followUp?: true; /** The attempt whose question this one answers. */ readonly toAttempt?: number };
 }
 
 export interface RunStep {
@@ -70,6 +74,19 @@ export interface Retry {
 }
 
 const counted = (attempt: RunAttempt): boolean => attempt.result === "passed" || attempt.result === "failed";
+
+/**
+ * The attempts of a step that belong to a follow-up: the one that answers the engineer's question about
+ * the findings, and every attempt that answers a question the agent asked inside it. An answer after a
+ * rework (the engineer asked for changes, the agent asked, the engineer answered) is not one of them.
+ */
+function followUpAttempts(attempts: readonly { readonly attempt: number; readonly reply?: { readonly followUp?: true; readonly toAttempt?: number } }[]): ReadonlySet<number> {
+  const found = new Set<number>();
+  for (const { attempt, reply } of [...attempts].sort((a, b) => a.attempt - b.attempt)) {
+    if (reply?.followUp === true || (reply?.toAttempt !== undefined && found.has(reply.toAttempt))) found.add(attempt);
+  }
+  return found;
+}
 const total = (call: AgentCallUsage): number => call.tokens.input + call.tokens.output + call.tokens.cacheRead + call.tokens.cacheWrite;
 const endOf = (attempt: RunAttempt, calls: readonly AgentCallUsage[]): number => attempt.endedAt ?? Math.max(attempt.startedAt, ...calls.map((call) => call.endedAt));
 
@@ -93,7 +110,10 @@ export function runsOf(item: RunItem): Run[] {
   for (const step of item.steps) {
     const calls = callsOf(item, step);
     let pending: RunAttempt[] = [];
+    const followUps = followUpAttempts(step.attempts);
     for (const attempt of [...step.attempts].sort((a, b) => a.attempt - b.attempt)) {
+      // A question about the findings is not the step done again: its tokens stay in the item's, in no run.
+      if (followUps.has(attempt.attempt)) continue;
       pending.push(attempt);
       if (attempt.result !== "passed") continue;
       const own = pending.flatMap((a) => calls.get(a.attempt) ?? []);
@@ -133,7 +153,8 @@ export function retriesOf(item: RunItem): Retry[] {
   const retries: Retry[] = [];
   for (const step of item.steps) {
     const calls = callsOf(item, step);
-    const attempts = [...step.attempts].sort((a, b) => a.attempt - b.attempt).filter(counted);
+    const followUps = followUpAttempts(step.attempts);
+    const attempts = [...step.attempts].sort((a, b) => a.attempt - b.attempt).filter((attempt) => counted(attempt) && !followUps.has(attempt.attempt));
     for (const [n, attempt] of attempts.entries()) {
       const previous = attempts[n - 1];
       // The first counted attempt of a step is the work, not a retry.

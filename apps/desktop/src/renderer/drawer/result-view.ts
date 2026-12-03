@@ -195,10 +195,8 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
     return { key: "checked", label, mark: MARKS.ok, text: `${counts}${retried}`, checksLink: true, detail: commands.join(" · ") };
   }
   if (!described) return undefined;
-  if (item.kind === "investigation") {
-    const approved = item.steps.some((step) => step.doneWhen === "you approve" && step.state === "passed");
-    return approved ? { key: "checked", label, mark: MARKS.ok, text: "You approved the findings" } : undefined;
-  }
+  // Findings are read, not checked: an approval is not a check, so no row says "passed" for it.
+  if (item.kind === "investigation") return undefined;
   // An item that ended early with nothing to change has nothing to check.
   if (item.outcome?.kind === "no_action_needed") return undefined;
   // A workflow whose last step you approve commits (the item does not record a template that finishes without a commit), and runs the repo's check commands before it asks; a repo with none says so, and offers to add some.

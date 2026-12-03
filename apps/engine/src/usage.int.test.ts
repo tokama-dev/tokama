@@ -236,6 +236,10 @@ describe("usage query", () => {
       call(2, 2, now - DAY, now + 5 * DAY, 12),
       { type: "check_result", stepId: BUILD, attempt: 2, command: "pnpm test", exitCode: 0, passed: true },
       { type: "attempt_ended", stepId: BUILD, attempt: 2, result: "passed" },
+      // A follow-up question about the findings: its tokens are the item's, but it is neither a run nor a retry.
+      { type: "attempt_started", stepId: BUILD, attempt: 3, reply: { toAttempt: 2, sameSession: true, followUp: true } },
+      call(3, 3, now - DAY + MINUTE, now + 5 * DAY, 12),
+      { type: "attempt_ended", stepId: BUILD, attempt: 3, result: "passed" },
       { type: "step_ended", stepId: BUILD, result: "passed" },
       { type: "item_ended", outcome: "done" },
     ]);
@@ -266,7 +270,7 @@ describe("usage query", () => {
 
     const item = await engineClient.query({ type: "item", itemId: created.value.id });
     if (!item.ok) throw new Error(item.error.message);
-    expect(item.data.usage).toEqual({ tokens: 2_000_000, retries: [{ stepIndex: 0, attempts: [2], tokensPercent: 50, failingCheck: "pnpm test" }] });
+    expect(item.data.usage).toEqual({ tokens: 3_000_000, retries: [{ stepIndex: 0, attempts: [2], tokensPercent: 33.33, failingCheck: "pnpm test" }] });
 
     // The closed window is in the database, so it outlives the item logs' readings.
     const raw = new DatabaseSync(join(home, "tokama.db"), { readOnly: true });
