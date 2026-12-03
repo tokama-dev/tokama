@@ -1965,7 +1965,7 @@ describe("run loop: what the step's agent says", () => {
   });
 
   it("must-read: the last step of a workflow that ends with findings or a document", SLOW, async () => {
-    const loop = engine(fakeRuntime([says("Looked.\nHEADLINE: The index is missing."), says("The write-up.\nHEADLINE: Cause found.")]));
+    const loop = engine(fakeRuntime([says("Looked.\nHEADLINE: The index is missing."), says(`${"word ".repeat(150)}\nHEADLINE: Cause found.`)]));
     const id = await start(loop, workflow([{ id: "scope" }, { id: "report" }], { finish: ["findings"], uses: { repos: { picked: "read", named: [] }, connections: [] } }));
     expect(said(id, 0)).not.toHaveProperty("readMinutes");
     expect(said(id, 1)).toMatchObject({ headline: "Cause found.", readMinutes: 1 });
@@ -2088,6 +2088,14 @@ describe("run loop: what a step that may not edit wrote is put back", () => {
     expect(item(id).steps[0]?.attempts[0]?.discarded).toBe(1);
     expect(item(id).outcome?.commits).toBeUndefined();
     expect(await plain(repo.path, "rev-parse", "main")).toBe(before);
+  });
+
+  it("commits under the builder's headline, not the cut task text; the reviewer's headline does not count", SLOW, async () => {
+    const runtime = fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Round app.txt amounts to cents"), says("Fine.\nHEADLINE: Reads well\nVERDICT: approve")]);
+    const id = await start(engine(runtime), workflow([QUIET_CHECKED, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
+    expect(item(id).state).toBe("done");
+    const commit = item(id).outcome?.commits?.[0]?.commit;
+    expect(await plain(repo.path, "log", "-1", "--format=%s", commit!)).toBe("tokama: Round app.txt amounts to cents");
   });
 
   it("a reviewer's file is gone after the review, and the commit holds the builder's work only", SLOW, async () => {
@@ -2296,7 +2304,9 @@ describe("run loop: a workflow that reads its repo and commits nothing", () => {
     expect(done.state).toBe("done");
     expect(done.outcome).toMatchObject({ kind: "done", detail: "Findings delivered." });
     expect(done.outcome?.commits).toBeUndefined();
-    expect(said(id)).toMatchObject({ headline: "Totals round down.", points: ["total.ts:12"], readMinutes: 1 });
+    // A short answer is read on the card: no read time.
+    expect(said(id)).toMatchObject({ headline: "Totals round down.", points: ["total.ts:12"] });
+    expect(said(id)).not.toHaveProperty("readMinutes");
     expect(story(id).slice(-3)).toEqual(["item_ended done", "finish_started", "discarded"]);
     expect(done.finish?.worktreeRemoved).toBe(true);
     expect(existsSync(worktreeDir(id))).toBe(false);

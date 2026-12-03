@@ -35,6 +35,7 @@ import {
   RepoSummarySchema,
   AgentCallUsageSchema,
   UsageReportSchema,
+  workHeadline,
 } from "./index.js";
 
 const parseAgentCallUsage = (input: unknown) => parseWith(AgentCallUsageSchema, input);
@@ -816,6 +817,26 @@ describe("findings of a finished item", () => {
     const plain = [{ result: "passed" }, { result: "stopped" }];
     expect(replyAttemptOf(plain)).toBe(plain[1]);
     expect(replyAttemptOf([])).toBeUndefined();
+  });
+});
+
+describe("workHeadline", () => {
+  const said = (headline: string, extra: object = {}) => ({ source: "headline" as const, headline, points: [], morePoints: 0, bodyBytes: 0, ...extra });
+  const step = (state: string, ...attempts: object[]) => ({ state, attempts });
+
+  it("is the headline of the last passed step that is not a reviewer's, from its last attempt", () => {
+    const build = step("passed", { attempt: 1, said: said("First try.") }, { attempt: 2, said: said("Whole change.") });
+    const review = step("passed", { attempt: 1, said: said("Reads well.", { review: { mustFix: [], moreMustFix: 0 } }) });
+    expect(workHeadline({ steps: [build, review] } as never)).toBe("Whole change.");
+  });
+
+  it("skips a step that did not pass, a follow-up answer and first lines the agent did not write as a headline", () => {
+    const failed = step("failed", { attempt: 1, said: said("Never mind.") });
+    const followUp = step("passed", { attempt: 1, said: said("Own words.") }, { attempt: 2, said: said("Answer.") , reply: { toAttempt: 1, sameSession: true, followUp: true } });
+    expect(workHeadline({ steps: [followUp, failed] } as never)).toBe("Own words.");
+    expect(workHeadline({ steps: [step("passed", { attempt: 1, said: said("The first line of the reply", { source: "first_lines" }) })] } as never)).toBeUndefined();
+    expect(workHeadline({ steps: [step("passed", { attempt: 1 })] } as never)).toBeUndefined();
+    expect(workHeadline({ steps: [] })).toBeUndefined();
   });
 });
 

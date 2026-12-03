@@ -20,7 +20,6 @@ const TEXT = {
   fromRepos: (found: number, read: number, atLeast: boolean) => `from ${atLeast ? "at least " : ""}${found} of the ${read} repos read`,
   quiet: (repo: string) => `${repo}: read, no evidence from it.`,
   nextStep: "Next step",
-  noNext: "No next step given.",
   more: (count: number) => `+${count} more in the notes`,
   moreEvidence: (count: number) => `+${count} more in the write-up`,
   unlisted: (agent: string) => `${agent} did not list what must be fixed. Its notes are open below.`,
@@ -181,15 +180,13 @@ export function FindingsParts({ view, reads }: { readonly view: FindingsView; /*
           {view.more > 0 && <p className="sn-more">{TEXT.moreEvidence(view.more)}</p>}
         </section>
       )}
-      {view.next !== undefined ? (
+      {view.next !== undefined && (
         <section className="sn-part" aria-labelledby={nextId}>
           <h4 className="sn-label" id={nextId}>
             {TEXT.nextStep}
           </h4>
           <p className="sn-next">{view.next}</p>
         </section>
-      ) : (
-        <p className="sn-grey">{TEXT.noNext}</p>
       )}
     </div>
   );

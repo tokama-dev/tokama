@@ -27,11 +27,6 @@
   overflow-wrap: anywhere;
 }
 
-.fe-next-text[data-none] {
-  color: var(--muted);
-  font-size: var(--text-base);
-}
-
 .fe-part {
   display: flex;
   flex-direction: column;

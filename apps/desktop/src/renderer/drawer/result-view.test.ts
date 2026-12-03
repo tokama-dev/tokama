@@ -153,6 +153,14 @@ describe("the facts of a done item", () => {
       expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran({ commands: 12 }) })] }])).text).toBe("Code and diffs to Claude Code · plus the output of 12 commands");
     });
 
+    it("says the code, not code and diffs, when the item has no change to diff: an Ask whose agent only reads", () => {
+      const reads = { ...setup, workflows: [{ id: "builtin/plan-and-build", steps: [{ agentId: "architect", agentAccess: { name: "Architect", owner: "builtin", edit: false, shell: true, web: true } }] }] } as unknown as typeof setup;
+      expect(resultView(item([{ ...plan, attempts: [attempt({ ran: ran() })] }]), reads).rows.find((row) => row.key === "sent")?.text).toBe("The code to Claude Code");
+      // A reviewer judges a change, so there is a diff.
+      const reviewed = { ...review, attempts: [attempt({ ran: ran() })] };
+      expect(resultView(item([reviewed]), reads).rows.find((row) => row.key === "sent")?.text).toBe("Code and diffs to Codex CLI");
+    });
+
     it("leaves out what a local step or a step with no data ran, and says nothing extra when nothing ran", () => {
       const localRan = { ...build, attempts: [attempt({ ran: ran({ commands: 40, read: 9 }) })] };
       expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran() })] }, localRan])).text).toBe("Code and diffs to Claude Code");

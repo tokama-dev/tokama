@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { systemClock } from "../../kernel/clock/index.js";
+import { err } from "../../kernel/result/index.js";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
@@ -403,7 +404,7 @@ describe("an Ask item that reads other repos", () => {
   });
 
   // A done item whose own worktree is still there, with a changed copy made again by hand.
-  async function changedCopyOfDoneItem(logs: string[]) {
+  async function changedCopyOfDoneItem(logs: string[], wrapGit: (base: Git) => Git = (base) => base) {
     const read = await readRef("payments-api");
     // What a step that may not edit wrote is put back, and an item with nothing changed has its worktree
     // removed. A file the engineer adds while the item ends keeps the worktree, as it is added here.
@@ -418,7 +419,7 @@ describe("an Ask item that reads other repos", () => {
         return { ...found, value: [...found.value, { status: "A", path: "engineer-note.txt", added: 1, removed: 0 }] };
       },
     };
-    const loop = engine(fakeRuntime([says("fine")]), "ollama", { log: (line) => logs.push(line), git: engineerAdds });
+    const loop = engine(fakeRuntime([says("fine")]), "ollama", { log: (line) => logs.push(line), git: wrapGit(engineerAdds) });
     const id = await start(loop, [read]);
     expect(item(id).outcome).toMatchObject({ kind: "done", detail: expect.stringContaining("1 file changed") });
     const folder = itemFolder(id);
@@ -439,6 +440,25 @@ describe("an Ask item that reads other repos", () => {
     for (const name of ["orders-api", "payments-api"]) {
       expect(await plain(repos.get(name)!.path, "worktree", "list", "--porcelain")).not.toContain(".tokama");
     }
+  });
+
+  it("Discard counts a copy as removed, and logs nothing, when a removal that raced with its own took the copy and git refused the second", SLOW, async () => {
+    const logs: string[] = [];
+    // The release of the ended item removes the copies too: whichever comes second finds git saying "not a working tree" for a copy that is gone.
+    const secondRemoval = (base: Git): Git => ({
+      ...base,
+      async worktreeRemove(repo, path, options) {
+        const removed = await base.worktreeRemove(repo, path, options);
+        return removed.ok && path.endsWith("payments-api") ? err({ reason: "failed", args: ["worktree", "remove"], exitCode: 128, message: `fatal: '${path}' is not a working tree` }) : removed;
+      },
+    });
+    const { loop, id, folder } = await changedCopyOfDoneItem(logs, secondRemoval);
+    expect(await loop.finishItem(id, "discard")).toMatchObject({ ok: true });
+    await loop.settled(id);
+    expect(item(id).finish).toMatchObject({ worktreeRemoved: true, readCopiesRemoved: 1 });
+    expect(item(id).finish?.readCopiesLeft).toBeUndefined();
+    expect(logs.filter((line) => line.includes("stays"))).toEqual([]);
+    expect(existsSync(folder)).toBe(false);
   });
 
   it("discards although the repo of a copy is not set up, says so, and removes the copy when the repo is back", SLOW, async () => {

@@ -14,7 +14,7 @@ import { isThere, readTextFile, replaceTextSync } from "../../kernel/fs-safe/ind
 import type { Git } from "../../kernel/git/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import type { CommandErrorCode, FinishAction, FinishRefusal, GitChange, ItemEventBody, ItemId, RepoId, StoredItem } from "../../kernel/schemas/index.js";
+import { type CommandErrorCode, type FinishAction, type FinishRefusal, type GitChange, type ItemEventBody, type ItemId, type RepoId, type StoredItem, workHeadline } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths } from "../../kernel/text/index.js";
 import type { Repo } from "../config/index.js";
 import { sharedGitHashes, sharedGitSettings, type GitSetting, type TamperChange } from "../integrity/index.js";
@@ -255,7 +255,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
     switch (action) {
       case "merge": {
         const setupFiles = await readSetupFiles(join(store.itemDir(item.id), SETUP_FILES_FILE), (text) => deps.log?.(`item ${item.id}: ${text}`));
-        const write = () => mergeItem(git, repo, worktree, { id: item.id, title: item.title, commit: commit! }, setupFiles);
+        const write = () => mergeItem(git, repo, worktree, { id: item.id, title: workHeadline(item) ?? item.title, commit: commit! }, setupFiles);
         const merged = await deps.aroundRefs(repo.path, [branchRef(repo.baseBranch), branchRef(worktree.branch)], write);
         if (!merged.ok) return failed(merged.error.message, merged.error.reason);
         const { detail } = merged.value;
@@ -285,7 +285,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
         // The branch is out now, whatever gh says next: the item's record says so. A record that
         // cannot be written does not stop the pull request; it is said if gh fails too.
         const pushRecord = store.append(item.id, [{ type: "branch_pushed", repoId: repo.id }]);
-        const opened = await openPullRequest(gh, { repo: hosted, itemId: item.id, title: item.title, head: worktree.branch, base: repo.baseBranch });
+        const opened = await openPullRequest(gh, { repo: hosted, itemId: item.id, title: workHeadline(item) ?? item.title, head: worktree.branch, base: repo.baseBranch });
         if (opened.ok) return { type: "pr_opened", repoId: repo.id, url: opened.value };
         return failed(pushRecord.ok ? opened.error : `${opened.error} The branch was pushed to ${pushTarget(hosted)}, but Tokama could not record it: ${pushRecord.error.message}`);
       }
@@ -313,12 +313,11 @@ export function createFinisher(deps: FinishDeps): Finisher {
           const existed = isThere(path);
           // The engineer confirmed: a copy the agent switched to a branch goes too.
           const removedCopy = await removeReadCopy(git, { repoPath: other.path, path }, { onBranch: true });
-          if (!removedCopy.ok) {
-            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: ${cutText(removedCopy.error.message, 200)}`);
-            left.push(read.repoId);
-          } else if (isThere(path)) {
-            // Counted as removed only when it is gone: git may have had no entry for the folder.
-            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: its folder is still there`);
+          // Counted as removed only when it is gone: git may have had no entry for the folder. A
+          // removal that failed on a copy that is gone is not a failure: the release of the ended
+          // item removes the copies too, and git refuses the one that comes second.
+          if (isThere(path)) {
+            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: ${removedCopy.ok ? "its folder is still there" : cutText(removedCopy.error.message, 200)}`);
             left.push(read.repoId);
           } else if (existed) removed += 1;
         }

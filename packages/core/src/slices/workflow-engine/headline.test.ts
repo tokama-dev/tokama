@@ -339,9 +339,14 @@ describe("saidOf", () => {
     expect(saidOf(parseHeadline(`${words(450)}\nHEADLINE: A design.`), none)).not.toHaveProperty("readMinutes");
   });
 
-  it("is a must-read when you approve text that changed nothing, or it is the document the workflow ends with", () => {
+  it("is a must-read when you approve text that changed nothing, or it is the document the workflow ends with and has 150 words", () => {
     expect(saidOf(parseHeadline(`${words(10)}\nHEADLINE: The plan.`), { approvesText: true, lastOfDocument: false })).toMatchObject({ readMinutes: 1 });
-    expect(saidOf(parseHeadline(`${words(10)}\nHEADLINE: The findings.`), { approvesText: false, lastOfDocument: true })).toMatchObject({ readMinutes: 1 });
+    expect(saidOf(parseHeadline(`${words(150)}\nHEADLINE: The findings.`), { approvesText: false, lastOfDocument: true })).toMatchObject({ readMinutes: 1 });
+  });
+
+  it("gives a short answer at the end of the workflow no read time: its headline and points are all there is to read", () => {
+    expect(saidOf(parseHeadline(`${words(10)}\nHEADLINE: The findings.`), { approvesText: false, lastOfDocument: true })).not.toHaveProperty("readMinutes");
+    expect(saidOf(parseHeadline(`${words(149)}\nHEADLINE: The findings.`), { approvesText: false, lastOfDocument: true })).not.toHaveProperty("readMinutes");
   });
 
   it("gives a record the schema accepts, also for first lines and the most the caps allow", () => {

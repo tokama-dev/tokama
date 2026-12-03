@@ -136,7 +136,9 @@ flow(
     expect((await card.locator(".sn-label").first().boundingBox())!.height).toBeLessThan(40);
     expect((await card.locator(".sn-what").first().boundingBox())!.width).toBeGreaterThan(150);
     expect(await drawer(page).locator(".finish-ended-title").innerText()).toContain("Nothing committed");
-    await card.getByRole("button", { name: "Read the answer" }).waitFor();
+    // A short answer is read on the card: no read time and no reader button.
+    expect(await card.locator(".rc-who").innerText()).not.toContain("min read");
+    expect(await card.getByRole("button", { name: "Read the answer" }).count()).toBe(0);
     expect(await drawer(page).getByRole("button", { name: "Discard…" }).count()).toBe(0);
     await screenshot("ask-3-result-card");
 
@@ -316,7 +318,7 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
     expect.stringContaining("Files outside the repo · 1 path named in its file tools · 2 commands that name a file outside the repo"),
   ]);
   // The agent's own commands and file reads went out with the question: counted from its log, numbers only.
-  expect((await fact("Sent out").locator("dd").innerText()).replace(/\s+/g, " ")).toContain("Code and diffs to Claude Code · plus the output of 9 commands and 11 files read");
+  expect((await fact("Sent out").locator("dd").innerText()).replace(/\s+/g, " ")).toContain("The code to Claude Code · plus the output of 9 commands and 11 files read");
   for (const width of [900, 760]) {
     await resize(width, 1300);
     expect(await overflows(".drawer"), `the answer card fits at ${width}`).toBe(false);

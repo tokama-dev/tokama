@@ -592,3 +592,18 @@ export type StoredStep = z.output<typeof StoredStepSchema>;
 export type StoredDecision = z.output<typeof StoredDecisionSchema>;
 export type StoredItem = z.output<typeof StoredItemSchema>;
 export type StoredFinish = z.output<typeof StoredFinishSchema>;
+
+/**
+ * The headline the worker wrote about the change: of the last passed step that is not a reviewer's
+ * (a reviewer's reply carries `review`), from its last attempt that is not a follow-up answer. A
+ * reply with no headline block has none. Undefined when no step has one; the commit and the pull
+ * request then carry the item's title.
+ */
+export function workHeadline(item: { readonly steps: readonly Pick<StoredStep, "state" | "attempts">[] }): string | undefined {
+  for (const step of item.steps.toReversed()) {
+    if (step.state !== "passed") continue;
+    const said = step.attempts.findLast((attempt) => attempt.reply?.followUp !== true && attempt.said !== undefined)?.said;
+    if (said !== undefined && said.review === undefined && said.source === "headline") return said.headline;
+  }
+  return undefined;
+}

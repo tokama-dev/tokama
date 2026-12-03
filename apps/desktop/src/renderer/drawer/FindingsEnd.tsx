@@ -13,7 +13,6 @@ import { NoteRows } from "./SaidNotes.js";
 
 const TEXT = {
   next: "Next step",
-  noNext: "No next step given.",
   followUps: (count: number) => `Follow-ups · ${count}`,
   asked: "You asked",
   answered: (agent: string, session: "same" | "new") => `${agent} answered · ${session === "same" ? "same session" : "new session"}`,
@@ -34,23 +33,18 @@ const TEXT = {
 
 const mac = (): boolean => typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
 
-/** The next step in a box, large, right under the cause; grey words when the agent gave none. */
+/** The next step in a box, large, right under the cause; no box when the agent gave none. */
 export function NextStepBox({ next }: { readonly next: string | undefined }) {
+  if (next === undefined) return null;
   return (
     <div className="fe-next">
       <p className="fe-next-label">
         <span aria-hidden="true">→ </span>
         {TEXT.next}
       </p>
-      {next === undefined ? (
-        <p className="fe-next-text" data-none>
-          {TEXT.noNext}
-        </p>
-      ) : (
-        <p className="fe-next-text">
-          <Inline text={next} />
-        </p>
-      )}
+      <p className="fe-next-text">
+        <Inline text={next} />
+      </p>
     </div>
   );
 }

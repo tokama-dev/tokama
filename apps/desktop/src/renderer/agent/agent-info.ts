@@ -34,6 +34,13 @@ export interface AgentAccess {
 export const mayWords = (access: { readonly edit: boolean; readonly shell: boolean; readonly web: boolean }): string =>
   [access.edit ? "edits" : "reads", access.shell ? "runs commands" : "no commands", access.web ? "web" : "no web"].join(" · ");
 
+/**
+ * Whether a diff is part of the item: some step's agent may edit, or a reviewer judges a change.
+ * A step that reads only (an Ask) has none to see. An agent the engine could not resolve counts as one that may edit.
+ */
+export const itemHasDiff = (item: Pick<ItemRecord, "workflowId" | "steps">, setup: Setup | undefined): boolean =>
+  item.steps.some((step, index) => step.agentId !== undefined && (step.doneWhen === "reviewer approves" || agentInfo(item, index, setup)?.access?.edit !== false));
+
 /** The agent of the item's step at `index`; undefined for a step Tokama runs itself (checks). */
 export function agentInfo(item: Pick<ItemRecord, "workflowId" | "steps">, index: number, setup: Setup | undefined): AgentInfo | undefined {
   const step = item.steps[index];
