@@ -244,10 +244,10 @@ describe("Settings > Agents: AI tool and model", () => {
     const heading = fields.findIndex((text) => text.startsWith("What this agent may do"));
     expect(fields[heading]).toBe("What this agent may doTokama’s rules for this agent. Your AI CLI setup (Settings › AI CLIs) does not change them.");
     expect(fields[heading + 1]?.startsWith("Files")).toBe(true);
-    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false], ["Your Codex CLI servers and the repo’s", "true", "On", false]]);
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false], [CODEX_SERVERS, "true", "On", false]]);
     await click($$(".agent-row").find((row) => row.textContent?.includes("Reviewer")));
     expect($$(".agent-field").find((field) => field.textContent?.startsWith("Files"))?.textContent).toContain("Read-only");
-    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "false", "Off", false], ["Your Codex CLI servers and the repo’s", "true", "On", false]]);
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "false", "Off", false], [CODEX_SERVERS, "true", "On", false]]);
   });
 
   it("turns both lists off for an agent a repo shares, and names the file to change", async () => {
@@ -301,7 +301,8 @@ describe("Settings > Agents: AI tool and model", () => {
   });
 });
 
-const CLAUDE_SERVERS = "Your Claude Code servers and the repo’s";
+const CLAUDE_SERVERS = "Your Claude Code servers. A repo’s own servers only when you started them for that repo.";
+const CODEX_SERVERS = "Your Codex CLI servers. A repo’s own servers only when you started them for that repo.";
 
 describe("Settings > Agents: MCP servers", () => {
   const saved = () => ({ ok: true, data: { source: "agents/builder.md" } }) as const;
@@ -395,7 +396,7 @@ describe("Settings > Agents: Shell and Web", () => {
   it("locks the Shell switch On for a Codex CLI agent, says why, and keeps Web working", async () => {
     const fake = await open({ agents: list(agent("builder", "Builder", { cliId: "codex-cli", model: "gpt-5-codex" })), command: saved });
     // A Codex CLI agent always has a shell, so its MCP switch always works.
-    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false], ["Your Codex CLI servers and the repo’s", "true", "On", false]]);
+    expect(switches()).toEqual([["Runs commands with your access", "true", "On", true], ["Searches and opens web pages", "true", "On", false], [CODEX_SERVERS, "true", "On", false]]);
     expect(detail()).toContain("Codex CLI can’t turn its shell off yet");
     expect($(".agent-limit-warn")).toBeNull();
     await click(shellSwitch());

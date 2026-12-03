@@ -715,3 +715,54 @@ describe("a findings item that was asked a follow-up", () => {
     expect(text).toContain("Next step: Revert the deploy.");
   });
 });
+
+describe("Repo MCP servers not started", () => {
+  const skipping = (...attempts: string[][]) => ({ ...plan, attempts: attempts.map((names, index) => attempt({ attempt: index + 1, ...(names.length > 0 && { repoServersSkipped: names }) })) });
+  const noteOf = (record: ItemRecord, repos = setup) => resultView(record, repos).rows.find((row) => row.key === "sent")?.notes?.[0];
+
+  it("counts the different names over all attempts and steps, not a sum per attempt", () => {
+    const note = noteOf(item([skipping(["sql", "logs"], ["sql"], []), { ...review, attempts: [attempt({ repoServersSkipped: ["logs", "metrics"] })] }]));
+    expect(note?.text).toBe("Repo MCP servers not started (3)");
+    expect(note?.names).toEqual(["sql", "logs", "metrics"]);
+    expect(note?.mark).toMatchObject({ symbol: "–", word: "not started", tone: "muted" });
+  });
+
+  it("is a grey note under the Sent out row, after the points, and not a warning", () => {
+    const row = resultView(item([skipping(["sql", "logs"])]), setup).rows.find((entry) => entry.key === "sent")!;
+    expect(row.mark?.symbol).toBe("↗");
+    expect(row.points).toBeUndefined();
+    expect(row.notes).toHaveLength(1);
+    expect(row.notes?.[0]?.mark.tone).not.toBe("warn");
+  });
+
+  it("says one server in the same words, and its hint is about one server", () => {
+    const note = noteOf(item([skipping(["sql"])]));
+    expect(note?.text).toBe("Repo MCP servers not started (1)");
+    expect(note?.hint).toBe("orders-api defines 1 MCP server that no step started. It is switched off for this repo, or changed since you turned them on. Your own MCP servers were not affected.");
+    expect(noteOf(item([skipping(["sql", "logs"])]))?.hint).toContain("defines 2 MCP servers that no step started. They are switched off");
+  });
+
+  it("links to Edit repo of the item's repo while it is in the setup, and says no more when the repo was removed", () => {
+    expect(noteOf(item([skipping(["sql"])]))?.repoId).toBe("orders-api");
+    const removed = noteOf(item([skipping(["sql"])]), { ...setup, repos: [] });
+    expect(removed?.text).toBe("Repo MCP servers not started (1)");
+    expect(removed?.repoId).toBeUndefined();
+  });
+
+  it("has no note when no attempt left a server out: the switch was on with all approved, the agent's MCP was off, or no repo defines one", () => {
+    expect(noteOf(item([skipping([], [])]))).toBeUndefined();
+    expect(noteOf(item([plan, build, checks, review]))).toBeUndefined();
+  });
+
+  it("has no note on a local step, which starts no MCP server and says nothing was sent", () => {
+    const local = { ...build, attempts: [attempt({ repoServersSkipped: ["sql"] })] };
+    const row = resultView(item([local]), setup).rows.find((entry) => entry.key === "sent")!;
+    expect(row.text).toBe("Nothing: local only");
+    expect(row.notes).toBeUndefined();
+  });
+
+  it("keeps the point on an item that failed", () => {
+    const failed = item([skipping(["sql"])], { state: "failed", outcome: undefined });
+    expect(noteOf(failed)?.text).toBe("Repo MCP servers not started (1)");
+  });
+});

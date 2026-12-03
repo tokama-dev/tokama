@@ -460,6 +460,9 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const editableRepo = failedSetup === undefined ? undefined : setup?.repos.find((repo) => repo.id === item?.repoIds[0] && repo.sample !== true && repo.setup === failedSetup.command);
   // "Add checks in Settings › Repos" opens the same dialog on the item's repo; a sample repo has none to edit.
   const checkedRepo = setup?.repos.find((repo) => repo.id === item?.repoIds[0] && repo.sample !== true);
+  // "Edit repo" on the "Repo MCP servers not started" point opens the dialog on that repo's MCP switch. A sample repo opens too, so the dialog can be tried; the engine refuses its Save.
+  const [editingMcpOf, setEditingMcpOf] = useState<string | undefined>(undefined);
+  const mcpRepo = editingMcpOf === undefined ? undefined : setup?.repos.find((repo) => repo.id === editingMcpOf);
   // The card of a question that offers Stop has its own Stop button; the action row's would be a second one.
   const cardHasStop = item?.state === "needs_you" && item.decision !== undefined && cardOffersStop(item.decision);
   const changedFiles = diff?.kind === "loaded" && diff.diff.files.length + diff.diff.moreFiles > 0;
@@ -608,6 +611,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onShowFlag={showFlag}
           onOpenLog={showTab("Log")}
           onAddChecks={checkedRepo === undefined ? undefined : () => setEditingSetup("checks")}
+          onEditRepoMcp={setEditingMcpOf}
           onStartFrom={onStartFrom}
           busy={busy}
           onAskFollowUp={(question) => void send({ type: "ask_follow_up", itemId: item.id, question })}
@@ -705,6 +709,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
         </>
       )}
       {editingSetup !== undefined && checkedRepo !== undefined && <RepoDialog bridge={bridge} repo={checkedRepo} focusSetup={editingSetup === "setup"} onClose={() => setEditingSetup(undefined)} />}
+      {mcpRepo !== undefined && <RepoDialog bridge={bridge} repo={mcpRepo} focusMcp onClose={() => setEditingMcpOf(undefined)} />}
     </section>
   );
 }

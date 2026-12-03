@@ -5,6 +5,12 @@
 import { randomUUID } from "node:crypto";
 import type { AgentAccess, CliHealth, DecisionId, EvidenceNote, FlagKind } from "@tokama/core";
 import { agentTool } from "../real/clis.js";
+import { NO_REPO_MCP, type RepoMcpFound } from "../repo-mcp.js";
+
+/** The MCP servers the sample repos' files define: orders-api has two, and the switch for them is Off (nothing is stored, as for every sample repo). */
+export function sampleRepoMcp(repoId: string): RepoMcpFound {
+  return repoId === "orders-api" ? { files: [".mcp.json"], servers: { sql: "sample", logs: "sample" } } : NO_REPO_MCP;
+}
 
 /**
  * The files of the sample diffs that a flag counts, for a diff query that asks for one flag; a flag
@@ -1019,6 +1025,8 @@ function rawItems(now: number): RawItem[] {
             attempt: 1,
             result: "passed",
             checks: ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => ({ command, passed: true, exitCode: 0 })),
+            // orders-api defines two MCP servers and its switch is Off: the step started neither.
+            repoServersSkipped: ["sql", "logs"],
             said: SAID_WITH_POINTS,
           },
         ],

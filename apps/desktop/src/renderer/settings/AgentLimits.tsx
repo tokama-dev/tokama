@@ -18,7 +18,7 @@ const TEXT = {
   web: "Web",
   webSwitch: "Searches and opens web pages",
   mcp: "MCP servers",
-  mcpSwitch: (cli: string) => `Your ${cli} servers and the repo’s`,
+  mcpSwitch: (cli: string) => `Your ${cli} servers. A repo’s own servers only when you started them for that repo.`,
   mcpNeedsShell: "Needs Shell. An agent without a shell calls no MCP server.",
   mcpOff: "Steps this agent runs call no MCP server.",
   mcpEnv: "A server that reads a key from an environment variable needs that variable added in Settings › AI CLIs, under Environment and models.",

@@ -1,6 +1,6 @@
 import { type ChangeSummary, type ItemRecord, parseItemRecord, risk } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ago, ITEM_IDS, sampleChangedItems, sampleHistory, sampleItems } from "./data.js";
+import { ago, ITEM_IDS, sampleChangedItems, sampleHistory, sampleItems, sampleRepoMcp } from "./data.js";
 
 const MINUTE = 60_000;
 
@@ -142,5 +142,20 @@ describe("sample items", () => {
     expect(ago(now, 41)).toBeGreaterThan(ago(now, 180));
     expect(BASE_AGES).toContain(180 * MINUTE);
     expect(BASE_AGES).toContain(2 * MINUTE);
+  });
+});
+
+describe("the sample's repo MCP servers", () => {
+  it("has one repo that defines two servers, and none for the others", () => {
+    expect(sampleRepoMcp("orders-api")).toEqual({ files: [".mcp.json"], servers: { sql: "sample", logs: "sample" } });
+    expect(sampleRepoMcp("checkout-web")).toEqual({ files: [], servers: {} });
+  });
+
+  it("has one done item of that repo whose step started neither, and no other item that left a server out", () => {
+    const parsed = sampleItems(Date.UTC(2026, 10, 25, 12, 0, 0)).map((item) => parseItemRecord(item));
+    const left = parsed.flatMap((entry) => (entry.ok && entry.value.steps.some((step) => step.attempts?.some((attempt) => attempt.repoServersSkipped !== undefined)) ? [entry.value] : []));
+    expect(left.map((item) => item.id)).toEqual([ITEM_IDS.finished]);
+    expect(left[0]?.repoIds).toEqual(["orders-api"]);
+    expect(left[0]?.steps[0]?.attempts?.[0]?.repoServersSkipped).toEqual(["sql", "logs"]);
   });
 });

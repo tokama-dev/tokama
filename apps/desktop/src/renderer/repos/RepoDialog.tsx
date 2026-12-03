@@ -4,7 +4,7 @@
 // Under the Checks field, two helpers: Suggest with AI and Try checks (ChecksHelpers.tsx). Edit: from a repo row's menu, the repo's base branch and checks, with its id fixed, then Save.
 // The engine checks every field again and answers a refusal in plain words, shown here. Engine
 // text is rendered as React text only.
-import type { CommandInput, InitRepoResult, RepoBranchesResult, RepoSummary, SuggestRepoResult } from "@tokama/core";
+import type { CommandInput, InitRepoResult, RepoBranchesResult, RepoMcpServers, RepoSummary, SuggestRepoResult } from "@tokama/core";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { DialogFrame, Modal } from "../ui/Modal.js";
@@ -13,6 +13,7 @@ import { Button } from "../ui/Button.js";
 import { Combobox, type ComboboxGroup } from "../ui/Combobox.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { ChecksHelpersRow, SuggestInBox } from "./ChecksHelpers.js";
+import { McpField } from "./McpField.js";
 import { breaksRule, checkLines, SETUP_RULE_TEXT, setupText } from "./checks-model.js";
 import { useChecksHelpers } from "./useChecksHelpers.js";
 
@@ -103,6 +104,8 @@ export type RepoDialogProps = {
   readonly onOpenAiSuggestions?: () => void;
   /** Edit: the cursor starts in the setup command instead of the base branch (from a failed setup's "Edit the setup command…"). */
   readonly focusSetup?: boolean;
+  /** Edit: the switch for the repo's own MCP servers takes the focus, once the engine has listed them (from a result card's "Edit repo"). */
+  readonly focusMcp?: boolean;
 } & (
   | { /** The folder the picker returned: adds a repo. */ readonly path: string; readonly repo?: undefined }
   | { /** The repo to change: edits it. */ readonly repo: RepoSummary; readonly path?: undefined }
@@ -125,7 +128,7 @@ function size(bytes: number): string {
 
 const plural = (count: number, word: string) => `${count.toLocaleString("en-US")} ${word}${count === 1 ? "" : "s"}`;
 
-export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother, onOpenGetStarted, onOpenAiSuggestions, focusSetup = false }: RepoDialogProps) {
+export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother, onOpenGetStarted, onOpenAiSuggestions, focusSetup = false, focusMcp = false }: RepoDialogProps) {
   const titleId = useId();
   const editing = repo !== undefined;
   const [loaded, setLoaded] = useState<Loaded | undefined>(undefined);
@@ -140,6 +143,11 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
   const [initResult, setInitResult] = useState<InitRepoResult | undefined>(undefined);
   // Edit: the repo's branches, once the engine answers. Until then, or when it cannot, the field takes typed text only.
   const [editBranches, setEditBranches] = useState<RepoBranchesResult | undefined>(undefined);
+  // Edit: the MCP servers the repo's files define now and whether they start. Add has them in the folder's suggestion.
+  const [editMcp, setEditMcp] = useState<RepoMcpServers | undefined>(undefined);
+  // The switch as the form holds it, saved with the rest; and the new or changed servers the person chose to start too.
+  const [mcpOn, setMcpOn] = useState(false);
+  const [startToo, setStartToo] = useState<readonly string[]>([]);
   const repoId = repo?.id;
 
   useEffect(() => {
@@ -150,6 +158,14 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
       .catch(bridgeFailure)
       .then((reply) => {
         if (live && reply.ok) setEditBranches(reply.data);
+      });
+    void bridge
+      .query({ type: "repo_mcp_servers", repoId })
+      .catch(bridgeFailure)
+      .then((reply) => {
+        if (!live || !reply.ok) return;
+        setEditMcp(reply.data);
+        setMcpOn(reply.data.start);
       });
     return () => {
       live = false;
@@ -208,11 +224,23 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
   const suggestInBox = lines.length === 0 && setupCommand === "" && helpers.suggest.kind === "idle" && helpers.trial.kind === "idle";
   const helpersOffered = helpers.canTry || (helpers.loaded && helpers.availability !== undefined) || helpers.suggest.kind !== "idle" || helpers.trial.kind !== "idle";
 
+  // The MCP servers the repo's files define; the block shows only when there are some.
+  const mcp = editing ? editMcp : suggestion?.mcpServers;
+  const mcpShown = mcp !== undefined && mcp.names.length > 0;
   /** The add_repo or update_repo command for what the fields hold now. */
   const saveCommand = (): CommandInput =>
     repo !== undefined
       ? // Left out when unchanged, so a save that does not touch the setup command also works with an engine that does not know it.
-        { type: "update_repo", repoId: repo.id, baseBranch: baseBranch.trim(), checks: lines, ...(setupCommand === (repo.setup ?? "") ? {} : { setup: setupCommand }) }
+        {
+          type: "update_repo",
+          repoId: repo.id,
+          baseBranch: baseBranch.trim(),
+          checks: lines,
+          ...(setupCommand === (repo.setup ?? "") ? {} : { setup: setupCommand }),
+          // The switch counts only when it changed; "Start it too" only while the servers stay on. The engine reads the fingerprints itself.
+          ...(mcpShown && mcpOn !== mcp.start ? { startMcpServers: mcpOn } : {}),
+          ...(mcpShown && mcp.start && mcpOn && startToo.length > 0 ? { approveMcpServers: [...startToo] } : {}),
+        }
       : {
           type: "add_repo",
           path: suggestion!.path,
@@ -220,6 +248,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
           ...(baseBranch.trim() === "" ? {} : { baseBranch: baseBranch.trim() }),
           checks: lines,
           ...(setupCommand === "" ? {} : { setup: setupCommand }),
+          ...(mcpShown && mcpOn ? { startMcpServers: true } : {}),
         };
 
   const submit = async (event: FormEvent) => {
@@ -390,7 +419,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
           freeText={{ label: TEXT.useBranch }}
           footer={branchFooter}
           mono
-          autoFocus={editing && !focusSetup}
+          autoFocus={editing && !focusSetup && !focusMcp}
           onChange={setBaseBranch}
         />
       )}
@@ -614,6 +643,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
         {setupField}
         {checksField}
         {noChecks}
+        {mcpShown && <McpField info={mcp} on={mcpOn} onFlip={() => setMcpOn((on) => !on)} startToo={startToo} onStartToo={setStartToo} focus={editing && focusMcp} />}
         {error !== undefined && <Problem text={error} alert />}
       </>
     );

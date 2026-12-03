@@ -271,7 +271,7 @@ describe("repo commands", () => {
       expect(readFileSync(join(home, "repos.yaml"), "utf8")).toBe(before);
     });
 
-    it("lists at most 20 names and counts the rest; an unknown repo is not found; a sample repo defines none; a CLI that fails adds nothing", async () => {
+    it("lists at most 20 names and counts the rest; an unknown repo is not found; a sample repo answers from the sample data; a CLI that fails adds nothing", async () => {
       const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`server${String(i).padStart(2, "0")}`, hash("a")]));
       const broken = { kind: "ai-cli", id: "codex-cli", repoMcpServers: async () => Promise.reject(new Error("boom")) } as unknown as AiCliAdapter;
       const { root, client } = await setUp({ repoMcpAdapters: [fake(".mcp.json", many), broken] });
@@ -280,7 +280,9 @@ describe("repo commands", () => {
       expect(answer.names).toHaveLength(20);
       expect(answer).toMatchObject({ more: 5, files: [".mcp.json"], start: true });
       expect(await client.query({ type: "repo_mcp_servers", repoId: "nope" })).toMatchObject({ ok: false, error: { code: "not_found" } });
-      expect(await answerOf(client, "orders-api")).toEqual({ names: [], more: 0, files: [], start: false, changed: [] });
+      // The sample data says orders-api defines two servers, with the switch off; the other sample repos define none.
+      expect(await answerOf(client, "orders-api")).toEqual({ names: ["sql", "logs"], more: 0, files: [".mcp.json"], start: false, changed: [] });
+      expect(await answerOf(client, "checkout-web")).toEqual({ names: [], more: 0, files: [], start: false, changed: [] });
     });
 
     it("asks no AI CLI in sample mode by default", async () => {

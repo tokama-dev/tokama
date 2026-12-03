@@ -144,6 +144,24 @@
   font-size: var(--text-sm);
 }
 
+/* The MCP servers block: a label that is no <label> (its control is a switch), the line that names the servers, and the point for the ones that changed. */
+.repo-field .rd-label {
+  color: var(--text-2);
+}
+
+.rd-mcp-line {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.rd-mcp-point {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-6);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
 .rd-suggested,
 .rd-pass {
   color: var(--pass);

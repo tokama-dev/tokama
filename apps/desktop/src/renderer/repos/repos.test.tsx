@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { App } from "../App.js";
+import { RepoDialog } from "./RepoDialog.js";
 import { CONNECTED, fakeBridge, type Reply } from "../testing/bridge.js";
 import { needsYouCount } from "../model.js";
 import { items, NOW, setup } from "../testing/sample.js";
@@ -45,7 +46,7 @@ const SUGGESTION = {
   problem: null,
 };
 
-async function mountWith(options: { suggestion?: Reply; repoBranches?: Reply; picked?: string | null; commandReply?: (command: { type: string }) => Reply; setup?: () => Reply | undefined } = {}) {
+async function mountWith(options: { suggestion?: Reply; repoBranches?: Reply; repoMcp?: Reply; picked?: string | null; commandReply?: (command: { type: string }) => Reply; setup?: () => Reply | undefined } = {}) {
   const fake = fakeBridge(CONNECTED, {
     pickFolder: async () => (options.picked === undefined ? FOLDER : options.picked),
     reply: (query) =>
@@ -53,9 +54,11 @@ async function mountWith(options: { suggestion?: Reply; repoBranches?: Reply; pi
         ? (options.suggestion ?? { ok: true, data: SUGGESTION })
         : query.type === "repo_branches"
           ? options.repoBranches
-          : query.type === "setup"
-            ? options.setup?.()
-            : undefined,
+          : query.type === "repo_mcp_servers"
+            ? options.repoMcp
+            : query.type === "setup"
+              ? options.setup?.()
+              : undefined,
     commandReply: options.commandReply ?? (() => ({ ok: true, data: null })),
   });
   await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={NOW} />));
@@ -616,5 +619,165 @@ describe("repo row menu", () => {
     await click(menuItem("Remove…"));
     await click(buttonByText("Remove repo"));
     expect($('[role="alert"]')?.textContent).toBe("✕ Could not remove it: No repo has the id 'orders-api'.");
+  });
+});
+
+describe("the repo's own MCP servers", () => {
+  const MCP = { names: ["sql", "logs"], more: 0, files: [".mcp.json"], start: false, changed: [] as string[] };
+  const withMcp = (mcpServers: object): Reply => ({ ok: true, data: { ...SUGGESTION, mcpServers } });
+  const block = () => $(".rd-mcp");
+  const line = () => block()?.querySelector(".rd-mcp-line")?.textContent;
+  const mcpSwitch = () => block()?.querySelector<HTMLButtonElement>("[role=switch]");
+
+  it("shows no block for a repo that defines no server", async () => {
+    await mountWith({ suggestion: withMcp({ names: [], more: 0, files: [], start: false, changed: [] }) });
+    await click(buttonByText("+ Add repo"));
+    expect(field("Id")).not.toBeNull();
+    expect(block()).toBeNull();
+    expect($("dialog.modal")?.textContent).not.toContain("MCP");
+  });
+
+  it("names the servers and the file in Add repo, with the switch Off, and adds without starting them", async () => {
+    const fake = await mountWith({ suggestion: withMcp(MCP) });
+    await click(buttonByText("+ Add repo"));
+    expect(block()?.getAttribute("role")).toBe("group");
+    expect(block()?.querySelector(".rd-label")?.textContent).toBe("MCP servers");
+    expect(line()).toBe("This repo defines 2 MCP servers: sql, logs · in .mcp.json");
+    expect(mcpSwitch()?.getAttribute("aria-checked")).toBe("false");
+    expect(mcpSwitch()?.textContent).toContain("Off");
+    expect(block()?.textContent).toContain("Start them for this repo");
+    expect(block()?.textContent).toContain("Off: steps in this repo start only your own MCP servers.");
+    await click(buttonByText("Add repo"));
+    expect(fake.command).toHaveBeenCalledWith({ type: "add_repo", path: FOLDER, id: "billing-api", baseBranch: "main", checks: ["pnpm test", "pnpm lint"] });
+  });
+
+  it("sends the choice with Add repo only when the switch is turned on, and says what On means", async () => {
+    const fake = await mountWith({ suggestion: withMcp(MCP) });
+    await click(buttonByText("+ Add repo"));
+    await click(mcpSwitch());
+    expect(mcpSwitch()?.getAttribute("aria-checked")).toBe("true");
+    expect(block()?.textContent).toContain("On: a step in this repo also starts these servers, when its agent has MCP servers on (Settings › Agents).");
+    // Nothing is sent until Add repo.
+    expect(fake.command).not.toHaveBeenCalled();
+    await click(buttonByText("Add repo"));
+    expect(fake.command).toHaveBeenCalledWith({ type: "add_repo", path: FOLDER, id: "billing-api", baseBranch: "main", checks: ["pnpm test", "pnpm lint"], startMcpServers: true });
+  });
+
+  it("says 1 MCP server and Start it, names only four of many, and names both files", async () => {
+    await mountWith({ suggestion: withMcp({ ...MCP, names: ["sql"] }) });
+    await click(buttonByText("+ Add repo"));
+    expect(line()).toBe("This repo defines 1 MCP server: sql · in .mcp.json");
+    expect(block()?.textContent).toContain("Start it for this repo");
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await mountWith({ suggestion: withMcp({ names: ["sql", "logs", "metrics", "tickets", "search"], more: 4, files: [".mcp.json", ".codex/config.toml"], start: false, changed: [] }) });
+    await click(buttonByText("+ Add repo"));
+    expect(line()).toBe("This repo defines 9 MCP servers: sql, logs, metrics, tickets and 5 more · in .mcp.json and .codex/config.toml");
+  });
+
+  it("shows a name as text, cut after 24 characters with the whole name on hover and for a screen reader", async () => {
+    await mountWith({ suggestion: withMcp({ ...MCP, names: ["orders-reporting-warehouse-sync", "<b>logs</b>", "x".repeat(24)] }) });
+    await click(buttonByText("+ Add repo"));
+    const [cut, markup, exact] = [...block()!.querySelectorAll<HTMLElement>(".rd-mcp-line .mono")].slice(0, 3);
+    expect(cut?.title).toBe("orders-reporting-warehouse-sync");
+    expect(cut?.querySelector("[aria-hidden]")?.textContent).toBe("orders-reporting-warehou…");
+    expect(cut?.querySelector(".visually-hidden")?.textContent).toBe("orders-reporting-warehouse-sync");
+    expect(markup?.textContent).toBe("<b>logs</b>");
+    expect(exact?.textContent).toBe("x".repeat(24));
+    expect(exact?.title).toBe("");
+    expect(block()?.querySelector("b")).toBeNull();
+  });
+
+  it("keeps the block off when the engine cannot list the servers of an added repo", async () => {
+    const fake = await mountWith({ repoMcp: { ok: false, error: { code: "not_implemented", message: "repo_mcp_servers" } } });
+    await click($('button[aria-label="Actions for orders-api"]'));
+    await click(menuItem("Edit…"));
+    expect(fake.query).toHaveBeenCalledWith({ type: "repo_mcp_servers", repoId: "orders-api" });
+    expect(block()).toBeNull();
+    await click(buttonByText("Save"));
+    expect(fake.command).toHaveBeenCalledWith({ type: "update_repo", repoId: "orders-api", baseBranch: setup.repos.find((repo) => repo.id === "orders-api")!.baseBranch, checks: setup.repos.find((repo) => repo.id === "orders-api")!.checks });
+  });
+
+  describe("in Edit repo", () => {
+    const openEdit = async () => {
+      await click($('button[aria-label="Actions for orders-api"]'));
+      await click(menuItem("Edit…"));
+    };
+    const saved = (extra: object) => {
+      const orders = setup.repos.find((repo) => repo.id === "orders-api")!;
+      return { type: "update_repo", repoId: "orders-api", baseBranch: orders.baseBranch, checks: orders.checks, ...extra };
+    };
+
+    it("reads the servers and the switch of the repo, and a save that leaves the switch alone sends no choice", async () => {
+      const fake = await mountWith({ repoMcp: { ok: true, data: { ...MCP, start: true } } });
+      await openEdit();
+      expect(line()).toBe("This repo defines 2 MCP servers: sql, logs · in .mcp.json");
+      expect(mcpSwitch()?.getAttribute("aria-checked")).toBe("true");
+      expect(block()?.querySelector(".rd-mcp-point")).toBeNull();
+      await click(buttonByText("Save"));
+      expect(fake.command).toHaveBeenCalledWith(saved({}));
+    });
+
+    it("turns the servers on and off with the form: the choice is sent with Save and never before", async () => {
+      const fake = await mountWith({ repoMcp: { ok: true, data: MCP } });
+      await openEdit();
+      expect(mcpSwitch()?.getAttribute("aria-checked")).toBe("false");
+      await click(mcpSwitch());
+      expect(fake.command).not.toHaveBeenCalled();
+      await click(buttonByText("Save"));
+      expect(fake.command).toHaveBeenCalledWith(saved({ startMcpServers: true }));
+    });
+
+    it("sends Off when the servers were on", async () => {
+      const fake = await mountWith({ repoMcp: { ok: true, data: { ...MCP, start: true } } });
+      await openEdit();
+      await click(mcpSwitch());
+      await click(buttonByText("Save"));
+      expect(fake.command).toHaveBeenCalledWith(saved({ startMcpServers: false }));
+    });
+
+    it("says which servers are new or changed since the switch was turned on, and starts one only after Start it too and Save", async () => {
+      const fake = await mountWith({ repoMcp: { ok: true, data: { names: ["sql", "logs", "metrics"], more: 0, files: [".mcp.json"], start: true, changed: ["metrics"] } } });
+      await openEdit();
+      const point = () => block()?.querySelector(".rd-mcp-point")?.textContent;
+      expect(point()).toBe("!warning New or changed since you turned this on: metrics · not started · Start it too");
+      expect(block()?.textContent).toContain("On for sql and logs. Save after “Start it too” to start metrics as well.");
+      await click([...block()!.querySelectorAll("button")].find((button) => button.textContent === "Start it too"));
+      expect(point()).toBe("Will start when you save: metrics");
+      expect(fake.command).not.toHaveBeenCalled();
+      await click(buttonByText("Save"));
+      expect(fake.command).toHaveBeenCalledWith(saved({ approveMcpServers: ["metrics"] }));
+    });
+
+    it("drops the new-or-changed point and the approval when the switch is turned off", async () => {
+      const fake = await mountWith({ repoMcp: { ok: true, data: { names: ["sql", "metrics"], more: 0, files: [".mcp.json"], start: true, changed: ["metrics"] } } });
+      await openEdit();
+      await click([...block()!.querySelectorAll("button")].find((button) => button.textContent === "Start it too"));
+      await click(mcpSwitch());
+      expect(block()?.querySelector(".rd-mcp-point")).toBeNull();
+      await click(buttonByText("Save"));
+      expect(fake.command).toHaveBeenCalledWith(saved({ startMcpServers: false }));
+    });
+
+    it("shows no new-or-changed point while the switch is Off, and says Start them too for several", async () => {
+      await mountWith({ repoMcp: { ok: true, data: { ...MCP, changed: ["sql"] } } });
+      await openEdit();
+      expect(block()?.querySelector(".rd-mcp-point")).toBeNull();
+
+      await click(buttonByText("Cancel"));
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await mountWith({ repoMcp: { ok: true, data: { names: ["sql", "logs", "metrics"], more: 0, files: [".mcp.json"], start: true, changed: ["logs", "metrics"] } } });
+      await openEdit();
+      expect(block()?.querySelector(".rd-mcp-point")?.textContent).toBe("!warning New or changed since you turned this on: logs, metrics · not started · Start them too");
+    });
+
+    it("takes the focus to the switch when the dialog is opened from a result card", async () => {
+      const fake = fakeBridge(CONNECTED, { reply: (query) => (query.type === "repo_mcp_servers" ? { ok: true, data: MCP } : undefined) });
+      const orders = setup.repos.find((repo) => repo.id === "orders-api")!;
+      await act(async () => root.render(<RepoDialog bridge={fake.bridge} repo={orders} focusMcp onClose={() => undefined} />));
+      expect(document.activeElement).toBe(mcpSwitch());
+    });
   });
 });
