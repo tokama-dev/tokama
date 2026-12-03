@@ -54,6 +54,8 @@ flow("ending without a change stops the item: grey ■, nothing changed, never d
 flow("the item that ended after nothing changed keeps what the agent said and starts new work from it", async ({ page, resize }) => {
   await resize(1440, 1000);
   await segment(page, "All").click();
+  // The sample's stopped item is under an hour old: just after midnight it ended yesterday, out of Today.
+  await page.locator(".range").selectOption("30d");
   await openRow(page, ENDED);
   const result = drawer(page).locator(".result-card");
   await result.waitFor();

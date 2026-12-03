@@ -7,18 +7,23 @@ import { flow, group, HISTORY_ITEMS, segment } from "./harness.js";
 
 const countOf = async (page: Page, label: string) => Number((await segment(page, label).locator(".segment-count").textContent()) ?? "NaN");
 const finishedCount = async (page: Page) => (await countOf(page, "Done")) + (await countOf(page, "Failed"));
-/** The sample's one stopped item ("Why are customer names cut at 40 characters?"), created 40 minutes before the engine started. */
-const SAMPLE_STOPPED = "item_1a2b3c4d-001b-4a1b-8c1d-00000000001b";
+/** The sample's stopped items, each ended 35, 45 and 55 minutes before the engine started: the Ask over three repos, the unanswered question, the change that changed nothing. */
+const SAMPLE_STOPPED = ["item_1a2b3c4d-001b-4a1b-8c1d-00000000001b", "item_1a2b3c4d-001e-4a1b-8c1d-00000000001e", "item_1a2b3c4d-0020-4a1b-8c1d-000000000020"];
 /** Stopped items of the history: every 11th of its 200 runs that is not every 7th, all created on earlier days. */
 const HISTORY_STOPPED = 16;
-/** 1 when the sample's stopped item was created before local midnight (in the first 40 minutes of a day), else 0; from its raw creation time, not from the engine's counts. */
+/** How many of the sample's stopped items ended before local midnight (in the first hour of a day); from their raw end times, not from the engine's counts. */
 const sampleStoppedBeforeToday = (page: Page): Promise<number> =>
-  page.evaluate(async (itemId) => {
-    const reply = await (globalThis as unknown as { tokama: TokamaBridge }).tokama.query({ type: "item", itemId });
-    if (!reply.ok) throw new Error(reply.error.message);
+  page.evaluate(async (itemIds) => {
     const midnight = new Date();
     midnight.setHours(0, 0, 0, 0);
-    return reply.data.item.createdAt < midnight.getTime() ? 1 : 0;
+    let before = 0;
+    for (const itemId of itemIds) {
+      const reply = await (globalThis as unknown as { tokama: TokamaBridge }).tokama.query({ type: "item", itemId });
+      if (!reply.ok) throw new Error(reply.error.message);
+      const { outcome, createdAt } = reply.data.item;
+      if ((outcome?.at ?? createdAt) < midnight.getTime()) before += 1;
+    }
+    return before;
   }, SAMPLE_STOPPED);
 
 flow(
@@ -74,8 +79,8 @@ flow(
     await hint.waitFor();
     expect(await hint.textContent()).toMatch(/^\d+ hidden$/);
     // Stopped runs have no tab count of their own, and the hint counts them too: what Done and Failed gain, plus the
-    // stopped ones created before today: the history's 16, plus the sample's one stopped item, which is only 40 minutes
-    // old and so falls before today in the first 40 minutes after local midnight.
+    // stopped ones that ended before today: the history's 16, plus the sample's stopped items, which are under an hour
+    // old and so fall before today in the first hour after local midnight.
     expect(Number.parseInt((await hint.textContent()) ?? "", 10)).toBe(all - today + HISTORY_STOPPED + (await sampleStoppedBeforeToday(page)));
     await screenshot("range-hidden-hint");
 
