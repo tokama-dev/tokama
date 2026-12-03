@@ -135,7 +135,7 @@ export const ITEM_IDS = {
   /** A done Plan and build task whose Build ran three times and Review twice: the card sums up the whole item, and the attempts show how it got there. */
   wholeItem: "item_1a2b3c4d-001c-4a1b-8c1d-00000000001c",
   /** A done Plan and build task with a note of yours that the Builder and the Reviewer both say was kept, with real places: its risk is low. */
-  noteKept: "item_1a2b3c4d-0023-4a1b-8c1d-000000000023",
+  noteKept: "item_1a2b3c4d-0025-4a1b-8c1d-000000000025",
   /** A done Plan and build task with a note of yours that the Builder says was not kept and the Reviewer says was kept: its risk is high. */
   noteNotKept: "item_1a2b3c4d-0024-4a1b-8c1d-000000000024",
 } as const;
@@ -851,7 +851,7 @@ function notedItem(
  */
 function notedItems(now: number): RawItem[] {
   return [
-    notedItem(now, 17, ITEM_IDS.noteKept, 270, {
+    notedItem(now, 18, ITEM_IDS.noteKept, 270, {
       title: "Add a currency column to the orders CSV export",
       text: "Add a currency column to the orders CSV export in orders-api.",
       note: "Change only the orders CSV export. Leave the JSON export as it is.",
@@ -861,7 +861,7 @@ function notedItems(now: number): RawItem[] {
       change: { files: 3, added: 30, removed: 12, touches: [{ kind: "tests_added", files: 1 }] },
       risk: { level: "low", reasons: ["small_checked_reviewed"] },
     }),
-    notedItem(now, 18, ITEM_IDS.noteNotKept, 300, {
+    notedItem(now, 19, ITEM_IDS.noteNotKept, 300, {
       title: "Include tax in the receipt total",
       text: "Include tax in the receipt total in orders-api.",
       note: "Change only the receipt total. Leave the CSV export as it is.",
