@@ -369,10 +369,16 @@ type Next =
   | { readonly kind: "back"; readonly stepId: StepId }
   | { readonly kind: "finish" }
   /** `removeUnused`: the item ended on an answer with no change, so its worktree goes when it still holds none. */
-  | { readonly kind: "end"; readonly outcome: ItemOutcome; readonly detail: string; readonly removeUnused?: true }
+  /** `said`: the words of the open attempt, kept on it when the item ends. */
+  | { readonly kind: "end"; readonly outcome: ItemOutcome; readonly detail: string; readonly removeUnused?: true; readonly said?: Said }
   | { readonly kind: "wait" };
 
 const WAIT: Next = { kind: "wait" };
+
+/** A stop returned by the checks keeps the words of the attempt that ran them; any other next step is unchanged. */
+function withWords(next: Next, said: Said | undefined): Next {
+  return next.kind === "end" && said !== undefined ? { ...next, said } : next;
+}
 
 interface Live {
   chain: Promise<void>;
@@ -838,12 +844,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     };
   };
 
-  const endItem = (itemId: ItemId, outcome: ItemOutcome, text: string): void => {
+  /** `said`: the words of the attempt that ends with the item, so its card still shows them. */
+  const endItem = (itemId: ItemId, outcome: ItemOutcome, text: string, said?: Said): void => {
     const item = store.get(itemId);
     if (item === undefined || item.outcome !== undefined) return;
     const open = openAttempt(item);
     append(itemId, [
-      ...(open === undefined ? [] : [attemptEnded(open.step.id, open.attempt.attempt, outcome === "stopped" ? "stopped" : "failed", { detail: text })]),
+      ...(open === undefined ? [] : [attemptEnded(open.step.id, open.attempt.attempt, outcome === "stopped" ? "stopped" : "failed", { detail: text, said })]),
       { type: "item_ended", outcome, detail: detail(text) },
     ]);
   };
@@ -1286,12 +1293,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * branch moved off its base commit. Git config and hooks may change during the item: Finish
    * lists those changes. The pointer is read before the loop stages, reads or commits in the worktree.
    */
-  const intact = async (ctx: Context, worktree: Worktree, options: { branchMayMove?: boolean } = {}): Promise<Next | undefined> => {
+  const intact = async (ctx: Context, worktree: Worktree, options: { branchMayMove?: boolean; afterChecks?: readonly string[] } = {}): Promise<Next | undefined> => {
     const stop = (text: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${text}` });
-    if (!(await pointsHome(git, ctx.repo.path, worktree.path))) return stop("the worktree's .git file no longer points to this repo.");
+    // After the checks the stop names them: one of those commands did it.
+    const during = options.afterChecks === undefined || options.afterChecks.length === 0 ? "" : ` while Tokama ran its checks (${options.afterChecks.join(", ")})`;
+    if (!(await pointsHome(git, ctx.repo.path, worktree.path))) return stop(`the worktree's .git file no longer points to this repo${during}.`);
     if (options.branchMayMove !== true) {
       const tip = await git.revParse(worktree.path, `refs/heads/${worktree.branch}`);
-      if (!tip.ok || tip.value !== worktree.baseCommit) return stop(`the item branch ${worktree.branch} moved off its base commit.`);
+      if (!tip.ok || tip.value !== worktree.baseCommit) return stop(during === "" ? `the item branch ${worktree.branch} moved off its base commit.` : `the item branch ${worktree.branch} moved${during}.`);
     }
     return undefined;
   };
@@ -2224,7 +2233,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     let checkedTree: string | undefined;
     if (commands.length > 0 && staged.value !== baseTree.value && own?.checks.length === 0 && !checkedOn(item, staged.value, commands)) {
       const ran = await runChecks(ctx, step.id, attempt, signal, commands, true);
-      if ("next" in ran) return ran.next;
+      if ("next" in ran) return withWords(ran.next, said(false, false));
       // A failed setup runs no check; the question still comes, and says so.
       if (!("setupFailed" in ran)) {
         if (ran.failures.length > 0) writeItemFile(item.id, `${attemptDir(step.id, attempt)}/feedback.txt`, failureText(ran.failures).slice(-FEEDBACK_MAX_BYTES));
@@ -2382,7 +2391,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (!passed) failures.push(result);
     }
     // A check that moved the `.git` pointer or the item branch stops the item, pass or fail.
-    const gate = await intact(ctx, worktree);
+    const gate = await intact(ctx, worktree, { afterChecks: commands });
     if (gate !== undefined) return stop(gate);
     const checkRefs = await refsMoved(item, stepId, attempt);
     if (checkRefs !== undefined) return stop(checkRefs);
@@ -2392,7 +2401,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const runChecksOf = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, said: Said | undefined): Promise<Next> => {
     const { item } = ctx;
     const ran = await runChecks(ctx, stepId, attempt, signal, checkCommands(ctx, stepDef(ctx.workflow, stepId)));
-    if ("next" in ran) return ran.next;
+    if ("next" in ran) return withWords(ran.next, said);
     if ("setupFailed" in ran) return askAfterSetupFailed(ctx, stepId, ran.setupFailed);
     if (ran.failures.length === 0) return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { tree: ran.tree, said })]);
     // Scrubbed before the feedback is cut to its last part, so a cut inside a secret cannot leave the rest of it.
@@ -2622,7 +2631,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const item = store.get(itemId);
     if (item === undefined || item.outcome !== undefined || item.deleted || signal.aborted) return WAIT;
     if (next.kind === "end") {
-      endItem(itemId, next.outcome, next.detail);
+      endItem(itemId, next.outcome, next.detail, next.said);
       if (next.removeUnused === true) await removeUnusedWorktree(itemId);
       return WAIT;
     }

@@ -532,6 +532,14 @@ describe("an item that did not finish", () => {
     expect(view.words).toBeUndefined();
   });
 
+  it("warns on the Checked row, not a tick, when every check passed and the attempt still failed because a check moved the branch", () => {
+    const detail = "Stopped: the item branch tokama/59958846 moved while Tokama ran its checks (node --test).";
+    const ran = attempt({ result: "failed", checks: [check("node --test", true)], detail, said: said({ headline: "Added the list; a full run would commit." }) });
+    const view = resultView(item([{ ...build, state: "stopped", attempts: [ran] }], { state: "failed", outcome: { kind: "failed", detail } }), setup);
+    expect(view.words).toMatchObject({ kind: "said", headline: "Added the list; a full run would commit." });
+    expect(view.rows.find((row) => row.key === "checked")).toMatchObject({ mark: { symbol: "!" }, text: "a check moved the branch · 1 of 1 check command passed", detail: "node --test" });
+  });
+
   it("says Not checked, with a ! and the number of checks, while the item waits on a setup that failed before them", () => {
     const waiting = item([plan, build, { ...checks, state: "needs_you", attempts: [attempt({ result: undefined, checks: [], setup: { command: "pnpm install", passed: false, exitCode: 1 } })] }], {
       state: "needs_you",
