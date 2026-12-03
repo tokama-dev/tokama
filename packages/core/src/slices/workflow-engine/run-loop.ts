@@ -265,6 +265,8 @@ export interface RunLoop {
   finishItem(itemId: ItemId, action: FinishAction, approver?: string): Promise<Result<null, CommandError>>;
   /** After a Finish action was refused for changed git config or hooks: the engineer made them. */
   acceptGitChanges(itemId: ItemId): Promise<Result<null, CommandError>>;
+  /** Reads the state of the item's pull request from the code host and records a change; silent when gh cannot answer. */
+  refreshPullRequest(itemId: ItemId): Promise<Result<null, CommandError>>;
   /** Settles when the item's loop waits for the engineer or has ended, and its finish action has ended. */
   settled(itemId: ItemId): Promise<void>;
   /**
@@ -493,6 +495,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     store,
     git,
     aroundRefs: refLedger.around,
+    clock,
+    ...(deps.localOnly === true && { localOnly: true }),
+    ...(deps.repoLocalOnly !== undefined && { repoLocalOnly: deps.repoLocalOnly }),
     runner: deps.runner,
     repo: deps.repo,
     ...(deps.log !== undefined && { log: deps.log }),
@@ -3098,6 +3103,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       await ready;
       if (noCommands) return closed();
       return finisher.acceptGitChanges(itemId);
+    },
+
+    async refreshPullRequest(itemId) {
+      await ready;
+      if (noCommands) return closed();
+      return finisher.refreshPullRequest(itemId);
     },
 
     async stopItem(itemId) {

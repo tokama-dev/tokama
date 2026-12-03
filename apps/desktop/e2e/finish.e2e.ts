@@ -20,7 +20,7 @@ import {
 } from "@tokama/core";
 import type { Locator } from "playwright-core";
 import { expect } from "vitest";
-import { drawer, flow, openRow, row, segment } from "./harness.js";
+import { drawer, flow, openRow, row, segment, sidebarRow } from "./harness.js";
 
 const SAMPLE_DONE = "Fix the null check in cart totals";
 
@@ -76,6 +76,36 @@ flow("opens a pull request for a done item from the row's menu, then removes its
   await ended.getByRole("button", { name: "Remove worktree" }).click();
   await ended.getByRole("group", { name: "Discard this work?" }).getByRole("button", { name: "Discard" }).click();
   await expect.poll(() => ended.innerText(), { message: "the worktree removed" }).toContain("Worktree and branch removed");
+});
+
+const MERGED_PR = "Add the missing index on order_items";
+
+flow("shows a pull request that was merged on the code host as PR #131 merged, with its mark, in the row and in the drawer", async ({ page, screenshot }) => {
+  await segment(page, "Done").click();
+  await page.locator(".range").selectOption("30d");
+  expect((await row(page, MERGED_PR).innerText()).replace(/\s+/g, " ")).toContain("PR #131 merged");
+  await openRow(page, MERGED_PR);
+  const ended = drawer(page).locator(".finish-ended");
+  await ended.waitFor();
+  expect(await ended.innerText()).toContain("PR #131 merged");
+  expect(await ended.locator(".mark").first().innerText()).toBe("✓");
+  expect(await drawer(page).locator(".drawer-state").innerText()).toContain("PR merged");
+  // The state read that the drawer sends when it opens ends quietly: no notice, and the state stays.
+  expect(await drawer(page).locator(".drawer-notice").count()).toBe(0);
+  await screenshot("finish-5-pr-merged");
+});
+
+flow("shows a pull request that was merged on the code host as PR #131 merged on the board card", async ({ page, screenshot }) => {
+  // The board exists only in a workflow's view, and Done at the 30 days range keeps the item in view at any time of day.
+  await sidebarRow(page, "Quick change").click();
+  await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
+  await page.locator(".columns").waitFor();
+  await segment(page, "Done").click();
+  await page.locator(".range").selectOption("30d");
+  const card = page.locator(".card", { has: page.locator(".card-title", { hasText: MERGED_PR }) });
+  await card.waitFor();
+  expect(await card.locator(".card-line").innerText()).toBe("✓ PR #131 merged");
+  await screenshot("finish-6-pr-merged-card");
 });
 
 /** The Diff tab's two header lines, spaces folded. */

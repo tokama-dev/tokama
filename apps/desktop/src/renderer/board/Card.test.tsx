@@ -84,9 +84,14 @@ describe("Card line", () => {
     expect(line(done({ finish: { worktreeRemoved: false, failed: { action: "merge", detail: "dirty", reason: "dirty_checkout" } } }))).toBe("checks 1/1");
   });
 
-  it("goes back to the engine's line once the item is merged, has a pull request or is discarded", () => {
+  it("goes back to the engine's line once the item is merged or discarded", () => {
     expect(line(done({ finish: { worktreeRemoved: true, merged: { baseBranch: "main", commit: COMMIT } } }))).toBe("commit 3f2a9c1 · tokama/00000011");
-    expect(line(done({ finish: { worktreeRemoved: false, pullRequest: { url: "https://github.com/a/b/pull/12" } } }))).toBe("commit 3f2a9c1 · tokama/00000011");
     expect(line(done({ finish: { worktreeRemoved: true } }))).toBe("commit 3f2a9c1 · tokama/00000011");
+  });
+
+  it("says where the pull request stands, with a symbol and the word: ↗ open, ⊘ closed, ✓ merged", () => {
+    for (const [state, symbol] of [["open", "↗"], ["closed", "⊘"], ["merged", "✓"]] as const) {
+      expect(line(done({ finish: { worktreeRemoved: false, pullRequest: { url: "https://github.com/a/b/pull/12", state } } })), state).toBe(`${symbol} PR #12 ${state}`);
+    }
   });
 });

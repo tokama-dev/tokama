@@ -14,6 +14,7 @@ const SAMPLES: Record<string, { command: unknown; signed: boolean }> = {
   ask_follow_up: { command: { type: "ask_follow_up", itemId: ITEM, question: "Did the retry setting change?" }, signed: true },
   finish_item: { command: { type: "finish_item", itemId: ITEM, action: "merge" }, signed: true },
   accept_git_changes: { command: { type: "accept_git_changes", itemId: ITEM }, signed: true },
+  refresh_pr_state: { command: { type: "refresh_pr_state", itemId: ITEM }, signed: false },
   add_repo: { command: { type: "add_repo", path: "/work/orders-api" }, signed: true },
   init_repo: { command: { type: "init_repo", path: "/work/orders-api" }, signed: false },
   first_commit: { command: { type: "first_commit", path: "/work/orders-api" }, signed: false },

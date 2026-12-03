@@ -206,6 +206,17 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     setNotesOf(undefined);
     setChecksOf(undefined);
   }, [itemId]);
+  // Opening the drawer on an item with a pull request reads its state from the code host again; a change
+  // comes back as an item update. Nothing is shown for a read that found nothing. An item whose pull
+  // request is opened while the drawer is open was just read, so it is not asked again.
+  const prAsked = useRef<string | undefined>(undefined);
+  const prShown = item?.id === itemId && item.finish?.pullRequest !== undefined;
+  const itemLoaded = item?.id === itemId;
+  useEffect(() => {
+    if (!itemLoaded || prAsked.current === itemId) return;
+    prAsked.current = itemId;
+    if (prShown) void bridge.command({ type: "refresh_pr_state", itemId }).catch(() => undefined);
+  }, [bridge, itemId, itemLoaded, prShown]);
   // Focus follows the item into the full view and back into the drawer when the button that
   // switched it went away; focus elsewhere (the rail button that changed the page) stays.
   const full = expanded !== undefined;

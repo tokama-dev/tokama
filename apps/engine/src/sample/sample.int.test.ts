@@ -558,9 +558,12 @@ describe("fake engine mode", () => {
     const update = await next();
     expect(update.item).toMatchObject({
       id: ITEM_IDS.finished,
-      finish: { pullRequest: { url: "https://github.com/northwind/orders-api/pull/128" }, worktreeRemoved: false },
-      cardLine: "PR opened · github.com/northwind/orders-api/pull/128",
+      finish: { pullRequest: { url: "https://github.com/northwind/orders-api/pull/128", state: "open" }, worktreeRemoved: false },
+      cardLine: "PR #128 open · github.com/northwind/orders-api/pull/128",
     });
+    // The drawer's state read: answered for an item with a pull request, refused for one without.
+    expect(await client.command({ type: "refresh_pr_state", itemId: ITEM_IDS.finished })).toEqual({ ok: true, data: null });
+    expect(await client.command({ type: "refresh_pr_state", itemId: ITEM_IDS.done })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
     expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.finished, action: "merge" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
     expect(await client.command({ type: "finish_item", itemId: ITEM_IDS.finished, action: "discard" })).toEqual({ ok: true, data: null });
     expect((await next()).item).toMatchObject({ finish: { worktreeRemoved: true }, cardLine: "discarded" });

@@ -5,6 +5,7 @@
 // button, so Enter and Space select it as a click does. Engine text is rendered as React text only.
 import type { AgentSummary, ItemRecord } from "@tokama/core";
 import { PRIVACY } from "../drawer/describe.js";
+import { prLine } from "../drawer/finish-view.js";
 import { cardStatus, rowAgent } from "../model.js";
 import { Button } from "../ui/Button.js";
 import { LiveDot } from "../ui/LiveDot.js";
@@ -27,6 +28,8 @@ export function Card({ item, agents, selected, onSelect, now }: CardProps) {
   // Until a Merge, a pull request or a discard has ended it, a done card and a failed card say what
   // was measured in place of the engine's line (which names the commit). A refused or running action ends nothing.
   const finish = item.finish;
+  // A card whose pull request is open, closed or merged says so with its mark and word, in place of the engine's line.
+  const pullRequest = finish?.pullRequest === undefined ? undefined : prLine(finish.pullRequest);
   const facts = finish !== undefined && (finish.merged !== undefined || finish.pullRequest !== undefined || finish.worktreeRemoved) ? [] : factsOf(item);
   return (
     <Button variant="plain" className="card" data-item-id={item.id} data-state={item.state} data-live={status?.live === true} aria-current={selected ? "true" : undefined} onClick={() => onSelect(item.id)}>
@@ -48,7 +51,18 @@ export function Card({ item, agents, selected, onSelect, now }: CardProps) {
         </span>
       )}
       <span className="card-title">{item.title}</span>
-      {facts.length > 0 ? <Facts facts={facts} className="card-line" /> : item.cardLine !== undefined && <span className="card-line mono">{item.cardLine}</span>}
+      {facts.length > 0 ? (
+        <Facts facts={facts} className="card-line" />
+      ) : pullRequest !== undefined ? (
+        <span className="card-line mono">
+          <span className="mark" data-tone={pullRequest.mark.tone} aria-hidden="true">
+            {pullRequest.mark.symbol}
+          </span>{" "}
+          {pullRequest.text}
+        </span>
+      ) : (
+        item.cardLine !== undefined && <span className="card-line mono">{item.cardLine}</span>
+      )}
       {agent && (
         <AgentChip agent={agent} className="card-agent" />
       )}

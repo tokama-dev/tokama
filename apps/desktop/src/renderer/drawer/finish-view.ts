@@ -2,7 +2,7 @@
 // to finish (Merge, Open PR, Discard), why one is refused or not available, and how the item
 // ended. Pure functions, tested without React. Every state has a symbol and a word, so colour is
 // never the only signal.
-import type { FinishAction, FinishRefusal, GitChange, ItemRecord, Setup } from "@tokama/core";
+import type { FinishAction, FinishRefusal, GitChange, ItemRecord, PullRequestState, Setup } from "@tokama/core";
 import { answeredNoChange } from "../../shared/item-said.js";
 import { clock } from "../format/time.js";
 import { type Mark, markOf } from "../ui/status.js";
@@ -106,6 +106,13 @@ const branchOf = (item: Pick<ItemRecord, "outcome">): string => item.outcome?.co
 
 /** "PR #12" from its URL. */
 export const prName = (url: string): string => `PR #${/\/pull\/(\d+)$/.exec(url)?.[1] ?? "?"}`;
+
+/** "PR #12 merged" with its mark: ↗ open, ✓ merged, ⊘ closed. The word is in the text, so colour is never the only signal. */
+export function prLine(pullRequest: { readonly url: string; readonly state: PullRequestState }): { readonly mark: Mark; readonly text: string } {
+  const { state } = pullRequest;
+  const mark = state === "merged" ? markOf("done", "merged") : state === "closed" ? markOf("discarded", "closed") : markOf("pull_request");
+  return { mark, text: `${prName(pullRequest.url)} ${state}` };
+}
 
 const FAIL = markOf("failed").symbol;
 const withTime = (text: string, at: number | undefined): string => (at === undefined ? text : `${text} · ${clock(at)}`);
@@ -246,12 +253,17 @@ export function finishView(
       };
     }
     if (finish.pullRequest !== undefined) {
+      const line = prLine(finish.pullRequest);
       return {
         kind: "ended",
-        mark: markOf("pull_request"),
-        title: `${prName(finish.pullRequest.url)} open`,
+        mark: line.mark,
+        title: line.text,
         url: finish.pullRequest.url,
-        detail: finish.worktreeRemoved ? [withTime("Worktree and branch removed", finish.at)] : ["Pushed ", { code: branch }, " · the worktree stays until the PR is merged or closed"],
+        detail: finish.worktreeRemoved
+          ? [withTime("Worktree and branch removed", finish.at)]
+          : finish.pullRequest.state === "open"
+            ? ["Pushed ", { code: branch }, " · the worktree stays until the PR is merged or closed"]
+            : ["Pushed ", { code: branch }, " · the worktree stays until you remove it"],
         removable,
         ...failed,
       };
@@ -323,7 +335,7 @@ export function finishView(
 export function finishState(item: Pick<ItemRecord, "finish">): string | undefined {
   const finish = item.finish;
   if (finish?.merged !== undefined) return "merged";
-  if (finish?.pullRequest !== undefined) return "PR open";
+  if (finish?.pullRequest !== undefined) return `PR ${finish.pullRequest.state}`;
   return undefined;
 }
 
@@ -341,7 +353,7 @@ export function finishNote(item: Pick<ItemRecord, "finish" | "outcome">): { read
   if (finish === undefined) return undefined;
   if (finish.running !== undefined) return { mark: markOf("running"), text: `${ACTION_WORD[finish.running]} running` };
   if (finish.merged !== undefined) return { mark: markOf("done", "merged"), text: `Merged into ${finish.merged.baseBranch} · ${finish.merged.commit.slice(0, 7)}` };
-  if (finish.pullRequest !== undefined) return { mark: markOf("pull_request"), text: `${prName(finish.pullRequest.url)} open` };
+  if (finish.pullRequest !== undefined) return prLine(finish.pullRequest);
   if (finish.worktreeRemoved) return hasCommit(item) ? { mark: markOf("discarded"), text: "Discarded" } : undefined;
   if (finish.failed !== undefined) return { mark: markOf("warning", "refused"), text: `${ACTION_WORD[finish.failed.action]} did not finish` };
   return undefined;

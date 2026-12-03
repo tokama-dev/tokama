@@ -5,7 +5,7 @@
 import type { ItemChange, ItemRecord } from "@tokama/core";
 import { count, totals } from "../ui/DiffView.js";
 import { type Mark, markOf } from "../ui/status.js";
-import { prName, type Rich } from "./finish-view.js";
+import { prLine, type Rich } from "./finish-view.js";
 
 /** What an ended item's Diff tab shows: a discarded item's line, or the engine's `item_diff` reply. */
 export type ItemDiffState =
@@ -81,7 +81,10 @@ export function diffHeader(item: Pick<ItemRecord, "state" | "finish" | "outcome"
       else if (item.state === "failed") line = { mark: markOf("failed"), head: "Not merged · failed", where: "worktree ", sub: sinceStart, columns: sinceStartColumns };
       // A merged item never gets a worktree answer, so one shown next to a merge is the answer from before it.
       else if (item.finish?.running === "merge" || item.finish?.merged !== undefined) line = { mark: markOf("running", "merging"), head: `Merging into ${base}…`, where: "branch ", sub: sinceStart, columns: sinceStartColumns };
-      else if (pullRequest !== undefined) line = { mark: markOf("pull_request"), head: `${prName(pullRequest.url)} open`, where: "branch ", sub: sinceStart, columns: sinceStartColumns };
+      else if (pullRequest !== undefined) {
+        const pr = prLine(pullRequest);
+        line = { mark: pr.mark, head: pr.text, where: "branch ", sub: sinceStart, columns: sinceStartColumns };
+      }
       else if ((item.outcome?.commits?.length ?? 0) === 0)
         line = {
           mark: markOf("pending", "not committed"),

@@ -108,6 +108,7 @@ const SPAWNED: readonly { readonly path: string; readonly shows: RegExp; readonl
   { path: "packages/core/src/adapters/agent/claude-code/plan-usage.ts", shows: /subtype: "get_usage"/, row: "plan_limits" },
   { path: "packages/core/src/kernel/git/git.ts", shows: /"push", "--no-verify"/, row: "push_pr" },
   { path: "packages/core/src/slices/worktrees/pull-request.ts", shows: /"api", "--hostname", repo\.host, "--method", "POST"/, row: "push_pr" },
+  { path: "packages/core/src/slices/worktrees/pull-request.ts", shows: /"api", "--hostname", repo\.host, "--method", "GET"/, row: "push_pr" },
 ];
 
 /**

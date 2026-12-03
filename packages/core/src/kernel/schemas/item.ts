@@ -116,6 +116,10 @@ export const PullRequestUrlSchema = z
   .max(500)
   .regex(/^https:\/\/[A-Za-z0-9.-]+(?::\d+)?\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+$/, "must be a pull request URL");
 
+/** Where a pull request stands on the code host: open, closed without a merge, or merged. */
+export const PullRequestStateSchema = z.enum(["open", "closed", "merged"]);
+export type PullRequestState = z.output<typeof PullRequestStateSchema>;
+
 /** The longest headline and point a step's agent can have in what it said. */
 export const MAX_HEADLINE_CHARS = 140;
 export const MAX_POINT_CHARS = 160;
@@ -648,7 +652,8 @@ export const ItemRecordSchema = z.strictObject({
       /** The action running now. */
       running: FinishActionSchema.optional(),
       merged: z.strictObject({ baseBranch: z.string().min(1).max(200), commit: GIT_ID }).optional(),
-      pullRequest: z.strictObject({ url: PullRequestUrlSchema }).optional(),
+      /** The pull request Open PR made, and its state as Tokama last read it from the code host (open until it reads another). */
+      pullRequest: z.strictObject({ url: PullRequestUrlSchema, state: PullRequestStateSchema }).optional(),
       /** Open PR pushed the branch, whether or not the pull request was opened after it. */
       pushed: z.literal(true).optional(),
       /** The worktree and branch are gone: discarded, or removed after a merge. */
