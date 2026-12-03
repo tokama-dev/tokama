@@ -45,10 +45,11 @@ describe.each([true, false])("built-in workflows, every agent in the cloud: %s",
     expect(workflow.steps.map((step) => [step.id, step.agentId, step.doneWhen, step.checks, step.maxAttempts])).toEqual([["change", "builder", "you approve", undefined, 3]]);
   });
 
-  it("Quick change: tells the builder that a repo without checks runs none and the engineer reviews the diff", async () => {
+  it("Quick change: tells the builder that a repo without checks runs none, and promises no checks and no human review", async () => {
     const { workflow } = await load("quick-change", cloud);
     const text = workflow.steps[0]!.instructions.text.replace(/\s+/g, " ");
-    expect(text).toContain("If the repo has none, no checks run and the engineer reviews the diff.");
+    expect(text).toContain("If the repo has none, no checks run: do not count on them.");
+    expect(text).not.toContain("engineer reviews");
     expect(text).toContain("Do not promise that checks will run or will be the first run: say only what you ran yourself.");
   });
 
