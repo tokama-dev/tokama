@@ -936,6 +936,14 @@ describe("toItemRecord: follow-ups on findings", () => {
     expect(record.steps[0]!.detail).toBe("passed on attempt 1 · 2 follow-ups");
   });
 
+  it("says \"1 follow-up\" for one question, and keeps the step's own attempt number", () => {
+    let item = delivered();
+    expect(toItemRecord(item)!.steps[0]!.detail).toBe("passed on attempt 1");
+    item = asks(item, ASK_1, "Anything earlier?", 2, false);
+    item = append(item, [{ type: "attempt_ended", stepId: FIX, attempt: 2, result: "passed", said: said("Nothing.", [ROUNDING]) }, { type: "step_ended", stepId: FIX, result: "passed" }, { type: "item_ended", outcome: "done" }]);
+    expect(toItemRecord(item)!.steps[0]!.detail).toBe("passed on attempt 1 · 1 follow-up");
+  });
+
   it("lists a line the follow-up ran again as new, with its new mark, and a line it kept with the same mark as not new", () => {
     let item = append(created({ ask: true }), [
       { type: "step_started", stepId: FIX },

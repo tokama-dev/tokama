@@ -95,6 +95,20 @@ describe("the line of an item that ran a step more than once", () => {
     const second = { ...first, steps: [{ ...first.steps[0], attempts: worked }] } as unknown as ItemRecord;
     expect(attemptsView(second, setup, undefined)!.line).toBe("2 Build attempts · 1 note · 2 m");
   });
+
+  it("counts a note once when its run failed and ran again, and twice for two notes", () => {
+    const [built] = wholeItem.steps[1]!.attempts!;
+    const base = { ...built, durationMs: 60_000, checks: [], why: undefined };
+    const attempts = [
+      { ...base, attempt: 1, startedAt: 1_000, result: "passed", why: "first" },
+      { ...base, attempt: 2, startedAt: 2_000, result: "run_failed", failure: "quota", why: "your_note" },
+      { ...base, attempt: 3, startedAt: 3_000, result: "passed", why: "your_note" },
+    ];
+    const one = { ...wholeItem, steps: [{ ...wholeItem.steps[1], doneWhen: "you approve", attempts }] } as unknown as ItemRecord;
+    expect(attemptsView(one, setup, undefined)!.line).toBe("2 Build attempts · 1 run failed · 1 note · 3 m");
+    const two = { ...one, steps: [{ ...one.steps[0], attempts: [...attempts, { ...base, attempt: 4, startedAt: 4_000, result: "passed", why: "your_note" }] }] } as unknown as ItemRecord;
+    expect(attemptsView(two, setup, undefined)!.line).toContain("2 notes");
+  });
 });
 
 describe("the attempts of a follow-up", () => {

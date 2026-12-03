@@ -213,7 +213,12 @@ function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | 
   // An answer that was run again counts once, as the rows show it once.
   const replies = new Set(entries.flatMap((entry) => (entry.attempt.reply === undefined || isFollowUp(entry) ? [] : [`${entry.stepIndex}:${entry.attempt.reply.decisionId ?? entry.attempt.reply.toAttempt}`]))).size;
   // A note is Request changes: it has no reply, whatever came of the attempt it started.
-  const notes = entries.filter((entry) => entry.attempt.why === "your_note" && entry.attempt.reply === undefined).length;
+  // A note whose run failed and was retried gives the next attempt the same why: that attempt is the same note.
+  const notes = entries.filter((entry, index) => {
+    if (entry.attempt.why !== "your_note" || entry.attempt.reply !== undefined) return false;
+    const before = entries.slice(0, index).findLast((other) => other.step === entry.step);
+    return !(before?.attempt.result === "run_failed" && before.attempt.why === "your_note" && before.attempt.reply === undefined);
+  }).length;
   return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, questions > 0 ? plural(questions, "question") : undefined, replies > 0 ? plural(replies, "reply", "replies") : undefined, notes > 0 ? plural(notes, "note") : undefined, followUps > 0 ? plural(followUps, "follow-up") : undefined, empty > 0 ? `${plural(empty, "run")} changed nothing` : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
 }
 
