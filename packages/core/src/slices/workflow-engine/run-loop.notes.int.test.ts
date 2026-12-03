@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import { parseWorkflowRecord, type ItemId } from "../../kernel/schemas/index.js";
+import type { Agent } from "../config/index.js";
+import { itemRisk } from "./item-risk.js";
+import { noteRecords } from "./notes.js";
+import { VERDICT_RULE } from "./verdict.js";
+import { agent, AGENTS, engine, FIXED, item, openDecision, QUIET_CHECKED, SLOW, start, useRunLoopFixture, workflow } from "./testing/run-loop-fixture.js";
+import { edits, fakeRuntime, says } from "./testing/fake-runtime.js";
+
+// The engineer's notes: a note typed at plan approval reaches the step that builds and the one that
+// reviews, word for word; each is asked for a NOTE line; Tokama checks the place it names; the risk
+// follows the lines. The three replays are the shape of a real case where the change went against
+// the note, the Reviewer said it was kept, and the card said Low.
+
+useRunLoopFixture();
+
+const NOTE = "Keep Quote status lines in their title (leave Quote items out of this change).";
+const agents: Record<string, Agent> = { ...AGENTS, architect: agent("architect", false) };
+const PLAN_BUILD_REVIEW = () => workflow([{ id: "plan", agentId: "architect", doneWhen: "you approve", maxAttempts: 3 }, QUIET_CHECKED, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]);
+
+const BUILT = "Quote items are not touched.";
+const kept = (where: string, what = BUILT) => `NOTE: 1 | kept | ${where} | ${what}`;
+const approves = (...lines: string[]) => ["Looks fine.", "HEADLINE: Reads well.", ...lines, "VERDICT: approve"].join("\n");
+const built = (...lines: string[]) => ["Done.", "HEADLINE: Fixed the app.", "POINT: Quote items show the new title.", ...lines].join("\n");
+
+/** Plan, a Request changes note at the plan approval, Plan again, approve, Build, Review: the whole item with the fake agents. */
+async function runWithNote(buildReply: string, reviewReply: string) {
+  const lines: string[] = [];
+  const architect = fakeRuntime([says("Plan.\nHEADLINE: Plan one."), says("Plan.\nHEADLINE: Plan two.")]);
+  const builder = fakeRuntime([edits(FIXED, buildReply)]);
+  const reviewer = fakeRuntime([says(reviewReply)]);
+  const loop = engine(builder, { agent: (_repo, id) => agents[id], runtime: (a) => (a.id === "architect" ? architect : a.id === "reviewer" ? reviewer : builder), log: (text) => lines.push(text) });
+  const id = await start(loop, PLAN_BUILD_REVIEW());
+  const resolved = await loop.resolveDecision(id, openDecision(id)!.id, "request_changes", NOTE);
+  if (!resolved.ok) throw new Error(resolved.error.message);
+  await loop.settled(id);
+  const approved = await loop.resolveDecision(id, openDecision(id)!.id, "approve");
+  if (!approved.ok) throw new Error(approved.error.message);
+  await loop.settled(id);
+  return { id, architect, builder, reviewer, lines };
+}
+
+const workflowOf = (id: ItemId) => {
+  const record = parseWorkflowRecord(item(id).workflow.record);
+  return record.ok ? record.value : undefined;
+};
+const riskOf = (id: ItemId) => itemRisk(item(id), workflowOf(id)).risk;
+const said = (id: ItemId, step: string) => item(id).steps.find((s) => s.id === step)?.attempts.at(-1)?.said;
+
+describe("run loop: the engineer's notes", () => {
+  it("a note typed at plan approval reaches Build and Review word for word, numbered, with the rule; the plan step gets neither", SLOW, async () => {
+    const { id, architect, builder, reviewer } = await runWithNote(built(kept("app.txt:1")), approves(kept("app.txt:1", "The fixed line is the only change.")));
+    expect(item(id).state).toBe("done");
+    const build = builder.calls[0]!.request.prompt;
+    expect(build).toContain('name="your notes"');
+    expect(build).toContain(`Note 1 (given at plan):\n${NOTE}`);
+    expect(build).toContain("NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>");
+    expect(build).not.toContain("wrote: NOTE:");
+    // The plan step does not edit: the note reaches it as the feedback of its own Request changes, nothing more.
+    for (const call of architect.calls) {
+      expect(call.request.prompt).not.toContain('name="your notes"');
+      expect(call.request.prompt).not.toContain("NOTE: <number>");
+    }
+    expect(architect.calls[1]!.request.prompt).toContain(`You asked for changes:\n${NOTE}`);
+    const review = reviewer.calls[0]!.request.prompt;
+    expect(review).toContain(`Note 1 (given at plan):\n${NOTE}`);
+    // The reviewer sees the author's NOTE line under the note, and nothing else of what the author said.
+    expect(review).toContain(`build wrote: NOTE: 1 | kept | app.txt:1 | ${BUILT}`);
+    expect(review).not.toContain("Quote items show the new title.");
+    // The verdict rule stays the last of the rules.
+    expect(review.indexOf("NOTE: <number>")).toBeGreaterThan(-1);
+    expect(review.indexOf("NOTE: <number>")).toBeLessThan(review.indexOf(VERDICT_RULE.trim()));
+    expect(review).toContain("A note that is not kept is a MUST line");
+  });
+
+  it("replay (c): both agents say kept with real places, so the risk is Low and the record holds both lines with their places", SLOW, async () => {
+    const { id } = await runWithNote(built(kept("app.txt:1")), approves(kept("app.txt:1", "The fixed line is the only change.")));
+    expect(said(id, "build")?.notes).toEqual([{ note: 1, kept: true, where: "app.txt:1", what: BUILT, place: "in_change" }]);
+    expect(said(id, "review")?.notes).toEqual([{ note: 1, kept: true, where: "app.txt:1", what: "The fixed line is the only change.", place: "in_change" }]);
+    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked_reviewed"] });
+    expect(noteRecords(item(id), workflowOf(id))).toEqual([
+      {
+        number: 1,
+        text: NOTE,
+        givenAt: "plan",
+        answers: [
+          { by: "author", step: "build", agentId: "builder", answer: { note: 1, kept: true, where: "app.txt:1", what: BUILT, place: "in_change" } },
+          { by: "reviewer", step: "review", agentId: "reviewer", answer: { note: 1, kept: true, where: "app.txt:1", what: "The fixed line is the only change.", place: "in_change" } },
+        ],
+      },
+    ]);
+  });
+
+  it("replay (b): the Builder says not kept and the Reviewer approves with kept: High, and both lines are on the record", SLOW, async () => {
+    const { id } = await runWithNote(built("NOTE: 1 | not kept | app.txt:1 | Quote items that end done get the new title too."), approves(kept("app.txt:1", "Quote items are left out.")));
+    expect(riskOf(id)).toEqual({ level: "high", reasons: ["note_not_kept"] });
+    const [record] = noteRecords(item(id), workflowOf(id));
+    expect(record?.answers.map((slot) => [slot.by, slot.answer?.kept])).toEqual([["author", false], ["reviewer", true]]);
+  });
+
+  it("replay (a): no NOTE lines at all: High, no second agent checked the note; both attempts record an empty list and the log counts the missing line per model", SLOW, async () => {
+    const { id, lines } = await runWithNote(built(), approves());
+    expect(said(id, "build")?.notes).toEqual([]);
+    expect(said(id, "review")?.notes).toEqual([]);
+    expect(riskOf(id)).toEqual({ level: "high", reasons: ["note_unchecked"] });
+    expect(lines.filter((line) => line.includes("note lines of step"))).toEqual([expect.stringContaining("(qwen3-coder): 0 of 1 notes answered"), expect.stringContaining("(qwen3-coder): 0 of 1 notes answered")]);
+    const [record] = noteRecords(item(id), workflowOf(id));
+    expect(record?.answers.map((slot) => [slot.by, slot.answer])).toEqual([["author", undefined], ["reviewer", undefined]]);
+  });
+
+  it("a place that is not in the code is not a check: kept with a file the tree does not have is High", SLOW, async () => {
+    const { id } = await runWithNote(built(kept("app.txt:1")), approves(kept("src/quotes/nowhere.ts:9", "Nothing there changed.")));
+    expect(said(id, "review")?.notes).toEqual([{ note: 1, kept: true, where: "src/quotes/nowhere.ts:9", what: "Nothing there changed.", place: "not_found" }]);
+    expect(riskOf(id)).toEqual({ level: "high", reasons: ["note_unchecked"] });
+  });
+
+  it("a reviewer that writes its NOTE line below the VERDICT line still gives its verdict", SLOW, async () => {
+    const { id } = await runWithNote(built(kept("app.txt:1")), ["Looks fine.", "HEADLINE: Reads well.", "VERDICT: approve", kept("app.txt:1", "Only the fixed line changed.")].join("\n"));
+    expect(item(id).state).toBe("done");
+    expect(said(id, "review")?.notes).toEqual([{ note: 1, kept: true, where: "app.txt:1", what: "Only the fixed line changed.", place: "in_change" }]);
+    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked_reviewed"] });
+  });
+
+  it("an item without notes asks for no NOTE line and is rated as before", SLOW, async () => {
+    const builder = fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed.")]);
+    const reviewer = fakeRuntime([says("Fine.\nHEADLINE: Ok.\nVERDICT: approve")]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    const id = await start(loop, workflow([QUIET_CHECKED, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
+    expect(builder.calls[0]!.request.prompt).not.toContain("your notes");
+    expect(reviewer.calls[0]!.request.prompt).not.toContain("your notes");
+    expect(reviewer.calls[0]!.request.prompt).not.toContain("NOTE: <number>");
+    expect(said(id, "build")?.notes).toBeUndefined();
+    expect(noteRecords(item(id), workflowOf(id))).toEqual([]);
+    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked_reviewed"] });
+  });
+});

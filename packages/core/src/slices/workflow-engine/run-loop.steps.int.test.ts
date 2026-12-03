@@ -809,7 +809,8 @@ describe("run loop: checks before the commit question", () => {
     const asked = openDecision(id)!;
     expect(asked.detail).not.toContain("failed");
     expect(item(id).steps[0]?.attempts[1]).toMatchObject({ tree: asked.tree });
-    expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
+    // The note is a note on the item and this fake agent wrote no NOTE line for it: nobody checked it.
+    expect(riskOf(id)).toEqual({ level: "high", reasons: ["note_unchecked"] });
   });
 
   it("a repo with no checks runs nothing and is rated as no checks ran", SLOW, async () => {

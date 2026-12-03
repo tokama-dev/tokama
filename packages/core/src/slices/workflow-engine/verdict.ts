@@ -24,13 +24,13 @@ const LINE = new RegExp(`${LEAD}\\s*${MARKS}\\s*(${WORD})${MARKS}[.!]?${MARKS}$`
 // The edge of a code fence, as a block written inside one leaves it.
 const FENCE = /^(?:`{3,}|~{3,})[\w+-]*$/;
 
-// A reviewer that writes its headline block, or its MUST lines, below the verdict line has still given its verdict.
+// A reviewer that writes its headline block, or its MUST or NOTE lines, below the verdict line has still given its verdict.
 export function parseVerdict(lastMessage: string): Verdict | undefined {
   const lines = lastMessage
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line !== "");
-  while (lines.length > 0 && (isBlockLine(lines.at(-1)!) || extraLabelOf(lines.at(-1)!)?.label === "MUST" || FENCE.test(lines.at(-1)!))) lines.pop();
+  while (lines.length > 0 && (isBlockLine(lines.at(-1)!) || ["MUST", "NOTE"].includes(extraLabelOf(lines.at(-1)!)?.label ?? "") || FENCE.test(lines.at(-1)!))) lines.pop();
   const last = lines.at(-1);
   const match = last === undefined ? null : LINE.exec(last);
   if (match === null) return undefined;

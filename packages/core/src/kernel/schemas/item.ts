@@ -184,6 +184,26 @@ export const FindingsSaidSchema = z.strictObject({
   next: planPart.optional(),
 });
 
+/** The most notes of the engineer that go to a step (the latest ones), and the most characters of each that are sent. */
+export const MAX_YOUR_NOTES = 5;
+export const MAX_YOUR_NOTE_CHARS = 600;
+
+/** Where Tokama found the place an agent named for a note: a file of the tree, changed by the item or not, or nothing at that file and line. */
+export const NotePlaceSchema = z.enum(["in_change", "outside_change", "not_found"]);
+
+/**
+ * One `NOTE:` line: the number of the engineer's note, whether the agent says it kept the note as
+ * written, the place it names (a file:line) and what shows it there. `place` is Tokama's own check
+ * of `where` and is present exactly when `where` is.
+ */
+export const NoteAnswerSchema = z.strictObject({
+  note: z.int().positive(),
+  kept: z.boolean(),
+  where: planPart.optional(),
+  what: planPart,
+  place: NotePlaceSchema.optional(),
+});
+
 /**
  * What a step's agent said about its own work, as the row and the cards show it: a headline and
  * up to three points it wrote, or (`first_lines`) the first lines of its reply when it wrote
@@ -208,6 +228,8 @@ export const SaidSchema = z.strictObject({
   review: ReviewSaidSchema.optional(),
   /** Present exactly when the step is the last of a workflow that finishes with findings: empty when the agent wrote none. Absent otherwise and in older records. */
   findings: FindingsSaidSchema.optional(),
+  /** Present exactly when the attempt was asked to judge the engineer's notes (the rule and the `your notes` block were sent): empty when the agent wrote no valid `NOTE:` line. Absent otherwise and in older records. */
+  notes: z.array(NoteAnswerSchema).max(MAX_YOUR_NOTES).optional(),
   /** Present exactly when the attempt changed no file and its agent asked a question (the attempt's result is `asked`). */
   asks: AskedSchema.optional(),
 });
@@ -279,6 +301,8 @@ export const ChangeSummarySchema = z.strictObject({
 export const RiskReasonSchema = z.enum([
   "no_checks",
   "review_asked_changes",
+  "note_not_kept",
+  "note_unchecked",
   "no_review_sensitive",
   "no_review_large",
   "no_review_last_attempt",
@@ -598,6 +622,23 @@ export const ItemReadSchema = z.strictObject({
   opened: z.int().nonnegative().optional(),
 });
 
+/**
+ * A note the engineer wrote on the item (a Request changes note, or an answer to an agent's
+ * question), as it goes to the later steps. `number` counts all the notes of the item from 1, oldest
+ * first, and is the number every step is given; `text` is cut to `MAX_YOUR_NOTE_CHARS`; `givenAt` is
+ * the name of the step it was written at. `answers` has one slot for each agent that was asked to
+ * judge notes: the author (the step that edits) and the reviewer; a slot without `answer` is an
+ * agent that wrote no valid line for this note.
+ */
+export const NoteRecordSchema = z.strictObject({
+  number: z.int().positive(),
+  text: z.string().min(1).max(MAX_YOUR_NOTE_CHARS),
+  givenAt: z.string().min(1).max(200),
+  answers: z
+    .array(z.strictObject({ by: z.enum(["author", "reviewer"]), step: z.string().min(1).max(200), agentId: AgentIdSchema, answer: NoteAnswerSchema.optional() }))
+    .max(2),
+});
+
 export const ITEM_SCHEMA_VERSION = 1;
 
 export const ItemRecordSchema = z.strictObject({
@@ -640,6 +681,8 @@ export const ItemRecordSchema = z.strictObject({
   followUps: z.array(FollowUpSchema).max(MAX_FOLLOW_UPS).optional(),
   /** Present while "Ask a follow-up…" is offered on a finished item: whether the question goes into the agent's session ("same") or starts a new one that is given the findings ("new"). */
   followUpOffer: z.strictObject({ session: z.enum(["same", "new"]) }).optional(),
+  /** The latest notes the engineer wrote on the item (at most `MAX_YOUR_NOTES`) with what the agents said about each; absent when it has none. */
+  notes: z.array(NoteRecordSchema).max(MAX_YOUR_NOTES).optional(),
   /** What a done task changed, or what the change waiting for approval would change; absent for a done item from before it was recorded. */
   change: ChangeSummarySchema.optional(),
   /** Rated from the change and the item's checks and reviews, each time it is read; absent when nothing was changed. */
@@ -717,6 +760,9 @@ export type Asked = z.output<typeof AskedSchema>;
 export type AttemptReply = z.output<typeof AttemptReplySchema>;
 export type FindingsSaid = z.output<typeof FindingsSaidSchema>;
 export type PlacedNote = z.output<typeof PlacedNoteSchema>;
+export type NoteAnswer = z.output<typeof NoteAnswerSchema>;
+export type NotePlace = z.output<typeof NotePlaceSchema>;
+export type NoteRecord = z.output<typeof NoteRecordSchema>;
 export type EvidenceCheck = z.output<typeof EvidenceCheckSchema>;
 export type EvidenceNote = z.output<typeof EvidenceNoteSchema>;
 export type FollowUp = z.output<typeof FollowUpSchema>;

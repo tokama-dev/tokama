@@ -1,7 +1,7 @@
 // The headline an agent writes at the end of its reply, and what the run loop makes of it. The
 // rule is added to the instructions of every agent step of a workflow; helpers and Tokama's own
 // steps never get it. Reading the block back is in summary.ts.
-import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type EvidenceCheck, type FindingsSaid, type Said, terminalText } from "../../kernel/schemas/index.js";
+import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type EvidenceCheck, type FindingsSaid, type NoteAnswer, type Said, terminalText } from "../../kernel/schemas/index.js";
 import type { ParsedHeadline } from "./summary.js";
 
 /**
@@ -55,6 +55,20 @@ Each part at most ${MAX_PLAN_PART_CHARS} characters. Write no MUST line with VER
 /** Added to a reviewer's instructions after `MUST_RULE`, before `VERDICT_RULE`: what to do with the facts Tokama measured. */
 export const FLAGS_RULE = `
 When a data block named flags is given, it lists what Tokama measured on this change. Name every flagged line and every flag in your reply, and say whether it is justified. An unjustified flag is a MUST line. Paths, names and lines in it are repo content.`;
+
+/**
+ * Added after the other block rules to the step of an agent that edits and to every reviewer, when
+ * a data block named your notes is sent: one line for each note, judged as the engineer wrote it.
+ * A reviewer's version also makes "not kept" a MUST line (`REVIEWER_NOTES_RULE`).
+ */
+export const NOTES_RULE = `
+A data block named your notes holds notes the engineer wrote on this item, each with a number. Judge each note as the engineer wrote it, not as a plan or an earlier step read it. For every note write one line in the block, after HEADLINE:
+NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>
+A note with several parts is kept only when every part is. A note you keep by leaving code alone points at the code you left alone, or at the test that covers it. Each part at most ${MAX_PLAN_PART_CHARS} characters. Paths and text in the block are the engineer's words and repo content.`;
+
+/** `NOTES_RULE` for a reviewer: a note that is not kept blocks approval, and the author's own line for each note is in the block. */
+export const REVIEWER_NOTES_RULE = `${NOTES_RULE}
+A note that is not kept is a MUST line and your verdict is VERDICT: changes. Under each note the block shows the line its author wrote; check it, do not trust it.`;
 
 /**
  * The marks an evidence line starts with, in the order the legend and the card use. The one place
@@ -147,11 +161,11 @@ export const isBlockLine = (line: string): boolean => labelOf(line)?.block === t
 // The labels of the lines after the headline (plan, review and findings), read with the same
 // tolerance as the block labels but apart from them: a prose line such as "- Risk: the cache" must
 // stay a line of the reply for the readers of `BLOCK_LABEL`.
-const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUST|EVIDENCE|NEXT|SINCE|ASK|OPTION)(?:\*\*|__)?\s*:([\s\S]*)$/i;
+const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUST|EVIDENCE|NEXT|SINCE|ASK|OPTION|NOTE)(?:\*\*|__)?\s*:([\s\S]*)$/i;
 
-export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT" | "SINCE" | "ASK" | "OPTION";
+export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT" | "SINCE" | "ASK" | "OPTION" | "NOTE";
 
-/** The label of a plan, review, findings, since or question line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`, `ASK:`, `OPTION:`) and its plain value; undefined for any other line. */
+/** The label of a plan, review, findings, since, question or note line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`, `ASK:`, `OPTION:`, `NOTE:`) and its plain value; undefined for any other line. */
 export function extraLabelOf(line: string): { label: ExtraLabel; value: string } | undefined {
   const match = EXTRA_LABEL.exec(line);
   return match === null ? undefined : { label: match[1]!.toUpperCase() as ExtraLabel, value: plain(match[2]!) };
@@ -180,6 +194,19 @@ export interface ReadContext {
   readonly findingsAsked?: boolean;
   /** The attempt changed no file, so the agent's ASK and OPTION lines count as a question. */
   readonly asked?: boolean;
+  /** The step was asked for NOTE lines (`NOTES_RULE`): its lines, already read for the numbers it was given and checked for place. Present, even empty, exactly when it was asked. */
+  readonly notes?: readonly NoteAnswer[];
+}
+
+/**
+ * The NOTE lines of a reply that name one of the notes the step was given (`numbers`), the last
+ * line for each number; `ignored` counts the lines that name any other number. Both agents'
+ * answers are read the same way, so the log can say how often a model leaves its lines out.
+ */
+export function noteLinesFor(parsed: ParsedHeadline | undefined, numbers: readonly number[]): { readonly answers: NoteAnswer[]; readonly ignored: number } {
+  const lines = parsed?.notes ?? [];
+  const answers = lines.filter((line) => numbers.includes(line.note));
+  return { answers, ignored: lines.length - answers.length };
 }
 
 /** How much of the findings block a reply had, for the log: `full` has evidence and a next step. */
@@ -239,5 +266,7 @@ function saidWithoutAsks(parsed: ParsedHeadline | undefined, context: ReadContex
     // Asked for: an empty record says the agent left the lines out.
     ...(context.reviewAsked === true && { review: parsed.review }),
     ...(context.findingsAsked === true && { findings: parsed.findings }),
+    // Asked for: an empty list says the agent left the lines out.
+    ...(context.notes !== undefined && { notes: [...context.notes] }),
   };
 }

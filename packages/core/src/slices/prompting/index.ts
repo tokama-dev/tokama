@@ -1,6 +1,7 @@
 // Public surface of the prompting slice.
 export {
   buildPrompt,
+  itemTextSent,
   PROMPT_LIMITS,
   runsInCloud,
   scrubPromptText,

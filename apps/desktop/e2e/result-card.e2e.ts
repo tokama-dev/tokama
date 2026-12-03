@@ -35,7 +35,7 @@ flow("a done item's card says what was produced and what was checked, with the o
     "Reviewed – none: Quick change has no review step",
     "Changed 2 files +14 −3 · 1 new test file",
     "Sent out ↗ sent out: Code and diffs to Claude Code · what the agent fetched itself was not counted",
-    "Risk Low · small change, checks passed",
+    "Risk Low · 17 changed lines, checks passed, no review step",
   ]);
   // Grey: no fact of a normal run has a colour.
   expect(await card.locator(".rc-mark[data-tone=fail], .rc-mark[data-tone=warn]").count()).toBe(0);
@@ -82,7 +82,7 @@ flow("the card says High with a symbol and its reasons, and Not rated with its r
   expect(await unrated.locator(".rc-mark[data-tone=fail]").count(), "Not rated is not red").toBe(0);
   await screenshot("13-card-risk-not-rated-drawer");
   await openRow(page, WITH_POINTS);
-  await drawer(page).getByRole("region", { name: "Result" }).getByText("Low · small change, checks passed").waitFor();
+  await drawer(page).getByRole("region", { name: "Result" }).getByText("Low · 17 changed lines, checks passed, no review step").waitFor();
   await screenshot("13-card-risk-low-drawer");
 });
 

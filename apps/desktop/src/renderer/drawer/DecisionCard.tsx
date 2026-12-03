@@ -13,7 +13,9 @@ import { FindingsBody, FollowUpForm } from "./FindingsEnd.js";
 import { FlagsBlock, FlagsLine } from "./FlagsBlock.js";
 import { measuredRows } from "./measured-view.js";
 import { NoChangeFacts } from "./NoChangeFacts.js";
+import { NotesBlock } from "./NotesBlock.js";
 import { Row } from "./ResultCard.js";
+import { notesView } from "./result-view.js";
 import { PlanCard, PlanFallback } from "./PlanSummary.js";
 import { NothingChangedWords } from "./NothingChangedWords.js";
 import { QuestionCard } from "./QuestionCard.js";
@@ -83,6 +85,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   // The full view pins a bar of the question and its buttons: the summary is on its Output tab and in the reader.
   const plan = !full && asking?.plan !== undefined && !planIsEmpty(asking.plan) ? asking.plan : undefined;
   const fallback = asking === undefined ? undefined : planFallback(asking);
+  const notes = notesView(item, setup);
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
       {decision?.kind === "findings_ready" ? (
@@ -147,6 +150,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               ) : (
                 said !== undefined && <SaidLine said={said} agent={agent} />
               )}
+              {notes !== undefined && decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && <NotesBlock notes={notes} />}
               {fallback !== undefined && <PlanFallback kind={fallback} agent={agent} />}
                   {output !== undefined && step !== undefined && (
                 <div className="step-output">

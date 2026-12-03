@@ -24,6 +24,7 @@ describe("parseVerdict", () => {
   it("reads the verdict above or below MUST lines, with approve or changes", () => {
     expect(parseVerdict("Notes.\nHEADLINE: Needs work.\nMUST: a.ts:3 | leak\nVERDICT: changes")).toBe("changes");
     expect(parseVerdict("VERDICT: changes\nMUST: a | b")).toBe("changes");
+    expect(parseVerdict("HEADLINE: Fine.\nVERDICT: approve\nNOTE: 1 | kept | app.txt:1 | fine\nNOTE: 2 | not kept | b.ts:2 | no")).toBe("approve");
     expect(parseVerdict("Notes.\nVERDICT: approve\nMUST: a | b")).toBe("approve");
     expect(parseVerdict("VERDICT: changes\nHEADLINE: Needs work.\n- **Must**: a.ts | b\n> must: c | d")).toBe("changes");
   });

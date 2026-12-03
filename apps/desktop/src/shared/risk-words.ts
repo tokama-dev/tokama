@@ -67,13 +67,40 @@ function unreadableText(change: ChangeSummary | undefined): string {
   return why === undefined ? "Tokama could not read the change" : `Tokama could not read the change: ${why}`;
 }
 
+/** What a Low risk measured: "42 changed lines", or the files when the lines were not counted. */
+function sizeText(change: ChangeSummary | undefined): string {
+  if (change === undefined) return "small change";
+  return change.added === undefined || change.removed === undefined ? plural(change.files, "file") : plural(change.added + change.removed, "changed line");
+}
+
+/** The agents of the setup, when the caller has it: their names are the ones the Your notes block shows. */
+export type AgentNames = readonly { readonly id: string; readonly name: string }[];
+
+/**
+ * Who said a note was not kept: the first agent, in the order of the notes, whose answer says so.
+ * With the setup's agents it is that agent's name (its id when the setup no longer lists it);
+ * without, "The agent that edited" or "The reviewer", as no step name is a safe word for it.
+ */
+function notKeptBy(notes: ItemRecord["notes"], agents: AgentNames | undefined): string | undefined {
+  const slot = notes?.flatMap((note) => note.answers).find((candidate) => candidate.answer?.kept === false);
+  if (slot === undefined) return undefined;
+  if (agents !== undefined) return agents.find((agent) => agent.id === slot.agentId)?.name ?? slot.agentId;
+  return slot.by === "author" ? "The agent that edited" : "The reviewer";
+}
+
 /** A reason in full, for the result card. */
-function reasonText(reason: RiskReason, change: ChangeSummary | undefined): string {
+function reasonText(reason: RiskReason, change: ChangeSummary | undefined, notes?: ItemRecord["notes"], agents?: AgentNames): string {
   switch (reason) {
     case "no_checks":
       return "no checks ran on these changes";
     case "review_asked_changes":
       return "the last review asked for changes";
+    case "note_not_kept": {
+      const by = notKeptBy(notes, agents);
+      return by === undefined ? "your note was not kept" : `${by} says your note was not kept`;
+    }
+    case "note_unchecked":
+      return "no second agent checked your note";
     case "no_review_sensitive":
       return `changes ${sensitiveText(change)} and no second agent reviewed`;
     case "no_review_large":
@@ -87,9 +114,9 @@ function reasonText(reason: RiskReason, change: ChangeSummary | undefined): stri
     case "very_large":
       return "more than 30 files or 800 changed lines";
     case "small_checked_reviewed":
-      return "small change, checks and a second agent's review passed";
+      return `${sizeText(change)}, checks passed, a second agent approved`;
     case "small_checked":
-      return "small change, checks passed";
+      return `${sizeText(change)}, checks passed, no review step`;
     case "unreadable_change":
       return unreadableText(change);
   }
@@ -115,11 +142,11 @@ function reviewCause(reason: RiskReason, change: ChangeSummary | undefined): str
  * The reasons in full, in the order given. Reasons that each end in "no second agent reviewed"
  * become one, at the place of the first: "changes dependencies, more than 150 changed lines and no second agent reviewed".
  */
-function reasonsText(reasons: readonly RiskReason[], change: ChangeSummary | undefined): string[] {
+function reasonsText(reasons: readonly RiskReason[], change: ChangeSummary | undefined, notes: ItemRecord["notes"], agents: AgentNames | undefined): string[] {
   const causes = reasons.flatMap((reason) => reviewCause(reason, change) ?? []);
-  if (causes.length < 2) return reasons.map((reason) => reasonText(reason, change));
+  if (causes.length < 2) return reasons.map((reason) => reasonText(reason, change, notes, agents));
   const merged = list.format([...causes, "no second agent reviewed"]);
-  return reasons.flatMap((reason) => (reviewCause(reason, change) === undefined ? [reasonText(reason, change)] : reason === reasons.find((r) => reviewCause(r, change) !== undefined) ? [merged] : []));
+  return reasons.flatMap((reason) => (reviewCause(reason, change) === undefined ? [reasonText(reason, change, notes, agents)] : reason === reasons.find((r) => reviewCause(r, change) !== undefined) ? [merged] : []));
 }
 
 /** A reason in a few words, for a row and a banner. */
@@ -129,6 +156,10 @@ function shortReason(reason: RiskReason, change: ChangeSummary | undefined): str
       return "no checks ran";
     case "review_asked_changes":
       return "review asked for changes";
+    case "note_not_kept":
+      return "your note not kept";
+    case "note_unchecked":
+      return "your note not checked";
     case "no_review_sensitive":
       return `changes ${sensitiveText(change)}, no review`;
     case "no_review_large":
@@ -161,10 +192,10 @@ export interface RiskWords {
 }
 
 /** The risk of an item in words; undefined when it has none (nothing was changed, or the item did not finish). */
-export function riskWords(item: ChangeItem & Pick<ItemRecord, "risk">): RiskWords | undefined {
-  const { risk, change } = item;
+export function riskWords(item: ChangeItem & Pick<ItemRecord, "risk"> & Partial<Pick<ItemRecord, "notes">>, agents?: AgentNames): RiskWords | undefined {
+  const { risk, change, notes } = item;
   if (risk === undefined) return undefined;
-  const reasons = reasonsText(risk.reasons, change);
+  const reasons = reasonsText(risk.reasons, change, notes, agents);
   return {
     level: risk.level,
     word: risk.level === "low" ? "Low" : risk.level === "high" ? "High" : "Not rated",
@@ -175,7 +206,7 @@ export function riskWords(item: ChangeItem & Pick<ItemRecord, "risk">): RiskWord
 }
 
 /** The risk of a done item in words for a banner, when it is not low: "risk high: changes dependencies, no review". */
-export function riskBanner(item: ChangeItem & Pick<ItemRecord, "risk">): string | undefined {
+export function riskBanner(item: ChangeItem & Pick<ItemRecord, "risk"> & Partial<Pick<ItemRecord, "notes">>): string | undefined {
   const words = riskWords(item);
   if (words === undefined || words.level === "low") return undefined;
   return words.level === "high" ? `risk high: ${words.first}` : "risk not rated";

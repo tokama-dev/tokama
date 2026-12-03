@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SaidSchema } from "../../kernel/schemas/index.js";
-import { ASK_RULE, EVIDENCE_MARKS, EVIDENCE_MARKS_RULE, extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, saidOf, unmarkedEvidence, WHOLE_RULE } from "./headline.js";
+import { ASK_RULE, EVIDENCE_MARKS, EVIDENCE_MARKS_RULE, extraLabelOf, FINDINGS_RULE, findingsCoverage, HEADLINE_RULE, labelOf, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, PLAN_RULE, planCoverage, readMinutesOf, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, saidOf, unmarkedEvidence, WHOLE_RULE } from "./headline.js";
 import * as RULES from "./testing/rules-text.js";
 import { parseHeadline } from "./summary.js";
 import { VERDICT_RULE } from "./verdict.js";
@@ -20,6 +20,8 @@ describe("the rules as written", () => {
     ["REVIEWER_HEADLINE_RULE", REVIEWER_HEADLINE_RULE, RULES.REVIEWER_HEADLINE],
     ["VERDICT_RULE", VERDICT_RULE, RULES.VERDICT],
     ["MUST_RULE", MUST_RULE, RULES.MUST],
+    ["NOTES_RULE", NOTES_RULE, RULES.NOTES],
+    ["REVIEWER_NOTES_RULE", REVIEWER_NOTES_RULE, RULES.REVIEWER_NOTES],
     ["FINDINGS_RULE", FINDINGS_RULE, RULES.FINDINGS],
     ["EVIDENCE_MARKS_RULE", EVIDENCE_MARKS_RULE, RULES.EVIDENCE_MARKS],
   ])("%s", (_name, rule, literal) => {

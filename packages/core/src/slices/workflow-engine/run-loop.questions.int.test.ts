@@ -344,7 +344,8 @@ describe("run loop: an agent's question", () => {
     await reply(id, "Use lib.");
     expect(runtime.calls).toHaveLength(2);
     expect(runtime.calls[1]?.request.resume).toEqual({ sessionId: "sess-1" });
-    expect(runtime.calls[1]?.request.prompt).toBe(`The engineer answered your question:\nUse lib.\n${RULES.HEADLINE + RULES.ASK}\n`);
+    // The answer is a note too: the resumed session gets it numbered, with the rule for its line.
+    expect(runtime.calls[1]?.request.prompt).toBe(`The engineer answered your question:\nUse lib.\nThe engineer's notes on this item, numbered:\nNote 1 (given at build):\nUse lib.\n${RULES.HEADLINE + RULES.NOTES + RULES.ASK}\n`);
     // The answer is why it ran: not "first", though no attempt counted before it, and the rules still ask for this run only.
     expect(item(id).steps[0]?.attempts.map((attempt) => attempt.why)).toEqual(["first", "your_answer"]);
     expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: true } });

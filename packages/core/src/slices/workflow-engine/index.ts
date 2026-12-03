@@ -3,6 +3,7 @@ export { type AgentCallFact, blockKindOf, createRunLoop, plansWanted, titleFrom,
 export { attemptLimit, ROUND_TRIPS } from "./counters.js";
 export { checkReadRepoIds, mayReadRepos, readFolders, type ReadRepoFacts, type ReadsRefusal } from "./reads.js";
 export { itemRisk } from "./item-risk.js";
+export { noteRecords } from "./notes.js";
 export { createFinisher, type Finisher, type FinishDeps, type FinishError } from "./finish.js";
 export { parseVerdict, VERDICT_RULE, type Verdict } from "./verdict.js";
 export { explainStop, lastEnded, type Stopped } from "./explain.js";

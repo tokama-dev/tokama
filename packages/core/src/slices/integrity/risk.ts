@@ -20,6 +20,8 @@ export interface RiskFacts {
   readonly secondReview: boolean;
   /** The checks passed only on the last attempt the step allowed, after checks failed. */
   readonly lastAttempt: boolean;
+  /** What the agents said about the engineer's notes; absent when the item has none. */
+  readonly notes?: { readonly notKept: boolean; readonly unchecked: boolean } | undefined;
 }
 
 /** The flags that make a change high risk, whether a second agent approved it or not: a review does not clear them. */
@@ -41,6 +43,9 @@ export function risk(facts: RiskFacts): Risk {
   const high: RiskReason[] = [];
   if (!facts.checked) high.push("no_checks");
   if (facts.lastVerdict === "changes") high.push("review_asked_changes");
+  // A fixed rule cannot tell whether a note was kept; it can tell that an agent said it was not, or that nobody gave a place to look at.
+  if (facts.notes?.notKept === true) high.push("note_not_kept");
+  if (facts.notes?.unchecked === true) high.push("note_unchecked");
   if (!facts.secondReview) {
     if (sensitiveTouches(change).length > 0) high.push("no_review_sensitive");
     if (lines > LARGE_LINES) high.push("no_review_large");

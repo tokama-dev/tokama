@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WorkflowRecordSchema, type AgentId, type StepId, type WorkflowRecord } from "../../kernel/schemas/index.js";
-import { buildPrompt, PROMPT_LIMITS, runsInCloud, scrubPromptText, type PromptAgent, type PromptInput, type StepResults } from "./build-prompt.js";
+import { buildPrompt, itemTextSent, PROMPT_LIMITS, runsInCloud, scrubPromptText, type PromptAgent, type PromptInput, type StepResults } from "./build-prompt.js";
 import { CHECK_OUTPUT_MAX_BYTES } from "./fence.js";
 import { TOKAMA_RULES } from "./rules.js";
 
@@ -141,6 +141,19 @@ describe("buildPrompt: inputs per step type", () => {
     }
     expect(prompt.record.warnings).toEqual(["{{ plan.steps }} left out: this step sends only the approved summary."]);
     expect(prompt.record.sentToCloud?.user).toBe(prompt.user);
+  });
+
+  it("sends the engineer's notes as their own block after the item text, and to a cloud summary-after-approval step none, as with the item text", () => {
+    const notes = "Note 1 (given at plan):\nLeave Quote items out.";
+    expect(includedNames(base("build", { notes }))).toEqual(expect.arrayContaining(["item-text:item text", "notes:your notes"]));
+    expect(built(base("build", { notes })).user).toContain(block("your notes", notes));
+    expect(includedNames(base("build")).some((name) => name.startsWith("notes:"))).toBe(false);
+    const summaryOnly = built(base("report", { approvedSummary: "Slow checkout; an index was added.", notes }));
+    expect(summaryOnly.user).not.toContain("Leave Quote items out.");
+    expect(summaryOnly.record.included.map((input) => input.kind)).toEqual(["approved-summary"]);
+    expect(itemTextSent("claude-code", "summary-after-approval")).toBe(false);
+    expect(itemTextSent("ollama", "summary-after-approval")).toBe(true);
+    expect(itemTextSent("claude-code", "repo-and-diff")).toBe(true);
   });
 
   it("gives a local step on a summary rule everything: nothing leaves the machine", () => {

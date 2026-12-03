@@ -774,6 +774,82 @@
   font-size: var(--text-base);
 }
 
+/* The engineer's notes under the Reviewer's words: each note with a rule at its side, the agents' lines under it. */
+.rc-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin-top: var(--space-8);
+  min-width: 0;
+}
+
+.rc-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin: 0;
+  padding: 0 0 0 var(--space-12);
+  border-left: 2px solid var(--hairline);
+  list-style: none;
+}
+
+.rc-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.rc-note-given,
+.rc-note-place {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+
+/* Two lines of the note; a click opens the rest. */
+.rc-note-text {
+  display: -webkit-box;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.rc-note-text[data-open] {
+  display: block;
+  overflow: visible;
+}
+
+.rc-note-line {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.rc-note-claim {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.rc-note-agent {
+  color: var(--muted);
+}
+
+.rc-note-word {
+  color: var(--text);
+}
+
 .rc-lines {
   margin: 0;
   color: var(--text-2);

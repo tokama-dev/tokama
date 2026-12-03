@@ -3,7 +3,7 @@
 // these rows. Pure functions, tested without React.
 import type { Decision, ItemRecord, Setup } from "@tokama/core";
 import { changeText, touchesText } from "../../shared/risk-words.js";
-import { MARKS, type ResultRow, riskRow } from "./result-view.js";
+import { MARKS, type ResultRow, reviewedRow, riskRow } from "./result-view.js";
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
@@ -59,7 +59,12 @@ function changedRow(item: Pick<ItemRecord, "change">): ResultRow | undefined {
   return { key: "changed", label: "Changed", text: [changeText(change), ...touchesText(change), "nothing committed yet"].join(" · ") };
 }
 
+/** The Reviewed row, when the workflow has a review step: the Risk row already says "no review step" when it has none. */
+function reviewerRow(item: Pick<ItemRecord, "steps"> & Partial<Pick<ItemRecord, "notes">>, setup: Setup | undefined): ResultRow | undefined {
+  return item.steps.some((step) => step.doneWhen === "reviewer approves") ? reviewedRow(item as ItemRecord, setup, true) : undefined;
+}
+
 /** The rows of "Tokama measured" on a commit approval. */
-export function measuredRows(item: Pick<ItemRecord, "steps" | "change" | "risk" | "repoIds">, decision: Pick<Decision, "stepIndex" | "setupFailed" | "checked">, setup?: Setup): ResultRow[] {
-  return [checkedRow(item, decision, setup), changedRow(item), riskRow(item)].filter((row) => row !== undefined);
+export function measuredRows(item: Pick<ItemRecord, "steps" | "change" | "risk" | "repoIds"> & Partial<Pick<ItemRecord, "notes">>, decision: Pick<Decision, "stepIndex" | "setupFailed" | "checked">, setup?: Setup): ResultRow[] {
+  return [checkedRow(item, decision, setup), reviewerRow(item, setup), changedRow(item), riskRow(item, setup)].filter((row) => row !== undefined);
 }

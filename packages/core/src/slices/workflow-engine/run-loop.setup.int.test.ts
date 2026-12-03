@@ -352,7 +352,8 @@ describe("run loop: a step you approve says no change is needed", () => {
       const resolved = await current.resolveDecision(asked, openDecision(asked)!.id, "request_changes", "Build it anyway.");
       if (!resolved.ok) throw new Error(resolved.error.message);
       await current.settled(asked);
-      startsWith(after(again, 1, "plan"), RULES.HEADLINE + RULES.PLAN + RULES.ASK);
+      // The note it was sent with is a note on the item: this fixture's plan step has an agent that may edit, so it is asked for the NOTE line too, before the question rule.
+      startsWith(after(again, 1, "plan"), RULES.HEADLINE + RULES.PLAN + RULES.NOTES + RULES.ASK);
       expect(after(again, 1, "plan")).not.toContain(RULES.NO_CHANGE);
 
       // The last step of a document finish: the headline rule and the question rule. A findings workflow's last step: headline, findings, question.

@@ -19,6 +19,7 @@ import {
   type EvidenceCheck,
   type EvidenceNote,
   type FindingsSaid,
+  type NoteAnswer,
   type OutputSummary,
   type PlacedNote,
   type PlanChoice,
@@ -163,6 +164,8 @@ export interface ParsedHeadline {
   readonly review: ReviewSaid;
   /** The EVIDENCE and NEXT lines of the block; empty when there are none. */
   readonly findings: FindingsSaid;
+  /** The NOTE lines of the block, read only for a step that was asked for them: the last line for each number, in order; empty when there are none. */
+  readonly notes: NoteAnswer[];
   /** The SINCE line of the block, read only for a step that edits; absent when there is none. */
   readonly since?: string | undefined;
   /** The first ASK line of the block with the OPTION lines, read for every step but a reviewer's; absent when there is no ASK line. */
@@ -174,9 +177,9 @@ export interface ParsedHeadline {
  * lines, with the `POINT:` and `READ:` lines after it. Without one the first lines of the reply
  * stand in. Undefined when the reply says nothing. Never throws.
  */
-export function parseHeadline(text: string, planAsked = false, asked?: BlockKind): ParsedHeadline | undefined {
+export function parseHeadline(text: string, planAsked = false, asked?: BlockKind, notesAsked = false): ParsedHeadline | undefined {
   try {
-    return parse(text, planAsked, asked);
+    return parse(text, planAsked, asked, notesAsked);
   } catch {
     return undefined;
   }
@@ -215,19 +218,20 @@ function findHeadline(lines: readonly string[], skip: readonly number[]): { read
  * of the file. Only a block counts: without one the first lines would be a piece from the middle
  * of the reply, so there is none. The size of the body is the file's size less the block; its words follow at the tail's rate.
  */
-export function parseHeadlineOfTail(tail: string, totalBytes: number, planAsked = false, asked?: BlockKind): ParsedHeadline | undefined {
-  const parsed = parseHeadline(tail, planAsked, asked);
+export function parseHeadlineOfTail(tail: string, totalBytes: number, planAsked = false, asked?: BlockKind, notesAsked = false): ParsedHeadline | undefined {
+  const parsed = parseHeadline(tail, planAsked, asked, notesAsked);
   if (parsed?.source !== "headline") return undefined;
   // Everything the tail does not hold is body, so the size is the file's less the block; the words follow at the tail's rate.
   const bodyBytes = Math.max(parsed.bodyBytes, totalBytes - (new TextEncoder().encode(tail).length - parsed.bodyBytes));
   return { ...parsed, bodyBytes, words: Math.round((parsed.words * bodyBytes) / Math.max(1, parsed.bodyBytes)) };
 }
 
-function parse(text: string, planAsked: boolean, asked: BlockKind): ParsedHeadline | undefined {
+function parse(text: string, planAsked: boolean, asked: BlockKind, notesAsked: boolean): ParsedHeadline | undefined {
   const lines = text.split(/\r?\n/);
   // Only a step that was asked for the plan, review or findings lines reads them; for any other step they are text of the reply.
-  const planLines = extraLineIndices(lines, planAsked, asked);
+  const planLines = extraLineIndices(lines, planAsked, asked, notesAsked);
   const extras = planLines.map((index) => extraLabelOf(lines[index]!)!);
+  const notes = parseNotes(extras);
   const plan = parsePlan(extras);
   const review = parseReview(extras);
   const findings = parseFindings(extras);
@@ -255,6 +259,7 @@ function parse(text: string, planAsked: boolean, asked: BlockKind): ParsedHeadli
       noChange: after.some((found) => found?.label === "NO_CHANGE" && found.block),
       ...(since !== undefined && { since }),
       ...(asks !== undefined && { asks }),
+      notes,
       plan,
       planUnread,
       review,
@@ -273,6 +278,7 @@ function parse(text: string, planAsked: boolean, asked: BlockKind): ParsedHeadli
     readFlag: false,
     noChange: false,
     ...(asks !== undefined && { asks }),
+    notes,
     plan,
     planUnread,
     review,
@@ -317,10 +323,11 @@ const REACH_KINDS: Readonly<Record<string, ReachKind>> = {
  * that was asked for it: plan labels for `planAsked`, `MUST:` for a reviewer step (`asked`),
  * `EVIDENCE:` and `NEXT:` for the findings step, `ASK:` and `OPTION:` for every step but a reviewer's.
  */
-function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: BlockKind): number[] {
+function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: BlockKind, notesAsked = false): number[] {
   const counts = (line: string): boolean => {
     const label = extraLabelOf(line)?.label;
     if (label === undefined) return false;
+    if (label === "NOTE") return notesAsked;
     if (label === "ASK" || label === "OPTION") return asked !== "review";
     return label === "MUST" ? asked === "review" : label === "EVIDENCE" || label === "NEXT" ? asked === "findings" : label === "SINCE" ? asked === "whole" : planAsked;
   };
@@ -473,6 +480,34 @@ function evidenceOf(value: string): EvidenceNote | undefined {
 function parseReview(found: readonly { label: ExtraLabel; value: string }[]): ReviewSaid {
   const notes = found.flatMap((line) => (line.label === "MUST" ? [placedOf(line.value)] : [])).filter((note) => note !== undefined);
   return { mustFix: notes.slice(0, MAX_MUST_FIX), moreMustFix: Math.max(0, notes.length - MAX_MUST_FIX) };
+}
+
+const NOTE_NUMBER = /^(?:note\s*)?#?(\d{1,3})\.?$/i;
+const NOTE_KEPT = /^(?:[✓✔✕✗✘○]\s*)?(not\s+kept|kept)\.?$/i;
+/** The most NOTE lines read from one reply. */
+const MAX_NOTE_LINES = 20;
+
+/**
+ * One `NOTE:` line: `<number> | kept or not kept | <where> | <what>`. A line without a place
+ * (`<number> | kept | <what>`, or an empty where) has no `where`. Undefined for a line whose number
+ * or word is not one, or that says nothing shows it: such a line answers no note.
+ */
+function noteOf(value: string): NoteAnswer | undefined {
+  const parts = value.slice(0, MAX_LINE_READ).split(/\s*\|\s*/);
+  const number = NOTE_NUMBER.exec(parts[0]!.trim())?.[1];
+  const word = NOTE_KEPT.exec((parts[1] ?? "").trim())?.[1];
+  if (number === undefined || word === undefined || parts.length < 3) return undefined;
+  const placed = parts.length >= 4;
+  const where = placed ? part(parts[2]) : undefined;
+  const what = part(parts.slice(placed ? 3 : 2).join(" | "));
+  if (what === undefined || Number(number) < 1) return undefined;
+  return { note: Number(number), kept: !/^not/i.test(word), ...(where !== undefined && { where }), what };
+}
+
+/** The NOTE lines in order, the last line for each number winning; at most 20 lines are read. */
+function parseNotes(found: readonly { label: ExtraLabel; value: string }[]): NoteAnswer[] {
+  const read = found.flatMap((line) => (line.label === "NOTE" ? [noteOf(line.value)] : [])).filter((note) => note !== undefined).slice(0, MAX_NOTE_LINES);
+  return read.filter((note, at) => !read.some((later, after) => after > at && later.note === note.note));
 }
 
 /** The first ASK line that says something, and the OPTION lines after the block's start in order (4 carried, the rest counted); each cut to 160 characters. Undefined without an ASK line. */

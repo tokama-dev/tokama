@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+import type { NoteRecord, StoredItem, WorkflowRecord } from "../../kernel/schemas/index.js";
+import { noteLinesFor, NOTES_RULE, REVIEWER_NOTES_RULE, saidOf } from "./headline.js";
+import { givenNotes, noteFacts, noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
+import { parseHeadline } from "./summary.js";
+
+const reply = (...lines: string[]) => ["Body of the reply.", "HEADLINE: Did the work.", "POINT: One more thing.", ...lines].join("\n");
+const read = (...lines: string[]) => parseHeadline(reply(...lines), false, undefined, true)?.notes;
+
+describe("NOTE lines", () => {
+  it("reads number, word, place and what from the four parts", () => {
+    expect(read("NOTE: 2 | kept | src/quotes/title.ts:12 | the test at title.test.ts:30 covers it")).toEqual([{ note: 2, kept: true, where: "src/quotes/title.ts:12", what: "the test at title.test.ts:30 covers it" }]);
+    expect(read("NOTE: 1 | not kept | src/a.ts:4 | only done items are left out")).toEqual([{ note: 1, kept: false, where: "src/a.ts:4", what: "only done items are left out" }]);
+  });
+
+  it("reads the forms agents write: bold, list marks, letter case, a hash or word before the number, a mark before the word", () => {
+    for (const line of ["**NOTE:** 1 | kept | a.ts:1 | shown", "- note: #1 | Kept | a.ts:1 | shown", "> NOTE: Note 1 | ✓ kept | a.ts:1 | shown"]) {
+      expect(read(line), line).toEqual([{ note: 1, kept: true, where: "a.ts:1", what: "shown" }]);
+    }
+    expect(read("NOTE: 1 | ✕ not kept | a.ts:1 | shown")?.[0]?.kept).toBe(false);
+  });
+
+  it("keeps a `|` inside the last part, and a line without a place has no where", () => {
+    expect(read("NOTE: 1 | kept | a.ts:1 | uses a | b")?.[0]?.what).toBe("uses a | b");
+    expect(read("NOTE: 1 | kept | the test covers it")).toEqual([{ note: 1, kept: true, what: "the test covers it" }]);
+    expect(read("NOTE: 1 | kept | | the test covers it")).toEqual([{ note: 1, kept: true, what: "the test covers it" }]);
+  });
+
+  it("ignores a line with no number, a number below 1, another word, or nothing shown", () => {
+    expect(read("NOTE: one | kept | a.ts:1 | x", "NOTE: 0 | kept | a.ts:1 | x", "NOTE: 1 | maybe | a.ts:1 | x", "NOTE: 1 | kept", "NOTE: 1 | kept | a.ts:1 |")).toEqual([]);
+  });
+
+  it("takes the last line for a number", () => {
+    expect(read("NOTE: 1 | not kept | a.ts:1 | first", "NOTE: 2 | kept | b.ts:2 | other", "NOTE: 1 | kept | a.ts:1 | second")).toEqual([
+      { note: 2, kept: true, where: "b.ts:2", what: "other" },
+      { note: 1, kept: true, where: "a.ts:1", what: "second" },
+    ]);
+  });
+
+  it("is read only for a step that was asked for it; the lines are then reply text", () => {
+    expect(parseHeadline(reply("NOTE: 1 | kept | a.ts:1 | shown"))?.notes).toEqual([]);
+  });
+
+  it("keeps the other block lines working beside it, and prose after the block ends it", () => {
+    const parsed = parseHeadline(reply("NOTE: 1 | kept | a.ts:1 | shown", "READ: yes"), false, undefined, true);
+    expect(parsed).toMatchObject({ headline: "Did the work.", points: ["One more thing."], readFlag: true, notes: [{ note: 1 }] });
+    expect(read("NOTE: 1 | kept | a.ts:1 | shown", "", "And some prose after the block.")).toEqual([]);
+  });
+
+  it("noteLinesFor keeps the lines for the notes the step was given and counts the others", () => {
+    const parsed = parseHeadline(reply("NOTE: 1 | kept | a.ts:1 | x", "NOTE: 7 | kept | a.ts:1 | y"), false, undefined, true);
+    expect(noteLinesFor(parsed, [1, 2])).toEqual({ answers: [{ note: 1, kept: true, where: "a.ts:1", what: "x" }], ignored: 1 });
+    expect(noteLinesFor(undefined, [1])).toEqual({ answers: [], ignored: 0 });
+  });
+
+  it("saidOf carries the lines exactly when the step was asked, empty when it wrote none", () => {
+    const parsed = parseHeadline(reply(), false, undefined, true);
+    const context = { approvesText: false, lastOfDocument: false };
+    expect(saidOf(parsed, context)?.notes).toBeUndefined();
+    expect(saidOf(parsed, { ...context, notes: [] })?.notes).toEqual([]);
+  });
+
+  it("the rules name the line and the reviewer's MUST and verdict", () => {
+    expect(NOTES_RULE).toContain("NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>");
+    expect(NOTES_RULE).toContain("kept only when every part is");
+    expect(REVIEWER_NOTES_RULE).toContain("is a MUST line and your verdict is VERDICT: changes");
+    expect(NOTES_RULE).not.toContain("MUST");
+  });
+});
+
+const decision = (kind: string, choice: string, note: string | undefined, stepId = "plan") => ({ kind, stepId, resolved: { choice, at: 1, ...(note !== undefined && { note }) } });
+// Only the fields the reader looks at.
+const itemWith = (...decisions: ReturnType<typeof decision>[]) => ({ decisions }) as unknown as StoredItem;
+
+describe("which notes an item has", () => {
+  it("counts Request changes notes and answers to an agent's question, oldest first, from 1", () => {
+    const item = itemWith(
+      decision("plan_approval", "request_changes", "Keep the title."),
+      decision("agent_question", "reply", "Use the second option."),
+      decision("plan_approval", "approve", undefined),
+      decision("findings_ready", "reply", "A follow-up question."),
+      decision("nothing_changed", "reply", "Try again."),
+      decision("plan_approval", "request_changes", "   "),
+      decision("plan_approval", "request_changes", "Also the footer.", "build"),
+    );
+    expect(givenNotes(item)).toEqual([
+      { number: 1, text: "Keep the title.", stepId: "plan" },
+      { number: 2, text: "Use the second option.", stepId: "plan" },
+      { number: 3, text: "Also the footer.", stepId: "build" },
+    ]);
+  });
+});
+
+describe("the records of the notes", () => {
+  it("keeps the latest 5 notes, with their numbers counted over the whole item, and cuts each to 600 characters", () => {
+    const item = itemWith(...Array.from({ length: 7 }, (_, index) => decision("plan_approval", "request_changes", index === 6 ? "x".repeat(1999) : `Note text ${index + 1}.`)));
+    const records = noteRecords({ ...item, steps: [] }, undefined);
+    expect(records.map((entry) => entry.number)).toEqual([3, 4, 5, 6, 7]);
+    expect(records[0]?.text).toBe("Note text 3.");
+    expect(records[4]?.text).toHaveLength(600);
+    expect(noteRecords({ ...itemWith(), steps: [] }, undefined)).toEqual([]);
+  });
+});
+
+describe("which steps are given the notes", () => {
+  const local = { cliId: "ollama" as const, limits: { edit: true } };
+  const cloud = { cliId: "claude-code" as const, limits: { edit: true } };
+  const reads = { cliId: "ollama" as const, limits: { edit: false } };
+  it("gives them to a step that edits and to every reviewer, not to a step that may not edit", () => {
+    expect(stepGetsNotes(local, { doneWhen: "agent finishes", data: "none" }, false)).toBe(true);
+    expect(stepGetsNotes(reads, { doneWhen: "reviewer approves", data: "none" }, false)).toBe(true);
+    expect(stepGetsNotes(reads, { doneWhen: "agent finishes", data: "none" }, false)).toBe(false);
+    expect(stepGetsNotes(local, { doneWhen: "agent finishes", data: "none" }, true)).toBe(false);
+  });
+
+  it("gives none to a step whose prompt has no item text: a cloud agent that gets only an approved summary", () => {
+    expect(stepGetsNotes(cloud, { doneWhen: "agent finishes", data: "summary-after-approval" }, false)).toBe(false);
+    expect(stepGetsNotes(cloud, { doneWhen: "reviewer approves", data: "summary-after-approval" }, false)).toBe(false);
+    expect(stepGetsNotes(cloud, { doneWhen: "agent finishes", data: "repo-and-diff" }, false)).toBe(true);
+  });
+});
+
+const record = (number: number, text: string, answers: NoteRecord["answers"] = []): NoteRecord => ({ number, text, givenAt: "plan", answers });
+const slot = (by: "author" | "reviewer", answer?: NoteRecord["answers"][number]["answer"]): NoteRecord["answers"][number] => ({ by, step: by === "author" ? "build" : "review", agentId: "builder" as never, ...(answer !== undefined && { answer }) });
+const answerOf = (over: Partial<NonNullable<NoteRecord["answers"][number]["answer"]>> = {}) => ({ note: 1, kept: true, where: "a.ts:1", what: "shown", place: "in_change" as const, ...over });
+const withReviewer = { steps: [{ doneWhen: "reviewer approves" }] } as unknown as WorkflowRecord;
+const withoutReviewer = { steps: [{ doneWhen: "agent finishes" }] } as unknown as WorkflowRecord;
+
+describe("the prompt block and the facts", () => {
+  it("numbers each note word for word with the step it was given at; the reviewer also gets the author's line, and only that line", () => {
+    const records = [record(1, "Keep the title.", [slot("author", answerOf({ kept: false, what: "only done items" }))]), record(2, "Also the footer.", [slot("author")])];
+    expect(notesBlock(records, false)).toBe("Note 1 (given at plan):\nKeep the title.\n\nNote 2 (given at plan):\nAlso the footer.");
+    expect(notesBlock(records, true)).toBe(
+      "Note 1 (given at plan):\nKeep the title.\nbuild wrote: NOTE: 1 | not kept | a.ts:1 | only done items\n\nNote 2 (given at plan):\nAlso the footer.\nbuild wrote no NOTE line for this note.",
+    );
+    expect(notesBlock([], true)).toBeUndefined();
+  });
+
+  it("rates: not kept by either agent; unchecked when the second agent has no line, no place or no such place; no notes means no facts", () => {
+    expect(noteFacts([], withReviewer)).toBeUndefined();
+    const both = [record(1, "n", [slot("author", answerOf()), slot("reviewer", answerOf())])];
+    expect(noteFacts(both, withReviewer)).toEqual({ notKept: false, unchecked: false });
+    expect(noteFacts([record(1, "n", [slot("author", answerOf({ kept: false })), slot("reviewer", answerOf())])], withReviewer)).toEqual({ notKept: true, unchecked: false });
+    expect(noteFacts([record(1, "n", [slot("author", answerOf()), slot("reviewer", answerOf({ kept: false }))])], withReviewer)).toEqual({ notKept: true, unchecked: false });
+    expect(noteFacts([record(1, "n", [slot("author", answerOf()), slot("reviewer")])], withReviewer)).toEqual({ notKept: false, unchecked: true });
+    expect(noteFacts([record(1, "n", [slot("author", answerOf())])], withReviewer)).toEqual({ notKept: false, unchecked: true });
+    const noPlace = answerOf({ place: undefined, where: undefined });
+    expect(noteFacts([record(1, "n", [slot("author", answerOf()), slot("reviewer", noPlace)])], withReviewer)?.unchecked).toBe(true);
+    expect(noteFacts([record(1, "n", [slot("author", answerOf()), slot("reviewer", answerOf({ place: "not_found" }))])], withReviewer)?.unchecked).toBe(true);
+    expect(noteFacts([record(1, "n", [slot("author", answerOf()), slot("reviewer", answerOf({ place: "outside_change" }))])], withReviewer)?.unchecked).toBe(false);
+  });
+
+  it("with no reviewer step the author's own line counts as the second agent", () => {
+    expect(noteFacts([record(1, "n", [slot("author", answerOf())])], withoutReviewer)).toEqual({ notKept: false, unchecked: false });
+    expect(noteFacts([record(1, "n", [slot("author")])], withoutReviewer)).toEqual({ notKept: false, unchecked: true });
+  });
+});

@@ -1579,7 +1579,7 @@ describe("item drawer: the result card of an ended item", () => {
     expect(risk().querySelector(".rc-mark")?.textContent).toBe("!");
     expect(risk().querySelector(".rc-mark")?.getAttribute("data-tone")).toBe("fail");
     expect(risk().querySelector("dd")?.textContent).toContain("High · no checks ran on these changes; changes database migrations and CI and no second agent reviewed +1 more");
-    expect(risk().querySelector("dt")?.getAttribute("title")).toContain("No AI judges risk");
+    expect(risk().querySelector("dt")?.getAttribute("title")).toContain("not whether it is right");
     await click(button("+1 more"));
     expect(risk().querySelector(".rc-detail")?.textContent).toBe("more than 30 files or 800 changed lines");
     expect($$("button").some((el) => el.textContent === "+1 more")).toBe(false);
@@ -1588,7 +1588,7 @@ describe("item drawer: the result card of an ended item", () => {
   it("shows Low as plain text and Not rated with ? and its reason", async () => {
     const low = withSaid(said(), { change: { files: 3, added: 48, removed: 6 }, risk: { level: "low", reasons: ["small_checked"] } });
     await renderDrawer(fakeBridge([low]).bridge, low.id);
-    expect(rows().at(-1)).toEqual(["Risk", "Low · small change, checks passed"]);
+    expect(rows().at(-1)).toEqual(["Risk", "Low · 54 changed lines, checks passed, no review step"]);
     expect($$(".rc-mark").map((el) => el.getAttribute("data-tone"))).not.toContain("fail");
     const binary = withSaid(said(), { change: { files: 212, unreadable: "binary_only" }, risk: { level: "not_rated", reasons: ["unreadable_change"] } });
     await renderDrawer(fakeBridge([binary]).bridge, binary.id);

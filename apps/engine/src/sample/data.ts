@@ -134,6 +134,10 @@ export const ITEM_IDS = {
   mergedPr: "item_1a2b3c4d-0023-4a1b-8c1d-000000000023",
   /** A done Plan and build task whose Build ran three times and Review twice: the card sums up the whole item, and the attempts show how it got there. */
   wholeItem: "item_1a2b3c4d-001c-4a1b-8c1d-00000000001c",
+  /** A done Plan and build task with a note of yours that the Builder and the Reviewer both say was kept, with real places: its risk is low. */
+  noteKept: "item_1a2b3c4d-0023-4a1b-8c1d-000000000023",
+  /** A done Plan and build task with a note of yours that the Builder says was not kept and the Reviewer says was kept: its risk is high. */
+  noteNotKept: "item_1a2b3c4d-0024-4a1b-8c1d-000000000024",
 } as const;
 
 const agents = {
@@ -746,9 +750,9 @@ function changedItem(now: number, n: number, id: string, repo: string, minutesAg
 const SAMPLE_PUSH_TARGET = "github.com/northwind/orders-api";
 
 /**
- * Three more done tasks, apart from `sampleItems`: one that changes dependencies and no second agent
- * reviewed (high), one that replaces binary files, whose lines Tokama cannot count (not rated), and
- * one whose pull request was merged on the code host (low).
+ * More done tasks, apart from `sampleItems`: one that changes dependencies and no second agent
+ * reviewed (high), one that replaces binary files, whose lines Tokama cannot count (not rated),
+ * one whose pull request was merged on the code host (low), and two that carry a note of yours.
  */
 export function sampleChangedItems(now: number): RawItem[] {
   return [
@@ -774,6 +778,98 @@ export function sampleChangedItems(now: number): RawItem[] {
       change: { files: 2, added: 14, removed: 3, touches: [{ kind: "tests_added", files: 1 }] },
       risk: { level: "low", reasons: ["small_checked"] },
       finish: { worktreeRemoved: false, pushTarget: SAMPLE_PUSH_TARGET, pushed: true, pullRequest: { url: `https://${SAMPLE_PUSH_TARGET}/pull/131`, state: "merged" } },
+    }),
+    ...notedItems(now),
+  ];
+}
+
+/** What one agent said about a note: the claim, and Tokama's check of the place it named. */
+interface SampleNoteAnswer {
+  readonly note: number;
+  readonly kept: boolean;
+  readonly where: string;
+  readonly what: string;
+  readonly place: "in_change" | "outside_change" | "not_found";
+}
+
+/**
+ * A done Plan and build task that has one note of yours (given at Plan) and a Reviewer that approved:
+ * the Builder's and the Reviewer's answers to the note sit on the attempts that gave them and on the item.
+ */
+function notedItem(
+  now: number,
+  n: number,
+  id: string,
+  minutesAgo: number,
+  fields: { title: string; text: string; note: string; builder: SampleNoteAnswer; reviewer: SampleNoteAnswer; headline: string; change: object; risk: object },
+): RawItem {
+  const commit = `${n}${"c4e7a9b1d2f3a5b6c7d8e9f0a1b2c3d4e5f6a7b"}`.slice(0, 40);
+  const said = (headline: string, extra: Record<string, unknown> = {}) => ({ source: "headline", headline, points: [], morePoints: 0, bodyBytes: 150, ...extra });
+  const attemptsOf = [
+    [{ attempt: 1, result: "passed", checks: [], said: said("A plan with 1 choice, as you asked.") }],
+    [{ attempt: 1, result: "passed", why: "first", checks: [], said: said(fields.headline, { notes: [fields.builder] }) }],
+    [{ attempt: 1, result: "passed", checks: ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => ({ command, passed: true, exitCode: 0 })) }],
+    [{ attempt: 1, result: "passed", checks: [], said: said("The change is complete and approved.", { review: { mustFix: [], moreMustFix: 0 }, notes: [fields.reviewer] }) }],
+  ];
+  return withTimes(
+    {
+      schemaVersion: 1,
+      id,
+      kind: "task",
+      workflowId: workflows.planAndBuild.id,
+      title: fields.title,
+      text: fields.text,
+      repoIds: ["orders-api"],
+      privacy: "local_and_cloud",
+      state: "done",
+      createdAt: ago(now, minutesAgo),
+      cardLine: `commit ${commit.slice(0, 7)} · tokama/000000${n}`,
+      steps: steps(workflows.planAndBuild, ["passed", "passed", "passed", "passed"]).map((step, index) => ({ ...step, attempts: attemptsOf[index] })),
+      outcome: { kind: "done", detail: `Committed ${commit.slice(0, 12)} on tokama/000000${n}.`, commits: [{ repoId: "orders-api", commit, branch: `tokama/000000${n}` }] },
+      notes: [
+        {
+          number: 1,
+          text: fields.note,
+          givenAt: "Plan",
+          answers: [
+            { by: "author", step: "Build", agentId: "orders-builder", answer: fields.builder },
+            { by: "reviewer", step: "Review", agentId: "reviewer", answer: fields.reviewer },
+          ],
+        },
+      ],
+      change: fields.change,
+      risk: fields.risk,
+      finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api" },
+    },
+    now,
+  );
+}
+
+/**
+ * Two done tasks that carry a note of yours, for the "Your notes" block: both agents say it was kept,
+ * at places Tokama found (low), and the Builder says it was not kept while the Reviewer says it was (high).
+ */
+function notedItems(now: number): RawItem[] {
+  return [
+    notedItem(now, 17, ITEM_IDS.noteKept, 270, {
+      title: "Add a currency column to the orders CSV export",
+      text: "Add a currency column to the orders CSV export in orders-api.",
+      note: "Change only the orders CSV export. Leave the JSON export as it is.",
+      headline: "The orders CSV export has a currency column; the JSON export is as it was.",
+      builder: { note: 1, kept: true, where: "src/export/orders-csv.ts:41", what: "only the CSV writer gets the new column", place: "in_change" },
+      reviewer: { note: 1, kept: true, where: "src/export/orders-json.test.ts:58", what: "the JSON export test passes unchanged", place: "outside_change" },
+      change: { files: 3, added: 30, removed: 12, touches: [{ kind: "tests_added", files: 1 }] },
+      risk: { level: "low", reasons: ["small_checked_reviewed"] },
+    }),
+    notedItem(now, 18, ITEM_IDS.noteNotKept, 300, {
+      title: "Include tax in the receipt total",
+      text: "Include tax in the receipt total in orders-api.",
+      note: "Change only the receipt total. Leave the CSV export as it is.",
+      headline: "The receipt total now includes tax; tests, typecheck and lint pass.",
+      builder: { note: 1, kept: false, where: "src/export/csv.ts:88", what: "the export reads the new total", place: "in_change" },
+      reviewer: { note: 1, kept: true, where: "src/receipt/total.ts:41", what: "only the total is changed", place: "in_change" },
+      change: { files: 4, added: 34, removed: 8, touches: [{ kind: "tests_edited", files: 2 }], flags: [{ kind: "tests_edited", count: 2, paths: ["src/receipt/total.test.ts", "src/export/csv.test.ts"], more: 0 }] },
+      risk: { level: "high", reasons: ["note_not_kept"] },
     }),
   ];
 }
