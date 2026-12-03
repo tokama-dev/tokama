@@ -32,7 +32,7 @@ export interface ChecksHelpersArgs {
   readonly bridge: TokamaBridge;
   /** The repo folder as the engine can open it; absent: no helper can run. */
   readonly path: string | undefined;
-  /** A configured repo (Edit): Suggest with AI names it by id, because `path` is written for display (`~/…`) and only the engine knows the folder in full. */
+  /** A configured repo (Edit): Suggest with AI and Try checks name it by id, because `path` is written for display (`~/…`) and only the engine knows the folder in full. */
   readonly repoId?: string | undefined;
   readonly baseBranch: string;
   /** The Checks field's text. */
@@ -261,7 +261,7 @@ export function useChecksHelpers({ bridge, path, repoId, baseBranch, checks, set
     const reply = await bridge
       .command({
         type: "try_checks",
-        path,
+        ...(repoId === undefined ? { path } : { repoId }),
         ...(baseBranch.trim() === "" ? {} : { baseBranch: baseBranch.trim() }),
         checks: asked.map((command) => ({ command, ...(minutes.has(command) ? { minutes: minutes.get(command)! } : {}) })),
         ...(setup === "" ? {} : { setup }),

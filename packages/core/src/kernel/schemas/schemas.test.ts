@@ -664,6 +664,14 @@ describe("setup command in repo messages", () => {
     expect(parseCommand({ type: "try_checks", path: "/a", checks: [{ command: "npm test" }] }).ok).toBe(true);
   });
 
+  it("names the folder of try_checks by a full path or a repo id, exactly one", () => {
+    const checks = [{ command: "npm test" }];
+    expect(parseCommand({ type: "try_checks", repoId: "orders-api", checks }).ok).toBe(true);
+    expect(parseCommand({ type: "try_checks", repoId: "Not An Id!", checks }).ok).toBe(false);
+    expect(parseCommand({ type: "try_checks", repoId: "orders-api", path: "/a", checks }).ok).toBe(false);
+    expect(parseCommand({ type: "try_checks", checks }).ok).toBe(false);
+  });
+
   it("is optional on a repo summary", () => {
     expect(RepoSummarySchema.safeParse({ id: "orders-api", baseBranch: "main", checks: [] }).success).toBe(true);
     expect(RepoSummarySchema.safeParse({ id: "orders-api", baseBranch: "main", checks: [], setup: "npm ci" }).success).toBe(true);

@@ -34,8 +34,8 @@ const runner = () =>
     git,
     runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }),
     clock: systemClock,
-    resolveRepo: async (path) => {
-      resolved.push(path);
+    resolveRepo: async (folder) => {
+      resolved.push(folder.path ?? folder.repoId);
       return ok(repo);
     },
     folders: [[home, "~/.tokama"]],
@@ -65,7 +65,7 @@ function hooks(): Seen {
   };
 }
 
-async function trial(request: Partial<CheckTrialRequest> & Pick<CheckTrialRequest, "checks">, signal = new AbortController().signal) {
+async function trial(request: Partial<Pick<CheckTrialRequest, "baseBranch" | "setup">> & Pick<CheckTrialRequest, "checks">, signal = new AbortController().signal) {
   const trials = runner();
   const prepared = await trials.prepare({ path: repo.path, ...request });
   if (!prepared.ok) throw new Error(`prepare refused: ${prepared.error.message}`);

@@ -13,6 +13,7 @@ export {
   trialCommandProblem,
   type CheckTrialDeps,
   type CheckTrialError,
+  type CheckTrialFolder,
   type CheckTrialHooks,
   type CheckTrialRequest,
   type CheckTrialRunner,

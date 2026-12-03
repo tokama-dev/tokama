@@ -805,7 +805,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           return result.ok ? { ok: true, data: result.value } : { ok: false, error: result.error };
         }
         if (command.type === "try_checks") {
-          const started = await real.trials.start({ path: command.path, baseBranch: command.baseBranch, checks: command.checks, setup: command.setup });
+          const folder = command.repoId !== undefined ? { repoId: command.repoId } : { path: command.path! };
+          const started = await real.trials.start({ ...folder, baseBranch: command.baseBranch, checks: command.checks, setup: command.setup });
           return started.ok ? { ok: true, data: started.value satisfies TryChecksResult } : { ok: false, error: started.error };
         }
         if (command.type === "cancel_check_trial") {

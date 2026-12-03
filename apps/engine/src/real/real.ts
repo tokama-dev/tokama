@@ -24,6 +24,7 @@ import {
   type AttemptLogResult,
   BUILTIN_HELPERS,
   type CheckTrialDeps,
+  type CheckTrialFolder,
   type CliHealth,
   type Clock,
   type Command,
@@ -246,7 +247,7 @@ export class RealEngine {
         git: this.git,
         runner: options.runner,
         clock: options.clock,
-        resolveRepo: (path, baseBranch) => this.resolveTrialRepo(path, baseBranch),
+        resolveRepo: (folder, baseBranch) => this.resolveTrialRepo(folder, baseBranch),
         folders: [...homes.map((path) => [path, "~/.tokama"] as const), ...forms(homedir()).map((path) => [path, "~"] as const)],
       }),
       git: this.git,
@@ -261,10 +262,13 @@ export class RealEngine {
 
   /**
    * The repo a Try checks request names: a configured repo with its own base branch and worktree
-   * folder, or any other git repo with commits, with the branch `suggest_repo` proposes.
+   * folder, or any other git repo with commits, with the branch `suggest_repo` proposes. A repo id
+   * stands for the configured repo's own folder, which is then checked like any path.
    */
-  private async resolveTrialRepo(path: string, baseBranch: string | undefined): ReturnType<CheckTrialDeps["resolveRepo"]> {
+  private async resolveTrialRepo(target: CheckTrialFolder, baseBranch: string | undefined): ReturnType<CheckTrialDeps["resolveRepo"]> {
     const config = await this.reload();
+    const path = target.repoId === undefined ? target.path : config.repos.find((repo) => repo.id === target.repoId)?.path;
+    if (path === undefined) return fail("not_found", "No repo has this id. Reload the list and try again.");
     const suggested = await suggestRepo({ tokamaHome: this.options.home, git: this.git }, path);
     if (!suggested.ok) return fail(suggested.error.code === "not_found" ? "not_found" : "invalid_request", suggested.error.message);
     const folder = suggested.value;

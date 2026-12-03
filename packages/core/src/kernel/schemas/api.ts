@@ -30,7 +30,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 65;
+export const API_VERSION = 66;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -171,16 +171,19 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // expected to take (a suggestion has it): each command's time limit is three times it, at least
   // 2 and at most 20 minutes; a command without it gets the usual check limit. `setup` is one
   // command that runs once before the checks (installing dependencies, say); with a setup command
-  // the list of checks may be empty ("Try setup").
+  // the list of checks may be empty ("Try setup"). The folder is a full `path` (a folder not added
+  // yet) or the `repoId` of a configured repo, whose folder only the engine knows in full: exactly one.
   z
     .strictObject({
       type: z.literal("try_checks"),
-      path: folderPath,
+      path: folderPath.optional(),
+      repoId: RepoIdSchema.optional(),
       baseBranch: z.string().min(1).max(255).optional(),
       checks: z.array(z.strictObject({ command: checkCommand.min(1), minutes: z.int().min(1).max(120).optional() })).max(MAX_TRIAL_CHECKS),
       setup: checkCommand.min(1).optional(),
     })
-    .refine((command) => command.checks.length > 0 || command.setup !== undefined, { message: "give at least one check or a setup command", path: ["checks"] }),
+    .refine((command) => command.checks.length > 0 || command.setup !== undefined, { message: "give at least one check or a setup command", path: ["checks"] })
+    .refine((command) => (command.path === undefined) !== (command.repoId === undefined), { message: "give exactly one of a folder path and a repo id", path: ["path"] }),
   z.strictObject({ type: z.literal("cancel_check_trial"), trialId: CheckTrialIdSchema }),
   // Changes the AI CLI and the model of one agent by writing the agent's personal file
   // (`agents/<agentId>.md` in Tokama's home): its `runs_on:` and `model:` lines only. A built-in

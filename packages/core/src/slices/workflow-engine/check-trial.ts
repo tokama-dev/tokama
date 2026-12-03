@@ -28,13 +28,15 @@ import { BRANCH, MAX_BRANCH, suggestSetup } from "../config/index.js";
 import { checkRunOptions, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
 import { checkWorktreeFolder, createTrialWorktree, removeTrialWorktree, trialWorktreePath, type WorktreeRepo } from "../worktrees/index.js";
 
+/** The folder a trial runs in: a full path, or the id of a configured repo. */
+export type CheckTrialFolder = { readonly path: string; readonly repoId?: undefined } | { readonly repoId: string; readonly path?: undefined };
+
 /** What `try_checks` asks for. */
-export interface CheckTrialRequest {
-  readonly path: string;
+export type CheckTrialRequest = CheckTrialFolder & {
   readonly baseBranch?: string | undefined;
   readonly checks: readonly { readonly command: string; readonly minutes?: number | undefined }[];
   readonly setup?: string | undefined;
-}
+};
 
 export interface CheckTrialError {
   readonly code: CommandErrorCode;
@@ -45,8 +47,8 @@ export interface CheckTrialDeps {
   readonly git: Git;
   readonly runner: ProcessRunner;
   readonly clock: Clock;
-  /** The repo a path stands for, with the base branch and worktree folder to use; or why it cannot be tried. */
-  readonly resolveRepo: (path: string, baseBranch: string | undefined) => Promise<Result<WorktreeRepo, CheckTrialError>>;
+  /** The repo a path or a repo id stands for, with the base branch and worktree folder to use; or why it cannot be tried. */
+  readonly resolveRepo: (folder: CheckTrialFolder, baseBranch: string | undefined) => Promise<Result<WorktreeRepo, CheckTrialError>>;
   /** Folders written as names in output, in every form they may appear in; the trial adds its own repo and worktree. */
   readonly folders: readonly (readonly [path: string, name: string])[];
   /** Length of a minute in ms. Default 60 000; a test makes it short. */
@@ -107,7 +109,7 @@ export function createCheckTrialRunner(deps: CheckTrialDeps): CheckTrialRunner {
       const problem = trialCommandProblem(command);
       if (problem !== undefined) return refuse("invalid_request", `The ${label} ${shown(command)} ${problem}.`);
     }
-    const repo = await deps.resolveRepo(request.path, request.baseBranch);
+    const repo = await deps.resolveRepo(request, request.baseBranch);
     if (!repo.ok) return repo;
     // The branch name reaches git as an argument: nothing that reads as an option or a range.
     if (!BRANCH.test(repo.value.baseBranch) || repo.value.baseBranch.length > MAX_BRANCH) return refuse("invalid_request", `The base branch ${shown(repo.value.baseBranch)} must be a branch name, such as main.`);
