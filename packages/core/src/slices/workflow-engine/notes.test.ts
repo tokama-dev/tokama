@@ -26,6 +26,11 @@ describe("NOTE lines", () => {
     expect(read("NOTE: 1 | kept | | the test covers it")).toEqual([{ note: 1, kept: true, what: "the test covers it" }]);
   });
 
+  it("reads an escaped pipe with a space on each side as one pipe in its part, not as a separator", () => {
+    expect(read("NOTE: 1 | kept | a.ts:1 | ran node --test 2>&1 \\| tail -25")).toEqual([{ note: 1, kept: true, where: "a.ts:1", what: "ran node --test 2>&1 | tail -25" }]);
+    expect(read("NOTE: 1 | kept | a.ts:1 | grep 'a\\|b' finds it")?.[0]?.what).toBe("grep 'a\\|b' finds it");
+  });
+
   it("ignores a line with no number, a number below 1, another word, or nothing shown", () => {
     expect(read("NOTE: one | kept | a.ts:1 | x", "NOTE: 0 | kept | a.ts:1 | x", "NOTE: 1 | maybe | a.ts:1 | x", "NOTE: 1 | kept", "NOTE: 1 | kept | a.ts:1 |")).toEqual([]);
   });
@@ -84,9 +89,9 @@ describe("which notes an item has", () => {
       decision("plan_approval", "request_changes", "Also the footer.", "build"),
     );
     expect(givenNotes(item)).toEqual([
-      { number: 1, text: "Keep the title.", stepId: "plan" },
-      { number: 2, text: "Use the second option.", stepId: "plan" },
-      { number: 3, text: "Also the footer.", stepId: "build" },
+      { number: 1, text: "Keep the title.", stepId: "plan", source: "request_changes" },
+      { number: 2, text: "Use the second option.", stepId: "plan", source: "answer" },
+      { number: 3, text: "Also the footer.", stepId: "build", source: "request_changes" },
     ]);
   });
 });
@@ -99,6 +104,11 @@ describe("the records of the notes", () => {
     expect(records[0]?.text).toBe("Note text 3.");
     expect(records[4]?.text).toHaveLength(600);
     expect(noteRecords({ ...itemWith(), steps: [] }, undefined)).toEqual([]);
+  });
+
+  it("records where each note came from: a Request changes note or an answer to a question", () => {
+    const item = itemWith(decision("plan_approval", "request_changes", "Keep the title."), decision("agent_question", "reply", "Use the second option.", "build"));
+    expect(noteRecords({ ...item, steps: [] }, undefined).map((entry) => [entry.number, entry.source])).toEqual([[1, "request_changes"], [2, "answer"]]);
   });
 });
 
@@ -123,7 +133,7 @@ describe("which steps are given the notes", () => {
   });
 });
 
-const record = (number: number, text: string, answers: NoteRecord["answers"] = []): NoteRecord => ({ number, text, givenAt: "plan", answers });
+const record = (number: number, text: string, answers: NoteRecord["answers"] = []): NoteRecord => ({ number, text, givenAt: "plan", source: "request_changes", answers });
 const slot = (by: "planner" | "author" | "reviewer", answer?: NoteRecord["answers"][number]["answer"]): NoteRecord["answers"][number] => ({ by, step: by === "planner" ? "plan" : by === "author" ? "build" : "review", agentId: "builder" as never, ...(answer !== undefined && { answer }) });
 const answerOf = (over: Partial<NonNullable<NoteRecord["answers"][number]["answer"]>> = {}) => ({ note: 1, kept: true, where: "a.ts:1", what: "shown", place: "in_change" as const, ...over });
 const withReviewer = { steps: [{ doneWhen: "reviewer approves" }] } as unknown as WorkflowRecord;

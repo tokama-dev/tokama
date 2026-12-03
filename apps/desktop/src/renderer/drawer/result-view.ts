@@ -4,7 +4,7 @@
 // fact that is normal is grey text; only ✕ and ! carry a colour, and every mark has a word for
 // screen readers. A row with nothing to say is left out, except where its absence is the news
 // ("– Quick change has no review step"). Pure functions, tested without React.
-import type { ItemRecord, Setup, StepRecord } from "@tokama/core";
+import type { AgentSummary, ItemRecord, Setup, StepRecord } from "@tokama/core";
 import { checkAttempts, checksOf, failureLine, stoppedLine } from "../../shared/item-facts.js";
 import { openedText, shortCommit } from "../../shared/item-reads.js";
 import { answeredNoChange, findingsEndOf, latestAttemptOf, readTag, saidOf } from "../../shared/item-said.js";
@@ -138,6 +138,8 @@ export interface NoteView {
   readonly number: number;
   readonly text: string;
   readonly givenAt: string;
+  /** Set when the note is an answer to an agent's question, with the name of the agent that asked (undefined when its step is gone from the item); undefined for a Request changes note. */
+  readonly answer: { readonly agent: string | undefined } | undefined;
   readonly lines: readonly NoteLine[];
 }
 
@@ -258,6 +260,12 @@ const PLACE_WORDS = { in_change: "place found, in the change", outside_change: "
 
 const NOTE_MARKS = { kept: markOf("passed", "kept"), notKept: markOf("failed", "not kept"), none: markOf("pending", "did not answer") } as const;
 
+/** The agent of the step an answer was given at, which is the agent that asked the question. */
+function answeredAgent(item: Pick<ItemRecord, "steps">, givenAt: string, agents: readonly AgentSummary[]): string | undefined {
+  const step = item.steps.find((candidate) => candidate.name === givenAt);
+  return step === undefined ? undefined : stepAgent(step, agents).name;
+}
+
 /**
  * The notes of an item with the lines of each agent that was asked; undefined when the item has no
  * note, or no agent of the view was asked about any (a read-only item). `plan` is the plan approval,
@@ -266,7 +274,7 @@ const NOTE_MARKS = { kept: markOf("passed", "kept"), notKept: markOf("failed", "
  * step's); the change (the result card and the commit approval) shows the lines of the agents that
  * edited and reviewed.
  */
-export function notesView(item: Pick<ItemRecord, "notes">, setup: Setup | undefined, on: "plan" | "change" = "change", planStep?: string): readonly NoteView[] | undefined {
+export function notesView(item: Pick<ItemRecord, "notes" | "steps">, setup: Setup | undefined, on: "plan" | "change" = "change", planStep?: string): readonly NoteView[] | undefined {
   const slotsOf = (note: NonNullable<ItemRecord["notes"]>[number]) => note.answers.filter((slot) => (slot.by === "planner") === (on === "plan") && (on === "change" || planStep === undefined || slot.step === planStep));
   if (item.notes === undefined || !item.notes.some((note) => slotsOf(note).length > 0)) return undefined;
   const agents = setup?.agents ?? [];
@@ -274,6 +282,7 @@ export function notesView(item: Pick<ItemRecord, "notes">, setup: Setup | undefi
     number: note.number,
     text: note.text,
     givenAt: note.givenAt,
+    answer: note.source === "answer" ? { agent: answeredAgent(item, note.givenAt, agents) } : undefined,
     lines: slotsOf(note).map(({ agentId, answer }): NoteLine => {
       const agent = stepAgent({ agentId, data: "none" }, agents).name;
       if (answer === undefined) return { agent, mark: NOTE_MARKS.none, word: "did not answer", where: undefined, what: undefined, place: undefined };

@@ -840,6 +840,7 @@ function notedItem(
           number: 1,
           text: fields.note,
           givenAt: "Plan",
+          source: "request_changes",
           answers: [
             { by: "author", step: "Build", agentId: "orders-builder", answer: fields.builder },
             { by: "reviewer", step: "Review", agentId: "reviewer", answer: fields.reviewer },
@@ -1187,6 +1188,7 @@ function rawItems(now: number): RawItem[] {
           number: 1,
           text: "Hold the stock for 30 minutes, not 60. Leave the response of the cancel endpoint as it is.",
           givenAt: "Plan",
+          source: "request_changes",
           answers: [{ by: "planner", step: "Plan", agentId: "architect", answer: PLAN_NOTE_ANSWER }],
         },
       ],

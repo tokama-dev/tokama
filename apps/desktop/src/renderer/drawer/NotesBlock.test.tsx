@@ -32,7 +32,7 @@ type NoteRecord = NonNullable<ItemRecord["notes"]>[number];
 type Answer =NonNullable<NoteRecord["answers"][number]["answer"]>;
 const answer = (over: Partial<Answer> = {}): Answer => ({ note: 1, kept: true, where: "src/export/orders-csv.ts:41", what: "only the CSV writer is changed", place: "in_change", ...over });
 const slot = (by: "author" | "reviewer", given?: Answer) => ({ by, step: by === "author" ? "Build" : "Review", agentId: by === "author" ? "local-builder" : "reviewer", ...(given !== undefined && { answer: given }) }) as NoteRecord["answers"][number];
-const note = (answers: NoteRecord["answers"], over: Partial<NoteRecord> = {}): NoteRecord => ({ number: 1, text: "Change only the receipt total. Leave the CSV export as it is.", givenAt: "Plan", answers, ...over }) as NoteRecord;
+const note = (answers: NoteRecord["answers"], over: Partial<NoteRecord> = {}): NoteRecord => ({ number: 1, text: "Change only the receipt total. Leave the CSV export as it is.", givenAt: "Plan", source: "request_changes", answers, ...over }) as NoteRecord;
 
 const attempt = (over: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed", checks: [], ...over });
 const steps = [
@@ -134,6 +134,16 @@ describe("the result card", () => {
     expect(squash($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Reviewed"))).toContain("Reviewer approved · says your note was kept");
     // It follows the Reviewer's words and the Builder's: after them in the main column.
     expect(block.closest(".rc-main")).not.toBeNull();
+  });
+
+  it("labels an answer to an agent's question as an answer to that agent, and a Request changes note as a note", () => {
+    show(done({ notes: [note([slot("author", answer())], { givenAt: "Build", source: "answer" })] }));
+    expect(squash($(".rc-note-given"))).toBe("You answered the Local builder · at Build");
+    // The step is gone from the item: the label does not guess the agent.
+    show(done({ notes: [note([slot("author", answer())], { givenAt: "Earlier step", source: "answer" })] }));
+    expect(squash($(".rc-note-given"))).toBe("You answered · at Earlier step");
+    show(bothKept);
+    expect(squash($(".rc-note-given"))).toBe("You wrote · given at Plan");
   });
 
   it("says ✕ not kept in red with its word, and High with the one who said it", () => {

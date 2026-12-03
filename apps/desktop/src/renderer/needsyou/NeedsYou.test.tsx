@@ -390,7 +390,7 @@ describe("the Needs you page", () => {
 
     it("shows the planner's answer to your note under the plan, before Approve, and only the answer of this step", async () => {
       const slot = (step: string, what: string) => ({ by: "planner", step, agentId: "architect", answer: { note: 1, kept: false, where: "src/reserve.ts:12", what, place: "found" } });
-      const notes = [{ number: 1, text: "Release the stock on cancel.", givenAt: "Plan", answers: [slot("Plan", "the plan keeps the stock held")] }];
+      const notes = [{ number: 1, text: "Release the stock on cancel.", givenAt: "Plan", source: "request_changes", answers: [slot("Plan", "the plan keeps the stock held")] }];
       await open(planItem(said, notes));
       const block = $(".nr-row .plan-card .rc-notes")!;
       expect(block.textContent).toContain("Architect says ✕ not kept · src/reserve.ts:12 · the plan keeps the stock held");

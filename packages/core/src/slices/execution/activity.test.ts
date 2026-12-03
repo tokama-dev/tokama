@@ -38,6 +38,16 @@ describe("activity words", () => {
     expect(redactPaths("cat</x/y >/x/z a,/x/w cp a.ts:/x/v tar -C/x/u")).toBe("cat<<outside path> ><outside path> a,<outside path> cp a.ts:<outside path> tar -C<outside path>");
   });
 
+  it("keeps the address of a quoted sed, grep or awk pattern readable, and still leaves out a path of the person's data in it or beside it", () => {
+    const sed = `cd . && cat package.json | sed -n '/"scripts"/,/}/p'; npx vitest run`;
+    expect(redactPaths(sed)).toBe(sed);
+    expect(redactPaths(`grep -rn '/api/v1/orders' src`)).toBe(`grep -rn '/api/v1/orders' src`);
+    expect(redactPaths(`grep -rn '/Users/someone/b.ts' src`)).toBe(`grep -rn '<outside path>' src`);
+    expect(redactPaths(`sed -n '/a/,/b/p' ~/notes/today.md`)).toBe(`sed -n '/a/,/b/p' <outside path>`);
+    // Only the first quoted argument is the pattern: a quoted file after it is a path.
+    expect(redactPaths(`grep 'x' '/etc/hosts'`)).toBe(`grep 'x' '<outside path>'`);
+  });
+
   it("keeps device files as they are, and still leaves out a path that only starts like one", () => {
     expect(redactPaths("curl -sS https://example.com -o /dev/null 2>/dev/null")).toBe("curl -sS https://example.com -o /dev/null 2>/dev/null");
     expect(redactPaths("cat < /dev/stdin | tee /dev/stderr >/dev/fd/3")).toBe("cat < /dev/stdin | tee /dev/stderr >/dev/fd/3");

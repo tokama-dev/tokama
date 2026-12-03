@@ -6,7 +6,7 @@
 // worktree, a path outside it is only a hash, and commands have the worktree and home folder
 // replaced. Paths a command still names outside the worktree are left out here.
 import { type ActivityKind, type ItemActivity, MAX_ACTIVITY_LABEL_CHARS, type AgentCallEvent } from "../../kernel/schemas/index.js";
-import { cutText } from "../../kernel/text/index.js";
+import { cutText, isUserDataPath } from "../../kernel/text/index.js";
 
 type ToolCall = Extract<AgentCallEvent, { type: "tool_call" }>;
 
@@ -49,13 +49,29 @@ const DEVICE_PATH = /^\/dev\/(?:null|zero|stdin|stdout|stderr|tty|random|urandom
  * Device files stay.
  */
 export function redactPaths(command: string): string {
-  return command.replace(COMMAND_PATH, (match, lead: string, path: string) => (DEVICE_PATH.test(path) ? match : `${lead}<outside path>`));
+  const patterns = patternSpans(command);
+  // In a quoted pattern only a path of the person's own data is left out: the address of `sed -n '/"scripts"/,/}/p'` is no path and stays readable.
+  return command.replace(COMMAND_PATH, (match, lead: string, path: string, at: number) => (DEVICE_PATH.test(path) || (inSpan(patterns, at + lead.length) && !isUserDataPath(path)) ? match : `${lead}<outside path>`));
 }
 
 /** The paths a command names that start at `/` or `~`, device files left out: what `redactPaths` leaves out. */
 export function commandPaths(command: string): string[] {
-  return [...command.matchAll(COMMAND_PATH)].map((match) => match[2] ?? "").filter((path) => !DEVICE_PATH.test(path));
+  const patterns = patternSpans(command);
+  return [...command.matchAll(COMMAND_PATH)].filter((match) => !inSpan(patterns, match.index + (match[1] ?? "").length)).map((match) => match[2] ?? "").filter((path) => !DEVICE_PATH.test(path));
 }
+
+// The first quoted argument of sed, awk, grep or rg (after their flags) is a script or a pattern, not a file: `sed -n '/"scripts"/,/}/p'`.
+const PATTERN_ARG = /\b(?:sed|awk|gawk|grep|egrep|fgrep|rg)(?:\s+-[^\s'"]+)*\s+(['"])(.*?)\1/g;
+
+/** The character ranges of the quoted scripts and patterns in a command. */
+function patternSpans(command: string): Array<readonly [number, number]> {
+  return [...command.matchAll(PATTERN_ARG)].map((match) => {
+    const from = match.index + match[0].length - 1 - (match[2] ?? "").length;
+    return [from, from + (match[2] ?? "").length] as const;
+  });
+}
+
+const inSpan = (spans: ReadonlyArray<readonly [number, number]>, at: number): boolean => spans.some(([from, to]) => at >= from && at < to);
 
 // After a space, quote, `=`, `(`, `<`, `>`, `,` or `:`, or straight after a short flag (`-C/x`);
 // not the `//` of a URL.

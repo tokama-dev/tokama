@@ -67,7 +67,7 @@ describe("riskWords", () => {
 
   it("says whose line says the note was not kept, from the first answer that says so", () => {
     const answer = (kept: boolean) => ({ note: 1, kept, where: "src/a.ts:1", what: "x", place: "in_change" as const });
-    const noted = (answers: NonNullable<ItemRecord["notes"]>[number]["answers"]) => ({ ...rated({ level: "high", reasons: ["note_not_kept"] }), notes: [{ number: 1, text: "Leave the export alone.", givenAt: "Plan", answers }] });
+    const noted = (answers: NonNullable<ItemRecord["notes"]>[number]["answers"]) => ({ ...rated({ level: "high", reasons: ["note_not_kept"] }), notes: [{ number: 1, text: "Leave the export alone.", givenAt: "Plan", source: "request_changes" as const, answers }] });
     const slot = (by: "author" | "reviewer", kept: boolean | undefined) => ({ by, step: by === "author" ? "Build" : "Review", agentId: (by === "author" ? "builder" : "reviewer") as never, ...(kept !== undefined && { answer: answer(kept) }) });
     expect(riskWords(noted([slot("author", false), slot("reviewer", true)]))).toMatchObject({ shown: ["The agent that edited says your note was not kept"], first: "your note not kept" });
     expect(riskWords(noted([slot("author", true), slot("reviewer", false)]))?.shown).toEqual(["The reviewer says your note was not kept"]);

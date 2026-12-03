@@ -90,6 +90,7 @@ describe("run loop: the engineer's notes", () => {
         number: 1,
         text: NOTE,
         givenAt: "plan",
+        source: "request_changes",
         answers: [
           // The plan wrote no NOTE line: shown as no answer, never rated.
           { by: "planner", step: "plan", agentId: "architect" },

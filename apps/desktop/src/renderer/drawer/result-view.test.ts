@@ -537,6 +537,9 @@ describe("an item that did not finish", () => {
     const ran = attempt({ result: "failed", checks: [check("node --test", true)], detail, said: said({ headline: "Added the list; a full run would commit." }) });
     const view = resultView(item([{ ...build, state: "stopped", attempts: [ran] }], { state: "failed", outcome: { kind: "failed", detail } }), setup);
     expect(view.words).toMatchObject({ kind: "said", headline: "Added the list; a full run would commit." });
+    // The body line names the reason, not the step's bare "stopped": the real step detail is that word.
+    const real = resultView(item([{ ...build, state: "stopped", detail: "stopped", attempts: [ran] }], { state: "failed", outcome: { kind: "failed", detail } }), setup);
+    expect(real.failure).toMatch(/^Stopped at .*, step 1 of 1: the item branch tokama\/59958846 moved while Tokama ran its checks \(node --test\)\.$/);
     expect(view.rows.find((row) => row.key === "checked")).toMatchObject({ mark: { symbol: "!" }, text: "the item stopped during these checks · 1 of 1 check command passed", detail: "node --test" });
   });
 

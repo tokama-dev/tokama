@@ -11,6 +11,7 @@ export interface GivenNote {
   readonly number: number;
   readonly text: string;
   readonly stepId: StepId;
+  readonly source: NoteRecord["source"];
 }
 
 /** Every note of the item, oldest first: the Request changes notes and the answers to an agent's question. A follow-up question about findings is no note. */
@@ -20,8 +21,8 @@ export function givenNotes(item: StoredItem): GivenNote[] {
     const { resolved, stepId } = decision;
     const text = resolved?.note;
     if (resolved === undefined || stepId === undefined || text === undefined || text.trim() === "") continue;
-    const own = (decision.kind === "plan_approval" && resolved.choice === REQUEST_CHANGES_ID) || (decision.kind === "agent_question" && resolved.choice === REPLY_ID);
-    if (own) found.push({ number: found.length + 1, text, stepId });
+    const source = decision.kind === "plan_approval" && resolved.choice === REQUEST_CHANGES_ID ? "request_changes" : decision.kind === "agent_question" && resolved.choice === REPLY_ID ? "answer" : undefined;
+    if (source !== undefined) found.push({ number: found.length + 1, text, stepId, source });
   }
   return found;
 }
@@ -67,6 +68,7 @@ export function noteRecords(item: StoredItem, workflow: WorkflowRecord | undefin
     number: note.number,
     text: cutText(note.text, MAX_YOUR_NOTE_CHARS),
     givenAt: cutText(defs.get(note.stepId)?.name ?? note.stepId, 200),
+    source: note.source,
     answers: roles.map(({ role, def, answers }) => {
       const answer = answers.find((candidate) => candidate.note === note.number);
       return { by: role, step: def.name, agentId: def.agentId, ...(answer !== undefined && { answer }) };
