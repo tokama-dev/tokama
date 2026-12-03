@@ -134,7 +134,7 @@ export const ITEM_IDS = {
 
 const agents = {
   /** The built-in Analyst of Ask. */
-  analyst: { id: "analyst", name: "Analyst", cliId: "claude-code", model: "sonnet", runsOn: "cloud", icon: "circle-question" },
+  analyst: { id: "analyst", name: "Analyst", cliId: "claude-code", model: "opus", runsOn: "cloud", icon: "circle-question" },
   architect: { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud", icon: "compass" },
   investigator: { id: "local-investigator", name: "Local investigator", cliId: "claude-code", model: "qwen3-coder:30b", runsOn: "local", icon: "magnifying-glass" },
   reviewer: { id: "reviewer", name: "Reviewer", cliId: "codex-cli", model: "gpt-5-codex", runsOn: "cloud", icon: "eye" },
@@ -152,7 +152,7 @@ const agents = {
  * a built-in, a personal agent, and a repo's agent with more power than the built-ins have.
  */
 const access = {
-  analyst: { name: "Analyst", owner: "builtin", cliId: "claude-code", model: "sonnet", role: "You answer a question about the code and change nothing.", edit: false, shell: true, web: false },
+  analyst: { name: "Analyst", owner: "builtin", cliId: "claude-code", model: "opus", role: "You answer a question about the code and change nothing.", edit: false, shell: true, web: false },
   architect: { name: "Architect", owner: "builtin", cliId: "claude-code", model: "opus", role: "You plan the change and name the files it touches.", edit: false, shell: true, web: false },
   investigator: { name: "Investigator", owner: "builtin", cliId: "claude-code", model: "opus", role: "You find the cause of an incident from evidence and change nothing.", edit: false, shell: true, web: true },
   "local-investigator": { name: "Local investigator", owner: "personal", cliId: "claude-code", model: "qwen3-coder:30b", role: "You find the cause from logs and queries, and change nothing.", edit: false, shell: false, web: false },

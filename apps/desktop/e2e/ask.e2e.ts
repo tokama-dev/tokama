@@ -77,7 +77,7 @@ async function seedRepo(home: string, tmp: string): Promise<string> {
   const { store } = ItemStore.open({ home: tokamaHome, hostId: hostId.value });
   const runner = createProcessRunner();
   const config = { id: "orders-api" as RepoId, path: repo, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: [] };
-  const agent: Agent = { id: "analyst" as never, name: "Analyst", cliId: "claude-code", model: "sonnet", limits: { edit: true, shell: true, web: true }, role: "Analyst.", owner: { kind: "builtin" } };
+  const agent: Agent = { id: "analyst" as never, name: "Analyst", cliId: "claude-code", model: "opus", limits: { edit: true, shell: true, web: true }, role: "Analyst.", owner: { kind: "builtin" } };
   const loads = await loadBuiltins(new Map([["analyst", { cloud: true }], ["architect", { cloud: true }], ["builder", { cloud: true }], ["reviewer", { cloud: true }]]));
   const ask = loads.find((load) => load.ok && load.workflow.id === "ask");
   if (!ask?.ok) throw new Error("the built-in Ask workflow does not load");
