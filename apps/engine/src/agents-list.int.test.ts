@@ -46,7 +46,7 @@ describe("agents_list", () => {
     const { client } = await setUp();
     const { agents, broken, problems } = await list(client);
     expect(agents.map((agent) => [agent.id, agent.owner, agent.source, agent.cliId, agent.model, agent.runsOn, agent.limits.edit])).toEqual([
-      ["analyst", { kind: "builtin" }, "builtin/analyst.md", "claude-code", "sonnet", "cloud", false],
+      ["analyst", { kind: "builtin" }, "builtin/analyst.md", "claude-code", "opus", "cloud", false],
       ["architect", { kind: "builtin" }, "builtin/architect.md", "claude-code", "opus", "cloud", false],
       ["builder", { kind: "builtin" }, "builtin/builder.md", "claude-code", "sonnet", "cloud", true],
       ["investigator", { kind: "builtin" }, "builtin/investigator.md", "claude-code", "opus", "cloud", false],
@@ -62,7 +62,7 @@ describe("agents_list", () => {
     write(join(home, "agents"), "scribe.md", agentFile("Scribe"));
     const { agents } = await list(client);
     expect(agents.map((agent) => [agent.id, agent.tier])).toEqual([
-      ["analyst", "standard"],
+      ["analyst", "strong"],
       ["architect", "strong"],
       ["builder", "standard"],
       ["investigator", "strong"],

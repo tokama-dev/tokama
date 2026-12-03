@@ -102,7 +102,7 @@ export const BUILTIN_AGENT_FILES: Readonly<Record<string, string>> = {
 format: 1
 name: Analyst
 runs_on: claude-code
-model: sonnet
+model: opus
 tools: read-only
 icon: circle-question
 ---
@@ -180,7 +180,7 @@ export const BUILTIN_AGENT_IDS: readonly string[] = Object.keys(BUILTIN_AGENT_FI
  * the person moves the agent to that tool. Agents a person wrote have no tier.
  */
 export const BUILTIN_AGENT_TIERS: ReadonlyMap<string, ModelTier> = new Map<string, ModelTier>([
-  ["analyst", "standard"],
+  ["analyst", "strong"],
   ["architect", "strong"],
   ["builder", "standard"],
   ["investigator", "strong"],

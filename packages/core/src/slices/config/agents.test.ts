@@ -106,7 +106,7 @@ describe("loadAgents", () => {
   it("has the built-in Analyst, Architect, Builder, Investigator and Reviewer, and no Helper, when no folder exists", async () => {
     const agents = value(await loadAgents({ tokamaHome: join(root, "missing"), repo: { ...repo(), path: join(root, "gone") } }));
     expect(agents.map((agent) => [agent.id, agent.name, agent.cliId, agent.model, agent.limits, agent.owner, agent.icon])).toEqual([
-      ["analyst", "Analyst", "claude-code", "sonnet", { edit: false, shell: true, web: true, mcp: true }, { kind: "builtin" }, "circle-question"],
+      ["analyst", "Analyst", "claude-code", "opus", { edit: false, shell: true, web: true, mcp: true }, { kind: "builtin" }, "circle-question"],
       ["architect", "Architect", "claude-code", "opus", { edit: false, shell: true, web: true, mcp: true }, { kind: "builtin" }, "compass"],
       ["builder", "Builder", "claude-code", "sonnet", { edit: true, shell: true, web: true, mcp: true }, { kind: "builtin" }, "hammer"],
       ["investigator", "Investigator", "claude-code", "opus", { edit: false, shell: true, web: true, mcp: true }, { kind: "builtin" }, "magnifying-glass"],
@@ -144,9 +144,9 @@ describe("loadAgents", () => {
   });
 
   it("lets a personal analyst.md replace the built-in Analyst that Ask uses, like any other agent", async () => {
-    writeAgent(personal(), "analyst", agentFile({ name: "My analyst", model: "opus" }));
+    writeAgent(personal(), "analyst", agentFile({ name: "My analyst", model: "sonnet" }));
     const agents = value(await loadAgents({ tokamaHome: home }));
-    expect(agents.find((agent) => agent.id === "analyst")).toMatchObject({ name: "My analyst", model: "opus", owner: { kind: "personal" } });
+    expect(agents.find((agent) => agent.id === "analyst")).toMatchObject({ name: "My analyst", model: "sonnet", owner: { kind: "personal" } });
   });
 
   it("skips a personal helper.md, left by the removed Helper agent, so it does not come back as an agent of its own", async () => {
@@ -384,6 +384,6 @@ describe("built-in agents", () => {
 
   it("each have a tier, and no tier belongs to an id that is not built in", () => {
     expect([...BUILTIN_AGENT_TIERS.keys()].sort()).toEqual(Object.keys(BUILTIN_AGENT_FILES).sort());
-    expect(Object.fromEntries(BUILTIN_AGENT_TIERS)).toEqual({ analyst: "standard", architect: "strong", builder: "standard", investigator: "strong", reviewer: "strong" });
+    expect(Object.fromEntries(BUILTIN_AGENT_TIERS)).toEqual({ analyst: "strong", architect: "strong", builder: "standard", investigator: "strong", reviewer: "strong" });
   });
 });
