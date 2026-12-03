@@ -103,6 +103,12 @@ describe("engineEnv", () => {
     expect(engineEnv({ ...fresh, TOKAMA_E2E: "1" }, login, false)["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"]).toBe("0");
     expect(engineEnv(fresh, login, false)["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"]).toBeUndefined();
   });
+
+  it("passes the time zone in a UI test run only", () => {
+    const zoned = { ...parent, TZ: "Etc/GMT+6" };
+    expect(engineEnv({ ...zoned, TOKAMA_E2E: "1" }, login, false)["TZ"]).toBe("Etc/GMT+6");
+    expect(engineEnv(zoned, login, false)["TZ"]).toBeUndefined();
+  });
 });
 
 describe("attachTracker", () => {

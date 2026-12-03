@@ -258,6 +258,20 @@ function answerNoSharing(diagnosticsParent: string): void {
 }
 
 /**
+ * With TOKAMA_E2E_TIMEZONE set (an IANA name such as Etc/GMT+6), the window runs in that zone, so a
+ * run can be made to start just after local midnight at any hour. The app and the engine get it as
+ * TZ (see `launch`); the window gets it here, as macOS Electron's window ignores TZ.
+ */
+async function pinTimezone(page: Page): Promise<void> {
+  const timezoneId = process.env["TOKAMA_E2E_TIMEZONE"];
+  if (timezoneId === undefined || timezoneId === "") return;
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTimezoneOverride", { timezoneId });
+  // What the window already asked the engine for was asked in the old zone.
+  await page.reload();
+}
+
+/**
  * Runs `fn` against a fresh app; on failure, prints the app and engine output and saves a screenshot.
  * `seed` runs before the app starts, with the test's HOME and temp dir, e.g. to write a Tokama home.
  * The app reads its release notes from an empty fixture folder unless `options.env` names another
@@ -285,6 +299,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
       trace(name, "launched");
       page = await app.firstWindow({ timeout: START_TIMEOUT_MS });
       page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+      await pinTimezone(page);
       await page.waitForLoadState("load");
       await traceVisibility(name, app, page);
       const restart = async (whileClosed?: () => void): Promise<Session> => {
@@ -295,6 +310,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
         app = await launch(tmp, baseDir, output, mode, options.env);
         page = await app.firstWindow({ timeout: START_TIMEOUT_MS });
         page.setDefaultTimeout(ACTION_TIMEOUT_MS);
+        await pinTimezone(page);
         await page.waitForLoadState("load");
         await traceVisibility(name, app, page);
         const next = sessionOf(app, page, engineDir, tmp, restart);
@@ -355,6 +371,7 @@ async function launch(tmp: string, baseDir: string, output: string[], mode: Engi
   delete env["EDITOR"];
   delete env["TOKAMA_SAMPLE_TICK_MS"];
   env["TOKAMA_ENGINE_DIR"] = baseDir;
+  if (process.env["TOKAMA_E2E_TIMEZONE"]) env["TZ"] = process.env["TOKAMA_E2E_TIMEZONE"];
   // No Dock icon, no focus: the app stays in the background while the developer works.
   env["TOKAMA_E2E"] = "1";
   // No release notes unless the flow names a folder of them.

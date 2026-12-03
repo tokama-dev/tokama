@@ -68,6 +68,8 @@ flow(
   async ({ page, resize, screenshot }) => {
     await resize(1440, 1000);
     await segment(page, "Done").click();
+    // The sample's finished items are hours old: just after midnight they ended yesterday, out of Today.
+    await page.locator(".range").selectOption("30d");
     await openRow(page, ASKED);
     const card = drawer(page).locator(".result-card");
     await card.waitFor();
@@ -97,6 +99,7 @@ flow(
 flow("a finished investigation that waited for you has no Ask a follow-up… button", async ({ page, resize }) => {
   await resize(1440, 1000);
   await segment(page, "Done").click();
+  await page.locator(".range").selectOption("30d");
   await openRow(page, FINISHED_INVESTIGATION);
   const card = drawer(page).locator(".result-card");
   await card.waitFor();
