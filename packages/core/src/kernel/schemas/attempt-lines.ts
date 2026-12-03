@@ -45,6 +45,8 @@ export const LogLineSchema = z.strictObject({
   durationMs: z.int().nonnegative().optional(),
   /** On a `run_end`: how many lines of the output are not in `text`. */
   more: z.int().positive().optional(),
+  /** On an `error` line of a command that exited 0: the index, from 0, of the line of `text` that made it an error. */
+  decides: z.int().nonnegative().optional(),
   ref: LogLineRefSchema.optional(),
   /** A sub-agent's line. */
   depth: z.literal(1).optional(),

@@ -102,6 +102,11 @@ flow("shows a finished step's lines from the record, and the result card's What 
   expect(await panel.locator(".lg-sum-main").innerText()).toMatch(/^✓ Build done · 3 attempts/);
   expect(await panel.locator(".term-foot").innerText()).toMatch(/^Ended \d\d:\d\d · nothing is running\s+\d+ lines · text only$/);
   await expectTimeClearOfWord(log);
+  // A piped test run that exited 0 folds to the lines from the one that decided it, not its first lines.
+  const decided = log.locator('.term-row[data-tone="error"]').first();
+  const decidedText = await decided.locator(".term-text").innerText();
+  expect(decidedText).toMatch(/^✖ failing tests:\ntest at test\/result\.test\.mjs:6:1\n✖ keeps the fill without a commit\n/);
+  expect(decidedText).not.toContain("ℹ cancelled");
   await screenshot("L3-log-finished");
 
   // A check line leads to the Checks tab, at its attempt.
@@ -237,6 +242,7 @@ flow(
     // A piped test run that reported a failure is an error row, not "✓ exit 0".
     // Its summary came past the saved lines, so the row carries the line that decided it, behind the fold.
     const tested = log.locator('.term-row[data-tone="error"]').last();
+    expect(await tested.locator(".term-text").innerText()).toMatch(/^# fail 1\n/);
     await tested.locator(".term-fold").click();
     expect(await tested.locator(".term-text").innerText()).toContain("# fail 1");
     // An error row with exit 0 says why; the failed `pnpm test` keeps its own exit code.

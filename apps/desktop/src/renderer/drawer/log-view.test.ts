@@ -40,6 +40,22 @@ describe("rowsOf", () => {
     expect(failed?.end?.facts).toBe("exit 0, but a part of it wrote an error · 0.4 s");
   });
 
+  it("folds an error row of exit 0 to the 3 non-blank lines from the deciding line, and opens to all of it", () => {
+    const text = "ℹ cancelled 0\nℹ skipped 0\nℹ todo 0\n\n✖ failing tests:\n\ntest at a.test.mjs:5:1\n✖ 2.5 rounds to 2\n  3 !== 2";
+    const lines = [line(1, "run", "node --test 2>&1 | tail -25"), line(2, "error", text, { of: 1, exitCode: 0, decides: 4, more: 5 })];
+    const [, folded] = rowsOf([attempt(lines)], T, none);
+    expect(folded).toMatchObject({ text: "✖ failing tests:\ntest at a.test.mjs:5:1\n✖ 2.5 rounds to 2", end: { foldable: 9 - 3 + 5 } });
+    const [, open] = rowsOf([attempt(lines)], T, new Set(["1:2"]));
+    expect(open?.text).toBe(text);
+  });
+
+  it("shows the deciding line alone when it is the last line, and the first lines when its place is not in the text", () => {
+    const last = [line(1, "run", "x | cat"), line(2, "error", "a\nb\nc\nd\n…\n# fail 1", { of: 1, exitCode: 0, decides: 5 })];
+    expect(rowsOf([attempt(last)], T, none)[1]).toMatchObject({ text: "# fail 1", end: { foldable: 5 } });
+    const stale = [line(1, "run", "x | cat"), line(2, "error", "a\nb\nc\nd", { of: 1, exitCode: 0, decides: 9 })];
+    expect(rowsOf([attempt(stale)], T, none)[1]).toMatchObject({ text: "a\nb\nc", end: { foldable: 1 } });
+  });
+
   it("says how long a command that has not ended has run, only while its attempt runs", () => {
     const run = [line(1, "run", "pnpm test")];
     expect(rowsOf([attempt(run, { running: true })], T + 65_000, none)[0]?.runningFor).toBe("1 m 04 s");

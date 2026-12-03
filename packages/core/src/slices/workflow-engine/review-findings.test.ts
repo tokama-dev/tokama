@@ -116,6 +116,17 @@ describe("parseHeadline: MUST lines", () => {
     expect(performance.now() - started).toBeLessThan(1_500);
   });
 
+  it("splits an EVIDENCE line at its last ` | `, so a command keeps its own pipe, with or without backticks", () => {
+    const evidence = (line: string) => parseHeadline(`HEADLINE: H.\n${line}`, false, "findings")!.findings.evidence;
+    expect(evidence("EVIDENCE: checked: node --test 2>&1 | tail -25 | one failure, test/round.test.ts:6:1")).toEqual([{ where: "node --test 2>&1 | tail -25", what: "one failure, test/round.test.ts:6:1", check: "checked" }]);
+    expect(evidence("EVIDENCE: `node --test 2>&1 | tail -25` | one failure")).toEqual([{ where: "node --test 2>&1 | tail -25", what: "one failure" }]);
+    // One pipe, or one with no spaces around it, reads as before.
+    expect(evidence("EVIDENCE: a.ts:1 | the filter")).toEqual([{ where: "a.ts:1", what: "the filter" }]);
+    expect(evidence("EVIDENCE: a.ts:1|the filter")).toEqual([{ where: "a.ts:1", what: "the filter" }]);
+    // A MUST line keeps its first-pipe split.
+    expect(review("HEADLINE: H.\nMUST: a.ts | b | c\nVERDICT: approve").mustFix).toEqual([{ where: "a.ts", what: "b | c" }]);
+  });
+
   it("skips MUST: none | none, and a none after a place", () => {
     expect(review("HEADLINE: H.\nMUST: none | none\nMUST: a.ts | n/a\nMUST: - | -\nVERDICT: approve")).toEqual({ mustFix: [], moreMustFix: 0 });
     // The place alone does not make a line.

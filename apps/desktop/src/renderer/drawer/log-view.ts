@@ -67,6 +67,12 @@ export const tookText = (ms: number): string => formatDuration(ms, "fine");
 
 const linesOf = (text: string): string[] => (text === "" ? [] : text.split("\n"));
 
+/** What a folded output shows: its first lines, or the 3 non-blank lines from the one that decided an error. */
+function foldedLines(shown: readonly string[], decides: number | undefined): string[] {
+  if (decides === undefined || decides >= shown.length) return shown.slice(0, FOLDED_LINES);
+  return shown.slice(decides).filter((text) => text.trim() !== "").slice(0, FOLDED_LINES);
+}
+
 /** The words under a command's output: "exit 0 · 6.1 s". */
 function endFacts(line: LogLine): string {
   // An error row with exit 0 is a command with several parts, one of which wrote an error line.
@@ -92,8 +98,9 @@ export function rowsOf(attempts: readonly AttemptLines[], now: number, unfolded:
       if (line.of !== undefined && (line.kind === "run_end" || line.kind === "error")) {
         const shown = linesOf(line.text);
         const open = unfolded.has(id);
-        const foldable = Math.max(0, shown.length - FOLDED_LINES);
-        const body = open ? shown : shown.slice(0, FOLDED_LINES);
+        const folded = foldedLines(shown, line.decides);
+        const foldable = shown.length - folded.length;
+        const body = open ? shown : folded;
         const facts = endFacts(line);
         rows.push({
           id,

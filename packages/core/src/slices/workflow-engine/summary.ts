@@ -468,11 +468,27 @@ const EVIDENCE_CHECKS: ReadonlyArray<readonly [RegExp, EvidenceCheck]> = EVIDENC
   return [new RegExp(`^(?:\\*\\*|__)?(?:${wrapped})(?:\\*\\*|__)?\\s*`, "i"), mark.check];
 });
 
-/** An EVIDENCE line: `placedOf` of the line without its mark (see `EVIDENCE_MARKS`), which becomes its `check`. */
+/**
+ * An evidence line splits at its last ` | `, so a `where` that is a command
+ * (`node --test 2>&1 | tail -25 | one failure`) keeps its own pipe; a line with no such separator
+ * reads as `placedOf` does. The reader has removed backticks from the line already, so a command
+ * written in them splits the same way.
+ */
+function evidencePlacedOf(value: string): PlacedNote | undefined {
+  const text = value.slice(0, MAX_LINE_READ).trim();
+  const at = text.lastIndexOf(" | ");
+  if (at === -1) return placedOf(value);
+  const what = part(text.slice(at + 3).trim());
+  if (what === undefined || NONE_WORDS.test(what)) return undefined;
+  const where = part(text.slice(0, at).trim());
+  return { ...(where !== undefined && { where }), what };
+}
+
+/** An EVIDENCE line: `evidencePlacedOf` of the line without its mark (see `EVIDENCE_MARKS`), which becomes its `check`. */
 function evidenceOf(value: string): EvidenceNote | undefined {
   const text = value.trimStart();
   const found = EVIDENCE_CHECKS.find(([start]) => start.test(text));
-  const note = placedOf(found === undefined ? value : text.replace(found[0], ""));
+  const note = evidencePlacedOf(found === undefined ? value : text.replace(found[0], ""));
   return note === undefined || found === undefined ? note : { ...note, check: found[1] };
 }
 
