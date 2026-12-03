@@ -128,7 +128,7 @@ import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./move
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
 import { describeFindings, digestOf, protectedInTree, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
-import { ASK_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, noteLinesFor, PLAN_RULE, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, WHOLE_RULE, type BlockKind, type ReadContext, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
+import { ASK_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, noteLinesFor, PLAN_NOTES_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, WHOLE_RULE, type BlockKind, type ReadContext, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
 import { noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
 import { placeNotes } from "./note-place.js";
 import { deltaOf } from "./attempt-delta.js";
@@ -910,13 +910,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   /**
    * The engineer's notes the step is given and asked to judge: all the latest ones, to a reviewer
-   * and to a step whose agent may edit (not a workflow that only reads), unless its data
-   * rule keeps the item text from it. Empty when it gets none.
+   * and to a step whose agent may edit or that writes a plan (not a workflow that only reads),
+   * unless its data rule keeps the item text from it. Empty when it gets none.
    */
   const notesFor = (ctx: Context, item: StoredItem, step: WorkflowStepDef): ReturnType<typeof noteRecords> => {
     const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     if (agent === undefined || "problem" in agent) return [];
-    return stepGetsNotes(agent, step, readsOnly(ctx.workflow)) ? noteRecords(item, ctx.workflow) : [];
+    return stepGetsNotes(agent, step, readsOnly(ctx.workflow), plansWanted(ctx.workflow, step)) ? noteRecords(item, ctx.workflow) : [];
   };
 
   // ---- item context -----------------------------------------------------------------------
@@ -1790,7 +1790,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const notesText = notesBlock(given, reviewer);
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + (given.length > 0 ? REVIEWER_NOTES_RULE : "") + VERDICT_RULE
-      : (kind === "whole" && ranBefore(item, stepId, attempt) ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + (given.length > 0 ? NOTES_RULE : "") + (answered?.attempt.result === "passed" ? FOLLOW_UP_RULE : "") + ASK_RULE;
+      : (kind === "whole" && ranBefore(item, stepId, attempt) ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + (given.length > 0 ? NOTES_RULE + (plansWanted(ctx.workflow, step) ? PLAN_NOTES_RULE : "") : "") + (answered?.attempt.result === "passed" ? FOLLOW_UP_RULE : "") + ASK_RULE;
     const workflow = { ...ctx.workflow, steps: ctx.workflow.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
     const results = await resultsFor({ ...ctx, item }, step);
     // Every new session of the step (a reply that starts one, a retry after failed checks) is given every question the agent asked in the step and the engineer's answer to each, as data.
@@ -2120,21 +2120,28 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * The NOTE lines of the reply that name one of the notes the step was given, each with Tokama's
    * check of the place it names, in the tree the agent judged: the reviewed tree for a reviewer,
    * the tree the step left for any other. A tree that cannot be read leaves every named place
-   * `not_found`. The log counts the notes that got no line, per model, so the rule text can be tuned.
+   * `not_found`. A plan (a step that writes one and left the tree at its base) has no change to be in
+   * or outside of: its place is only `found` or `not_found`. The log counts the notes that got no
+   * line, per model, so the rule text can be tuned.
    */
   const answeredNotes = async (ctx: Context, item: StoredItem, step: WorkflowStepDef, parsed: ParsedHeadline | undefined, given: ReturnType<typeof noteRecords>, reviewed: string | undefined): Promise<NoteAnswer[]> => {
     const { answers, ignored } = noteLinesFor(parsed, given.map((note) => note.number));
     const worktree = worktreeOf(ctx);
     let tree = reviewed;
+    let plan = false;
     if (step.doneWhen !== "reviewer approves" && worktree !== undefined) {
       const staged = await stage(item.id, worktree);
       tree = staged.ok ? staged.value : undefined;
+      if (tree !== undefined && plansWanted(ctx.workflow, step)) {
+        const baseTree = await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
+        plan = baseTree.ok && baseTree.value === tree;
+      }
     }
     const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const model = agent !== undefined && "model" in agent ? agent.model : "unknown";
     deps.log?.(`item ${item.id}: note lines of step ${step.id} (${model}): ${answers.length} of ${given.length} notes answered${ignored > 0 ? `, ${ignored} lines named no note` : ""}`);
     if (worktree === undefined || tree === undefined) return answers.map((answer) => (answer.where === undefined ? answer : { ...answer, place: "not_found" as const }));
-    return placeNotes(git, worktree.path, worktree.baseCommit, tree, answers);
+    return placeNotes(git, worktree.path, worktree.baseCommit, tree, answers, plan);
   };
 
   /**

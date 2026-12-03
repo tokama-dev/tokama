@@ -74,6 +74,12 @@ describe("placeNotes", () => {
     expect(mixed.map((a) => a.place)).toEqual([undefined, "in_change"]);
   });
 
+  it("for a plan says only found or not_found, and does not read the change", async () => {
+    const noDiff = { ...fakeGit(), diffNames: () => Promise.reject(new Error("no read")) } as unknown as Git;
+    const placed = await placeNotes(noDiff, "/work", "base", "tree", [answer("src/a.ts:2"), answer("docs/readme.md:3"), answer("src/missing.ts:1"), answer("src/a.ts:4"), answer(undefined)], true);
+    expect(placed.map((a) => a.place)).toEqual(["found", "found", "not_found", "not_found", undefined]);
+  });
+
   it("says not_found for every place when the tree cannot be listed", async () => {
     const failing = { lsTree: () => Promise.resolve({ ok: false as const, error: { message: "bad tree" } }), diffNames: () => ok([]), catBlob: () => ok({ text: "x", cut: false }) } as unknown as Git;
     expect((await placeNotes(failing, "/work", "base", "tree", [answer("src/a.ts:1")]))[0]?.place).toBe("not_found");

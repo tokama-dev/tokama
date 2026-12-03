@@ -254,19 +254,25 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
   return item.state === "done" ? { key: "checked", label, mark: MARKS.warn, text: "No checks ran" } : { key: "checked", label, mark: MARKS.none, text: "Checks did not run" };
 }
 
-const PLACE_WORDS = { in_change: "place found, in the change", outside_change: "place found, outside the change", not_found: "place not found in the code" } as const;
+const PLACE_WORDS = { in_change: "place found, in the change", outside_change: "place found, outside the change", found: "place found", not_found: "place not found in the code" } as const;
 
 const NOTE_MARKS = { kept: markOf("passed", "kept"), notKept: markOf("failed", "not kept"), none: markOf("pending", "did not answer") } as const;
 
-/** The notes of an item with the lines of each agent that was asked; undefined when the item has no note, or no agent was asked about any (a read-only item). */
-export function notesView(item: Pick<ItemRecord, "notes">, setup: Setup | undefined): readonly NoteView[] | undefined {
-  if (item.notes === undefined || !item.notes.some((note) => note.answers.length > 0)) return undefined;
+/**
+ * The notes of an item with the lines of each agent that was asked; undefined when the item has no
+ * note, or no agent of the view was asked about any (a read-only item). `plan` is the plan approval,
+ * which shows only the lines of the step that wrote the plan; the change (the result card and the
+ * commit approval) shows the lines of the agents that edited and reviewed.
+ */
+export function notesView(item: Pick<ItemRecord, "notes">, setup: Setup | undefined, on: "plan" | "change" = "change"): readonly NoteView[] | undefined {
+  const slotsOf = (note: NonNullable<ItemRecord["notes"]>[number]) => note.answers.filter((slot) => (slot.by === "planner") === (on === "plan"));
+  if (item.notes === undefined || !item.notes.some((note) => slotsOf(note).length > 0)) return undefined;
   const agents = setup?.agents ?? [];
   return item.notes.map((note) => ({
     number: note.number,
     text: note.text,
     givenAt: note.givenAt,
-    lines: note.answers.map(({ agentId, answer }): NoteLine => {
+    lines: slotsOf(note).map(({ agentId, answer }): NoteLine => {
       const agent = stepAgent({ agentId, data: "none" }, agents).name;
       if (answer === undefined) return { agent, mark: NOTE_MARKS.none, word: "did not answer", where: undefined, what: undefined, place: undefined };
       return { agent, mark: answer.kept ? NOTE_MARKS.kept : NOTE_MARKS.notKept, word: answer.kept ? "kept" : "not kept", where: answer.where, what: answer.what, place: answer.place === undefined ? undefined : PLACE_WORDS[answer.place] };
@@ -277,7 +283,7 @@ export function notesView(item: Pick<ItemRecord, "notes">, setup: Setup | undefi
 /** What the Reviewed row adds for an item with notes: the Reviewer said they were kept, or did not check them; nothing when any agent said one was not kept (the Risk row says it). */
 function reviewedNotesText(notes: ItemRecord["notes"]): string {
   if (notes === undefined || notes.length === 0) return "";
-  if (notes.some((note) => note.answers.some((slot) => slot.answer?.kept === false))) return "";
+  if (notes.some((note) => note.answers.some((slot) => slot.by !== "planner" && slot.answer?.kept === false))) return "";
   const answers = notes.map((note) => note.answers.find((slot) => slot.by === "reviewer")?.answer);
   return answers.every((answer) => answer?.kept === true && answer.place !== undefined && answer.place !== "not_found") ? " · says your note was kept" : " · did not check your note";
 }

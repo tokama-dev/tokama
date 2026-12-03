@@ -42,15 +42,16 @@ export function resolveFile(files: readonly string[], path: string): string | un
 /**
  * Sets `place` on every answer that names a `where`: `in_change` when the file is one the item
  * changed (between `base` and `tree`), `outside_change` when it is any other file of the tree,
- * `not_found` when the path is not one file of the tree or the file has no such line. An answer
- * with no `where` stays as it is. A git read that fails makes every place `not_found`, so a place
- * is never claimed that was not read.
+ * `not_found` when the path is not one file of the tree or the file has no such line. For a plan
+ * (`plan`) nothing is changed yet, so a place that exists is `found` and the change is not read.
+ * An answer with no `where` stays as it is. A git read that fails makes every place `not_found`, so a
+ * place is never claimed that was not read.
  */
-export async function placeNotes(git: Git, dir: string, base: string, tree: string, answers: readonly NoteAnswer[]): Promise<NoteAnswer[]> {
+export async function placeNotes(git: Git, dir: string, base: string, tree: string, answers: readonly NoteAnswer[], plan = false): Promise<NoteAnswer[]> {
   if (!answers.some((answer) => answer.where !== undefined)) return [...answers];
-  const [listed, changed] = await Promise.all([git.lsTree(dir, tree), git.diffNames(dir, base, tree)]);
+  const [listed, changed] = await Promise.all([git.lsTree(dir, tree), plan ? undefined : git.diffNames(dir, base, tree)]);
   const files = listed.ok ? listed.value : undefined;
-  const changes = new Set(changed.ok ? changed.value : []);
+  const changes = new Set(changed?.ok ? changed.value : []);
   const lengths = new Map<string, number | undefined>();
   const linesOf = async (file: string): Promise<number | undefined> => {
     if (!lengths.has(file)) {
@@ -67,6 +68,7 @@ export async function placeNotes(git: Git, dir: string, base: string, tree: stri
       const length = await linesOf(file);
       if (length === undefined || parsed.line > length) return "not_found";
     }
+    if (plan) return "found";
     return changes.has(file) ? "in_change" : "outside_change";
   };
   return Promise.all(answers.map(async (answer) => (answer.where === undefined ? answer : { ...answer, place: await placeOf(answer.where) })));

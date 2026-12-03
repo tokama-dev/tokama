@@ -86,6 +86,8 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   const plan = !full && asking?.plan !== undefined && !planIsEmpty(asking.plan) ? asking.plan : undefined;
   const fallback = asking === undefined ? undefined : planFallback(asking);
   const notes = notesView(item, setup);
+  // A plan approval shows the plan's own lines; the commit approval (a change to review) shows those of the agents that edited and reviewed.
+  const planNotes = decision?.kind === "plan_approval" && decision.hasDiff !== true && !full ? notesView(item, setup, "plan") : undefined;
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
       {decision?.kind === "findings_ready" ? (
@@ -128,7 +130,9 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               run={nextRunLine(step)}
               onRead={onRead && (() => onRead(decision.stepIndex))}
               onChoose={(choice, note) => onChoose(decision, choice, note)}
-            />
+            >
+              {planNotes !== undefined && <NotesBlock notes={planNotes} />}
+            </PlanCard>
           ) : (
             <>
               {decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && !full ? (
@@ -151,6 +155,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                 said !== undefined && <SaidLine said={said} agent={agent} />
               )}
               {notes !== undefined && decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && <NotesBlock notes={notes} />}
+              {planNotes !== undefined && <NotesBlock notes={planNotes} />}
               {fallback !== undefined && <PlanFallback kind={fallback} agent={agent} />}
                   {output !== undefined && step !== undefined && (
                 <div className="step-output">

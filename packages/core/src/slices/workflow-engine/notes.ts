@@ -1,6 +1,6 @@
 // The engineer's notes on an item, word for word: a Request changes note (Build anyway included)
-// and the answer to an agent's question. Every step that may edit and every reviewer is given
-// them, and is asked for one NOTE line per note; this reads the notes and those lines back from the
+// and the answer to an agent's question. Every step that may edit, every step that writes a plan and
+// every reviewer is given them, and is asked for one NOTE line per note; this reads the notes and those lines back from the
 // item's log, so the prompt, the record and the risk rating all see the same notes and answers.
 import { MAX_YOUR_NOTE_CHARS, MAX_YOUR_NOTES, REPLY_ID, REQUEST_CHANGES_ID, type AiCliId, type NoteAnswer, type NoteRecord, type StepId, type StoredItem, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
@@ -26,8 +26,8 @@ export function givenNotes(item: StoredItem): GivenNote[] {
   return found;
 }
 
-/** The kind of agent a step's notes answers come from: the one that wrote the work, or the one that reviewed it. */
-type Role = "author" | "reviewer";
+/** The kind of agent a step's notes answers come from: the one that wrote a plan, the one that wrote the work, or the one that reviewed it. */
+type Role = "planner" | "author" | "reviewer";
 
 interface Asked {
   readonly def: WorkflowStepDef;
@@ -35,15 +35,19 @@ interface Asked {
   readonly endedAt: number;
 }
 
-/** The latest ended attempt of each role that was asked for notes. A review that ended before the work it reviewed was last written is no review of it. */
+/**
+ * The latest ended attempt of each role that was asked for notes. An attempt that wrote a plan (it
+ * changed nothing, so its words carry a plan) is the planner's, whatever the step's agent may do.
+ * A review that ended before the work it reviewed was last written is no review of it.
+ */
 function askedAttempts(item: StoredItem, defs: ReadonlyMap<string, WorkflowStepDef>): Partial<Record<Role, Asked>> {
   const latest: Partial<Record<Role, Asked>> = {};
   for (const step of item.steps) {
     const def = defs.get(step.id);
     if (def === undefined) continue;
-    const role: Role = def.doneWhen === "reviewer approves" ? "reviewer" : "author";
     for (const attempt of step.attempts) {
       if (attempt.endedAt === undefined || attempt.said?.notes === undefined) continue;
+      const role: Role = def.doneWhen === "reviewer approves" ? "reviewer" : attempt.said.plan !== undefined ? "planner" : "author";
       const before = latest[role];
       if (before === undefined || attempt.endedAt >= before.endedAt) latest[role] = { def, answers: attempt.said.notes, endedAt: attempt.endedAt };
     }
@@ -58,7 +62,7 @@ export function noteRecords(item: StoredItem, workflow: WorkflowRecord | undefin
   if (notes.length === 0) return [];
   const defs = new Map(workflow?.steps.map((def) => [def.id as string, def]));
   const asked = askedAttempts(item, defs);
-  const roles = (["author", "reviewer"] as const).flatMap((role) => (asked[role] === undefined ? [] : [{ role, ...asked[role] }]));
+  const roles = (["planner", "author", "reviewer"] as const).flatMap((role) => (asked[role] === undefined ? [] : [{ role, ...asked[role] }]));
   return notes.map((note) => ({
     number: note.number,
     text: cutText(note.text, MAX_YOUR_NOTE_CHARS),
@@ -72,12 +76,13 @@ export function noteRecords(item: StoredItem, workflow: WorkflowRecord | undefin
 
 /**
  * Whether a step is given the notes and asked for NOTE lines: a reviewer, or a step whose agent may
- * edit in a workflow that does not only read, and in both cases only when the step's prompt carries
- * the item text (the data rule of the item text decides, not a rule of its own).
+ * edit or that writes a plan (`plans`) in a workflow that does not only read, and in both cases only
+ * when the step's prompt carries the item text (the data rule of the item text decides, not a rule
+ * of its own).
  */
-export function stepGetsNotes(agent: { readonly cliId: AiCliId; readonly limits: { readonly edit: boolean } }, step: Pick<WorkflowStepDef, "doneWhen" | "data">, workflowReadsOnly: boolean): boolean {
+export function stepGetsNotes(agent: { readonly cliId: AiCliId; readonly limits: { readonly edit: boolean } }, step: Pick<WorkflowStepDef, "doneWhen" | "data">, workflowReadsOnly: boolean, plans: boolean): boolean {
   if (!itemTextSent(agent.cliId, step.data)) return false;
-  return step.doneWhen === "reviewer approves" || (!workflowReadsOnly && agent.limits.edit);
+  return step.doneWhen === "reviewer approves" || (!workflowReadsOnly && (agent.limits.edit || plans));
 }
 
 /** The line an agent wrote, as it is shown to the reviewer: the number, the word, the place and what shows it. */
@@ -107,13 +112,13 @@ export interface NoteFacts {
   readonly unchecked: boolean;
 }
 
-/** The notes' facts for the risk rule; undefined for an item without notes. The second agent is the reviewer when the workflow has one, else the author. */
+/** The notes' facts for the risk rule; undefined for an item without notes. The second agent is the reviewer when the workflow has one, else the author. A planner's lines are shown, never scored. */
 export function noteFacts(records: readonly NoteRecord[], workflow: WorkflowRecord | undefined): NoteFacts | undefined {
   if (records.length === 0) return undefined;
   const second: Role = workflow?.steps.some((def) => def.doneWhen === "reviewer approves") === true ? "reviewer" : "author";
   const valid = (answer: NoteAnswer | undefined): boolean => answer?.where !== undefined && answer.place !== undefined && answer.place !== "not_found";
   return {
-    notKept: records.some((record) => record.answers.some((slot) => slot.answer?.kept === false)),
+    notKept: records.some((record) => record.answers.some((slot) => slot.by !== "planner" && slot.answer?.kept === false)),
     unchecked: records.some((record) => !valid(record.answers.find((slot) => slot.by === second)?.answer)),
   };
 }

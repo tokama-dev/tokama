@@ -598,6 +598,9 @@ const SAID_PLAN = {
   },
 };
 
+/** What the Architect says of the note the engineer sent the first plan back with: the plan does not keep the second part of it. */
+const PLAN_NOTE_ANSWER = { note: 1, kept: false, where: "src/orders/cancel.ts:57", what: "the plan adds a reserved flag to the cancel response", place: "found" } as const;
+
 /** The Architect's first plan for the same item: it held stock for 60 minutes, so the second plan marks that row as changed. */
 const SAID_PLAN_FIRST = {
   ...SAID_PLAN,
@@ -1173,11 +1176,20 @@ function rawItems(now: number): RawItem[] {
               maxAttempts: 3,
               attempts: [
                 { attempt: 1, result: "passed", checks: [], said: SAID_PLAN_FIRST },
-                { attempt: 2, result: "passed", checks: [], said: SAID_PLAN },
+                { attempt: 2, result: "passed", checks: [], said: { ...SAID_PLAN, notes: [PLAN_NOTE_ANSWER] } },
               ],
             }
           : step,
       ),
+      // The note the first plan was sent back with; the second plan answers it, and says it did not keep all of it.
+      notes: [
+        {
+          number: 1,
+          text: "Hold the stock for 30 minutes, not 60. Leave the response of the cancel endpoint as it is.",
+          givenAt: "Plan",
+          answers: [{ by: "planner", step: "Plan", agentId: "architect", answer: PLAN_NOTE_ANSWER }],
+        },
+      ],
     },
     {
       ...base,
