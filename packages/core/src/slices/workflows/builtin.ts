@@ -21,7 +21,9 @@ steps:
     agent: builder
     instructions: |
       Make the change described below in this repository, keeping the diff small: change only what the task needs.
-      When you finish, Tokama runs the repo's checks. If one fails, it sends you the output.
+      When you finish, Tokama runs the repo's check commands if the repo has any, and sends you the output of one that fails.
+      If the repo has none, no checks run and the engineer reviews the diff.
+      Do not promise that checks will run or will be the first run: say only what you ran yourself.
     done_when: you approve
     max_attempts: 3
     data: repo-and-diff

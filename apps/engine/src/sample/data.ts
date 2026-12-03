@@ -1000,7 +1000,7 @@ function rawItems(now: number): RawItem[] {
         kind: "plan_approval",
         stepIndex: 0,
         question: "Commit this change?",
-        why: "Local builder changed 4 files in a worktree of inventory-service. Nothing is committed until you approve. Request changes sends your note to Local builder for another run.",
+        why: "Local builder changed 4 files in a worktree of inventory-service. No checks ran: you review the diff. Nothing is committed until you approve. Request changes sends your note to Local builder for another run.",
         hasDiff: true,
         choices: [
           { id: "approve", label: "Approve and commit" },
