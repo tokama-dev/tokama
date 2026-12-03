@@ -840,6 +840,7 @@ function notedItem(
           number: 1,
           text: fields.note,
           givenAt: "Plan",
+          source: "request_changes",
           answers: [
             { by: "author", step: "Build", agentId: "orders-builder", answer: fields.builder },
             { by: "reviewer", step: "Review", agentId: "reviewer", answer: fields.reviewer },
@@ -1187,6 +1188,7 @@ function rawItems(now: number): RawItem[] {
           number: 1,
           text: "Hold the stock for 30 minutes, not 60. Leave the response of the cancel endpoint as it is.",
           givenAt: "Plan",
+          source: "request_changes",
           answers: [{ by: "planner", step: "Plan", agentId: "architect", answer: PLAN_NOTE_ANSWER }],
         },
       ],
@@ -1493,6 +1495,16 @@ export function sampleQuestionItems(now: number): RawItem[] {
       state: "failed",
       createdAt: ago(now, 40),
       cardLine: "Stopped: the item branch tokama/00000022 moved while Tokama ran its checks (node --test).",
+      // The engineer's answer to the question, as the card says it.
+      notes: [
+        {
+          number: 1,
+          text: "Run it, the commit is expected.",
+          givenAt: "Change",
+          source: "answer",
+          answers: [{ by: "author", step: "Change", agentId: "local-builder", answer: { note: 1, kept: true, where: "src/stock.ts:11", what: "restockList is added and the whole suite was run", place: "in_change" } }],
+        },
+      ],
       outcome: { kind: "failed", detail: "Stopped: the item branch tokama/00000022 moved while Tokama ran its checks (node --test).", at: ago(now, 38) },
       steps: steps(workflows.quickChange, ["running"], { 0: "stopped" }).map((step, index) =>
         index === 0

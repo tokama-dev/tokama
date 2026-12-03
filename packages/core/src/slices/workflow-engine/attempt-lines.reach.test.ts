@@ -93,6 +93,21 @@ describe("what the lines of an attempt say it reached", () => {
       expect(outside(command), command).toBe(0);
   });
 
+  it("does not count a quoted sed, grep or awk pattern as a path, and still counts a path named beside it", () => {
+    const outside = (command: string) => ranOf(claude("t1", "Bash", { command })).ran.outsideCommands;
+    // From the M1 run of dogfood round 5: the sed address is no file.
+    expect(outside(`cat package.json | sed -n '/"scripts"/,/}/p'`)).toBe(0);
+    expect(outside(`awk '/a/,/b/ {print "/api/x"}' src/a.log`)).toBe(0);
+    // A pattern that names a path of the person's data is counted, as it is left out of the logged text.
+    expect(outside(`grep -rn '/Users/x/y' src`)).toBe(1);
+    // The quoted argument of a flag that reads a file is a file, not a pattern.
+    for (const command of [`grep -f '/Users/x/patterns.txt' src`, `sed -f '/Users/x/script.sed' a.txt`, `awk -f '/Users/x/prog.awk' a.txt`, `rg --files '/Users/x/secrets'`, `rg --ignore-file '/Users/x/.ignore' foo`]) expect(outside(command), command).toBe(1);
+    expect(outside(`sed -n '/a/,/b/p' ~/notes/today.md`)).toBe(1);
+    expect(outside(`grep -rn 'x' ~/notes`)).toBe(1);
+    // A quoted file argument is not the pattern.
+    expect(outside(`cat '/Users/x/y.txt'`)).toBe(1);
+  });
+
   it("counts a path of a file tool only when it is the user's own data: a Read of a system, temp or CLI-own file raises no point, though it is a file read", () => {
     const read = (id: string, hash: string, notUserData: boolean): AgentCallEvent[] => [
       { type: "tool_call", id, name: "Read", kind: "other", input: { file_path: `outside:${hash}` }, ...(notUserData && { notUserData: true as const }) },

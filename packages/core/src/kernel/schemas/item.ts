@@ -631,7 +631,8 @@ export const ItemReadSchema = z.strictObject({
  * A note the engineer wrote on the item (a Request changes note, or an answer to an agent's
  * question), as it goes to the later steps. `number` counts all the notes of the item from 1, oldest
  * first, and is the number every step is given; `text` is cut to `MAX_YOUR_NOTE_CHARS`; `givenAt` is
- * the name of the step it was written at. `answers` has one slot for each agent that was asked to
+ * the name of the step it was written at; `source` tells a Request changes note from an answer to the
+ * question the agent of that step asked. `answers` has one slot for each agent that was asked to
  * judge notes: the planner (a step that wrote a plan), the author (the step that edits) and the
  * reviewer; a slot without `answer` is an agent that wrote no valid line for this note.
  */
@@ -639,6 +640,7 @@ export const NoteRecordSchema = z.strictObject({
   number: z.int().positive(),
   text: z.string().min(1).max(MAX_YOUR_NOTE_CHARS),
   givenAt: z.string().min(1).max(200),
+  source: z.enum(["request_changes", "answer"]),
   answers: z
     .array(z.strictObject({ by: z.enum(["planner", "author", "reviewer"]), step: z.string().min(1).max(200), agentId: AgentIdSchema, answer: NoteAnswerSchema.optional() }))
     .max(3),

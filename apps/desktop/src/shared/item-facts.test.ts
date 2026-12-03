@@ -87,6 +87,15 @@ describe("failedFacts and failureLine", () => {
     expect(failureLine(failed)).toBe("Stopped at Build, step 1 of 1: The engine stopped.");
   });
 
+  it("gives the reason of a stopped step, not its bare word, and without the outcome's 'Stopped: ' prefix", () => {
+    const reason = "the item branch tokama/c73b7aad moved while Tokama ran its checks (node --test).";
+    const stopped = crashed([step("Change", "stopped", { detail: "stopped" })], { outcome: { kind: "failed", detail: `Stopped: ${reason}` } });
+    expect(failureLine(stopped)).toBe(`Stopped at Change, step 1 of 1: ${reason}`);
+    expect(failedFacts(stopped).map((fact) => fact.text)).toEqual([reason, "stopped at Change, step 1 of 1"]);
+    // Without an outcome the step's own word is all there is.
+    expect(failureLine(crashed([step("Change", "stopped", { detail: "stopped" })]))).toBe("Stopped at Change, step 1 of 1: stopped");
+  });
+
   it("names the step the item was in when none is marked failed, and only the outcome when it has no steps", () => {
     const stopped = crashed([step("Plan", "passed"), step("Build", "running")], { outcome: { kind: "failed", detail: "The engine stopped." } });
     expect(failureLine(stopped)).toBe("Stopped at Build, step 2 of 2: The engine stopped.");

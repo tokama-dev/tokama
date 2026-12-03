@@ -218,6 +218,22 @@ describe("EVIDENCE_MARKS", () => {
     expect(unmarkedEvidence({ evidence: [{ what: "a" }], moreEvidence: 0 })).toBe(1);
   });
 
+  it("turns an escaped pipe with a space on each side back into a pipe, outside backticks only, and splits at the real separator", () => {
+    // The r5 line: the agent escaped the pipe of its command out of Markdown habit.
+    expect(evidenceOf("EVIDENCE: checked: node --test 2>&1 \\| tail -25 | one failure: round.test.ts:6")).toEqual([{ where: "node --test 2>&1 | tail -25", what: "one failure: round.test.ts:6", check: "checked" }]);
+    expect(evidenceOf("EVIDENCE: checked: a.ts:1 | ran `x \\| y` and a \\| b")).toEqual([{ where: "a.ts:1", what: "ran x \\| y and a | b", check: "checked" }]);
+    // No separator but the escaped one: it is no separator, and it is unescaped in the what.
+    expect(evidenceOf("EVIDENCE: it ran a \\| b")).toEqual([{ what: "it ran a | b" }]);
+    // A backslash without white space on both sides has a meaning of its own.
+    expect(evidenceOf("EVIDENCE: grep 'a\\|b' src | two hits")).toEqual([{ where: "grep 'a\\|b' src", what: "two hits" }]);
+  });
+
+  it("reads MUST and POINT lines with an escaped pipe the same way", () => {
+    const got = parseHeadline("HEADLINE: H.\nPOINT: ran a \\| b\nMUST: a.ts:3 | leaks when x \\| y", false, "review");
+    expect(got?.points).toEqual(["ran a | b"]);
+    expect(got?.review?.mustFix).toEqual([{ where: "a.ts:3", what: "leaks when x | y" }]);
+  });
+
   it("a line starting with checked: is not read as checked again:, and the reverse", () => {
     expect(evidenceOf("EVIDENCE: checked: a | b\nEVIDENCE: checked again: c | d\nEVIDENCE: Checked  Again : e | f")).toEqual([
       { where: "a", what: "b", check: "checked" },

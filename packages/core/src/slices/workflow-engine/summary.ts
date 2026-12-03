@@ -248,7 +248,7 @@ function parse(text: string, planAsked: boolean, asked: BlockKind, notesAsked: b
   const bodyText = body.join("\n").trim();
   const result = { bodyBytes: new TextEncoder().encode(bodyText).length, words: bodyText === "" ? 0 : bodyText.split(/\s+/).length };
   if (headline !== "") {
-    const points = after.flatMap((found) => (found?.label === "POINT" && found.value !== "" ? [found.value] : []));
+    const points = after.flatMap((found) => (found?.label === "POINT" && found.value !== "" ? [unescapePipes(found.value)] : []));
     return {
       source: "headline",
       headline: cutText(headline, MAX_HEADLINE_CHARS),
@@ -389,10 +389,23 @@ function planLabelsUnread(lines: readonly string[]): boolean {
   return lines.filter((line) => line.trim() !== "").slice(-PLAN_WINDOW).some((line) => ["CHOICE", "REACH", "RISK"].includes(extraLabelOf(line)?.label ?? ""));
 }
 
+// A `|` that a backslash escapes is no separator: agents write ` \| ` out of Markdown habit.
+const PIPE_SEPARATOR = /\s*(?<!\\)\|\s*/;
+
+/** ` \| ` back to ` | `, only with white space on both sides (`grep 'a\|b'` keeps its backslash). */
+const unescapePipes = (text: string): string => text.replace(/(?<=\s)\\\|(?=\s)/g, "|");
+
+/** `unescapePipes` for a line as written: what sits between backticks is code and stays as it is. */
+const unescapePipesOutsideCode = (raw: string): string =>
+  raw
+    .split("`")
+    .map((piece, at) => (at % 2 === 0 ? unescapePipes(piece) : piece))
+    .join("`");
+
 /** The parts of a line, split on `|`: at most three, the rest joined into the last. */
 function partsOf(value: string): string[] {
   // A line of a hostile reply can be as long as the reply: only what three parts can hold is read, so the trim below stays quick.
-  const parts = value.slice(0, MAX_LINE_READ).replace(/^\s*\|+\s*|\s*\|+\s*$/g, "").split(/\s*\|\s*/);
+  const parts = value.slice(0, MAX_LINE_READ).replace(/^\s*\|+\s*|\s*\|+\s*$/g, "").split(PIPE_SEPARATOR).map(unescapePipes);
   return parts.length <= 3 ? parts : [parts[0]!, parts[1]!, parts.slice(2).join(" | ")];
 }
 
@@ -490,13 +503,13 @@ function evidenceOf(value: string, raw: string): EvidenceNote | undefined {
   // A hostile line is cut first; pipes at its start and end are no separator, as in `partsOf`.
   const line = raw.slice(0, MAX_LINE_READ).replace(/^\s*\|+\s*|\s*\|+\s*$/g, "");
   const at = lastPipeAt(line);
-  const left = (at === -1 ? value : plain(line.slice(0, at))).trimStart();
+  const left = (at === -1 ? value : plain(unescapePipesOutsideCode(line.slice(0, at)))).trimStart();
   const found = EVIDENCE_CHECKS.find(([start]) => start.test(left));
   const where = found === undefined ? left : left.replace(found[0], "");
   let note: PlacedNote | undefined;
   if (at === -1) note = placedOf(where);
   else {
-    const what = part(plain(line.slice(at + 1)));
+    const what = part(plain(unescapePipesOutsideCode(line.slice(at + 1))));
     const placed = part(where.trim());
     note = what === undefined || NONE_WORDS.test(what) ? undefined : { ...(placed !== undefined && { where: placed }), what };
   }
@@ -520,7 +533,7 @@ const MAX_NOTE_LINES = 20;
  * or word is not one, or that says nothing shows it: such a line answers no note.
  */
 function noteOf(value: string): NoteAnswer | undefined {
-  const parts = value.slice(0, MAX_LINE_READ).split(/\s*\|\s*/);
+  const parts = value.slice(0, MAX_LINE_READ).split(PIPE_SEPARATOR).map(unescapePipes);
   const number = NOTE_NUMBER.exec(parts[0]!.trim())?.[1];
   const word = NOTE_KEPT.exec((parts[1] ?? "").trim())?.[1];
   if (number === undefined || word === undefined || parts.length < 3) return undefined;

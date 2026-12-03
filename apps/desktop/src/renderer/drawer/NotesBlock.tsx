@@ -10,6 +10,7 @@ import type { NoteLine, NoteView } from "./result-view.js";
 const TEXT = {
   label: "Your notes",
   wrote: (givenAt: string) => `You wrote · given at ${givenAt}`,
+  answered: (agent: string | undefined, givenAt: string) => `You answered${agent === undefined ? "" : ` the ${agent}`} · at ${givenAt}`,
   says: (agent: string) => `${agent} says`,
   tokama: (place: string) => `Tokama: ${place}`,
   showAll: "Show the whole note",
@@ -60,7 +61,7 @@ export function NotesBlock({ notes }: { readonly notes: readonly NoteView[] }) {
       <ul className="rc-notes-list">
         {notes.map((note) => (
           <li key={note.number} className="rc-note">
-            <span className="rc-note-given">{TEXT.wrote(note.givenAt)}</span>
+            <span className="rc-note-given">{note.answer === undefined ? TEXT.wrote(note.givenAt) : TEXT.answered(note.answer.agent, note.givenAt)}</span>
             <NoteText text={note.text} number={note.number} />
             {note.lines.map((line, index) => (
               <Line key={index} line={line} />

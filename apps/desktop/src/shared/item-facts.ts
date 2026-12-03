@@ -110,7 +110,8 @@ function failureOf(item: FactItem): Failure {
   if (step === undefined) return { at: undefined, cause: item.outcome?.detail };
   const at = `${step.name}, step ${index + 1} of ${item.steps.length}`;
   const check = step.attempts?.at(-1)?.checks.find((candidate) => !candidate.passed)?.command;
-  if (check === undefined) return { at, cause: step.detail ?? item.outcome?.detail };
+  // A stopped step's own detail is the bare word "stopped"; the reason is the item's outcome, whose "Stopped: " prefix the "Stopped at" before it already says.
+  if (check === undefined) return { at, cause: step.state === "stopped" ? (item.outcome?.detail?.replace(/^Stopped:\s*/, "") ?? step.detail) : (step.detail ?? item.outcome?.detail) };
   // How often this check failed, not how often the step ran: another check may have failed in an earlier attempt.
   const times = step.attempts?.filter((attempt) => attempt.checks.some((candidate) => candidate.command === check && !candidate.passed)).length ?? 0;
   return { at, cause: `${check} failed${times > 1 ? ` ${times} times` : ""}` };

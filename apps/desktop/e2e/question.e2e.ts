@@ -97,6 +97,8 @@ flow("an item stopped in the run that followed the answer: the card tells the st
   expect(await result.innerText()).not.toContain("Nothing changed or tested");
   // The run that was stopped keeps its own words, and Checked warns instead of ticking the check that moved the branch.
   expect(await result.innerText()).toContain("Local builder said: Added restockList and its test; a full node --test run commits on the item branch.");
+  // The answer is labelled as an answer to the agent that asked, not as a note.
+  expect(await result.locator(".rc-note-given").innerText()).toBe("You answered the Local builder · at Change");
   const checked = result.locator(".rc-row", { has: page.locator("dt", { hasText: /^Checked$/ }) });
   expect(await checked.innerText()).toContain("the item stopped during these checks");
   expect(await checked.innerText()).not.toContain("✓");
