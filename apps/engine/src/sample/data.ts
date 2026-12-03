@@ -1495,6 +1495,16 @@ export function sampleQuestionItems(now: number): RawItem[] {
       state: "failed",
       createdAt: ago(now, 40),
       cardLine: "Stopped: the item branch tokama/00000022 moved while Tokama ran its checks (node --test).",
+      // The engineer's answer to the question, as the card says it.
+      notes: [
+        {
+          number: 1,
+          text: "Run it, the commit is expected.",
+          givenAt: "Change",
+          source: "answer",
+          answers: [{ by: "author", step: "Change", agentId: "local-builder", answer: { note: 1, kept: true, where: "src/stock.ts:11", what: "restockList is added and the whole suite was run", place: "in_change" } }],
+        },
+      ],
       outcome: { kind: "failed", detail: "Stopped: the item branch tokama/00000022 moved while Tokama ran its checks (node --test).", at: ago(now, 38) },
       steps: steps(workflows.quickChange, ["running"], { 0: "stopped" }).map((step, index) =>
         index === 0

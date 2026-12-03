@@ -97,8 +97,11 @@ describe("what the lines of an attempt say it reached", () => {
     const outside = (command: string) => ranOf(claude("t1", "Bash", { command })).ran.outsideCommands;
     // From the M1 run of dogfood round 5: the sed address is no file.
     expect(outside(`cat package.json | sed -n '/"scripts"/,/}/p'`)).toBe(0);
-    expect(outside(`grep -rn '/Users/x/y' src`)).toBe(0);
-    expect(outside(`awk '/a/,/b/ {print "/home/x"}' src/a.log`)).toBe(0);
+    expect(outside(`awk '/a/,/b/ {print "/api/x"}' src/a.log`)).toBe(0);
+    // A pattern that names a path of the person's data is counted, as it is left out of the logged text.
+    expect(outside(`grep -rn '/Users/x/y' src`)).toBe(1);
+    // The quoted argument of a flag that reads a file is a file, not a pattern.
+    for (const command of [`grep -f '/Users/x/patterns.txt' src`, `sed -f '/Users/x/script.sed' a.txt`, `awk -f '/Users/x/prog.awk' a.txt`, `rg --files '/Users/x/secrets'`, `rg --ignore-file '/Users/x/.ignore' foo`]) expect(outside(command), command).toBe(1);
     expect(outside(`sed -n '/a/,/b/p' ~/notes/today.md`)).toBe(1);
     expect(outside(`grep -rn 'x' ~/notes`)).toBe(1);
     // A quoted file argument is not the pattern.

@@ -57,7 +57,11 @@ export function redactPaths(command: string): string {
 /** The paths a command names that start at `/` or `~`, device files left out: what `redactPaths` leaves out. */
 export function commandPaths(command: string): string[] {
   const patterns = patternSpans(command);
-  return [...command.matchAll(COMMAND_PATH)].filter((match) => !inSpan(patterns, match.index + (match[1] ?? "").length)).map((match) => match[2] ?? "").filter((path) => !DEVICE_PATH.test(path));
+  // A path in a quoted pattern is skipped only when it is no data of the person: the quoted argument of `grep -f` or `rg --files` is a file, and a pattern that names such a path is counted too, as `redactPaths` leaves it out.
+  return [...command.matchAll(COMMAND_PATH)]
+    .filter((match) => !inSpan(patterns, match.index + (match[1] ?? "").length) || isUserDataPath(match[2] ?? ""))
+    .map((match) => match[2] ?? "")
+    .filter((path) => !DEVICE_PATH.test(path));
 }
 
 // The first quoted argument of sed, awk, grep or rg (after their flags) is a script or a pattern, not a file: `sed -n '/"scripts"/,/}/p'`.
