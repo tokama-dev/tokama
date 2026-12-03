@@ -241,15 +241,14 @@ describe("an investigation", () => {
   const find = { name: "Find the cause", stage: "working", state: "passed", agentId: "local-investigator", data: "none", doneWhen: "agent finishes", attempts: [attempt()] };
   const approve = { name: "Propose a fix", stage: "review", state: "passed", agentId: "architect", data: "summary-after-approval", doneWhen: "you approve", attempts: [attempt()] };
 
-  it("says what you approved and that it changed nothing, and has no Reviewed or Risk row", () => {
+  it("says that it changed nothing, and has no Checked, Reviewed or Risk row: an approval is no check", () => {
     expect(rowsOf(item([find, approve], { kind: "investigation", outcome: { kind: "done" } }))).toEqual([
-      ["checked", "✓", "You approved the findings", ""],
       ["changed", "", "Nothing: read-only", ""],
       ["sent", "↗", `The summary you approved to Claude Code${NOT_COUNTED}`, ""],
     ]);
   });
 
-  it("has no Checked row when nothing was approved", () => {
+  it("has no Checked row when nothing was approved either", () => {
     expect(rowsOf(item([find], { kind: "investigation", outcome: { kind: "done" } })).map(([key]) => key)).toEqual(["changed", "sent"]);
   });
 });

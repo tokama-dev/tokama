@@ -1,5 +1,6 @@
 // How an item got to its result, as plain data: the measured line ("3 Build attempts · 2 reviews ·
-// checks failed on attempt 1, passed on 2 and 3 · 16 m · 42 % of the tokens went to retries"),
+// checks failed on attempt 1, passed on 2 and 3 · 16 m · 42 % of the tokens went to retries"; a
+// follow-up or a reply is told as such, never as an attempt or a retry),
 // one row per ended attempt of every agent step (why it ran, what its agent says, its checks, what
 // it changed since the attempt before), and the grid of each check command over the attempts. The
 // numbers are Tokama's; the words in `says` are the agent's. A step that ran once makes no view.
@@ -20,6 +21,19 @@ const list = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const isReviewer = (step: Pick<StepRecord, "doneWhen">): boolean => step.doneWhen === "reviewer approves";
 const counted = (attempt: AttemptSummary): boolean => attempt.result !== "run_failed" && attempt.result !== "asked" && attempt.result !== "no_change";
+
+/**
+ * The attempts of a step that belong to a follow-up: the one that answers the engineer's question about
+ * the findings, and every attempt that answers a question the agent asked inside it. An answer after a
+ * rework is not one of them. The usage report applies the same rule to its runs and retries.
+ */
+function followUpAttempts(attempts: readonly AttemptSummary[]): ReadonlySet<number> {
+  const found = new Set<number>();
+  for (const { attempt, reply } of [...attempts].sort((a, b) => a.attempt - b.attempt)) {
+    if (reply?.followUp === true || (reply !== undefined && found.has(reply.toAttempt))) found.add(attempt);
+  }
+  return found;
+}
 
 /** Where a check result is shown in full: the Checks tab, on that step's attempt. */
 export interface ChecksAt {
@@ -167,13 +181,16 @@ function checksStory(rows: readonly { readonly name: string; readonly attempt: n
   return `checks failed on ${named ? "" : failed.length === 1 ? "attempt " : "attempts "}${list.format(failed)}, passed on ${list.format(passed)}`;
 }
 
-/** The share of the item's tokens that went to attempts that ran a step again, rounded; 0 when the usage does not say. */
+/** The share of the item's tokens that went to attempts that ran a step again, rounded; 0 when the usage does not say. A follow-up or a reply is not in it: the usage leaves those out. */
 const retryShare = (usage: ItemUsage | undefined): number => Math.round((usage?.retries ?? []).reduce((sum, retry) => sum + retry.tokensPercent, 0));
 
 function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | undefined, checked: readonly { readonly name: string; readonly attempt: number; readonly passed: boolean }[], named: boolean): string {
+  // An attempt that belongs to a follow-up (its answer, or the answer to a question asked inside it) is no attempt at the step's work.
+  const followUpsOf = new Map(item.steps.map((step) => [step, followUpAttempts(step.attempts ?? [])] as const));
+  const isFollowUp = (entry: Entry): boolean => followUpsOf.get(entry.step)?.has(entry.attempt.attempt) === true;
   // The steps that ran more than once, and every review: "3 Build attempts · 2 reviews".
   const runs = item.steps.flatMap((step) => {
-    const ran = entries.filter((entry) => entry.step === step && counted(entry.attempt)).length;
+    const ran = entries.filter((entry) => entry.step === step && counted(entry.attempt) && !isFollowUp(entry)).length;
     if (ran === 0 || (ran < 2 && !isReviewer(step))) return [];
     return [isReviewer(step) ? plural(ran, "review") : `${ran} ${step.name} ${ran === 1 ? "attempt" : "attempts"}`];
   });
@@ -182,7 +199,9 @@ function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | 
   const runFailures = entries.filter((entry) => entry.attempt.result === "run_failed").length;
   const questions = entries.filter((entry) => entry.attempt.result === "asked").length;
   const empty = entries.filter((entry) => entry.attempt.result === "no_change").length;
-  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, questions > 0 ? plural(questions, "question") : undefined, empty > 0 ? `${plural(empty, "run")} changed nothing` : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
+  const followUps = entries.filter((entry) => counted(entry.attempt) && isFollowUp(entry)).length;
+  const replies = entries.filter((entry) => counted(entry.attempt) && entry.attempt.reply !== undefined && !isFollowUp(entry)).length;
+  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, questions > 0 ? plural(questions, "question") : undefined, replies > 0 ? plural(replies, "reply", "replies") : undefined, followUps > 0 ? plural(followUps, "follow-up") : undefined, empty > 0 ? `${plural(empty, "run")} changed nothing` : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
 }
 
 /** What an item that ran a step more than once shows under its result: the line, the attempts and the grid. Undefined when no step ran twice. */

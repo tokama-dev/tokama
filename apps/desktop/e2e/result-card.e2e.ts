@@ -126,9 +126,9 @@ flow("a must-read shows its reading time and the button opens the reader on that
   await card.waitFor();
   expect(await card.locator(".rc-who").innerText()).toMatch(/^Local investigator says\s+4 min read$/);
   expect(await card.locator(".rc-headline").innerText()).toContain("A missing index on order_items(order_id) is the cause");
-  // A read-only item: what you approved, and no review.
-  expect(await card.locator(".rc-row dt").allInnerTexts()).toEqual(["Checked", "Changed", "Sent out"]);
-  expect(await card.locator(".rc-row").nth(1).innerText()).toMatch(/Nothing: read-only/);
+  // A read-only item: nothing was checked or reviewed, and nothing changed.
+  expect(await card.locator(".rc-row dt").allInnerTexts()).toEqual(["Changed", "Sent out"]);
+  expect(await card.locator(".rc-row").first().innerText()).toMatch(/Nothing: read-only/);
   await screenshot("13-card-must-read-drawer");
   await card.getByRole("button", { name: "Read the write-up" }).click();
   const reader = page.locator(".expanded").getByRole("region", { name: "Reader" });

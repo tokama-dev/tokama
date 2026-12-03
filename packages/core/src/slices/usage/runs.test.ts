@@ -97,6 +97,53 @@ describe("retries", () => {
     expect(retries.map((r) => [r.attempt, r.cause])).toEqual([[3, { kind: "check", command: "pnpm test" }]]);
   });
 
+  describe("the engineer's words", () => {
+    const followUp = (n: number, hours: number) => ({ ...attempt(n, "passed", at(hours)), reply: { followUp: true as const } });
+    const reply = (n: number, hours: number, toAttempt: number, checks: readonly (readonly [string, boolean])[] = []) => ({ ...attempt(n, "passed", at(hours), checks), reply: { toAttempt } });
+    const askedInFollowUp = (n: number, hours: number) => ({ ...attempt(n, "asked", at(hours)), reply: { toAttempt: 1, followUp: true as const } });
+
+    it("a follow-up question about the findings is no retry, and no run: its tokens stay with the item", () => {
+      const findings = step("answer", "agent finishes", [attempt(1, "passed", at(1)), followUp(2, 2), followUp(3, 3)], "analyst");
+      const asked = item([findings], [c("answer", 1, 1), c("answer", 2, 2), c("answer", 3, 3)]);
+      expect(retriesOf(asked)).toEqual([]);
+      expect(runsOf(asked).map((run) => run.attempts)).toEqual([[1]]);
+      expect(runsOf(asked)[0]?.calls).toHaveLength(1);
+    });
+
+    it("an attempt that ran again before the follow-up is still a retry, and the follow-up is not the attempt it follows", () => {
+      const findings = step("answer", "agent finishes", [attempt(1, "failed", at(1)), attempt(2, "passed", at(2)), followUp(3, 3)], "analyst");
+      expect(retriesOf(item([findings], [c("answer", 1, 1), c("answer", 2, 2), c("answer", 3, 3)])).map((r) => r.attempt)).toEqual([2]);
+    });
+
+    it("an answer to the agent's question is no retry: the question sent the step on, not a failure", () => {
+      const build = step("build", "checks pass", [attempt(1, "asked", at(1)), reply(2, 2, 1, [["pnpm test", true]])]);
+      const answered = item([build], [c("build", 1, 1), c("build", 2, 2)]);
+      expect(retriesOf(answered)).toEqual([]);
+      // One run, from the question to the pass, and it is not a first try: attempt 1 asked.
+      expect(runsOf(answered).map((run) => [run.attempts, run.calls.length])).toEqual([[[2], 2]]);
+    });
+
+    it("an answer after a failed check is a retry of that failure, under its cause", () => {
+      const build = step("build", "checks pass", [attempt(1, "failed", at(1), [["pnpm test", false]]), attempt(2, "asked", at(2)), reply(3, 3, 2, [["pnpm test", true]])]);
+      expect(retriesOf(item([build], [c("build", 1, 1), c("build", 2, 2), c("build", 3, 3)])).map((r) => [r.attempt, r.cause])).toEqual([[3, { kind: "check", command: "pnpm test" }]]);
+    });
+
+    it("an answer to a question the agent asked inside a follow-up belongs to the follow-up: no retry, no run", () => {
+      const findings = step("answer", "you approve", [attempt(1, "passed", at(1)), askedInFollowUp(2, 2), reply(3, 3, 2)], "analyst");
+      const chain = item([findings], [c("answer", 1, 1), c("answer", 2, 2), c("answer", 3, 3)]);
+      expect(retriesOf(chain)).toEqual([]);
+      expect(runsOf(chain).map((run) => run.attempts)).toEqual([[1]]);
+      expect(runsOf(chain)[0]?.calls).toHaveLength(1);
+    });
+
+    it("an answer after Request changes is still a retry of the rework, whether or not the agent asked", () => {
+      const plain = step("plan", "you approve", [attempt(1, "passed", at(1)), attempt(2, "passed", at(2))]);
+      const asked = step("plan", "you approve", [attempt(1, "passed", at(1)), attempt(2, "asked", at(2)), reply(3, 3, 2)]);
+      expect(retriesOf(item([plain], [c("plan", 1, 1), c("plan", 2, 2)])).map((r) => r.attempt)).toEqual([2]);
+      expect(retriesOf(item([asked], [c("plan", 1, 1), c("plan", 2, 2), c("plan", 3, 3)])).map((r) => r.attempt)).toEqual([3]);
+    });
+  });
+
   it("is never also a first try: a run has a retry exactly when it is not a first try", () => {
     const shapes = [
       [attempt(1, "passed", at(1), [["pnpm test", true]])],

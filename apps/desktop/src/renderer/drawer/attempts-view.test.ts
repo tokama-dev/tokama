@@ -33,6 +33,38 @@ describe("the line of an item that ran a step more than once", () => {
     const once = { ...wholeItem, steps: [{ ...wholeItem.steps[1], attempts: [{ attempt: 1, startedAt: 1_000, durationMs: 120_000, result: "run_failed", failure: "quota", checks: [] }, { ...wholeItem.steps[1]!.attempts![1]!, attempt: 2, durationMs: 180_000, why: "first" }] }] } as unknown as ItemRecord;
     expect(attemptsView(once, setup, undefined)!.line).toBe("1 run failed · 5 m");
   });
+
+  it("tells a follow-up as a follow-up, not as an attempt or a retry", () => {
+    const [built] = wholeItem.steps[1]!.attempts!;
+    const first = { ...built, durationMs: 60_000, result: "passed", checks: [] };
+    const followUp = (attempt: number) => ({ ...first, attempt, startedAt: 2_000 + attempt * 1_000, why: undefined, reply: { toAttempt: 1, sameSession: true, followUp: true } });
+    const alone = { ...wholeItem, steps: [{ ...wholeItem.steps[1], doneWhen: "agent finishes", attempts: [first, followUp(2)] }] } as unknown as ItemRecord;
+    // The usage has no retry for it, so no share is told either.
+    expect(attemptsView(alone, setup, { tokens: 120_000 } as never)!.line).toBe("1 follow-up · 2 m");
+    // Two of them after an attempt that ran again: only the two work attempts are attempts.
+    const more = { ...alone, steps: [{ ...alone.steps[0], attempts: [{ ...first, result: "failed" }, { ...first, attempt: 2, startedAt: 2_500 }, followUp(3), followUp(4)] }] } as unknown as ItemRecord;
+    expect(attemptsView(more, setup, undefined)!.line).toBe("2 Build attempts · 2 follow-ups · 4 m");
+  });
+
+  it("tells the answer to a question asked inside a follow-up as part of the follow-up, not as an attempt", () => {
+    const [built] = wholeItem.steps[1]!.attempts!;
+    const base = { ...built, durationMs: 60_000, checks: [], why: undefined };
+    const attempts = [
+      { ...base, attempt: 1, result: "passed", why: "first" },
+      { ...base, attempt: 2, startedAt: 3_000, result: "asked", reply: { toAttempt: 1, sameSession: true, followUp: true } },
+      { ...base, attempt: 3, startedAt: 4_000, result: "passed", reply: { toAttempt: 2, sameSession: true, note: "Yes." } },
+    ];
+    const item = { ...wholeItem, steps: [{ ...wholeItem.steps[1], doneWhen: "you approve", attempts }] } as unknown as ItemRecord;
+    expect(attemptsView(item, setup, undefined)!.line).toBe("1 question · 1 follow-up · 3 m");
+  });
+
+  it("tells a reply as a reply", () => {
+    const [built] = wholeItem.steps[1]!.attempts!;
+    const asked = { ...built, durationMs: 60_000, result: "asked", why: "first", checks: [], said: { source: "headline", headline: "What should be better?", points: [], morePoints: 0, bodyBytes: 20 } };
+    const answered = { ...built, durationMs: 60_000, attempt: 2, startedAt: 3_000, result: "passed", why: undefined, checks: [], reply: { toAttempt: 1, sameSession: true, note: "Use lib." } };
+    const item = { ...wholeItem, steps: [{ ...wholeItem.steps[1], doneWhen: "agent finishes", attempts: [asked, answered] }] } as unknown as ItemRecord;
+    expect(attemptsView(item, setup, undefined)!.line).toBe("1 question · 1 reply · 2 m");
+  });
 });
 
 describe("the rows", () => {

@@ -388,6 +388,18 @@ describe("an item's use", () => {
     expect(itemUsageOf({ ...input, items: [item([], [])] }, input.items[0]!.itemId)).toBeUndefined();
   });
 
+  it("tells no retry for a follow-up question about the findings, though its tokens are the item's", () => {
+    const base = NOW - 2 * DAY;
+    const asked = item(
+      [step("answer", "agent finishes", [attempt(1, "passed", base), { ...attempt(2, "passed", base + HOUR), reply: { followUp: true as const } }])],
+      [call({ stepId: "answer", attempt: 1, endedAt: base, model: "claude-opus-5-5", tokens: MILLION }), call({ stepId: "answer", attempt: 2, endedAt: base + HOUR, model: "claude-opus-5-5", tokens: MILLION })],
+    );
+    const input = { now: NOW, clis: [plan(80)], items: [asked], helperCalls: [], past: {}, logs: { "claude-code": logs() } };
+    expect(itemUsageOf(input, asked.itemId)).toMatchObject({ tokens: 2_000_000 });
+    expect(itemUsageOf(input, asked.itemId)).not.toHaveProperty("retries");
+    expect(report([asked], [plan(80)]).week?.retries).toEqual([]);
+  });
+
   it("tells the part of the limit for the latest window only: parts of two windows are parts of two limits", () => {
     const past: PastWindow = { window: "weekly_all", startsAt: WEEK_START - 7 * DAY, endsAt: WEEK_START, usedPercent: 40, weight: { tokama: 4, all: 8 }, pricesAsOf: "2025-10-01" };
     const across = item(
