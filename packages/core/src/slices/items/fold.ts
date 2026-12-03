@@ -219,9 +219,9 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
     case "repo_servers_skipped": {
       const running = runningAttempt(must(step), event.attempt);
       if (running === undefined) return fail(`attempt ${event.attempt} of ${event.stepId} is not running`);
-      // A second call of the attempt names the same servers again: each name is kept once, up to the cap.
+      // A second call of the attempt names the same servers again: each name is kept once, with the first reason, up to the cap.
       const skipped = (running.repoServersSkipped ??= []);
-      for (const name of event.servers) if (!skipped.includes(name) && skipped.length < MAX_SKIPPED_SERVERS) skipped.push(name);
+      for (const server of event.servers) if (!skipped.some((kept) => kept.name === server.name) && skipped.length < MAX_SKIPPED_SERVERS) skipped.push({ name: server.name, reason: server.reason });
       break;
     }
 

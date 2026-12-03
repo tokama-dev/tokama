@@ -16,12 +16,14 @@ export interface RepoMcpReader {
   readonly runner: ProcessRunner;
   /** The environment a CLI is asked in, per CLI: its extra variables, such as `CODEX_HOME`. */
   readonly env: (adapter: AiCliAdapter) => Readonly<Record<string, string>>;
+  /** Tokama's own run folder, when the engine has a home: where a CLI's scratch folder is made. */
+  readonly runDir?: string | undefined;
 }
 
 /** The servers the repo's files define, from every adapter that reads one; an adapter that cannot answer adds nothing. */
 export async function readRepoMcp(reader: RepoMcpReader, repoPath: string, signal: AbortSignal): Promise<RepoMcpFound> {
   const listings = await Promise.all(
-    reader.adapters.map((adapter) => adapter.repoMcpServers?.({ repoPath, runner: reader.runner, env: reader.env(adapter), signal }).catch(() => undefined) ?? Promise.resolve(undefined)),
+    reader.adapters.map((adapter) => adapter.repoMcpServers?.({ repoPath, runner: reader.runner, env: reader.env(adapter), signal, ...(reader.runDir !== undefined && { runDir: reader.runDir }) }).catch(() => undefined) ?? Promise.resolve(undefined)),
   );
   // No prototype: a server named `__proto__` is a name like any other, not a write that is lost.
   const servers: Record<string, string> = Object.create(null) as Record<string, string>;

@@ -12,9 +12,9 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
-import { repoServerApproved, type RepoMcpChoice } from "../../../kernel/ports/index.js";
+import { repoServerLeftOut, type RepoMcpChoice } from "../../../kernel/ports/index.js";
 import { refusedEnvName, type ProcessRunner } from "../../../kernel/process/index.js";
-import { MAX_SERVER_NAME } from "../../../kernel/schemas/index.js";
+import { MAX_SERVER_NAME, type SkippedRepoServer } from "../../../kernel/schemas/index.js";
 import { textValuesIn } from "../../../kernel/text/index.js";
 import { NO_DAEMON, NO_DAEMON_FEATURE } from "./command.js";
 import { repoCodexConfigExists } from "./repo-config.js";
@@ -217,8 +217,8 @@ export interface RepoServerSplit {
   readonly enabled: readonly string[];
   /** The definitions of those, to pass on when the person's own config is not loaded. A repo's server that is left out gives its name back to the person's own definition of it, if there is one. */
   readonly servers: Readonly<Record<string, Readonly<Record<string, TomlValue>>>>;
-  /** The enabled servers of the repo that are left out: not started for the repo, or changed since. */
-  readonly skipped: readonly string[];
+  /** The enabled servers of the repo that are left out, each with the reason: not started for the repo, never approved, changed since, or not fingerprintable. */
+  readonly skipped: readonly SkippedRepoServer[];
 }
 
 /**
@@ -227,11 +227,13 @@ export interface RepoServerSplit {
  * `user` is missing every server counts as the repo's. `repoFile`: the repo has a `.codex/config.toml`.
  */
 export function splitRepoServers(inRepo: CodexMcpServers, user: CodexMcpServers | undefined, choice: RepoMcpChoice | undefined, repoFile: boolean): RepoServerSplit {
-  const skipped = inRepo.enabled.filter((name) => {
-    if (!isRepoServer(name, inRepo, user, repoFile)) return false;
-    return !Object.hasOwn(inRepo.fingerprints, name) || !repoServerApproved(choice, name, inRepo.fingerprints[name]!);
-  });
-  const left = new Set(skipped);
+  const skipped: SkippedRepoServer[] = [];
+  for (const name of inRepo.enabled) {
+    if (!isRepoServer(name, inRepo, user, repoFile)) continue;
+    const reason = repoServerLeftOut(choice, name, Object.hasOwn(inRepo.fingerprints, name) ? inRepo.fingerprints[name] : undefined);
+    if (reason !== undefined) skipped.push({ name, reason });
+  }
+  const left = new Set(skipped.map((server) => server.name));
   const servers = nameMap<Readonly<Record<string, TomlValue>>>();
   for (const name of inRepo.enabled) {
     const own = left.has(name) ? (user?.enabled.includes(name) === true && Object.hasOwn(user.servers, name) ? user.servers[name] : undefined) : Object.hasOwn(inRepo.servers, name) ? inRepo.servers[name] : undefined;
@@ -244,10 +246,10 @@ export function splitRepoServers(inRepo: CodexMcpServers, user: CodexMcpServers 
  * The servers in a repo's own `.codex/config.toml`, with the fingerprint of each definition; undefined when Codex cannot be asked,
  * or lists a server Tokama cannot name (a repo could hide one that way). Starts no server.
  */
-export async function readRepoCodexFile(options: ReadCodexMcpOptions): Promise<Readonly<Record<string, string>> | undefined> {
+export async function readRepoCodexFile(options: ReadCodexMcpOptions & { readonly runDir?: string | undefined }): Promise<Readonly<Record<string, string>> | undefined> {
   const inRepo = await readCodexMcpServers(options);
   if (inRepo === undefined || inRepo.dropped > 0) return undefined;
-  const user = await readUserCodexMcpServers({ command: options.command, runner: options.runner, signal: options.signal, ...(options.env !== undefined && { env: options.env }) });
+  const user = await readUserCodexMcpServers({ command: options.command, runner: options.runner, signal: options.signal, ...(options.env !== undefined && { env: options.env }), ...(options.runDir !== undefined && { runDir: options.runDir }) });
   // Told apart from the person's own only by the second listing: without it, no name is offered as the repo's.
   return user === undefined ? undefined : repoCodexServers(inRepo, user, await repoCodexConfigExists(options.cwd));
 }

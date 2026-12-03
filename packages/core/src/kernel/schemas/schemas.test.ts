@@ -709,13 +709,18 @@ describe("the repo's own MCP servers in the API", () => {
     expect(parseQueryResult("repo_mcp_servers", answer({ servers: { sql: { command: "sql-mcp" } } })).ok).toBe(false);
   });
 
-  it("names the left-out servers in the start event, 1 to 100 of them", () => {
+  it("names the left-out servers in the start event with a reason, 1 to 100 of them", () => {
     const started = (repoServersSkipped: unknown) => AgentCallEventSchema.safeParse({ type: "started", pid: 10, repoServersSkipped }).success;
-    expect(started(["sql"])).toBe(true);
-    expect(started(Array.from({ length: 100 }, (_, i) => `s${i}`))).toBe(true);
+    const server = (name: string, reason = "off") => ({ name, reason });
+    for (const reason of ["off", "not_approved", "changed", "unchecked"]) expect(started([server("sql", reason)])).toBe(true);
+    expect(started(Array.from({ length: 100 }, (_, i) => server(`s${i}`)))).toBe(true);
     expect(started([])).toBe(false);
-    expect(started(Array.from({ length: 101 }, (_, i) => `s${i}`))).toBe(false);
-    expect(started([""])).toBe(false);
+    expect(started(Array.from({ length: 101 }, (_, i) => server(`s${i}`)))).toBe(false);
+    expect(started([server("")])).toBe(false);
+    // A bare name, an unknown reason and an extra key are no entry.
+    expect(started(["sql"])).toBe(false);
+    expect(started([server("sql", "hidden")])).toBe(false);
+    expect(started([{ ...server("sql"), definition: "x" }])).toBe(false);
   });
 });
 

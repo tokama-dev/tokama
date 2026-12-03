@@ -119,9 +119,10 @@ export interface AiCliAdapter {
   /**
    * The MCP servers a repo's own files define for this CLI, without starting one: names and the fingerprints of
    * their definitions. Read from the repo's main checkout. Undefined when this CLI reads no such file of the repo,
-   * or the CLI cannot be asked (not installed, its listing failed). Never throws.
+   * or the CLI cannot be asked (not installed, its listing failed). Never throws. `runDir`: Tokama's own run folder,
+   * the place for a scratch folder the CLI is asked in, when it needs one that is no project.
    */
-  repoMcpServers?(options: { repoPath: string; runner: ProcessRunner; env?: Readonly<Record<string, string>>; signal: AbortSignal }): Promise<RepoMcpListing | undefined>;
+  repoMcpServers?(options: { repoPath: string; runner: ProcessRunner; env?: Readonly<Record<string, string>>; signal: AbortSignal; runDir?: string }): Promise<RepoMcpListing | undefined>;
   /** Installed and logged in, read-only. `signal` ends a check that is still running, which then cleans up after itself. A stopped check reports the CLI as not answering (`timedOut: true`), never as missing or logged out. */
   status(options: { runner: ProcessRunner; timeoutMs: number; signal?: AbortSignal }): Promise<CliHealth>;
   launch(): AiCliLaunch;

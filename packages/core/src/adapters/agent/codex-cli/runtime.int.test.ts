@@ -567,7 +567,8 @@ describe("createCodexCliRuntime: MCP servers", () => {
     const longName = JSON.stringify([entry("sql"), entry("x".repeat(101))]);
     const notAServer = JSON.stringify([entry("sql"), "not an entry", { name: 7 }, entry("")]);
 
-    it("refuses the step instead of leaving the server on, switch on or off, while the person's own config loads", SLOW, async () => {
+    it("refuses the step instead of leaving the server on, switch on or off, while the person's own config loads and the repo has a .codex/config.toml", SLOW, async () => {
+      writeRepoConfig();
       for (const listing of [many, longName, notAServer]) {
         for (const limits of [MCP, { ...MCP, mcp: false }]) {
           const events = await run(withListing(listing, true), request("echo", { limits }));
@@ -578,6 +579,15 @@ describe("createCodexCliRuntime: MCP servers", () => {
       // The message counts them and names none: a name from a repo can hold any character.
       expect(endOf(await run(withListing(longName, true), request("echo", { limits: MCP })))).toMatchObject({ error: expect.stringMatching(/lists 1 MCP server that Tokama cannot name/) });
       expect(endOf(await run(withListing(notAServer, true), request("echo", { limits: MCP })))).toMatchObject({ error: expect.stringMatching(/lists 3 MCP servers/) });
+    });
+
+    it("runs a step with the switch on when the repo has no .codex/config.toml, because a server it cannot name is then the person's own; the switch off still refuses", SLOW, async () => {
+      for (const listing of [many, longName, notAServer]) {
+        const events = await run(withListing(listing, true), request("echo", { limits: MCP }));
+        expect(endOf(events).outcome).toBe("completed");
+        expect(events.some((event) => event.type === "started")).toBe(true);
+        expect(endOf(await run(withListing(listing, true), request("echo", { limits: { ...MCP, mcp: false } })))).toMatchObject({ outcome: "failed", errorKind: "crash" });
+      }
     });
 
     it("offers nothing for the repo's settings when the listing has one", SLOW, async () => {
@@ -599,7 +609,7 @@ describe("createCodexCliRuntime: MCP servers", () => {
       const rt = runtime({ FAKE_CODEX_MCP_LIST: inRepo, FAKE_CODEX_MCP_LIST_USER: JSON.stringify([entry("sql")]) });
       const events = await run(rt, request("echo", { limits: MCP }));
       expect(tableOf(seenBy(events).argv)).toBe('mcp_servers={"__proto__"={"enabled"=false},"sql"={"default_tools_approval_mode"="approve"}}');
-      expect(events.flatMap((event) => (event.type === "started" ? [event.repoServersSkipped] : []))[0]).toEqual(["__proto__"]);
+      expect(events.flatMap((event) => (event.type === "started" ? [event.repoServersSkipped] : []))[0]).toEqual([{ name: "__proto__", reason: "off" }]);
     });
 
     it("is switched off with the agent's MCP switch off", SLOW, async () => {
@@ -630,7 +640,7 @@ describe("createCodexCliRuntime: MCP servers", () => {
       for (const repoMcp of [undefined, approvedAnyway]) {
         const events = await run(rt(true), request("echo", { limits: MCP, ...(repoMcp !== undefined && { repoMcp }) }));
         expect(tableOf(seenBy(events).argv)).toBe('mcp_servers={"docs"={"enabled"=false}}');
-        expect(events.flatMap((event) => (event.type === "started" ? [event.repoServersSkipped] : []))[0]).toEqual(["docs"]);
+        expect(events.flatMap((event) => (event.type === "started" ? [event.repoServersSkipped] : []))[0]).toEqual([{ name: "docs", reason: "unchecked" }]);
       }
     });
 
@@ -666,7 +676,10 @@ describe("createCodexCliRuntime: MCP servers", () => {
     it("with the person's own config loaded, switches off exactly the repo's servers and approves the rest", SLOW, async () => {
       const events = await run(withRepo(true), request("echo", { limits: MCP }));
       expect(tableOf(seenBy(events).argv)).toBe('mcp_servers={"logs"={"enabled"=false},"metrics"={"enabled"=false},"sql"={"default_tools_approval_mode"="approve"}}');
-      expect(skippedBy(events)).toEqual(["logs", "metrics"]);
+      expect(skippedBy(events)).toEqual([
+        { name: "logs", reason: "off" },
+        { name: "metrics", reason: "off" },
+      ]);
     });
 
     it("with it not loaded, passes only the person's own definitions", SLOW, async () => {
@@ -677,7 +690,10 @@ describe("createCodexCliRuntime: MCP servers", () => {
       expect(table).toContain('"logs"={"url"="https://logs.example.test/mcp"');
       expect(table).not.toContain("repo-logs");
       expect(table).not.toContain("metrics-mcp");
-      expect(skippedBy(events)).toEqual(["logs", "metrics"]);
+      expect(skippedBy(events)).toEqual([
+        { name: "logs", reason: "off" },
+        { name: "metrics", reason: "off" },
+      ]);
     });
 
     it("starts the repo's server once the person started the repo's servers and approved its definition, and still leaves out the one that changed", SLOW, async () => {
@@ -687,8 +703,11 @@ describe("createCodexCliRuntime: MCP servers", () => {
         const table = tableOf(seenBy(events).argv);
         expect(table).toContain('"metrics"');
         expect(table).not.toContain("repo-logs");
-        expect(skippedBy(events)).toEqual(["logs"]);
+        expect(skippedBy(events)).toEqual([{ name: "logs", reason: "changed" }]);
       }
+      // Started, but this name was never approved.
+      const fresh = await run(withRepo(true), request("echo", { limits: MCP, repoMcp: { start: true, approved: { logs: fingerprintOf(repoLogs) } } }));
+      expect(skippedBy(fresh)).toEqual([{ name: "metrics", reason: "not_approved" }]);
       // Everything the repo defines now, approved: nothing is left out and the call names none.
       const all = { start: true, approved: { metrics: fingerprintOf(metrics), logs: fingerprintOf(repoLogs) } };
       const events = await run(withRepo(true), request("echo", { limits: MCP, repoMcp: all }));
@@ -696,7 +715,10 @@ describe("createCodexCliRuntime: MCP servers", () => {
       expect(skippedBy(events)).toBeUndefined();
       // The approvals count only while the repo's servers are on.
       const off = await run(withRepo(true), request("echo", { limits: MCP, repoMcp: { ...all, start: false } }));
-      expect(skippedBy(off)).toEqual(["logs", "metrics"]);
+      expect(skippedBy(off)).toEqual([
+        { name: "logs", reason: "off" },
+        { name: "metrics", reason: "off" },
+      ]);
     });
 
     it("takes every server for the repo's when the person's own list cannot be read, so none of them starts", SLOW, async () => {
@@ -717,6 +739,23 @@ describe("createCodexCliRuntime: MCP servers", () => {
       expect(await list({ FAKE_CODEX_MCP_LIST: LISTING })).toEqual({});
       expect(await list({ FAKE_CODEX_MCP_LIST: inRepo, FAKE_CODEX_MCP_LIST_USER: "fail" })).toBeUndefined();
       expect(await list({ FAKE_CODEX_MCP_LIST: "fail" })).toBeUndefined();
+    });
+
+    it("asks the second listing of the repo's settings in a folder under the run folder when it has one", SLOW, async () => {
+      const folders: Array<string | undefined> = [];
+      const base = createProcessRunner({ killGraceMs: 200, drainMs: 500 });
+      const recording = { run: (options: Parameters<typeof base.run>[0]) => (folders.push(options.cwd), base.run(options)) } as typeof base;
+      const runDir = join(dir, "run");
+      const list = (extra: { runDir?: string }) => readRepoCodexFile({ command: [process.execPath, FAKE], runner: recording, cwd: dir, signal: new AbortController().signal, env: { FAKE_CODEX_MCP_LIST: inRepo, FAKE_CODEX_MCP_LIST_USER: LISTING }, ...extra });
+      await list({ runDir });
+      expect(folders).toHaveLength(2);
+      expect(folders[0]).toBe(dir);
+      expect(folders[1]?.startsWith(`${runDir}/`)).toBe(true);
+      // The empty folder is gone again, and without a run folder it is made under the system temp folder.
+      expect(existsSync(folders[1]!)).toBe(false);
+      folders.length = 0;
+      await list({});
+      expect(folders[1]?.startsWith(`${runDir}/`)).toBe(false);
     });
 
     it("reports nothing for a call whose switch is off or whose repo defines none", SLOW, async () => {

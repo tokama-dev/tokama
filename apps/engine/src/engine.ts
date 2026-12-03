@@ -617,6 +617,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     adapters: options.repoMcpAdapters ?? (options.sample ? [] : aiCliAdapters),
     runner,
     env: (adapter: { readonly id: AiCliId }) => resolveExtraEnv(cliSettings.extraEnv(adapter.id), options.agentEnvSource ?? process.env, homedir()).env,
+    ...(options.home !== undefined && { runDir: join(options.home, "run") }),
   };
   const mcpSignal = () => AbortSignal.any([usageAbort.signal, AbortSignal.timeout(30_000)]);
 

@@ -6,7 +6,7 @@
 // - Every call takes an AbortSignal and returns promptly once it fires.
 // - Everything returned is plain JSON data.
 import type { Result } from "../result/index.js";
-import type { AgentCallEvent } from "../schemas/index.js";
+import type { AgentCallEvent, RepoServerReason } from "../schemas/index.js";
 
 export * from "./ai-cli.js";
 
@@ -55,9 +55,17 @@ export interface RepoMcpChoice {
   readonly approved: Readonly<Record<string, string>>;
 }
 
-/** Whether a repo's own server starts: the repo's servers are on and the server has the definition the person approved. */
-export const repoServerApproved = (choice: RepoMcpChoice | undefined, name: string, fingerprint: string): boolean =>
-  choice?.start === true && Object.hasOwn(choice.approved, name) && choice.approved[name] === fingerprint;
+/**
+ * Why a repo's own server does not start, or undefined when it does: the repo's servers are on and the server has the
+ * definition the person approved. `fingerprint` is undefined for a definition that cannot be fingerprinted: that comes
+ * first, as no switch can start it.
+ */
+export function repoServerLeftOut(choice: RepoMcpChoice | undefined, name: string, fingerprint: string | undefined): RepoServerReason | undefined {
+  if (fingerprint === undefined) return "unchecked";
+  if (choice?.start !== true) return "off";
+  if (!Object.hasOwn(choice.approved, name)) return "not_approved";
+  return choice.approved[name] === fingerprint ? undefined : "changed";
+}
 
 export interface AgentCallRequest {
   readonly model: string;

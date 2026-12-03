@@ -79,14 +79,34 @@ describe("splitRepoServers", () => {
   it("leaves out each of the repo's enabled servers unless the person started them and approved the definition", () => {
     for (const choice of [undefined, { start: false, approved: { logs: "b2", metrics: "c" } }, started({}), started({ logs: "b", metrics: "other" })]) {
       const split = splitRepoServers(inRepo, user, choice, true);
-      expect(split.skipped).toEqual(["logs", "metrics"]);
+      expect(split.skipped.map((server) => server.name)).toEqual(["logs", "metrics"]);
       expect(split.enabled).toEqual(["sql"]);
     }
   });
 
+  it("says why each server is left out: off, never approved, changed since, or no fingerprint", () => {
+    const reasons = (choice: RepoMcpChoice | undefined, from = inRepo) => splitRepoServers(from, user, choice, true).skipped;
+    expect(reasons(undefined)).toEqual([
+      { name: "logs", reason: "off" },
+      { name: "metrics", reason: "off" },
+    ]);
+    expect(reasons({ start: false, approved: { logs: "b2", metrics: "c" } })).toEqual([
+      { name: "logs", reason: "off" },
+      { name: "metrics", reason: "off" },
+    ]);
+    expect(reasons(started({}))).toEqual([
+      { name: "logs", reason: "not_approved" },
+      { name: "metrics", reason: "not_approved" },
+    ]);
+    expect(reasons(started({ logs: "b", metrics: "c" }))).toEqual([{ name: "logs", reason: "changed" }]);
+    // No fingerprint: the reason is the same with the switch off and on.
+    const hidden = listing({ sql: ["a", true], helper: ["", true] });
+    for (const choice of [undefined, started({ helper: "" })]) expect(splitRepoServers(hidden, user, choice, true).skipped).toEqual([{ name: "helper", reason: "unchecked" }]);
+  });
+
   it("keeps an approved server, and returns the person's own definition for a name the repo changed", () => {
     const split = splitRepoServers(inRepo, user, started({ metrics: "c" }), true);
-    expect(split.skipped).toEqual(["logs"]);
+    expect(split.skipped.map((server) => server.name)).toEqual(["logs"]);
     expect(split.enabled).toEqual(["sql", "metrics"]);
     expect(Object.keys(split.servers)).toEqual(["sql", "logs", "metrics"]);
     // `logs` is the person's own: the user listing's definition, not the repo's.
@@ -101,7 +121,10 @@ describe("splitRepoServers", () => {
 
   it("takes every enabled server for the repo's when the person's own list is missing", () => {
     const split = splitRepoServers(user, undefined, undefined, true);
-    expect(split.skipped).toEqual(["sql", "logs"]);
+    expect(split.skipped).toEqual([
+      { name: "sql", reason: "off" },
+      { name: "logs", reason: "off" },
+    ]);
     expect(split.enabled).toEqual([]);
     expect(split.servers).toEqual({});
   });
@@ -111,7 +134,7 @@ describe("splitRepoServers", () => {
     const own = listing({ sql: ["a", true], helper: ["", true] });
     // The same hidden definition in both listings: it may be the repo's under the person's name, so with a repo file it is left out, whatever the approval says.
     const withFile = splitRepoServers(hidden, own, started({ helper: "", sql: "a" }), true);
-    expect(withFile.skipped).toEqual(["helper"]);
+    expect(withFile.skipped).toEqual([{ name: "helper", reason: "unchecked" }]);
     expect(withFile.enabled).toEqual(["sql"]);
     // No repo file: the repo cannot have defined it, so it is the person's own.
     expect(splitRepoServers(hidden, own, undefined, false)).toMatchObject({ skipped: [], enabled: ["sql", "helper"] });
@@ -121,7 +144,7 @@ describe("splitRepoServers", () => {
     const inRepoProto = listing({ ["__proto__"]: ["x", true] });
     expect(Object.hasOwn(inRepoProto.fingerprints, "__proto__")).toBe(true);
     for (const user of [listing({}), { ...listing({}), fingerprints: {} }]) {
-      expect(splitRepoServers(inRepoProto, user, undefined, true).skipped).toEqual(["__proto__"]);
+      expect(splitRepoServers(inRepoProto, user, undefined, true).skipped).toEqual([{ name: "__proto__", reason: "off" }]);
       expect(Object.keys(repoCodexServers(inRepoProto, user, true))).toEqual(["__proto__"]);
     }
   });

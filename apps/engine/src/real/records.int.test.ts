@@ -251,14 +251,14 @@ describe("toItemRecord", () => {
       append(created(), [
         { type: "step_started", stepId: FIX },
         { type: "attempt_started", stepId: FIX, attempt: 1 },
-        { type: "repo_servers_skipped", stepId: FIX, attempt: 1, servers: ["sql", "logs"] },
+        { type: "repo_servers_skipped", stepId: FIX, attempt: 1, servers: [{ name: "sql", reason: "off" }, { name: "logs", reason: "unchecked" }] },
         { type: "attempt_ended", stepId: FIX, attempt: 1, result: "failed" },
         { type: "attempt_started", stepId: FIX, attempt: 2 },
         { type: "attempt_ended", stepId: FIX, attempt: 2, result: "passed" },
       ]),
     )!;
     const [one, two] = record.steps[0]!.attempts!;
-    expect(one?.repoServersSkipped).toEqual(["sql", "logs"]);
+    expect(one?.repoServersSkipped).toEqual([{ name: "sql", reason: "off" }, { name: "logs", reason: "unchecked" }]);
     expect(two).not.toHaveProperty("repoServersSkipped");
     expect(parseItemRecord(record).ok).toBe(true);
   });

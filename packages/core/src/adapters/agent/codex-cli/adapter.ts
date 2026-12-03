@@ -21,11 +21,11 @@ export const codexCliAdapter: AiCliAdapter = {
   ownSetupPaths: ["~/.codex/config.toml"],
   createRuntime: (options) => createCodexCliRuntime(options),
   shellOffWarning: SHELL_OFF_WARNING,
-  repoMcpServers: async ({ repoPath, runner, env, signal }) => {
+  repoMcpServers: async ({ repoPath, runner, env, signal, runDir }) => {
     // The CLI itself, never a wrapper script earlier on the PATH, as the runtime finds it.
     const found = findCli(CODEX_CLI_COMMAND, { ...process.env, ...env });
     if (!("file" in found)) return undefined;
-    const servers = await readRepoCodexFile({ command: [found.file], runner, cwd: repoPath, signal, ...(env !== undefined && { env }) });
+    const servers = await readRepoCodexFile({ command: [found.file], runner, cwd: repoPath, signal, ...(env !== undefined && { env }), ...(runDir !== undefined && { runDir }) });
     return servers === undefined || Object.keys(servers).length === 0 ? undefined : { file: ".codex/config.toml", servers };
   },
   status: (options) => codexCliStatus(options),

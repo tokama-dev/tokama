@@ -540,12 +540,15 @@ describe("Claude Code runtime", SLOW, () => {
       for (const repoMcp of [undefined, { start: false, approved: { metrics: jsonFingerprint(metrics)! } }]) {
         const events = await collect(withMcp().launch(request("mcp-file", { limits: MCP, repoPath: dir, ...(repoMcp !== undefined && { repoMcp }) }), new AbortController().signal));
         expect(fileOf(events).servers.sort()).toEqual(["logs", "sql", "tickets"]);
-        expect(skippedBy(events)).toEqual(["metrics", "reports"]);
+        expect(skippedBy(events)).toEqual([
+          { name: "metrics", reason: "off" },
+          { name: "reports", reason: "off" },
+        ]);
       }
       // Started, with `metrics` approved as it is: it starts, and `reports` (not approved) is still named.
       const started = await collect(withMcp().launch(request("mcp-file", { limits: MCP, repoPath: dir, repoMcp: { start: true, approved: { metrics: jsonFingerprint(metrics)! } } }), new AbortController().signal));
       expect(fileOf(started).servers.sort()).toEqual(["logs", "metrics", "sql", "tickets"]);
-      expect(skippedBy(started)).toEqual(["reports"]);
+      expect(skippedBy(started)).toEqual([{ name: "reports", reason: "not_approved" }]);
       // A call that gets no repo server names none.
       const switchOff = await collect(withMcp().launch(request("echo", { limits: { ...MCP, mcp: false }, repoPath: dir }), new AbortController().signal));
       expect(skippedBy(switchOff)).toBeUndefined();

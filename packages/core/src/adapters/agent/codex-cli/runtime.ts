@@ -6,7 +6,7 @@ import { systemClock, type Clock, type TimerHandle } from "../../../kernel/clock
 import { createProcessRunner, findCli, interruptTree, LINE_CUT_EXPLANATION, posixProcessTable, sweepFields, type ProcessRunner, type ProcessTable, type RunResult } from "../../../kernel/process/index.js";
 import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
-import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage } from "../../../kernel/schemas/index.js";
+import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, SkippedRepoServer, TokenUsage } from "../../../kernel/schemas/index.js";
 import { scrubValues } from "../../../kernel/text/index.js";
 import { buildArgs, type CodexArgsOptions, DEFAULT_TOKAMA_HOME } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
@@ -160,7 +160,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       let given: ReadonlySet<string> = new Set();
       let secretEnv: Readonly<Record<string, string>> = {};
       // The servers of the repo's own `.codex/config.toml` that the call is not given: the person did not start them for the repo, or they changed since.
-      let repoServersSkipped: readonly string[] = [];
+      let repoServersSkipped: readonly SkippedRepoServer[] = [];
       if (mcpOn || ownSetup) {
         const listEnv = { ...extra, ...options.env };
         // A listing that fails is asked for once more: the usual cause is a busy machine and the listing's time limit.
@@ -171,8 +171,8 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         }
         // Whether the repo can define servers of its own. Only asked where the answer is used: with the person's config loaded Codex starts them itself.
         const repoFile = mcpOn && ownSetup ? await repoCodexConfigExists(request.cwd) : false;
-        if (known !== undefined && known.dropped > 0 && ownSetup) {
-          // A server Tokama cannot name cannot be switched off by name, and Codex would start it.
+        if (known !== undefined && known.dropped > 0 && ownSetup && (!mcpOn || repoFile)) {
+          // A server Tokama cannot name cannot be switched off by name, and Codex would start it. With the switch on and no repo config file, it can only be the person's own.
           yield refused(mcpOn ? MCP_REPO_UNNAMED(known.dropped) : MCP_OFF_UNNAMED(known.dropped));
           return;
         }
@@ -190,7 +190,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
             repoServersSkipped = split.skipped;
             if (ownSetup) {
               // Codex has the definitions: only the approval is passed, so the person's tool limits stay and no value is in the argument list.
-              mcp = { servers: {}, approve: split.enabled, disable: split.skipped, hide: [] };
+              mcp = { servers: {}, approve: split.enabled, disable: split.skipped.map((server) => server.name), hide: [] };
               given = new Set(split.enabled);
             } else {
               const hidden = hideSecrets(split.servers, new Set(Object.keys({ ...extra, ...options.env })));

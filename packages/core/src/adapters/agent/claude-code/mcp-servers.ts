@@ -13,7 +13,8 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { readTextFile, replaceTextSync } from "../../../kernel/fs-safe/index.js";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
-import { repoServerApproved, type RepoMcpChoice } from "../../../kernel/ports/index.js";
+import { repoServerLeftOut, type RepoMcpChoice } from "../../../kernel/ports/index.js";
+import type { SkippedRepoServer } from "../../../kernel/schemas/index.js";
 import { textValuesIn } from "../../../kernel/text/index.js";
 
 /** The CLI's global file is often several MB, one entry for each project the person ever opened. */
@@ -68,8 +69,8 @@ export interface McpSources {
 
 export interface ReadMcpServers {
   readonly servers: McpServerSet;
-  /** The names in the repo's `.mcp.json` that are left out: the person did not start them, or their definition changed since. */
-  readonly skipped: readonly string[];
+  /** The servers in the repo's `.mcp.json` that are left out, each with the reason: the switch is off, the name was never approved, its definition changed since, or it has no fingerprint. */
+  readonly skipped: readonly SkippedRepoServer[];
 }
 
 /**
@@ -98,13 +99,13 @@ export async function readMcpServers(sources: McpSources): Promise<ReadMcpServer
   if (Object.keys(project).length === 0 && sources.repoPath !== undefined) project = serversOf(await readJson(join(sources.repoPath, ".mcp.json"), MAX_REPO_FILE_BYTES));
   // What the person rejected or turned off is their own "no", not a server Tokama left out. A name the local scope defines too is the local one.
   const started: Record<string, ServerDefinition> = {};
-  const skipped: string[] = [];
+  const skipped: SkippedRepoServer[] = [];
   for (const [name, definition] of Object.entries(project)) {
     if (rejected.has(name) || disabled.has(name) || Object.hasOwn(local, name)) continue;
     // A definition nested too deep has no fingerprint: it cannot be approved, so it is left out and named.
-    const fingerprint = jsonFingerprint(definition);
-    if (fingerprint !== undefined && repoServerApproved(sources.repoMcp, name, fingerprint)) started[name] = definition;
-    else skipped.push(name);
+    const reason = repoServerLeftOut(sources.repoMcp, name, jsonFingerprint(definition));
+    if (reason === undefined) started[name] = definition;
+    else skipped.push({ name, reason });
   }
   const merged = { ...user, ...started, ...local };
   return { servers: Object.fromEntries(Object.entries(merged).filter(([name]) => !disabled.has(name)).slice(0, MAX_SERVERS)), skipped: skipped.slice(0, MAX_SERVERS) };

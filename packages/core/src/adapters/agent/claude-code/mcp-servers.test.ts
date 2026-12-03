@@ -49,7 +49,10 @@ describe("readMcpServers", () => {
     for (const repoMcp of [undefined, { start: false, approved: {} }, { start: false, approved: startedWith({ tickets: stdio("tickets-mcp") }).approved }]) {
       const found = await read({ globalFile, cwd: worktree, repoPath: repo, repoMcp });
       expect(Object.keys(found.servers).sort()).toEqual(["logs", "sql"]);
-      expect(found.skipped).toEqual(["tickets", "metrics"]);
+      expect(found.skipped).toEqual([
+        { name: "tickets", reason: "off" },
+        { name: "metrics", reason: "off" },
+      ]);
     }
   });
 
@@ -58,7 +61,11 @@ describe("readMcpServers", () => {
     writeRepoFile(worktree, { tickets: stdio("tickets-mcp"), metrics: stdio("metrics-mcp", { TOKEN: "changed" }), extra: stdio("extra-mcp") });
     const found = await read({ globalFile, cwd: worktree, repoPath: repo, repoMcp: startedWith(approved) });
     expect(Object.keys(found.servers)).toEqual(["tickets"]);
-    expect(found.skipped).toEqual(["metrics", "extra"]);
+    // `metrics` has an approved name with another definition, `extra` was never approved.
+    expect(found.skipped).toEqual([
+      { name: "metrics", reason: "changed" },
+      { name: "extra", reason: "not_approved" },
+    ]);
     // A reordered definition is the same definition.
     writeFileSync(join(worktree, ".mcp.json"), '{"mcpServers":{"tickets":{"args":["--read-only"],"command":"tickets-mcp","type":"stdio"}}}');
     expect(Object.keys((await read({ globalFile, cwd: worktree, repoPath: repo, repoMcp: startedWith(approved) })).servers)).toEqual(["tickets"]);
@@ -70,7 +77,12 @@ describe("readMcpServers", () => {
     writeFileSync(join(repo, ".mcp.json"), readFileSync(join(worktree, ".mcp.json")));
     const found = await read({ globalFile, cwd: worktree, repoPath: repo, repoMcp: { start: true, approved: { tickets: jsonFingerprint({ command: "tickets-mcp" })! } } });
     expect(Object.keys(found.servers)).toEqual(["tickets"]);
-    expect(found.skipped).toEqual(["deep"]);
+    expect(found.skipped).toEqual([{ name: "deep", reason: "unchecked" }]);
+    // No switch can start it, so the reason is the same with the repo's servers off.
+    expect((await read({ globalFile, cwd: worktree, repoPath: repo })).skipped).toEqual([
+      { name: "deep", reason: "unchecked" },
+      { name: "tickets", reason: "off" },
+    ]);
     expect(await readRepoMcpFile(repo)).toEqual({ tickets: jsonFingerprint({ command: "tickets-mcp" }) });
   });
 
@@ -85,7 +97,7 @@ describe("readMcpServers", () => {
     expect(found.skipped).toEqual([]);
     const off = await read({ globalFile, cwd: worktree, repoPath: repo });
     expect(off.servers["sql"]).toMatchObject({ command: "user-sql" });
-    expect(off.skipped).toEqual(["sql"]);
+    expect(off.skipped).toEqual([{ name: "sql", reason: "off" }]);
   });
 
   it("leaves out what the person turned off for this repo, and the servers of .mcp.json they rejected, and only for this repo", async () => {

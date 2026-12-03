@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
-import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem } from "../../../kernel/schemas/index.js";
+import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, SkippedRepoServer } from "../../../kernel/schemas/index.js";
 
 export const FAKE_PID = 4242;
 const NO_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -34,7 +34,7 @@ export function fakeRuntime(
     readonly envNames?: readonly string[];
     readonly ownSetup?: boolean;
     readonly access?: { readonly shell: boolean; readonly shellForcedOn?: true; readonly web: boolean };
-    readonly repoServersSkipped?: readonly string[];
+    readonly repoServersSkipped?: readonly SkippedRepoServer[];
   } = {},
 ): FakeRuntime {
   const { envNames, ownSetup, access, repoServersSkipped } = options;
