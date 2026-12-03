@@ -117,8 +117,9 @@ describe("loadAgents", () => {
     // The Shell switch is per agent: these two roles run the code only "when you can", and a build is allowed.
     for (const id of ["analyst", "architect"]) {
       expect(role(id), `${id} runs the code to check claims`).toContain("When you can run commands, run the code to check what you claim: build it and run its tests if that is what it takes. Do not edit the repo's files. Files a command writes (build output, caches) are fine; Tokama throws them away.");
-      expect(role(id), `${id} promises commands`).not.toContain("You may run commands");
     }
+    for (const id of ["analyst", "architect", "reviewer"]) expect(role(id), `${id} promises commands`).not.toContain("You may run");
+    expect(role("reviewer")).toContain("When you can run commands, run `git diff` and the repo's tests to check it.");
     // Reviewer and Investigator ban edits, not what a command writes; no role bans "anything written".
     for (const id of BUILTIN_IDS) expect(role(id), `${id} bans anything written`).not.toContain("anything written");
     expect(role("analyst")).toContain("Say which claims you ran and which you only read.");

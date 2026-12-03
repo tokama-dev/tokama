@@ -44,7 +44,7 @@ steps:
     agent: architect
     instructions: |
       Read the task and the code around it, then write a short plan: the files to change,
-      the tests to add and the risks. Do not change any file.
+      the tests to add and the risks. Do not edit the repo's files.
     done_when: you approve
     data: repo-and-diff
   - id: build

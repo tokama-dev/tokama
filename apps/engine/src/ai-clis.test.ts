@@ -29,6 +29,26 @@ const claudeOf = async (clis: readonly CliHealth[], env: Record<string, string |
   return first;
 };
 
+describe("shellAlwaysOn", () => {
+  const runtimeOf = (id: string) => {
+    const adapter = aiCliAdapters.find((candidate) => candidate.id === id);
+    return adapter?.createRuntime?.({ runner: {} as ProcessRunner, tokamaHome: "/nonexistent", closedDirs: [] });
+  };
+
+  it("is true for Codex CLI, which cannot take the shell away, and absent for Claude Code", () => {
+    expect(runtimeOf("codex-cli")?.shellAlwaysOn).toBe(true);
+    expect(runtimeOf("claude-code")?.shellAlwaysOn).toBeUndefined();
+  });
+
+  it("states the same fact as the adapter's shell-off warning, for every adapter that runs agents", () => {
+    for (const adapter of aiCliAdapters) {
+      if (adapter.createRuntime === undefined) continue;
+      const runtime = adapter.createRuntime({ runner: {} as ProcessRunner, tokamaHome: "/nonexistent", closedDirs: [] });
+      expect(adapter.shellOffWarning !== undefined, adapter.id).toBe(runtime.shellAlwaysOn === true);
+    }
+  });
+});
+
 describe("aiClis", () => {
   it("lists Claude Code, then Codex CLI, both supported", async () => {
     const result = await aiClis({ clis: [READY], agents: [], env: {}, models: NO_MODELS, ownSetup: ON });

@@ -114,6 +114,14 @@ describe.each([true, false])("built-in workflows, every agent in the cloud: %s",
     expect(text).toContain("Do not edit the repo's files.");
     expect(text).not.toContain("Do not change any file.");
   });
+
+  it("Plan: asks for a plan and bans edits to the repo's files, not what a command writes", async () => {
+    const { workflow } = await load("plan-and-build", cloud);
+    const text = workflow.steps[0]!.instructions.text.replace(/\s+/g, " ");
+    expect(text).toContain("the tests to add and the risks.");
+    expect(text).toContain("Do not edit the repo's files.");
+    expect(text).not.toContain("Do not change any file.");
+  });
 });
 
 describe("the reviewer rule on the built-in Plan and build", () => {
