@@ -302,7 +302,7 @@ const ASK_FOLLOW_UP = choice(REPLY_ID, "Ask a follow-up…");
 const FINDINGS_DELIVERED = "Findings delivered.";
 /** Added to the instructions of a step that answers a follow-up question about its own findings. */
 const FOLLOW_UP_RULE =
-  "\nThe engineer asked a follow-up question about your findings. Answer that question only: do not repeat the whole work, and change nothing.\n" +
+  "\nThe engineer asked a follow-up question about your findings. Answer that question only: do not repeat the whole work, and do not edit the repo's files.\n" +
   "Then write the headline block again for the findings as they stand now: keep every evidence line that still holds and add the ones you found for this answer.\n" +
   "A line you keep without running it again keeps the mark it had. A line you ran again to answer this question starts with \"checked again:\". A line you ran for the first time starts with \"checked:\".\n";
 /** The detail of an item that ended on an answer that needs no change. */
@@ -1819,6 +1819,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         workflow,
         stepId,
         agent,
+        shell: agent.limits.shell || runtime.shellAlwaysOn === true,
         results,
         itemText: item.text,
         ...(notesText !== undefined && { notes: notesText }),

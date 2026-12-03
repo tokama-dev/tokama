@@ -31,6 +31,7 @@ export function fakeRuntime(
   script: readonly Behavior[],
   options: {
     readonly resumes?: boolean;
+    readonly shellAlwaysOn?: boolean;
     readonly envNames?: readonly string[];
     readonly ownSetup?: boolean;
     readonly access?: { readonly shell: boolean; readonly shellForcedOn?: true; readonly web: boolean };
@@ -42,6 +43,7 @@ export function fakeRuntime(
   return {
     calls,
     ...(options.resumes === true && { resumes: true }),
+    ...(options.shellAlwaysOn === true && { shellAlwaysOn: true }),
     async *launch(request, signal) {
       const call = { request, signal };
       const behavior = script[Math.min(calls.length, script.length - 1)];

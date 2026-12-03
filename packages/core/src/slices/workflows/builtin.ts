@@ -44,7 +44,7 @@ steps:
     agent: architect
     instructions: |
       Read the task and the code around it, then write a short plan: the files to change,
-      the tests to add and the risks. Do not change any file.
+      the tests to add and the risks. Do not edit the repo's files.
     done_when: you approve
     data: repo-and-diff
   - id: build
@@ -93,7 +93,7 @@ steps:
     name: Answer
     agent: analyst
     instructions: |
-      Answer the question below about this repository. Read the code you need. Do not change any file.
+      Answer the question below about this repository. Read the code you need. Do not edit the repo's files.
       Start with the answer in one or two sentences. Then give the reasons, each with a file and line.
       If the question is "how hard" or "how long", name the files that would change and the main risk.
       If you could not find something, say so. Do not guess, and do not write a plan unless asked.
