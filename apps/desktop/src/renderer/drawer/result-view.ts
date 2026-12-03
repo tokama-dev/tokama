@@ -261,11 +261,13 @@ const NOTE_MARKS = { kept: markOf("passed", "kept"), notKept: markOf("failed", "
 /**
  * The notes of an item with the lines of each agent that was asked; undefined when the item has no
  * note, or no agent of the view was asked about any (a read-only item). `plan` is the plan approval,
- * which shows only the lines of the step that wrote the plan; the change (the result card and the
- * commit approval) shows the lines of the agents that edited and reviewed.
+ * which shows only the lines of the step that wrote the plan, and, given `planStep`, only those of
+ * the step of that name (the planner slot is the latest plan of the item, which may be an earlier
+ * step's); the change (the result card and the commit approval) shows the lines of the agents that
+ * edited and reviewed.
  */
-export function notesView(item: Pick<ItemRecord, "notes">, setup: Setup | undefined, on: "plan" | "change" = "change"): readonly NoteView[] | undefined {
-  const slotsOf = (note: NonNullable<ItemRecord["notes"]>[number]) => note.answers.filter((slot) => (slot.by === "planner") === (on === "plan"));
+export function notesView(item: Pick<ItemRecord, "notes">, setup: Setup | undefined, on: "plan" | "change" = "change", planStep?: string): readonly NoteView[] | undefined {
+  const slotsOf = (note: NonNullable<ItemRecord["notes"]>[number]) => note.answers.filter((slot) => (slot.by === "planner") === (on === "plan") && (on === "change" || planStep === undefined || slot.step === planStep));
   if (item.notes === undefined || !item.notes.some((note) => slotsOf(note).length > 0)) return undefined;
   const agents = setup?.agents ?? [];
   return item.notes.map((note) => ({

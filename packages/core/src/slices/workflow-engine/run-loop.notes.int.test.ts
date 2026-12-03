@@ -65,7 +65,8 @@ describe("run loop: the engineer's notes", () => {
     expect(replan).toContain('name="your notes"');
     expect(replan).toContain(`Note 1 (given at plan):\n${NOTE}`);
     expect(replan).toContain("NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>");
-    expect(replan).toContain("When your reply is a plan and you change no file, a note is kept when your plan, as written, keeps it.");
+    expect(replan).toContain("When your reply is a plan and you change no file, judge each note against the plan as you wrote it: a note is kept only when a builder who follows the plan to the letter keeps it.");
+    expect(replan).toContain("For code the plan adds, name the existing line the new code will be called from.");
     expect(replan).not.toContain("wrote: NOTE:");
     expect(replan).toContain(`You asked for changes:\n${NOTE}`);
     const review = reviewer.calls[0]!.request.prompt;

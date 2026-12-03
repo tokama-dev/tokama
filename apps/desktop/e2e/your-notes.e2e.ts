@@ -60,6 +60,8 @@ flow("a plan that says your note was not kept shows ✕ under the plan, before B
   });
   expect(order[0]).toBeLessThan(order[1]!);
   expect(order[1]).toBeLessThan(order[2]!);
+  // The block sits below the plan's parts: scroll it into view so the picture shows it.
+  await notes.scrollIntoViewIfNeeded();
   await screenshot("your-notes-plan-not-kept");
 });
 

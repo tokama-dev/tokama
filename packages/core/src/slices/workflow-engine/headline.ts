@@ -68,10 +68,10 @@ A note with several parts is kept only when every part is. A note you keep by le
 
 /**
  * Added after `NOTES_RULE` to a step that writes a plan: the plan is what the note is judged against,
- * and the place is the code the plan changes or leaves alone. Nothing is rated by it.
+ * and the place is the line that shows why the plan keeps the note. Nothing is rated by it.
  */
 export const PLAN_NOTES_RULE = `
-When your reply is a plan and you change no file, a note is kept when your plan, as written, keeps it. The place is the file:line of the code your plan changes, or of the code it leaves alone, that shows this.`;
+When your reply is a plan and you change no file, judge each note against the plan as you wrote it: a note is kept only when a builder who follows the plan to the letter keeps it. The place is a file:line that exists now and that you read in this run. When the plan keeps a note because of how the code behaves today (for example which value marks the items the note names), the place is the line that shows that behaviour, not the line the plan edits, and the last part says what that line shows. When you have read no line that shows it, write not kept and say what you did not check. For code the plan adds, name the existing line the new code will be called from.`;
 
 /** `NOTES_RULE` for a reviewer: a note that is not kept blocks approval, and the author's own line for each note is in the block. */
 export const REVIEWER_NOTES_RULE = `${NOTES_RULE}

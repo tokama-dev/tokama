@@ -247,6 +247,30 @@ describe("the plan approval", () => {
     expect($$(".rc-note-claim").map(squash)).toEqual(["Architect says ✓ kept · src/orders/cancel.ts:57 · from the plan"]);
   });
 
+  it("shows only the planner's lines of the step the decision is about", () => {
+    const earlier = { ...planner(planAnswer({ what: "from an earlier plan step" })), step: "Draft" } as NoteRecord["answers"][number];
+    show(planned({ notes: [note([earlier])] }));
+    expect($(".rc-notes")).toBeNull();
+    show(planned({ notes: [note([earlier])] }), true);
+    expect($(".rc-notes")).toBeNull();
+    expect(squash($(".needs-you"))).not.toContain("Planner");
+    expect(notesView(planned({ notes: [note([earlier])] }), setup, "plan")).toHaveLength(1);
+    expect(notesView(planned({ notes: [note([earlier])] }), setup, "plan", "Plan")).toBeUndefined();
+  });
+
+  it("says in one line in the full view when the planner did not keep a note or did not answer, and never shows the block", () => {
+    const warning = () => $$(".needs-you-why").map(squash);
+    show(planned({ notes: [note([planner(planAnswer({ kept: false }))])] }), true);
+    expect(warning()).toEqual(["! Planner: your note not kept"]);
+    expect($(".rc-notes")).toBeNull();
+    show(planned({ notes: [note([planner()])] }), true);
+    expect(warning()).toEqual(["○ Planner did not answer your note"]);
+    show(planned({ notes: [note([planner(planAnswer())])] }), true);
+    expect(warning()).toEqual([]);
+    show(planned({}), true);
+    expect(warning()).toEqual([]);
+  });
+
   it("keeps a plan's line out of the result card and of the Reviewed and Risk words", () => {
     const record = done({ notes: [note([planner(planAnswer({ kept: false })), slot("author", answer()), slot("reviewer", answer())])], risk: { level: "low", reasons: ["small_checked_reviewed"] } });
     expect(notesView(record, setup, "plan")?.[0]?.lines.map((line) => [line.agent, line.word, line.place])).toEqual([["Architect", "not kept", "place found"]]);
