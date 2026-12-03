@@ -34,7 +34,7 @@ flow("a done item's card says what was produced and what was checked, with the o
     "Checked ✓ passed: 3 of 3 check commands passed pnpm typecheck · pnpm lint · pnpm test",
     "Reviewed – none: Quick change has no review step",
     "Changed 2 files +14 −3 · 1 new test file",
-    "Sent out ↗ sent out: Code and diffs to Claude Code · what the agent fetched itself was not counted",
+    "Sent out ↗ sent out: Code and diffs to Claude Code · what the agent fetched itself was not counted – not started: Repo MCP servers not started (2) · Edit repo",
     "Risk Low · 17 changed lines, checks passed, no review step",
   ]);
   // Grey: no fact of a normal run has a colour.

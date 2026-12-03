@@ -179,7 +179,7 @@ import { RealEngine, type RealEngineOptions } from "./real/real.js";
 import { SampleEngine } from "./sample/sample.js";
 import { agentTool } from "./real/clis.js";
 import { agentAccessOf, agentsFor, agentToolOf, loadConfig, startProblem, stepProblems, stepWarnings } from "./real/config.js";
-import { sampleAgentAccess } from "./sample/data.js";
+import { sampleAgentAccess, sampleRepoMcp } from "./sample/data.js";
 import { sampleModels } from "./sample/models.js";
 import { sampleWorkflowLoads } from "./sample/workflows.js";
 import { openSampleDiagnostics } from "./sample/diagnostics.js";
@@ -1023,8 +1023,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         return { ok: true, data: { defaultBranch: defaultBranch ?? null, branches: branches.map((entry) => ({ ...entry })), moreBranches: more } satisfies RepoBranchesResult };
       }
       case "repo_mcp_servers": {
-        // A sample repo has no folder, so it defines no server.
-        if (sample?.setup.repos.some((repo) => repo.id === query.repoId) === true) return { ok: true, data: repoMcpAnswer(NO_REPO_MCP, undefined) satisfies RepoMcpServersResult };
+        // A sample repo has no folder: the sample says which servers it defines, and the switch is always Off.
+        if (sample?.setup.repos.some((repo) => repo.id === query.repoId) === true) return { ok: true, data: repoMcpAnswer(sampleRepoMcp(query.repoId), undefined) satisfies RepoMcpServersResult };
         if (options.home === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine has no Tokama home folder for repos.yaml" } };
         const loaded = await loadRepos({ tokamaHome: options.home });
         if (!loaded.ok) return { ok: false, error: { code: "invalid_config", message: `repos.yaml has problems; fix them first. ${loaded.error.problems.map(formatProblem).join("; ")}` } };

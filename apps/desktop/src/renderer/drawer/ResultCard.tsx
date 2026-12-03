@@ -19,7 +19,7 @@ import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
 import type { Mark as MarkData } from "../ui/status.js";
 import { ASK_ID } from "../newwork/needs.js";
-import { endedNothingChanged, type FetchWords, followUpText, hasFindings, type LinesWords, MARKS, type ResultRow, type ReviewerWords, type SaidWords, resultView, unansweredQuestion } from "./result-view.js";
+import { endedNothingChanged, type FetchWords, followUpText, hasFindings, type LinesWords, MARKS, type ResultNote, type ResultRow, type ReviewerWords, type SaidWords, resultView, unansweredQuestion } from "./result-view.js";
 import { FindingsBody, FollowUpForm } from "./FindingsEnd.js";
 import { stepAgent } from "./describe.js";
 import { useStepOutput } from "./StepOutput.js";
@@ -28,6 +28,7 @@ const TEXT = {
   label: "Result",
   measured: "Tokama measured",
   addChecks: "Add checks in Settings › Repos",
+  editRepo: "Edit repo",
   says: (agent: string, scope: SaidWords["scope"]) => `${agent} says${scope === "whole" ? " · the whole change" : scope === "last_run" ? " · about its last run" : ""}`,
   reviewerSays: (agent: string) => `${agent} says`,
   said: (agent: string) => `${agent} said: `,
@@ -67,6 +68,8 @@ export interface ResultCardProps {
   readonly onOpenLog: () => void;
   /** The "Add checks" link of a Checked row that says the repo has no check commands. Without it the row has no such link. */
   readonly onAddChecks?: (() => void) | undefined;
+  /** The link of the "Repo MCP servers not started" point: Edit repo of that repo, on its MCP switch. Without it the point has no link. */
+  readonly onEditRepoMcp?: ((repoId: string) => void) | undefined;
   /** An Ask answer's "Start work from this…": New work opens with the question and the answer, and no workflow. Without it the card has no such link. */
   readonly onStartFrom?: ((prefill: { readonly repoId?: string; readonly noRepo?: true; readonly text: string }) => void) | undefined;
   /** "Ask a follow-up…" on a finished Ask or Review code: sends the question. Without it the card has no such button. */
@@ -74,7 +77,7 @@ export interface ResultCardProps {
   readonly busy?: boolean | undefined;
 }
 
-export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onOpenLog, onAddChecks, onStartFrom, onAskFollowUp, busy = false }: ResultCardProps) {
+export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onOpenLog, onAddChecks, onEditRepoMcp, onStartFrom, onAskFollowUp, busy = false }: ResultCardProps) {
   const { failure, failureMark, words, reviewer, notes, rows, heading } = resultView(item, setup);
   const [asking, setAsking] = useState(false);
   const ending = findingsEndOf(item);
@@ -183,7 +186,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
           <h3 className="rc-label">{TEXT.measured}</h3>
           <dl className="rc-facts">
             {rows.map((row) => (
-              <Row key={row.key} row={row} onShowChecks={onShowChecks} onAddChecks={onAddChecks} />
+              <Row key={row.key} row={row} onShowChecks={onShowChecks} onAddChecks={onAddChecks} onEditRepo={onEditRepoMcp} />
             ))}
           </dl>
           {item.state === "done" && item.change !== undefined && item.change.files > 0 && !answeredNoChange(item) && <FlagsBlock change={item.change} onSelect={onShowFlag} />}
@@ -336,8 +339,40 @@ function RowText({ row, onShowChecks }: { readonly row: ResultRow; readonly onSh
   );
 }
 
-/** One fact row of "Tokama measured", on the result card and on the commit approval. `onAddChecks` is the link of a row that says no checks ran. */
-export function Row({ row, onShowChecks, onAddChecks }: { readonly row: ResultRow; readonly onShowChecks: () => void; readonly onAddChecks?: (() => void) | undefined }) {
+/** A grey point under a row, all from the item's record. With a repo to edit it ends in a link to Edit repo, on the switch. */
+function NoteLine({ note, onEditRepo }: { readonly note: ResultNote; readonly onEditRepo: ((repoId: string) => void) | undefined }) {
+  const { repoId } = note;
+  return (
+    <span className="rc-detail" title={note.hint}>
+      <Mark mark={note.mark} />
+      {note.text}
+      {repoId !== undefined && onEditRepo !== undefined && (
+        <>
+          {" · "}
+          <Button variant="link" inline onClick={() => onEditRepo(repoId)}>
+            {TEXT.editRepo}
+          </Button>
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
+ * One fact row of "Tokama measured", on the result card and on the commit approval. `onAddChecks` is the link of a row that says no checks ran.
+ * `onEditRepo` is the link of a point about the repo's switches; without it the point has no link.
+ */
+export function Row({
+  row,
+  onShowChecks,
+  onAddChecks,
+  onEditRepo,
+}: {
+  readonly row: ResultRow;
+  readonly onShowChecks: () => void;
+  readonly onAddChecks?: (() => void) | undefined;
+  readonly onEditRepo?: ((repoId: string) => void) | undefined;
+}) {
   const [moreOpen, setMoreOpen] = useState(false);
   const more = row.more ?? [];
   return (
@@ -371,6 +406,9 @@ export function Row({ row, onShowChecks, onAddChecks }: { readonly row: ResultRo
             <Mark mark={MARKS.warn} />
             {point}
           </span>
+        ))}
+        {row.notes?.map((note) => (
+          <NoteLine key={note.text} note={note} onEditRepo={onEditRepo} />
         ))}
       </dd>
     </div>
