@@ -96,6 +96,8 @@ flow("ending a question without an answer stops the item, and its card keeps the
 
   // The item that was stopped before: the question and the suggestions stay on its result card.
   await segment(page, "All").click();
+  // The sample's stopped item is under an hour old: just after midnight it ended yesterday, out of Today.
+  await page.locator(".range").selectOption("30d");
   await openRow(page, STOPPED);
   const result = drawer(page).locator(".result-card");
   await result.waitFor();
