@@ -758,11 +758,23 @@ describe("run loop: checks before the commit question", () => {
     const asked = openDecision(id)!;
     expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed", tree: asked.tree, checks: [{ command: "grep -q fixed app.txt", passed: true }] });
     expect(asked.detail).not.toContain("failed");
+    expect(asked.detail).not.toContain("No checks ran");
     expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
     await answer(loop, id, "approve");
     expect(item(id).state).toBe("done");
     expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
     expect(await plain(repo.path, "rev-parse", `${item(id).outcome?.commits?.[0]?.commit}^{tree}`)).toBe(asked.tree);
+  });
+
+  it("says no checks ran only when no step of the item ran one: an earlier step's own checks keep the question quiet", SLOW, async () => {
+    withChecks();
+    const loop = engine(fakeRuntime([edits(FIXED), edits(FIXED)]));
+    const id = await start(loop, workflow([QUIET_CHECKED, { id: "polish", doneWhen: "you approve", maxAttempts: 3 }]));
+    const asked = openDecision(id)!;
+    expect(item(id).steps[0]?.attempts[0]?.checks).toMatchObject([{ command: "grep -q fixed app.txt", passed: true }]);
+    expect(asked).toMatchObject({ kind: "plan_approval", stepId: "polish" });
+    expect(asked.detail).toContain("Nothing is committed until you approve");
+    expect(asked.detail).not.toContain("No checks ran");
   });
 
   it("a failed check does not stop the question: it says so, and Approve commits the tree it covers, rated as no checks passed", SLOW, async () => {

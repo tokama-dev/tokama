@@ -2186,7 +2186,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     const ranNow = storedStep(store.get(item.id)!, step.id).attempts.find((a) => a.attempt === attempt);
     const failedChecks = ranNow?.checks.filter((check) => !check.passed).length ?? 0;
-    const checkNote = ranNow?.setup?.passed === false ? " Setup failed, so the checks did not run." : failedChecks > 0 ? ` ${failedChecks} of ${ranNow!.checks.length} ${ranNow!.checks.length === 1 ? "check command" : "check commands"} failed.` : "";
+    // A step with no check commands, on an item where no attempt ran a check, says so: the engineer does not count on the agent's words about checks.
+    const noChecks = commands.length === 0 && !store.get(item.id)!.steps.some((s) => s.attempts.some((a) => a.checks.length > 0));
+    const checkNote = ranNow?.setup?.passed === false ? " Setup failed, so the checks did not run." : failedChecks > 0 ? ` ${failedChecks} of ${ranNow!.checks.length} ${ranNow!.checks.length === 1 ? "check command" : "check commands"} failed.` : noChecks ? " No checks ran: you review the diff." : "";
     const unread = await recordTree(ctx, worktree, staged.value, fail);
     if (unread !== undefined) return unread;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
