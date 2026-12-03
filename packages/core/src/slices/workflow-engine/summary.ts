@@ -468,27 +468,38 @@ const EVIDENCE_CHECKS: ReadonlyArray<readonly [RegExp, EvidenceCheck]> = EVIDENC
   return [new RegExp(`^(?:\\*\\*|__)?(?:${wrapped})(?:\\*\\*|__)?\\s*`, "i"), mark.check];
 });
 
-/**
- * An evidence line splits at its last ` | `, so a `where` that is a command
- * (`node --test 2>&1 | tail -25 | one failure`) keeps its own pipe; a line with no such separator
- * reads as `placedOf` does. The reader has removed backticks from the line already, so a command
- * written in them splits the same way.
- */
-function evidencePlacedOf(value: string): PlacedNote | undefined {
-  const text = value.slice(0, MAX_LINE_READ).trim();
-  const at = text.lastIndexOf(" | ");
-  if (at === -1) return placedOf(value);
-  const what = part(text.slice(at + 3).trim());
-  if (what === undefined || NONE_WORDS.test(what)) return undefined;
-  const where = part(text.slice(0, at).trim());
-  return { ...(where !== undefined && { where }), what };
+/** The position of the last `|` that has white space on both sides and is not inside backticks, or -1. */
+function lastPipeAt(text: string): number {
+  let inCode = false;
+  let found = -1;
+  for (let at = 0; at < text.length; at++) {
+    if (text[at] === "`") inCode = !inCode;
+    else if (!inCode && text[at] === "|" && /\s/.test(text[at - 1] ?? "") && /\s/.test(text[at + 1] ?? "")) found = at;
+  }
+  return found;
 }
 
-/** An EVIDENCE line: `evidencePlacedOf` of the line without its mark (see `EVIDENCE_MARKS`), which becomes its `check`. */
-function evidenceOf(value: string): EvidenceNote | undefined {
-  const text = value.trimStart();
-  const found = EVIDENCE_CHECKS.find(([start]) => start.test(text));
-  const note = evidencePlacedOf(found === undefined ? value : text.replace(found[0], ""));
+/**
+ * An EVIDENCE line: its mark (see `EVIDENCE_MARKS`) becomes its `check`. The rest splits at its
+ * last ` | ` outside backticks, so a `where` that is a command (`node --test 2>&1 | tail -25 | one
+ * failure`) keeps its own pipe and a `string | undefined` in backticks stays in the `what`. `raw`
+ * is the line as written, with its backticks; `value` is the same line made plain. A line with no
+ * such separator reads as `placedOf` does.
+ */
+function evidenceOf(value: string, raw: string): EvidenceNote | undefined {
+  // A hostile line is cut first; pipes at its start and end are no separator, as in `partsOf`.
+  const line = raw.slice(0, MAX_LINE_READ).replace(/^\s*\|+\s*|\s*\|+\s*$/g, "");
+  const at = lastPipeAt(line);
+  const left = (at === -1 ? value : plain(line.slice(0, at))).trimStart();
+  const found = EVIDENCE_CHECKS.find(([start]) => start.test(left));
+  const where = found === undefined ? left : left.replace(found[0], "");
+  let note: PlacedNote | undefined;
+  if (at === -1) note = placedOf(where);
+  else {
+    const what = part(plain(line.slice(at + 1)));
+    const placed = part(where.trim());
+    note = what === undefined || NONE_WORDS.test(what) ? undefined : { ...(placed !== undefined && { where: placed }), what };
+  }
   return note === undefined || found === undefined ? note : { ...note, check: found[1] };
 }
 
@@ -535,8 +546,8 @@ function parseAsks(found: readonly { label: ExtraLabel; value: string }[]): Aske
 }
 
 /** The EVIDENCE lines in order (5 carried, the rest counted) and the first NEXT line that says something; NEXT is not split on `|`. */
-function parseFindings(found: readonly { label: ExtraLabel; value: string }[]): FindingsSaid {
-  const notes = found.flatMap((line) => (line.label === "EVIDENCE" ? [evidenceOf(line.value)] : [])).filter((note) => note !== undefined);
+function parseFindings(found: readonly { label: ExtraLabel; value: string; raw: string }[]): FindingsSaid {
+  const notes = found.flatMap((line) => (line.label === "EVIDENCE" ? [evidenceOf(line.value, line.raw)] : [])).filter((note) => note !== undefined);
   const next = found.flatMap((line) => (line.label === "NEXT" && !NONE_WORDS.test(line.value) && !NO_NEXT.test(line.value) ? [part(line.value)] : [])).find((text) => text !== undefined);
   const checks = { checked: 0, again: 0, earlier: 0, not: 0 };
   for (const note of notes) if (note.check !== undefined) checks[note.check]++;

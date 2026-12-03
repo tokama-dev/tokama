@@ -141,12 +141,14 @@ describe("ASK_RULE and saidOf: a question", () => {
 
 describe("extraLabelOf", () => {
   it("reads the six labels in any case, after list, quote and bold marks", () => {
-    expect(extraLabelOf("CHOICE: a | b")).toEqual({ label: "CHOICE", value: "a | b" });
-    expect(extraLabelOf("- **reach**: files | a")).toEqual({ label: "REACH", value: "files | a" });
-    expect(extraLabelOf("> Risk: slow")).toEqual({ label: "RISK", value: "slow" });
-    expect(extraLabelOf("must: a.ts:3 | leak")).toEqual({ label: "MUST", value: "a.ts:3 | leak" });
-    expect(extraLabelOf("* __Evidence__: log | 3 rows")).toEqual({ label: "EVIDENCE", value: "log | 3 rows" });
-    expect(extraLabelOf("**NEXT:** fix it")).toEqual({ label: "NEXT", value: "fix it" });
+    expect(extraLabelOf("CHOICE: a | b")).toMatchObject({ label: "CHOICE", value: "a | b" });
+    expect(extraLabelOf("- **reach**: files | a")).toMatchObject({ label: "REACH", value: "files | a" });
+    expect(extraLabelOf("> Risk: slow")).toMatchObject({ label: "RISK", value: "slow" });
+    expect(extraLabelOf("must: a.ts:3 | leak")).toMatchObject({ label: "MUST", value: "a.ts:3 | leak" });
+    expect(extraLabelOf("* __Evidence__: log | 3 rows")).toMatchObject({ label: "EVIDENCE", value: "log | 3 rows" });
+    expect(extraLabelOf("**NEXT:** fix it")).toMatchObject({ label: "NEXT", value: "fix it" });
+    // The value as written keeps its backticks.
+    expect(extraLabelOf("EVIDENCE: a `x | y` b")).toEqual({ label: "EVIDENCE", value: "a x | y b", raw: " a `x | y` b" });
   });
 
   it("does not read the block labels or prose", () => {
