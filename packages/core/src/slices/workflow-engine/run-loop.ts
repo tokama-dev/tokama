@@ -2112,8 +2112,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (mayEditFiles(ctx, step) && startTree !== undefined) {
       const worktree = worktreeOf(ctx);
       const [baseTree, staged] = worktree === undefined ? [undefined, undefined] : await Promise.all([git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`), stage(item.id, worktree)]);
-      // Only the files setup wrote left in the worktree: Finish asks whether to include them, so this attempt is not "nothing changed".
-      if (worktree !== undefined && baseTree?.ok === true && staged?.ok === true && staged.value === baseTree.value && (await onlySetupFilesDiffer(item.id, worktree, baseTree.value)) === undefined) return nothingChanged(ctx, step, attempt, said());
+      // An attempt that started at the base and ends there with only setup's files left in the worktree is not "nothing changed":
+      // Finish asks whether to include them. One that started with a change and put it back is, whatever setup wrote.
+      if (worktree !== undefined && baseTree?.ok === true && staged?.ok === true && staged.value === baseTree.value && (startTree !== baseTree.value || (await onlySetupFilesDiffer(item.id, worktree, baseTree.value)) === undefined)) return nothingChanged(ctx, step, attempt, said());
     }
     switch (step.doneWhen) {
       case "agent finishes":
