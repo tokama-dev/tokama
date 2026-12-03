@@ -95,7 +95,11 @@ flow("an item stopped in the run that followed the answer: the card tells the st
   expect(await result.innerText()).toContain("Stopped at Change");
   // The words of attempt 1 ("Nothing changed or tested") are a question's, not the result of the run that was stopped.
   expect(await result.innerText()).not.toContain("Nothing changed or tested");
-  expect(await result.locator(".rc-who").count()).toBe(0);
+  // The run that was stopped keeps its own words, and Checked warns instead of ticking the check that moved the branch.
+  expect(await result.innerText()).toContain("Local builder said: Added restockList and its test; a full node --test run commits on the item branch.");
+  const checked = result.locator(".rc-row", { has: page.locator("dt", { hasText: /^Checked$/ }) });
+  expect(await checked.innerText()).toContain("the item stopped during these checks");
+  expect(await checked.innerText()).not.toContain("✓");
   const how = result.getByRole("region", { name: "How it got here" });
   await how.getByRole("button", { name: "Show attempts ▾" }).click();
   await how.locator(".att-row").first().waitFor();

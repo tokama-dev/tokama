@@ -1468,7 +1468,7 @@ export function sampleQuestionItems(now: number): RawItem[] {
           : step,
       ),
     },
-    // The agent asked, the engineer answered, and the run that followed was stopped: a script it ran committed on the item branch. The card tells that run, not the question.
+    // The agent asked, the engineer answered, and the run that followed was stopped: a script it ran committed on the item branch. The card tells that run (its words, and a warning on Checked, not a tick), not the question.
     {
       ...base,
       id: ITEM_IDS.answeredThenStopped,
@@ -1480,8 +1480,8 @@ export function sampleQuestionItems(now: number): RawItem[] {
       privacy: "local_only",
       state: "failed",
       createdAt: ago(now, 40),
-      cardLine: "Stopped: the item branch tokama/00000022 moved off its base commit.",
-      outcome: { kind: "failed", detail: "Stopped: the item branch tokama/00000022 moved off its base commit.", at: ago(now, 38) },
+      cardLine: "Stopped: the item branch tokama/00000022 moved while Tokama ran its checks (node --test).",
+      outcome: { kind: "failed", detail: "Stopped: the item branch tokama/00000022 moved while Tokama ran its checks (node --test).", at: ago(now, 38) },
       steps: steps(workflows.quickChange, ["running"], { 0: "stopped" }).map((step, index) =>
         index === 0
           ? {
@@ -1508,9 +1508,16 @@ export function sampleQuestionItems(now: number): RawItem[] {
                   attempt: 2,
                   result: "failed",
                   why: "your_answer",
-                  detail: "Stopped: the item branch tokama/00000022 moved off its base commit.",
+                  detail: "Stopped: the item branch tokama/00000022 moved while Tokama ran its checks (node --test).",
                   reply: { toAttempt: 1, sameSession: true, note: "Run it, the commit is expected." },
-                  checks: [],
+                  checks: [{ command: "node --test", passed: true, exitCode: 0 }],
+                  said: {
+                    source: "headline",
+                    headline: "Added restockList and its test; a full node --test run commits on the item branch.",
+                    points: [],
+                    morePoints: 0,
+                    bodyBytes: 90,
+                  },
                 },
               ],
             }

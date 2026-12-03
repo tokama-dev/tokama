@@ -348,6 +348,44 @@ describe("run loop: protection", () => {
       stopped(id, STOPPED("branch from-check was created"));
     });
 
+    describe("a check that commits on the item branch", () => {
+      const WORDS = "Done.\nHEADLINE: Added the list; a full run would commit.\nPOINT: sync.sh commits everything";
+      const committer = async () => {
+        writeFileSync(join(repo.path, "sync.sh"), "git add -A\ngit -c user.name=t -c user.email=t@t commit -q -m sync\n");
+        await plain(repo.path, "add", "-A");
+        await plain(repo.path, "commit", "-q", "-m", "sync script");
+      };
+
+      it("stops the item, names the check, and keeps the agent's words on the stopped attempt", SLOW, async () => {
+        await committer();
+        const id = await start(engine(fakeRuntime([edits(FIXED, WORDS)])), workflow([{ ...BUILD_CHECKED, checks: { commands: ["sh sync.sh"] } }]));
+        expect(item(id).state).toBe("failed");
+        expect(item(id).outcome?.detail).toMatch(/^Stopped: the item branch tokama\/\S+ moved while Tokama ran its checks \(sh sync\.sh\)\.$/);
+        expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "failed", checks: [{ command: "sh sync.sh", passed: true }], said: { headline: "Added the list; a full run would commit.", points: ["sync.sh commits everything"] } });
+      });
+
+      it("keeps the agent's words when the approval question runs the checks", SLOW, async () => {
+        await committer();
+        const id = await start(engine(fakeRuntime([edits(FIXED, WORDS)])), workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 1, checks: { commands: ["sh sync.sh"] } }]));
+        expect(item(id).state).toBe("failed");
+        expect(item(id).outcome?.detail).toContain("moved while Tokama ran its checks (sh sync.sh)");
+        expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "failed", said: { headline: "Added the list; a full run would commit." } });
+      });
+    });
+
+    it("keeps the agent's words when its own commit on the item branch stops the item", SLOW, async () => {
+      const commits: Behavior = async function* ({ request }) {
+        writeFileSync(join(request.cwd, "notes.txt"), "committed by the agent\n");
+        await plain(request.cwd, "add", "-A");
+        await plain(request.cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "agent commit");
+        yield* says("Done.\nHEADLINE: Added the note and committed it.\nPOINT: the commit was a mistake")({ request, signal: new AbortController().signal });
+      };
+      const id = await start(engine(fakeRuntime([commits])), workflow([BUILD_CHECKED]));
+      expect(item(id).state).toBe("failed");
+      expect(item(id).outcome?.detail).toContain("moved off its base commit");
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "failed", said: { headline: "Added the note and committed it.", points: ["the commit was a mistake"] } });
+    });
+
     it("reports a move by an earlier check even when a later check cannot start", SLOW, async () => {
       writeFileSync(join(repo.path, "mover.sh"), "git branch from-check\n");
       await plain(repo.path, "add", "-A");

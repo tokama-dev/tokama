@@ -128,7 +128,7 @@ import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./move
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
 import { describeFindings, digestOf, protectedInTree, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
-import { ASK_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, noteLinesFor, PLAN_RULE, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, WHOLE_RULE, type BlockKind, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
+import { ASK_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, noteLinesFor, PLAN_RULE, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, WHOLE_RULE, type BlockKind, type ReadContext, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
 import { noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
 import { placeNotes } from "./note-place.js";
 import { deltaOf } from "./attempt-delta.js";
@@ -369,10 +369,16 @@ type Next =
   | { readonly kind: "back"; readonly stepId: StepId }
   | { readonly kind: "finish" }
   /** `removeUnused`: the item ended on an answer with no change, so its worktree goes when it still holds none. */
-  | { readonly kind: "end"; readonly outcome: ItemOutcome; readonly detail: string; readonly removeUnused?: true }
+  /** `said`: the words of the open attempt, kept on it when the item ends. */
+  | { readonly kind: "end"; readonly outcome: ItemOutcome; readonly detail: string; readonly removeUnused?: true; readonly said?: Said }
   | { readonly kind: "wait" };
 
 const WAIT: Next = { kind: "wait" };
+
+/** A stop returned by the checks keeps the words of the attempt that ran them; any other next step is unchanged. */
+function withWords(next: Next, said: Said | undefined): Next {
+  return next.kind === "end" && said !== undefined ? { ...next, said } : next;
+}
 
 interface Live {
   chain: Promise<void>;
@@ -838,12 +844,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     };
   };
 
-  const endItem = (itemId: ItemId, outcome: ItemOutcome, text: string): void => {
+  /** `said`: the words of the attempt that ends with the item, so its card still shows them. */
+  const endItem = (itemId: ItemId, outcome: ItemOutcome, text: string, said?: Said): void => {
     const item = store.get(itemId);
     if (item === undefined || item.outcome !== undefined) return;
     const open = openAttempt(item);
     append(itemId, [
-      ...(open === undefined ? [] : [attemptEnded(open.step.id, open.attempt.attempt, outcome === "stopped" ? "stopped" : "failed", { detail: text })]),
+      ...(open === undefined ? [] : [attemptEnded(open.step.id, open.attempt.attempt, outcome === "stopped" ? "stopped" : "failed", { detail: text, said })]),
       { type: "item_ended", outcome, detail: detail(text) },
     ]);
   };
@@ -1286,12 +1293,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * branch moved off its base commit. Git config and hooks may change during the item: Finish
    * lists those changes. The pointer is read before the loop stages, reads or commits in the worktree.
    */
-  const intact = async (ctx: Context, worktree: Worktree, options: { branchMayMove?: boolean } = {}): Promise<Next | undefined> => {
+  const intact = async (ctx: Context, worktree: Worktree, options: { branchMayMove?: boolean; afterChecks?: readonly string[] } = {}): Promise<Next | undefined> => {
     const stop = (text: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${text}` });
-    if (!(await pointsHome(git, ctx.repo.path, worktree.path))) return stop("the worktree's .git file no longer points to this repo.");
+    // After the checks the stop names them: one of those commands did it.
+    const during = options.afterChecks === undefined || options.afterChecks.length === 0 ? "" : ` while Tokama ran its checks (${options.afterChecks.join(", ")})`;
+    if (!(await pointsHome(git, ctx.repo.path, worktree.path))) return stop(`the worktree's .git file no longer points to this repo${during}.`);
     if (options.branchMayMove !== true) {
       const tip = await git.revParse(worktree.path, `refs/heads/${worktree.branch}`);
-      if (!tip.ok || tip.value !== worktree.baseCommit) return stop(`the item branch ${worktree.branch} moved off its base commit.`);
+      if (!tip.ok || tip.value !== worktree.baseCommit) return stop(during === "" ? `the item branch ${worktree.branch} moved off its base commit.` : `the item branch ${worktree.branch} moved${during}.`);
     }
     return undefined;
   };
@@ -2005,7 +2014,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // Whatever the call's end, a moved `.git` pointer or item branch stops the item first.
     const current = store.get(item.id)!;
     const after = await intact({ ...ctx, item: current }, worktree);
-    if (after !== undefined) return after;
+    if (after !== undefined) return stopWithWords({ ...ctx, item: current }, stepId, attempt, after);
     // Before the gates below, which can stop the attempt and offer Retry step: what a step that may not edit wrote is put back, whatever way its call ended, so a retry never starts from those files.
     if (before !== undefined) {
       const dropped = await dropWrites(before);
@@ -2013,7 +2022,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     // No copy may have gone while the agent worked: a stop. Files a command wrote in a copy are put back, as for the worktree; a copy that cannot be put back stops the item and is kept.
     const copiesAfter = await copiesGate({ ...ctx, item: current }, worktree, { remake: false, problem: (text) => runFailed(item, stepId, attempt, "crash", text), restore: { stepId, attempt } });
-    if (copiesAfter !== undefined) return copiesAfter;
+    if (copiesAfter !== undefined) return stopWithWords({ ...ctx, item: current }, stepId, attempt, copiesAfter);
     const refs = await refsMoved(item, stepId, attempt);
     if (refs !== undefined) return refs;
 
@@ -2127,26 +2136,42 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return placeNotes(git, worktree.path, worktree.baseCommit, tree, answers);
   };
 
-  /** The step's done_when, after the agent call of an open attempt. `startTree` is the tree staged before the call, when it was read. */
-  const afterAgent = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, reviewed?: string, startTree?: string): Promise<Next> => {
+  /**
+   * The reply of an attempt's agent call, read from its folder, not kept from the call, so an attempt that resumes after a restart has it too.
+   * `spoken` is the attempt's words for a given reading of the step; the stops after the call use it with no notes.
+   */
+  const readReply = async (ctx: Context, stepId: StepId, attempt: number) => {
     const { item } = ctx;
     const step = stepDef(ctx.workflow, stepId);
-    // Read here, not kept from the call, so an attempt that resumes after a restart has it too.
     const replyFile = `${attemptDir(stepId, attempt)}/agent.txt`;
     const whole = await readItemFile(item.id, replyFile);
-    const reply = whole ?? "";
     const asked = plansWanted(ctx.workflow, step);
     const kind = blockKindOf(ctx.workflow, step);
     // The attempt's own record says whether it was asked for the whole change; it survives a restart.
     const sinceAsked = kind === "whole" && ranBefore(item, stepId, attempt);
-    if (kind === "whole") await measureEnd(ctx, stepId, attempt);
     // The engineer's notes this attempt was asked to judge: recomputed from the log, so an attempt that resumes after a restart has them too.
     const given = notesFor(ctx, item, step);
     const parsed = whole === undefined ? await headlineOfLongReply(item.id, replyFile, asked, kind, given.length > 0) : parseHeadline(whole, asked, kind, given.length > 0);
-    const notes = given.length === 0 ? undefined : await answeredNotes(ctx, item, step, parsed, given, reviewed);
     const document = ctx.workflow.steps.at(-1)?.id === stepId && ctx.workflow.finish.some((finish) => finish === "findings" || finish === "document");
-    const said = (approvesText = false, noChangeOffered = false): Said | undefined =>
-      saidOf(parsed, { approvesText, lastOfDocument: document, noChangeOffered, planAsked: plansWanted(ctx.workflow, step), reviewAsked: kind === "review", findingsAsked: kind === "findings", sinceAsked, ...(notes !== undefined && { notes }) });
+    const spoken = (extra: Partial<ReadContext> = {}): Said | undefined => saidOf(parsed, { approvesText: false, lastOfDocument: document, planAsked: asked, findingsAsked: kind === "findings", sinceAsked, ...extra });
+    return { reply: whole ?? "", parsed, given, kind, spoken };
+  };
+
+  /** The words of the attempt whose call just ended, for a stop that ends the item before the step's done_when reads the reply. */
+  const stopWithWords = async (ctx: Context, stepId: StepId, attempt: number, next: Next): Promise<Next> => {
+    if (next.kind !== "end") return next;
+    const read = await readReply(ctx, stepId, attempt);
+    return withWords(next, read.spoken({ reviewAsked: read.kind === "review" }));
+  };
+
+  /** The step's done_when, after the agent call of an open attempt. `startTree` is the tree staged before the call, when it was read. */
+  const afterAgent = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, reviewed?: string, startTree?: string): Promise<Next> => {
+    const { item } = ctx;
+    const step = stepDef(ctx.workflow, stepId);
+    const { reply, parsed, given, kind, spoken } =await readReply(ctx, stepId, attempt);
+    if (kind === "whole") await measureEnd(ctx, stepId, attempt);
+    const notes = given.length === 0 ? undefined : await answeredNotes(ctx, item, step, parsed, given, reviewed);
+    const said = (approvesText = false, noChangeOffered = false): Said | undefined => spoken({ approvesText, noChangeOffered, reviewAsked: kind === "review", ...(notes !== undefined && { notes }) });
     // How often agents leave the findings lines out is read from the log, whatever ends the step; nothing is asked again.
     if (kind === "findings") {
       const findings = said()?.findings;
@@ -2155,7 +2180,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // ASK and OPTION lines count only when the agent changed no file; otherwise they are ignored and the step goes on as usual.
     // The answer to a follow-up about a finished item's findings asks nothing: a question would put the delivered item on Needs you.
     if (step.doneWhen !== "reviewer approves" && !answersOnFinished(item, step, attempt) && parsed?.asks !== undefined && (await changedNothing(ctx, startTree))) {
-      const asking = saidOf(parsed, { approvesText: false, lastOfDocument: document, planAsked: plansWanted(ctx.workflow, step), findingsAsked: kind === "findings", sinceAsked, asked: true });
+      const asking = spoken({ asked: true });
       if (asking?.asks !== undefined) return askQuestion(ctx, step, attempt, { ...asking, asks: asking.asks });
     }
     // A step that may edit files and leaves the item with no change at all is not a pass, whatever its done_when says.
@@ -2224,7 +2249,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     let checkedTree: string | undefined;
     if (commands.length > 0 && staged.value !== baseTree.value && own?.checks.length === 0 && !checkedOn(item, staged.value, commands)) {
       const ran = await runChecks(ctx, step.id, attempt, signal, commands, true);
-      if ("next" in ran) return ran.next;
+      if ("next" in ran) return withWords(ran.next, said(false, false));
       // A failed setup runs no check; the question still comes, and says so.
       if (!("setupFailed" in ran)) {
         if (ran.failures.length > 0) writeItemFile(item.id, `${attemptDir(step.id, attempt)}/feedback.txt`, failureText(ran.failures).slice(-FEEDBACK_MAX_BYTES));
@@ -2382,7 +2407,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (!passed) failures.push(result);
     }
     // A check that moved the `.git` pointer or the item branch stops the item, pass or fail.
-    const gate = await intact(ctx, worktree);
+    const gate = await intact(ctx, worktree, { afterChecks: commands });
     if (gate !== undefined) return stop(gate);
     const checkRefs = await refsMoved(item, stepId, attempt);
     if (checkRefs !== undefined) return stop(checkRefs);
@@ -2392,7 +2417,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const runChecksOf = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, said: Said | undefined): Promise<Next> => {
     const { item } = ctx;
     const ran = await runChecks(ctx, stepId, attempt, signal, checkCommands(ctx, stepDef(ctx.workflow, stepId)));
-    if ("next" in ran) return ran.next;
+    if ("next" in ran) return withWords(ran.next, said);
     if ("setupFailed" in ran) return askAfterSetupFailed(ctx, stepId, ran.setupFailed);
     if (ran.failures.length === 0) return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { tree: ran.tree, said })]);
     // Scrubbed before the feedback is cut to its last part, so a cut inside a secret cannot leave the rest of it.
@@ -2622,7 +2647,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const item = store.get(itemId);
     if (item === undefined || item.outcome !== undefined || item.deleted || signal.aborted) return WAIT;
     if (next.kind === "end") {
-      endItem(itemId, next.outcome, next.detail);
+      endItem(itemId, next.outcome, next.detail, next.said);
       if (next.removeUnused === true) await removeUnusedWorktree(itemId);
       return WAIT;
     }
