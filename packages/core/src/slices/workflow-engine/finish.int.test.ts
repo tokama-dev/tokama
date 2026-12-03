@@ -117,7 +117,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 const builderSaid = (stepId: StepId, headline: string): ItemEventBody[] => [
   { type: "step_started", stepId },
   { type: "attempt_started", stepId, attempt: 1 },
-  { type: "attempt_ended", stepId, attempt: 1, result: "passed", said: { source: "headline", headline, points: [], morePoints: 0, bodyBytes: 0 } },
+  { type: "attempt_ended", stepId, attempt: 1, result: "passed", delta: { files: 1 }, said: { source: "headline", headline, points: [], morePoints: 0, bodyBytes: 0 } },
   { type: "step_ended", stepId, result: "passed" },
 ];
 
