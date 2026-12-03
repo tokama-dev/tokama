@@ -42,14 +42,26 @@ const BEARER = /\bBearer[ \t]+[A-Za-z0-9._~+/=-]{20,}/gi;
 const ASSIGNMENT =
   /(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|private[_-]?key|credentials?|[_.-]auth)["']?)([ \t]*(?:=(?![=>])|:)[ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s'",;&})]+)/gi;
 // An upper-case environment variable that ends in `_KEY`, `_PASS`, `_PWD` or `_KEY_BASE`: `STRIPE_KEY=...`, `DB_PASS=...`.
-const KEY_VARIABLE = /(?<![A-Za-z0-9_.-])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:KEY|PASS|PWD|KEY_BASE))(=)(?![=>])("[^"\n]*"|'[^'\n]*'|[^\s'",;&})]+)/g;
+const KEY_VARIABLE = /(?<![A-Za-z0-9_.-])([A-Z][A-Z0-9_]*_(?:KEY|PASS|PWD|KEY_BASE))(=)(?![=>])("[^"\n]*"|'[^'\n]*'|[^\s'",;&})]+)/g;
 // `curl -u user:password`, `--user user:password`. Not `-u 1000:1000`, a user and group id.
 const USER_PASSWORD = /(?<![A-Za-z0-9-])((?:-u|--user)[ \t]+[^\s:'"]+:)(?!\d+(?:[\s'"]|$))[^\s'"]+/g;
 // A flag with its value after a space: `--token abc`, `--password "a b"`. Not `--token-count 5` or `--password-stdin`.
 const FLAG = /(?<![A-Za-z0-9-])(--[a-z0-9-]*(?:token|password|passwd|secret|api-key|apikey)(?![a-z0-9-])[ \t]+)(?!-)("[^"\n]*"|'[^'\n]*'|[^\s'"]+)/gi;
 
-/** `text` with each secret it holds replaced by `<redacted>`. Pure; never throws. */
+/**
+ * `text` with each secret it holds replaced by `<redacted>`. Pure; never throws. When the regex
+ * engine runs out of stack on a huge input, all of the text is hidden: it cannot be told apart from a secret.
+ */
 export function scrubTokens(text: string): string {
+  try {
+    return scrub(text);
+  } catch (error) {
+    if (error instanceof RangeError) return REDACTED;
+    throw error;
+  }
+}
+
+function scrub(text: string): string {
   let out = text;
   for (const shape of KNOWN_SHAPES) out = out.replace(shape, REDACTED);
   out = out.replace(URL_PASSWORD, `$1${REDACTED}`);

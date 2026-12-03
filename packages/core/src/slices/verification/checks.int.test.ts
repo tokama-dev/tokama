@@ -70,6 +70,18 @@ describe("runCommand", () => {
     expect(readFileSync(file, "utf8").split("\n")).toHaveLength(2001);
   });
 
+  it("scrubs a secret before it cuts a long last line, so the cut cannot hide the key", SLOW, async () => {
+    const body = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+    // The cut at 100 characters starts inside the token: the old order left `...Q7r8 zzz` with no key and no `ghp_`.
+    writeFileSync(join(dir, "env.sh"), `echo "${"a".repeat(300)} GITHUB_TOKEN=ghp_${body} ${"z".repeat(70)}"\n`);
+    const result = await runCommand(runner, "sh env.sh", options({ rules: ["sh env.sh"], outputCap: 100 }));
+    expect(result.outputTruncated).toBe(true);
+    expect(result.output.length).toBeLessThanOrEqual(100);
+    expect(result.output).not.toContain("Q7r8");
+    expect(result.output).not.toContain("K1l2M3");
+    expect(result.output.endsWith("z".repeat(70))).toBe(true);
+  });
+
   it("keeps stderr with stdout, in arrival order", SLOW, async () => {
     const result = await runCommand(runner, "echo out && ls no-such-file || echo after", options({ rules: [...RULES, "ls:*"] }));
     const lines = result.output.split("\n");
@@ -121,6 +133,15 @@ describe("runCommand with a line over the line limit", () => {
     // 1999 `a`, then a smiley (two units, ending at unit 2001), then more text past the line limit.
     const result = await run(`head -c 1999 /dev/zero | tr '\\000' 'a'; printf '\\360\\237\\230\\200'; head -c 6000 /dev/zero | tr '\\000' 'b'; echo\n`);
     expect(result.output.split("\n")).toEqual([NOTE, "a".repeat(1999)]);
+  });
+
+  it("scrubs a secret across the 2,000-character cut before it cuts the line", SLOW, async () => {
+    // The token starts at character 1980 (after a space), so the old cut kept `ghp_` and 16 characters of it: too short for the scrubber.
+    // The 'b's run on from the token's last character, so the whole run is the secret.
+    const result = await run(`printf '%s' '${"a".repeat(1979)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'; head -c 6000 /dev/zero | tr '\\000' 'b'; echo\n`);
+    expect(result.output).not.toContain("A1b2C3");
+    expect(result.output).not.toContain("ghp_");
+    expect(result.output.split("\n")[1]).toBe(`${"a".repeat(1979)} <redacted>`);
   });
 
   it("leaves a line within the limit alone", SLOW, async () => {

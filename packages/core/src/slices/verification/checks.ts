@@ -7,6 +7,7 @@
 // caps that file too: a huge output keeps its start and its end, with a mark where the middle was cut.
 import { checkCommand, posixSh, type CommandDecision } from "../../kernel/command-policy/index.js";
 import { MAX_LINE_CHARS, sweepFields, type ProcessRunner } from "../../kernel/process/index.js";
+import { scrubTokens } from "../../kernel/text/index.js";
 
 export type CheckOutcome =
   | "passed"
@@ -99,13 +100,16 @@ function tail(cap: number) {
     push(line: string, cut = false) {
       if (!cut) return add(line);
       add(CUT_LINE_NOTE);
+      // Scrubbed before the cut, so a secret across the cut point is not left half-known.
+      const clean = scrubTokens(line);
       // A cut that lands between the two halves of a surrogate pair leaves the pair out.
-      const high = line.charCodeAt(CUT_LINE_KEPT_CHARS - 1);
-      add(line.slice(0, high >= 0xd800 && high <= 0xdbff ? CUT_LINE_KEPT_CHARS - 1 : CUT_LINE_KEPT_CHARS));
+      const high = clean.charCodeAt(CUT_LINE_KEPT_CHARS - 1);
+      add(clean.slice(0, high >= 0xd800 && high <= 0xdbff ? CUT_LINE_KEPT_CHARS - 1 : CUT_LINE_KEPT_CHARS));
       truncated = true;
     },
     result() {
-      const text = lines.join("\n");
+      // Secrets are scrubbed before the cut, so a cut inside one cannot leave a part the scrubber no longer knows.
+      const text = scrubTokens(lines.join("\n"));
       return text.length > cap ? { output: text.slice(-cap), truncated: true } : { output: text, truncated };
     },
   };

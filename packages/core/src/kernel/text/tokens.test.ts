@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { REDACTED, scrubTokens } from "./tokens.js";
 
 const GH = `ghp_${"a1B2c3D4e5F6g7H8i9J0".repeat(2)}`;
@@ -106,6 +106,27 @@ describe("scrubTokens", () => {
   it("hides a token in a string that holds many of them, and does not change a clean one", () => {
     expect(scrubTokens(`${GH} and ${AWS}`)).toBe(`${REDACTED} and ${REDACTED}`);
     expect(scrubTokens("")).toBe("");
+  });
+
+  it("does not throw on one line of millions of `_` groups, and still hides a variable with a long name", () => {
+    // The old `(?:_[A-Z0-9]+)*` group overflowed the regex stack from about 3.4M groups.
+    const input = "A_".repeat(4_000_000);
+    const started = performance.now();
+    // Clean text stays as it is: the overflow guard's whole-text redaction must not be what makes this pass.
+    expect(scrubTokens(input)).toBe(input);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(scrubTokens("MY_LONG_SERVICE_API_KEY=abc123 pnpm test")).toBe(`MY_LONG_SERVICE_API_KEY=${REDACTED} pnpm test`);
+  });
+
+  it("hides the whole text when the regex engine overflows, instead of throwing", () => {
+    const overflow = vi.spyOn(String.prototype, "replace").mockImplementationOnce(() => {
+      throw new RangeError("Maximum call stack size exceeded");
+    });
+    try {
+      expect(scrubTokens("API_KEY=abc123 more text")).toBe(REDACTED);
+    } finally {
+      overflow.mockRestore();
+    }
   });
 
   // A run the size of a failed check's output (64 Ki): each of these made an unanchored pattern quadratic.
