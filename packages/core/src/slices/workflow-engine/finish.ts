@@ -42,6 +42,8 @@ export interface FinishDeps {
   readonly aroundRefs: <T>(repoPath: string, refs: readonly string[], write: () => Promise<T>) => Promise<T>;
   /** Local-only mode: nothing leaves the machine, so the pull request state is not read. */
   readonly localOnly?: boolean;
+  /** A repo whose data stays on this machine: the pull request state of its items is not read. Default: none is. */
+  readonly repoLocalOnly?: (id: RepoId) => boolean;
   /** Spaces the state reads of one item. Default: the system clock. */
   readonly clock?: Clock;
 }
@@ -59,7 +61,7 @@ export interface Finisher {
   /**
    * Reads the state of the item's pull request from the code host and records it when it changed.
    * Says nothing when gh cannot answer: the last known state stays. One read at a time per item,
-   * and none within 30 s of the last one. In local-only mode it reads nothing.
+   * and none within 30 s of the last one. In local-only mode, and for a repo set to local-only, it reads nothing.
    */
   refreshPullRequest(itemId: ItemId): Promise<Result<null, FinishError>>;
   /** For a restart: actions recorded as running, on items this host owns, end as interrupted. */
@@ -423,7 +425,8 @@ export function createFinisher(deps: FinishDeps): Finisher {
       const hosted = pushUrl === undefined ? undefined : hostedRepo(pushUrl);
       // A merged pull request stays merged, and one read at a time is enough for an item.
       if (number === undefined || hosted === undefined || known.state === "merged" || checking.has(itemId)) return ok(null);
-      if (deps.localOnly === true) return ok(null);
+      const repoId = item.repoIds[0];
+      if (deps.localOnly === true || (repoId !== undefined && deps.repoLocalOnly?.(repoId) === true)) return ok(null);
       const last = lastRead.get(itemId);
       if (last !== undefined && clock.now() - last < STATE_READ_GAP_MS) return ok(null);
       checking.add(itemId);

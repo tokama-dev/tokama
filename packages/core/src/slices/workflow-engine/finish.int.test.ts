@@ -689,6 +689,19 @@ describe("the pull request's state", () => {
     expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("open");
   });
 
+  it("reads nothing for an item of a repo set to local-only, and reads again for another repo", SLOW, async () => {
+    const item = await opened();
+    ghMode("pr-merged");
+    const before = readFileSync(join(home, "items", item.id, "events.jsonl"), "utf8");
+    expect(await finisher({ repoLocalOnly: (id) => id === repo.id }).refreshPullRequest(item.id)).toEqual({ ok: true, value: null });
+    expect(stateReads()).toBe(0);
+    expect(readFileSync(join(home, "items", item.id, "events.jsonl"), "utf8")).toBe(before);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("open");
+    await finisher({ repoLocalOnly: (id) => id !== repo.id }).refreshPullRequest(item.id);
+    expect(stateReads()).toBe(1);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("merged");
+  });
+
   it("waits 30 s after a read before it reads the same item again", SLOW, async () => {
     const item = await opened();
     const clock = manualClock(1_000_000);

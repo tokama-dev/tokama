@@ -143,7 +143,7 @@ export const GROUPS: readonly Group[] = [
         when: "Only when you choose Push or Open PR on Finish, and when you open an item that has a pull request: Tokama then reads the state of that pull request (open, closed or merged).",
         goes: [{ text: "The remote of that repo, for example" }, { example: "git.northwind.example" }],
         goesNote: "With your own git and gh login.",
-        sent: "The branch with the item's commits. For a pull request also its title and text. The task text is not part of the pull request. For the state read: the repo and the number of the pull request, nothing else. Not in local-only mode.",
+        sent: "The branch with the item's commits. For a pull request also its title and text. The task text is not part of the pull request. For the state read: the repo and the number of the pull request, nothing else. Not for repos set to local-only.",
       },
     ],
   },
