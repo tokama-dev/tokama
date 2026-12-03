@@ -309,7 +309,7 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
   if (item.finish?.pushed === true || item.finish?.pullRequest !== undefined) parts.push(`The branch to ${item.finish.pushTarget ?? "the remote"}`);
   if (parts.length === 0) return { key: "sent", label, text: "Nothing: local only" };
   // An item that read several repos says what was opened in each: a repo in the agent's folder is never "nothing sent".
-  const repoLines = item.reads?.map((read) => `${read.repoId} · ${openedText(read)}`);
+  const repoLines = item.reads?.map((read) => `${read.repoId} · ${openedText(read, reach.commands)}`);
   const outside = outsidePoint(reach);
   return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · "), ...(repoLines !== undefined && { repoLines }), ...(outside !== undefined && { points: [outside] }), ...(plus !== undefined && { help: SENT_HELP }) };
 }

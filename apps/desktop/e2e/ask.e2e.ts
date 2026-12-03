@@ -312,7 +312,7 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
   expect(await fact("Sent out").locator(".rc-detail").allInnerTexts()).toEqual([
     "orders-api · opened at least 6 files",
     "payments-api · opened at least 3 files",
-    "inventory-service · in the agent's folder, no file opened",
+    "inventory-service · in the agent's folder, no file opened with its file tools · it may have read some through its 9 commands",
     expect.stringContaining("Files outside the repo · 1 path named in its file tools · 2 commands that name a file outside the repo"),
   ]);
   // The agent's own commands and file reads went out with the question: counted from its log, numbers only.

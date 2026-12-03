@@ -605,6 +605,19 @@ describe("an Ask item that read several repos", () => {
     expect(sent?.repoLines).toEqual(["orders-api · opened at least 14 files", "payments-api · opened at least 9 files", "inventory-service · in the agent's folder, no file opened"]);
   });
 
+  it("does not say no file was read for a repo when the agent ran commands: its file tools opened none, and a command may have read it", () => {
+    const counted = ask({ steps: [{ ...answer, name: "Ask", attempts: [attempt({ said: said(), ran: { commands: 7, files: 0, questions: 0, errors: 0 } })] }] });
+    const sent = rows(counted).sent;
+    expect(sent?.text).toBe("Code and diffs to Claude Code · plus the output of 7 commands");
+    expect(sent?.repoLines).toEqual([
+      "orders-api · opened at least 14 files",
+      "payments-api · opened at least 9 files",
+      "inventory-service · in the agent's folder, no file opened with its file tools · it may have read some through its 7 commands",
+    ]);
+    const one = ask({ steps: [{ ...answer, name: "Ask", attempts: [attempt({ said: said(), ran: { commands: 1, files: 0, questions: 0, errors: 0 } })] }] });
+    expect(rows(one).sent?.repoLines?.[2]).toContain("through its 1 command");
+  });
+
   it("says not known for a repo whose count the engine did not give, never 0 files", () => {
     const unknown = ask({ reads: reads.map(({ repoId, folder, role, branch, commit }) => ({ repoId, folder, role, branch, commit })) });
     expect(rows(unknown).sent?.repoLines).toEqual(["orders-api · not known", "payments-api · not known", "inventory-service · not known"]);
