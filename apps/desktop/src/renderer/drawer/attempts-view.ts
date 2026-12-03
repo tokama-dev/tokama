@@ -25,12 +25,19 @@ const counted = (attempt: AttemptSummary): boolean => attempt.result !== "run_fa
 /**
  * The attempts of a step that belong to a follow-up: the one that answers the engineer's question about
  * the findings, and every attempt that answers a question the agent asked inside it. An answer after a
- * rework is not one of them. The usage report applies the same rule to its runs and retries.
+ * rework is not one of them. The usage report applies the same rule to its runs and retries. Each
+ * is mapped to the number of its follow-up (1, 2, ...): a question that ran again, and the answers to
+ * what the agent asked inside it, share one number.
  */
-function followUpAttempts(attempts: readonly AttemptSummary[]): ReadonlySet<number> {
-  const found = new Set<number>();
+export function followUpAttempts(attempts: readonly AttemptSummary[]): ReadonlyMap<number, number> {
+  const found = new Map<number, number>();
+  const numbers = new Map<string, number>();
   for (const { attempt, reply } of [...attempts].sort((a, b) => a.attempt - b.attempt)) {
-    if (reply?.followUp === true || (reply !== undefined && found.has(reply.toAttempt))) found.add(attempt);
+    if (reply?.followUp === true) {
+      const key = reply.decisionId ?? `attempt ${attempt}`;
+      if (!numbers.has(key)) numbers.set(key, numbers.size + 1);
+      found.set(attempt, numbers.get(key)!);
+    } else if (reply !== undefined && found.has(reply.toAttempt)) found.set(attempt, found.get(reply.toAttempt)!);
   }
   return found;
 }
@@ -202,8 +209,17 @@ function lineOf(item: ItemRecord, entries: readonly Entry[], usage: ItemUsage | 
   const questions = entries.filter((entry) => entry.attempt.result === "asked").length;
   const empty = entries.filter((entry) => entry.attempt.result === "no_change").length;
   const followUps = entries.filter((entry) => counted(entry.attempt) && isFollowUp(entry)).length;
-  const replies = entries.filter((entry) => counted(entry.attempt) && entry.attempt.reply !== undefined && !isFollowUp(entry)).length;
-  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, questions > 0 ? plural(questions, "question") : undefined, replies > 0 ? plural(replies, "reply", "replies") : undefined, followUps > 0 ? plural(followUps, "follow-up") : undefined, empty > 0 ? `${plural(empty, "run")} changed nothing` : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
+  // Every answer counts, whatever became of the attempt it started: one that asked again or changed nothing was still sent an answer.
+  // An answer that was run again counts once, as the rows show it once.
+  const replies = new Set(entries.flatMap((entry) => (entry.attempt.reply === undefined || isFollowUp(entry) ? [] : [`${entry.stepIndex}:${entry.attempt.reply.decisionId ?? entry.attempt.reply.toAttempt}`]))).size;
+  // A note is Request changes: it has no reply, whatever came of the attempt it started.
+  // A note whose run failed and was retried gives the next attempt the same why: that attempt is the same note.
+  const notes = entries.filter((entry, index) => {
+    if (entry.attempt.why !== "your_note" || entry.attempt.reply !== undefined) return false;
+    const before = entries.slice(0, index).findLast((other) => other.step === entry.step);
+    return !(before?.attempt.result === "run_failed" && before.attempt.why === "your_note" && before.attempt.reply === undefined);
+  }).length;
+  return [...runs, runFailures > 0 ? `${plural(runFailures, "run")} failed` : undefined, questions > 0 ? plural(questions, "question") : undefined, replies > 0 ? plural(replies, "reply", "replies") : undefined, notes > 0 ? plural(notes, "note") : undefined, followUps > 0 ? plural(followUps, "follow-up") : undefined, empty > 0 ? `${plural(empty, "run")} changed nothing` : undefined, checksStory(checked, named), total > 0 ? formatDuration(total, "coarse") : undefined, share > 0 ? `${share} % of the tokens went to retries` : undefined].filter((part) => part !== undefined).join(" · ");
 }
 
 /** What an item that ran a step more than once shows under its result: the line, the attempts and the grid. Undefined when no step ran twice. */

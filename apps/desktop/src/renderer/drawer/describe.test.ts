@@ -109,6 +109,11 @@ describe("attempts and outcome", () => {
     expect(attemptLine({ attempt: 4, checks: [] })).toMatchObject({ mark: { word: "running" }, text: "attempt 4 · running" });
   });
 
+  it("names an attempt of a follow-up by its follow-up, not as an attempt", () => {
+    expect(attemptLine({ attempt: 2, result: "passed", checks: [] }, 1).text).toBe("follow-up 1 · answered");
+    expect(attemptLine({ attempt: 3, result: "run_failed", failure: "quota", checks: [] }, 2).text).toBe("follow-up 2 · run failed · quota");
+  });
+
   it("says the exact model the tool reported next to the name the agent was set to; only the set name when the tool reported none", () => {
     const launch = { cliId: "claude-code" as const, model: "opus", shell: true, web: false };
     expect(attemptLine({ attempt: 1, result: "passed", checks: [], launch, reportedModel: "claude-opus-5-5" }).text).toBe("attempt 1 · passed · model claude-opus-5-5 (set as opus)");

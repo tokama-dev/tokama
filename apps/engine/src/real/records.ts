@@ -13,6 +13,7 @@ import {
   type DecisionKind,
   type EvidenceCheck,
   explainStop,
+  followUpAttempts,
   followUpOffered,
   followUpWorkflowOk,
   replyAttemptOf,
@@ -386,8 +387,14 @@ function stepDetail(state: StepRecord["state"], attempts: readonly AttemptRecord
       return round === undefined ? `attempt ${last.attempt}` : `attempt ${round.runs} of ${round.maxAttempts}`;
     case "needs_you":
       return "waits for you";
-    case "passed":
-      return last === undefined ? "passed" : `passed on attempt ${last.attempt}`;
+    case "passed": {
+      // A follow-up about the findings is not the step's work: it passed on the last attempt outside the follow-ups, and the follow-ups are told apart.
+      const followUps = followUpAttempts(attempts);
+      const work = attempts.findLast((attempt) => !followUps.has(attempt.attempt));
+      const asked = new Set(attempts.filter((attempt) => attempt.reply?.followUp === true).map((attempt) => attempt.reply?.decisionId ?? attempt.attempt));
+      if (work === undefined) return "passed";
+      return `passed on attempt ${work.attempt}${asked.size === 0 ? "" : ` · ${asked.size === 1 ? "1 follow-up" : `${asked.size} follow-ups`}`}`;
+    }
     case "failed":
       return cut(last?.detail, 200) ?? "failed";
     case "stopped":

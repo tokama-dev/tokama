@@ -277,6 +277,17 @@ describe("usageItemsOf", () => {
     expect(one?.steps).toEqual([{ id: "build", name: "Build", agentId: "builder", doneWhen: "checks pass", attempts: [{ attempt: 1, result: "passed", startedAt: NOW - 2 * MINUTE, endedAt: NOW - MINUTE, checks: [{ command: "pnpm test", passed: true }] }] }]);
   });
 
+  it("passes why an attempt ran, so the usage can tell the engineer's note from a retry", () => {
+    const attempts = [
+      { attempt: 1, startedAt: NOW - 4 * MINUTE, endedAt: NOW - 3 * MINUTE, result: "passed", why: "first", processes: [], checks: [] },
+      { attempt: 2, startedAt: NOW - 2 * MINUTE, endedAt: NOW - MINUTE, result: "passed", why: "your_note", processes: [], checks: [] },
+      { attempt: 3, startedAt: NOW - MINUTE, endedAt: NOW, result: "passed", processes: [], checks: [] },
+    ];
+    const [one] = usageItemsOf([stored({ steps: [{ id: "build", state: "passed", attempts }] })], 0);
+    expect(one?.steps[0]?.attempts.map((attempt) => attempt.why)).toEqual(["first", "your_note", undefined]);
+    expect(one?.steps[0]?.attempts[2]).not.toHaveProperty("why");
+  });
+
   it("tells a step by its id when the workflow record cannot be read, and still has its attempts", () => {
     const [one] = usageItemsOf([stored({ workflow: { sha256: "b".repeat(64), record: { schemaVersion: 99 } } })], 0);
     expect(one?.steps).toEqual([{ id: "build", name: "build", attempts: expect.any(Array) }]);
