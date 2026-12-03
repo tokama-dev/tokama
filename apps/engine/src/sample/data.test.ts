@@ -1,4 +1,4 @@
-import { type ChangeSummary, parseItemRecord, risk } from "@tokama/core";
+import { type ChangeSummary, type ItemRecord, parseItemRecord, risk } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ago, ITEM_IDS, sampleChangedItems, sampleHistory, sampleItems } from "./data.js";
 
@@ -76,17 +76,44 @@ describe("sample items", () => {
     expect(saids.filter((said) => (said["points"] as unknown[]).length === 3)).toHaveLength(1);
   });
 
-  it("seed a change and the risk the engine's rules give it: low, high on dependencies and on flags, not rated for binary files", () => {
+  it("seed a change and the risk the engine's rules give it: low, high on dependencies, on flags and on a note not kept, not rated for binary files", () => {
     const rated = [...sampleItems(BASE_NOW).filter((item) => item.id !== ITEM_IDS.wholeItem), ...sampleChangedItems(BASE_NOW)].filter((item) => item["risk"] !== undefined);
-    expect(rated.map((item) => (item["risk"] as { level: string }).level).sort()).toEqual(["high", "high", "low", "low", "not_rated"]);
+    expect(rated.map((item) => (item["risk"] as { level: string }).level).sort()).toEqual(["high", "high", "high", "low", "low", "low", "not_rated"]);
     for (const item of rated) {
       const parsed = parseItemRecord(item);
       expect(parsed.ok, `${item.id}: ${JSON.stringify(parsed.ok ? [] : parsed.error.issues)}`).toBe(true);
-      // The facts the engine would have stored: every check of the item passed, and the sample has no second agent's review.
+      // The facts the engine would have stored: every check of the item passed, a second agent reviewed it when a reviewer step passed, and the notes' answers.
       const checks = item.steps.flatMap((step) => ((step.attempts ?? []) as unknown as { checks: { passed: boolean }[] }[]).flatMap((attempt) => attempt.checks));
-      const facts = { change: item["change"] as ChangeSummary, checked: checks.length > 0 && checks.every((check) => check.passed), lastVerdict: undefined, secondReview: false, lastAttempt: false };
+      const reviewed = item.steps.some((step) => step["doneWhen"] === "reviewer approves" && step.state === "passed");
+      const notes = (item["notes"] ?? []) as NonNullable<ItemRecord["notes"]>;
+      const answers = notes.map((note) => (note.answers.find((slot) => slot.by === "reviewer") ?? note.answers[0])?.answer);
+      const facts = {
+        change: item["change"] as ChangeSummary,
+        checked: checks.length > 0 && checks.every((check) => check.passed),
+        lastVerdict: reviewed ? ("approve" as const) : undefined,
+        secondReview: reviewed,
+        lastAttempt: false,
+        ...(notes.length > 0 && {
+          notes: {
+            notKept: notes.some((note) => note.answers.some((slot) => slot.answer?.kept === false)),
+            unchecked: answers.some((answer) => answer?.place === undefined || answer.place === "not_found"),
+          },
+        }),
+      };
       expect(risk(facts), item.id).toEqual(item["risk"]);
     }
+  });
+
+  it("seed two items with a note of yours: both agents say kept at places found (low), and a Builder that says not kept (high)", () => {
+    const [kept, notKept] = [ITEM_IDS.noteKept, ITEM_IDS.noteNotKept].map((id) => {
+      const parsed = parseItemRecord(sampleChangedItems(BASE_NOW).find((item) => item.id === id));
+      expect(parsed.ok, JSON.stringify(parsed.ok ? [] : parsed.error.issues)).toBe(true);
+      return parsed.ok ? parsed.value : undefined;
+    });
+    expect(kept?.risk).toEqual({ level: "low", reasons: ["small_checked_reviewed"] });
+    expect(kept?.notes?.[0]?.answers.map((slot) => [slot.by, slot.answer?.kept, slot.answer?.place])).toEqual([["author", true, "in_change"], ["reviewer", true, "outside_change"]]);
+    expect(notKept?.risk).toEqual({ level: "high", reasons: ["note_not_kept"] });
+    expect(notKept?.notes?.[0]?.answers.map((slot) => [slot.by, slot.answer?.kept])).toEqual([["author", false], ["reviewer", true]]);
   });
 
   it("seed an item that ran Build three times and Review twice, valid, with each attempt's reason, SINCE line and change", () => {

@@ -7,6 +7,7 @@ import type { ChangeSummary, Risk, StoredItem, StoredStep, WorkflowRecord, Workf
 import { risk, type RiskFacts } from "../integrity/index.js";
 import { countedAttempts, openDecisions } from "../items/index.js";
 import { attemptLimit } from "./counters.js";
+import { noteFacts, noteRecords } from "./notes.js";
 
 /** The ended attempt that decided the review: the last verdict of a reviewer step, with that step's agent. */
 function lastVerdict(steps: readonly { readonly step: StoredStep; readonly def: WorkflowStepDef | undefined }[]) {
@@ -24,6 +25,7 @@ function factsOf(item: StoredItem, workflow: WorkflowRecord | undefined, change:
   const authors = new Set(steps.filter(({ def }) => def !== undefined && def.doneWhen !== "reviewer approves").map(({ def }) => def!.agentId as string));
   return {
     change,
+    notes: noteFacts(noteRecords(item, workflow), workflow),
     checked: tree !== undefined && item.steps.some((step) => step.attempts.some((a) => a.result === "passed" && a.tree === tree && a.checks.length > 0 && a.checks.every((check) => check.passed))),
     lastVerdict: verdict === undefined ? undefined : verdict.attempt.result === "passed" ? "approve" : "changes",
     secondReview: verdict !== undefined && verdict.attempt.result === "passed" && tree !== undefined && verdict.attempt.tree === tree && !authors.has(verdict.agentId as string),

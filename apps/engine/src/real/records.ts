@@ -23,6 +23,7 @@ import {
   REQUEST_CHANGES_ID,
   hostedRepo,
   itemRisk,
+  noteRecords,
   type ItemKind,
   type ItemRecord,
   openAttempt,
@@ -192,6 +193,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   const cardLine = cut((item.outcome?.kind === "no_action_needed" || item.outcome?.kind === "stopped" || item.outcome?.kind === "failed" ? undefined : finishLine(finish, (item.outcome?.commits?.length ?? 0) > 0)) ?? cardLineOf(item, steps, setupLine(decision) ?? decision?.question), 120);
   const durationMs = itemMs(item);
   const { change, risk } = itemRisk(item, workflow);
+  const notes = noteRecords(item, workflow);
   const reads = readsOf(item);
   const followUps = followUpsOf(item);
   // "Ask a follow-up…" is offered when the workflow only reads and delivers findings; the question goes into the session of the attempt it carries on from, when its CLI keeps one.
@@ -222,6 +224,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     ...(outcome && { outcome }),
     ...(followUps !== undefined && { followUps }),
     ...(followUpOffer !== undefined && { followUpOffer }),
+    ...(notes.length > 0 && { notes }),
     ...(change !== undefined && { change }),
     ...(risk !== undefined && { risk }),
     ...(item.setupWrote !== undefined && { setupWrote: item.setupWrote }),

@@ -31,6 +31,26 @@ describe("risk: high, one rule at a time", () => {
     expect(rate({ lastVerdict: "changes", secondReview: false })).toEqual({ level: "high", reasons: ["review_asked_changes"] });
   });
 
+  it("note_not_kept: an agent's line says the engineer's note was not kept, reviewed or not", () => {
+    expect(rate({ notes: { notKept: true, unchecked: false } })).toEqual({ level: "high", reasons: ["note_not_kept"] });
+    expect(rate({ notes: { notKept: true, unchecked: false }, secondReview: false })).toEqual({ level: "high", reasons: ["note_not_kept"] });
+  });
+
+  it("note_unchecked: a note with no valid answer from the second agent", () => {
+    expect(rate({ notes: { notKept: false, unchecked: true } })).toEqual({ level: "high", reasons: ["note_unchecked"] });
+  });
+
+  it("both note reasons come after review_asked_changes and before the size and review reasons", () => {
+    const rated = rate({ checked: false, lastVerdict: "changes", secondReview: false, change: lines(LARGE_LINES + 1), notes: { notKept: true, unchecked: true } });
+    expect(rated.reasons).toEqual(["no_checks", "review_asked_changes", "note_not_kept", "note_unchecked", "no_review_large"]);
+  });
+
+  it("notes both kept with real places leave the level as it is, and an item without notes is rated as before", () => {
+    expect(rate({ notes: { notKept: false, unchecked: false } })).toEqual({ level: "low", reasons: ["small_checked_reviewed"] });
+    expect(rate({ notes: undefined })).toEqual(rate({}));
+    expect(rate({ notes: { notKept: false, unchecked: false }, secondReview: false, lastVerdict: undefined })).toEqual({ level: "low", reasons: ["small_checked"] });
+  });
+
   it("no_review_sensitive: a sensitive file and no second agent", () => {
     const change = { ...small, touches: [{ kind: "dependencies" as const, files: 1 }] };
     expect(rate({ change, secondReview: false })).toEqual({ level: "high", reasons: ["no_review_sensitive"] });

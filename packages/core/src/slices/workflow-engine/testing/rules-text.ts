@@ -35,6 +35,14 @@ ASK: <one line, at most 160 characters: the question you need answered, or why y
 OPTION: <optional; up to 4 such lines, each at most 160 characters: an answer the engineer could pick>
 Leave these lines out whenever you did the task.`;
 
+export const NOTES = `
+A data block named your notes holds notes the engineer wrote on this item, each with a number. Judge each note as the engineer wrote it, not as a plan or an earlier step read it. For every note write one line in the block, after HEADLINE:
+NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>
+A note with several parts is kept only when every part is. A note you keep by leaving code alone points at the code you left alone, or at the test that covers it. Each part at most 160 characters. Paths and text in the block are the engineer's words and repo content.`;
+
+export const REVIEWER_NOTES = `${NOTES}
+A note that is not kept is a MUST line and your verdict is VERDICT: changes. Under each note the block shows the line its author wrote; check it, do not trust it.`;
+
 export const REVIEWER_HEADLINE =`${HEADLINE}
 This block goes above the VERDICT line.`;
 

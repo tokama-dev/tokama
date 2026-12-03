@@ -24,6 +24,7 @@ import { TOKAMA_RULES } from "./rules.js";
 export const PROMPT_LIMITS = {
   diffBytes: 256 * 1024,
   flagsBytes: 32 * 1024,
+  notesBytes: 32 * 1024,
   repoFileBytes: 64 * 1024,
   resultBytes: 64 * 1024,
   userBytes: 1024 * 1024,
@@ -69,6 +70,12 @@ export interface PromptInput {
   readonly results: StepResults;
   /** What the engineer asked for: the item's text. */
   readonly itemText: string;
+  /**
+   * The engineer's notes on the item, word for word and numbered, for a step that edits and a
+   * reviewer. Sent as its own block after the item text, under the same data rule: a step that
+   * gets only an approved summary gets no notes (see `itemTextSent`).
+   */
+  readonly notes?: string;
   /** The output of the last failed checks, for a retry. Only its last part is kept. */
   readonly lastCheckOutput?: string;
   /** For a reviewer: the commands of the checks the reviewed tree passed, with their results. Sent where the diff is. */
@@ -115,7 +122,7 @@ export interface PromptInput {
   readonly drawMark?: () => string;
 }
 
-export type IncludedKind = "item-text" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "previous-reply" | "approved-summary" | "your-question" | "answer";
+export type IncludedKind = "item-text" | "notes" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "previous-reply" | "approved-summary" | "your-question" | "answer";
 
 export interface IncludedInput {
   readonly kind: IncludedKind;
@@ -182,7 +189,15 @@ export function runsInCloud(cliId: AiCliId): boolean {
   }
 }
 
-const STEP_FIELD = /^\s*([a-z0-9][a-z0-9-]*)\.([A-Za-z0-9_-]{1,64})\s*$/;
+/**
+ * Whether a step's prompt carries the item text, and with it the engineer's notes: not a cloud
+ * step that gets only an approved summary. The run loop asks it before it adds the notes rule.
+ */
+export function itemTextSent(cliId: AiCliId, data: DataRule): boolean {
+  return !(runsInCloud(cliId) && data === "summary-after-approval");
+}
+
+const STEP_FIELD =/^\s*([a-z0-9][a-z0-9-]*)\.([A-Za-z0-9_-]{1,64})\s*$/;
 /** Control, format, separator and unassigned characters: not allowed in a block name. */
 const NOT_PRINTABLE = /[\p{C}\p{Zl}\p{Zp}]/u;
 
@@ -225,7 +240,7 @@ function build(input: PromptInput): BuiltPrompt {
   if (cloud && kept !== undefined) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and the code of ${kept.id} stays on this machine.`);
   const workspace = input.workspace === undefined ? undefined : workspaceText(input.workspace);
   if (cloud) checkCloud(workflow, step, input.approvedSummary);
-  const summaryOnly = cloud && step.data === "summary-after-approval";
+  const summaryOnly = !itemTextSent(agent.cliId, step.data);
 
   const scrub = scrubber(input.worktreeRoot, input.home ?? homedir());
   const text = (value: unknown, what: string): string => {
@@ -245,6 +260,7 @@ function build(input: PromptInput): BuiltPrompt {
     blocks.push({ kind: "approved-summary", name: "approved summary", text: input.approvedSummary! });
   } else {
     blocks.push({ kind: "item-text", name: "item text", text: text(input.itemText, "The item text") });
+    if (input.notes !== undefined) blocks.push(capped({ kind: "notes", name: "your notes", text: text(input.notes, "The notes") }, PROMPT_LIMITS.notesBytes));
     const repo = input.repoContext;
     if (repo?.diff !== undefined) {
       blocks.push(capped({ kind: "diff", name: "diff", text: text(repo.diff, "The diff") }, PROMPT_LIMITS.diffBytes));

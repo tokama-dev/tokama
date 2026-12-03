@@ -13,6 +13,7 @@ import { Pill } from "../ui/Pill.js";
 import { AttemptsBlock } from "./AttemptsBlock.js";
 import type { ChecksAt } from "./attempts-view.js";
 import { FlagsBlock } from "./FlagsBlock.js";
+import { NotesBlock } from "./NotesBlock.js";
 import { RanBlock } from "./RanBlock.js";
 import { finishView } from "./finish-view.js";
 import { sizeOf } from "./OutputTab.js";
@@ -74,7 +75,7 @@ export interface ResultCardProps {
 }
 
 export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onOpenLog, onAddChecks, onStartFrom, onAskFollowUp, busy = false }: ResultCardProps) {
-  const { failure, failureMark, words, reviewer, rows, heading } = resultView(item, setup);
+  const { failure, failureMark, words, reviewer, notes, rows, heading } = resultView(item, setup);
   const [asking, setAsking] = useState(false);
   const ending = findingsEndOf(item);
   const canAsk = onAskFollowUp !== undefined && item.followUpOffer !== undefined;
@@ -175,6 +176,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
         {failure === undefined && words?.kind === "lines" && <Lines words={words} onReadMore={onReadMore} />}
         {failure === undefined && words?.kind === "fetch" && <FetchedLines bridge={bridge} itemId={item.id} words={words} onReadMore={onReadMore} />}
         {reviewer !== undefined && <ReviewerSays words={reviewer} onReadMore={onReadMore} />}
+        {notes !== undefined && <NotesBlock notes={notes} />}
       </div>
       {rows.length > 0 && (
         <div className="rc-side">

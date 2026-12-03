@@ -103,6 +103,28 @@ export interface ReviewerWords {
   readonly more: string | undefined;
 }
 
+/** What one agent said about one of the engineer's notes, in its own claim and in Tokama's check of the place it named. */
+export interface NoteLine {
+  readonly agent: string;
+  readonly mark: Mark;
+  /** The word that always goes with the mark. */
+  readonly word: "kept" | "not kept" | "did not answer";
+  /** The place the agent named (file:line); undefined for an agent that did not answer or named none. */
+  readonly where: string | undefined;
+  /** What the agent said shows it there. */
+  readonly what: string | undefined;
+  /** Tokama's own check of `where`, in words; undefined when there is no place. */
+  readonly place: string | undefined;
+}
+
+/** One note of the engineer, with the agents' lines about it. */
+export interface NoteView {
+  readonly number: number;
+  readonly text: string;
+  readonly givenAt: string;
+  readonly lines: readonly NoteLine[];
+}
+
 export interface ResultView {
   /** Why an item that did not finish stopped, in Tokama's words: "Stopped at Build, step 2 of 3: pnpm test failed 3 times". */
   readonly failure: string | undefined;
@@ -111,6 +133,8 @@ export interface ResultView {
   readonly words: ResultWords | undefined;
   /** The last Reviewer's headline and points; undefined when no Reviewer ran or it wrote no points. */
   readonly reviewer?: ReviewerWords | undefined;
+  /** The engineer's notes with what the agents said about each; undefined when the item has none. */
+  readonly notes?: readonly NoteView[] | undefined;
   readonly rows: readonly ResultRow[];
   /** The card's heading when it is not "Result": "Done · no change needed". */
   readonly heading?: string;
@@ -210,7 +234,35 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
   return item.state === "done" ? { key: "checked", label, mark: MARKS.warn, text: "No checks ran" } : { key: "checked", label, mark: MARKS.none, text: "Checks did not run" };
 }
 
-function reviewedRow(item: ItemRecord, setup: Setup | undefined, described: boolean): ResultRow | undefined {
+const PLACE_WORDS = { in_change: "place found, in the change", outside_change: "place found, outside the change", not_found: "place not found in the code" } as const;
+
+const NOTE_MARKS = { kept: markOf("passed", "kept"), notKept: markOf("failed", "not kept"), none: markOf("pending", "did not answer") } as const;
+
+/** The notes of an item with the lines of each agent that was asked; undefined when the item has no note, or no agent was asked about any (a read-only item). */
+export function notesView(item: Pick<ItemRecord, "notes">, setup: Setup | undefined): readonly NoteView[] | undefined {
+  if (item.notes === undefined || !item.notes.some((note) => note.answers.length > 0)) return undefined;
+  const agents = setup?.agents ?? [];
+  return item.notes.map((note) => ({
+    number: note.number,
+    text: note.text,
+    givenAt: note.givenAt,
+    lines: note.answers.map(({ agentId, answer }): NoteLine => {
+      const agent = stepAgent({ agentId, data: "none" }, agents).name;
+      if (answer === undefined) return { agent, mark: NOTE_MARKS.none, word: "did not answer", where: undefined, what: undefined, place: undefined };
+      return { agent, mark: answer.kept ? NOTE_MARKS.kept : NOTE_MARKS.notKept, word: answer.kept ? "kept" : "not kept", where: answer.where, what: answer.what, place: answer.place === undefined ? undefined : PLACE_WORDS[answer.place] };
+    }),
+  }));
+}
+
+/** What the Reviewed row adds for an item with notes: the Reviewer said they were kept, or did not check them; nothing when any agent said one was not kept (the Risk row says it). */
+function reviewedNotesText(notes: ItemRecord["notes"]): string {
+  if (notes === undefined || notes.length === 0) return "";
+  if (notes.some((note) => note.answers.some((slot) => slot.answer?.kept === false))) return "";
+  const answers = notes.map((note) => note.answers.find((slot) => slot.by === "reviewer")?.answer);
+  return answers.every((answer) => answer?.kept === true && answer.place !== undefined && answer.place !== "not_found") ? " · says your note was kept" : " · did not check your note";
+}
+
+export function reviewedRow(item: ItemRecord, setup: Setup | undefined, described: boolean): ResultRow | undefined {
   const label = "Reviewed";
   const at = item.steps.findLastIndex(isReviewer);
   if (at === -1) {
@@ -223,7 +275,7 @@ function reviewedRow(item: ItemRecord, setup: Setup | undefined, described: bool
   if (step.state === "passed") {
     const info = agentInfo(item, at, setup);
     const who = [info?.cliId === undefined ? undefined : backendOf(info.cliId).name, info?.model].filter((part) => part !== undefined);
-    return { key: "reviewed", label, mark: MARKS.ok, text: `${name} approved`, ...(who.length > 0 && { detail: who.join(" · ") }) };
+    return { key: "reviewed", label, mark: MARKS.ok, text: `${name} approved${reviewedNotesText(item.notes)}`, ...(who.length > 0 && { detail: who.join(" · ") }) };
   }
   // A run that failed gave no verdict; the last attempt that did decides.
   const verdict = step.attempts?.findLast((attempt) => attempt.result !== undefined && attempt.result !== "run_failed" && attempt.result !== "asked");
@@ -436,8 +488,8 @@ export function setupRow(item: Pick<ItemRecord, "setupWrote">): ResultRow | unde
 }
 
 /** How far to trust the change: low, or high or not rated with their reasons. An item that changed nothing has no row. */
-export function riskRow(item: Pick<ItemRecord, "risk" | "change">): ResultRow | undefined {
-  const words = riskWords(item);
+export function riskRow(item: Pick<ItemRecord, "risk" | "change"> & Partial<Pick<ItemRecord, "notes">>, setup?: Setup): ResultRow | undefined {
+  const words = riskWords(item, setup?.agents);
   if (words === undefined) return undefined;
   const mark = words.level === "low" ? undefined : RISK_MARKS[words.level];
   return {
@@ -446,7 +498,7 @@ export function riskRow(item: Pick<ItemRecord, "risk" | "change">): ResultRow | 
     ...(mark !== undefined && { mark }),
     text: `${words.word} · ${words.shown.join("; ")}`,
     ...(words.more.length > 0 && { more: words.more }),
-    help: "Rated by fixed rules from what Tokama measured. No AI judges risk.",
+    help: "Rated by fixed rules from what Tokama measured: how unusual the change is, not whether it is right.",
   };
 }
 
@@ -509,6 +561,7 @@ export function resultView(item: ItemRecord, setup: Setup | undefined): ResultVi
     // What an item that did not finish says is what its agent wrote, not the first lines of its output.
     words: failure !== undefined && !(words?.kind === "said") ? undefined : words,
     reviewer: reviewer !== undefined && words?.kind === "said" && words.stepIndex === reviewer.stepIndex ? undefined : reviewer,
-    rows: [readRow(item), checkedRow(item, setup, described), reviewedRow(item, setup, described), changedRow(item, described), setupRow(item), sentRow(item, setup), ownSetupRow(item), riskRow(item)].filter((row) => row !== undefined),
+    notes: notesView(item, setup),
+    rows: [readRow(item), checkedRow(item, setup, described), reviewedRow(item, setup, described), changedRow(item, described), setupRow(item), sentRow(item, setup), ownSetupRow(item), riskRow(item, setup)].filter((row) => row !== undefined),
   };
 }

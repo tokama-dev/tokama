@@ -129,6 +129,7 @@ describe("parseHeadline", () => {
       words: 5,
       readFlag: true,
       noChange: false,
+      notes: [],
       plan: { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 },
       planUnread: false,
       review: { mustFix: [], moreMustFix: 0 },

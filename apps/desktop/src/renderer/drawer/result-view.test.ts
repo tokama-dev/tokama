@@ -291,14 +291,14 @@ describe("the change and the risk of a done task", () => {
 
   it("says Low in plain text, with no mark", () => {
     const low = row(item([build], { change: { files: 3, added: 48, removed: 6 }, risk: { level: "low", reasons: ["small_checked"] } }), "risk");
-    expect(low).toMatchObject({ label: "Risk", text: "Low · small change, checks passed" });
+    expect(low).toMatchObject({ label: "Risk", text: "Low · 54 changed lines, checks passed, no review step" });
     expect(low?.mark).toBeUndefined();
   });
 
   it("says High with ! and a word, with its reasons", () => {
     const high = row(item([build], { change: sensitive, risk: { level: "high", reasons: ["no_review_sensitive"] } }), "risk");
     expect(high).toMatchObject({ text: "High · changes dependencies and no second agent reviewed", mark: { symbol: "!", tone: "fail" } });
-    expect(high?.help).toContain("No AI judges risk");
+    expect(high?.help).toBe("Rated by fixed rules from what Tokama measured: how unusual the change is, not whether it is right.");
   });
 
   it("names two reasons, then the others behind +N more", () => {

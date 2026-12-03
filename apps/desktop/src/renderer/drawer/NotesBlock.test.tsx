@@ -1,0 +1,217 @@
+// @vitest-environment happy-dom
+// The "Your notes" block and the words around it: the model, the result card and the commit approval.
+import type { Decision, ItemRecord, Setup } from "@tokama/core";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setup } from "../testing/drawer.js";
+import { NeedsYou } from "./DecisionCard.js";
+import { measuredRows } from "./measured-view.js";
+import { ResultCard } from "./ResultCard.js";
+import { notesView, resultView } from "./result-view.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+const $ = (selector: string) => container.querySelector(selector);
+const $$ = (selector: string) => [...container.querySelectorAll(selector)];
+const squash = (el: Element | null | undefined) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
+
+type NoteRecord = NonNullable<ItemRecord["notes"]>[number];
+type Answer =NonNullable<NoteRecord["answers"][number]["answer"]>;
+const answer = (over: Partial<Answer> = {}): Answer => ({ note: 1, kept: true, where: "src/export/orders-csv.ts:41", what: "only the CSV writer is changed", place: "in_change", ...over });
+const slot = (by: "author" | "reviewer", given?: Answer) => ({ by, step: by === "author" ? "Build" : "Review", agentId: by === "author" ? "local-builder" : "reviewer", ...(given !== undefined && { answer: given }) }) as NoteRecord["answers"][number];
+const note = (answers: NoteRecord["answers"], over: Partial<NoteRecord> = {}): NoteRecord => ({ number: 1, text: "Change only the receipt total. Leave the CSV export as it is.", givenAt: "Plan", answers, ...over }) as NoteRecord;
+
+const attempt = (over: Record<string, unknown> = {}) => ({ attempt: 1, result: "passed", checks: [], ...over });
+const steps = [
+  { name: "Plan", stage: "working", state: "passed", agentId: "architect", data: "repo-and-diff", doneWhen: "you approve", attempts: [attempt()] },
+  { name: "Build", stage: "working", state: "passed", agentId: "local-builder", data: "none", doneWhen: "agent finishes", attempts: [attempt({ said: { source: "headline", headline: "Receipt total now includes tax.", points: [], morePoints: 0, bodyBytes: 90 } })] },
+  { name: "Run checks", stage: "working", state: "passed", data: "none", doneWhen: "checks pass", attempts: [attempt({ checks: [{ command: "pnpm test", passed: true, exitCode: 0 }] })] },
+  { name: "Review", stage: "review", state: "passed", agentId: "reviewer", data: "repo-and-diff", doneWhen: "reviewer approves", attempts: [attempt()] },
+];
+const done = (over: Record<string, unknown> = {}): ItemRecord =>
+  ({
+    schemaVersion: 1,
+    id: "item_1a2b3c4d-0031-4a1b-8c1d-000000000031",
+    kind: "task",
+    workflowId: "builtin/plan-and-build",
+    title: "Include tax in the receipt total",
+    text: "",
+    repoIds: ["orders-api"],
+    privacy: "local_and_cloud",
+    state: "done",
+    createdAt: 1_760_000_000_000,
+    steps,
+    outcome: { kind: "done" },
+    change: { files: 4, added: 34, removed: 8 },
+    ...over,
+  }) as unknown as ItemRecord;
+
+const bothKept = done({ notes: [note([slot("author", answer()), slot("reviewer", answer({ where: "src/export/orders-json.test.ts:58", what: "the JSON export test passes unchanged", place: "outside_change" }))])], risk: { level: "low", reasons: ["small_checked_reviewed"] } });
+const builderNotKept = done({ notes: [note([slot("author", answer({ kept: false, where: "src/export/csv.ts:88", what: "the export reads the new total" })), slot("reviewer", answer())])], risk: { level: "high", reasons: ["note_not_kept"] } });
+// Both agents were asked and wrote no NOTE line.
+const unanswered = done({ notes: [note([slot("author"), slot("reviewer")])], risk: { level: "high", reasons: ["note_unchecked"] } });
+
+describe("the notes of an item, as the card says them", () => {
+  it("gives a mark and a word to each answer, and Tokama's own words for each place", () => {
+    const view = notesView(
+      done({
+        notes: [
+          note([slot("author", answer({ place: "in_change" })), slot("reviewer", answer({ place: "outside_change" }))]),
+          note([slot("author", answer({ kept: false, place: "not_found", where: "src/gone.ts:9" })), slot("reviewer")], { number: 2, text: "Keep the fixture." }),
+        ],
+      }),
+      setup,
+    )!;
+    expect(view.map((one) => one.lines.map((line) => [line.agent, line.mark.symbol, line.word, line.place]))).toEqual([
+      [["Local builder", "✓", "kept", "place found, in the change"], ["Reviewer", "✓", "kept", "place found, outside the change"]],
+      [["Local builder", "✕", "not kept", "place not found in the code"], ["Reviewer", "○", "did not answer", undefined]],
+    ]);
+    expect(view[1]).toMatchObject({ number: 2, text: "Keep the fixture.", givenAt: "Plan" });
+  });
+
+  it("is absent for an item without a note", () => {
+    expect(notesView(done(), setup)).toBeUndefined();
+    expect(notesView(done({ notes: [] }), setup)).toBeUndefined();
+    expect(resultView(done(), setup).notes).toBeUndefined();
+  });
+
+  it("adds to the Reviewed row what the Reviewer said of the note, and nothing for an item without one", () => {
+    const reviewed = (record: ItemRecord) => resultView(record, setup).rows.find((row) => row.key === "reviewed")?.text;
+    expect(reviewed(done())).toBe("Reviewer approved");
+    expect(reviewed(bothKept)).toBe("Reviewer approved · says your note was kept");
+    expect(reviewed(unanswered)).toBe("Reviewer approved · did not check your note");
+    // A place Tokama could not find is no check.
+    expect(reviewed(done({ notes: [note([slot("author", answer()), slot("reviewer", answer({ place: "not_found" }))])] }))).toBe("Reviewer approved · did not check your note");
+    expect(reviewed(done({ notes: [note([slot("author", answer())])] }))).toBe("Reviewer approved · did not check your note");
+    // The Risk row says it when any line says not kept, whoever wrote it.
+    expect(reviewed(builderNotKept)).toBe("Reviewer approved");
+    expect(reviewed(done({ notes: [note([slot("author"), slot("reviewer", answer({ kept: false }))])] }))).toBe("Reviewer approved");
+  });
+
+  it("has no notes view when no agent was asked about any note (a reply to an Ask item's question)", () => {
+    expect(resultView(done({ notes: [note([])] }), setup).notes).toBeUndefined();
+    expect(resultView(done({ notes: [note([slot("author")])] }), setup).notes).toHaveLength(1);
+  });
+
+  it("leaves the Reviewed row of a workflow with no review step as it was", () => {
+    const quick = done({ steps: steps.slice(0, 3), notes: [note([slot("author", answer())])] });
+    expect(resultView(quick, setup).rows.find((row) => row.key === "reviewed")?.text).toBe("Plan and build has no review step");
+  });
+});
+
+describe("the result card", () => {
+  const show = (record: ItemRecord) => {
+    const bridge = { query: vi.fn(() => Promise.resolve({ ok: false, error: { code: "not_found", message: "no output" } })), command: vi.fn() } as never;
+    act(() => root.render(<ResultCard bridge={bridge} item={record} setup={setup} usage={undefined} full={false} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={() => undefined} onShowChecksAt={() => undefined} onShowFlag={() => undefined} onOpenLog={() => undefined} />));
+  };
+  const risk = () => squash($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Risk"));
+
+  it("shows the note, who said what with a mark and a word, and Tokama's grey line under each place", () => {
+    show(bothKept);
+    const block = $(".rc-notes")!;
+    expect(squash(block.querySelector(".rc-who"))).toBe("Your notes1");
+    expect(squash(block.querySelector(".rc-note-given"))).toBe("You wrote · given at Plan");
+    expect(squash(block.querySelector(".rc-note-text"))).toBe("“Change only the receipt total. Leave the CSV export as it is.”");
+    expect($$(".rc-note-claim").map(squash)).toEqual([
+      "Local builder says ✓ kept · src/export/orders-csv.ts:41 · only the CSV writer is changed",
+      "Reviewer says ✓ kept · src/export/orders-json.test.ts:58 · the JSON export test passes unchanged",
+    ]);
+    expect($$(".rc-note-place").map(squash)).toEqual(["Tokama: place found, in the change", "Tokama: place found, outside the change"]);
+    expect(risk()).toBe("RiskLow · 42 changed lines, checks passed, a second agent approved");
+    expect(squash($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Reviewed"))).toContain("Reviewer approved · says your note was kept");
+    // It follows the Reviewer's words and the Builder's: after them in the main column.
+    expect(block.closest(".rc-main")).not.toBeNull();
+  });
+
+  it("says ✕ not kept in red with its word, and High with the one who said it", () => {
+    show(builderNotKept);
+    expect($$(".rc-note-claim").map(squash)[0]).toBe("Local builder says ✕ not kept · src/export/csv.ts:88 · the export reads the new total");
+    expect($(".rc-note-claim .rc-mark")?.getAttribute("data-tone")).toBe("fail");
+    expect(risk()).toContain("High · Local builder says your note was not kept");
+  });
+
+  it("says ○ did not answer for an agent that wrote no line, and High, with no 'review passed' anywhere", () => {
+    show(unanswered);
+    expect($$(".rc-note-claim").map(squash)).toEqual(["Local builder ○ did not answer", "Reviewer ○ did not answer"]);
+    expect($(".rc-note-place")).toBeNull();
+    expect(risk()).toContain("High · no second agent checked your note");
+    expect(squash($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Reviewed"))).toContain("Reviewer approved · did not check your note");
+    for (const text of [container.textContent ?? "", ...$$("[title]").map((el) => el.getAttribute("title") ?? "")]) expect(text).not.toMatch(/review passed|review's passed|agent's review/i);
+  });
+
+  it("cuts a long note to two lines and shows all of it on a click", async () => {
+    const long = "Keep the CSV export as it is. ".repeat(20).trim();
+    show(done({ notes: [note([slot("author", answer())], { text: long })] }));
+    const text = $(".rc-note-text")!;
+    expect(text.getAttribute("aria-expanded")).toBe("false");
+    expect(text.textContent).toBe(`“${long}”`);
+    await click(text);
+    expect($(".rc-note-text")?.getAttribute("aria-expanded")).toBe("true");
+    expect($(".rc-note-text")?.getAttribute("data-open")).toBe("true");
+  });
+
+  it("renders agent text as text, never as HTML", () => {
+    show(done({ notes: [note([slot("author", answer({ what: "<img src=x onerror=alert(1)>" }))], { text: "<b>bold</b> note" })] }));
+    expect($(".rc-notes img")).toBeNull();
+    expect($(".rc-notes b")).toBeNull();
+    expect($(".rc-note-claim")?.textContent).toContain("<img src=x onerror=alert(1)>");
+  });
+
+  it("has no block for an item without a note", () => {
+    show(done({ risk: { level: "low", reasons: ["small_checked_reviewed"] } }));
+    expect($(".rc-notes")).toBeNull();
+    expect(risk()).toBe("RiskLow · 42 changed lines, checks passed, a second agent approved");
+  });
+});
+
+describe("the commit approval", () => {
+  const decision = { id: "decision_aaaaaaaa-0000-4000-8000-000000000002", kind: "plan_approval", stepIndex: 0, question: "Commit this change?", hasDiff: true, choices: [{ id: "approve", label: "Approve and commit" }] } as unknown as Decision;
+  const waiting = (over: Record<string, unknown>) =>
+    ({
+      id: "item_1a2b3c4d-0032-4a1b-8c1d-000000000032",
+      state: "needs_you",
+      repoIds: ["orders-api"],
+      steps: [{ name: "Change", stage: "working", state: "needs_you", agentId: "local-builder", data: "none", attempts: [{ attempt: 1, result: "passed", checks: [{ command: "pnpm test", passed: true, exitCode: 0 }], said: { source: "headline", headline: "Tax is added.", points: [], morePoints: 0, bodyBytes: 40 } }] }],
+      change: { files: 4, added: 34, removed: 8 },
+      decision,
+      ...over,
+    }) as unknown as ItemRecord;
+  const show = (record: ItemRecord) => act(() => root.render(<NeedsYou item={record} setup={{ repos: [{ id: "orders-api", checks: [] }], agents: setup.agents } as unknown as Setup} decision={decision} busy={false} output={undefined} full={false} changedFiles onRead={undefined} onShowDiff={() => undefined} onShowChecksTab={() => undefined} onShowFlag={() => undefined} onChoose={() => undefined} />));
+
+  it("shows the same block, and the Risk row with the new words", () => {
+    const record = waiting({ notes: [note([slot("author", answer({ kept: false })), slot("reviewer")])], risk: { level: "high", reasons: ["note_not_kept"] } });
+    show(record);
+    expect($$(".rc-note-claim").map(squash)).toEqual(["Local builder says ✕ not kept · src/export/orders-csv.ts:41 · only the CSV writer is changed", "Reviewer ○ did not answer"]);
+    expect(squash($$(".measure .rc-row").at(-1))).toContain("High · Local builder says your note was not kept");
+    expect(measuredRows(record, { stepIndex: 0 }).at(-1)?.text).toBe("High · The agent that edited says your note was not kept");
+  });
+
+  it("adds the Reviewed row to the measured rows, with the note words, when the workflow has a review step", () => {
+    const reviewer = { name: "Review", stage: "reviewing", state: "passed", agentId: "reviewer", data: "none", doneWhen: "reviewer approves" };
+    const base = waiting({ notes: [note([slot("author", answer({ kept: true })), slot("reviewer")])], risk: { level: "high", reasons: ["note_unchecked"] } });
+    const record = { ...base, steps: [...base.steps, reviewer] } as unknown as ItemRecord;
+    const rows = measuredRows(record, { stepIndex: 0 });
+    expect(rows.map((row) => row.label)).toEqual(["Checks", "Reviewed", "Changed", "Risk"]);
+    expect(rows[1]?.text).toMatch(/approved · did not check your note$/);
+    expect(measuredRows(base, { stepIndex: 0 }).map((row) => row.label)).toEqual(["Checks", "Changed", "Risk"]);
+  });
+
+  it("shows no block for an item without a note", () => {
+    show(waiting({ risk: { level: "low", reasons: ["small_checked"] } }));
+    expect($(".rc-notes")).toBeNull();
+    expect(squash($$(".measure .rc-row").at(-1))).toBe("RiskLow · 42 changed lines, checks passed, no review step");
+  });
+});

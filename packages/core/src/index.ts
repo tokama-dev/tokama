@@ -87,6 +87,7 @@ export {
   HELPER_NO_CLI,
   HELPER_OFF,
   itemRisk,
+  noteRecords,
   lastEnded,
   checkReadRepoIds,
   mayReadRepos,

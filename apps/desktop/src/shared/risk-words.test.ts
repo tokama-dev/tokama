@@ -46,15 +46,45 @@ describe("touchesText", () => {
 });
 
 describe("riskWords", () => {
-  it("is plain Low with its reason", () => {
-    expect(riskWords(rated({ level: "low", reasons: ["small_checked_reviewed"] }))).toEqual({
+  it("is plain Low and says what was measured: the changed lines, the checks and whether a second agent approved", () => {
+    const counted: ChangeSummary = { files: 3, added: 30, removed: 12 };
+    expect(riskWords(rated({ level: "low", reasons: ["small_checked_reviewed"] }, counted))).toEqual({
       level: "low",
       word: "Low",
-      shown: ["small change, checks and a second agent's review passed"],
+      shown: ["42 changed lines, checks passed, a second agent approved"],
       more: [],
       first: undefined,
     });
-    expect(riskWords(rated({ level: "low", reasons: ["small_checked"] }))?.shown).toEqual(["small change, checks passed"]);
+    expect(riskWords(rated({ level: "low", reasons: ["small_checked"] }, counted))?.shown).toEqual(["42 changed lines, checks passed, no review step"]);
+    expect(riskWords(rated({ level: "low", reasons: ["small_checked"] }, { files: 1, added: 1, removed: 0 }))?.shown).toEqual(["1 changed line, checks passed, no review step"]);
+  });
+
+  it("says the files when the lines were not counted, and never that a review passed", () => {
+    expect(riskWords(rated({ level: "low", reasons: ["small_checked_reviewed"] }, { files: 4 }))?.shown).toEqual(["4 files, checks passed, a second agent approved"]);
+    const words = riskWords(rated({ level: "low", reasons: ["small_checked_reviewed"] }, { files: 3, added: 30, removed: 12 }))!;
+    expect(JSON.stringify(words)).not.toMatch(/review passed|review's passed|agent's review/);
+  });
+
+  it("says whose line says the note was not kept, from the first answer that says so", () => {
+    const answer = (kept: boolean) => ({ note: 1, kept, where: "src/a.ts:1", what: "x", place: "in_change" as const });
+    const noted = (answers: NonNullable<ItemRecord["notes"]>[number]["answers"]) => ({ ...rated({ level: "high", reasons: ["note_not_kept"] }), notes: [{ number: 1, text: "Leave the export alone.", givenAt: "Plan", answers }] });
+    const slot = (by: "author" | "reviewer", kept: boolean | undefined) => ({ by, step: by === "author" ? "Build" : "Review", agentId: (by === "author" ? "builder" : "reviewer") as never, ...(kept !== undefined && { answer: answer(kept) }) });
+    expect(riskWords(noted([slot("author", false), slot("reviewer", true)]))).toMatchObject({ shown: ["The agent that edited says your note was not kept"], first: "your note not kept" });
+    expect(riskWords(noted([slot("author", true), slot("reviewer", false)]))?.shown).toEqual(["The reviewer says your note was not kept"]);
+    expect(riskWords(noted([slot("author", false), slot("reviewer", false)]))?.shown).toEqual(["The agent that edited says your note was not kept"]);
+    // With the setup's agents it is the name the Your notes block shows; an agent the setup lost shows its id.
+    const names = [{ id: "builder", name: "Orders builder" }];
+    expect(riskWords(noted([slot("author", false), slot("reviewer", true)]), names)?.shown).toEqual(["Orders builder says your note was not kept"]);
+    expect(riskWords(noted([slot("author", true), slot("reviewer", false)]), names)?.shown).toEqual(["reviewer says your note was not kept"]);
+    // The reason alone, without the notes, cannot say who.
+    expect(riskWords(rated({ level: "high", reasons: ["note_not_kept"] }))?.shown).toEqual(["your note was not kept"]);
+  });
+
+  it("says a note that no second agent checked, in full and in a few words", () => {
+    const words = riskWords(rated({ level: "high", reasons: ["note_unchecked"] }));
+    expect(words).toMatchObject({ level: "high", shown: ["no second agent checked your note"], first: "your note not checked" });
+    expect(riskBanner(rated({ level: "high", reasons: ["note_unchecked"] }))).toBe("risk high: your note not checked");
+    expect(riskBanner(rated({ level: "high", reasons: ["note_not_kept"] }))).toBe("risk high: your note not kept");
   });
 
   it("names the sensitive kinds in a reason, and the first reason in a few words", () => {
