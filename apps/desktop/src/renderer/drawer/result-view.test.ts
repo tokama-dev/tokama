@@ -537,7 +537,15 @@ describe("an item that did not finish", () => {
     const ran = attempt({ result: "failed", checks: [check("node --test", true)], detail, said: said({ headline: "Added the list; a full run would commit." }) });
     const view = resultView(item([{ ...build, state: "stopped", attempts: [ran] }], { state: "failed", outcome: { kind: "failed", detail } }), setup);
     expect(view.words).toMatchObject({ kind: "said", headline: "Added the list; a full run would commit." });
-    expect(view.rows.find((row) => row.key === "checked")).toMatchObject({ mark: { symbol: "!" }, text: "a check moved the branch · 1 of 1 check command passed", detail: "node --test" });
+    expect(view.rows.find((row) => row.key === "checked")).toMatchObject({ mark: { symbol: "!" }, text: "the item stopped during these checks · 1 of 1 check command passed", detail: "node --test" });
+  });
+
+  it("warns too when an earlier step passed its checks with a higher attempt number and the last step's checks were the ones that stopped the item", () => {
+    const detail = "Stopped: the item branch tokama/59958846 moved while Tokama ran its checks (sh sync.sh).";
+    const first = { ...build, name: "Build", state: "passed", doneWhen: "checks pass", attempts: [attempt({ attempt: 3, result: "passed", checks: [check("sh sync.sh", true)] })] };
+    const last = { ...plan, name: "Polish", state: "stopped", agentId: "local-builder", doneWhen: "you approve", attempts: [attempt({ attempt: 1, result: "failed", checks: [check("sh sync.sh", true)], detail })] };
+    const row = resultView(item([first, last], { state: "failed", outcome: { kind: "failed", detail } }), setup).rows.find((entry) => entry.key === "checked");
+    expect(row).toMatchObject({ mark: { symbol: "!" }, text: "the item stopped during these checks · 2 of 2 check commands passed" });
   });
 
   it("says Not checked, with a ! and the number of checks, while the item waits on a setup that failed before them", () => {

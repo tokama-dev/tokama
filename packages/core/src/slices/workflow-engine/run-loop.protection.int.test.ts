@@ -373,6 +373,19 @@ describe("run loop: protection", () => {
       });
     });
 
+    it("keeps the agent's words when its own commit on the item branch stops the item", SLOW, async () => {
+      const commits: Behavior = async function* ({ request }) {
+        writeFileSync(join(request.cwd, "notes.txt"), "committed by the agent\n");
+        await plain(request.cwd, "add", "-A");
+        await plain(request.cwd, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "agent commit");
+        yield* says("Done.\nHEADLINE: Added the note and committed it.\nPOINT: the commit was a mistake")({ request, signal: new AbortController().signal });
+      };
+      const id = await start(engine(fakeRuntime([commits])), workflow([BUILD_CHECKED]));
+      expect(item(id).state).toBe("failed");
+      expect(item(id).outcome?.detail).toContain("moved off its base commit");
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "failed", said: { headline: "Added the note and committed it.", points: ["the commit was a mistake"] } });
+    });
+
     it("reports a move by an earlier check even when a later check cannot start", SLOW, async () => {
       writeFileSync(join(repo.path, "mover.sh"), "git branch from-check\n");
       await plain(repo.path, "add", "-A");

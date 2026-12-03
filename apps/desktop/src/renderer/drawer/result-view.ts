@@ -232,9 +232,9 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
     const checked = last.step.agentId === undefined ? (item.steps.slice(0, lastAt).findLast((step) => step.agentId !== undefined) ?? last.step) : last.step;
     const retried = last.attempt.attempt > 1 ? ` · run by Tokama after ${checked.name} ${last.attempt.attempt}` : "";
     const commands = [...new Set(latest.flatMap(({ attempt }) => attempt.checks.map((check) => check.command)))];
-    // Every command exited 0, yet the attempt failed: Tokama stopped the item because a check moved the branch. A tick would clear the run that did it.
-    if (last.attempt.result === "failed" && item.state === "failed") {
-      return { key: "checked", label, mark: MARKS.warn, text: `a check moved the branch · ${counts}`, checksLink: true, detail: commands.join(" · ") };
+    // Every command exited 0, yet an attempt that ran them failed and so did the item: the engine ends an attempt that way only when it stops the item for something a check did (it moved the branch, or the worktree's .git pointer). A tick would clear the run that did it. Any step's attempt counts, not only the latest one.
+    if (item.state === "failed" && latest.some(({ attempt }) => attempt.result === "failed")) {
+      return { key: "checked", label, mark: MARKS.warn, text: `the item stopped during these checks · ${counts}`, checksLink: true, detail: commands.join(" · ") };
     }
     return { key: "checked", label, mark: MARKS.ok, text: `${counts}${retried}`, checksLink: true, detail: commands.join(" · ") };
   }
