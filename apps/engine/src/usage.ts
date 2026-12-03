@@ -81,6 +81,7 @@ export function usageItemsOf(items: readonly Pick<StoredItem, "id" | "title" | "
             ...(attempt.result !== undefined && { result: attempt.result }),
             startedAt: attempt.startedAt,
             ...(attempt.endedAt !== undefined && { endedAt: attempt.endedAt }),
+            ...(attempt.why !== undefined && { why: attempt.why }),
             checks: attempt.checks.map(({ command, passed }) => ({ command, passed })),
             ...(attempt.reply !== undefined && { reply: { toAttempt: attempt.reply.toAttempt, ...(attempt.reply.followUp === true && { followUp: true as const }) } }),
           })),

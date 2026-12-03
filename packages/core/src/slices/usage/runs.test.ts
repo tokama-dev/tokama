@@ -142,6 +142,19 @@ describe("retries", () => {
       expect(retriesOf(item([plain], [c("plan", 1, 1), c("plan", 2, 2)])).map((r) => r.attempt)).toEqual([2]);
       expect(retriesOf(item([asked], [c("plan", 1, 1), c("plan", 2, 2), c("plan", 3, 3)])).map((r) => r.attempt)).toEqual([3]);
     });
+
+    it("an attempt that ran on the engineer's note is no retry, after a pass that changed nothing or after real work", () => {
+      const note = (n: number, hours: number) => ({ ...attempt(n, "passed", at(hours)), why: "your_note" as const });
+      const plan = step("plan", "you approve", [attempt(1, "passed", at(1)), note(2, 2), note(3, 3)]);
+      expect(retriesOf(item([plan], [c("plan", 1, 1), c("plan", 2, 2), c("plan", 3, 3)]))).toEqual([]);
+      // The notes still start runs of their own: only the retry share changes.
+      expect(runsOf(item([plan], [c("plan", 1, 1), c("plan", 2, 2), c("plan", 3, 3)])).map((run) => run.attempts)).toEqual([[1], [2], [3]]);
+    });
+
+    it("a failed attempt after a note-driven attempt is still a retry of that failure", () => {
+      const build = step("build", "checks pass", [attempt(1, "passed", at(1)), { ...attempt(2, "failed", at(2), [["pnpm test", false]]), why: "your_note" as const }, { ...attempt(3, "passed", at(3), [["pnpm test", true]]), why: "checks_failed" as const }]);
+      expect(retriesOf(item([build], [c("build", 1, 1), c("build", 2, 2), c("build", 3, 3)])).map((r) => [r.attempt, r.cause])).toEqual([[3, { kind: "check", command: "pnpm test" }]]);
+    });
   });
 
   it("is never also a first try: a run has a retry exactly when it is not a first try", () => {

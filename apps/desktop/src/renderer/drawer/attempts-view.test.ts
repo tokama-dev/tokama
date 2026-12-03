@@ -2,7 +2,7 @@ import type { ItemRecord } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { retryUsage, wholeItem } from "../testing/attempts.js";
 import { setup } from "../testing/drawer.js";
-import { attemptsView, MAX_ROWS_SHOWN, shownRows } from "./attempts-view.js";
+import { attemptsView, followUpAttempts, MAX_ROWS_SHOWN, shownRows } from "./attempts-view.js";
 
 /** The item with one step's attempts replaced. */
 const withAttempts = (stepName: string, attempts: object[]): ItemRecord => ({ ...wholeItem, steps: wholeItem.steps.map((step) => (step.name === stepName ? { ...step, attempts } : step)) }) as unknown as ItemRecord;
@@ -64,6 +64,45 @@ describe("the line of an item that ran a step more than once", () => {
     const answered = { ...built, durationMs: 60_000, attempt: 2, startedAt: 3_000, result: "passed", why: undefined, checks: [], reply: { toAttempt: 1, sameSession: true, note: "Use lib." } };
     const item = { ...wholeItem, steps: [{ ...wholeItem.steps[1], doneWhen: "agent finishes", attempts: [asked, answered] }] } as unknown as ItemRecord;
     expect(attemptsView(item, setup, undefined)!.line).toBe("1 question · 1 reply · 2 m");
+  });
+
+  it("counts every reply, also one whose attempt asked again, and an answer that ran again once", () => {
+    const [built] = wholeItem.steps[1]!.attempts!;
+    const base = { ...built, durationMs: 60_000, checks: [], why: undefined };
+    const reply = (toAttempt: number) => ({ toAttempt, sameSession: true, note: `Answer ${toAttempt}.` });
+    const attempts = [
+      { ...base, attempt: 1, startedAt: 1_000, result: "asked", why: "first" },
+      { ...base, attempt: 2, startedAt: 2_000, result: "asked", reply: reply(1) },
+      { ...base, attempt: 3, startedAt: 3_000, result: "asked", reply: reply(2) },
+      { ...base, attempt: 4, startedAt: 4_000, result: "run_failed", failure: "quota", reply: reply(3) },
+      { ...base, attempt: 5, startedAt: 5_000, result: "passed", reply: reply(3) },
+    ];
+    const item = { ...wholeItem, steps: [{ ...wholeItem.steps[1], doneWhen: "agent finishes", attempts }] } as unknown as ItemRecord;
+    expect(attemptsView(item, setup, undefined)!.line).toBe("1 run failed · 3 questions · 3 replies · 5 m");
+  });
+
+  it("counts the notes of Request changes, whatever came of the run they started", () => {
+    const [built] = wholeItem.steps[1]!.attempts!;
+    const base = { ...built, durationMs: 60_000, checks: [], why: undefined };
+    const empty = [
+      { ...base, attempt: 1, startedAt: 1_000, result: "passed", why: "first" },
+      { ...base, attempt: 2, startedAt: 2_000, result: "no_change", why: "your_note" },
+      { ...base, attempt: 3, startedAt: 3_000, result: "no_change", why: "your_note" },
+    ];
+    const first = { ...wholeItem, steps: [{ ...wholeItem.steps[1], doneWhen: "you approve", attempts: empty }] } as unknown as ItemRecord;
+    expect(attemptsView(first, setup, undefined)!.line).toBe("2 notes · 2 runs changed nothing · 3 m");
+    const worked = [empty[0]!, { ...empty[1]!, result: "passed" }];
+    const second = { ...first, steps: [{ ...first.steps[0], attempts: worked }] } as unknown as ItemRecord;
+    expect(attemptsView(second, setup, undefined)!.line).toBe("2 Build attempts · 1 note · 2 m");
+  });
+});
+
+describe("the attempts of a follow-up", () => {
+  const at = (attempt: number, reply?: object) => ({ attempt, checks: [], ...(reply !== undefined && { reply }) }) as never;
+
+  it("are numbered by question: a question that ran again, and the answers inside it, share a number", () => {
+    const attempts = [at(1), at(2, { toAttempt: 1, sameSession: true, followUp: true, decisionId: "d1" }), at(3, { toAttempt: 2, sameSession: true }), at(4, { toAttempt: 1, sameSession: true, followUp: true, decisionId: "d2" }), at(5, { toAttempt: 1, sameSession: true, followUp: true, decisionId: "d2" })];
+    expect([...followUpAttempts(attempts)]).toEqual([[2, 1], [3, 1], [4, 2], [5, 2]]);
   });
 });
 

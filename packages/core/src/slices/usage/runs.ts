@@ -6,12 +6,14 @@
 // attempts since the last pass, with the attempts that did not count. A retry is a counted attempt
 // that is not the first one of its step on the item. An attempt that belongs to a follow-up question
 // about the findings (its answer, and the answers to questions the agent asked inside it) is neither
-// a run nor a retry.
-import type { AgentCallUsage, AgentId, AttemptResult, DoneWhen, ItemId, RepoId, StepId } from "../../kernel/schemas/index.js";
+// a run nor a retry; nor is an attempt that ran on the engineer's note (Request changes).
+import type { AgentCallUsage, AgentId, AttemptResult, AttemptWhy, DoneWhen, ItemId, RepoId, StepId } from "../../kernel/schemas/index.js";
 
 export interface RunAttempt {
   readonly attempt: number;
   readonly result?: AttemptResult;
+  /** Why the attempt ran. One that ran on the engineer's note (`your_note`) is the engineer's choice, not a retry. */
+  readonly why?: AttemptWhy;
   readonly startedAt: number;
   readonly endedAt?: number;
   readonly checks: readonly { readonly command: string; readonly passed: boolean }[];
@@ -80,7 +82,7 @@ const counted = (attempt: RunAttempt): boolean => attempt.result === "passed" ||
  * the findings, and every attempt that answers a question the agent asked inside it. An answer after a
  * rework (the engineer asked for changes, the agent asked, the engineer answered) is not one of them.
  */
-function followUpAttempts(attempts: readonly { readonly attempt: number; readonly reply?: { readonly followUp?: true; readonly toAttempt?: number } }[]): ReadonlySet<number> {
+export function followUpAttempts(attempts: readonly { readonly attempt: number; readonly reply?: { readonly followUp?: true | undefined; readonly toAttempt?: number | undefined } | undefined }[]): ReadonlySet<number> {
   const found = new Set<number>();
   for (const { attempt, reply } of [...attempts].sort((a, b) => a.attempt - b.attempt)) {
     if (reply?.followUp === true || (reply?.toAttempt !== undefined && found.has(reply.toAttempt))) found.add(attempt);
@@ -159,6 +161,8 @@ export function retriesOf(item: RunItem): Retry[] {
       const previous = attempts[n - 1];
       // The first counted attempt of a step is the work, not a retry.
       if (previous === undefined) continue;
+      // The engineer's note (Request changes) sent the step on: that is new work they asked for, not a failure to repeat.
+      if (attempt.why === "your_note") continue;
       const own = calls.get(attempt.attempt) ?? [];
       const main = mainCall(own);
       if (main === undefined) continue;

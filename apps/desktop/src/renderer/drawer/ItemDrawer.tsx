@@ -20,6 +20,7 @@ import { LinkedText } from "../ui/LinkedText.js";
 import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import { RepoDialog } from "../repos/RepoDialog.js";
 import { changesRepo, stepEnvLine, stepStoppedLine } from "./attempt-view.js";
+import { followUpAttempts } from "./attempts-view.js";
 import { ChecksTab } from "./ChecksTab.js";
 import { attemptLine, hasEnded, KIND, launchOf, outcomeLine, PRIVACY, stepAgent, stepPosition, workflowOf, whereLine } from "./describe.js";
 import { rowLine, rowMark, timeOf } from "../model.js";
@@ -813,6 +814,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
         const unfolded = index === unfold ? shownAttempt(step) : undefined;
         const stopped = stepStoppedLine(step);
         const envLine = stepEnvLine(step);
+        const followUps = followUpAttempts(step.attempts ?? []);
         const used = usedText(serversOf(step.attempts ?? []), ROW_SERVERS);
         return (
           <li key={index} className="step" data-state={step.state}>
@@ -856,7 +858,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
               {step.attempts !== undefined && step.attempts.length > 0 && (
                 <ol className="step-attempts" aria-label={`${step.name}: ${TEXT.attempts}`}>
                   {step.attempts.map((attempt) => {
-                    const line = attemptLine(attempt);
+                    const line = attemptLine(attempt, followUps.get(attempt.attempt));
                     const took = attemptTime(attempt);
                     return (
                       <li key={attempt.attempt} className="step-attempt">

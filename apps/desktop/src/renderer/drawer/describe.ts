@@ -37,8 +37,11 @@ const RUNNING_ATTEMPT: Mark = markOf("running");
 /** How an attempt ended, as a symbol and a word. */
 export const attemptMark = (result: NonNullable<AttemptSummary["result"]>): Mark => markOf(result);
 
-/** An attempt as one line: "attempt 2 · failed · sh check.sh exit 1", with its mark. */
-export function attemptLine(attempt: AttemptSummary): { readonly mark: Mark; readonly text: string } {
+/**
+ * An attempt as one line: "attempt 2 · failed · sh check.sh exit 1", with its mark. An attempt that
+ * belongs to a follow-up (`followUp` is its number) is no attempt at the step's work: "follow-up 1 · answered".
+ */
+export function attemptLine(attempt: AttemptSummary, followUp?: number): { readonly mark: Mark; readonly text: string } {
   const mark = attempt.result === undefined ? RUNNING_ATTEMPT : markOf(attempt.result);
   const failedCheck = attempt.checks.find((check) => !check.passed);
   const why =
@@ -51,7 +54,8 @@ export function attemptLine(attempt: AttemptSummary): { readonly mark: Mark; rea
           : undefined;
   const discarded = attempt.discarded === undefined ? [] : [discardedWords(attempt.discarded)];
   const model = modelWords(attempt);
-  return { mark, text: [`attempt ${attempt.attempt}`, mark.word, ...(why === undefined ? [] : [why]), ...discarded, ...(model === undefined ? [] : [model])].join(" · ") };
+  const word = followUp !== undefined && attempt.result === "passed" ? "answered" : mark.word;
+  return { mark, text: [followUp === undefined ? `attempt ${attempt.attempt}` : `follow-up ${followUp}`, word, ...(why === undefined ? [] : [why]), ...discarded, ...(model === undefined ? [] : [model])].join(" · ") };
 }
 
 /** The model an attempt ran on: the exact one the tool reported, with the name its agent was set to when that differs ("model claude-opus-5-5 (set as opus)"); only the set name when the tool reported none. */
