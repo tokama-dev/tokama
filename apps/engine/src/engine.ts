@@ -157,6 +157,9 @@ import {
   type ProcessRunner,
   type MachineFacts,
   type AgentCallFact,
+  type AiCliAdapter,
+  type RepoMcpChoice,
+  type RepoMcpServersResult,
 } from "@tokama/core";
 import { ActivityFeed } from "./activity-feed.js";
 import { type LinesNotice, LinesFeed } from "./lines-feed.js";
@@ -168,6 +171,7 @@ import { AI_CLI_SETTINGS_FILE, AiCliSettings } from "./ai-cli-settings.js";
 import { ItemIndex } from "./item-index.js";
 import { boardCounts, COUNTS_BUDGET, groupOf, listDay, listPage, listTime, nameHits } from "./item-list.js";
 import { type HealthChecks, machineChecks } from "./real/health.js";
+import { NO_REPO_MCP, nextRepoMcp, readRepoMcp, repoMcpAnswer } from "./repo-mcp.js";
 import { runningGroups } from "./machine.js";
 import type { HelperRuns } from "./real/helpers.js";
 import type { CheckTrials } from "./real/trials.js";
@@ -212,6 +216,8 @@ export interface EngineOptions {
   readonly processTable?: ProcessTable;
   /** Real mode: runs git, setup and check commands and the AI CLIs. Default: a new process runner. */
   readonly runner?: ProcessRunner;
+  /** The AI CLIs asked for the MCP servers a repo's own files define. Default: every adapter, and none in sample mode, which starts no real AI CLI. */
+  readonly repoMcpAdapters?: readonly AiCliAdapter[];
   /** Real mode: the runtime for an agent. Default: Claude Code for claude-code agents. */
   readonly runtime?: (agent: Pick<Agent, "cliId">) => AgentRuntime | undefined;
   /** Real mode: the startup checks. Default: git's version and Claude Code's login, on this machine. */
@@ -606,6 +612,13 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   // In sample mode the sample repos keep their ids: a repos.yaml repo can't take one.
   const sampleRepoIds = sample?.setup.repos.map((repo) => repo.id) ?? [];
   const repoOptions = (tokamaHome: string) => ({ tokamaHome, git: (git ??= createGit({ runner: createProcessRunner() })), reservedIds: sampleRepoIds });
+  // The AI CLIs that read a repo's own MCP servers. Sample mode starts no real AI CLI, so it asks none unless a test gives its own.
+  const repoMcpReader = {
+    adapters: options.repoMcpAdapters ?? (options.sample ? [] : aiCliAdapters),
+    runner,
+    env: (adapter: { readonly id: AiCliId }) => resolveExtraEnv(cliSettings.extraEnv(adapter.id), options.agentEnvSource ?? process.env, homedir()).env,
+  };
+  const mcpSignal = () => AbortSignal.any([usageAbort.signal, AbortSignal.timeout(30_000)]);
 
   const isRepoCommand = (command: Command): command is Extract<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" }> =>
     command.type === "add_repo" || command.type === "init_repo" || command.type === "first_commit" || command.type === "update_repo" || command.type === "remove_repo";
@@ -633,19 +646,33 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       log(command.type === "init_repo" ? "set up git in a folder" : "made a first commit in a folder");
       return { ok: true, data: done.value };
     }
-    const change = repoChanges.then(() =>
-      command.type === "add_repo"
-        ? addRepo(repoOptions(home), {
-            path: command.path,
-            ...(command.id === undefined ? {} : { id: command.id }),
-            ...(command.baseBranch === undefined ? {} : { baseBranch: command.baseBranch }),
-            ...(command.checks === undefined ? {} : { checks: command.checks }),
-            ...(command.setup === undefined ? {} : { setup: command.setup }),
-          })
-        : command.type === "update_repo"
-          ? updateRepo(repoOptions(home), { repoId: command.repoId, baseBranch: command.baseBranch, checks: command.checks, ...(command.setup === undefined ? {} : { setup: command.setup }) })
-          : removeRepo(repoOptions(home), command.repoId),
-    );
+    const change = repoChanges.then(async () => {
+      if (command.type === "add_repo") {
+        // Switching the repo's servers on approves the definitions the repo has now, read here and never taken from the client.
+        const mcp = command.startMcpServers === true ? { start: true, approved: (await readRepoMcp(repoMcpReader, command.path, mcpSignal())).servers } : undefined;
+        return addRepo(repoOptions(home), {
+          path: command.path,
+          ...(command.id === undefined ? {} : { id: command.id }),
+          ...(command.baseBranch === undefined ? {} : { baseBranch: command.baseBranch }),
+          ...(command.checks === undefined ? {} : { checks: command.checks }),
+          ...(command.setup === undefined ? {} : { setup: command.setup }),
+          ...(mcp === undefined ? {} : { mcp }),
+        });
+      }
+      if (command.type === "remove_repo") return removeRepo(repoOptions(home), command.repoId);
+      let mcp: RepoMcpChoice | undefined;
+      if (command.startMcpServers !== undefined || command.approveMcpServers !== undefined) {
+        const loaded = await loadRepos({ tokamaHome: home });
+        const current = loaded.ok ? loaded.value.find((repo) => repo.id === command.repoId) : undefined;
+        // A repo that is gone, or a repos.yaml with problems, is refused by updateRepo in plain words.
+        if (current !== undefined) {
+          const next = nextRepoMcp(current.mcpServers, await readRepoMcp(repoMcpReader, current.path, mcpSignal()), { start: command.startMcpServers, approve: command.approveMcpServers });
+          if (next === "not_started") return err({ code: "invalid_request", message: "Start the repo's MCP servers before you approve one of them." });
+          mcp = next;
+        }
+      }
+      return updateRepo(repoOptions(home), { repoId: command.repoId, baseBranch: command.baseBranch, checks: command.checks, ...(command.setup === undefined ? {} : { setup: command.setup }), ...(mcp === undefined ? {} : { mcp }) });
+    });
     repoChanges = change.catch(() => undefined);
     const result = await change;
     if (!result.ok) return { ok: false, error: result.error };
@@ -978,7 +1005,9 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         const suggested = await suggestRepo(repoOptions(options.home), query.path);
         if (!suggested.ok) return { ok: false, error: suggested.error };
         const { path, displayPath, gitRepo, hasCommits, branch, id, checks, checksFrom, setup, setupFrom, defaultBranch, branches, moreBranches, fallbackCheck, fallbackFromPackage, firstCommit, problem, warning } = suggested.value;
-        return { ok: true, data: { path, displayPath, gitRepo, hasCommits, branch: branch ?? null, id: id ?? null, checks: [...checks], checksFrom: [...checksFrom], setup: setup ?? null, setupFrom: setupFrom ?? null, defaultBranch: defaultBranch ?? null, branches: branches.map((entry) => ({ ...entry })), moreBranches, fallbackCheck: fallbackCheck ?? null, fallbackFromPackage, firstCommit: firstCommit === undefined ? null : { files: firstCommit.files, bytes: firstCommit.bytes, sample: firstCommit.sample.map((file) => ({ ...file })), more: [...firstCommit.more], addsGitignore: firstCommit.addsGitignore, leftOut: firstCommit.leftOut.map((entry) => ({ ...entry })), refusal: firstCommit.refusal ?? null }, problem: problem ?? null, ...(warning === undefined ? {} : { warning }) } satisfies SuggestRepoResult };
+        // Nothing is approved before the repo is added: the servers are listed, with the switch off.
+        const mcpServers = repoMcpAnswer(gitRepo && hasCommits ? await readRepoMcp(repoMcpReader, path, mcpSignal()) : NO_REPO_MCP, undefined);
+        return { ok: true, data: { mcpServers, path, displayPath, gitRepo, hasCommits, branch: branch ?? null, id: id ?? null, checks: [...checks], checksFrom: [...checksFrom], setup: setup ?? null, setupFrom: setupFrom ?? null, defaultBranch: defaultBranch ?? null, branches: branches.map((entry) => ({ ...entry })), moreBranches, fallbackCheck: fallbackCheck ?? null, fallbackFromPackage, firstCommit: firstCommit === undefined ? null : { files: firstCommit.files, bytes: firstCommit.bytes, sample: firstCommit.sample.map((file) => ({ ...file })), more: [...firstCommit.more], addsGitignore: firstCommit.addsGitignore, leftOut: firstCommit.leftOut.map((entry) => ({ ...entry })), refusal: firstCommit.refusal ?? null }, problem: problem ?? null, ...(warning === undefined ? {} : { warning }) } satisfies SuggestRepoResult };
       }
       case "repo_branches": {
         // A sample repo has no folder: its base branch is the only choice.
@@ -991,6 +1020,16 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         if (!found.ok) return { ok: false, error: found.error };
         const { defaultBranch, branches, more } = found.value;
         return { ok: true, data: { defaultBranch: defaultBranch ?? null, branches: branches.map((entry) => ({ ...entry })), moreBranches: more } satisfies RepoBranchesResult };
+      }
+      case "repo_mcp_servers": {
+        // A sample repo has no folder, so it defines no server.
+        if (sample?.setup.repos.some((repo) => repo.id === query.repoId) === true) return { ok: true, data: repoMcpAnswer(NO_REPO_MCP, undefined) satisfies RepoMcpServersResult };
+        if (options.home === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine has no Tokama home folder for repos.yaml" } };
+        const loaded = await loadRepos({ tokamaHome: options.home });
+        if (!loaded.ok) return { ok: false, error: { code: "invalid_config", message: `repos.yaml has problems; fix them first. ${loaded.error.problems.map(formatProblem).join("; ")}` } };
+        const repo = loaded.value.find((entry) => entry.id === query.repoId);
+        if (repo === undefined) return { ok: false, error: { code: "not_found", message: `No repo has the id '${query.repoId}'.` } };
+        return { ok: true, data: repoMcpAnswer(await readRepoMcp(repoMcpReader, repo.path, mcpSignal()), repo.mcpServers) satisfies RepoMcpServersResult };
       }
       case "agents_list":
         if (options.home === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine has no Tokama home folder for agents" } };

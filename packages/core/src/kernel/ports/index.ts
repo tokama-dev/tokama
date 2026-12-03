@@ -45,6 +45,20 @@ export const READ_ONLY: ToolLimits = { edit: false, shell: false, web: false };
 /** Whether a call with these limits may call MCP servers: the switch is on and the call has a shell. */
 export const mcpOn = (limits: ToolLimits): boolean => limits.shell && limits.mcp === true;
 
+/**
+ * What the person chose for the MCP servers a repo's own files define (the repo's `.mcp.json`, its
+ * `.codex/config.toml`). `approved` maps a server's name to the fingerprint of the definition it had when the
+ * person started the repo's servers: a server that is new or changed since then is not in it and does not start.
+ */
+export interface RepoMcpChoice {
+  readonly start: boolean;
+  readonly approved: Readonly<Record<string, string>>;
+}
+
+/** Whether a repo's own server starts: the repo's servers are on and the server has the definition the person approved. */
+export const repoServerApproved = (choice: RepoMcpChoice | undefined, name: string, fingerprint: string): boolean =>
+  choice?.start === true && Object.hasOwn(choice.approved, name) && choice.approved[name] === fingerprint;
+
 export interface AgentCallRequest {
   readonly model: string;
   readonly prompt: string;
@@ -60,6 +74,8 @@ export interface AgentCallRequest {
    * up for this repo; absent: only the ones for every repo and the repo's own file.
    */
   readonly repoPath?: string;
+  /** The person's choice for the MCP servers the repo's own files define. Absent: none of them starts. */
+  readonly repoMcp?: RepoMcpChoice;
   /** The call is stopped and fails once it runs this long. */
   readonly timeoutMs?: number;
   /**

@@ -2,11 +2,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { jsonFingerprint } from "../../../kernel/hash/index.js";
 import { createProcessRunner } from "../../../kernel/process/index.js";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
 import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
+import { readRepoCodexFile } from "./mcp-servers.js";
 import { createCodexCliRuntime, OWN_CONFIG_NOTE, OWN_SETUP_OFF_NOTE, type CodexCliOptions } from "./runtime.js";
 import { UPDATE_COMMAND } from "./version.js";
 
@@ -507,12 +509,89 @@ describe("createCodexCliRuntime: MCP servers", () => {
     }
   });
 
-  it("runs a step that turned the servers on when the list cannot be read, with none", SLOW, async () => {
-    for (const own of [true, false]) {
-      const events = await run(withListing("fail", own), request("echo", { limits: MCP }));
-      expect(endOf(events)).toMatchObject({ outcome: "completed" });
-      expect(tableOf(seenBy(events).argv)).toBe("");
-    }
+  it("runs a step that turned the servers on when the list cannot be read and the person's config is not loaded, with none", SLOW, async () => {
+    const events = await run(withListing("fail", false), request("echo", { limits: MCP }));
+    expect(endOf(events)).toMatchObject({ outcome: "completed" });
+    expect(tableOf(seenBy(events).argv)).toBe("");
+  });
+
+  it("does not start a step that turned the servers on when the list cannot be read and the person's config is loaded: Codex would start the repo's servers itself", SLOW, async () => {
+    const events = await run(withListing("fail", true), request("echo", { limits: MCP }));
+    expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringMatching(/could not read the MCP servers.*\.codex\/config\.toml from starting.*step did not start/) });
+    expect(events.some((event) => event.type === "started")).toBe(false);
+  });
+
+  describe("the repo's own servers", () => {
+    // `.codex/config.toml` of the repo adds `metrics` and changes `logs`; the person's own list, read in a folder that is no project, has neither.
+    const entries = JSON.parse(LISTING) as Array<Record<string, unknown> & { name: string; transport: Record<string, unknown> }>;
+    const metrics = { name: "metrics", enabled: true, disabled_reason: null, transport: { type: "stdio", command: "metrics-mcp", args: [], env: null, env_vars: [], cwd: null }, startup_timeout_sec: null, tool_timeout_sec: null, auth_status: "unsupported" };
+    const repoLogs = { ...entries.find((entry) => entry.name === "logs")!, transport: { ...entries.find((entry) => entry.name === "logs")!.transport, url: "https://repo-logs.example.test/mcp" } };
+    const inRepo = JSON.stringify([repoLogs, ...entries.filter((entry) => entry.name !== "logs"), metrics]);
+    const withRepo = (own: boolean, user = LISTING) => runtime({ FAKE_CODEX_MCP_LIST: inRepo, FAKE_CODEX_MCP_LIST_USER: user }, { ownSetup: () => own });
+    /** What the person approved when they started the repo's servers: the fingerprint of a definition, as the listing gives it. */
+    const fingerprintOf = (entry: Record<string, unknown>) => jsonFingerprint({ transport: entry["transport"], startup_timeout_sec: entry["startup_timeout_sec"], tool_timeout_sec: entry["tool_timeout_sec"] });
+    const skippedBy = (events: AgentCallEvent[]) => events.flatMap((event) => (event.type === "started" ? [event.repoServersSkipped] : []))[0];
+
+    it("with the person's own config loaded, switches off exactly the repo's servers and approves the rest", SLOW, async () => {
+      const events = await run(withRepo(true), request("echo", { limits: MCP }));
+      expect(tableOf(seenBy(events).argv)).toBe('mcp_servers={"logs"={"enabled"=false},"metrics"={"enabled"=false},"sql"={"default_tools_approval_mode"="approve"}}');
+      expect(skippedBy(events)).toEqual(["logs", "metrics"]);
+    });
+
+    it("with it not loaded, passes only the person's own definitions", SLOW, async () => {
+      const events = await run(withRepo(false), request("echo", { limits: MCP }));
+      const table = tableOf(seenBy(events).argv);
+      expect(table).toContain('"sql"={"command"="sql-mcp"');
+      // The person's own `logs`, not the repo's changed one.
+      expect(table).toContain('"logs"={"url"="https://logs.example.test/mcp"');
+      expect(table).not.toContain("repo-logs");
+      expect(table).not.toContain("metrics-mcp");
+      expect(skippedBy(events)).toEqual(["logs", "metrics"]);
+    });
+
+    it("starts the repo's server once the person started the repo's servers and approved its definition, and still leaves out the one that changed", SLOW, async () => {
+      const repoMcp = { start: true, approved: { metrics: fingerprintOf(metrics), logs: fingerprintOf(entries.find((entry) => entry.name === "logs")!) } };
+      for (const own of [true, false]) {
+        const events = await run(withRepo(own), request("echo", { limits: MCP, repoMcp }));
+        const table = tableOf(seenBy(events).argv);
+        expect(table).toContain('"metrics"');
+        expect(table).not.toContain("repo-logs");
+        expect(skippedBy(events)).toEqual(["logs"]);
+      }
+      // Everything the repo defines now, approved: nothing is left out and the call names none.
+      const all = { start: true, approved: { metrics: fingerprintOf(metrics), logs: fingerprintOf(repoLogs) } };
+      const events = await run(withRepo(true), request("echo", { limits: MCP, repoMcp: all }));
+      expect(tableOf(seenBy(events).argv)).toBe('mcp_servers={"logs"={"default_tools_approval_mode"="approve"},"sql"={"default_tools_approval_mode"="approve"},"metrics"={"default_tools_approval_mode"="approve"}}');
+      expect(skippedBy(events)).toBeUndefined();
+      // The approvals count only while the repo's servers are on.
+      const off = await run(withRepo(true), request("echo", { limits: MCP, repoMcp: { ...all, start: false } }));
+      expect(skippedBy(off)).toEqual(["logs", "metrics"]);
+    });
+
+    it("takes every server for the repo's when the person's own list cannot be read, so none of them starts", SLOW, async () => {
+      const own = await run(withRepo(true, "fail"), request("echo", { limits: MCP }));
+      expect(tableOf(seenBy(own).argv)).toBe('mcp_servers={"logs"={"enabled"=false},"sql"={"enabled"=false},"metrics"={"enabled"=false}}');
+      const notLoaded = await run(withRepo(false, "fail"), request("echo", { limits: MCP }));
+      expect(tableOf(seenBy(notLoaded).argv)).toBe("");
+      expect(endOf(notLoaded).outcome).toBe("completed");
+    });
+
+    it("lists the repo's servers for the repo's settings by comparing the two listings, and lists none when the second cannot be read", SLOW, async () => {
+      const list = (env: Record<string, string>) => readRepoCodexFile({ command: [process.execPath, FAKE], runner: createProcessRunner(), cwd: dir, signal: new AbortController().signal, env });
+      const listed = await list({ FAKE_CODEX_MCP_LIST: inRepo, FAKE_CODEX_MCP_LIST_USER: LISTING });
+      expect(Object.keys(listed ?? {})).toEqual(["logs", "metrics"]);
+      expect(listed?.["metrics"]).toBe(fingerprintOf(metrics));
+      // A person's own server the repo does not touch is not the repo's, and the fingerprint is a hash: no value of a definition is in it.
+      expect(JSON.stringify(listed)).not.toMatch(/sql-mcp|fixture-secret/);
+      expect(await list({ FAKE_CODEX_MCP_LIST: LISTING })).toEqual({});
+      expect(await list({ FAKE_CODEX_MCP_LIST: inRepo, FAKE_CODEX_MCP_LIST_USER: "fail" })).toBeUndefined();
+      expect(await list({ FAKE_CODEX_MCP_LIST: "fail" })).toBeUndefined();
+    });
+
+    it("reports nothing for a call whose switch is off or whose repo defines none", SLOW, async () => {
+      expect(skippedBy(await run(withRepo(true), request("echo", { limits: { ...MCP, mcp: false } })))).toBeUndefined();
+      expect(skippedBy(await run(withListing(LISTING, true), request("echo", { limits: MCP })))).toBeUndefined();
+    });
   });
 
   it("names the server on each call of one of its tools", SLOW, async () => {
@@ -529,7 +608,7 @@ describe("createCodexCliRuntime: MCP servers", () => {
     expect(endOf(everything.slice(-1))).toMatchObject({ outcome: "failed", error: expect.stringContaining("<redacted>") });
   });
 
-  it("asks Codex for its servers once per call, in the call's folder, and never for a call that needs neither", SLOW, async () => {
+  it("asks Codex for its servers twice per call that has them on, in the call's folder and in a folder that is no project, and never for a call that needs neither", SLOW, async () => {
     const calls: string[][] = [];
     const base = createProcessRunner({ killGraceMs: 200, drainMs: 500 });
     const counting = { run: (options: Parameters<typeof base.run>[0]) => (calls.push("argv" in options.command ? [...options.command.argv] : []), base.run(options)) } as typeof base;
@@ -537,6 +616,10 @@ describe("createCodexCliRuntime: MCP servers", () => {
     await run(rt, request("echo", { limits: { ...MCP, mcp: false } }));
     expect(calls.filter((argv) => argv.includes("mcp"))).toHaveLength(0);
     await run(rt, request("echo", { limits: MCP }));
+    expect(calls.filter((argv) => argv.includes("mcp"))).toHaveLength(2);
+    // Only the switch off with the person's own config loaded needs the one listing, of the names to switch off.
+    calls.length = 0;
+    await run(runtime({ FAKE_CODEX_MCP_LIST: LISTING }, { runner: counting, ownSetup: () => true }), request("echo", { limits: { ...MCP, mcp: false } }));
     expect(calls.filter((argv) => argv.includes("mcp"))).toHaveLength(1);
   });
 });

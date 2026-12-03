@@ -91,7 +91,9 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       }
       const command = start.command;
       // The servers of an agent with a shell whose MCP switch is on, in a file of this call that goes when the call ends.
-      const mcp = mcpOn(limits) && request.plain !== true && options.runDir !== undefined ? writeMcpConfig(options.runDir, await readMcpServers({ globalFile: globalFile({ ...options.extraEnv?.(), ...options.env }), cwd: request.cwd, repoPath: request.repoPath })) : undefined;
+      const read = mcpOn(limits) && request.plain !== true && options.runDir !== undefined ? await readMcpServers({ globalFile: globalFile({ ...options.extraEnv?.(), ...options.env }), cwd: request.cwd, repoPath: request.repoPath, repoMcp: request.repoMcp }) : undefined;
+      const mcp = read === undefined || options.runDir === undefined ? undefined : writeMcpConfig(options.runDir, read.servers);
+      const repoServersSkipped = read?.skipped ?? [];
       const args = buildArgs(request, { ...(customHome !== undefined && { tokamaHome: customHome }), closedDirs, ownSetup, ...(mcp !== undefined && { mcp: { configFile: mcp.path, servers: mcp.servers } }) });
       if (!args.ok) {
         mcp?.remove();
@@ -132,7 +134,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
           sweepOrphans: true,
           timeoutMs,
           signal: AbortSignal.any([signal, stop.signal]),
-          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, access: { shell: limits.shell, web: limits.web }, ...(passed.length > 0 && { envNames: passed }) }),
+          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, access: { shell: limits.shell, web: limits.web }, ...(passed.length > 0 && { envNames: passed }), ...(repoServersSkipped.length > 0 && { repoServersSkipped: [...repoServersSkipped] }) }),
           stdout: { onLine },
           stderr: {
             onLine: (line) => {

@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { hmacSha256Hex, sha256Hex } from "./index.js";
+import { hmacSha256Hex, jsonFingerprint, sha256Hex } from "./index.js";
+
+describe("jsonFingerprint", () => {
+  it("is the SHA-256 of the JSON written with sorted keys", () => {
+    expect(jsonFingerprint({ b: 1, a: [true, null, "x"] })).toBe(sha256Hex('{"a":[true,null,"x"],"b":1}'));
+  });
+
+  it("ignores the order of keys at every depth, not the order of a list", () => {
+    expect(jsonFingerprint({ command: "sql", env: { B: "2", A: "1" } })).toBe(jsonFingerprint({ env: { A: "1", B: "2" }, command: "sql" }));
+    expect(jsonFingerprint({ args: ["a", "b"] })).not.toBe(jsonFingerprint({ args: ["b", "a"] }));
+  });
+
+  it("changes with any value", () => {
+    expect(jsonFingerprint({ command: "sql" })).not.toBe(jsonFingerprint({ command: "sql2" }));
+  });
+});
 
 // Expected values from `shasum -a 256`, not from this code.
 describe("sha256Hex", () => {

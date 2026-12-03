@@ -1,7 +1,7 @@
 // What one AI CLI (Claude Code, Codex CLI, ...) gives the engine, as one object. The engine lists
 // the adapters it was built with and loops over them; it never looks a CLI up by name.
 import type { ProcessRunner } from "../process/index.js";
-import { type AiCliId, AiCliIdSchema, type AiCliModel, type AiCliTiers, type CliHealth, type PlanReading, type TokenUsage } from "../schemas/index.js";
+import { type AiCliId, AiCliIdSchema, type AiCliModel, type AiCliTiers, type CliHealth, type PlanReading, type RepoMcpFile, type TokenUsage } from "../schemas/index.js";
 import type { Result } from "../result/index.js";
 import type { AgentRuntime } from "./index.js";
 
@@ -72,6 +72,12 @@ export interface LogScanResult {
 /** Reads every session log under the root from where its last read ended. */
 export type LogScanFn = (options: LogScanOptions) => Promise<LogScanResult>;
 
+/** The servers one CLI finds in the files of a repo. `servers` maps each name to the fingerprint of its definition. */
+export interface RepoMcpListing {
+  readonly file: RepoMcpFile;
+  readonly servers: Readonly<Record<string, string>>;
+}
+
 export interface AiCliAdapter {
   readonly kind: "ai-cli";
   readonly id: AiCliId;
@@ -110,6 +116,12 @@ export interface AiCliAdapter {
      */
     runDir?: string;
   }): AgentRuntime;
+  /**
+   * The MCP servers a repo's own files define for this CLI, without starting one: names and the fingerprints of
+   * their definitions. Read from the repo's main checkout. Undefined when this CLI reads no such file of the repo,
+   * or the CLI cannot be asked (not installed, its listing failed). Never throws.
+   */
+  repoMcpServers?(options: { repoPath: string; runner: ProcessRunner; env?: Readonly<Record<string, string>>; signal: AbortSignal }): Promise<RepoMcpListing | undefined>;
   /** Installed and logged in, read-only. `signal` ends a check that is still running, which then cleans up after itself. A stopped check reports the CLI as not answering (`timedOut: true`), never as missing or logged out. */
   status(options: { runner: ProcessRunner; timeoutMs: number; signal?: AbortSignal }): Promise<CliHealth>;
   launch(): AiCliLaunch;

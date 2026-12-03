@@ -10,7 +10,7 @@ import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage }
 import { scrubValues } from "../../../kernel/text/index.js";
 import { buildArgs, type CodexArgsOptions, DEFAULT_TOKAMA_HOME } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
-import { hideSecrets, readCodexMcpServers } from "./mcp-servers.js";
+import { hideSecrets, readCodexMcpServers, readUserCodexMcpServers, splitRepoServers } from "./mcp-servers.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { checkCodexSandbox } from "./support.js";
 import { readCodexVersion, UPDATE_COMMAND, versionProblem } from "./version.js";
@@ -42,6 +42,7 @@ export interface CodexCliOptions {
 }
 
 const MCP_OFF_UNREADABLE = "Tokama could not read the MCP servers of your Codex CLI setup, so it could not switch them off for this agent, and the step did not start. Check that `codex mcp list --json` works, or turn off 'Bring my Codex CLI setup' in Settings › AI CLIs.";
+const MCP_REPO_UNREADABLE = "Tokama could not read the MCP servers of your Codex CLI setup, so it could not keep the servers of the repo's own .codex/config.toml from starting, and the step did not start. Check that `codex mcp list --json` works, or turn off 'Bring my Codex CLI setup' in Settings › AI CLIs.";
 const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const STDERR_LINES = 20;
 const ERROR_CHARS = 1_000;
@@ -146,6 +147,8 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       // The servers the call is given, and the values of their definitions that go in the process's environment.
       let given: ReadonlySet<string> = new Set();
       let secretEnv: Readonly<Record<string, string>> = {};
+      // The servers of the repo's own `.codex/config.toml` that the call is not given: the person did not start them for the repo, or they changed since.
+      let repoServersSkipped: readonly string[] = [];
       if (mcpOn || ownSetup) {
         const known = await readCodexMcpServers({ command, runner, cwd: request.cwd, env: { ...extra, ...options.env }, signal });
         if (signal.aborted) {
@@ -155,19 +158,29 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         if (known !== undefined) {
           secrets = known.secrets;
           if (!mcpOn) mcp = { servers: {}, approve: [], disable: known.names, hide: [] };
-          else if (ownSetup) {
-            // Codex has the definitions: only the approval is passed, so the person's tool limits stay and no value is in the argument list.
-            mcp = { servers: {}, approve: known.enabled, disable: [], hide: [] };
-            given = new Set(known.enabled);
-          } else {
-            const hidden = hideSecrets(known.servers, new Set(Object.keys({ ...extra, ...options.env })));
-            mcp = { servers: hidden.servers, approve: [], disable: [], hide: Object.keys(hidden.env) };
-            secretEnv = hidden.env;
-            given = new Set(Object.keys(hidden.servers));
+          else {
+            // Only a second listing, in a folder that is no project, tells the repo's servers from the person's own.
+            const user = await readUserCodexMcpServers({ command, runner, env: { ...extra, ...options.env }, signal });
+            if (signal.aborted) {
+              yield aborted;
+              return;
+            }
+            const split = splitRepoServers(known, user, request.repoMcp);
+            repoServersSkipped = split.skipped;
+            if (ownSetup) {
+              // Codex has the definitions: only the approval is passed, so the person's tool limits stay and no value is in the argument list.
+              mcp = { servers: {}, approve: split.enabled, disable: split.skipped, hide: [] };
+              given = new Set(split.enabled);
+            } else {
+              const hidden = hideSecrets(split.servers, new Set(Object.keys({ ...extra, ...options.env })));
+              mcp = { servers: hidden.servers, approve: [], disable: [], hide: Object.keys(hidden.env) };
+              secretEnv = hidden.env;
+              given = new Set(Object.keys(hidden.servers));
+            }
           }
-        } else if (!mcpOn) {
-          // Without the names, the servers of the person's own config cannot be switched off, and the switch says none.
-          yield refused(MCP_OFF_UNREADABLE);
+        } else if (!mcpOn || ownSetup) {
+          // Without the names, the servers of the person's own config cannot be switched off, and the switch says none. Nor can the repo's: Codex would start them.
+          yield refused(mcpOn ? MCP_REPO_UNREADABLE : MCP_OFF_UNREADABLE);
           return;
         }
       }
@@ -232,7 +245,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
           onSpawn: (spawned) => {
             pid = spawned;
             // Codex cannot take its shell away: with the shell off the agent still runs with it on.
-            events.push({ type: "started", pid: spawned, ownSetup, access: { shell: true, web: limits.web, ...(!limits.shell && !plain && { shellForcedOn: true as const }) }, ...(extraNames.length > 0 && { envNames: extraNames }) });
+            events.push({ type: "started", pid: spawned, ownSetup, access: { shell: true, web: limits.web, ...(!limits.shell && !plain && { shellForcedOn: true as const }) }, ...(extraNames.length > 0 && { envNames: extraNames }), ...(repoServersSkipped.length > 0 && { repoServersSkipped: [...repoServersSkipped] }) });
             // An abort that came while the process started.
             if (signal.aborted) stopTree("abort");
           },

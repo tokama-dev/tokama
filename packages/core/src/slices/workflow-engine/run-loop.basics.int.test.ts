@@ -250,6 +250,31 @@ describe("run loop: done_when", () => {
     expect(item(await start(silent, workflow([{ id: "build" }]))).calls?.[0]).not.toHaveProperty("ownSetup");
   });
 
+  it("records on each attempt the repo's MCP servers its call left out, by name; a retry names them again on its own attempt and the first is not doubled", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits(FIXED)], { repoServersSkipped: ["sql", "logs"] }));
+    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve", maxAttempts: 2 }]));
+    await answer(loop, id, "request_changes");
+    const attempts = item(id).steps[0]!.attempts;
+    expect(attempts).toHaveLength(2);
+    expect(attempts.map((attempt) => attempt.repoServersSkipped)).toEqual([["sql", "logs"], ["sql", "logs"]]);
+    // The same names in every attempt: the item as a whole left out two servers.
+    expect(new Set(attempts.flatMap((attempt) => attempt.repoServersSkipped ?? [])).size).toBe(2);
+    const silent = engine(fakeRuntime([edits(FIXED)]));
+    expect(item(await start(silent, workflow([{ id: "build" }]))).steps[0]?.attempts[0]).not.toHaveProperty("repoServersSkipped");
+  });
+
+  it("passes the repo's choice for its MCP servers to every call; absent when the repo has none", SLOW, async () => {
+    const approved = { sql: "a".repeat(64) };
+    setRepo({ ...repo, mcpServers: { start: true, approved } });
+    const runtime = fakeRuntime([edits(FIXED)]);
+    await start(engine(runtime), workflow([{ id: "build" }]));
+    expect(runtime.calls[0]?.request.repoMcp).toEqual({ start: true, approved });
+    setRepo({ id: repo.id, path: repo.path, baseBranch: repo.baseBranch, worktreeFolder: repo.worktreeFolder, checks: repo.checks });
+    const plain = fakeRuntime([edits(FIXED)]);
+    await start(engine(plain), workflow([{ id: "build" }]));
+    expect(plain.calls[0]?.request).not.toHaveProperty("repoMcp");
+  });
+
   it("records what the agent ran with on the attempt as soon as its process starts, with the AI tool and model it was given; none when the runtime does not say", SLOW, async () => {
     let running!: () => void;
     const underWay = new Promise<void>((resolve) => (running = resolve));

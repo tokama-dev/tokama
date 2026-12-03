@@ -1891,6 +1891,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         role: sent.system,
         cwd: callFolder,
         repoPath: ctx.repo.path,
+        ...(ctx.repo.mcpServers !== undefined && { repoMcp: ctx.repo.mcpServers }),
         limits,
         timeoutMs: guard.timeoutMs,
         ...(resume !== undefined && { resume }),
@@ -1912,6 +1913,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           // Written at once: a restart matches the process by this start time.
           if (event.type === "started") ownSetup = event.ownSetup;
           if (event.type === "started" && event.envNames !== undefined) passedEnvAttempts.set(cutKey(item.id, stepId, attempt), event.envNames);
+          // Names of the repo's own MCP servers this call was not given: kept on the attempt, so the item says what it ran without.
+          if (event.type === "started" && event.repoServersSkipped !== undefined) append(item.id, [{ type: "repo_servers_skipped", stepId, attempt, servers: event.repoServersSkipped }]);
           if (event.type === "started" && event.pid >= 2) {
             // What the agent ran with is kept here, at the start, so a running step shows it too; the agent's file may change before the call ends.
             const launch = event.access === undefined ? undefined : { cliId: agent.cliId, model: agent.model, ...event.access, ...(runtime.resumes === true && { resumes: true as const }) };

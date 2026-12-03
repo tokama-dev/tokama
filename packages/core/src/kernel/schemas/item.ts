@@ -2,7 +2,7 @@
 // item's schema version covers them.
 import { z } from "zod";
 import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, DecisionIdSchema, EpochMsSchema, ItemIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
-import { AgentCallErrorKindSchema, CallAccessSchema, MAX_SERVER_NAME } from "./usage.js";
+import { AgentCallErrorKindSchema, CallAccessSchema, MAX_SERVER_NAME, MAX_SKIPPED_SERVERS } from "./usage.js";
 
 /** The board column a step counts as. */
 export const StageSchema = z.enum(["queued", "working", "verifying", "review", "done"]);
@@ -458,6 +458,8 @@ export const AttemptSummarySchema = z.strictObject({
   ran: RanSchema.optional(),
   /** The MCP servers the attempt's agent called, by name only, in the order of their first call; absent when it called none. It grows while the attempt runs. */
   servers: z.array(z.string().min(1).max(MAX_SERVER_NAME)).max(MAX_USED_SERVERS).optional(),
+  /** The names of the MCP servers the repo's own files define that the attempt's agent was not given, because the person did not start them for the repo or they changed since; absent when none were left out. */
+  repoServersSkipped: z.array(z.string().min(1).max(MAX_SERVER_NAME)).max(MAX_SKIPPED_SERVERS).optional(),
   /** Whether the attempt's agent loaded the person's own setup; absent when its call was not recorded or did not say. */
   ownSetup: z.boolean().optional(),
   checks: z.array(z.strictObject({ command: z.string().min(1).max(500), passed: z.boolean(), exitCode: z.int().nullable() })).max(20),

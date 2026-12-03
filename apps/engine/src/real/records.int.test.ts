@@ -246,6 +246,23 @@ describe("toItemRecord", () => {
     expect(parseItemRecord(record).ok).toBe(true);
   });
 
+  it("sends the names of the repo's MCP servers an attempt's call left out, and nothing for an attempt that left none out", () => {
+    const record = toItemRecord(
+      append(created(), [
+        { type: "step_started", stepId: FIX },
+        { type: "attempt_started", stepId: FIX, attempt: 1 },
+        { type: "repo_servers_skipped", stepId: FIX, attempt: 1, servers: ["sql", "logs"] },
+        { type: "attempt_ended", stepId: FIX, attempt: 1, result: "failed" },
+        { type: "attempt_started", stepId: FIX, attempt: 2 },
+        { type: "attempt_ended", stepId: FIX, attempt: 2, result: "passed" },
+      ]),
+    )!;
+    const [one, two] = record.steps[0]!.attempts!;
+    expect(one?.repoServersSkipped).toEqual(["sql", "logs"]);
+    expect(two).not.toHaveProperty("repoServersSkipped");
+    expect(parseItemRecord(record).ok).toBe(true);
+  });
+
   it("sends the model the tool reported for the attempt's call: the one with most tokens; an attempt whose call reported none sends none", () => {
     const tokens = (n: number) => ({ input: n, output: 0, cacheRead: 0, cacheWrite: 0 });
     const usage = (attempt: number, models?: Record<string, ReturnType<typeof tokens>>) => ({
