@@ -4,12 +4,15 @@
 // never change them.
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
-import { AiCliIdSchema, CheckTrialIdSchema, EpochMsSchema, type HelperId, HelperIdSchema, HelperRunIdSchema, HostIdSchema } from "./ids.js";
+import { AiCliIdSchema, CheckTrialIdSchema, EpochMsSchema, type HelperId, HelperIdSchema, HelperRunIdSchema, HostIdSchema, RepoIdSchema } from "./ids.js";
 import { AgentCallUsageSchema, TokenUsageSchema } from "./usage.js";
 
-/** What each helper takes in, by helper id. */
+/**
+ * What each helper takes in, by helper id. suggest-checks reads a folder: a full path (a folder
+ * not added yet), or the id of a configured repo, whose folder only the engine knows in full.
+ */
 export const HelperInputSchemas = {
-  "suggest-checks": z.strictObject({ path: folderPath }),
+  "suggest-checks": z.union([z.strictObject({ path: folderPath }), z.strictObject({ repoId: RepoIdSchema })]),
 } as const satisfies Record<HelperId, z.ZodType>;
 
 /**

@@ -189,6 +189,7 @@ export function RepoDialog({ bridge, path, repo, onClose, onSetUp, onPickAnother
   const helpers = useChecksHelpers({
     bridge,
     path: editing ? repo.path : suggestion?.path,
+    repoId,
     baseBranch,
     checks,
     setup,
