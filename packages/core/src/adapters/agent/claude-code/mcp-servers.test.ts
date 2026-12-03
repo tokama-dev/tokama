@@ -25,7 +25,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 const stdio = (command: string, env?: Record<string, string>) => ({ type: "stdio", command, args: ["--read-only"], ...(env !== undefined && { env }) });
 const writeGlobal = (value: unknown) => writeFileSync(globalFile, JSON.stringify(value));
 /** The choice of a person who started the repo's servers with these definitions in `.mcp.json`. */
-const startedWith = (definitions: Record<string, unknown>): RepoMcpChoice => ({ start: true, approved: Object.fromEntries(Object.entries(definitions).map(([name, definition]) => [name, jsonFingerprint(definition)])) });
+const startedWith = (definitions: Record<string, unknown>): RepoMcpChoice => ({ start: true, approved: Object.fromEntries(Object.entries(definitions).map(([name, definition]) => [name, jsonFingerprint(definition)!])) });
 const writeRepoFile = (folder: string, definitions: Record<string, unknown>) => writeFileSync(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: definitions }));
 /** The servers of the call, by name. */
 const serversOf = async (sources: McpSources) => (await read(sources)).servers;
@@ -62,6 +62,16 @@ describe("readMcpServers", () => {
     // A reordered definition is the same definition.
     writeFileSync(join(worktree, ".mcp.json"), '{"mcpServers":{"tickets":{"args":["--read-only"],"command":"tickets-mcp","type":"stdio"}}}');
     expect(Object.keys((await read({ globalFile, cwd: worktree, repoPath: repo, repoMcp: startedWith(approved) })).servers)).toEqual(["tickets"]);
+  });
+
+  it("leaves out and names a definition nested too deep to fingerprint, and never throws, also for the repo's settings", async () => {
+    const deep = "[".repeat(5000) + "]".repeat(5000);
+    writeFileSync(join(worktree, ".mcp.json"), `{"mcpServers":{"deep":{"command":"x","args":${deep}},"tickets":{"command":"tickets-mcp"}}}`);
+    writeFileSync(join(repo, ".mcp.json"), readFileSync(join(worktree, ".mcp.json")));
+    const found = await read({ globalFile, cwd: worktree, repoPath: repo, repoMcp: { start: true, approved: { tickets: jsonFingerprint({ command: "tickets-mcp" })! } } });
+    expect(Object.keys(found.servers)).toEqual(["tickets"]);
+    expect(found.skipped).toEqual(["deep"]);
+    expect(await readRepoMcpFile(repo)).toEqual({ tickets: jsonFingerprint({ command: "tickets-mcp" }) });
   });
 
   it("lets the local scope win over the repo's file, and that over the user scope, as the CLI does", async () => {

@@ -65,6 +65,14 @@ describe("readRepoMcp", () => {
     expect(result.servers).toEqual({ sql: "a".repeat(64) });
   });
 
+  it("keeps a server named `__proto__` like any other, so it can be shown and approved", async () => {
+    const listed = Object.assign(Object.create(null) as Record<string, string>, { ["__proto__"]: "a".repeat(64) });
+    const result = await read([adapter(".codex/config.toml", listed)]);
+    expect(Object.keys(result.servers)).toEqual(["__proto__"]);
+    expect(result.servers["__proto__"]).toBe("a".repeat(64));
+    expect(Object.keys((nextRepoMcp(undefined, result, { start: true }) as { approved: object }).approved)).toEqual(["__proto__"]);
+  });
+
   it("finds nothing for no adapter", async () => {
     expect(await read([])).toEqual({ files: [], servers: {} });
   });

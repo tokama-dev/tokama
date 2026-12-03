@@ -537,13 +537,13 @@ describe("Claude Code runtime", SLOW, () => {
       writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { metrics, reports: { type: "stdio", command: "reports-mcp" } } }));
       const skippedBy = (events: AgentCallEvent[]) => events.flatMap((event) => (event.type === "started" ? [event.repoServersSkipped] : []))[0];
       // Absent and off give the same: the person's own servers, and none of the repo's.
-      for (const repoMcp of [undefined, { start: false, approved: { metrics: jsonFingerprint(metrics) } }]) {
+      for (const repoMcp of [undefined, { start: false, approved: { metrics: jsonFingerprint(metrics)! } }]) {
         const events = await collect(withMcp().launch(request("mcp-file", { limits: MCP, repoPath: dir, ...(repoMcp !== undefined && { repoMcp }) }), new AbortController().signal));
         expect(fileOf(events).servers.sort()).toEqual(["logs", "sql", "tickets"]);
         expect(skippedBy(events)).toEqual(["metrics", "reports"]);
       }
       // Started, with `metrics` approved as it is: it starts, and `reports` (not approved) is still named.
-      const started = await collect(withMcp().launch(request("mcp-file", { limits: MCP, repoPath: dir, repoMcp: { start: true, approved: { metrics: jsonFingerprint(metrics) } } }), new AbortController().signal));
+      const started = await collect(withMcp().launch(request("mcp-file", { limits: MCP, repoPath: dir, repoMcp: { start: true, approved: { metrics: jsonFingerprint(metrics)! } } }), new AbortController().signal));
       expect(fileOf(started).servers.sort()).toEqual(["logs", "metrics", "sql", "tickets"]);
       expect(skippedBy(started)).toEqual(["reports"]);
       // A call that gets no repo server names none.

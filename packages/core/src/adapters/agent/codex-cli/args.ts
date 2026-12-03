@@ -2,7 +2,7 @@ import { isAbsolute } from "node:path";
 import { READ_ONLY, type AgentCallRequest } from "../../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../../kernel/result/index.js";
 import { NO_DAEMON, NO_DAEMON_FEATURE } from "./command.js";
-import { override, type TomlValue } from "./toml.js";
+import { nameMap, override, type TomlValue } from "./toml.js";
 
 /** Tokama's own data (settings, item logs, the database). Agents never read it. */
 export const DEFAULT_TOKAMA_HOME = "~/.tokama";
@@ -62,7 +62,8 @@ const ALLOW_TOOLS = { default_tools_approval_mode: "approve" } as const;
 
 /** The `mcp_servers` table of a call. */
 function mcpTable(mcp: NonNullable<CodexArgsOptions["mcp"]>): Record<string, TomlValue> {
-  const table: Record<string, TomlValue> = {};
+  // Server names come from a repo's config: a plain object would lose the name `__proto__`, and with it the switch-off.
+  const table = nameMap<TomlValue>();
   for (const name of mcp.disable) table[name] = { enabled: false };
   for (const name of mcp.approve) table[name] = { ...ALLOW_TOOLS };
   for (const [name, definition] of Object.entries(mcp.servers)) table[name] = { ...definition, ...ALLOW_TOOLS };

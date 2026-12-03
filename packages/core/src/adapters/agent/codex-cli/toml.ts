@@ -6,6 +6,13 @@ import { err, ok, type Result } from "../../../kernel/result/index.js";
 
 export type TomlValue = string | boolean | number | readonly TomlValue[] | { readonly [key: string]: TomlValue };
 
+/**
+ * An empty map keyed by names a repo or a person chose (servers, headers, variables). It has no prototype, so
+ * the name `__proto__` is an ordinary key: on a plain `{}` a write under it is lost and a read gives `Object.prototype`.
+ * Read it with `Object.hasOwn`, not with `in`.
+ */
+export const nameMap = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
+
 const NAMED_ESCAPES: Readonly<Record<string, string>> = { "\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r", '"': '\\"', "\\": "\\\\" };
 
 /** A TOML basic string. Refuses a lone surrogate, which has no UTF-8 form. */

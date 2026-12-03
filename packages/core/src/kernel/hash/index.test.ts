@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hmacSha256Hex, jsonFingerprint, sha256Hex } from "./index.js";
+import { hmacSha256Hex, jsonFingerprint, MAX_FINGERPRINT_DEPTH, sha256Hex } from "./index.js";
 
 describe("jsonFingerprint", () => {
   it("is the SHA-256 of the JSON written with sorted keys", () => {
@@ -13,6 +13,14 @@ describe("jsonFingerprint", () => {
 
   it("changes with any value", () => {
     expect(jsonFingerprint({ command: "sql" })).not.toBe(jsonFingerprint({ command: "sql2" }));
+  });
+
+  it("has none for a value nested deeper than the limit, however deep, and never throws", () => {
+    const nested = (depth: number): unknown => (depth === 0 ? "x" : [nested(depth - 1)]);
+    expect(jsonFingerprint(nested(MAX_FINGERPRINT_DEPTH))).toMatch(/^[0-9a-f]{64}$/);
+    expect(jsonFingerprint(nested(MAX_FINGERPRINT_DEPTH + 1))).toBeUndefined();
+    expect(jsonFingerprint({ command: "sql", args: JSON.parse("[".repeat(5000) + "]".repeat(5000)) })).toBeUndefined();
+    expect(jsonFingerprint({ a: { b: { c: JSON.parse('{"d":'.repeat(70) + "1" + "}".repeat(70)) } } })).toBeUndefined();
   });
 });
 

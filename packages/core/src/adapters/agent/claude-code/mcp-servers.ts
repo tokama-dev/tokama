@@ -101,17 +101,24 @@ export async function readMcpServers(sources: McpSources): Promise<ReadMcpServer
   const skipped: string[] = [];
   for (const [name, definition] of Object.entries(project)) {
     if (rejected.has(name) || disabled.has(name) || Object.hasOwn(local, name)) continue;
-    if (repoServerApproved(sources.repoMcp, name, jsonFingerprint(definition))) started[name] = definition;
+    // A definition nested too deep has no fingerprint: it cannot be approved, so it is left out and named.
+    const fingerprint = jsonFingerprint(definition);
+    if (fingerprint !== undefined && repoServerApproved(sources.repoMcp, name, fingerprint)) started[name] = definition;
     else skipped.push(name);
   }
   const merged = { ...user, ...started, ...local };
   return { servers: Object.fromEntries(Object.entries(merged).filter(([name]) => !disabled.has(name)).slice(0, MAX_SERVERS)), skipped: skipped.slice(0, MAX_SERVERS) };
 }
 
-/** The servers in the repo's `.mcp.json`, from its main checkout, by name with the fingerprint of the definition. Starts nothing. */
+/** The servers in the repo's `.mcp.json`, from its main checkout, by name with the fingerprint of the definition. A definition nested too deep has none and is left out: it cannot be approved. Starts nothing. Never throws. */
 export async function readRepoMcpFile(repoPath: string): Promise<Readonly<Record<string, string>>> {
   const servers = serversOf(await readJson(join(repoPath, ".mcp.json"), MAX_REPO_FILE_BYTES));
-  return Object.fromEntries(Object.entries(servers).slice(0, MAX_SERVERS).map(([name, definition]) => [name, jsonFingerprint(definition)]));
+  const found: Array<[string, string]> = [];
+  for (const [name, definition] of Object.entries(servers).slice(0, MAX_SERVERS)) {
+    const fingerprint = jsonFingerprint(definition);
+    if (fingerprint !== undefined) found.push([name, fingerprint]);
+  }
+  return Object.fromEntries(found);
 }
 
 /** The config file of one call. `remove` deletes its folder; call it once the call is over, whatever way it ended. */

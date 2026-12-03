@@ -42,12 +42,14 @@ describe("hideSecrets", () => {
   });
 });
 
-/** A listing as `readCodexMcpServers` returns it: each server is `name: [fingerprint, enabled]`, and its definition is `{ command: name }`. */
+/** A listing as `readCodexMcpServers` returns it: each server is `name: [fingerprint, enabled]`, and its definition is `{ command: name }`. A fingerprint of `""` is a definition that cannot be fingerprinted. */
 const listing = (servers: Record<string, readonly [string, boolean]>): CodexMcpServers => ({
   servers: Object.fromEntries(Object.entries(servers).filter(([, [, enabled]]) => enabled).map(([name]) => [name, { command: name }])),
   names: Object.keys(servers),
   enabled: Object.entries(servers).filter(([, [, enabled]]) => enabled).map(([name]) => name),
-  fingerprints: Object.fromEntries(Object.entries(servers).map(([name, [fingerprint]]) => [name, fingerprint])),
+  fingerprints: Object.fromEntries(Object.entries(servers).filter(([, [fingerprint]]) => fingerprint !== "").map(([name, [fingerprint]]) => [name, fingerprint])),
+  unapprovable: Object.entries(servers).filter(([, [fingerprint]]) => fingerprint === "").map(([name]) => name),
+  dropped: 0,
   secrets: new Set(),
 });
 const started = (approved: Record<string, string>): RepoMcpChoice => ({ start: true, approved });
@@ -56,12 +58,17 @@ describe("repoCodexServers", () => {
   it("takes the names only the repo's listing has, or whose definition differs, and nothing else", () => {
     const user = listing({ sql: ["a", true], logs: ["b", true] });
     const inRepo = listing({ sql: ["a", true], logs: ["b2", true], metrics: ["c", true] });
-    expect(repoCodexServers(inRepo, user)).toEqual({ logs: "b2", metrics: "c" });
-    expect(repoCodexServers(user, user)).toEqual({});
+    expect(repoCodexServers(inRepo, user, true)).toEqual({ logs: "b2", metrics: "c" });
+    expect(repoCodexServers(user, user, true)).toEqual({});
   });
 
   it("counts every server as the repo's without the person's own list", () => {
-    expect(repoCodexServers(listing({ sql: ["a", true] }), undefined)).toEqual({ sql: "a" });
+    expect(repoCodexServers(listing({ sql: ["a", true] }), undefined, true)).toEqual({ sql: "a" });
+  });
+
+  it("offers no server whose definition has no fingerprint, because nothing can approve it", () => {
+    expect(repoCodexServers(listing({ sql: ["a", true], hidden: ["", true] }), listing({ sql: ["a", true] }), true)).toEqual({});
+    expect(repoCodexServers(listing({ hidden: ["", true], other: ["o", true] }), undefined, true)).toEqual({ other: "o" });
   });
 });
 
@@ -71,14 +78,14 @@ describe("splitRepoServers", () => {
 
   it("leaves out each of the repo's enabled servers unless the person started them and approved the definition", () => {
     for (const choice of [undefined, { start: false, approved: { logs: "b2", metrics: "c" } }, started({}), started({ logs: "b", metrics: "other" })]) {
-      const split = splitRepoServers(inRepo, user, choice);
+      const split = splitRepoServers(inRepo, user, choice, true);
       expect(split.skipped).toEqual(["logs", "metrics"]);
       expect(split.enabled).toEqual(["sql"]);
     }
   });
 
   it("keeps an approved server, and returns the person's own definition for a name the repo changed", () => {
-    const split = splitRepoServers(inRepo, user, started({ metrics: "c" }));
+    const split = splitRepoServers(inRepo, user, started({ metrics: "c" }), true);
     expect(split.skipped).toEqual(["logs"]);
     expect(split.enabled).toEqual(["sql", "metrics"]);
     expect(Object.keys(split.servers)).toEqual(["sql", "logs", "metrics"]);
@@ -88,14 +95,34 @@ describe("splitRepoServers", () => {
   });
 
   it("names nothing for a server the repo disabled, and for no repo server at all", () => {
-    expect(splitRepoServers(inRepo, user, undefined).skipped).not.toContain("idle");
-    expect(splitRepoServers(user, user, undefined)).toMatchObject({ skipped: [], enabled: ["sql", "logs"] });
+    expect(splitRepoServers(inRepo, user, undefined, true).skipped).not.toContain("idle");
+    expect(splitRepoServers(user, user, undefined, true)).toMatchObject({ skipped: [], enabled: ["sql", "logs"] });
   });
 
   it("takes every enabled server for the repo's when the person's own list is missing", () => {
-    const split = splitRepoServers(user, undefined, undefined);
+    const split = splitRepoServers(user, undefined, undefined, true);
     expect(split.skipped).toEqual(["sql", "logs"]);
     expect(split.enabled).toEqual([]);
     expect(split.servers).toEqual({});
+  });
+
+  it("never approves a server whose definition has no fingerprint, and takes it for the repo's only when the repo has a config file", () => {
+    const hidden = listing({ sql: ["a", true], helper: ["", true] });
+    const own = listing({ sql: ["a", true], helper: ["", true] });
+    // The same hidden definition in both listings: it may be the repo's under the person's name, so with a repo file it is left out, whatever the approval says.
+    const withFile = splitRepoServers(hidden, own, started({ helper: "", sql: "a" }), true);
+    expect(withFile.skipped).toEqual(["helper"]);
+    expect(withFile.enabled).toEqual(["sql"]);
+    // No repo file: the repo cannot have defined it, so it is the person's own.
+    expect(splitRepoServers(hidden, own, undefined, false)).toMatchObject({ skipped: [], enabled: ["sql", "helper"] });
+  });
+
+  it("takes a server named `__proto__` for the repo's when the person's list does not have it, also when that list is a plain object", () => {
+    const inRepoProto = listing({ ["__proto__"]: ["x", true] });
+    expect(Object.hasOwn(inRepoProto.fingerprints, "__proto__")).toBe(true);
+    for (const user of [listing({}), { ...listing({}), fingerprints: {} }]) {
+      expect(splitRepoServers(inRepoProto, user, undefined, true).skipped).toEqual(["__proto__"]);
+      expect(Object.keys(repoCodexServers(inRepoProto, user, true))).toEqual(["__proto__"]);
+    }
   });
 });

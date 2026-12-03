@@ -23,13 +23,14 @@ export async function readRepoMcp(reader: RepoMcpReader, repoPath: string, signa
   const listings = await Promise.all(
     reader.adapters.map((adapter) => adapter.repoMcpServers?.({ repoPath, runner: reader.runner, env: reader.env(adapter), signal }).catch(() => undefined) ?? Promise.resolve(undefined)),
   );
-  const servers: Record<string, string> = {};
+  // No prototype: a server named `__proto__` is a name like any other, not a write that is lost.
+  const servers: Record<string, string> = Object.create(null) as Record<string, string>;
   const files: RepoMcpFile[] = [];
   for (const listing of listings) {
     if (listing === undefined) continue;
     if (!files.includes(listing.file)) files.push(listing.file);
     // A name both files define with different definitions keeps the first file's fingerprint, so the other CLI sees it as changed and leaves it out: it fails closed.
-    for (const [name, fingerprint] of Object.entries(listing.servers)) servers[name] ??= fingerprint;
+    for (const [name, fingerprint] of Object.entries(listing.servers)) if (!Object.hasOwn(servers, name)) servers[name] = fingerprint;
   }
   return { files: REPO_MCP_FILES.filter((file) => files.includes(file)), servers };
 }

@@ -8,7 +8,7 @@
 // failed listing says only that it failed. The argument list of a process can be read by every account of
 // the machine, so a call whose config is loaded passes no definition at all (Codex has them), and a call
 // whose config is not loaded passes the values in the process's environment (`hideSecrets`).
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
@@ -17,7 +17,8 @@ import { refusedEnvName, type ProcessRunner } from "../../../kernel/process/inde
 import { MAX_SERVER_NAME } from "../../../kernel/schemas/index.js";
 import { textValuesIn } from "../../../kernel/text/index.js";
 import { NO_DAEMON, NO_DAEMON_FEATURE } from "./command.js";
-import type { TomlValue } from "./toml.js";
+import { repoCodexConfigExists } from "./repo-config.js";
+import { nameMap, type TomlValue } from "./toml.js";
 
 const MAX_SERVERS = 100;
 const MAX_LISTING_LINES = 50_000;
@@ -34,8 +35,16 @@ export interface CodexMcpServers {
   readonly names: readonly string[];
   /** The servers that are enabled, whether or not this build can pass their definition on. */
   readonly enabled: readonly string[];
-  /** The fingerprint of each server's definition (its transport and timeouts), for every name in `names`: what a change of a repo's server shows in. */
+  /** The fingerprint of each server's definition (its transport and timeouts), for every name in `names` except `unapprovable`: what a change of a repo's server shows in. Read it with `Object.hasOwn`. */
   readonly fingerprints: Readonly<Record<string, string>>;
+  /**
+   * The names whose definition the listing does not show whole, so no fingerprint stands for it: Codex prints a
+   * value it hides (a headers helper) as `<redacted>`, and a definition nested too deep has none. Two such
+   * definitions can differ and look alike, so such a server is never approved and never told from the person's own by comparing.
+   */
+  readonly unapprovable: readonly string[];
+  /** How many entries of the listing Tokama cannot represent (a name that is no text, empty or too long, an entry that is no object, or more entries than it takes). Each is a server it could not switch off by name. */
+  readonly dropped: number;
   /** The texts in the definitions that could be secrets. */
   readonly secrets: ReadonlySet<string>;
 }
@@ -61,7 +70,8 @@ function toToml(value: unknown): TomlValue | undefined {
     return items.every((item) => item !== undefined) ? (items as TomlValue[]) : undefined;
   }
   if (isRecord(value)) {
-    const table: Record<string, TomlValue> = {};
+    // Keys are a person's or a repo's names, such as an `env` variable: `__proto__` must stay one.
+    const table = nameMap<TomlValue>();
     for (const [key, inner] of Object.entries(value)) {
       const converted = toToml(inner);
       if (converted === undefined) return undefined;
@@ -70,6 +80,23 @@ function toToml(value: unknown): TomlValue | undefined {
     return table;
   }
   return undefined;
+}
+
+/** The text Codex prints for a value it hides. */
+const REDACTED = "<redacted>";
+/** How deep the listing of one server is looked into for a hidden value; a definition deeper than this counts as hiding one. */
+const MAX_LOOK_DEPTH = 16;
+
+/** Whether a server's transport, as the listing prints it, hides a value (a headers helper, or any text `<redacted>`), or is too deep to look into. */
+function hidesValue(transport: unknown): boolean {
+  if (isRecord(transport) && transport["http_headers_helper"] !== null && transport["http_headers_helper"] !== undefined) return true;
+  const hides = (value: unknown, depth: number): boolean => {
+    if (value === REDACTED) return true;
+    if (typeof value !== "object" || value === null) return false;
+    if (depth >= MAX_LOOK_DEPTH) return true;
+    return Object.values(value).some((inner) => hides(inner, depth + 1));
+  };
+  return hides(transport, 0);
 }
 
 /** One entry of the listing as a server table; undefined for a kind of server this build does not pass on. */
@@ -115,45 +142,74 @@ export async function readCodexMcpServers(options: ReadCodexMcpOptions): Promise
     return undefined;
   }
   if (!Array.isArray(listing)) return undefined;
-  const servers: Record<string, Record<string, TomlValue>> = {};
+  // The maps are keyed by names a repo chose, `__proto__` among them.
+  const servers = nameMap<Record<string, TomlValue>>();
   const names: string[] = [];
   const enabled: string[] = [];
-  const fingerprints: Record<string, string> = {};
+  const fingerprints = nameMap<string>();
+  const unapprovable: string[] = [];
+  let dropped = Math.max(0, listing.length - MAX_SERVERS);
   for (const entry of listing.slice(0, MAX_SERVERS)) {
     // Any name is safe to pass: the override quotes the key.
-    if (!isRecord(entry) || typeof entry["name"] !== "string" || entry["name"] === "" || entry["name"].length > MAX_SERVER_NAME) continue;
-    names.push(entry["name"]);
+    if (!isRecord(entry) || typeof entry["name"] !== "string" || entry["name"] === "" || entry["name"].length > MAX_SERVER_NAME) {
+      dropped++;
+      continue;
+    }
+    const name = entry["name"];
+    names.push(name);
     // The definition only: `enabled`, `auth_status` and the like change when the person signs in or switches a server, not when the repo changes it.
-    fingerprints[entry["name"]] = jsonFingerprint({ transport: entry["transport"], startup_timeout_sec: entry["startup_timeout_sec"], tool_timeout_sec: entry["tool_timeout_sec"] });
+    const shown = !hidesValue(entry["transport"]);
+    const fingerprint = shown ? jsonFingerprint({ transport: entry["transport"], startup_timeout_sec: entry["startup_timeout_sec"], tool_timeout_sec: entry["tool_timeout_sec"] }) : undefined;
+    if (fingerprint === undefined) unapprovable.push(name);
+    else fingerprints[name] = fingerprint;
     if (entry["enabled"] === false) continue;
-    enabled.push(entry["name"]);
-    const table = definitionOf(entry);
-    if (table !== undefined) servers[entry["name"]] = table;
+    enabled.push(name);
+    // A definition with a hidden value cannot be passed on whole, so it is not passed at all.
+    const table = shown ? definitionOf(entry) : undefined;
+    if (table !== undefined) servers[name] = table;
   }
-  return { servers, names, enabled, fingerprints, secrets: textValuesIn(servers) };
+  return { servers, names, enabled, fingerprints, unapprovable, dropped, secrets: textValuesIn(servers) };
 }
 
 /**
  * The servers Codex knows in a folder that is no project, so the repo's own `.codex/config.toml` is not
  * part of the answer: the person's own servers. The folder is new, empty, and removed again.
  */
-export async function readUserCodexMcpServers(options: Omit<ReadCodexMcpOptions, "cwd">): Promise<CodexMcpServers | undefined> {
+export async function readUserCodexMcpServers(options: Omit<ReadCodexMcpOptions, "cwd"> & { readonly runDir?: string | undefined }): Promise<CodexMcpServers | undefined> {
+  const { runDir, ...rest } = options;
   let folder: string;
   try {
-    folder = mkdtempSync(join(tmpdir(), "tokama-codex-list-"));
+    // Under Tokama's own run folder when there is one: a temp folder may sit inside a repo that has its own config.
+    if (runDir !== undefined) mkdirSync(runDir, { recursive: true, mode: 0o700 });
+    folder = mkdtempSync(join(runDir ?? tmpdir(), "tokama-codex-list-"));
   } catch {
     return undefined;
   }
   try {
-    return await readCodexMcpServers({ ...options, cwd: folder });
+    return await readCodexMcpServers({ ...rest, cwd: folder });
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
 }
 
-/** The servers of the repo's own `.codex/config.toml` among the call's, by name with the fingerprint of the definition. Without the person's own list, every server counts as the repo's. */
-export function repoCodexServers(inRepo: CodexMcpServers, user: CodexMcpServers | undefined): Readonly<Record<string, string>> {
-  return Object.fromEntries(inRepo.names.filter((name) => user === undefined || user.fingerprints[name] !== inRepo.fingerprints[name]).map((name) => [name, inRepo.fingerprints[name]!]));
+/**
+ * Whether a server of the call's listing is the repo's: the person's own listing does not have it, or has another
+ * definition of it. A server whose definition the listing hides cannot be compared: it is the repo's when the repo has
+ * a config file of its own (`repoFile`), because then it may be the repo's definition under the person's name.
+ */
+function isRepoServer(name: string, inRepo: CodexMcpServers, user: CodexMcpServers | undefined, repoFile: boolean): boolean {
+  if (inRepo.unapprovable.includes(name)) return repoFile;
+  return user === undefined || !Object.hasOwn(user.fingerprints, name) || user.fingerprints[name] !== inRepo.fingerprints[name];
+}
+
+/**
+ * The servers of the repo's own `.codex/config.toml` among the call's, by name with the fingerprint of the definition.
+ * Without the person's own list, every server counts as the repo's. A server with no fingerprint is not in it: it cannot be approved.
+ */
+export function repoCodexServers(inRepo: CodexMcpServers, user: CodexMcpServers | undefined, repoFile: boolean): Readonly<Record<string, string>> {
+  const found = nameMap<string>();
+  for (const name of inRepo.names) if (Object.hasOwn(inRepo.fingerprints, name) && isRepoServer(name, inRepo, user, repoFile)) found[name] = inRepo.fingerprints[name]!;
+  return found;
 }
 
 export interface RepoServerSplit {
@@ -168,27 +224,32 @@ export interface RepoServerSplit {
 /**
  * Keeps the repo's servers of a call out unless the person started them for the repo and approved their
  * definition as it is now. `inRepo` is the listing in the call's folder and `user` the person's own; when
- * `user` is missing every server counts as the repo's.
+ * `user` is missing every server counts as the repo's. `repoFile`: the repo has a `.codex/config.toml`.
  */
-export function splitRepoServers(inRepo: CodexMcpServers, user: CodexMcpServers | undefined, choice: RepoMcpChoice | undefined): RepoServerSplit {
-  const repo = repoCodexServers(inRepo, user);
-  const skipped = inRepo.enabled.filter((name) => Object.hasOwn(repo, name) && !repoServerApproved(choice, name, repo[name]!));
+export function splitRepoServers(inRepo: CodexMcpServers, user: CodexMcpServers | undefined, choice: RepoMcpChoice | undefined, repoFile: boolean): RepoServerSplit {
+  const skipped = inRepo.enabled.filter((name) => {
+    if (!isRepoServer(name, inRepo, user, repoFile)) return false;
+    return !Object.hasOwn(inRepo.fingerprints, name) || !repoServerApproved(choice, name, inRepo.fingerprints[name]!);
+  });
   const left = new Set(skipped);
-  const servers: Record<string, Readonly<Record<string, TomlValue>>> = {};
+  const servers = nameMap<Readonly<Record<string, TomlValue>>>();
   for (const name of inRepo.enabled) {
-    const own = left.has(name) ? (user?.enabled.includes(name) === true ? user.servers[name] : undefined) : inRepo.servers[name];
+    const own = left.has(name) ? (user?.enabled.includes(name) === true && Object.hasOwn(user.servers, name) ? user.servers[name] : undefined) : Object.hasOwn(inRepo.servers, name) ? inRepo.servers[name] : undefined;
     if (own !== undefined) servers[name] = own;
   }
   return { enabled: inRepo.enabled.filter((name) => !left.has(name)), servers, skipped };
 }
 
-/** The servers in a repo's own `.codex/config.toml`, with the fingerprint of each definition; undefined when Codex cannot be asked. Starts no server. */
+/**
+ * The servers in a repo's own `.codex/config.toml`, with the fingerprint of each definition; undefined when Codex cannot be asked,
+ * or lists a server Tokama cannot name (a repo could hide one that way). Starts no server.
+ */
 export async function readRepoCodexFile(options: ReadCodexMcpOptions): Promise<Readonly<Record<string, string>> | undefined> {
   const inRepo = await readCodexMcpServers(options);
-  if (inRepo === undefined) return undefined;
+  if (inRepo === undefined || inRepo.dropped > 0) return undefined;
   const user = await readUserCodexMcpServers({ command: options.command, runner: options.runner, signal: options.signal, ...(options.env !== undefined && { env: options.env }) });
   // Told apart from the person's own only by the second listing: without it, no name is offered as the repo's.
-  return user === undefined ? undefined : repoCodexServers(inRepo, user);
+  return user === undefined ? undefined : repoCodexServers(inRepo, user, await repoCodexConfigExists(options.cwd));
 }
 
 /** A variable of the `codex` process that a server's `env` entry can be moved to: a plain name, none of Tokama's, the engine's or Codex's own. */
@@ -212,13 +273,14 @@ export interface HiddenSecrets {
  * `taken` are the names the call's environment already has.
  */
 export function hideSecrets(servers: Readonly<Record<string, Readonly<Record<string, TomlValue>>>>, taken: ReadonlySet<string>): HiddenSecrets {
-  const hidden: Record<string, Readonly<Record<string, TomlValue>>> = {};
-  const env: Record<string, string> = {};
+  // Names of servers, variables and headers are free text from a config: none may be lost to the key `__proto__`.
+  const hidden = nameMap<Readonly<Record<string, TomlValue>>>();
+  const env = nameMap<string>();
   const left: string[] = [];
   let headers = 0;
   for (const [name, table] of Object.entries(servers)) {
     const { env: literal, http_headers: literalHeaders, ...rest } = table;
-    const moved: Record<string, string> = {};
+    const moved = nameMap<string>();
     const names: string[] = [];
     let ok = true;
     if (literal !== undefined) {
@@ -233,8 +295,8 @@ export function hideSecrets(servers: Readonly<Record<string, Readonly<Record<str
         }
       }
     }
-    const headerNames: Record<string, string> = {};
-    const headerValues: Record<string, string> = {};
+    const headerNames = nameMap<string>();
+    const headerValues = nameMap<string>();
     if (literalHeaders !== undefined) {
       if (!isRecord(literalHeaders)) ok = false;
       else {
