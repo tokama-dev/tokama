@@ -93,7 +93,7 @@ flow(
     expect(await again.getByRole("button", { name: "Ask a follow-up…" }).count()).toBe(1);
     // The row says how many follow-ups, and keeps the next step.
     await drawer(page).getByRole("button", { name: "Close" }).click();
-    expect(await row(page, ASKED).innerText()).toContain("findings delivered · 1 follow-up");
+    await expect.poll(() => row(page, ASKED).innerText(), { message: "the row with the follow-up count", timeout: 15_000 }).toContain("findings delivered · 1 follow-up");
     await screenshot("findings-6-ask-answered");
   },
   "sample",
