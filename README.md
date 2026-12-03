@@ -84,7 +84,7 @@ Five workflows ship with Tokama:
 - **Review code**: a reviewer reads the code you point at and reports findings. Nothing it writes is kept, and it finishes by itself.
 - **Investigate incident**: paste a complaint or an alert. The Investigator agent reads the logs, telemetry and code your own command-line logins can reach, and reports the cause with its evidence. A second step, Challenge, tries to prove the report wrong, and then asks "Done with these findings?": you say Done, ask the agent a follow-up question (as often as you like), or stop. Nothing it writes is kept and it commits nothing, and it has a 45 minute budget. Its commands run with your logins, so use a read-only login for the investigation. A sample for a team on Azure is in `docs/workflows/investigate-incident-azure.yaml`.
 
-Ask, Review code and Investigate incident, and any workflow of yours with `repos: read`, can read up to 2 more repos: **Also read** in New work adds them as fresh read-only copies.
+Ask, Review code and Investigate incident, and any workflow of yours with `repos: read`, can read up to 2 more repos: **Also read** in New work adds them as fresh read-only copies. A change edits one repo per item; to bring in code from other repos, read them with **Also read**.
 
 These three end with findings. The agent is asked to start each evidence line with one of four marks: checked, checked again, from earlier notes, or not checked. A line with no mark is accepted. The marks are the agent's own claim, and Tokama does not check them against what the step ran.
 
