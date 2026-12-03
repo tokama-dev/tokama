@@ -30,11 +30,13 @@ export function placeIn(path: string, reads: readonly Pick<ItemRead, "folder" | 
 /**
  * What the agent opened in one repo, in words. `opened` is a lower bound and absent means not
  * known, never none; 0 is a repo in the agent's folder that no file was opened in, which is not
- * "nothing sent": the folder was there.
+ * "nothing sent": the folder was there. `opened` counts the agent's own file tools only; a file
+ * read through a shell command is not placed in a repo, so when the agent ran `commands` commands
+ * a repo with 0 says it may still have been read through them.
  */
-export function openedText(read: Pick<ItemRead, "opened">): string {
+export function openedText(read: Pick<ItemRead, "opened">, commands = 0): string {
   if (read.opened === undefined) return "not known";
-  if (read.opened === 0) return "in the agent's folder, no file opened";
+  if (read.opened === 0) return commands === 0 ? "in the agent's folder, no file opened" : `in the agent's folder, no file opened with its file tools · it may have read some through its ${commands} ${commands === 1 ? "command" : "commands"}`;
   return `opened at least ${read.opened} ${read.opened === 1 ? "file" : "files"}`;
 }
 

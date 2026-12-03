@@ -49,6 +49,8 @@ describe("openedText", () => {
 
   it("says a repo in the agent's folder with no file opened is not nothing sent", () => {
     expect(openedText({ opened: 0 })).toBe("in the agent's folder, no file opened");
+    expect(openedText({ opened: 0 }, 3)).toBe("in the agent's folder, no file opened with its file tools · it may have read some through its 3 commands");
+    expect(openedText({ opened: 5 }, 3)).toBe("opened at least 5 files");
   });
 });
 
