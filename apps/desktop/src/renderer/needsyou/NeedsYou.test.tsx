@@ -325,9 +325,10 @@ describe("the Needs you page", () => {
         moreRisks: 0,
       },
     };
-    const planItem = (said_: unknown): ItemRecord =>
+    const planItem = (said_: unknown, notes?: unknown): ItemRecord =>
       ({
         ...older,
+        ...(notes !== undefined && { notes }),
         id: "item_1a2b3c4d-0096-4a1b-8c1d-000000000096",
         title: "Reserve stock when an order is placed",
         decision: {
@@ -385,6 +386,20 @@ describe("the Needs you page", () => {
       const fake = await open(planItem(said));
       await click(choiceButtons($(".nr-row")!)[0]);
       expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "resolve_decision", choice: "approve" }));
+    });
+
+    it("shows the planner's answer to your note under the plan, before Approve, and only the answer of this step", async () => {
+      const slot = (step: string, what: string) => ({ by: "planner", step, agentId: "architect", answer: { note: 1, kept: false, where: "src/reserve.ts:12", what, place: "found" } });
+      const notes = [{ number: 1, text: "Release the stock on cancel.", givenAt: "Plan", answers: [slot("Plan", "the plan keeps the stock held")] }];
+      await open(planItem(said, notes));
+      const block = $(".nr-row .plan-card .rc-notes")!;
+      expect(block.textContent).toContain("Architect says ✕ not kept · src/reserve.ts:12 · the plan keeps the stock held");
+      expect(block.compareDocumentPosition($(".plan-card .choices")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // The planner's slot of another step is no answer to this plan.
+      await open(planItem(said, [{ ...notes[0]!, answers: [slot("Earlier plan", "from before")] }]));
+      expect($(".rc-notes")).toBeNull();
+      await open(planItem(said));
+      expect($(".rc-notes")).toBeNull();
     });
 
     it("a plan whose agent wrote no lines keeps today's row with the preview, and says so in one grey line", async () => {

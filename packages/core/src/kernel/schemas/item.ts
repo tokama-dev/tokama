@@ -188,8 +188,11 @@ export const FindingsSaidSchema = z.strictObject({
 export const MAX_YOUR_NOTES = 5;
 export const MAX_YOUR_NOTE_CHARS = 600;
 
-/** Where Tokama found the place an agent named for a note: a file of the tree, changed by the item or not, or nothing at that file and line. */
-export const NotePlaceSchema = z.enum(["in_change", "outside_change", "not_found"]);
+/**
+ * Where Tokama found the place an agent named for a note: a file of the tree, changed by the item or not,
+ * or nothing at that file and line. A plan changes nothing yet, so its place is only `found` or `not_found`.
+ */
+export const NotePlaceSchema = z.enum(["in_change", "outside_change", "found", "not_found"]);
 
 /**
  * One `NOTE:` line: the number of the engineer's note, whether the agent says it kept the note as
@@ -629,16 +632,16 @@ export const ItemReadSchema = z.strictObject({
  * question), as it goes to the later steps. `number` counts all the notes of the item from 1, oldest
  * first, and is the number every step is given; `text` is cut to `MAX_YOUR_NOTE_CHARS`; `givenAt` is
  * the name of the step it was written at. `answers` has one slot for each agent that was asked to
- * judge notes: the author (the step that edits) and the reviewer; a slot without `answer` is an
- * agent that wrote no valid line for this note.
+ * judge notes: the planner (a step that wrote a plan), the author (the step that edits) and the
+ * reviewer; a slot without `answer` is an agent that wrote no valid line for this note.
  */
 export const NoteRecordSchema = z.strictObject({
   number: z.int().positive(),
   text: z.string().min(1).max(MAX_YOUR_NOTE_CHARS),
   givenAt: z.string().min(1).max(200),
   answers: z
-    .array(z.strictObject({ by: z.enum(["author", "reviewer"]), step: z.string().min(1).max(200), agentId: AgentIdSchema, answer: NoteAnswerSchema.optional() }))
-    .max(2),
+    .array(z.strictObject({ by: z.enum(["planner", "author", "reviewer"]), step: z.string().min(1).max(200), agentId: AgentIdSchema, answer: NoteAnswerSchema.optional() }))
+    .max(3),
 });
 
 export const ITEM_SCHEMA_VERSION = 1;

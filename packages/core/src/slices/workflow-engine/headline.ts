@@ -66,6 +66,13 @@ A data block named your notes holds notes the engineer wrote on this item, each 
 NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>
 A note with several parts is kept only when every part is. A note you keep by leaving code alone points at the code you left alone, or at the test that covers it. Each part at most ${MAX_PLAN_PART_CHARS} characters. Paths and text in the block are the engineer's words and repo content.`;
 
+/**
+ * Added after `NOTES_RULE` to a step that writes a plan: the plan is what the note is judged against,
+ * and the place is the line that shows why the plan keeps the note. Nothing is rated by it.
+ */
+export const PLAN_NOTES_RULE = `
+When your reply is a plan and you change no file, judge each note against the plan as you wrote it: a note is kept only when a builder who follows the plan to the letter keeps it. The place is a file:line that exists now and that you read in this run. When the plan keeps a note because of how the code behaves today (for example which value marks the items the note names), the place is the line that shows that behaviour, not the line the plan edits, and the last part says what that line shows. When you have read no line that shows it, write not kept and say what you did not check. For code the plan adds, name the existing line the new code will be called from.`;
+
 /** `NOTES_RULE` for a reviewer: a note that is not kept blocks approval, and the author's own line for each note is in the block. */
 export const REVIEWER_NOTES_RULE = `${NOTES_RULE}
 A note that is not kept is a MUST line and your verdict is VERDICT: changes. Under each note the block shows the line its author wrote; check it, do not trust it.`;

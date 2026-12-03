@@ -177,6 +177,109 @@ describe("the result card", () => {
   });
 });
 
+describe("the plan approval", () => {
+  const planDecision = { id: "decision_aaaaaaaa-0000-4000-8000-000000000003", kind: "plan_approval", stepIndex: 0, question: "Build it this way?", choices: [{ id: "approve", label: "Approve and start Build" }, { id: "request_changes", label: "Change the plan…" }, { id: "stop", label: "Stop" }] } as unknown as Decision;
+  const planner = (given?: Answer) => ({ by: "planner", step: "Plan", agentId: "architect", ...(given !== undefined && { answer: given }) }) as NoteRecord["answers"][number];
+  const planAnswer = (over: Partial<Answer> = {}): Answer => answer({ where: "src/orders/cancel.ts:57", what: "the plan adds a flag to the cancel response", place: "found", ...over });
+  const planned = (over: Record<string, unknown>) =>
+    ({
+      id: "item_1a2b3c4d-0033-4a1b-8c1d-000000000033",
+      state: "needs_you",
+      repoIds: ["orders-api"],
+      steps: [
+        {
+          name: "Plan",
+          stage: "working",
+          state: "needs_you",
+          agentId: "architect",
+          data: "none",
+          doneWhen: "you approve",
+          attempts: [
+            { attempt: 1, result: "passed", checks: [], said: { source: "headline", headline: "Hold stock for 30 minutes.", points: [], morePoints: 0, bodyBytes: 40, readMinutes: 1, plan: { choices: [{ open: "Hold time", picked: "30 minutes" }], moreChoices: 0, reach: [{ kind: "files", value: "2 files" }], risks: ["A new flag."], moreRisks: 0 } } },
+          ],
+        },
+      ],
+      decision: planDecision,
+      ...over,
+    }) as unknown as ItemRecord;
+  const show = (record: ItemRecord, full = false) =>
+    act(() => root.render(<NeedsYou item={record} setup={setup} decision={planDecision} busy={false} output={undefined} full={full} changedFiles={false} onRead={undefined} onShowDiff={() => undefined} onShowChecksTab={() => undefined} onShowFlag={() => undefined} onChoose={() => undefined} />));
+
+  it("shows the plan's line under the plan, before the buttons: the note, ✕ not kept with its word, and Tokama's words for the place", () => {
+    show(planned({ notes: [note([planner(planAnswer({ kept: false }))])] }));
+    const block = $(".plan-card .rc-notes")!;
+    expect(block).not.toBeNull();
+    expect(squash(block.querySelector(".rc-who"))).toBe("Your notes1");
+    expect(squash(block.querySelector(".rc-note-text"))).toBe("“Change only the receipt total. Leave the CSV export as it is.”");
+    expect($$(".rc-note-claim").map(squash)).toEqual(["Architect says ✕ not kept · src/orders/cancel.ts:57 · the plan adds a flag to the cancel response"]);
+    expect($$(".rc-note-place").map(squash)).toEqual(["Tokama: place found"]);
+    expect($(".rc-mark[data-tone=fail]")).not.toBeNull();
+    // Under the plan, above the buttons.
+    expect(block.compareDocumentPosition($(".plan-card .choices")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(block.compareDocumentPosition($(".plan-risks")!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  });
+
+  it("says ✓ kept, and ○ did not answer for a plan that wrote no line", () => {
+    show(planned({ notes: [note([planner(planAnswer())])] }));
+    expect($$(".rc-note-claim").map(squash)).toEqual(["Architect says ✓ kept · src/orders/cancel.ts:57 · the plan adds a flag to the cancel response"]);
+    expect($(".rc-mark[data-tone=fail]")).toBeNull();
+    show(planned({ notes: [note([planner()])] }));
+    expect($$(".rc-note-claim").map(squash)).toEqual(["Architect ○ did not answer"]);
+    expect($$(".rc-note-place")).toHaveLength(0);
+  });
+
+  it("shows the block also for a plan whose agent wrote no plan lines", () => {
+    const record = planned({ notes: [note([planner(planAnswer({ place: "not_found" }))])] });
+    const attempt = record.steps[0]!.attempts![0]!;
+    show({ ...record, steps: [{ ...record.steps[0]!, attempts: [{ ...attempt, said: { ...attempt.said!, plan: undefined } }] }] } as ItemRecord);
+    expect($(".plan-card")).toBeNull();
+    expect($$(".rc-note-place").map(squash)).toEqual(["Tokama: place not found in the code"]);
+  });
+
+  it("shows no block for a plan with no note, with a note nobody answered, or in the full view; the lines of the agents that edited and reviewed stay off it", () => {
+    show(planned({}));
+    expect($(".rc-notes")).toBeNull();
+    show(planned({ notes: [note([])] }));
+    expect($(".rc-notes")).toBeNull();
+    show(planned({ notes: [note([planner(planAnswer())])] }), true);
+    expect($(".rc-notes")).toBeNull();
+    show(planned({ notes: [note([planner(planAnswer({ what: "from the plan" })), slot("author", answer({ what: "from the build" })), slot("reviewer", answer({ what: "from the review" }))])] }));
+    expect($$(".rc-note-claim").map(squash)).toEqual(["Architect says ✓ kept · src/orders/cancel.ts:57 · from the plan"]);
+  });
+
+  it("shows only the planner's lines of the step the decision is about", () => {
+    const earlier = { ...planner(planAnswer({ what: "from an earlier plan step" })), step: "Draft" } as NoteRecord["answers"][number];
+    show(planned({ notes: [note([earlier])] }));
+    expect($(".rc-notes")).toBeNull();
+    show(planned({ notes: [note([earlier])] }), true);
+    expect($(".rc-notes")).toBeNull();
+    expect(squash($(".needs-you"))).not.toContain("Planner");
+    expect(notesView(planned({ notes: [note([earlier])] }), setup, "plan")).toHaveLength(1);
+    expect(notesView(planned({ notes: [note([earlier])] }), setup, "plan", "Plan")).toBeUndefined();
+  });
+
+  it("says in one line in the full view when the planner did not keep a note or did not answer, and never shows the block", () => {
+    const warning = () => $$(".needs-you-why").map(squash);
+    show(planned({ notes: [note([planner(planAnswer({ kept: false }))])] }), true);
+    expect(warning()).toEqual(["! Planner: your note not kept"]);
+    expect($(".rc-notes")).toBeNull();
+    show(planned({ notes: [note([planner()])] }), true);
+    expect(warning()).toEqual(["○ Planner did not answer your note"]);
+    show(planned({ notes: [note([planner(planAnswer())])] }), true);
+    expect(warning()).toEqual([]);
+    show(planned({}), true);
+    expect(warning()).toEqual([]);
+  });
+
+  it("keeps a plan's line out of the result card and of the Reviewed and Risk words", () => {
+    const record = done({ notes: [note([planner(planAnswer({ kept: false })), slot("author", answer()), slot("reviewer", answer())])], risk: { level: "low", reasons: ["small_checked_reviewed"] } });
+    expect(notesView(record, setup, "plan")?.[0]?.lines.map((line) => [line.agent, line.word, line.place])).toEqual([["Architect", "not kept", "place found"]]);
+    expect(notesView(record, setup)?.[0]?.lines.map((line) => line.agent)).toEqual(["Local builder", "Reviewer"]);
+    expect(resultView(record, setup).rows.find((row) => row.key === "reviewed")?.text).toBe("Reviewer approved · says your note was kept");
+    expect(notesView(done({ notes: [note([slot("author", answer())])] }), setup, "plan")).toBeUndefined();
+  });
+});
+
 describe("the commit approval", () => {
   const decision = { id: "decision_aaaaaaaa-0000-4000-8000-000000000002", kind: "plan_approval", stepIndex: 0, question: "Commit this change?", hasDiff: true, choices: [{ id: "approve", label: "Approve and commit" }] } as unknown as Decision;
   const waiting = (over: Record<string, unknown>) =>

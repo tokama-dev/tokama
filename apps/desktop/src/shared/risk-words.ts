@@ -82,7 +82,8 @@ export type AgentNames = readonly { readonly id: string; readonly name: string }
  * without, "The agent that edited" or "The reviewer", as no step name is a safe word for it.
  */
 function notKeptBy(notes: ItemRecord["notes"], agents: AgentNames | undefined): string | undefined {
-  const slot = notes?.flatMap((note) => note.answers).find((candidate) => candidate.answer?.kept === false);
+  // A plan's line is shown on the plan card, never rated.
+  const slot = notes?.flatMap((note) => note.answers).find((candidate) => candidate.by !== "planner" && candidate.answer?.kept === false);
   if (slot === undefined) return undefined;
   if (agents !== undefined) return agents.find((agent) => agent.id === slot.agentId)?.name ?? slot.agentId;
   return slot.by === "author" ? "The agent that edited" : "The reviewer";

@@ -106,22 +106,25 @@ describe("which steps are given the notes", () => {
   const local = { cliId: "ollama" as const, limits: { edit: true } };
   const cloud = { cliId: "claude-code" as const, limits: { edit: true } };
   const reads = { cliId: "ollama" as const, limits: { edit: false } };
-  it("gives them to a step that edits and to every reviewer, not to a step that may not edit", () => {
-    expect(stepGetsNotes(local, { doneWhen: "agent finishes", data: "none" }, false)).toBe(true);
-    expect(stepGetsNotes(reads, { doneWhen: "reviewer approves", data: "none" }, false)).toBe(true);
-    expect(stepGetsNotes(reads, { doneWhen: "agent finishes", data: "none" }, false)).toBe(false);
-    expect(stepGetsNotes(local, { doneWhen: "agent finishes", data: "none" }, true)).toBe(false);
+  it("gives them to a step that edits, to a step that writes a plan and to every reviewer, not to another step that may not edit", () => {
+    expect(stepGetsNotes(local, { doneWhen: "agent finishes", data: "none" }, false, false)).toBe(true);
+    expect(stepGetsNotes(reads, { doneWhen: "reviewer approves", data: "none" }, false, false)).toBe(true);
+    expect(stepGetsNotes(reads, { doneWhen: "agent finishes", data: "none" }, false, false)).toBe(false);
+    expect(stepGetsNotes(local, { doneWhen: "agent finishes", data: "none" }, true, false)).toBe(false);
+    expect(stepGetsNotes(reads, { doneWhen: "you approve", data: "none" }, false, true)).toBe(true);
+    expect(stepGetsNotes(reads, { doneWhen: "you approve", data: "none" }, true, true)).toBe(false);
   });
 
   it("gives none to a step whose prompt has no item text: a cloud agent that gets only an approved summary", () => {
-    expect(stepGetsNotes(cloud, { doneWhen: "agent finishes", data: "summary-after-approval" }, false)).toBe(false);
-    expect(stepGetsNotes(cloud, { doneWhen: "reviewer approves", data: "summary-after-approval" }, false)).toBe(false);
-    expect(stepGetsNotes(cloud, { doneWhen: "agent finishes", data: "repo-and-diff" }, false)).toBe(true);
+    expect(stepGetsNotes(cloud, { doneWhen: "agent finishes", data: "summary-after-approval" }, false, false)).toBe(false);
+    expect(stepGetsNotes(cloud, { doneWhen: "reviewer approves", data: "summary-after-approval" }, false, false)).toBe(false);
+    expect(stepGetsNotes(cloud, { doneWhen: "you approve", data: "summary-after-approval" }, false, true)).toBe(false);
+    expect(stepGetsNotes(cloud, { doneWhen: "agent finishes", data: "repo-and-diff" }, false, false)).toBe(true);
   });
 });
 
 const record = (number: number, text: string, answers: NoteRecord["answers"] = []): NoteRecord => ({ number, text, givenAt: "plan", answers });
-const slot = (by: "author" | "reviewer", answer?: NoteRecord["answers"][number]["answer"]): NoteRecord["answers"][number] => ({ by, step: by === "author" ? "build" : "review", agentId: "builder" as never, ...(answer !== undefined && { answer }) });
+const slot = (by: "planner" | "author" | "reviewer", answer?: NoteRecord["answers"][number]["answer"]): NoteRecord["answers"][number] => ({ by, step: by === "planner" ? "plan" : by === "author" ? "build" : "review", agentId: "builder" as never, ...(answer !== undefined && { answer }) });
 const answerOf = (over: Partial<NonNullable<NoteRecord["answers"][number]["answer"]>> = {}) => ({ note: 1, kept: true, where: "a.ts:1", what: "shown", place: "in_change" as const, ...over });
 const withReviewer = { steps: [{ doneWhen: "reviewer approves" }] } as unknown as WorkflowRecord;
 const withoutReviewer = { steps: [{ doneWhen: "agent finishes" }] } as unknown as WorkflowRecord;
@@ -148,6 +151,15 @@ describe("the prompt block and the facts", () => {
     expect(noteFacts([record(1, "n", [slot("author", answerOf()), slot("reviewer", noPlace)])], withReviewer)?.unchecked).toBe(true);
     expect(noteFacts([record(1, "n", [slot("author", answerOf()), slot("reviewer", answerOf({ place: "not_found" }))])], withReviewer)?.unchecked).toBe(true);
     expect(noteFacts([record(1, "n", [slot("author", answerOf()), slot("reviewer", answerOf({ place: "outside_change" }))])], withReviewer)?.unchecked).toBe(false);
+  });
+
+  it("a planner's line is shown, never scored: not kept or no answer from the plan changes no fact, and the plan's line is not in the reviewer's block", () => {
+    const planned = (plan: ReturnType<typeof slot>) => [record(1, "n", [plan, slot("author", answerOf()), slot("reviewer", answerOf())])];
+    expect(noteFacts(planned(slot("planner", answerOf({ kept: false, place: "found" }))), withReviewer)).toEqual({ notKept: false, unchecked: false });
+    expect(noteFacts(planned(slot("planner")), withReviewer)).toEqual({ notKept: false, unchecked: false });
+    // With no author and no reviewer answer the plan's line does not stand in for them.
+    expect(noteFacts([record(1, "n", [slot("planner", answerOf({ place: "found" }))])], withoutReviewer)?.unchecked).toBe(true);
+    expect(notesBlock(planned(slot("planner", answerOf({ kept: false }))), true)).toBe("Note 1 (given at plan):\nn\nbuild wrote: NOTE: 1 | kept | a.ts:1 | shown");
   });
 
   it("with no reviewer step the author's own line counts as the second agent", () => {

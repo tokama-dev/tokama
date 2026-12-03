@@ -42,6 +42,8 @@ const TEXT = {
   theAgent: "The agent",
   theStep: "The step",
   readReport: "Read the full report →",
+  plannerNotKept: "Planner: your note not kept",
+  plannerSilent: "Planner did not answer your note",
 } as const;
 
 interface NeedsYouProps {
@@ -86,6 +88,12 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   const plan = !full && asking?.plan !== undefined && !planIsEmpty(asking.plan) ? asking.plan : undefined;
   const fallback = asking === undefined ? undefined : planFallback(asking);
   const notes = notesView(item, setup);
+  // A plan approval shows the plan's own lines; the commit approval (a change to review) shows those of the agents that edited and reviewed.
+  const planNotesOf = decision?.kind === "plan_approval" && decision.hasDiff !== true ? notesView(item, setup, "plan", step?.name) : undefined;
+  const planNotes = full ? undefined : planNotesOf;
+  // The full view keeps its bar small: one line when the planner said a note was not kept or wrote no answer, never the block.
+  const planLines = planNotesOf?.flatMap((one) => one.lines) ?? [];
+  const planWarning = !full ? undefined : planLines.some((line) => line.word === "not kept") ? ({ status: "warning", text: TEXT.plannerNotKept } as const) : planLines.some((line) => line.word === "did not answer") ? ({ status: "pending", text: TEXT.plannerSilent } as const) : undefined;
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
       {decision?.kind === "findings_ready" ? (
@@ -104,6 +112,11 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
           </p>
           {decision.setupFailed !== undefined && <SetupFailedFacts failed={decision.setupFailed} onSeeOutput={onShowChecks} onEdit={onEditSetup} />}
           {decision.why !== undefined && <p className="needs-you-why">{decision.why}</p>}
+          {planWarning !== undefined && (
+            <p className="needs-you-why">
+              <StatusMark status={planWarning.status} /> {planWarning.text}
+            </p>
+          )}
           {decision.summaryText !== undefined && (
             <div className="cloud-summary">
               <p className="cloud-summary-label">
@@ -128,7 +141,9 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               run={nextRunLine(step)}
               onRead={onRead && (() => onRead(decision.stepIndex))}
               onChoose={(choice, note) => onChoose(decision, choice, note)}
-            />
+            >
+              {planNotes !== undefined && <NotesBlock notes={planNotes} />}
+            </PlanCard>
           ) : (
             <>
               {decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && !full ? (
@@ -151,6 +166,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                 said !== undefined && <SaidLine said={said} agent={agent} />
               )}
               {notes !== undefined && decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && <NotesBlock notes={notes} />}
+              {planNotes !== undefined && <NotesBlock notes={planNotes} />}
               {fallback !== undefined && <PlanFallback kind={fallback} agent={agent} />}
                   {output !== undefined && step !== undefined && (
                 <div className="step-output">

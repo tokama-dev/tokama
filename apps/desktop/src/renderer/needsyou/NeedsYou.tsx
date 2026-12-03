@@ -20,6 +20,8 @@ import { QuestionCard } from "../drawer/QuestionCard.js";
 import { NoChangeFacts } from "../drawer/NoChangeFacts.js";
 import { SetupFailedFacts } from "../drawer/SetupFailedFacts.js";
 import { nextRunLine } from "../drawer/describe.js";
+import { NotesBlock } from "../drawer/NotesBlock.js";
+import { notesView } from "../drawer/result-view.js";
 import { useDecisionDiff } from "../drawer/useDecisionDiff.js";
 import { ChangedFiles } from "../ui/DiffView.js";
 import { type Notice, problem, REFRESH_ON } from "../drawer/ItemDrawer.js";
@@ -204,6 +206,8 @@ function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRe
   const latest = approval?.proposes === "no_change" ? undefined : step?.attempts?.at(-1);
   const plan = latest?.said?.plan !== undefined && !planIsEmpty(latest.said.plan) ? latest.said.plan : undefined;
   const fallback = latest?.said === undefined ? undefined : planFallback(latest.said);
+  // The plan's answers to your notes, under the plan and above Approve, as in the drawer.
+  const planNotes = plan !== undefined && approval?.hasDiff !== true ? notesView(item, setup, "plan", step?.name) : undefined;
   // The Read button shows once the output has loaded; closing the reader it opened puts focus back on it.
   const readButton = useRef<HTMLButtonElement>(null);
   const readShown = preview !== "" || plan !== undefined;
@@ -303,6 +307,7 @@ function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRe
           onRead={() => onRead(item.id, approval.stepIndex)}
           onChoose={(choice, note) => void choose(choice, note)}
         >
+          {planNotes !== undefined && <NotesBlock notes={planNotes} />}
           {notice !== undefined && <NoticeLine notice={notice} />}
         </PlanCard>
       )}

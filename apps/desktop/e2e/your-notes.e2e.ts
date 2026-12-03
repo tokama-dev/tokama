@@ -1,12 +1,14 @@
 // The "Your notes" block and the Risk words of an item that carries a note of yours, in the real
 // app against the sample engine: one item whose Builder and Reviewer both say the note was kept
-// (Low, with the words of what was measured), and one whose Builder says it was not kept (High).
+// (Low, with the words of what was measured), one whose Builder says it was not kept (High), and a
+// plan waiting for approval whose Architect says a note was not kept.
 import type { Locator, Page } from "playwright-core";
 import { expect } from "vitest";
 import { drawer, flow, openRow, segment } from "./harness.js";
 
 const KEPT = "Add a currency column to the orders CSV export";
 const NOT_KEPT = "Include tax in the receipt total";
+const PLAN = "Reserve stock when an order is placed";
 
 const showAll = async (page: Page) => {
   await segment(page, "All").click();
@@ -33,6 +35,34 @@ flow("a note both agents say was kept shows the note, both lines with their plac
   expect(await squash(card.locator(".rc-row").filter({ hasText: /^Risk/ }))).toBe("Risk Low · 42 changed lines, checks passed, a second agent approved");
   expect(await card.innerText()).not.toMatch(/review passed/i);
   await screenshot("your-notes-kept");
+});
+
+flow("a plan that says your note was not kept shows ✕ under the plan, before Build runs", async ({ page, resize, screenshot }) => {
+  await resize(1200, 1100);
+  await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
+  await page.locator(".nr-row", { hasText: PLAN }).locator(".nr-title").click();
+  const card = drawer(page).locator(".plan-card");
+  await card.waitFor();
+  const notes = card.getByRole("region", { name: "Your notes" });
+  await notes.waitFor();
+  expect(await squash(notes.locator(".rc-note-given"))).toBe("You wrote · given at Plan");
+  expect(await squash(notes.locator(".rc-note-text"))).toBe("“Hold the stock for 30 minutes, not 60. Leave the response of the cancel endpoint as it is.”");
+  expect(await notes.locator(".rc-note-claim").allInnerTexts().then((lines) => lines.map((line) => line.replace(/\s+/g, " ").trim()))).toEqual([
+    "Architect says ✕ not kept · src/orders/cancel.ts:57 · the plan adds a reserved flag to the cancel response",
+  ]);
+  expect(await notes.locator(".rc-note-place").allInnerTexts()).toEqual(["Tokama: place found"]);
+  // The ✕ is red and has its word beside it; a plan has no risk level, so nothing else on the card changes.
+  expect(await notes.locator(".rc-mark[data-tone=fail]").count()).toBe(1);
+  // Under the plan's parts and above the buttons.
+  const order = await card.evaluate((node) => {
+    const at = (selector: string) => [...node.children].findIndex((child) => child.matches(selector) || child.querySelector(selector) !== null);
+    return [at(".plan-risks"), at(".rc-notes"), at(".choices")];
+  });
+  expect(order[0]).toBeLessThan(order[1]!);
+  expect(order[1]).toBeLessThan(order[2]!);
+  // The block sits below the plan's parts: scroll it into view so the picture shows it.
+  await notes.scrollIntoViewIfNeeded();
+  await screenshot("your-notes-plan-not-kept");
 });
 
 flow("a note the Builder says was not kept makes the risk High and names who said it", async ({ page, resize, screenshot }) => {
