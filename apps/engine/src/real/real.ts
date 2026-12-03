@@ -206,6 +206,7 @@ export class RealEngine {
           tokamaHome: home,
           userHome: homedir(),
           worktreeFolders: () => [DEFAULT_WORKTREE_FOLDER, ...this.config.repos.map((repo) => repo.worktreeFolder)],
+          repoFolder: (repoId) => this.config.repos.find((repo) => repo.id === repoId)?.path,
         }),
       },
     };

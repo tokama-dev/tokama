@@ -89,6 +89,12 @@ describe("run_helper command", () => {
     expect(parse(request({ cloud: { accepted: "claude-code" } }))).toBe(true);
   });
 
+  it("takes a configured repo's id in place of a path, but not both", () => {
+    expect(parse(request({ run: { helperId: "suggest-checks", input: { repoId: "orders-api" } } }))).toBe(true);
+    expect(parse(request({ run: { helperId: "suggest-checks", input: { repoId: "Not An Id!" } } }))).toBe(false);
+    expect(parse(request({ run: { helperId: "suggest-checks", input: { repoId: "orders-api", path: "/work/orders-api" } } }))).toBe(false);
+  });
+
   it("refuses an unknown helper, a missing path, an extra field and any other cloud value", () => {
     expect(parse(request({ run: { helperId: "write-poem", input: { path: "/work/orders-api" } } }))).toBe(false);
     expect(parse(request({ run: { helperId: "suggest-checks", input: {} } }))).toBe(false);

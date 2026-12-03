@@ -162,7 +162,7 @@ export class SampleHelpers {
     switch (command.type) {
       case "run_helper":
         if (!enabled) return err({ code: "helper_unavailable", message: OFF });
-        return this.runHelper(command.run.input.path, command.cloud?.accepted === AGENT.cliId);
+        return this.runHelper("repoId" in command.run.input ? command.run.input.repoId : command.run.input.path, command.cloud?.accepted === AGENT.cliId);
       case "cancel_helper":
         return this.cancelRun(command.runId);
       case "try_checks":

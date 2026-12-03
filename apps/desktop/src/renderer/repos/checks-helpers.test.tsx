@@ -600,6 +600,13 @@ describe("Try checks", () => {
     expect(button("Suggest with AI")).toBeDefined();
   });
 
+  it("names the repo by its id when Suggest with AI runs in Edit repo, because the shown path (~/…) is not a folder the engine can open", async () => {
+    const fake = await mount({ repo: { id: "orders-api", baseBranch: "develop", checks: ["npm test"], path: "~/code/orders-api" }, commandReply: replies(START) });
+    await click(button("Suggest with AI"));
+    await click(button("Send and suggest"));
+    expect(fake.command).toHaveBeenCalledWith({ type: "run_helper", run: { helperId: "suggest-checks", input: { repoId: "orders-api" } }, cloud: { accepted: "claude-code" } });
+  });
+
   it("is not offered for an Edit repo with no folder to run in", async () => {
     await mount({ repo: { id: "orders-api", baseBranch: "main", checks: ["npm test"] } });
     expect(button("Try checks")).toBeUndefined();

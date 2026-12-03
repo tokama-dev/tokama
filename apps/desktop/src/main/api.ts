@@ -26,7 +26,8 @@ const MAIN_ONLY_QUERIES: ReadonlySet<string> = new Set<QueryType>(["attempt_file
 function withFullPath(command: Command, home: string): Command {
   const full = (path: string) => (path.startsWith("~/") ? join(home, path.slice(2)) : path);
   if (command.type === "try_checks") return { ...command, path: full(command.path) };
-  if (command.type === "run_helper") return { ...command, run: { ...command.run, input: { ...command.run.input, path: full(command.run.input.path) } } };
+  // A repo id is resolved by the engine, which knows the repo's folder; only a path is expanded here.
+  if (command.type === "run_helper" && "path" in command.run.input) return { ...command, run: { ...command.run, input: { path: full(command.run.input.path) } } };
   return command;
 }
 

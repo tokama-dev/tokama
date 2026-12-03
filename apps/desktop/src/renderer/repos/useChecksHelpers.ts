@@ -32,6 +32,8 @@ export interface ChecksHelpersArgs {
   readonly bridge: TokamaBridge;
   /** The repo folder as the engine can open it; absent: no helper can run. */
   readonly path: string | undefined;
+  /** A configured repo (Edit): Suggest with AI names it by id, because `path` is written for display (`~/…`) and only the engine knows the folder in full. */
+  readonly repoId?: string | undefined;
   readonly baseBranch: string;
   /** The Checks field's text. */
   readonly checks: string;
@@ -67,7 +69,7 @@ const gone = (code: string) => code === "not_found";
 /** The tools of every list, each once, in the order first seen. */
 const mergeTools = (...lists: ReadonlyArray<readonly AiCliId[]>): AiCliId[] => [...new Set(lists.flat())];
 
-export function useChecksHelpers({ bridge, path, baseBranch, checks, setup: setupField, canTry }: ChecksHelpersArgs): ChecksHelpers {
+export function useChecksHelpers({ bridge, path, repoId, baseBranch, checks, setup: setupField, canTry }: ChecksHelpersArgs): ChecksHelpers {
   const setup = setupText(setupField);
   const [summary, setSummary] = useState<HelperSummary | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
@@ -211,7 +213,7 @@ export function useChecksHelpers({ bridge, path, baseBranch, checks, setup: setu
     pendingRun.current = mine;
     earlyRun.current.clear();
     const reply = await bridge
-      .command({ type: "run_helper", run: { helperId: "suggest-checks", input: { path } }, ...(cloud !== undefined ? { cloud: { accepted: cloud } } : {}) })
+      .command({ type: "run_helper", run: { helperId: "suggest-checks", input: repoId === undefined ? { path } : { repoId } },...(cloud !== undefined ? { cloud: { accepted: cloud } } : {}) })
       .catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
     startingRun.current = false;
     if (pendingRun.current === mine) pendingRun.current = undefined;

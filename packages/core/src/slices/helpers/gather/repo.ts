@@ -19,6 +19,8 @@ export interface RepoGathererOptions {
   readonly userHome: string;
   /** Where item worktrees go, relative to a repo, for every configured repo and the default. Read at each run. */
   readonly worktreeFolders: () => readonly string[];
+  /** The full path of a configured repo's folder, or undefined when no repo has the id. Read at each run. */
+  readonly repoFolder: (repoId: string) => string | undefined;
 }
 
 /** What a helper's gatherer is: the same shape the helper runner asks for. */
@@ -228,7 +230,9 @@ async function buildFiles(root: string, signal: AbortSignal): Promise<string> {
 
 export function createRepoGatherer(options: RepoGathererOptions): RepoGatherer {
   return async (input, signal) => {
-    const root = await usableFolder(input.path, options);
+    const folder = "repoId" in input ? options.repoFolder(input.repoId) : input.path;
+    if (folder === undefined) return err("No repo has this id. Reload the list and try again.");
+    const root = await usableFolder(folder, options);
     if (!root.ok) return root;
     const skipFolders = new Set(options.worktreeFolders().map(folderKey));
     const names = await fileNames(root.value, skipFolders, signal);

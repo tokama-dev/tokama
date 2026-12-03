@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import type { ElectronApplication, Locator, Page } from "playwright-core";
 import { expect } from "vitest";
-import { fakeToolsEnv } from "./fake-tools.js";
+import { fakeToolsEnv, setClaude } from "./fake-tools.js";
 import { flow } from "./harness.js";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
@@ -284,6 +284,32 @@ flow(
     expect(git(folder, "worktree", "list").trim().split("\n")).toHaveLength(1);
     const wt = join(folder, ".tokama", "wt");
     expect(!existsSync(wt) || readdirSync(wt).length === 0).toBe(true);
+  },
+  "real",
+  undefined,
+  { env: fakeToolsEnv },
+);
+
+flow(
+  "suggests checks with AI from Edit repo for a repo in the home folder: the engine reads the folder, so the run gets past gathering",
+  async ({ app, page, tmp, home }) => {
+    setClaude(tmp, "ready");
+    // In the home folder, the setup shows the repo's path as ~/code/orders-api.
+    mkdirSync(join(home, "code"), { recursive: true });
+    const add = await openAdd(app, page, makeRepo(join(home, "code"), "orders-api"));
+    await add.getByRole("button", { name: "Add repo", exact: true }).click();
+    await add.waitFor({ state: "detached" });
+
+    await page.getByRole("button", { name: "Actions for orders-api" }).click();
+    await page.getByRole("menuitem", { name: /^Edit…/ }).click();
+    const edit = page.getByRole("dialog", { name: "Edit repo" });
+    await edit.getByRole("button", { name: "Suggest with AI", exact: true }).click();
+    await edit.getByRole("button", { name: "Send and suggest" }).click();
+    // The fake claude holds its call open, so a run that read the folder waits in "Asking"; one that could not ends as a failure.
+    await edit.getByText(/^Asking Claude Code/).waitFor({ timeout: 30_000 });
+    expect(await edit.getByText("The folder does not exist or cannot be read.").count()).toBe(0);
+    await edit.getByRole("button", { name: "Stop" }).click();
+    await edit.getByText("Stopped.").waitFor();
   },
   "real",
   undefined,

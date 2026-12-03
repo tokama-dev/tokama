@@ -41,7 +41,7 @@ function world(script: Behavior[]) {
   const runner = createHelperRunner({
     clock: manualClock(Date.UTC(2026, 10, 27, 9)),
     definitions: [suggestChecks],
-    gatherers: { "suggest-checks": createRepoGatherer({ tokamaHome: home, userHome: join(root, "user"), worktreeFolders: () => [".tokama/wt"] }) },
+    gatherers: { "suggest-checks": createRepoGatherer({ tokamaHome: home, userHome: join(root, "user"), worktreeFolders: () => [".tokama/wt"], repoFolder: () => undefined }) },
     enabled: () => true,
     cliStatus: async () => ({ ready: true }),
     smallModel: async () => "haiku",

@@ -278,6 +278,20 @@ describe("suggest-checks on a folder, with the built-in helper and its gatherer"
     expect(everythingIn(join(fixture.home, "helper-runs"))).not.toContain("vitest");
   });
 
+  it("reads the folder of a configured repo named by its id, and fails a run of an id no repo has before any agent is asked", async () => {
+    const runtime = scripted([{ says: JSON.stringify(ANSWER) }]);
+    const { fixture } = await ordersApi(runtime);
+    const byId = (repoId: string) => fixture.client.command({ type: "run_helper", run: { helperId: "suggest-checks", input: { repoId } }, cloud: { accepted: "claude-code" } });
+    const known = await byId("orders-api");
+    if (!known.ok) throw new Error(known.error.message);
+    expect(await ended(fixture, known.data.runId)).toMatchObject({ state: "done", result: { value: ANSWER } });
+    expect(runtime.requests[0]!.prompt).toContain('"test": "vitest run"');
+    const unknown = await byId("billing-api");
+    if (!unknown.ok) throw new Error(unknown.error.message);
+    expect(await ended(fixture, unknown.data.runId)).toMatchObject({ state: "failed", error: { code: "crash", message: "No repo has this id. Reload the list and try again." } });
+    expect(runtime.requests).toHaveLength(1);
+  });
+
   it("fails a run on the Tokama home before any agent is asked", async () => {
     const runtime = scripted(["answers"]);
     const { fixture } = await ordersApi(runtime);

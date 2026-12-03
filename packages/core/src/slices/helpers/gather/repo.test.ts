@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createProcessRunner } from "../../../kernel/process/index.js";
+import { RepoIdSchema } from "../../../kernel/schemas/index.js";
 import { HELPER_INPUTS } from "../definition.js";
 import { writeSampleRepo } from "../testing/sample-repos.js";
 import { createRepoGatherer } from "./repo.js";
@@ -34,7 +35,8 @@ const put = (path: string, text = SECRET) => {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, text);
 };
-const gatherer = () => createRepoGatherer({ tokamaHome: home, userHome: user, worktreeFolders: () => worktreeFolders });
+const noRepos = () => undefined;
+const gatherer = () => createRepoGatherer({ tokamaHome: home, userHome: user, worktreeFolders: () => worktreeFolders, repoFolder: (id) => (id === "orders-api" ? repo : undefined) });
 async function gather(path = repo) {
   const result = await gatherer()({ path }, signal);
   if (!result.ok) throw new Error(result.error);
@@ -179,7 +181,7 @@ describe("the folder", () => {
   });
 
   it("refuses the home folder even when the Tokama home is elsewhere", async () => {
-    const elsewhere = createRepoGatherer({ tokamaHome: join(root, "elsewhere", ".tokama"), userHome: user, worktreeFolders: () => [] });
+    const elsewhere = createRepoGatherer({ tokamaHome: join(root, "elsewhere", ".tokama"), userHome: user, worktreeFolders: () => [], repoFolder: noRepos });
     const result = await elsewhere({ path: user }, signal);
     expect(result).toEqual({ ok: false, error: "This is the home folder, not a project's. Pick the project's folder." });
     // A project inside the home folder is the normal case.
@@ -189,7 +191,7 @@ describe("the folder", () => {
 
   it("compares real paths in any letter case, as a case-insensitive disk does", async () => {
     expect(await refusal(home.toUpperCase())).toMatch(/does not exist|Tokama's own/);
-    const gatherUpper = createRepoGatherer({ tokamaHome: home.toUpperCase(), userHome: user, worktreeFolders: () => [] });
+    const gatherUpper = createRepoGatherer({ tokamaHome: home.toUpperCase(), userHome: user, worktreeFolders: () => [], repoFolder: noRepos });
     expect((await gatherUpper({ path: home }, signal)).ok).toBe(false);
   });
 
@@ -197,8 +199,15 @@ describe("the folder", () => {
   it.skipIf(process.platform !== "darwin")("refuses the Tokama home and the home folder by another spelling of their path", async () => {
     expect(await refusal(`/System/Volumes/Data${home}`)).toMatch(/Tokama's own/);
     expect(await refusal(`/System/Volumes/Data${user}`)).toMatch(/holds Tokama's own/);
-    const elsewhere = createRepoGatherer({ tokamaHome: join(root, "elsewhere", ".tokama"), userHome: user, worktreeFolders: () => [] });
+    const elsewhere = createRepoGatherer({ tokamaHome: join(root, "elsewhere", ".tokama"), userHome: user, worktreeFolders: () => [], repoFolder: noRepos });
     expect(await elsewhere({ path: `/System/Volumes/Data${user}` }, signal)).toMatchObject({ ok: false, error: expect.stringMatching(/home folder/) });
+  });
+
+  it("reads a configured repo's folder by its id, and says so when no repo has the id", async () => {
+    put(join(repo, "package.json"), '{ "scripts": { "test": "vitest run" } }');
+    const byId = await gatherer()({ repoId: RepoIdSchema.parse("orders-api") }, signal);
+    expect(byId.ok && byId.value["repo-build-files"]).toContain("--- package.json ---");
+    expect(await gatherer()({ repoId: RepoIdSchema.parse("unknown-api") }, signal)).toEqual({ ok: false, error: "No repo has this id. Reload the list and try again." });
   });
 
   it("reads a folder through a link to it, by its real path", async () => {
