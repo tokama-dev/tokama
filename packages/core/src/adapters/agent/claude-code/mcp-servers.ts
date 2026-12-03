@@ -1,6 +1,8 @@
 // The MCP servers a Claude Code step gets: the ones the person set up for every repo (user scope), for
 // this repo (local scope, kept in the CLI's own global file under the repo's main checkout), and the
-// repo's own `.mcp.json` (project scope). Later scopes win over earlier ones, as in the CLI.
+// repo's own `.mcp.json` (project scope). Later scopes win over earlier ones, as in the CLI. A repo's file
+// is a command line from the repo, so its servers start only when the person started them for the repo,
+// and only with the definition they approved (a fingerprint); the names left out are reported.
 //
 // A server's definition can hold secrets (`env`, `headers`, a token in a URL). So the definitions go
 // from the CLI's files to one file of this call, mode 0600 in a folder of mode 0700, and nowhere else:
@@ -10,6 +12,9 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { readTextFile, replaceTextSync } from "../../../kernel/fs-safe/index.js";
+import { jsonFingerprint } from "../../../kernel/hash/index.js";
+import { repoServerLeftOut, type RepoMcpChoice } from "../../../kernel/ports/index.js";
+import type { SkippedRepoServer } from "../../../kernel/schemas/index.js";
 import { textValuesIn } from "../../../kernel/text/index.js";
 
 /** The CLI's global file is often several MB, one entry for each project the person ever opened. */
@@ -58,10 +63,21 @@ export interface McpSources {
   readonly cwd: string;
   /** The repo's main checkout: the key of the repo's local-scope servers in the global file, and the place of `.mcp.json` when `cwd` has none. */
   readonly repoPath?: string | undefined;
+  /** What the person chose for the repo's own `.mcp.json`. Absent: none of its servers starts. */
+  readonly repoMcp?: RepoMcpChoice | undefined;
 }
 
-/** Every server of the three scopes, merged by name. Never throws; a source that cannot be read adds nothing. */
-export async function readMcpServers(sources: McpSources): Promise<McpServerSet> {
+export interface ReadMcpServers {
+  readonly servers: McpServerSet;
+  /** The servers in the repo's `.mcp.json` that are left out, each with the reason: the switch is off, the name was never approved, its definition changed since, or it has no fingerprint. */
+  readonly skipped: readonly SkippedRepoServer[];
+}
+
+/**
+ * Every server of the three scopes, merged by name; the repo's `.mcp.json` only adds the servers the person
+ * started for the repo and approved as they are now. Never throws; a source that cannot be read adds nothing.
+ */
+export async function readMcpServers(sources: McpSources): Promise<ReadMcpServers> {
   const global = await readJson(await realpath(sources.globalFile).catch(() => sources.globalFile), MAX_GLOBAL_BYTES);
   const user = serversOf(global);
   let local: McpServerSet = {};
@@ -81,8 +97,29 @@ export async function readMcpServers(sources: McpSources): Promise<McpServerSet>
   }
   let project = serversOf(await readJson(join(sources.cwd, ".mcp.json"), MAX_REPO_FILE_BYTES));
   if (Object.keys(project).length === 0 && sources.repoPath !== undefined) project = serversOf(await readJson(join(sources.repoPath, ".mcp.json"), MAX_REPO_FILE_BYTES));
-  const merged = { ...user, ...Object.fromEntries(Object.entries(project).filter(([name]) => !rejected.has(name))), ...local };
-  return Object.fromEntries(Object.entries(merged).filter(([name]) => !disabled.has(name)).slice(0, MAX_SERVERS));
+  // What the person rejected or turned off is their own "no", not a server Tokama left out. A name the local scope defines too is the local one.
+  const started: Record<string, ServerDefinition> = {};
+  const skipped: SkippedRepoServer[] = [];
+  for (const [name, definition] of Object.entries(project)) {
+    if (rejected.has(name) || disabled.has(name) || Object.hasOwn(local, name)) continue;
+    // A definition nested too deep has no fingerprint: it cannot be approved, so it is left out and named.
+    const reason = repoServerLeftOut(sources.repoMcp, name, jsonFingerprint(definition));
+    if (reason === undefined) started[name] = definition;
+    else skipped.push({ name, reason });
+  }
+  const merged = { ...user, ...started, ...local };
+  return { servers: Object.fromEntries(Object.entries(merged).filter(([name]) => !disabled.has(name)).slice(0, MAX_SERVERS)), skipped: skipped.slice(0, MAX_SERVERS) };
+}
+
+/** The servers in the repo's `.mcp.json`, from its main checkout, by name with the fingerprint of the definition. A definition nested too deep has none and is left out: it cannot be approved. Starts nothing. Never throws. */
+export async function readRepoMcpFile(repoPath: string): Promise<Readonly<Record<string, string>>> {
+  const servers = serversOf(await readJson(join(repoPath, ".mcp.json"), MAX_REPO_FILE_BYTES));
+  const found: Array<[string, string]> = [];
+  for (const [name, definition] of Object.entries(servers).slice(0, MAX_SERVERS)) {
+    const fingerprint = jsonFingerprint(definition);
+    if (fingerprint !== undefined) found.push([name, fingerprint]);
+  }
+  return Object.fromEntries(found);
 }
 
 /** The config file of one call. `remove` deletes its folder; call it once the call is over, whatever way it ended. */

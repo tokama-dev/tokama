@@ -168,8 +168,10 @@ function run(prompt: string): void {
 }
 
 // `codex mcp list --json`: the file FAKE_CODEX_MCP_LIST names is the listing, `fail` is a CLI that cannot read its config, and `slow` never answers.
+// In a folder that is no project (Tokama's own scratch folder) the real CLI leaves out the repo's servers: FAKE_CODEX_MCP_LIST_USER is that listing, and the same as FAKE_CODEX_MCP_LIST when absent.
 if (process.argv.includes("mcp") && process.argv.includes("list")) {
-  const listing = process.env["FAKE_CODEX_MCP_LIST"] ?? "[]";
+  const outside = process.cwd().includes("tokama-codex-list-") ? process.env["FAKE_CODEX_MCP_LIST_USER"] : undefined;
+  const listing = outside ?? process.env["FAKE_CODEX_MCP_LIST"] ?? "[]";
   if (listing === "fail") {
     process.stderr.write("Error: failed to load bootstrap configuration\n");
     process.exit(1);

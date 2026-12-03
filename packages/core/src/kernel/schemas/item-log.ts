@@ -3,7 +3,7 @@
 // wrote it and the UTC time (epoch ms). Records hold no absolute paths and no user names: repos
 // are referenced by id, files by a path relative to the item's or the repo's folder.
 import { z } from "zod";
-import { AgentCallProblemSchema, AgentCallUsageSchema, MAX_SERVER_NAME } from "./usage.js";
+import { AgentCallProblemSchema, AgentCallUsageSchema, MAX_SERVER_NAME, MAX_SKIPPED_SERVERS, SkippedRepoServerSchema } from "./usage.js";
 import {
   DecisionIdSchema,
   EpochMsSchema,
@@ -197,6 +197,11 @@ const ProcessesStoppedSchema = z.strictObject({
  * the AI CLI knows it: never its command, address or keys, and never what a call sent or got back.
  */
 const ServerUsedSchema = z.strictObject({ type: z.literal("server_used"), stepId: StepIdSchema, attempt, server: z.string().min(1).max(MAX_SERVER_NAME) });
+/**
+ * The attempt's agent call left out MCP servers the repo's own files define, because the person did not start
+ * them for the repo or they changed since. Names only. A second call of the attempt adds the names it left out.
+ */
+const RepoServersSkippedSchema = z.strictObject({ type: z.literal("repo_servers_skipped"), stepId: StepIdSchema, attempt, servers: z.array(SkippedRepoServerSchema).min(1).max(MAX_SKIPPED_SERVERS) });
 const OpenedSchema = z.array(z.strictObject({ repoId: RepoIdSchema, files: z.int().nonnegative() })).max(1 + MAX_READ_REPOS);
 const AttemptEndedSchema = z.strictObject({
   type: z.literal("attempt_ended"),
@@ -357,6 +362,7 @@ export const ItemEventBodySchema = z.discriminatedUnion("type", [
   CheckResultSchema,
   ProcessesStoppedSchema,
   ServerUsedSchema,
+  RepoServersSkippedSchema,
   AttemptEndedSchema,
   StepEndedSchema,
   ItemReopenedSchema,
@@ -399,6 +405,7 @@ export const ItemEventSchema = z.discriminatedUnion("type", [
   CheckResultSchema.extend(envelope),
   ProcessesStoppedSchema.extend(envelope),
   ServerUsedSchema.extend(envelope),
+  RepoServersSkippedSchema.extend(envelope),
   AttemptEndedSchema.extend(envelope),
   StepEndedSchema.extend(envelope),
   ItemReopenedSchema.extend(envelope),
@@ -464,6 +471,8 @@ export const AttemptRecordSchema = z.strictObject({
   ran: RanSchema.optional(),
   /** The MCP servers the agent called, by name, in the order of their first call; absent when none. */
   servers: z.array(z.string().min(1).max(MAX_SERVER_NAME)).max(MAX_USED_SERVERS).optional(),
+  /** The MCP servers of the repo's own files that the agent's call left out, by name with the reason; absent when none. */
+  repoServersSkipped: z.array(SkippedRepoServerSchema).max(MAX_SKIPPED_SERVERS).optional(),
   processes: z.array(ProcessRecordSchema),
   checks: z.array(CheckRecordSchema),
   /** The latest setup run before the checks; kept apart so counts, risk and repeats read only real checks. */

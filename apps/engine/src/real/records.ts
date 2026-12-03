@@ -368,6 +368,7 @@ function toAttempt(item: StoredItem, stepId: string, attempt: AttemptRecord): At
     ...(attempt.readRefs !== undefined && { readRefs: attempt.readRefs }),
     ...(attempt.ran !== undefined && { ran: attempt.ran }),
     ...(attempt.servers !== undefined && { servers: attempt.servers }),
+    ...(attempt.repoServersSkipped !== undefined && { repoServersSkipped: attempt.repoServersSkipped }),
     ...(ownSetup !== undefined && { ownSetup }),
     checks: attempt.checks.slice(-MAX_CHECKS_SHOWN).map(({ command, passed, exitCode }) => ({ command, passed, exitCode })),
     ...(attempt.setup !== undefined && { setup: { command: attempt.setup.command, passed: attempt.setup.passed, exitCode: attempt.setup.exitCode } }),

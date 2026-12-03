@@ -5,7 +5,8 @@ import { isAbsolute, join, normalize, posix, sep } from "node:path";
 import { z } from "zod";
 import { simpleCommandProblem } from "../../kernel/command-policy/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import { MAX_CHECK_CHARS, type RepoId, RepoIdSchema } from "../../kernel/schemas/index.js";
+import type { RepoMcpChoice } from "../../kernel/ports/index.js";
+import { MAX_CHECK_CHARS, MAX_SERVER_NAME, type RepoId, RepoIdSchema } from "../../kernel/schemas/index.js";
 import { readConfigFile, resolveHomePath } from "./read.js";
 import { CONFIG_FORMAT, type ConfigError, parseYaml } from "./yaml-file.js";
 
@@ -22,7 +23,13 @@ export interface Repo {
   readonly checks: readonly string[];
   /** One simple command for new worktrees of this repo, run before the checks; a workflow's own setup replaces it. */
   readonly setup?: string;
+  /** What the person chose for the MCP servers the repo's own files define. Absent: they do not start. */
+  readonly mcpServers?: RepoMcpChoice;
 }
+
+/** The most server names `approved` keeps: as many as an adapter reads. */
+export const MAX_APPROVED_MCP_SERVERS = 100;
+const FINGERPRINT = /^[0-9a-f]{64}$/;
 
 /** The most checks a repo may list: as many as a step runs and the engine API carries. */
 export const MAX_CHECKS = 20;
@@ -67,6 +74,17 @@ const RepoEntrySchema = z.strictObject({
   checks: z.array(commandText).max(MAX_CHECKS).optional(),
   // A blank or empty `setup:` is no setup, not a problem with the file.
   setup: z.preprocess((value) => (value === null || (typeof value === "string" && value.trim() === "") ? undefined : value), commandText.optional()),
+  // Set by the person in the app, per machine: a repo must not be able to turn its own servers on, so this is never read from the repo.
+  // `approved` holds a server's name and the SHA-256 of its definition when the person started the repo's servers: hashes only, never a definition.
+  mcp_servers: z
+    .strictObject({
+      start: z.boolean(),
+      approved: z
+        .record(z.string().min(1).max(MAX_SERVER_NAME), z.string().regex(FINGERPRINT, "must be a SHA-256 in lowercase hex"))
+        .refine((approved) => Object.keys(approved).length <= MAX_APPROVED_MCP_SERVERS, `can't name more than ${MAX_APPROVED_MCP_SERVERS} servers`)
+        .optional(),
+    })
+    .optional(),
 });
 
 export const ReposFileSchema = z
@@ -129,6 +147,7 @@ export async function readReposFile(options: LoadReposOptions): Promise<Result<R
       worktreeFolder: entry.worktree_folder ?? DEFAULT_WORKTREE_FOLDER,
       checks: entry.checks?.map((command) => command.trim()) ?? [],
       ...(entry.setup === undefined ? {} : { setup: entry.setup.trim() }),
+      ...(entry.mcp_servers === undefined ? {} : { mcpServers: { start: entry.mcp_servers.start, approved: { ...entry.mcp_servers.approved } } }),
     })),
   });
 }

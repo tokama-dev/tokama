@@ -68,7 +68,8 @@ export { runsInCloud } from "./slices/prompting/index.js";
 // Git and child processes, for the engine service's run loop and its startup checks.
 export { MIN_GIT_VERSION, supportsNoLazyFetch } from "./kernel/git/index.js";
 export type { RunRequest, RunResult } from "./kernel/process/index.js";
-export type { AgentCallRequest, AgentRuntime, AiCliAdapter, AiCliLaunch, AiCliModelList, LocalUsageMessage, LogMark, LogScanFn, ToolLimits } from "./kernel/ports/index.js";
+export type { AgentCallRequest, AgentRuntime, AiCliAdapter, AiCliLaunch, AiCliModelList, LocalUsageMessage, LogMark, LogScanFn, RepoMcpChoice, RepoMcpListing, ToolLimits } from "./kernel/ports/index.js";
+export { MAX_REPO_MCP_NAMES, REPO_MCP_FILES, type RepoMcpFile, type RepoMcpServers, type RepoMcpServersResult } from "./kernel/schemas/index.js";
 export { compareVersions } from "./kernel/version/index.js";
 // The AI CLI adapters this build has, in id order. An adapter can be removed, so callers loop over the list.
 import * as adapters from "./composition.js";
@@ -194,7 +195,7 @@ export {
   type DiagnosticsStoreOptions,
   type RedactionContext,
 } from "./slices/diagnostics/index.js";
-export { hmacSha256Hex, sha256Hex } from "./kernel/hash/index.js";
+export { hmacSha256Hex, jsonFingerprint, sha256Hex } from "./kernel/hash/index.js";
 // The desktop app's approval key: the engine verifies with the public half, the client signs with the app's key.
 export { approverKeyId, createApprover, generateApproverKey, isApproverPublicKey, loadApproverKey, verifyApproval, type Approver, type KeyCipher, type LoadedApproverKey } from "./kernel/approval/index.js";
 // Process control and git, for the engine service to hand to the slices that need them.

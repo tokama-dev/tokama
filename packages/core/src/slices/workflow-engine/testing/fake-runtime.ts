@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
-import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem } from "../../../kernel/schemas/index.js";
+import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, SkippedRepoServer } from "../../../kernel/schemas/index.js";
 
 export const FAKE_PID = 4242;
 const NO_TOKENS = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -25,12 +25,19 @@ export interface FakeRuntime extends AgentRuntime {
  * `envNames`: the extra environment variables the fake reports each call started with.
  * `ownSetup`: whether the fake reports each call started with the person's own setup.
  * `access`: the shell and web access the fake reports each call started with.
+ * `repoServersSkipped`: the repo MCP servers the fake reports each call left out.
  */
 export function fakeRuntime(
   script: readonly Behavior[],
-  options: { readonly resumes?: boolean; readonly envNames?: readonly string[]; readonly ownSetup?: boolean; readonly access?: { readonly shell: boolean; readonly shellForcedOn?: true; readonly web: boolean } } = {},
+  options: {
+    readonly resumes?: boolean;
+    readonly envNames?: readonly string[];
+    readonly ownSetup?: boolean;
+    readonly access?: { readonly shell: boolean; readonly shellForcedOn?: true; readonly web: boolean };
+    readonly repoServersSkipped?: readonly SkippedRepoServer[];
+  } = {},
 ): FakeRuntime {
-  const { envNames, ownSetup, access } = options;
+  const { envNames, ownSetup, access, repoServersSkipped } = options;
   const calls: FakeCall[] = [];
   return {
     calls,
@@ -39,7 +46,7 @@ export function fakeRuntime(
       const call = { request, signal };
       const behavior = script[Math.min(calls.length, script.length - 1)];
       calls.push(call);
-      yield { type: "started", pid: FAKE_PID, ...(ownSetup !== undefined && { ownSetup }), ...(access !== undefined && { access }), ...(envNames !== undefined && { envNames: [...envNames] }) };
+      yield { type: "started", pid: FAKE_PID, ...(ownSetup !== undefined && { ownSetup }), ...(access !== undefined && { access }), ...(envNames !== undefined && { envNames: [...envNames] }), ...(repoServersSkipped !== undefined && { repoServersSkipped: [...repoServersSkipped] }) };
       if (behavior !== undefined) yield* behavior(call);
     },
   };

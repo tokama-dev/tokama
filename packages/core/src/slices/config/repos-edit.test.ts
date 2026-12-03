@@ -621,6 +621,58 @@ repos:
     expect(readFileSync(reposFile(), "utf8")).not.toContain("setup");
   });
 
+  describe("the repo's own MCP servers", () => {
+    const A = "a".repeat(64);
+    const B = "b".repeat(64);
+    const mcpOf = async (id: string) => {
+      const loaded = await loadRepos({ tokamaHome: home });
+      if (!loaded.ok) throw new Error(JSON.stringify(loaded.error));
+      return loaded.value.find((entry) => entry.id === id)?.mcpServers;
+    };
+
+    it("keeps the choice when none is given, so saving other settings changes nothing; turning it on stores the hashes, off removes them", async () => {
+      await seed();
+      expect(await mcpOf("a")).toBeUndefined();
+      expect(await updateRepo(options(), { repoId: "a", baseBranch: "main", checks: [], mcp: { start: true, approved: { sql: A, logs: B } } })).toMatchObject({ ok: true, value: { mcpServers: { start: true, approved: { sql: A, logs: B } } } });
+      expect(readFileSync(reposFile(), "utf8")).toContain(`mcp_servers:\n      start: true\n      approved:\n        sql: ${A}\n`);
+      expect(await mcpOf("a")).toEqual({ start: true, approved: { sql: A, logs: B } });
+      // Absent: what was approved stays, and the result says so.
+      expect(await updateRepo(options(), { repoId: "a", baseBranch: "develop", checks: ["pnpm test"] })).toMatchObject({ ok: true, value: { mcpServers: { start: true, approved: { sql: A, logs: B } } } });
+      expect(await mcpOf("a")).toEqual({ start: true, approved: { sql: A, logs: B } });
+      // The other repo has none.
+      expect(await mcpOf("b")).toBeUndefined();
+      const off = await updateRepo(options(), { repoId: "a", baseBranch: "develop", checks: ["pnpm test"], mcp: { start: false, approved: {} } });
+      expect(off.ok && "mcpServers" in off.value).toBe(false);
+      expect(readFileSync(reposFile(), "utf8")).not.toContain("mcp_servers");
+      expect(await mcpOf("a")).toBeUndefined();
+    });
+
+    it("keeps the comments of the file when it writes the choice", async () => {
+      await seed();
+      await updateRepo(options(), { repoId: "a", baseBranch: "main", checks: ["pnpm test"], mcp: { start: true, approved: {} } });
+      const text = readFileSync(reposFile(), "utf8");
+      expect(text).toContain("# My repos.");
+      expect(text).toContain("# tests first");
+      // Nothing to approve yet: no `approved` key.
+      expect(text).toMatch(/mcp_servers:\n {6}start: true\n/);
+      expect(await mcpOf("a")).toEqual({ start: true, approved: {} });
+    });
+
+    it("adds a repo with the servers off by default, and on with their hashes when asked", async () => {
+      const plain = repo("plain");
+      const added = await addRepo(options(), { path: plain });
+      expect(added.ok && "mcpServers" in added.value).toBe(false);
+      expect(readFileSync(reposFile(), "utf8")).not.toContain("mcp_servers");
+      const started = repo("started");
+      expect(await addRepo(options(), { path: started, mcp: { start: true, approved: { sql: A } } })).toMatchObject({ ok: true, value: { mcpServers: { start: true, approved: { sql: A } } } });
+      expect(await mcpOf("started")).toEqual({ start: true, approved: { sql: A } });
+      // An add that says off writes no key.
+      const off = repo("off");
+      await addRepo(options(), { path: off, mcp: { start: false, approved: { sql: A } } });
+      expect(await mcpOf("off")).toBeUndefined();
+    });
+  });
+
   it("refuses a bad setup command and writes nothing", async () => {
     await seed();
     const before = readFileSync(reposFile(), "utf8");

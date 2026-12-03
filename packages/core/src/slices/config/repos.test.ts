@@ -51,6 +51,25 @@ repos:
     });
   });
 
+  it("loads the choice for the repo's own MCP servers: none means off, and only a full hash is taken", async () => {
+    const hash = "0".repeat(63) + "f";
+    write(`format: 1\nrepos:\n  - { id: a, path: /a, base_branch: main }\n  - { id: b, path: /b, base_branch: main, mcp_servers: { start: false } }\n  - { id: c, path: /c, base_branch: main, mcp_servers: { start: true, approved: { sql: ${hash}, "any name 💥": ${hash} } } }\n  - { id: d, path: /d, base_branch: main, mcp_servers: { start: true } }\n`);
+    const loaded = await load();
+    if (!loaded.ok) throw new Error(JSON.stringify(loaded.error));
+    expect(loaded.value.map((repo) => repo.mcpServers)).toEqual([undefined, { start: false, approved: {} }, { start: true, approved: { sql: hash, "any name 💥": hash } }, { start: true, approved: {} }]);
+    expect("mcpServers" in loaded.value[0]!).toBe(false);
+    for (const bad of ["{ start: true, approved: { sql: abc } }", "{ start: true, approved: { sql: " + hash.toUpperCase() + " } }", "{ approved: {} }", "{ start: yes-please }", "{ start: true, other: 1 }", '{ start: true, approved: { sql: { command: "x" } } }']) {
+      write(`format: 1\nrepos:\n  - { id: a, path: /a, base_branch: main, mcp_servers: ${bad} }\n`);
+      expect(messages(await load())[0], bad).toMatch(/^repos\.yaml line 3: /);
+    }
+  });
+
+  it("refuses more approved servers than an adapter reads", async () => {
+    const hash = "a1".repeat(32);
+    write(`format: 1\nrepos:\n  - id: a\n    path: /a\n    base_branch: main\n    mcp_servers:\n      start: true\n      approved:\n${Array.from({ length: 101 }, (_, i) => `        s${i}: ${hash}\n`).join("")}`);
+    expect(messages(await load())[0]).toMatch(/can't name more than 100 servers/);
+  });
+
   it("loads an optional setup command, trimmed, and refuses one that is not one simple command", async () => {
     write("format: 1\nrepos:\n  - { id: a, path: /a, base_branch: main, setup: ' pnpm install --frozen-lockfile ' }\n  - { id: b, path: /b, base_branch: main }\n");
     expect(await load()).toMatchObject({ ok: true, value: [{ id: "a", setup: "pnpm install --frozen-lockfile" }, { id: "b" }] });

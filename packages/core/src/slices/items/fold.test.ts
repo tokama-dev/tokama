@@ -185,6 +185,24 @@ describe("foldItem", () => {
     expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed" }, used("sql")])).toMatch(/not running/);
   });
 
+  it("repo_servers_skipped names each left-out repo server once on the running attempt, with the first reason, however many calls name it", () => {
+    const skipped = (servers: string[], reason: "off" | "changed" = "off") => ({ type: "repo_servers_skipped" as const, stepId: BUILD, attempt: 1, servers: servers.map((name) => ({ name, reason })) });
+    const item = fold([...startBuild, skipped(["sql", "logs"]), skipped(["logs", "metrics"], "changed")]);
+    expect(item.steps[0]?.attempts[0]?.repoServersSkipped).toEqual([
+      { name: "sql", reason: "off" },
+      { name: "logs", reason: "off" },
+      { name: "metrics", reason: "changed" },
+    ]);
+    // One event that names a server twice keeps the first.
+    const twice = { ...skipped(["sql"]), servers: [{ name: "sql", reason: "unchecked" as const }, { name: "sql", reason: "off" as const }] };
+    expect(fold([...startBuild, twice]).steps[0]?.attempts[0]?.repoServersSkipped).toEqual([{ name: "sql", reason: "unchecked" }]);
+    expect(fold([...startBuild]).steps[0]?.attempts[0]).not.toHaveProperty("repoServersSkipped");
+    expect(foldError([...startBuild, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed" }, skipped(["sql"])])).toMatch(/not running/);
+    // The list ends at the cap.
+    const many = Array.from({ length: 150 }, (_, i) => `s${i}`);
+    expect(fold([...startBuild, skipped(many.slice(0, 100)), skipped(many.slice(100))]).steps[0]?.attempts[0]?.repoServersSkipped).toHaveLength(100);
+  });
+
   it("processes_stopped: a command is given exactly for a setup or a check, and only a running attempt takes it", () => {
     const stopped = { type: "processes_stopped" as const, stepId: BUILD, attempt: 1, count: 1, names: ["node"] };
     expect(foldError([...startBuild, { ...stopped, during: "check" }])).toMatch(/command is given exactly/);
@@ -848,6 +866,7 @@ describe("folding a whole log on one working copy", () => {
       { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm test", exitCode: 0, passed: true },
       { type: "processes_stopped", stepId: BUILD, attempt: 1, during: "agent", count: 1, names: ["node"] },
       { type: "server_used", stepId: BUILD, attempt: 1, server: "sql" },
+      { type: "repo_servers_skipped", stepId: BUILD, attempt: 1, servers: [{ name: "metrics", reason: "off" }] },
       { type: "decision_opened", decisionId, kind: "run_failure", stepId: BUILD, choices: [{ id: "stop", label: "Stop" }] },
       { type: "decision_resolved", decisionId, choice: "stop" },
       { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed" },

@@ -17,7 +17,7 @@ import {
   VersionLabelSchema,
 } from "./diagnostics.js";
 import { FinishActionSchema, FlagKindSchema, ItemRecordSchema, OutputSummarySchema } from "./item.js";
-import { ItemUsageSchema, UsageReportSchema, UsageWindowSchema } from "./usage.js";
+import { ItemUsageSchema, MAX_SERVER_NAME, UsageReportSchema, UsageWindowSchema } from "./usage.js";
 import { ItemActivitySchema } from "./activity.js";
 import { AgentsListSchema } from "./agents.js";
 import { AiCliEnvRowSchema, AiCliEnvVarSchema, AiCliListSchema } from "./ai-clis.js";
@@ -30,13 +30,34 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 69;
+export const API_VERSION = 70;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
 
 /** The most branches the engine lists for a base branch choice; `moreBranches` counts the rest. */
 export const MAX_BRANCH_CHOICES = 200;
+
+/** The files of a repo that define MCP servers an AI CLI would start: Claude Code's and Codex CLI's. */
+export const REPO_MCP_FILES = [".mcp.json", ".codex/config.toml"] as const;
+export type RepoMcpFile = (typeof REPO_MCP_FILES)[number];
+
+/** The most server names a repo's MCP answer lists; `more` counts the rest. */
+export const MAX_REPO_MCP_NAMES = 20;
+const mcpServerName = z.string().min(1).max(MAX_SERVER_NAME);
+
+/** The MCP servers a repo's own files define, and what the person chose for them. Names only, never a definition. */
+export const RepoMcpServersSchema = z.strictObject({
+  names: z.array(mcpServerName).max(MAX_REPO_MCP_NAMES),
+  /** Servers left out of `names` because of the cap. */
+  more: z.int().min(0),
+  /** The files the servers are defined in. */
+  files: z.array(z.enum(REPO_MCP_FILES)).max(REPO_MCP_FILES.length),
+  /** The person started the repo's servers. Always false for a folder that is not added yet. */
+  start: z.boolean(),
+  /** While started: the servers that are new or changed since the person started them, so they do not start. */
+  changed: z.array(mcpServerName).max(MAX_REPO_MCP_NAMES),
+});
 
 const apiVersion = z.literal(API_VERSION);
 const requestId = z.string().min(1).max(128);
@@ -114,6 +135,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
     checks: z.array(checkCommand).max(20).optional(),
     /** One command that runs in every new worktree before the checks. Default: none. */
     setup: checkCommand.optional(),
+    /** Start the MCP servers the repo's own files define. Default: no. The engine reads their fingerprints now. */
+    startMcpServers: z.boolean().optional(),
   }),
   // First step of making a folder ready to add: git init (branch `baseBranch`, default main) when
   // it is no repo, and a default .gitignore when it has none. Does nothing for a repo with commits.
@@ -122,12 +145,18 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("first_commit"), path: folderPath }),
   // Replaces a repo's base branch and checks in repos.yaml, by the add_repo rules. An empty list
   // removes the checks. `setup`: absent keeps the repo's setup command, empty removes it.
+  // `startMcpServers`: absent keeps the choice. Turning it on from off approves the servers the repo's files define now;
+  // true while it is on changes nothing, so saving other settings never approves a server that changed since.
+  // Turning it off forgets what was approved. `approveMcpServers`: names the person saw as new or changed and chose to
+  // start too; the engine approves their current definitions. Refused while the repo's servers are off.
   z.strictObject({
     type: z.literal("update_repo"),
     repoId: RepoIdSchema,
     baseBranch: z.string().max(255),
     checks: z.array(checkCommand).max(20),
     setup: checkCommand.optional(),
+    startMcpServers: z.boolean().optional(),
+    approveMcpServers: z.array(mcpServerName).min(1).max(MAX_REPO_MCP_NAMES).optional(),
   }),
   // Removes a repo from repos.yaml. Its items and worktrees are kept.
   z.strictObject({ type: z.literal("remove_repo"), repoId: RepoIdSchema }),
@@ -370,6 +399,8 @@ export const QuerySchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("suggest_repo"), path: folderPath }),
   /** The branches to offer as the base branch of an added repo, as suggest_repo lists them for a folder. */
   z.strictObject({ type: z.literal("repo_branches"), repoId: RepoIdSchema }),
+  /** The MCP servers an added repo's own files define, and whether they start. Read from the repo's main checkout; starts nothing. */
+  z.strictObject({ type: z.literal("repo_mcp_servers"), repoId: RepoIdSchema }),
   /** Every agent: personal, each repo's shared ones and the built-ins, with the files that do not load. */
   z.strictObject({ type: z.literal("agents_list") }),
   /** Each AI CLI: whether it is found and logged in, and what Tokama runs, read-only. `fresh` runs the health checks again now, as for `setup`. */
@@ -486,6 +517,8 @@ export const RepoSuggestionSchema = z.strictObject({
   fallbackCheck: checkCommand.nullable(),
   /** The fallback file is the `main` of package.json. */
   fallbackFromPackage: z.boolean(),
+  /** The MCP servers the folder's own files define; `start` is false, as nothing is approved before the repo is added. */
+  mcpServers: RepoMcpServersSchema,
   /** Why the folder can't be added as it is, in plain words; null when it can. */
   problem: z.string().max(1000).nullable(),
   /** What to fix before work that commits can start here (git has no author); the folder can be added anyway. Absent when there is nothing to fix. */
@@ -534,6 +567,7 @@ export const QueryResultSchemas = {
   suggest_workflow: z.strictObject({ workflowId: WorkflowRefSchema.nullable(), reason: z.literal("question").optional() }),
   suggest_repo: RepoSuggestionSchema,
   repo_branches: z.strictObject(BranchListShape),
+  repo_mcp_servers: RepoMcpServersSchema,
   agents_list: AgentsListSchema,
   ai_clis: AiCliListSchema,
   workflows: z.strictObject({ workflows: z.array(WorkflowEntrySchema).max(MAX_WORKFLOW_ENTRIES) }),
@@ -847,6 +881,8 @@ export type SetupResult = QueryResult<"setup">;
 export type SuggestWorkflowResult = QueryResult<"suggest_workflow">;
 export type SuggestRepoResult = QueryResult<"suggest_repo">;
 export type RepoBranchesResult = QueryResult<"repo_branches">;
+export type RepoMcpServers = z.output<typeof RepoMcpServersSchema>;
+export type RepoMcpServersResult = QueryResult<"repo_mcp_servers">;
 export type AgentsListResult = QueryResult<"agents_list">;
 export type AiClisResult = QueryResult<"ai_clis">;
 export type WorkflowsResult = QueryResult<"workflows">;

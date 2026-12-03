@@ -9,6 +9,21 @@ const count = z.int().nonnegative();
 /** The longest MCP server name kept; a longer one is not a name the CLIs make. */
 export const MAX_SERVER_NAME = 100;
 
+/** Most repo MCP server names one call reports as left out: as many servers as an adapter reads. */
+export const MAX_SKIPPED_SERVERS = 100;
+
+/**
+ * Why a repo MCP server was left out of a call: `off` (the repo's switch is off), `not_approved` (the switch is on and the
+ * name was never approved), `changed` (its definition differs from the approved one), `unchecked` (its definition is hidden,
+ * redacted or nested too deep, so no fingerprint stands for it and no switch can start it).
+ */
+export const RepoServerReasonSchema = z.enum(["off", "not_approved", "changed", "unchecked"]);
+export type RepoServerReason = z.infer<typeof RepoServerReasonSchema>;
+
+/** One repo MCP server a call left out, with the reason. */
+export const SkippedRepoServerSchema = z.strictObject({ name: z.string().min(1).max(MAX_SERVER_NAME), reason: RepoServerReasonSchema });
+export type SkippedRepoServer = z.infer<typeof SkippedRepoServerSchema>;
+
 export const TokenUsageSchema = z.strictObject({
   input: count,
   output: count,
@@ -65,6 +80,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     ownSetup: z.boolean().optional(),
     /** The shell and web access this call ran with, as the runtime decided it; absent when the runtime does not say. */
     access: CallAccessSchema.optional(),
+    /** The MCP servers the repo's own files define that this call left out, by name with the reason; absent when none was left out. */
+    repoServersSkipped: z.array(SkippedRepoServerSchema).min(1).max(MAX_SKIPPED_SERVERS).optional(),
   }),
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   /**

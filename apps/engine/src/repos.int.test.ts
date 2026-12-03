@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
+import type { AiCliAdapter } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "./engine.js";
 import { tempEngineDir, testApprover, waitFor } from "./testing/helpers.js";
@@ -14,11 +15,12 @@ afterEach(async () => {
   cleanups = [];
 });
 
-async function setUp(options: { sample?: boolean; home?: boolean } = {}) {
+async function setUp(options: { sample?: boolean; home?: boolean; repoMcpAdapters?: AiCliAdapter[] } = {}) {
   const dir = tempEngineDir(cleanups);
   const root = realpathSync(dirname(dir));
   const home = join(root, "tokama");
-  const started = await startEngine({ dir, sample: options.sample ?? true, approver: testApprover.publicKey, ...(options.home === false ? {} : { home }) });
+  // The AI CLIs a test gives; the default reads none, so no test starts a real `codex` or reads the person's own setup.
+  const started = await startEngine({ dir, sample: options.sample ?? true, approver: testApprover.publicKey, repoMcpAdapters: options.repoMcpAdapters ?? [], ...(options.home === false ? {} : { home }) });
   if (!started.ok) throw new Error(started.error.message);
   cleanups.push(() => started.value.close());
   const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
@@ -62,7 +64,7 @@ describe("repo commands", () => {
 
     expect(await client.query({ type: "suggest_repo", path })).toEqual({
       ok: true,
-      data: { path, displayPath: path, gitRepo: true, hasCommits: true, branch: "main", id: "billing-api", checks: ["pnpm test"], checksFrom: ["test"], setup: "pnpm install --frozen-lockfile", setupFrom: "pnpm-lock.yaml", defaultBranch: "main", branches: [{ name: "main", group: "default" }], moreBranches: 0, fallbackCheck: null, fallbackFromPackage: false, firstCommit: null, problem: null },
+      data: { path, displayPath: path, gitRepo: true, hasCommits: true, branch: "main", id: "billing-api", checks: ["pnpm test"], checksFrom: ["test"], setup: "pnpm install --frozen-lockfile", setupFrom: "pnpm-lock.yaml", defaultBranch: "main", branches: [{ name: "main", group: "default" }], moreBranches: 0, fallbackCheck: null, fallbackFromPackage: false, mcpServers: { names: [], more: 0, files: [], start: false, changed: [] }, firstCommit: null, problem: null },
     });
     expect(await client.command({ type: "add_repo", path, checks: ["pnpm test"] })).toEqual({ ok: true, data: { repo: { id: "billing-api", baseBranch: "main", checks: ["pnpm test"] } } });
     await waitFor(() => events.some((event) => event.kind === "event" && event.event.type === "setup_changed"), 5_000, "setup_changed");
@@ -188,6 +190,110 @@ describe("repo commands", () => {
     expect(await client.command({ type: "update_repo", repoId: "billing-api", baseBranch: "main", checks: [], setup: "" })).toMatchObject({ ok: true });
     expect(await setupOf()).toBeUndefined();
     expect(readFileSync(join(home, "repos.yaml"), "utf8")).not.toContain("setup");
+  });
+
+  describe("MCP servers of the repo's own files", () => {
+    const hash = (letter: string) => letter.repeat(64);
+    /** An AI CLI that finds the servers in `found` for every repo; the test changes `found` between calls. */
+    const fake = (file: ".mcp.json" | ".codex/config.toml", found: Record<string, string>): AiCliAdapter => ({ kind: "ai-cli", id: file === ".mcp.json" ? "claude-code" : "codex-cli", repoMcpServers: async () => (Object.keys(found).length === 0 ? undefined : { file, servers: { ...found } }) }) as unknown as AiCliAdapter;
+    const answerOf = async (client: EngineClient, repoId: string) => {
+      const answer = await client.query({ type: "repo_mcp_servers", repoId });
+      if (!answer.ok) throw new Error(answer.error.message);
+      return answer.data;
+    };
+
+    it("lists them for a folder before it is added, with the switch off, and offers none for a repo that has no file", async () => {
+      const found = { sql: hash("a"), logs: hash("b") };
+      const { root, client } = await setUp({ sample: false, repoMcpAdapters: [fake(".mcp.json", found)] });
+      const path = gitRepo(root, "billing-api");
+      expect(await client.query({ type: "suggest_repo", path })).toMatchObject({ ok: true, data: { mcpServers: { names: ["sql", "logs"], more: 0, files: [".mcp.json"], start: false, changed: [] } } });
+      const plain = await setUp({ sample: false, repoMcpAdapters: [fake(".mcp.json", {})] });
+      expect(await plain.client.query({ type: "suggest_repo", path: gitRepo(plain.root, "plain") })).toMatchObject({ ok: true, data: { mcpServers: { names: [], files: [] } } });
+      // A folder that is no repo has no servers to list, and no CLI is asked.
+      mkdirSync(join(root, "notes"));
+      expect(await client.query({ type: "suggest_repo", path: join(root, "notes") })).toMatchObject({ ok: true, data: { gitRepo: false, mcpServers: { names: [] } } });
+    });
+
+    it("adds a repo with them off unless asked, and stores only the hashes of the definitions when they are on", async () => {
+      const found = { sql: hash("a"), logs: hash("b") };
+      const { root, home, client } = await setUp({ sample: false, repoMcpAdapters: [fake(".mcp.json", found), fake(".codex/config.toml", { metrics: hash("c") })] });
+      expect((await client.command({ type: "add_repo", path: gitRepo(root, "off-repo") })).ok).toBe(true);
+      expect(readFileSync(join(home, "repos.yaml"), "utf8")).not.toContain("mcp_servers");
+      expect(await answerOf(client, "off-repo")).toEqual({ names: ["sql", "logs", "metrics"], more: 0, files: [".mcp.json", ".codex/config.toml"], start: false, changed: [] });
+      expect((await client.command({ type: "add_repo", path: gitRepo(root, "on-repo"), startMcpServers: true })).ok).toBe(true);
+      const text = readFileSync(join(home, "repos.yaml"), "utf8");
+      expect(text).toContain(`sql: ${hash("a")}`);
+      expect(text).toContain(`metrics: ${hash("c")}`);
+      expect(await answerOf(client, "on-repo")).toEqual({ names: ["sql", "logs", "metrics"], more: 0, files: [".mcp.json", ".codex/config.toml"], start: true, changed: [] });
+    });
+
+    it("says what is new or changed since the person started them, approves it only by name, and never when another setting is saved", async () => {
+      const found: Record<string, string> = { sql: hash("a"), logs: hash("b") };
+      const { root, home, client } = await setUp({ sample: false, repoMcpAdapters: [fake(".mcp.json", found)] });
+      const path = gitRepo(root, "billing-api");
+      expect((await client.command({ type: "add_repo", path, startMcpServers: true })).ok).toBe(true);
+      // The repo's file changes: `logs` is edited and `metrics` is new.
+      found["logs"] = hash("d");
+      found["metrics"] = hash("e");
+      expect(await answerOf(client, "billing-api")).toMatchObject({ start: true, changed: ["logs", "metrics"] });
+      // Saving the form with the switch still on approves nothing, whether it says so or not.
+      expect(await client.command({ type: "update_repo", repoId: "billing-api", baseBranch: "main", checks: ["pnpm test"], startMcpServers: true })).toMatchObject({ ok: true });
+      expect(await client.command({ type: "update_repo", repoId: "billing-api", baseBranch: "main", checks: ["pnpm test"] })).toMatchObject({ ok: true });
+      expect(await answerOf(client, "billing-api")).toMatchObject({ changed: ["logs", "metrics"] });
+      // "Start it too": the engine takes the definition it reads now, for the names the person saw.
+      expect(await client.command({ type: "update_repo", repoId: "billing-api", baseBranch: "main", checks: ["pnpm test"], approveMcpServers: ["metrics", "gone"] })).toMatchObject({ ok: true });
+      expect(await answerOf(client, "billing-api")).toMatchObject({ start: true, changed: ["logs"] });
+      const text = readFileSync(join(home, "repos.yaml"), "utf8");
+      expect(text).toContain(`metrics: ${hash("e")}`);
+      expect(text).toContain(`logs: ${hash("b")}`);
+      expect(text).not.toContain("gone");
+    });
+
+    it("forgets what was approved when the switch goes off, and approves what the repo has then when it goes on again", async () => {
+      const found: Record<string, string> = { sql: hash("a") };
+      const { root, home, client } = await setUp({ sample: false, repoMcpAdapters: [fake(".mcp.json", found)] });
+      const path = gitRepo(root, "billing-api");
+      await client.command({ type: "add_repo", path, startMcpServers: true });
+      found["sql"] = hash("f");
+      expect(await client.command({ type: "update_repo", repoId: "billing-api", baseBranch: "main", checks: [], startMcpServers: false })).toMatchObject({ ok: true });
+      expect(readFileSync(join(home, "repos.yaml"), "utf8")).not.toContain("mcp_servers");
+      expect(await answerOf(client, "billing-api")).toMatchObject({ start: false, changed: [] });
+      expect(await client.command({ type: "update_repo", repoId: "billing-api", baseBranch: "main", checks: [], startMcpServers: true })).toMatchObject({ ok: true });
+      expect(readFileSync(join(home, "repos.yaml"), "utf8")).toContain(`sql: ${hash("f")}`);
+      expect(await answerOf(client, "billing-api")).toMatchObject({ start: true, changed: [] });
+    });
+
+    it("refuses to approve a server while the repo's servers are off, and writes nothing", async () => {
+      const { root, home, client } = await setUp({ sample: false, repoMcpAdapters: [fake(".mcp.json", { sql: hash("a") })] });
+      await client.command({ type: "add_repo", path: gitRepo(root, "billing-api") });
+      const before = readFileSync(join(home, "repos.yaml"), "utf8");
+      expect(await client.command({ type: "update_repo", repoId: "billing-api", baseBranch: "main", checks: [], approveMcpServers: ["sql"] })).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("Start the repo's MCP servers") } });
+      expect(readFileSync(join(home, "repos.yaml"), "utf8")).toBe(before);
+    });
+
+    it("lists at most 20 names and counts the rest; an unknown repo is not found; a sample repo defines none; a CLI that fails adds nothing", async () => {
+      const many = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`server${String(i).padStart(2, "0")}`, hash("a")]));
+      const broken = { kind: "ai-cli", id: "codex-cli", repoMcpServers: async () => Promise.reject(new Error("boom")) } as unknown as AiCliAdapter;
+      const { root, client } = await setUp({ repoMcpAdapters: [fake(".mcp.json", many), broken] });
+      await client.command({ type: "add_repo", path: gitRepo(root, "billing-api"), startMcpServers: true });
+      const answer = await answerOf(client, "billing-api");
+      expect(answer.names).toHaveLength(20);
+      expect(answer).toMatchObject({ more: 5, files: [".mcp.json"], start: true });
+      expect(await client.query({ type: "repo_mcp_servers", repoId: "nope" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+      expect(await answerOf(client, "orders-api")).toEqual({ names: [], more: 0, files: [], start: false, changed: [] });
+    });
+
+    it("asks no AI CLI in sample mode by default", async () => {
+      const dir = tempEngineDir(cleanups);
+      const root = realpathSync(dirname(dir));
+      const started = await startEngine({ dir, sample: true, approver: testApprover.publicKey, home: join(root, "tokama") });
+      if (!started.ok) throw new Error(started.error.message);
+      cleanups.push(() => started.value.close());
+      const connected = await connect({ dir, lockPath: started.value.endpoint.lockPath, startTimeoutMs: 2_000, approver: testApprover });
+      if (!connected.ok) throw new Error(connected.error.message);
+      cleanups.push(() => connected.value.close());
+      expect(await connected.value.query({ type: "suggest_repo", path: gitRepo(root, "billing-api") })).toMatchObject({ ok: true, data: { mcpServers: { names: [], files: [] } } });
+    });
   });
 
   it("keeps the sample repo ids in sample mode and marks the sample repos", async () => {

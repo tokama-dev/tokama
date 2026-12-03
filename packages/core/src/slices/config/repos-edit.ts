@@ -12,6 +12,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { readJsonFile, readTextHead, replaceTextSync } from "../../kernel/fs-safe/index.js";
+import type { RepoMcpChoice } from "../../kernel/ports/index.js";
 import { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage, type Git, type GitError } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { MAX_CHECK_CHARS, RESERVED_REPO_IDS, type RepoId, RepoIdSchema } from "../../kernel/schemas/index.js";
@@ -86,6 +87,8 @@ export interface AddRepoInput {
   readonly checks?: readonly string[];
   /** Default: none. */
   readonly setup?: string;
+  /** The person's choice for the repo's own MCP servers, with the fingerprints the caller read. Default: off. */
+  readonly mcp?: RepoMcpChoice;
 }
 
 // The placeholder `npm init` writes; it only fails.
@@ -157,7 +160,7 @@ export async function addRepo(options: RepoEditOptions, input: AddRepoInput): Pr
   const local = await requireLocalBranch(options.git, folder.value.path, baseBranch);
   if (!local.ok) return local;
 
-  const entry = { id, path: folder.value.path, base_branch: baseBranch, ...(checks.length > 0 ? { checks } : {}), ...(setup === undefined ? {} : { setup }) };
+  const entry = { id, path: folder.value.path, base_branch: baseBranch, ...(checks.length > 0 ? { checks } : {}), ...(setup === undefined ? {} : { setup }), ...(input.mcp?.start === true ? { mcp_servers: mcpEntry(input.mcp) } : {}) };
   const doc = file.value.text === undefined ? newDocument() : parseDocument(file.value.text, { uniqueKeys: true });
   const list = doc.get("repos", true);
   if (!isSeq(list)) return refused("invalid_config", `${REPOS_FILE} has no repos list.`);
@@ -167,8 +170,11 @@ export async function addRepo(options: RepoEditOptions, input: AddRepoInput): Pr
   if (!written.ok) return written;
   // The repo is added either way: work that only reads needs no author. Work that commits is refused at Start until git knows one.
   const warning = await identityWarning(options.git, folder.value.path);
-  return ok({ id: id as RepoId, path: folder.value.path, baseBranch, worktreeFolder: DEFAULT_WORKTREE_FOLDER, checks, ...(setup === undefined ? {} : { setup }), ...(warning === undefined ? {} : { warning }) });
+  return ok({ id: id as RepoId, path: folder.value.path, baseBranch, worktreeFolder: DEFAULT_WORKTREE_FOLDER, checks, ...(setup === undefined ? {} : { setup }), ...(input.mcp?.start === true ? { mcpServers: input.mcp } : {}), ...(warning === undefined ? {} : { warning }) });
 }
+
+/** The `mcp_servers` entry of repos.yaml for a repo whose servers start. */
+const mcpEntry = (mcp: RepoMcpChoice) => ({ start: true, ...(Object.keys(mcp.approved).length > 0 ? { approved: mcp.approved } : {}) });
 
 /** What to tell the engineer when git cannot name the author of a commit in this folder; undefined when it can, or when the check itself failed. */
 async function identityWarning(git: Pick<Git, "identity">, path: string): Promise<string | undefined> {
@@ -183,6 +189,8 @@ export interface UpdateRepoInput {
   readonly checks: readonly string[];
   /** Absent: the setup command stays. Empty: it is removed. Otherwise it replaces the current one. */
   readonly setup?: string;
+  /** Absent: the choice for the repo's MCP servers stays. Off removes the entry, with what was approved. */
+  readonly mcp?: RepoMcpChoice;
 }
 
 /** Changes the base branch and checks of a repo in repos.yaml, by the rules `addRepo` uses. */
@@ -217,10 +225,15 @@ export async function updateRepo(options: LoadReposOptions & { readonly git: Pic
     if (setup === undefined) entry.delete("setup");
     else entry.set("setup", setup);
   }
+  if (input.mcp !== undefined) {
+    if (input.mcp.start) entry.set("mcp_servers", doc.createNode(mcpEntry(input.mcp)));
+    else entry.delete("mcp_servers");
+  }
   const written = await write(file.value.path, doc);
   if (!written.ok) return written;
   const kept = input.setup === undefined ? current.setup : setup;
-  return ok({ id: current.id, path: current.path, ...(current.remote === undefined ? {} : { remote: current.remote }), baseBranch, worktreeFolder: current.worktreeFolder, checks, ...(kept === undefined ? {} : { setup: kept }) });
+  const mcp = input.mcp === undefined ? current.mcpServers : input.mcp.start ? input.mcp : undefined;
+  return ok({ id: current.id, path: current.path, ...(current.remote === undefined ? {} : { remote: current.remote }), baseBranch, worktreeFolder: current.worktreeFolder, checks, ...(kept === undefined ? {} : { setup: kept }), ...(mcp === undefined ? {} : { mcpServers: mcp }) });
 }
 
 /**

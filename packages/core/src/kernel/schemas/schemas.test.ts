@@ -642,7 +642,7 @@ describe("check command length", () => {
     expect(parseCommand({ type: "add_repo", path: "/a", checks: [check(501)] }).ok).toBe(false);
     expect(parseCommand({ type: "update_repo", repoId: "a", baseBranch: "main", checks: [check(500)] }).ok).toBe(true);
     expect(parseCommand({ type: "update_repo", repoId: "a", baseBranch: "main", checks: [check(501)] }).ok).toBe(false);
-    const suggestion = { path: "/a", displayPath: "/a", gitRepo: true, hasCommits: true, branch: "main", id: "a", checksFrom: [], setup: null, setupFrom: null, defaultBranch: "main", branches: [{ name: "main", group: "default" }], moreBranches: 0, fallbackCheck: null, fallbackFromPackage: false, firstCommit: null, problem: null };
+    const suggestion = { path: "/a", displayPath: "/a", gitRepo: true, hasCommits: true, branch: "main", id: "a", checksFrom: [], setup: null, setupFrom: null, defaultBranch: "main", branches: [{ name: "main", group: "default" }], moreBranches: 0, fallbackCheck: null, fallbackFromPackage: false, mcpServers: { names: [], more: 0, files: [], start: false, changed: [] }, firstCommit: null, problem: null };
     expect(parseQueryResult("suggest_repo", { ...suggestion, checks: [check(500)] }).ok).toBe(true);
     expect(parseQueryResult("suggest_repo", { ...suggestion, checks: [check(501)] }).ok).toBe(false);
     expect(parseCommand({ type: "init_repo", path: "/a", baseBranch: "main" }).ok).toBe(true);
@@ -676,6 +676,51 @@ describe("setup command in repo messages", () => {
   it("is optional on a repo summary", () => {
     expect(RepoSummarySchema.safeParse({ id: "orders-api", baseBranch: "main", checks: [] }).success).toBe(true);
     expect(RepoSummarySchema.safeParse({ id: "orders-api", baseBranch: "main", checks: [], setup: "npm ci" }).success).toBe(true);
+  });
+});
+
+describe("the repo's own MCP servers in the API", () => {
+  const answer = (patch: object = {}) => ({ names: ["sql", "logs"], more: 0, files: [".mcp.json"], start: false, changed: [], ...patch });
+
+  it("takes the choice on add_repo and update_repo, and approval names on update_repo only", () => {
+    expect(parseCommand({ type: "add_repo", path: "/a", startMcpServers: true }).ok).toBe(true);
+    expect(parseCommand({ type: "add_repo", path: "/a", startMcpServers: "yes" }).ok).toBe(false);
+    expect(parseCommand({ type: "add_repo", path: "/a", approveMcpServers: ["sql"] }).ok).toBe(false);
+    expect(parseCommand({ type: "update_repo", repoId: "a", baseBranch: "main", checks: [], startMcpServers: false }).ok).toBe(true);
+    expect(parseCommand({ type: "update_repo", repoId: "a", baseBranch: "main", checks: [], approveMcpServers: ["metrics"] }).ok).toBe(true);
+    // A fingerprint is never sent by a client: the engine reads the definitions itself.
+    expect(parseCommand({ type: "update_repo", repoId: "a", baseBranch: "main", checks: [], approveMcpServers: { metrics: "a".repeat(64) } }).ok).toBe(false);
+    expect(parseCommand({ type: "update_repo", repoId: "a", baseBranch: "main", checks: [], approveMcpServers: [] }).ok).toBe(false);
+    expect(parseCommand({ type: "update_repo", repoId: "a", baseBranch: "main", checks: [], approveMcpServers: Array.from({ length: 21 }, (_, i) => `s${i}`) }).ok).toBe(false);
+  });
+
+  it("parses the repo_mcp_servers query and its reply, with at most 20 names", () => {
+    expect(parseQuery({ type: "repo_mcp_servers", repoId: "orders-api" }).ok).toBe(true);
+    expect(parseQuery({ type: "repo_mcp_servers", repoId: "Not An Id" }).ok).toBe(false);
+    expect(parseQueryResult("repo_mcp_servers", answer()).ok).toBe(true);
+    expect(parseQueryResult("repo_mcp_servers", answer({ names: Array.from({ length: 20 }, (_, i) => `s${i}`), more: 5, start: true, changed: ["s1"] })).ok).toBe(true);
+    expect(parseQueryResult("repo_mcp_servers", answer({ names: Array.from({ length: 21 }, (_, i) => `s${i}`) })).ok).toBe(false);
+    expect(parseQueryResult("repo_mcp_servers", answer({ names: ["x".repeat(100)] })).ok).toBe(true);
+    expect(parseQueryResult("repo_mcp_servers", answer({ names: ["x".repeat(101)] })).ok).toBe(false);
+    expect(parseQueryResult("repo_mcp_servers", answer({ files: ["package.json"] })).ok).toBe(false);
+    expect(parseQueryResult("repo_mcp_servers", answer({ files: [".mcp.json", ".codex/config.toml"] })).ok).toBe(true);
+    expect(parseQueryResult("repo_mcp_servers", answer({ more: -1 })).ok).toBe(false);
+    // Names only: a definition has no place in the reply.
+    expect(parseQueryResult("repo_mcp_servers", answer({ servers: { sql: { command: "sql-mcp" } } })).ok).toBe(false);
+  });
+
+  it("names the left-out servers in the start event with a reason, 1 to 100 of them", () => {
+    const started = (repoServersSkipped: unknown) => AgentCallEventSchema.safeParse({ type: "started", pid: 10, repoServersSkipped }).success;
+    const server = (name: string, reason = "off") => ({ name, reason });
+    for (const reason of ["off", "not_approved", "changed", "unchecked"]) expect(started([server("sql", reason)])).toBe(true);
+    expect(started(Array.from({ length: 100 }, (_, i) => server(`s${i}`)))).toBe(true);
+    expect(started([])).toBe(false);
+    expect(started(Array.from({ length: 101 }, (_, i) => server(`s${i}`)))).toBe(false);
+    expect(started([server("")])).toBe(false);
+    // A bare name, an unknown reason and an extra key are no entry.
+    expect(started(["sql"])).toBe(false);
+    expect(started([server("sql", "hidden")])).toBe(false);
+    expect(started([{ ...server("sql"), definition: "x" }])).toBe(false);
   });
 });
 

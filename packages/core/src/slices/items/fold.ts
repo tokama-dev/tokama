@@ -9,6 +9,7 @@
 // and never writes into it.
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
+  MAX_SKIPPED_SERVERS,
   MAX_USED_SERVERS,
   STORED_ITEM_SCHEMA_VERSION,
   type AttemptRecord,
@@ -212,6 +213,15 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       // The first call of a server only: a repeat adds nothing, and a name past the cap is not kept.
       const servers = (running.servers ??= []);
       if (!servers.includes(event.server) && servers.length < MAX_USED_SERVERS) servers.push(event.server);
+      break;
+    }
+
+    case "repo_servers_skipped": {
+      const running = runningAttempt(must(step), event.attempt);
+      if (running === undefined) return fail(`attempt ${event.attempt} of ${event.stepId} is not running`);
+      // A second call of the attempt names the same servers again: each name is kept once, with the first reason, up to the cap.
+      const skipped = (running.repoServersSkipped ??= []);
+      for (const server of event.servers) if (!skipped.some((kept) => kept.name === server.name) && skipped.length < MAX_SKIPPED_SERVERS) skipped.push({ name: server.name, reason: server.reason });
       break;
     }
 
