@@ -154,7 +154,19 @@ describe("try_checks in a real engine", () => {
     expect(await fixture.client.command({ type: "try_checks", path: join(fixture.root, "missing"), checks: [{ command: "true" }] } as never)).toMatchObject({ ok: false });
   });
 
-  it("refuses a worktree folder that is a link, and an unknown base branch", { timeout: SLOW }, async () => {
+  it("runs in the folder of a configured repo named by its id, with its base branch, and refuses an id no repo has", { timeout: SLOW }, async () => {
+    const fixture = await engine({
+      prepare: ({ home, repo }) => writeFileSync(join(home, "repos.yaml"), `format: 1\nrepos:\n  - id: orders-api\n    path: ${repo}\n    base_branch: main\n`),
+    });
+    const byId = (repoId: string) => fixture.client.command({ type: "try_checks", repoId, checks: [{ command: "cat a.txt" }] } as never);
+    const known = await byId("orders-api");
+    if (!known.ok) throw new Error(known.error.message);
+    const trial = await ended(fixture, (known.data as { trialId: string }).trialId);
+    expect(trial).toMatchObject({ state: "done", checks: [{ command: "cat a.txt", state: "passed", outputTail: "one" }] });
+    expect(await byId("billing-api")).toMatchObject({ ok: false, error: { code: "not_found", message: "No repo has this id. Reload the list and try again." } });
+  });
+
+  it("refuses a worktree folder that is a link, and an unknown base branch",{ timeout: SLOW }, async () => {
     const fixture = await engine();
     expect(await tryChecks(fixture, [{ command: "true" }], { baseBranch: "nope" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
     expect(await tryChecks(fixture, [{ command: "true" }], { baseBranch: "-x" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });

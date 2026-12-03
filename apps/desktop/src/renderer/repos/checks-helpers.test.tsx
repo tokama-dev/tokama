@@ -589,14 +589,15 @@ describe("Try checks", () => {
     expect(text()).toContain("This repo has no commits yet.");
   });
 
-  it("is not offered for a repo without a commit, and is for Edit repo with the repo's path", async () => {
+  it("is not offered for a repo without a commit, and is for Edit repo", async () => {
     await mount({ suggestion: { hasCommits: false } });
     expect(button("Try checks")).toBeUndefined();
     act(() => root.unmount());
     root = createRoot(container);
     const fake = await mount({ repo: { id: "orders-api", baseBranch: "develop", checks: ["npm test"], path: "~/code/orders-api" }, commandReply: replies(START) });
     await click(button("Try checks"));
-    expect(fake.command).toHaveBeenCalledWith({ type: "try_checks", path: "~/code/orders-api", baseBranch: "develop", checks: [{ command: "npm test" }] });
+    // The shown path (~/…) is not a folder the engine can open: Edit repo names the repo by its id.
+    expect(fake.command).toHaveBeenCalledWith({ type: "try_checks", repoId: "orders-api", baseBranch: "develop", checks: [{ command: "npm test" }] });
     expect(button("Suggest with AI")).toBeDefined();
   });
 
