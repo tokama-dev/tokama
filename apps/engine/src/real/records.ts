@@ -269,7 +269,7 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
   return {
     ...(stored?.running !== undefined && { running: stored.running }),
     ...(stored?.merged !== undefined && { merged: { baseBranch: stored.merged.baseBranch, commit: stored.merged.commit } }),
-    ...(stored?.pullRequest !== undefined && { pullRequest: { url: stored.pullRequest.url } }),
+    ...(stored?.pullRequest !== undefined && { pullRequest: { url: stored.pullRequest.url, state: stored.pullRequest.state } }),
     ...(stored?.pushed !== undefined && { pushed: true as const }),
     worktreeRemoved: stored?.worktreeRemoved ?? false,
     ...(stored?.readCopiesRemoved !== undefined && { readCopiesRemoved: stored.readCopiesRemoved }),
@@ -310,7 +310,7 @@ function toOnDisk(item: StoredItem): ItemRecord["onDisk"] {
 function finishLine(finish: ItemRecord["finish"], committed: boolean): string | undefined {
   if (finish === undefined) return undefined;
   if (finish.merged !== undefined) return `merged into ${finish.merged.baseBranch} · ${finish.merged.commit.slice(0, 7)}`;
-  if (finish.pullRequest !== undefined) return `PR opened · ${finish.pullRequest.url.replace(/^https:\/\//, "")}`;
+  if (finish.pullRequest !== undefined) return `PR #${/\/pull\/(\d+)$/.exec(finish.pullRequest.url)?.[1] ?? "?"} ${finish.pullRequest.state} · ${finish.pullRequest.url.replace(/^https:\/\//, "")}`;
   if (finish.worktreeRemoved && committed) return "discarded";
   return undefined;
 }

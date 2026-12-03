@@ -30,7 +30,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 67;
+export const API_VERSION = 68;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -99,6 +99,11 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // engineer made those changes, so they become the item's new baseline. Refused when they changed
   // again since the refusal.
   z.strictObject({ type: z.literal("accept_git_changes"), itemId: ItemIdSchema }),
+  // Reads the state of the item's pull request again (open, closed, merged) with the same gh and
+  // repo Open PR used, and records a change as an item event. The desktop sends it when the item's
+  // drawer opens. Replies null after the read, whatever it found: when gh is missing, logged out or
+  // offline, the last known state stays and nothing is said. Refused (`invalid_state`) for an item without a pull request.
+  z.strictObject({ type: z.literal("refresh_pr_state"), itemId: ItemIdSchema }),
   // Adds a folder to repos.yaml. Omitted fields take the suggest_repo values. The engine checks
   // every field and answers a bad one in plain words, so the id is free text here.
   z.strictObject({
@@ -236,6 +241,7 @@ const APPROVAL_RULES: { readonly [K in z.output<typeof CommandSchema>["type"]]: 
   stop_item: "never",
   finish_item: "always",
   accept_git_changes: "always",
+  refresh_pr_state: "never",
   add_repo: "always",
   init_repo: "never",
   first_commit: "never",
@@ -549,6 +555,7 @@ export const CommandResultSchemas = {
   stop_item: z.null(),
   finish_item: z.null(),
   accept_git_changes: z.null(),
+  refresh_pr_state: z.null(),
   /** `warning`: the repo is added, and this says what to fix before work that commits can start (git has no author). */
   add_repo: z.strictObject({ repo: RepoSummarySchema, warning: z.string().max(1000).optional() }),
   init_repo: z.strictObject({ gitInit: z.boolean(), ignoreRules: z.number().int().min(0).nullable() }),

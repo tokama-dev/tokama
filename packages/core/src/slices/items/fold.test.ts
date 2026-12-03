@@ -638,8 +638,15 @@ describe("finish events", () => {
     expect(failed.finish?.running).toBeUndefined();
     expect(failed.state).toBe("done");
     const opened = fold([...done, start("merge"), { type: "finish_failed", action: "merge", detail: "dirty" }, start("pull_request"), { type: "pr_opened", repoId: "orders-api" as never, url: "https://github.com/acme/orders-api/pull/7" }]);
-    expect(opened.finish).toMatchObject({ pullRequest: { url: "https://github.com/acme/orders-api/pull/7" }, worktreeRemoved: false });
+    expect(opened.finish).toMatchObject({ pullRequest: { url: "https://github.com/acme/orders-api/pull/7", state: "open" }, worktreeRemoved: false });
     expect(opened.finish?.failed).toBeUndefined();
+    // The code host's later word on the pull request is kept, also after Discard, and changes nothing else.
+    const closed = fold([...done, start("pull_request"), { type: "pr_opened", repoId: "orders-api" as never, url: "https://github.com/acme/orders-api/pull/7" }, { type: "pr_state_changed", state: "closed" }]);
+    expect(closed.finish?.pullRequest?.state).toBe("closed");
+    expect(closed.state).toBe("done");
+    const reopened = fold([...done, start("pull_request"), { type: "pr_opened", repoId: "orders-api" as never, url: "https://github.com/acme/orders-api/pull/7" }, { type: "pr_state_changed", state: "closed" }, { type: "pr_state_changed", state: "open" }]);
+    expect(reopened.finish?.pullRequest?.state).toBe("open");
+    expect(foldError([...done, { type: "pr_state_changed", state: "merged" }])).toMatch(/no pull request/);
     const pushedOnly = fold([...done, start("pull_request"), { type: "branch_pushed", repoId: "orders-api" as never }, { type: "finish_failed", action: "pull_request", detail: "gh said no" }]);
     expect(pushedOnly.finish).toMatchObject({ pushed: { at: expect.any(Number) }, failed: { action: "pull_request" } });
     expect(pushedOnly.finish?.pullRequest).toBeUndefined();
@@ -849,7 +856,7 @@ describe("folding a whole log on one working copy", () => {
       { type: "item_ended", outcome: "done", commits: [{ repoId, commit: COMMIT }] },
     ];
     const refused: ItemEventBody[] = [...ran, { type: "finish_started", action: "merge" }, { type: "finish_failed", action: "merge", reason: "steering_changed", detail: "changed", gitDigest: "2".repeat(64) }, { type: "git_changes_accepted", repoId, protectedDigest: "2".repeat(64) }];
-    const opened: ItemEventBody[] = [...refused, { type: "finish_started", action: "pull_request" }, { type: "branch_pushed", repoId }, { type: "pr_opened", repoId, url: "https://github.com/acme/orders-api/pull/7" }, { type: "finish_started", action: "discard" }, { type: "discarded", repoId, readCopiesRemoved: 0 }, { type: "tombstone" }];
+    const opened: ItemEventBody[] = [...refused, { type: "finish_started", action: "pull_request" }, { type: "branch_pushed", repoId }, { type: "pr_opened", repoId, url: "https://github.com/acme/orders-api/pull/7" }, { type: "pr_state_changed", state: "merged" }, { type: "finish_started", action: "discard" }, { type: "discarded", repoId, readCopiesRemoved: 0 }, { type: "tombstone" }];
     const merged: ItemEventBody[] = [...ran, { type: "finish_started", action: "merge" }, { type: "merged", repoId, baseBranch: "main", commit: COMMIT, worktreeRemoved: false }];
     fold(opened);
     fold(merged);

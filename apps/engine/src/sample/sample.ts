@@ -186,6 +186,9 @@ export class SampleEngine {
       case "accept_git_changes":
         // The sample items touch no repo, so no Finish action is ever refused for its git config.
         return err({ code: "invalid_state", message: "No Finish action was refused for changed git config or hooks." });
+      case "refresh_pr_state":
+        // No code host is asked: a sample pull request stays as it is.
+        return this.store.get(command.itemId)?.finish?.pullRequest === undefined ? err({ code: "invalid_state", message: "The item has no pull request." }) : ok(null);
     }
   }
 
@@ -217,8 +220,8 @@ export class SampleEngine {
       cardLine = `merged into ${base} · ${commit.slice(0, 7)}`;
     } else if (action === "pull_request") {
       const url = `https://${item.finish?.pushTarget ?? "github.com/northwind/orders-api"}/pull/128`;
-      finish.pullRequest = { url };
-      cardLine = `PR opened · ${url.replace(/^https:\/\//, "")}`;
+      finish.pullRequest = { url, state: "open" };
+      cardLine = `PR #128 open · ${url.replace(/^https:\/\//, "")}`;
     } else {
       finish.worktreeRemoved = true;
       // Only an item with a commit loses something; discarding the others leaves their line.

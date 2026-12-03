@@ -4,7 +4,8 @@
 //
 // The log is the state: `finish_started` is written before anything is touched, and a result
 // event (merged, pr_opened, discarded or finish_failed) after; Open PR writes branch_pushed
-// between its push and gh. A start that finds an action
+// between its push and gh. Later the engineer's open drawer reads the pull request's state again
+// (`refreshPullRequest`); a change is recorded as pr_state_changed. A start that finds an action
 // recorded as running (the engine stopped during it) records it as interrupted; every action can
 // simply run again. Actions on one repo run one at a time, since a merge moves the engineer's
 // checkout. Details never hold this machine's paths or a remote's user info.
@@ -22,7 +23,7 @@ import type { ItemStore } from "../items/index.js";
 import { digestOf, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { branchRef } from "./moved-refs.js";
 import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
-import { discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, readCopyPath, removeItemFolder, removeReadCopy, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
+import { discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, readCopyPath, readPullRequestState, removeItemFolder, removeReadCopy, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
 
 export interface FinishDeps {
   readonly store: ItemStore;
@@ -50,6 +51,11 @@ export interface Finisher {
   start(itemId: ItemId, action: FinishAction, approver?: string): Result<null, FinishError>;
   /** Takes the git config and hooks a Finish action was refused for as the item's new baseline. */
   acceptGitChanges(itemId: ItemId): Promise<Result<null, FinishError>>;
+  /**
+   * Reads the state of the item's pull request from the code host and records it when it changed.
+   * Says nothing when gh cannot answer: the last known state stays. One read at a time per item.
+   */
+  refreshPullRequest(itemId: ItemId): Promise<Result<null, FinishError>>;
   /** For a restart: actions recorded as running, on items this host owns, end as interrupted. */
   recover(): void;
   /** Settles once the item's action has ended. */
@@ -140,6 +146,8 @@ export function createFinisher(deps: FinishDeps): Finisher {
   const { store, git } = deps;
   const running = new Map<ItemId, Promise<void>>();
   const repoChains = new Map<RepoId, Promise<void>>();
+  /** Items whose pull request state is being read now. */
+  const checking = new Set<ItemId>();
   let closing = false;
 
   const fail = (code: CommandErrorCode, message: string): Result<never, FinishError> => err({ code, message });
@@ -392,6 +400,30 @@ export function createFinisher(deps: FinishDeps): Finisher {
       }
       const appended = store.append(itemId, [{ type: "git_changes_accepted", repoId: recorded.repoId, protectedDigest: digest }]);
       return appended.ok ? ok(null) : fail("invalid_state", appended.error.message);
+    },
+
+    async refreshPullRequest(itemId) {
+      const item = store.get(itemId);
+      if (item === undefined || item.deleted) return fail("not_found", `No item ${itemId}.`);
+      const known = item.finish?.pullRequest;
+      if (known === undefined) return fail("invalid_state", "The item has no pull request.");
+      const number = /\/pull\/(\d+)$/.exec(known.url)?.[1];
+      const pushUrl = item.worktrees[0]?.pushUrl;
+      const hosted = pushUrl === undefined ? undefined : hostedRepo(pushUrl);
+      // A merged pull request stays merged, and one read at a time is enough for an item.
+      if (number === undefined || hosted === undefined || known.state === "merged" || checking.has(itemId)) return ok(null);
+      checking.add(itemId);
+      try {
+        const state = await readPullRequestState({ runner: deps.runner, ...(deps.ghCommand !== undefined && { command: deps.ghCommand }) }, { repo: hosted, number: Number(number) });
+        // The record may have changed while gh ran.
+        if (state !== undefined && !closing && store.get(itemId)?.finish?.pullRequest?.state !== state) {
+          const appended = store.append(itemId, [{ type: "pr_state_changed", state }]);
+          if (!appended.ok) deps.log?.(`item ${itemId}: cannot record the pull request state: ${appended.error.message}`);
+        }
+      } finally {
+        checking.delete(itemId);
+      }
+      return ok(null);
     },
 
     recover() {

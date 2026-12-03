@@ -210,7 +210,7 @@ describe("finishView: how the item ended", () => {
   });
 
   it("PR #12 open, with its URL as text; the worktree stays until removed", () => {
-    const view = ended(finishView(withFinish({ pullRequest: { url: "https://github.com/northwind/orders-api/pull/12" } }), setup));
+    const view = ended(finishView(withFinish({ pullRequest: { url: "https://github.com/northwind/orders-api/pull/12", state: "open" } }), setup));
     expect([view.mark.symbol, view.title, view.url, flat(view.detail), view.removable]).toEqual([
       "↗",
       "PR #12 open",
@@ -218,6 +218,13 @@ describe("finishView: how the item ended", () => {
       "Pushed tokama/0b9f3c1e · the worktree stays until the PR is merged or closed",
       true,
     ]);
+  });
+
+  it("PR #12 merged or closed on the code host: its own symbol and word, and the worktree stays until removed", () => {
+    for (const [state, symbol] of [["merged", "✓"], ["closed", "⊘"]] as const) {
+      const view = ended(finishView(withFinish({ pullRequest: { url: "https://github.com/northwind/orders-api/pull/12", state } }), setup));
+      expect([view.mark.symbol, view.mark.word, view.title, flat(view.detail), view.removable]).toEqual([symbol, state, `PR #12 ${state}`, "Pushed tokama/0b9f3c1e · the worktree stays until you remove it", true]);
+    }
   });
 
   it("Discarded, with when, and the log kept", () => {
@@ -243,9 +250,10 @@ describe("an item with no commit whose worktree was removed (an Ask answer)", ()
 it("finishState, isDiscarded and prName", () => {
   expect(finishState(finishable)).toBeUndefined();
   expect(finishState(withFinish({ merged: { baseBranch: "main", commit: "a".repeat(40) } }))).toBe("merged");
-  expect(finishState(withFinish({ pullRequest: { url: "https://github.com/a/b/pull/3" } }))).toBe("PR open");
+  expect(finishState(withFinish({ pullRequest: { url: "https://github.com/a/b/pull/3", state: "open" } }))).toBe("PR open");
+  expect(finishState(withFinish({ pullRequest: { url: "https://github.com/a/b/pull/3", state: "merged" } }))).toBe("PR merged");
   expect(isDiscarded(withFinish({ worktreeRemoved: true }))).toBe(true);
-  expect(isDiscarded(withFinish({ worktreeRemoved: true, pullRequest: { url: "https://github.com/a/b/pull/3" } }))).toBe(false);
+  expect(isDiscarded(withFinish({ worktreeRemoved: true, pullRequest: { url: "https://github.com/a/b/pull/3", state: "open" } }))).toBe(false);
   expect(prName("https://github.com/a/b/pull/128")).toBe("PR #128");
 });
 
@@ -253,7 +261,9 @@ it("finishNote: how a finished row ends in the list, with a mark", () => {
   expect(finishNote(finishable)).toBeUndefined();
   expect(finishNote(withFinish({ running: "pull_request" }))).toMatchObject({ text: "Open PR running", mark: { symbol: "●" } });
   expect(finishNote(withFinish({ merged: { baseBranch: "main", commit: "abc1234" + "0".repeat(33) }, worktreeRemoved: true }))).toMatchObject({ text: "Merged into main · abc1234", mark: { symbol: "✓" } });
-  expect(finishNote(withFinish({ pullRequest: { url: "https://github.com/a/b/pull/12" } }))).toMatchObject({ text: "PR #12 open", mark: { symbol: "↗" } });
+  expect(finishNote(withFinish({ pullRequest: { url: "https://github.com/a/b/pull/12", state: "open" } }))).toMatchObject({ text: "PR #12 open", mark: { symbol: "↗" } });
+  expect(finishNote(withFinish({ pullRequest: { url: "https://github.com/a/b/pull/12", state: "merged" } }))).toMatchObject({ text: "PR #12 merged", mark: { symbol: "✓", word: "merged" } });
+  expect(finishNote(withFinish({ pullRequest: { url: "https://github.com/a/b/pull/12", state: "closed" } }))).toMatchObject({ text: "PR #12 closed", mark: { symbol: "⊘", word: "closed" } });
   expect(finishNote(withFinish({ worktreeRemoved: true }))).toMatchObject({ text: "Discarded", mark: { symbol: "⊘" } });
   expect(finishNote(withFinish({ failed: { action: "merge", detail: "x" } }))).toMatchObject({ text: "Merge did not finish", mark: { symbol: "!" } });
 });

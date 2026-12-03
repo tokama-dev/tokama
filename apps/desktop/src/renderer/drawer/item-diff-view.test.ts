@@ -53,7 +53,7 @@ describe("diffHeader", () => {
   });
 
   it("PR open: the pull request, with the same diff", () => {
-    const pr = withState("done", { worktreeRemoved: false, pullRequest: { url: "https://github.com/northwind/orders-api/pull/12" } });
+    const pr = withState("done", { worktreeRemoved: false, pullRequest: { url: "https://github.com/northwind/orders-api/pull/12", state: "open" } });
     expect(lines(diffHeader(pr, loaded(worktree), "main"))).toEqual(["↗ PR #12 open · branch tokama/receipt-tax · 5 files, +1,244 −316", "Compared with main at 85a75e3, where the item started."]);
   });
 

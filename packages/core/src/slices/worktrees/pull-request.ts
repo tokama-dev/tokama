@@ -5,7 +5,7 @@
 import { tmpdir } from "node:os";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import { type ItemId, PullRequestUrlSchema } from "../../kernel/schemas/index.js";
+import { type ItemId, type PullRequestState, PullRequestUrlSchema } from "../../kernel/schemas/index.js";
 import { type HostedRepo, pushTarget } from "./remote.js";
 
 export interface GhOptions {
@@ -26,6 +26,8 @@ export interface GhStatus {
 
 const OUTPUT_CAP = 4_000;
 const TITLE_MAX = 200;
+/** A state read runs when the engineer opens a drawer, so it gives up sooner than Open PR does. */
+const STATE_TIMEOUT_MS = 20_000;
 
 const GH_ENV = { GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", GH_SPINNER_DISABLED: "1" };
 
@@ -84,6 +86,34 @@ export async function openPullRequest(options: GhOptions, input: PullRequestInpu
   const existing = await gh(options, ["api", "--hostname", repo.host, "--method", "GET", path, "-f", `head=${repo.owner}:${input.head}`, "-f", "state=open", "--jq", ".[0].html_url // empty"]);
   if (existing.exitCode === 0 && existing.out !== "") return url(existing.out);
   return err(`gh could not open the pull request on ${pushTarget(repo)}: ${created.error || created.out || `exit ${created.exitCode ?? "timeout"}`}`);
+}
+
+/** What `gh api` printed for the state read (`<state> <merged>`, like `closed true`) as a state; undefined for anything else. */
+export function pullRequestState(out: string): PullRequestState | undefined {
+  switch (out.trim()) {
+    case "open false":
+      return "open";
+    case "closed false":
+      return "closed";
+    case "closed true":
+      return "merged";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Reads the pull request's state again, on the same host and repo Open PR used. Undefined when gh
+ * cannot say: not installed, not logged in, offline, a timeout, or an answer that is not a state.
+ * The caller keeps what it knew.
+ */
+export async function readPullRequestState(options: GhOptions, input: { readonly repo: HostedRepo; readonly number: number }): Promise<PullRequestState | undefined> {
+  const { repo } = input;
+  const read = await gh({ ...options, timeoutMs: options.timeoutMs ?? STATE_TIMEOUT_MS }, [
+    "api", "--hostname", repo.host, "--method", "GET", `repos/${repo.owner}/${repo.name}/pulls/${input.number}`,
+    "--jq", '.state + " " + (.merged | tostring)',
+  ]);
+  return read.exitCode === 0 ? pullRequestState(read.out) : undefined;
 }
 
 function url(out: string): Result<string, string> {

@@ -78,6 +78,23 @@ flow("opens a pull request for a done item from the row's menu, then removes its
   await expect.poll(() => ended.innerText(), { message: "the worktree removed" }).toContain("Worktree and branch removed");
 });
 
+const MERGED_PR = "Add the missing index on order_items";
+
+flow("shows a pull request that was merged on the code host as PR #131 merged, with its mark, in the row and in the drawer", async ({ page, screenshot }) => {
+  await segment(page, "Done").click();
+  await page.locator(".range").selectOption("30d");
+  expect((await row(page, MERGED_PR).innerText()).replace(/\s+/g, " ")).toContain("PR #131 merged");
+  await openRow(page, MERGED_PR);
+  const ended = drawer(page).locator(".finish-ended");
+  await ended.waitFor();
+  expect(await ended.innerText()).toContain("PR #131 merged");
+  expect(await ended.locator(".mark").first().innerText()).toBe("✓");
+  expect(await drawer(page).locator(".drawer-state").innerText()).toContain("PR merged");
+  // The state read that the drawer sends when it opens ends quietly: no notice, and the state stays.
+  expect(await drawer(page).locator(".drawer-notice").count()).toBe(0);
+  await screenshot("finish-5-pr-merged");
+});
+
 /** The Diff tab's two header lines, spaces folded. */
 const diffHead = async (scope: Locator) => (await scope.locator(".dv-head > p").allInnerTexts()).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
 

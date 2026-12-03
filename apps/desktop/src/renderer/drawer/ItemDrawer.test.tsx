@@ -1321,9 +1321,11 @@ describe("item drawer: Finish", () => {
   });
 
   it("after a pull request: PR #12 open with its URL as text, and Remove worktree asks first", async () => {
-    const pr = { ...finishable, finish: { ...finishable.finish!, pullRequest: { url: "https://github.com/northwind/orders-api/pull/12" } } } as ItemRecord;
+    const pr = { ...finishable, finish: { ...finishable.finish!, pullRequest: { url: "https://github.com/northwind/orders-api/pull/12", state: "open" } } } as ItemRecord;
     const fake = fakeBridge([pr]);
     await renderDrawer(fake.bridge, pr.id);
+    // Opening the drawer reads the pull request's state again, once.
+    expect(fake.command.mock.calls.filter(([command]) => command.type === "refresh_pr_state")).toEqual([[{ type: "refresh_pr_state", itemId: pr.id }]]);
     expect(text(".finish-ended-title")).toBe("pull request: PR #12 open");
     expect(text(".finish-url")).toBe("https://github.com/northwind/orders-api/pull/12");
     expect($(".finish-ended a")).toBeNull();
@@ -1387,7 +1389,7 @@ describe("a Done row's split button", () => {
   });
 
   it("after a finish, the row says how it ended where the steps were, and has no split button", async () => {
-    await showDone([{ ...finishable, finish: { worktreeRemoved: false, pullRequest: { url: "https://github.com/northwind/orders-api/pull/12" } } } as ItemRecord]);
+    await showDone([{ ...finishable, finish: { worktreeRemoved: false, pullRequest: { url: "https://github.com/northwind/orders-api/pull/12", state: "open" } } } as ItemRecord]);
     const wrap = wrapOf(finishable.id);
     expect(wrap.querySelector(".pl-finish")?.textContent).toBe("↗pull request: PR #12 open");
     expect(wrap.querySelector(".pl-pipe")).toBeNull();

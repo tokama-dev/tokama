@@ -72,6 +72,14 @@ case "$1" in
   auth) [ "$mode" = "logged-out" ] && { echo "not logged in" >&2; exit 1; }; exit 0 ;;
   api)
     case "$*" in
+      *"/pulls/7 "*)
+        case "$mode" in
+          pr-open) echo "open false"; exit 0 ;;
+          pr-closed) echo "closed false"; exit 0 ;;
+          pr-merged) echo "closed true"; exit 0 ;;
+          pr-offline) echo "error connecting to api.github.com" >&2; exit 1 ;;
+        esac
+        echo "gh: To get started with GitHub CLI, please run: gh auth login" >&2; exit 4 ;;
       *"--method POST"*)
         if [ "$mode" = "exists" ]; then echo '{"message":"Validation Failed"}'; echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; fi
         if [ "$mode" = "logged-out" ]; then echo "gh: To get started with GitHub CLI, please run: gh auth login" >&2; exit 4; fi
@@ -607,6 +615,74 @@ describe("Open PR", () => {
     expect(ssh.worktrees[0]?.pushUrl).toBe("git@github.com:acme/orders-api.git");
     await run(ssh, "pull_request", { git: spy, sshAuthSock: "/tmp/agent.sock" });
     expect(pushes).toEqual([{}, { sshAuthSock: "/tmp/agent.sock" }, { sshAuthSock: "/tmp/agent.sock" }]);
+  });
+});
+
+describe("the pull request's state", () => {
+  const stateReads = () => ghCalls().split("--\n").filter((call) => call.includes("repos/acme/orders-api/pulls/7\n")).length;
+  const opened = async () => run(await doneItem(), "pull_request");
+
+  it("records a merge or close on the code host once, as an item event that a restart keeps", SLOW, async () => {
+    const item = await opened();
+    expect(item.finish?.pullRequest?.state).toBe("open");
+    ghMode("pr-merged");
+    expect(await finisher().refreshPullRequest(item.id)).toEqual({ ok: true, value: null });
+    expect(store.get(item.id)?.finish?.pullRequest).toMatchObject({ url: PR_URL, state: "merged" });
+    expect(lastEvents(item, 1)).toMatchObject([{ type: "pr_state_changed", state: "merged" }]);
+    expect(ghCalls()).toContain(["api", "--hostname", "github.com", "--method", "GET", "repos/acme/orders-api/pulls/7"].join("\n"));
+    expect(ghCalls()).not.toContain(`cwd=${repo.path}`);
+    store = ItemStore.open({ home, hostId: HOST }).store;
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("merged");
+    // A merge is final: the code host is not asked again.
+    const reads = stateReads();
+    await finisher().refreshPullRequest(item.id);
+    expect(stateReads()).toBe(reads);
+  });
+
+  it("follows a pull request that is closed and opened again, and writes nothing when the state is the same", SLOW, async () => {
+    const item = await opened();
+    const events = () => readFileSync(join(home, "items", item.id, "events.jsonl"), "utf8").trim().split("\n").length;
+    const before = events();
+    ghMode("pr-open");
+    await finisher().refreshPullRequest(item.id);
+    expect(stateReads()).toBe(1);
+    expect(events()).toBe(before);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("open");
+    ghMode("pr-closed");
+    await finisher().refreshPullRequest(item.id);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("closed");
+    ghMode("pr-open");
+    await finisher().refreshPullRequest(item.id);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("open");
+    expect(events()).toBe(before + 2);
+  });
+
+  it("keeps the last known state and says nothing when gh is logged out, offline or missing", SLOW, async () => {
+    const item = await opened();
+    ghMode("pr-closed");
+    await finisher().refreshPullRequest(item.id);
+    for (const [mode, deps] of [["logged-out", {}], ["pr-offline", {}], ["pr-merged", { ghCommand: [join(root, "no-such-gh")] as const }]] as const) {
+      ghMode(mode);
+      const before = readFileSync(join(home, "items", item.id, "events.jsonl"), "utf8");
+      expect(await finisher(deps).refreshPullRequest(item.id), mode).toEqual({ ok: true, value: null });
+      expect(readFileSync(join(home, "items", item.id, "events.jsonl"), "utf8"), mode).toBe(before);
+      expect(store.get(item.id)?.finish?.pullRequest?.state, mode).toBe("closed");
+    }
+  });
+
+  it("reads once for two asks at the same time", SLOW, async () => {
+    const item = await opened();
+    ghMode("pr-closed");
+    const finish = finisher();
+    await Promise.all([finish.refreshPullRequest(item.id), finish.refreshPullRequest(item.id)]);
+    expect(stateReads()).toBe(1);
+  });
+
+  it("refuses an item without a pull request, and an item that is not there", SLOW, async () => {
+    const item = await doneItem();
+    expect(await finisher().refreshPullRequest(item.id)).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(await finisher().refreshPullRequest("item_00000000-0000-4000-8000-000000000000" as ItemId)).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(stateReads()).toBe(0);
   });
 });
 

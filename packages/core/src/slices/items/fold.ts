@@ -93,8 +93,8 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
   if (finishEvent && next.outcome?.kind !== "done" && !(DISCARDABLE.has(next.outcome?.kind ?? "") && isDiscard(event))) return fail(`${event.type} is allowed only once the item is done`);
 
   next.lastSeq = event.seq;
-  // Usage is accounting, not a change of the item's state: the board order stays.
-  if (event.type !== "usage_recorded") next.updatedAt = Math.max(next.updatedAt, event.at);
+  // Usage is accounting, and a read of the pull request's state happens when a drawer opens: neither moves the item on the board.
+  if (event.type !== "usage_recorded" && event.type !== "pr_state_changed") next.updatedAt = Math.max(next.updatedAt, event.at);
   const step = "stepId" in event && event.stepId !== undefined ? next.steps.find((s) => s.id === event.stepId) : undefined;
   if ("stepId" in event && event.stepId !== undefined && step === undefined) return fail(`no step ${event.stepId}`);
 
@@ -397,7 +397,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         finish.worktreeRemoved = event.worktreeRemoved;
         if (event.detail !== undefined) finish.detail = event.detail;
       } else if (event.type === "pr_opened") {
-        finish.pullRequest = { url: event.url, at: event.at };
+        finish.pullRequest = { url: event.url, state: "open", at: event.at };
       } else if (event.type === "discarded") {
         // A second Discard (for a copy the first left) adds to the first one's count.
         finish.readCopiesRemoved = (finish.worktreeRemoved ? (finish.readCopiesRemoved ?? 0) : 0) + event.readCopiesRemoved;
@@ -423,6 +423,12 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       break;
     }
 
+    // Not a Finish action: it may come while one runs, and after Discard.
+    case "pr_state_changed":
+      if (next.finish?.pullRequest === undefined) return fail("the item has no pull request");
+      next.finish.pullRequest.state = event.state;
+      break;
+
     case "git_changes_accepted": {
       const worktree = next.worktrees.find((w) => w.repoId === event.repoId);
       if (worktree === undefined) return fail(`the item has no worktree for ${event.repoId}`);
@@ -444,7 +450,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
   return undefined;
 }
 
-const FINISH_EVENTS: ReadonlySet<string> = new Set(["finish_started", "merged", "branch_pushed", "pr_opened", "discarded", "finish_failed", "git_changes_accepted"]);
+const FINISH_EVENTS: ReadonlySet<string> = new Set(["finish_started", "merged", "branch_pushed", "pr_opened", "pr_state_changed", "discarded", "finish_failed", "git_changes_accepted"]);
 /** The outcomes, besides done, that leave something on disk for Discard: the unused worktree of a no-action answer, and what a stopped or failed item left. */
 const DISCARDABLE: ReadonlySet<string> = new Set(["no_action_needed", "stopped", "failed"]);
 /** The finish events of a discard: the only ones that may follow such an item. */

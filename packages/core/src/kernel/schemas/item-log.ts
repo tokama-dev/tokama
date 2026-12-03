@@ -30,6 +30,7 @@ import {
   MAX_READ_REPOS,
   MAX_USED_SERVERS,
   PassedEnvSchema,
+  PullRequestStateSchema,
   PullRequestUrlSchema,
   PushUrlSchema,
   RanSchema,
@@ -312,6 +313,8 @@ const MergedSchema = z.strictObject({
 /** Open PR's push succeeded: the item's branch is on the remote, whatever the pull request step does next. */
 const BranchPushedSchema = z.strictObject({ type: z.literal("branch_pushed"), repoId: RepoIdSchema });
 const PrOpenedSchema = z.strictObject({ type: z.literal("pr_opened"), repoId: RepoIdSchema, url: PullRequestUrlSchema });
+/** The code host says the item's pull request is now closed or merged, or open again; written only when the state differs from the last one recorded. */
+const PrStateChangedSchema = z.strictObject({ type: z.literal("pr_state_changed"), state: PullRequestStateSchema });
 /** The worktree and the branch are gone. */
 const DiscardedSchema = z.strictObject({
   type: z.literal("discarded"),
@@ -365,6 +368,7 @@ export const ItemEventBodySchema = z.discriminatedUnion("type", [
   MergedSchema,
   BranchPushedSchema,
   PrOpenedSchema,
+  PrStateChangedSchema,
   DiscardedSchema,
   FinishFailedSchema,
   GitChangesAcceptedSchema,
@@ -406,6 +410,7 @@ export const ItemEventSchema = z.discriminatedUnion("type", [
   MergedSchema.extend(envelope),
   BranchPushedSchema.extend(envelope),
   PrOpenedSchema.extend(envelope),
+  PrStateChangedSchema.extend(envelope),
   DiscardedSchema.extend(envelope),
   FinishFailedSchema.extend(envelope),
   GitChangesAcceptedSchema.extend(envelope),
@@ -503,7 +508,7 @@ export const StoredFinishSchema = z.strictObject({
   /** The action running now. */
   running: FinishActionSchema.optional(),
   merged: z.strictObject({ baseBranch: z.string(), commit: GIT_ID, at: EpochMsSchema }).optional(),
-  pullRequest: z.strictObject({ url: PullRequestUrlSchema, at: EpochMsSchema }).optional(),
+  pullRequest: z.strictObject({ url: PullRequestUrlSchema, state: PullRequestStateSchema, at: EpochMsSchema }).optional(),
   /** The branch went to the remote (the last time), with or without a pull request after it. */
   pushed: z.strictObject({ at: EpochMsSchema }).optional(),
   /** The worktree and branch are gone: discarded, or removed after a merge. */

@@ -380,6 +380,7 @@ export {
   type FinishAction,
   type FinishRefusal,
   type GitChange,
+  type PullRequestState,
   type SetupWrote,
   type EventMessage,
   type HandshakeReply,

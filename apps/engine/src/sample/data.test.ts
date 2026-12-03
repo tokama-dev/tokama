@@ -78,7 +78,7 @@ describe("sample items", () => {
 
   it("seed a change and the risk the engine's rules give it: low, high on dependencies and on flags, not rated for binary files", () => {
     const rated = [...sampleItems(BASE_NOW).filter((item) => item.id !== ITEM_IDS.wholeItem), ...sampleChangedItems(BASE_NOW)].filter((item) => item["risk"] !== undefined);
-    expect(rated.map((item) => (item["risk"] as { level: string }).level).sort()).toEqual(["high", "high", "low", "not_rated"]);
+    expect(rated.map((item) => (item["risk"] as { level: string }).level).sort()).toEqual(["high", "high", "low", "low", "not_rated"]);
     for (const item of rated) {
       const parsed = parseItemRecord(item);
       expect(parsed.ok, `${item.id}: ${JSON.stringify(parsed.ok ? [] : parsed.error.issues)}`).toBe(true);

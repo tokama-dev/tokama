@@ -130,6 +130,8 @@ export const ITEM_IDS = {
   askReposRunning: "item_1a2b3c4d-001a-4a1b-8c1d-00000000001a",
   /** An Ask item over three repos that you stopped: its worktree is left, and the read copy of payments-api, which the agent changed. */
   askReposStopped: "item_1a2b3c4d-001b-4a1b-8c1d-00000000001b",
+  /** A done task whose pull request was merged on GitHub: its card and drawer say "PR #131 merged". */
+  mergedPr: "item_1a2b3c4d-0023-4a1b-8c1d-000000000023",
   /** A done Plan and build task whose Build ran three times and Review twice: the card sums up the whole item, and the attempts show how it got there. */
   wholeItem: "item_1a2b3c4d-001c-4a1b-8c1d-00000000001c",
 } as const;
@@ -705,7 +707,7 @@ export function sampleSetupItems(now: number): RawItem[] {
 }
 
 /** A done Quick change task (Commit by itself on) with a commit on its branch, its checks passed, and the change and risk the engine would rate for it. */
-function changedItem(now: number, n: number, id: string, repo: string, minutesAgo: number, fields: { title: string; text: string; headline: string; change: object; risk: object }): RawItem {
+function changedItem(now: number, n: number, id: string, repo: string, minutesAgo: number, fields: { title: string; text: string; headline: string; change: object; risk: object; finish?: object }): RawItem {
   const commit = `${n}${"f2a9c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39"}`.slice(0, 40);
   return withTimes(
     {
@@ -735,15 +737,18 @@ function changedItem(now: number, n: number, id: string, repo: string, minutesAg
       outcome: { kind: "done", detail: `Committed ${commit.slice(0, 12)} on tokama/000000${n}.`, commits: [{ repoId: repo, commit, branch: `tokama/000000${n}` }] },
       change: fields.change,
       risk: fields.risk,
-      finish: { worktreeRemoved: false },
+      finish: fields.finish ?? { worktreeRemoved: false },
     },
     now,
   );
 }
 
+const SAMPLE_PUSH_TARGET = "github.com/northwind/orders-api";
+
 /**
- * Two more done tasks, apart from `sampleItems`: one that changes dependencies and no second agent
- * reviewed (high), one that replaces binary files, whose lines Tokama cannot count (not rated).
+ * Three more done tasks, apart from `sampleItems`: one that changes dependencies and no second agent
+ * reviewed (high), one that replaces binary files, whose lines Tokama cannot count (not rated), and
+ * one whose pull request was merged on the code host (low).
  */
 export function sampleChangedItems(now: number): RawItem[] {
   return [
@@ -760,6 +765,15 @@ export function sampleChangedItems(now: number): RawItem[] {
       headline: "All 212 product images are now WebP.",
       change: { files: 212, unreadable: "binary_only", flags: [] },
       risk: { level: "not_rated", reasons: ["unreadable_change"] },
+    }),
+    // Opened as a pull request, then merged on GitHub: the drawer's read of its state found that out.
+    changedItem(now, 17, ITEM_IDS.mergedPr, "orders-api", 300, {
+      title: "Add the missing index on order_items",
+      text: "Add an index on order_items(order_id) in orders-api.",
+      headline: "Added the index on order_items(order_id) with a migration.",
+      change: { files: 2, added: 14, removed: 3, touches: [{ kind: "tests_added", files: 1 }] },
+      risk: { level: "low", reasons: ["small_checked"] },
+      finish: { worktreeRemoved: false, pushTarget: SAMPLE_PUSH_TARGET, pushed: true, pullRequest: { url: `https://${SAMPLE_PUSH_TARGET}/pull/131`, state: "merged" } },
     }),
   ];
 }
