@@ -2103,11 +2103,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (asking?.asks !== undefined) return askQuestion(ctx, step, attempt, { ...asking, asks: asking.asks });
     }
     // A step that may edit files and leaves the item with no change at all is not a pass, whatever its done_when says.
-    if (mayEditFiles(ctx, step) && startTree !== undefined && (await changedNothing(ctx, startTree))) {
+    // That includes an attempt that put an earlier attempt's change back (after Request changes): the item is at its base again.
+    if (mayEditFiles(ctx, step) && startTree !== undefined) {
       const worktree = worktreeOf(ctx);
-      const baseTree = worktree === undefined ? undefined : await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
+      const [baseTree, staged] = worktree === undefined ? [undefined, undefined] : await Promise.all([git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`), stage(item.id, worktree)]);
       // Only the files setup wrote left in the worktree: Finish asks whether to include them, so this attempt is not "nothing changed".
-      if (worktree !== undefined && baseTree?.ok === true && baseTree.value === startTree && (await onlySetupFilesDiffer(item.id, worktree, startTree)) === undefined) return nothingChanged(ctx, step, attempt, said());
+      if (worktree !== undefined && baseTree?.ok === true && staged?.ok === true && staged.value === baseTree.value && (await onlySetupFilesDiffer(item.id, worktree, baseTree.value)) === undefined) return nothingChanged(ctx, step, attempt, said());
     }
     switch (step.doneWhen) {
       case "agent finishes":

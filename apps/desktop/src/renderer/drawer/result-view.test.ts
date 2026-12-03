@@ -398,6 +398,15 @@ describe("an item that ended after its agent changed nothing", () => {
     expect(view.rows[0]?.text).toBe("none · 0 files changed, nothing committed · the worktree is removed");
   });
 
+  it("has no Checked row when an earlier attempt's checks passed on a change that was put back", () => {
+    const base = ended("stopped");
+    const step = base.steps[0]!;
+    const earlier = { attempt: 1, startedAt: 0, result: "passed", checks: [{ command: "npm test", passed: true, exitCode: 0 }] };
+    const view = resultView({ ...base, steps: [{ ...step, attempts: [earlier, { ...step.attempts![0]!, attempt: 2 }] }] } as unknown as ItemRecord, setup);
+    expect(view.heading).toBe("Ended · nothing changed");
+    expect(view.rows.map((row) => row.key)).toEqual(["changed", "ran", "sent"]);
+  });
+
   it("starts new work from the task and what the agent said", () => {
     expect(endedNothingChanged(ended("stopped"), setup)?.start).toBe("Make it better.\n\nLocal builder changed nothing and said: Nothing to improve was named.\n- Say which file.");
   });

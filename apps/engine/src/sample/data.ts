@@ -1416,8 +1416,10 @@ export function sampleQuestionItems(now: number): RawItem[] {
               runs: 0,
               maxAttempts: 3,
               attempts: [
+                // The first attempt changed a file and its check passed; the note sent after it asked for the change to be put back, so the last attempt left nothing.
+                { attempt: 1, result: "passed", checks: [{ command: "npm test", passed: true, exitCode: 0 }] },
                 {
-                  attempt: 1,
+                  attempt: 2,
                   result: "no_change",
                   checks: [],
                   said: {

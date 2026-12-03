@@ -639,16 +639,22 @@ describe("run loop: done_when", () => {
     expect(item(id).outcome?.change).toEqual({ files: 0, unreadable: "unknown" });
   });
 
-  it("you approve: a change reverted after Request changes is not committed; the item ends with nothing to commit", SLOW, async () => {
+  it("you approve: a change reverted after Request changes asks nothing_changed, not a plan approval; End stops the item and removes the worktree and branch", SLOW, async () => {
     repo = { ...repo, checks: [] };
     const loop = engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "broken\n" })]));
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     await answer(loop, id, "request_changes");
     const asked = openDecision(id)!;
-    expect(await loop.decisionDiff(id, asked.id)).toMatchObject({ ok: true, value: { files: [] } });
-    await answer(loop, id, "approve");
-    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "The item made no changes, so there is nothing to commit." } });
-    expect(item(id).outcome?.commits).toBeUndefined();
+    expect(asked).toMatchObject({ kind: "nothing_changed", stepId: "change" });
+    expect(asked.choices.map((c) => c.id)).toEqual(["reply", "stop"]);
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["passed", "no_change"]);
+    const before = worktreeDir(id);
+    await answer(loop, id, "stop", "nothing_changed");
+    const ended = item(id);
+    expect(ended).toMatchObject({ state: "stopped", outcome: { kind: "stopped", detail: "Nothing changed · ended at change" } });
+    expect(ended.outcome?.commits).toBeUndefined();
+    expect(existsSync(before)).toBe(false);
+    expect(await plain(repo.path, "branch", "--list", ended.worktrees[0]!.branch)).toBe("");
   });
 
   it("you approve: a step that changed nothing, then files planted before Approve: Finish asks, and commits only the approved (empty) change", SLOW, async () => {
