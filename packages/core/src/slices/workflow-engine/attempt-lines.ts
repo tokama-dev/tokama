@@ -203,25 +203,61 @@ const SKIPPED_TOKEN = /^(?:[\w-]+\(\)\{?|[A-Za-z_]\w*=.*|-.*|\d+[smhd]?)$/;
 const ERRNO_LINE = /^([\w.+-]+): .*: (?:No such file or directory|Permission denied|Not a directory|Is a directory|Operation not permitted)\s*$/;
 const SHELL_NOT_FOUND = /^(?:ba|z|da|k)?sh: (?:command not found: |.*: command not found\s*$)/;
 
-/** The parts of a command outside quotes (split at `|`, `;`, `&`, a new line), and the program each one runs. */
-function commandParts(command: string): { count: number; programs: Set<string> } {
+// The failure summary of each test runner, with the count of failures never 0 (`# fail 0` is a pass).
+// `node`: the TAP format (`# fail 1`) and the spec format of current Node (`ℹ fail 1`, `✖ failing tests:`).
+const TEST_FAILURES: Record<string, RegExp> = {
+  node: /^(?:[#ℹ] fail [1-9]\d*|✖ failing tests:)$/,
+  vitest: /^Test(?:s| Files| Suites):?\s.*?(?<![\d.])[1-9]\d* failed\b/,
+  pytest: /^(?:=+ )?(?:\d+ \w+, )*[1-9]\d* failed\b.* in \d/,
+  go: /^(?:FAIL\b|--- FAIL: )/,
+  // A package script may run any runner and print other `FAIL` lines (jest's file lines): only go's own forms count.
+  "go-script": /^(?:FAIL\t|--- FAIL: )/,
+  cargo: /^test result: FAILED\./,
+};
+const SCRIPT_RUNNERS = ["node", "vitest", "pytest", "go-script", "cargo"];
+// Runner words a package manager or `npx` hands the command to, and the runner each one is.
+const RUNNER_WORDS: Record<string, string> = { vitest: "vitest", jest: "vitest", pytest: "pytest", "py.test": "pytest" };
+const PACKAGE_RUNNERS = new Set(["pnpm", "npm", "yarn", "bun", "npx", "pnpx", "bunx"]);
+const TEST_SCRIPT = /^(?:t|test(?::[\w:-]+)?)$/;
+
+/** The test runners one part of a command runs: its program and the words after it. `pnpm test` runs whichever runner the package names, so it stands for all of them. */
+function runnersOf(program: string, rest: readonly string[]): string[] {
+  const own = RUNNER_WORDS[program];
+  if (own !== undefined) return [own];
+  if (program === "node" || program === "tsx") return rest.includes("--test") ? ["node"] : [];
+  if (program === "go" || program === "cargo") return rest.includes("test") ? [program] : [];
+  if (program.startsWith("python") || program === "uv" || program === "poetry") return rest.includes("pytest") ? ["pytest"] : [];
+  if (!PACKAGE_RUNNERS.has(program)) return [];
+  const named = rest.flatMap((token) => RUNNER_WORDS[token] ?? []);
+  if (rest.includes("--test") && (rest.includes("tsx") || rest.includes("node"))) named.push("node");
+  return rest.some((token) => TEST_SCRIPT.test(token)) ? [...named, ...SCRIPT_RUNNERS] : named;
+}
+
+/** The parts of a command outside quotes (split at `|`, `;`, `&`, a new line), the program each one runs, and the test runners among them. */
+function commandParts(command: string): { count: number; programs: Set<string>; runners: Set<string> } {
   const inner = SHELL_WRAPPER.exec(command.trim())?.[2] ?? command;
   const parts = inner.replace(QUOTED, "").replace(REDIRECT_AMPERSAND, "").split(SEPARATORS).filter((part) => part.trim() !== "");
   const programs = new Set<string>();
+  const runners = new Set<string>();
   for (const part of parts) {
-    const word = part
+    const tokens = part
       .trim()
       .split(/\s+/)
-      .map((token) => token.replace(/^[({!]+|^\$\(/, ""))
-      .find((token) => token !== "" && !SKIPPED_WORDS.has(token) && !SKIPPED_TOKEN.test(token));
-    if (word !== undefined) programs.add(word.slice(word.lastIndexOf("/") + 1));
+      .map((token) => token.replace(/^[({!]+|^\$\(/, ""));
+    const at = tokens.findIndex((token) => token !== "" && !SKIPPED_WORDS.has(token) && !SKIPPED_TOKEN.test(token));
+    const word = tokens[at];
+    if (word === undefined) continue;
+    const program = word.slice(word.lastIndexOf("/") + 1);
+    programs.add(program);
+    for (const runner of runnersOf(program, tokens.slice(at + 1))) runners.add(runner);
   }
-  return { count: parts.length, programs };
+  return { count: parts.length, programs, runners };
 }
 
 /** Whether a line of output is the error line of a program the command ran. Each marker belongs to its program. */
-function isErrorLine(line: string, programs: ReadonlySet<string>): boolean {
+function isErrorLine(line: string, programs: ReadonlySet<string>, runners: ReadonlySet<string>): boolean {
   const runs = (...names: string[]) => names.some((name) => programs.has(name));
+  if (runners.size > 0 && [...runners].some((runner) => TEST_FAILURES[runner]?.test(line))) return true;
   if (SHELL_NOT_FOUND.test(line)) return true;
   if (/^ERROR: /.test(line)) return runs("az", "gcloud");
   if (/^fatal: /.test(line)) return runs("git");
@@ -235,15 +271,39 @@ function isErrorLine(line: string, programs: ReadonlySet<string>): boolean {
  * Whether a command failed, the one rule for the log's lines and for what the attempt ran. Its
  * exit code or the CLI's error flag says so. A command of several parts (`a | b`, `a; b`, `a && b`,
  * `a || b`) ends with the exit code of its last part, so a part that failed can leave 0: there the
- * output decides, when a line of it is the error line of a program the command runs. A `|` inside
+ * output decides, when a line of it is the error line of a program the command runs or the failure
+ * summary of a test runner it runs (`node --test`, vitest, jest, pytest, go, cargo, `pnpm test`). A `|` inside
  * quotes (a grep pattern, a query) is no part. Both CLIs hand over stdout and stderr as one text.
  */
-export function commandFailed(command: string, result: Pick<ToolResult, "isError" | "exitCode" | "output">): boolean {
-  if (result.isError === true || (result.exitCode !== undefined && result.exitCode !== 0)) return true;
-  if (result.output === undefined) return false;
-  const { count, programs } = commandParts(command);
-  if (count < 2) return false;
-  return result.output.split("\n").some((line) => isErrorLine(line.trim(), programs));
+export function commandFailed(command: string, result: ResultFacts): boolean {
+  return result.isError === true || (result.exitCode !== undefined && result.exitCode !== 0) || decidingLine(command, result) !== undefined;
+}
+
+type ResultFacts = Pick<ToolResult, "isError" | "exitCode" | "output" | "tail">;
+
+/** The line of the output, its head and its end, that makes a command of several parts fail although it exited 0; undefined when no line does. */
+function decidingLine(command: string, result: Pick<ToolResult, "output" | "tail">): string | undefined {
+  if (result.output === undefined && result.tail === undefined) return undefined;
+  const { count, programs, runners } = commandParts(command);
+  if (count < 2) return undefined;
+  // The first lines hold the error line of a tool (`az`, `git`, `curl`…); a test summary is at the end. The end is read for the summaries only: a long query result or log can hold any error words.
+  for (const line of result.output?.split("\n") ?? []) {
+    const trimmed = line.trim();
+    if (isErrorLine(trimmed, programs, runners)) return trimmed;
+  }
+  for (const line of result.tail?.split("\n") ?? []) {
+    const trimmed = line.trim();
+    if ([...runners].some((runner) => TEST_FAILURES[runner]?.test(trimmed))) return trimmed;
+  }
+  return undefined;
+}
+
+/** The saved head with the deciding line after it. The head is cut first, so the row still fits one line's length and keeps the deciding line. */
+function withReason(head: string, why: string): string {
+  const reason = cutText(why, MAX_LINE_CHARS / 2);
+  if (head === "") return reason;
+  const gap = "\n…\n";
+  return `${cutText(head, MAX_LINE_CHARS - reason.length - gap.length)}${gap}${reason}`;
 }
 
 /** The files an edit call changes, as the runtime recorded them: relative paths, `outside:<hash>` for the rest. */
@@ -300,10 +360,13 @@ export function createAgentLines(log: Pick<LineLog, "add">, now: () => number): 
     const durationMs = Math.max(0, now() - started.startedAt);
     if (started.command !== undefined) {
       const failed = commandFailed(started.command, event);
+      // An exit 0 that the output turns into a failure shows the line that decided it, when the saved head does not hold it.
+      const why = failed && event.isError !== true && (event.exitCode === undefined || event.exitCode === 0) ? decidingLine(started.command, event) : undefined;
+      const head = event.output ?? "";
       log.add({
         by: "agent",
         kind: failed ? "error" : "run_end",
-        text: event.output ?? "",
+        text: why === undefined || head.split("\n").some((line) => line.trim() === why) ? head : withReason(head, why),
         ...(started.seq > 0 && { of: started.seq }),
         ...(event.exitCode !== undefined && { exitCode: event.exitCode }),
         durationMs,

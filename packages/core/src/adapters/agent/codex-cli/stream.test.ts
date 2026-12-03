@@ -72,6 +72,18 @@ describe("createStreamParser: how a command ended", () => {
     expect(results(fixture("edit"))).toContainEqual({ type: "tool_result", id: "item_2", isError: false, exitCode: 0, output: expect.stringContaining("cwd rc=0\ntokama-tmp rc=0") });
   });
 
+  it("hands over the end of a long output too, with its symbols kept and its control sequences and secrets removed, because a test summary is at the end", () => {
+    const recorded = readFileSync(join(import.meta.dirname, "..", "..", "..", "fixtures", "node-test-output", "node-spec-tail25.txt"), "utf8");
+    const raw = `${recorded}\u001b[31m✖ failing tests:\u001b[0m token=ghp_abcdefghijklmnopqrstuvwxyz0123456789`;
+    const [result] = results([completed({ command: "/bin/zsh -lc 'node --test 2>&1 | tail -25'", aggregated_output: raw, exit_code: 0 })]);
+    const tail = result?.type === "tool_result" ? (result.tail ?? "") : "";
+    expect(result).toMatchObject({ exitCode: 0, more: 6 });
+    expect(tail).toContain("ℹ duration_ms 138.433542\n\n✖ failing tests:\n");
+    expect(tail).not.toContain("\u001b");
+    expect(tail).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    expect(results([completed({ aggregated_output: "a\nb", exit_code: 0 })])[0]).not.toHaveProperty("tail");
+  });
+
   it("marks a command with an exit code that is not 0 as failed", () => {
     expect(results([completed({ aggregated_output: "curl: (6) Could not resolve host: example.com\n", exit_code: 6, status: "failed" })])).toEqual([
       { type: "tool_result", id: "item_9", isError: true, exitCode: 6, output: "curl: (6) Could not resolve host: example.com" },

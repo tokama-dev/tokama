@@ -6,7 +6,7 @@ import { isAbsolute, normalize, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
-import { addTokens, type AgentCallErrorKind, type AgentCallEvent, MAX_SERVER_NAME, outputHead, type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
+import { addTokens, type AgentCallErrorKind, type AgentCallEvent, MAX_SERVER_NAME, outputHead, outputTail,type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
 import { isNotUserDataPath, scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
 
 /** A tool of an MCP server is named `mcp__<server>__<tool>`; group 1 is the server. */
@@ -218,8 +218,11 @@ export function createStreamParser(cwd: string, home: string = homedir(), server
     const raw = resultText(block.content);
     // Claude Code starts a failed command's output with its exit code.
     const code = failed && command ? /^Exit code (-?\d+)\n?/.exec(raw) : null;
-    const { output, more } = outputHead(code === null ? raw : raw.slice(code[0].length), (text) => scrubTokens(scrub(text)));
+    const body = code === null ? raw : raw.slice(code[0].length);
+    const clean = (text: string) => scrubTokens(scrub(text));
+    const { output, more } = outputHead(body, clean);
     return {
+      ...(more > 0 && { tail: outputTail(body, clean) }),
       ...(block.is_error !== undefined && { isError: failed }),
       // A failed command with no exit code never ran (a permission rule or a hook refused it): no code is made up.
       ...(command && (!failed || code !== null) && { exitCode: code === null ? 0 : Number(code[1]) }),

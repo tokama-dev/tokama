@@ -79,6 +79,16 @@ export function outputHead(raw: string, clean: (text: string) => string = (text)
   return { output, more: Math.max(0, total - shown.length) };
 }
 
+/** How much of the end of a long output is kept for the failed-command rule. */
+const OUTPUT_TAIL_CHARS = 256 * 1024;
+
+/** The last lines of a command's output (at most `OUTPUT_TAIL_CHARS`, from a line start) as plain text, cleaned the way `outputHead` cleans its lines. */
+export function outputTail(raw: string, clean: (text: string) => string = (text) => text): string {
+  const trimmed = raw.replace(/\s+$/, "");
+  const looked = trimmed.length > OUTPUT_TAIL_CHARS ? trimmed.slice(-OUTPUT_TAIL_CHARS).replace(/^[^\n]*\n/, "") : trimmed;
+  return clean(terminalText(looked));
+}
+
 export type LogLineKind =z.output<typeof LogLineKindSchema>;
 export type LogLineRef = z.output<typeof LogLineRefSchema>;
 export type LogLine = z.output<typeof LogLineSchema>;
