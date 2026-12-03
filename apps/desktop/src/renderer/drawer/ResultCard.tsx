@@ -4,7 +4,7 @@
 // not finish says where it stopped first. Agent output, check commands and engine text are
 // rendered as React text only.
 import type { FlagKind, ItemRecord, ItemUsage, Setup } from "@tokama/core";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { answeredNoChange, findingsEndOf } from "../../shared/item-said.js";
 import { Button } from "../ui/Button.js";
@@ -29,7 +29,6 @@ const TEXT = {
   measured: "Tokama measured",
   addChecks: "Add checks in Settings › Repos",
   editRepo: "Edit repo",
-  changedSince: " · new or changed since you turned them on",
   says: (agent: string, scope: SaidWords["scope"]) => `${agent} says${scope === "whole" ? " · the whole change" : scope === "last_run" ? " · about its last run" : ""}`,
   reviewerSays: (agent: string) => `${agent} says`,
   said: (agent: string) => `${agent} said: `,
@@ -187,7 +186,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
           <h3 className="rc-label">{TEXT.measured}</h3>
           <dl className="rc-facts">
             {rows.map((row) => (
-              <Row key={row.key} row={row} onShowChecks={onShowChecks} onAddChecks={onAddChecks} bridge={bridge} onEditRepo={onEditRepoMcp} />
+              <Row key={row.key} row={row} onShowChecks={onShowChecks} onAddChecks={onAddChecks} onEditRepo={onEditRepoMcp} />
             ))}
           </dl>
           {item.state === "done" && item.change !== undefined && item.change.files > 0 && !answeredNoChange(item) && <FlagsBlock change={item.change} onSelect={onShowFlag} />}
@@ -340,31 +339,13 @@ function RowText({ row, onShowChecks }: { readonly row: ResultRow; readonly onSh
   );
 }
 
-/**
- * A grey point under a row. With a repo to edit it ends in a link to Edit repo, on the switch. When the repo's switch is on and
- * the servers the point counts are still new or changed, it says so: the item's record keeps names only, so the repo is asked now.
- */
-function NoteLine({ note, bridge, onEditRepo }: { readonly note: ResultNote; readonly bridge: TokamaBridge | undefined; readonly onEditRepo: ((repoId: string) => void) | undefined }) {
+/** A grey point under a row, all from the item's record. With a repo to edit it ends in a link to Edit repo, on the switch. */
+function NoteLine({ note, onEditRepo }: { readonly note: ResultNote; readonly onEditRepo: ((repoId: string) => void) | undefined }) {
   const { repoId } = note;
-  const [changed, setChanged] = useState(false);
-  useEffect(() => {
-    if (bridge === undefined || repoId === undefined) return;
-    let live = true;
-    void bridge
-      .query({ type: "repo_mcp_servers", repoId })
-      .catch(() => undefined)
-      .then((reply) => {
-        if (live && reply?.ok === true) setChanged(reply.data.start && note.names.some((name) => reply.data.changed.includes(name)));
-      });
-    return () => {
-      live = false;
-    };
-  }, [bridge, repoId, note.names]);
   return (
     <span className="rc-detail" title={note.hint}>
       <Mark mark={note.mark} />
       {note.text}
-      {changed && TEXT.changedSince}
       {repoId !== undefined && onEditRepo !== undefined && (
         <>
           {" · "}
@@ -379,19 +360,17 @@ function NoteLine({ note, bridge, onEditRepo }: { readonly note: ResultNote; rea
 
 /**
  * One fact row of "Tokama measured", on the result card and on the commit approval. `onAddChecks` is the link of a row that says no checks ran.
- * `onEditRepo` is the link of a point about the repo's switches; without it, or without a `bridge` to ask the repo, the point has no link.
+ * `onEditRepo` is the link of a point about the repo's switches; without it the point has no link.
  */
 export function Row({
   row,
   onShowChecks,
   onAddChecks,
-  bridge,
   onEditRepo,
 }: {
   readonly row: ResultRow;
   readonly onShowChecks: () => void;
   readonly onAddChecks?: (() => void) | undefined;
-  readonly bridge?: TokamaBridge | undefined;
   readonly onEditRepo?: ((repoId: string) => void) | undefined;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -429,7 +408,7 @@ export function Row({
           </span>
         ))}
         {row.notes?.map((note) => (
-          <NoteLine key={note.text} note={note} bridge={bridge} onEditRepo={onEditRepo} />
+          <NoteLine key={note.text} note={note} onEditRepo={onEditRepo} />
         ))}
       </dd>
     </div>

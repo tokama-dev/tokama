@@ -37,13 +37,14 @@ export const MARKS = {
 export interface ResultNote {
   readonly mark: Mark;
   readonly text: string;
-  /** The names the note counts: the card asks the repo about them again to tell "new or changed" from "never started". */
-  readonly names: readonly string[];
   /** The hint on the point. */
   readonly hint: string;
-  /** The repo whose Edit repo the point links to, on the switch; absent when the repo is gone, and the point then has no link. */
+  /** The repo whose Edit repo the point links to, on the switch; absent when nothing there can change it or the repo is gone, and the point then has no link. */
   readonly repoId?: string;
 }
+
+/** Why the engine recorded a repo MCP server as left out of a call. */
+type LeftOutReason = NonNullable<NonNullable<ItemRecord["steps"][number]["attempts"]>[number]["repoServersSkipped"]>[number]["reason"];
 
 export interface ResultRow {
   readonly key: "read" | "checked" | "reviewed" | "changed" | "setup" | "sent" | "ownSetup" | "risk" | "ran";
@@ -331,21 +332,46 @@ function outsidePoint(reach: Reach): string | undefined {
 }
 
 /**
- * The grey point for the repo's own MCP servers that no step of the item started: the different names over all
- * attempts, as the item recorded them when each call began. The link goes to Edit repo while the item's repo is still in the setup.
+ * The grey points for the repo's own MCP servers that no step of the item started: the different names over all attempts,
+ * counted by the reason the item recorded when each call began (the first one for a name), never by asking the repo again.
+ * Switched off, and new or changed since the switch was turned on, link to Edit repo while the item's repo is still in the
+ * setup: the person can change them there. A server Tokama could not check has no link: no switch starts it.
  */
-function repoServersNote(item: ItemRecord, setup: Setup | undefined, names: ReadonlySet<string>): ResultNote | undefined {
-  if (names.size === 0) return undefined;
+function repoServersNotes(item: ItemRecord, setup: Setup | undefined, left: ReadonlyMap<string, LeftOutReason>): ResultNote[] {
+  const reasons = [...left.values()];
+  const counted = (...of: LeftOutReason[]) => reasons.filter((reason) => of.includes(reason)).length;
+  const off = counted("off");
+  const waiting = counted("not_approved", "changed");
+  const unchecked = counted("unchecked");
   const repoId = item.repoIds[0];
-  const count = names.size;
-  const hint = `${repoId ?? "The repo"} defines ${unit(count, "MCP server")} that no step started. ${count === 1 ? "It is" : "They are"} switched off for this repo, or changed since you turned them on. Your own MCP servers were not affected.`;
-  return {
-    mark: MARKS.notStarted,
-    text: `Repo MCP servers not started (${count})`,
-    names: [...names],
-    hint,
-    ...(repoId !== undefined && setup?.repos.some((repo) => repo.id === repoId) === true && { repoId }),
-  };
+  const where = repoId ?? "The repo";
+  const link = repoId !== undefined && setup?.repos.some((repo) => repo.id === repoId) === true ? { repoId } : {};
+  const notes: ResultNote[] = [];
+  const verb = (count: number, one: string, many: string) => (count === 1 ? one : many);
+  if (off > 0) {
+    notes.push({
+      mark: MARKS.notStarted,
+      text: `Repo MCP servers not started (${off})`,
+      hint: `${where} defines ${unit(off, "MCP server")}. ${verb(off, "It is", "They are")} switched off for this repo, so no step started ${verb(off, "it", "them")}. Your own MCP servers were not affected.`,
+      ...link,
+    });
+  }
+  if (waiting > 0) {
+    notes.push({
+      mark: MARKS.notStarted,
+      text: `Repo MCP servers not started (${waiting}) · new or changed since you turned them on`,
+      hint: `${where} defines ${unit(waiting, "MCP server")}. ${verb(waiting, "It is", "They are")} new or changed since you turned the repo's servers on, so no step started ${verb(waiting, "it", "them")}. Your own MCP servers were not affected.`,
+      ...link,
+    });
+  }
+  if (unchecked > 0) {
+    notes.push({
+      mark: MARKS.notStarted,
+      text: `MCP servers Tokama could not check (${unchecked})`,
+      hint: `${unit(unchecked, "MCP server")} could not be checked. ${verb(unchecked, "Its definition is", "Their definitions are")} hidden, so Tokama does not start ${verb(unchecked, "it", "them")} in a repo that defines Codex servers.`,
+    });
+  }
+  return notes;
 }
 
 /** What left the machine, from the steps that ran: a step that never ran sent nothing, and a step that may send is always listed. */
@@ -354,7 +380,8 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
   const agents = setup?.agents ?? [];
   const to = new Map<keyof typeof SENT_PHRASE, Set<string>>();
   const reach: Reach = { commands: 0, read: 0, outsideFiles: 0, outsideCommands: 0, notCounted: 0 };
-  const notStarted = new Set<string>();
+  // Each name once over all attempts, with the reason of the first attempt that named it.
+  const notStarted = new Map<string, LeftOutReason>();
   let counted = 0;
   for (const step of item.steps) {
     if (step.agentId === undefined || step.data === "none") continue;
@@ -371,7 +398,7 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
     tools.add(cliId === undefined ? agent.name : backendOf(cliId).name);
     to.set(step.data, tools);
     for (const attempt of step.attempts ?? []) {
-      for (const name of attempt.repoServersSkipped ?? []) notStarted.add(name);
+      for (const { name, reason } of attempt.repoServersSkipped ?? []) if (!notStarted.has(name)) notStarted.set(name, reason);
       if (attempt.ran === undefined) {
         if (attempt.result !== undefined) reach.notCounted++;
         continue;
@@ -398,8 +425,8 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
   // An item that read several repos says what was opened in each: a repo in the agent's folder is never "nothing sent".
   const repoLines = item.reads?.map((read) => `${read.repoId} · ${openedText(read, reach.commands)}`);
   const outside = outsidePoint(reach);
-  const note = repoServersNote(item, setup, notStarted);
-  return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · "), ...(repoLines !== undefined && { repoLines }), ...(outside !== undefined && { points: [outside] }), ...(note !== undefined && { notes: [note] }), ...(plus !== undefined && { help: SENT_HELP }) };
+  const notes = repoServersNotes(item, setup, notStarted);
+  return { key: "sent", label, mark: MARKS.sent, text: parts.join(" · "), ...(repoLines !== undefined && { repoLines }), ...(outside !== undefined && { points: [outside] }), ...(notes.length > 0 && { notes }), ...(plus !== undefined && { help: SENT_HELP }) };
 }
 
 /** Whether the agents loaded the person's own setup, when the attempts recorded it: a result under your own hooks and skills reads differently from one under the repo's setup alone. */

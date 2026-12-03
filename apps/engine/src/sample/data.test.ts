@@ -156,6 +156,9 @@ describe("the sample's repo MCP servers", () => {
     const left = parsed.flatMap((entry) => (entry.ok && entry.value.steps.some((step) => step.attempts?.some((attempt) => attempt.repoServersSkipped !== undefined)) ? [entry.value] : []));
     expect(left.map((item) => item.id)).toEqual([ITEM_IDS.finished]);
     expect(left[0]?.repoIds).toEqual(["orders-api"]);
-    expect(left[0]?.steps[0]?.attempts?.[0]?.repoServersSkipped).toEqual(["sql", "logs"]);
+    expect(left[0]?.steps[0]?.attempts?.[0]?.repoServersSkipped).toEqual([
+      { name: "sql", reason: "off" },
+      { name: "logs", reason: "off" },
+    ]);
   });
 });

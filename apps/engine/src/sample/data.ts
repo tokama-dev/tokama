@@ -1026,7 +1026,10 @@ function rawItems(now: number): RawItem[] {
             result: "passed",
             checks: ["pnpm typecheck", "pnpm lint", "pnpm test"].map((command) => ({ command, passed: true, exitCode: 0 })),
             // orders-api defines two MCP servers and its switch is Off: the step started neither.
-            repoServersSkipped: ["sql", "logs"],
+            repoServersSkipped: [
+              { name: "sql", reason: "off" },
+              { name: "logs", reason: "off" },
+            ],
             said: SAID_WITH_POINTS,
           },
         ],

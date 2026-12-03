@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-// The grey point "Repo MCP servers not started (N)" under Sent out on the result card: its words, its hint, and its link to Edit repo.
+// The grey points "Repo MCP servers not started (N)" and "MCP servers Tokama could not check (N)" under Sent out on the result card:
+// their words, their hint, and the link to Edit repo. All of it comes from the item's record; the card asks the engine nothing.
 import type { ItemRecord } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -23,71 +24,95 @@ afterEach(() => {
 const $$ = (selector: string) => [...container.querySelectorAll(selector)];
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
 
-const skipped = (...names: string[]) =>
+type Reason = "off" | "not_approved" | "changed" | "unchecked";
+/** An item whose one step left these servers out: "sql" is switched off, "sql:changed" has the reason after the colon. */
+const skipped = (...entries: string[]) =>
   ({
     ...finishable,
-    steps: [{ name: "Plan", stage: "working", state: "passed", agentId: "architect", data: "repo-and-diff", doneWhen: "you approve", attempts: [{ attempt: 1, result: "passed", checks: [], repoServersSkipped: names }] }],
+    steps: [
+      {
+        name: "Plan",
+        stage: "working",
+        state: "passed",
+        agentId: "architect",
+        data: "repo-and-diff",
+        doneWhen: "you approve",
+        attempts: [{ attempt: 1, result: "passed", checks: [], repoServersSkipped: entries.map((entry) => ({ name: entry.split(":")[0], reason: (entry.split(":")[1] ?? "off") as Reason })) }],
+      },
+    ],
   }) as unknown as ItemRecord;
 
-type Answer = { ok: true; data: unknown } | { ok: false; error: { code: string; message: string } };
-const bridgeAnswering = (answer: Answer) => ({ query: vi.fn(async () => answer), command: vi.fn() }) as never as Parameters<typeof ResultCard>[0]["bridge"] & { query: ReturnType<typeof vi.fn> };
-const NOT_FOUND: Answer = { ok: false, error: { code: "not_found", message: "no" } };
-const mcp = (over: object): Answer => ({ ok: true, data: { names: ["sql", "logs"], more: 0, files: [".mcp.json"], start: false, changed: [], ...over } });
+const makeBridge = () => ({ query: vi.fn(async () => ({ ok: false, error: { code: "not_found", message: "no" } })), command: vi.fn() }) as never as Parameters<typeof ResultCard>[0]["bridge"] & { query: ReturnType<typeof vi.fn> };
 
-async function show(record: ItemRecord, bridge: ReturnType<typeof bridgeAnswering>, onEditRepoMcp?: (repoId: string) => void, repos = setup) {
-  await act(async () =>
-    root.render(
-      <ResultCard bridge={bridge} item={record} setup={repos} usage={undefined} full={false} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={() => undefined} onShowChecksAt={() => undefined} onShowFlag={() => undefined} onOpenLog={() => undefined} {...(onEditRepoMcp !== undefined && { onEditRepoMcp })} />,
-    ),
-  );
+const element = (record: ItemRecord, bridge: ReturnType<typeof makeBridge>, onEditRepoMcp?: (repoId: string) => void, repos = setup) => (
+  <ResultCard bridge={bridge} item={record} setup={repos} usage={undefined} full={false} columns={false} onReadMore={() => undefined} onRead={() => undefined} onShowChecks={() => undefined} onShowChecksAt={() => undefined} onShowFlag={() => undefined} onOpenLog={() => undefined} {...(onEditRepoMcp !== undefined && { onEditRepoMcp })} />
+);
+async function show(record: ItemRecord, bridge = makeBridge(), onEditRepoMcp?: (repoId: string) => void, repos = setup) {
+  await act(async () => root.render(element(record, bridge, onEditRepoMcp, repos)));
+  return bridge;
 }
-const point = () => $$(".rc-row dd .rc-detail").find((el) => el.textContent?.includes("Repo MCP servers not started"));
+const point = (text = "Repo MCP servers not started") => $$(".rc-row dd .rc-detail").find((el) => el.textContent?.includes(text));
+const asksAboutRepoServers = (bridge: ReturnType<typeof makeBridge>) => bridge.query.mock.calls.some(([query]) => (query as { type?: string }).type === "repo_mcp_servers");
 
 describe("the result card: Repo MCP servers not started", () => {
   it("shows a grey point with the count and a link that opens Edit repo of the item's repo", async () => {
     const onEdit = vi.fn();
-    await show(skipped("sql", "logs"), bridgeAnswering(mcp({})), onEdit);
+    await show(skipped("sql", "logs"), makeBridge(), onEdit);
     expect(point()?.textContent).toBe("–not started: Repo MCP servers not started (2) · Edit repo");
-    expect(point()?.getAttribute("title")).toContain("orders-api defines 2 MCP servers that no step started. They are switched off for this repo");
+    expect(point()?.getAttribute("title")).toBe("orders-api defines 2 MCP servers. They are switched off for this repo, so no step started them. Your own MCP servers were not affected.");
     expect(point()?.querySelector("[data-tone]")).toBeNull();
     await click(point()?.querySelector("button"));
     expect(onEdit).toHaveBeenCalledWith("orders-api");
   });
 
-  it("says 1 for one server and adds the new-or-changed words while the repo's switch is on and the server still waits", async () => {
-    await show(skipped("metrics"), bridgeAnswering(mcp({ names: ["sql", "metrics"], start: true, changed: ["metrics"] })), vi.fn());
-    expect(point()?.textContent).toBe("–not started: Repo MCP servers not started (1) · new or changed since you turned them on · Edit repo");
+  it("adds the new-or-changed words for servers the record says were never approved or changed, with the link", async () => {
+    const onEdit = vi.fn();
+    await show(skipped("metrics:changed", "extra:not_approved"), makeBridge(), onEdit);
+    expect(point()?.textContent).toBe("–not started: Repo MCP servers not started (2) · new or changed since you turned them on · Edit repo");
+    await click(point()?.querySelector("button"));
+    expect(onEdit).toHaveBeenCalledWith("orders-api");
   });
 
-  it("leaves the new-or-changed words out when the switch is off, or the servers were started since", async () => {
-    await show(skipped("metrics"), bridgeAnswering(mcp({ start: false, changed: ["metrics"] })), vi.fn());
-    expect(point()?.textContent).toBe("–not started: Repo MCP servers not started (1) · Edit repo");
-    await show(skipped("metrics"), bridgeAnswering(mcp({ start: true, changed: [] })), vi.fn());
-    expect(point()?.textContent).toBe("–not started: Repo MCP servers not started (1) · Edit repo");
+  it("says each reason in its own point", async () => {
+    await show(skipped("sql", "metrics:changed", "hdr:unchecked"), makeBridge(), vi.fn());
+    expect($$(".rc-row dd .rc-detail").map((el) => el.textContent)).toEqual([
+      "–not started: Repo MCP servers not started (1) · Edit repo",
+      "–not started: Repo MCP servers not started (1) · new or changed since you turned them on · Edit repo",
+      "–not started: MCP servers Tokama could not check (1)",
+    ]);
   });
 
-  it("keeps the words when the engine cannot answer about the repo", async () => {
-    await show(skipped("sql"), bridgeAnswering(NOT_FOUND), vi.fn());
-    expect(point()?.textContent).toBe("–not started: Repo MCP servers not started (1) · Edit repo");
+  it("gives the servers Tokama could not check no link, and a hint that says why", async () => {
+    await show(skipped("hdr:unchecked"), makeBridge(), vi.fn());
+    const unchecked = point("could not check");
+    expect(unchecked?.textContent).toBe("–not started: MCP servers Tokama could not check (1)");
+    expect(unchecked?.querySelector("button")).toBeNull();
+    expect(unchecked?.getAttribute("title")).toBe("1 MCP server could not be checked. Its definition is hidden, so Tokama does not start it in a repo that defines Codex servers.");
+    expect(point()).toBeUndefined();
   });
 
-  it("has no link when the repo was removed, and asks the engine nothing about it", async () => {
-    const bridge = bridgeAnswering(mcp({}));
-    await show(skipped("sql", "logs"), bridge, vi.fn(), { ...setup, repos: [] });
+  it("asks the engine nothing about the repo, however often the card renders again", async () => {
+    const bridge = makeBridge();
+    // A new item object each time, as the drawer gives one on every engine event.
+    for (let times = 0; times < 5; times++) await show(skipped("sql", "metrics:changed"), bridge, vi.fn());
+    expect(point()?.textContent).toContain("Repo MCP servers not started");
+    expect(asksAboutRepoServers(bridge)).toBe(false);
+  });
+
+  it("has no link when the repo was removed", async () => {
+    await show(skipped("sql", "logs"), makeBridge(), vi.fn(), { ...setup, repos: [] });
     expect(point()?.textContent).toBe("–not started: Repo MCP servers not started (2)");
     expect(point()?.querySelector("button")).toBeNull();
-    expect(bridge.query).not.toHaveBeenCalledWith(expect.objectContaining({ type: "repo_mcp_servers" }));
   });
 
   it("has no link where the card cannot open Edit repo", async () => {
-    await show(skipped("sql"), bridgeAnswering(mcp({})));
+    await show(skipped("sql"));
     expect(point()?.querySelector("button")).toBeNull();
   });
 
   it("shows no point when no server was left out", async () => {
-    const bridge = bridgeAnswering(mcp({}));
-    await show({ ...skipped("sql"), steps: skipped().steps.map((step) => ({ ...step, attempts: [{ attempt: 1, result: "passed", checks: [] }] })) } as unknown as ItemRecord, bridge, vi.fn());
+    const bridge = await show({ ...skipped("sql"), steps: skipped().steps.map((step) => ({ ...step, attempts: [{ attempt: 1, result: "passed", checks: [] }] })) } as unknown as ItemRecord, makeBridge(), vi.fn());
     expect(point()).toBeUndefined();
-    expect(bridge.query).not.toHaveBeenCalledWith(expect.objectContaining({ type: "repo_mcp_servers" }));
+    expect(asksAboutRepoServers(bridge)).toBe(false);
   });
 });
