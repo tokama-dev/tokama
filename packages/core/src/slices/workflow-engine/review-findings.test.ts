@@ -116,6 +116,23 @@ describe("parseHeadline: MUST lines", () => {
     expect(performance.now() - started).toBeLessThan(1_500);
   });
 
+  it("splits an EVIDENCE line at its last ` | `, so a command keeps its own pipe, with or without backticks", () => {
+    const evidence = (line: string) => parseHeadline(`HEADLINE: H.\n${line}`, false, "findings")!.findings.evidence;
+    expect(evidence("EVIDENCE: checked: node --test 2>&1 | tail -25 | one failure, test/round.test.ts:6:1")).toEqual([{ where: "node --test 2>&1 | tail -25", what: "one failure, test/round.test.ts:6:1", check: "checked" }]);
+    expect(evidence("EVIDENCE: `node --test 2>&1 | tail -25` | one failure")).toEqual([{ where: "node --test 2>&1 | tail -25", what: "one failure" }]);
+    // A pipe inside backticks is no separator, in the what or in a command where.
+    expect(evidence("EVIDENCE: checked: src/a.ts:42 | the param is typed `string | undefined` and never checked")).toEqual([{ where: "src/a.ts:42", what: "the param is typed string | undefined and never checked", check: "checked" }]);
+    expect(evidence("EVIDENCE: checked: `node --test 2>&1 | tail -25` | one failure | and `a | b`")).toEqual([{ where: "node --test 2>&1 | tail -25 | one failure", what: "and a | b", check: "checked" }]);
+    // Pipes at the start and the end of the line are no separator.
+    expect(evidence("EVIDENCE: checked: src/a.ts:42 | the filter |")).toEqual([{ where: "src/a.ts:42", what: "the filter", check: "checked" }]);
+    expect(evidence("EVIDENCE: | src/a.ts:42 | the filter")).toEqual([{ where: "src/a.ts:42", what: "the filter" }]);
+    // One pipe, or one with no spaces around it, reads as before.
+    expect(evidence("EVIDENCE: a.ts:1 | the filter")).toEqual([{ where: "a.ts:1", what: "the filter" }]);
+    expect(evidence("EVIDENCE: a.ts:1|the filter")).toEqual([{ where: "a.ts:1", what: "the filter" }]);
+    // A MUST line keeps its first-pipe split.
+    expect(review("HEADLINE: H.\nMUST: a.ts | b | c\nVERDICT: approve").mustFix).toEqual([{ where: "a.ts", what: "b | c" }]);
+  });
+
   it("skips MUST: none | none, and a none after a place", () => {
     expect(review("HEADLINE: H.\nMUST: none | none\nMUST: a.ts | n/a\nMUST: - | -\nVERDICT: approve")).toEqual({ mustFix: [], moreMustFix: 0 });
     // The place alone does not make a line.

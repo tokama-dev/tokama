@@ -363,10 +363,15 @@ export function createAgentLines(log: Pick<LineLog, "add">, now: () => number): 
       // An exit 0 that the output turns into a failure shows the line that decided it, when the saved head does not hold it.
       const why = failed && event.isError !== true && (event.exitCode === undefined || event.exitCode === 0) ? decidingLine(started.command, event) : undefined;
       const head = event.output ?? "";
+      const inHead = why === undefined ? -1 : head.split("\n").findIndex((line) => line.trim() === why);
+      const text = why === undefined || inHead !== -1 ? head : withReason(head, why);
+      // The row folds to the lines from the deciding one, so it shows why the command counts as failed.
+      const decides = why === undefined ? undefined : inHead !== -1 ? inHead : text.split("\n").length - 1;
       log.add({
         by: "agent",
         kind: failed ? "error" : "run_end",
-        text: why === undefined || head.split("\n").some((line) => line.trim() === why) ? head : withReason(head, why),
+        text,
+        ...(decides !== undefined && { decides }),
         ...(started.seq > 0 && { of: started.seq }),
         ...(event.exitCode !== undefined && { exitCode: event.exitCode }),
         durationMs,

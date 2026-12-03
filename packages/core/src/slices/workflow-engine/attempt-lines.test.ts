@@ -242,11 +242,14 @@ describe("a failed command, by one rule for the lines and for what the attempt r
     expect(end?.exitCode).toBe(0);
     expect(end?.more).toBe(result.more);
     expect(end?.text.split("\n").filter((line) => line.trim() === marker)).toHaveLength(1);
+    // The row knows where the deciding line is, whether the head held it or it was added after the head.
+    expect(end?.text.split("\n")[end.decides ?? -1]?.trim()).toBe(marker);
   });
 
   it("does not add a line to a row whose saved head holds the deciding line, and counts a long passing run as good", () => {
     expect(ranOf(piped("node --test 2>&1 | tail -8", "# tests 7\n# pass 6\n# fail 1", "claude")).ran.errors).toBe(1);
     expect(saved()[1]?.text).toBe("# tests 7\n# pass 6\n# fail 1");
+    expect(saved()[1]?.decides).toBe(2);
     const passing = real("node-tap-full.txt").replace("not ok 7", "ok 7").replace("# pass 6", "# pass 7").replace("# fail 1", "# fail 0");
     expect(commandFailed("pnpm test 2>&1 | cat", { isError: false, exitCode: 0, ...handed(passing) })).toBe(false);
   });
@@ -272,6 +275,17 @@ describe("a failed command, by one rule for the lines and for what the attempt r
     const text = saved()[1]?.text ?? "";
     expect(text.length).toBeLessThanOrEqual(2000);
     expect(text.split("\n").at(-1)).toBe("# fail 1");
+    expect(saved()[1]?.decides).toBe(text.split("\n").length - 1);
+  });
+
+  it("saves no deciding line on a command that ended well or failed by its own exit", () => {
+    ranOf(piped("node --test 2>&1 | tail -8", "# tests 7\n# pass 7\n# fail 0", "claude"));
+    expect(saved()[1]?.decides).toBeUndefined();
+    ranOf([
+      { type: "tool_call", id: "p", name: "Bash", kind: "command", input: { command: "node --test 2>&1 | tail -8" } },
+      { type: "tool_result", id: "p", isError: true, exitCode: 1, output: "# fail 1" },
+    ]);
+    expect(saved()[1]?.decides).toBeUndefined();
   });
 
   it("stays fast on a very long run of digits or redirect signs", () => {

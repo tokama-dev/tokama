@@ -19,6 +19,9 @@ const run = (t: number, text: string): SampleLine => ({ t, by: "agent", kind: "r
 const runEnd = (t: number, of: number, text: string, durationMs: number, more?: number): SampleLine => ({ t, by: "agent", kind: "run_end", of, text, exitCode: 0, durationMs, ...(more !== undefined && { more }) });
 const runError = (t: number, of: number, text: string, durationMs: number): SampleLine => ({ t, by: "agent", kind: "error", of, text, exitCode: 1, durationMs });
 
+/** A piped command that exited 0 and still counts as an error: `decides` is the index of the line that says so. */
+const decidedError = (t: number, of: number, text: string, decides: number, durationMs: number, more: number): SampleLine => ({ t, by: "agent", kind: "error", of, text, exitCode: 0, durationMs, decides, more });
+
 /** A step that is running now: the agent is in a command that has not ended. */
 const BUILDING: readonly SampleLine[] = [
   tokama(0, "Attempt 1 started"),
@@ -49,6 +52,8 @@ const WHOLE_BUILD_3: readonly SampleLine[] = [
   edit(24, "apps/desktop/src/renderer/drawer/result-view.test.ts"),
   run(30, "pnpm test result-view"),
   runEnd(41, 6, "Tests  9 passed (9)\nexit 0", 11_000, 4),
+  run(43, "node --test 2>&1 | tail -25"),
+  decidedError(45, 8, "ℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 138.4\n\n✖ failing tests:\n\ntest at test/result.test.mjs:6:1\n✖ keeps the fill without a commit\n  AssertionError: 3 !== 2", 5, 300, 5),
   say(48, "Done. The write-up button keeps its fill on items without a commit."),
   tokama(52, "Checks started · 3 commands, run by Tokama", { ref: { tab: "checks", attempt: 3, n: 1 } }),
   tokama(158, "Check passed · pnpm test · 1 m 46 s", { ref: { tab: "checks", attempt: 3, n: 3 } }),

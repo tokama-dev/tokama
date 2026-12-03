@@ -165,10 +165,10 @@ const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUS
 
 export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT" | "SINCE" | "ASK" | "OPTION" | "NOTE";
 
-/** The label of a plan, review, findings, since, question or note line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`, `ASK:`, `OPTION:`, `NOTE:`) and its plain value; undefined for any other line. */
-export function extraLabelOf(line: string): { label: ExtraLabel; value: string } | undefined {
+/** The label of a plan, review, findings, since, question or note line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`, `ASK:`, `OPTION:`, `NOTE:`), its plain value and the value as written (`raw`, with its backticks); undefined for any other line. */
+export function extraLabelOf(line: string): { label: ExtraLabel; value: string; raw: string } | undefined {
   const match = EXTRA_LABEL.exec(line);
-  return match === null ? undefined : { label: match[1]!.toUpperCase() as ExtraLabel, value: plain(match[2]!) };
+  return match === null ? undefined : { label: match[1]!.toUpperCase() as ExtraLabel, value: plain(match[2]!), raw: match[2]! };
 }
 
 /** A reply of at least this many words can be a must-read by the agent's own flag. */
