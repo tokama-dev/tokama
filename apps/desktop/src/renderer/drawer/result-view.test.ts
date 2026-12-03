@@ -515,6 +515,15 @@ describe("an item that did not finish", () => {
     expect(resultView(silent, setup).words).toBeUndefined();
   });
 
+  it("does not tell the question of an earlier attempt as the words of the attempt that ran after the answer and was stopped", () => {
+    const asked = attempt({ result: "asked", said: said({ headline: "Nothing changed or tested: node --test runs scripts/sync.sh." }) });
+    const ran = attempt({ attempt: 2, result: "failed", why: "your_answer", reply: { toAttempt: 1, sameSession: true, note: "Create it and run the suite." } });
+    const stoppedAfterRun = item([{ ...build, state: "stopped", attempts: [asked, ran] }], { state: "failed", outcome: { kind: "failed", detail: "Stopped: the item branch tokama/59958846 moved off its base commit." } });
+    const view = resultView(stoppedAfterRun, setup);
+    expect(view.failure).toBeDefined();
+    expect(view.words).toBeUndefined();
+  });
+
   it("says Not checked, with a ! and the number of checks, while the item waits on a setup that failed before them", () => {
     const waiting = item([plan, build, { ...checks, state: "needs_you", attempts: [attempt({ result: undefined, checks: [], setup: { command: "pnpm install", passed: false, exitCode: 1 } })] }], {
       state: "needs_you",

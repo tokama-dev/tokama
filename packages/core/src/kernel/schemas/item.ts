@@ -304,8 +304,8 @@ export const StoppedSchema = z.strictObject({
   at: EpochMsSchema,
 });
 
-/** Why an attempt ran: the step's first run (a run that failed before does not count), after failed checks, after a setup whose output was sent to the agent, after the reviewer asked for changes, or after the engineer's Request changes. */
-export const ATTEMPT_WHYS = ["first", "checks_failed", "setup_failed", "changes_requested", "your_note"] as const;
+/** Why an attempt ran: the step's first run (a run that failed before does not count), after failed checks, after a setup whose output was sent to the agent, after the reviewer asked for changes, after the engineer's Request changes, or as the engineer's answer to a question the agent asked (or note after a run that changed nothing) when no failed check or review sent the step back first. */
+export const ATTEMPT_WHYS = ["first", "checks_failed", "setup_failed", "changes_requested", "your_note", "your_answer"] as const;
 export const AttemptWhySchema = z.enum(ATTEMPT_WHYS);
 
 /**

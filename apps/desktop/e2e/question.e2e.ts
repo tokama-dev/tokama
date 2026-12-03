@@ -7,6 +7,7 @@ import { drawer, flow, openRow, segment } from "./harness.js";
 
 const WAITING = "Rename the status export";
 const STOPPED = "Make the order list faster";
+const ANSWERED = "Add the restock list to orders-api";
 
 flow("a question the agent asked: the card, a suggestion that only fills the box, and Send runs the step again", async ({ page, resize, screenshot }) => {
   await resize(1440, 1000);
@@ -82,6 +83,23 @@ flow("the card in the full view stays a bar: at 800 px high the tabs and the fir
     const button = await bar.getByRole("button", { name }).boundingBox();
     expect(low !== null && button !== null && button.y >= low.y && button.y + button.height <= low.y + low.height, `${name} inside the card at 560 px, scrolled to the top`).toBe(true);
   }
+});
+
+flow("an item stopped in the run that followed the answer: the card tells the stop, not the question of the attempt before it, and the attempts tell the answer as why it ran", async ({ page, resize }) => {
+  await resize(1440, 1000);
+  await segment(page, "All").click();
+  await page.locator(".range").selectOption("30d");
+  await openRow(page, ANSWERED);
+  const result = drawer(page).locator(".result-card");
+  await result.waitFor();
+  expect(await result.innerText()).toContain("Stopped at Change");
+  // The words of attempt 1 ("Nothing changed or tested") are a question's, not the result of the run that was stopped.
+  expect(await result.innerText()).not.toContain("Nothing changed or tested");
+  expect(await result.locator(".rc-who").count()).toBe(0);
+  const how = result.getByRole("region", { name: "How it got here" });
+  await how.getByRole("button", { name: "Show attempts ▾" }).click();
+  await how.locator(".att-row").first().waitFor();
+  expect(await how.locator(".att-row .att-why").allInnerTexts()).toEqual(["first run", "answered", "your answer · same session"]);
 });
 
 flow("ending a question without an answer stops the item, and its card keeps the question and offers new work from it", async ({ page, resize, screenshot }) => {

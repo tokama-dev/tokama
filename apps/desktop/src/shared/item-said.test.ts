@@ -32,6 +32,16 @@ describe("saidOf", () => {
     expect(saidOf({ steps: [step("Build", "failed", [{ said: said("Tried."), result: "failed" }])] })?.said.headline).toBe("Tried.");
   });
 
+  it("a stopped step whose latest attempt failed without words is not told by the question of the attempt before it", () => {
+    const asked = { attempt: 1, result: "asked", checks: [], said: said("Nothing changed or tested.") };
+    const stopped = (last: { result: string }) => ({ steps: [{ name: "Change", stage: "working", state: "stopped", data: "none", attempts: [asked, { attempt: 2, checks: [], ...last }] } as unknown as Step] });
+    // The second attempt ran and the item was stopped after it (a script moved the branch): its words were not recorded, and the first attempt's do not stand for it.
+    expect(saidOf(stopped({ result: "failed" }))).toBeUndefined();
+    // A run that failed, or one the engineer stopped, produced nothing: the attempt before it still stands.
+    expect(saidOf(stopped({ result: "run_failed" }))?.said.headline).toBe("Nothing changed or tested.");
+    expect(saidOf(stopped({ result: "stopped" }))?.said.headline).toBe("Nothing changed or tested.");
+  });
+
   it("is nothing for an item whose steps said nothing, or that has no attempts", () => {
     expect(saidOf({ steps: [step("Build", "passed", [{}])] })).toBeUndefined();
     expect(saidOf({ steps: [{ name: "Build", stage: "working", state: "passed", data: "none" } as Step] })).toBeUndefined();
