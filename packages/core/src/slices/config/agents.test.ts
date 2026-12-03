@@ -115,6 +115,8 @@ describe("loadAgents", () => {
     const role = (id: string) => agents.find((agent) => agent.id === id)!.role;
     expect(role("builder")).toContain("worktree");
     expect(role("architect")).toContain("Do not write or change any file");
+    // The Shell switch is per agent: a role that promised commands would be wrong with it off.
+    for (const id of ["analyst", "architect"]) expect(role(id), `${id} promises no commands`).not.toMatch(/run commands|a command/i);
     expect(role("investigator")).toContain("Change nothing");
     expect(role("investigator")).toContain("zero rows is not \"no data\"");
     expect(role("investigator")).toContain("each check above that you skip, you list with the reason");

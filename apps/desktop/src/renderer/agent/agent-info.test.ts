@@ -1,13 +1,33 @@
-import type { Setup } from "@tokama/core";
+import type { ItemRecord, Setup } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { ITEMS, setup } from "../testing/sample.js";
-import { type AgentAccess, agentInfo, extraPower, mayWords } from "./agent-info.js";
+import { type AgentAccess, agentInfo, extraPower, itemHasDiff, mayWords } from "./agent-info.js";
 
 const access = { name: "Resolved name", owner: "repo", repoId: "orders-api", cliId: "codex-cli", model: "gpt-5", role: "You build.", edit: true, shell: true, web: true };
 
 /** The sample setup where the "Plan and build" workflow's Plan step carries what the engine resolved for it. */
 const withAccess = (over: Record<string, unknown> = access): Setup =>
   ({ ...setup, workflows: setup.workflows.map((t) => (t.id === "builtin/plan-and-build" ? { ...t, steps: t.steps.map((s, i) => (i === 0 ? { ...s, agentAccess: over } : s)) } : t)) }) as unknown as Setup;
+
+describe("itemHasDiff", () => {
+  const step = (over: Record<string, unknown> = {}) => ({ name: "Answer", stage: "review", state: "passed", agentId: "architect", data: "repo-and-diff", ...over });
+  const one = (over: Record<string, unknown> = {}) => ({ workflowId: "builtin/plan-and-build", steps: [step(over)] }) as unknown as Pick<ItemRecord, "workflowId" | "steps">;
+
+  it("is false for an item whose only agent reads and nobody reviews a change (an Ask)", () => {
+    expect(itemHasDiff(one(), withAccess({ ...access, edit: false }))).toBe(false);
+  });
+
+  it("is true when an agent may edit, when a reviewer judges a change, or when the engine could not resolve the agent", () => {
+    expect(itemHasDiff(one(), withAccess({ ...access, edit: true }))).toBe(true);
+    expect(itemHasDiff(one({ doneWhen: "reviewer approves" }), withAccess({ ...access, edit: false }))).toBe(true);
+    expect(itemHasDiff(one(), setup)).toBe(true);
+    expect(itemHasDiff(one(), undefined)).toBe(true);
+  });
+
+  it("is false for an item with only steps Tokama runs itself", () => {
+    expect(itemHasDiff({ workflowId: "builtin/plan-and-build", steps: [step({ agentId: undefined })] } as unknown as Pick<ItemRecord, "workflowId" | "steps">, setup)).toBe(false);
+  });
+});
 
 describe("agentInfo", () => {
   it("is undefined for a step Tokama runs itself", () => {

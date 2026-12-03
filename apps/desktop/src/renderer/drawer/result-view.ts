@@ -10,7 +10,7 @@ import { openedText, shortCommit } from "../../shared/item-reads.js";
 import { answeredNoChange, findingsEndOf, latestAttemptOf, readTag, saidOf } from "../../shared/item-said.js";
 import { type FindingsView, FOLLOW_UP_LIMIT, followUp, leadingFindings, pointCount } from "../../shared/said-summary.js";
 import { changeText, RISK_MARKS, riskWords, touchesText } from "../../shared/risk-words.js";
-import { agentInfo } from "../agent/agent-info.js";
+import { agentInfo, itemHasDiff } from "../agent/agent-info.js";
 import { backendOf } from "../brand/backends/index.js";
 import { type Mark, markOf } from "../ui/status.js";
 import { bytesText, discardedLine } from "./attempt-view.js";
@@ -296,7 +296,9 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
       reach.outsideCommands += attempt.ran.outsideCommands ?? 0;
     }
   }
-  const parts = [...to].map(([rule, tools]) => `${SENT_PHRASE[rule]} ${list.format(tools)}`);
+  // Nothing in this item edits or reviews a change: there is no diff to send, only the code.
+  const phrase = (rule: keyof typeof SENT_PHRASE) => (rule === "repo-and-diff" && !itemHasDiff(item, setup) ? "The code to" : SENT_PHRASE[rule]);
+  const parts = [...to].map(([rule, tools]) => `${phrase(rule)} ${list.format(tools)}`);
   const plus = reachText(reach);
   if (plus !== undefined) parts.push(plus);
   // A cloud step with no counted attempt at all: say so, rather than let the row read as if the agent fetched nothing.

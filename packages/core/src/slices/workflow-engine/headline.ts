@@ -207,8 +207,9 @@ export const readMinutesOf = (words: number): number => Math.min(MAX_READ_MINUTE
 
 /**
  * The record of what the agent said. A reply is a must-read when the engineer approves a text
- * that changed nothing, when it is the findings or document the workflow ends with, or when the
- * agent flagged it and it has at least 150 words.
+ * that changed nothing, or, with at least 150 words, when it is the findings or document the
+ * workflow ends with or the agent flagged it. A shorter answer is read in full on the card, so it
+ * gets no read time.
  */
 export function saidOf(parsed: ParsedHeadline | undefined, context: ReadContext): Said | undefined {
   if (parsed === undefined) return undefined;
@@ -222,7 +223,7 @@ function withAsks(said: Said | undefined, parsed: ParsedHeadline, context: ReadC
 
 function saidWithoutAsks(parsed: ParsedHeadline | undefined, context: ReadContext): Said | undefined {
   if (parsed === undefined) return undefined;
-  const mustRead = context.approvesText || context.lastOfDocument || (parsed.readFlag && parsed.words >= READ_FLAG_MIN_WORDS);
+  const mustRead = context.approvesText || ((context.lastOfDocument || parsed.readFlag) && parsed.words >= READ_FLAG_MIN_WORDS);
   return {
     source: parsed.source,
     headline: parsed.headline,

@@ -11,7 +11,7 @@ import type { CommandErrorCode, Decision, FinishAction, FlagKind, ItemRecord, It
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
 import { AgentLabel } from "../agent/AgentLabel.js";
-import { agentInfo } from "../agent/agent-info.js";
+import { agentInfo, itemHasDiff } from "../agent/agent-info.js";
 import { type AgentTarget, CODEX_SHELL_WARNING } from "../settings/describe.js";
 import { itemElement } from "../list/useFocusFollow.js";
 import { CollapseIcon, RepoIcon } from "../ui/icons.js";
@@ -784,6 +784,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
   const agents = setup?.agents ?? [];
   const connections = setup?.connections ?? [];
   const track = trackOf(item, agents).steps;
+  const hasDiff = itemHasDiff(item, setup);
   return (
     <ol className="steps">
       {item.steps.map((step, index) => {
@@ -818,7 +819,7 @@ function Steps({ bridge, item, setup, onOpenAgent, unfold }: StepsProps) {
                   </>
                 )}
                 {" "}
-                <span>· {whereLine(step, agents, connections)}</span>
+                <span>· {whereLine(step, agents, connections, hasDiff)}</span>
                 {item.commitByItself === true && index === item.steps.length - 1 && <span className="step-commit"> · {TEXT.commitsByItself}</span>}
                 {/* What the step ran with decides, also when its agent can no longer be resolved. */}
                 {(ran === undefined ? tip?.access?.shellForcedOn === true : ran.shellForcedOn === true) && (

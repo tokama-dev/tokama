@@ -81,6 +81,7 @@ import {
   type SetupWrote,
   terminalText,
   type TreeDiff,
+  workHeadline,
 } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, Repo } from "../config/index.js";
@@ -2532,7 +2533,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       return { kind: "end", outcome: "failed", detail: `Stopped: the item branch ${worktree.branch} moved off its base commit.` };
     }
     const commitTree = (toCommit: string) =>
-      refLedger.around(ctx.repo.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: item.title, text: item.text, tree: toCommit }, (text) => deps.log?.(`item ${item.id}: ${text}`)));
+      refLedger.around(ctx.repo.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: workHeadline(item) ?? item.title, text: item.text, tree: toCommit }, (text) => deps.log?.(`item ${item.id}: ${text}`)));
     const commit = await commitTree(tree);
     if (!commit.ok && commit.error.reason === "nothing-to-commit") {
       // Setup's own files are not the item's change; when they are all there is, the engineer can still commit them.

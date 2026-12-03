@@ -592,3 +592,16 @@ export type StoredStep = z.output<typeof StoredStepSchema>;
 export type StoredDecision = z.output<typeof StoredDecisionSchema>;
 export type StoredItem = z.output<typeof StoredItemSchema>;
 export type StoredFinish = z.output<typeof StoredFinishSchema>;
+
+/**
+ * The headline the worker wrote about the change: of the last passed step that changed files (a
+ * plan, a read-only summary or a reviewer's verdict changes none), from its last attempt that is not
+ * a follow-up answer. A reply with no headline block has none, and no earlier step stands in for it.
+ * Undefined then; the commit and the pull request carry the item's title.
+ */
+export function workHeadline(item: { readonly steps: readonly Pick<StoredStep, "state" | "attempts">[] }): string | undefined {
+  const edited = item.steps.findLast((step) => step.state === "passed" && step.attempts.some((attempt) => (attempt.delta?.files ?? 0) > 0));
+  if (edited === undefined) return undefined;
+  const said = edited.attempts.findLast((attempt) => attempt.reply?.followUp !== true && attempt.said !== undefined)?.said;
+  return said !== undefined && said.review === undefined && said.source === "headline" ? said.headline : undefined;
+}

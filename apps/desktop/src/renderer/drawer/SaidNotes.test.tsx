@@ -73,10 +73,11 @@ describe("FindingsParts", () => {
     expect($(".sn-checks")).toBeNull();
   });
 
-  it("evidence without a next step says so", async () => {
+  it("evidence without a next step shows no next-step part and no placeholder for it", async () => {
     await show(<FindingsParts view={findingsView({ evidence: [{ what: "it streams" }], moreEvidence: 0 })!} />);
     expect($(".sn-next")).toBeNull();
-    expect($(".sn-grey")?.textContent).toBe("No next step given.");
+    expect($(".sn-grey")).toBeNull();
+    expect(container.textContent).not.toContain("No next step");
   });
 
   it("a row with no place has no cell for it, and its words take the row", async () => {

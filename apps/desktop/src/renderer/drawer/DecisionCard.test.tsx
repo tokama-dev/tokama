@@ -163,11 +163,12 @@ describe("the drawer's card for findings that are ready", () => {
     expect(button("Done")?.className).toContain("primary");
   });
 
-  it("says in grey that no next step was given", () => {
+  it("shows no next-step box when the agent gave none", () => {
     const bare = record();
     (bare.steps[0]!.attempts![0] as { said: Said }).said = said({ findings: { evidence: [], moreEvidence: 0 }, readMinutes: undefined });
     render(bare);
-    expect(text(".fe-next-text")).toBe("No next step given.");
+    expect(container.querySelector(".fe-next")).toBeNull();
+    expect(container.textContent).not.toContain("No next step");
   });
 
   it("Done and Stop answer at once; Read the full report opens the step's document", async () => {

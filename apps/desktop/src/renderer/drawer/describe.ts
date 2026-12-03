@@ -106,15 +106,15 @@ export const launchOf = (step: Pick<StepRecord, "attempts">): AttemptSummary["la
 /**
  * Where a step runs and what it sees: "local", "local · App Insights (query), Postgres (read-only)"
  * (each connection by its connector type), or, for a cloud step, what its data rule lets leave the
- * machine.
+ * machine. `diff` is false for an item with no change to look at (an Ask): there is no diff for a step to see.
  */
-export function whereLine(step: Pick<StepRecord, "agentId" | "data" | "uses" | "attempts">, agents: readonly AgentSummary[], connections: readonly ConnectionSummary[]): string {
+export function whereLine(step: Pick<StepRecord, "agentId" | "data" | "uses" | "attempts">, agents: readonly AgentSummary[], connections: readonly ConnectionSummary[], diff = true): string {
   // A step that ran went where its tool sent it, whatever its agent runs on now.
   const ran = launchOf(step);
   const runsOn = ran === undefined ? stepAgent(step, agents).runsOn : ran.cliId === "ollama" ? "local" : "cloud";
   if (runsOn === "cloud") {
     if (step.data === "summary-after-approval") return "cloud · sees your approved summary only";
-    if (step.data === "repo-and-diff") return "cloud · sees the repo and the diff";
+    if (step.data === "repo-and-diff") return diff ? "cloud · sees the repo and the diff" : "cloud · sees the repo";
     return "cloud";
   }
   const uses = (step.uses ?? []).map((use) => `${connections.find((c) => c.id === use.connectionId)?.type ?? use.connectionId} (${use.access})`);

@@ -79,6 +79,11 @@ describe("whereLine", () => {
     expect(whereLine(task.steps[0]!, agents, connections)).toBe("cloud · sees the repo and the diff");
   });
 
+  it("says no diff for a cloud step of an item with nothing to diff", () => {
+    expect(whereLine(task.steps[0]!, agents, connections, false)).toBe("cloud · sees the repo");
+    expect(whereLine(task.steps[0]!, agents, connections, true)).toBe("cloud · sees the repo and the diff");
+  });
+
   it("shows a connection the setup does not list by its id", () => {
     expect(whereLine({ data: "none", uses: [{ connectionId: "grafana-prod" as never, access: "query" }] }, agents, connections)).toBe("local · grafana-prod (query)");
   });

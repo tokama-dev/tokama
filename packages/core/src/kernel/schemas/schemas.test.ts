@@ -35,6 +35,7 @@ import {
   RepoSummarySchema,
   AgentCallUsageSchema,
   UsageReportSchema,
+  workHeadline,
 } from "./index.js";
 
 const parseAgentCallUsage = (input: unknown) => parseWith(AgentCallUsageSchema, input);
@@ -816,6 +817,44 @@ describe("findings of a finished item", () => {
     const plain = [{ result: "passed" }, { result: "stopped" }];
     expect(replyAttemptOf(plain)).toBe(plain[1]);
     expect(replyAttemptOf([])).toBeUndefined();
+  });
+});
+
+describe("workHeadline", () => {
+  const said = (headline: string, extra: object = {}) => ({ source: "headline" as const, headline, points: [], morePoints: 0, bodyBytes: 0, ...extra });
+  const step = (state: string, ...attempts: object[]) => ({ state, attempts });
+  const changed = { delta: { files: 2 } };
+  const unchanged = { delta: { files: 0 } };
+
+  it("is the headline of the last passed step that changed files, from its last attempt", () => {
+    const build = step("passed", { attempt: 1, ...changed, said: said("First try.") }, { attempt: 2, ...changed, said: said("Whole change.") });
+    const review = step("passed", { attempt: 1, ...unchanged, said: said("Reads well.", { review: { mustFix: [], moreMustFix: 0 } }) });
+    expect(workHeadline({ steps: [build, review] } as never)).toBe("Whole change.");
+  });
+
+  it("skips a step that did not pass, a follow-up answer and first lines the agent did not write as a headline", () => {
+    const failed = step("failed", { attempt: 1, ...changed, said: said("Never mind.") });
+    const followUp = step("passed", { attempt: 1, ...changed, said: said("Own words.") }, { attempt: 2, said: said("Answer."), reply: { toAttempt: 1, sameSession: true, followUp: true } });
+    expect(workHeadline({ steps: [followUp, failed] } as never)).toBe("Own words.");
+    expect(workHeadline({ steps: [step("passed", { attempt: 1, ...changed, said: said("The first line of the reply", { source: "first_lines" }) })] } as never)).toBeUndefined();
+    expect(workHeadline({ steps: [step("passed", { attempt: 1, ...changed })] } as never)).toBeUndefined();
+    expect(workHeadline({ steps: [] })).toBeUndefined();
+  });
+
+  it("has none when the step that changed files wrote no headline, even if the plan before it has one", () => {
+    const plan = step("passed", { attempt: 1, ...unchanged, said: said("Plan: three files, one test.") });
+    const build = step("passed", { attempt: 1, ...changed, said: said("The first line of the reply", { source: "first_lines" }) });
+    const review = step("passed", { attempt: 1, ...unchanged, said: said("Reads well.", { review: { mustFix: [], moreMustFix: 0 } }) });
+    expect(workHeadline({ steps: [plan, build, review] } as never)).toBeUndefined();
+    const retried = step("passed", { attempt: 1, ...changed, said: said("First try.") }, { attempt: 2, ...unchanged, said: said("The first line", { source: "first_lines" }) });
+    expect(workHeadline({ steps: [plan, retried] } as never)).toBeUndefined();
+  });
+
+  it("does not take the headline of a read-only step that runs after the step that changed files", () => {
+    const build = step("passed", { attempt: 1, ...changed, said: said("Whole change.") });
+    const summary = step("passed", { attempt: 1, ...unchanged, said: said("Summary of the run.") });
+    const noDelta = step("passed", { attempt: 1, said: said("Checked by hand.") });
+    expect(workHeadline({ steps: [build, summary, noDelta] } as never)).toBe("Whole change.");
   });
 });
 

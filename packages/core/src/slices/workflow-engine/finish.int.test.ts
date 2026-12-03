@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
-import { WorkflowRecordSchema, type FinishAction, type HostId, type ItemEventBody, type ItemId, type RepoId, type StoredItem } from "../../kernel/schemas/index.js";
+import { WorkflowRecordSchema, type FinishAction, type HostId, type ItemEventBody, type ItemId, type RepoId, type StepId, type StoredItem } from "../../kernel/schemas/index.js";
 import type { Repo } from "../config/index.js";
 import { protectedSet, sharedGitSettings } from "../integrity/index.js";
 import { ItemStore } from "../items/index.js";
@@ -113,8 +113,16 @@ beforeEach(async () => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+/** The events of a step whose agent passed with this headline. */
+const builderSaid = (stepId: StepId, headline: string): ItemEventBody[] => [
+  { type: "step_started", stepId },
+  { type: "attempt_started", stepId, attempt: 1 },
+  { type: "attempt_ended", stepId, attempt: 1, result: "passed", delta: { files: 1 }, said: { source: "headline", headline, points: [], morePoints: 0, bodyBytes: 0 } },
+  { type: "step_ended", stepId, result: "passed" },
+];
+
 /** A done item whose agent wrote `files` in its worktree, committed by Tokama as the run loop does. */
-async function doneItem(files: Record<string, string> = { "greeting.txt": "hello world\n" }, workflow = WORKFLOW, olderEntries: SteeringEntry[] = []): Promise<StoredItem> {
+async function doneItem(files: Record<string, string> = { "greeting.txt": "hello world\n" }, workflow = WORKFLOW, olderEntries: SteeringEntry[] = [], headline?: string): Promise<StoredItem> {
   const created = store.create({ workflow, title: "Fix the greeting typo", text: "Fix the greeting", repoIds: [repo.id] });
   if (!created.ok) throw new Error(created.error.message);
   const id = created.value.id;
@@ -141,6 +149,7 @@ async function doneItem(files: Record<string, string> = { "greeting.txt": "hello
   const ended = store.append(id, [
     { type: "worktree_added", repoId: repo.id, branch, dir: folder, baseCommit, ...(pushUrl.ok && pushUrl.value !== undefined && { pushUrl: pushUrl.value }) },
     { type: "baseline_recorded", repoId: repo.id, protectedDigest: digestOf(entries) },
+    ...(headline === undefined ? [] : builderSaid(workflow.steps[0]!.id, headline)),
     { type: "item_ended", outcome: "done", detail: "Committed.", commits: [{ repoId: repo.id, commit: commit.value }] },
   ]);
   if (!ended.ok) throw new Error(ended.error.message);
@@ -201,6 +210,14 @@ describe("Merge", () => {
     expect(readFileSync(join(repo.path, "notes.txt"), "utf8")).toBe("two\n");
     expect(await plain(repo.path, "status", "--porcelain")).toBe("");
     expect(done.finish?.worktreeRemoved).toBe(true);
+  });
+
+  it("gives the merge commit the builder's headline as its subject, not the cut task text", SLOW, async () => {
+    const item = await doneItem(undefined, undefined, undefined, "Fix the typo in the greeting and add a test for it");
+    writeFileSync(join(repo.path, "notes.txt"), "two\n");
+    await plain(repo.path, "commit", "-q", "-am", "notes on main");
+    const done = await run(item, "merge");
+    expect(await plain(repo.path, "log", "-1", "--format=%s", done.finish!.merged!.commit)).toBe(`Merge ${item.worktrees[0]!.branch}: Fix the typo in the greeting and add a test for it`);
   });
 
   it("refuses a checkout with uncommitted changes and leaves it untouched", SLOW, async () => {
@@ -442,6 +459,13 @@ describe("Open PR", () => {
     expect(existsSync(wtPath(item))).toBe(true);
     expect(finisher().start(done.id, "merge")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
     expect((await run(done, "discard")).finish?.worktreeRemoved).toBe(true);
+  });
+
+  it("titles the pull request with the builder's headline, not the cut task text", SLOW, async () => {
+    const item = await doneItem(undefined, undefined, undefined, "Fix the typo in the greeting and add a test for it");
+    await run(item, "pull_request");
+    expect(ghCalls()).toContain("title=Fix the typo in the greeting and add a test for it");
+    expect(ghCalls()).not.toContain("title=Fix the greeting typo");
   });
 
   it("takes the open pull request's URL when one exists for the branch already", SLOW, async () => {
