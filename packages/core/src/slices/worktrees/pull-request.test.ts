@@ -17,11 +17,12 @@ describe("pullRequestState", () => {
 
 describe("readPullRequestState", () => {
   const repo = { host: "github.com", owner: "acme", name: "orders-api" };
-  const finished = (exitCode: number): RunResult => ({ kind: "finished", pid: 1, exitCode, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 });
+  const finished = (exitCode: number, timedOut = false): RunResult => ({ kind: "finished", pid: 1, exitCode, signal: null, timedOut, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 });
+  /** Prints a valid state on stdout, whatever the exit code, so that the code's own rule is what the test sees. */
   const runnerThat = (result: RunResult, seen: { argv: string[]; timeoutMs: number | undefined }[] = []): ProcessRunner => ({
     run: async (request) => {
       seen.push({ argv: "argv" in request.command ? [...request.command.argv] : [], timeoutMs: request.timeoutMs });
-      if (result.kind === "finished" && result.exitCode === 0) request.stdout?.onLine?.("closed true");
+      if (result.kind === "finished") request.stdout?.onLine?.("closed true");
       return result;
     },
   });
@@ -35,5 +36,14 @@ describe("readPullRequestState", () => {
   it("says nothing when gh fails (logged out, offline) or is missing", async () => {
     expect(await readPullRequestState({ runner: runnerThat(finished(4)) }, { repo, number: 7 })).toBeUndefined();
     expect(await readPullRequestState({ runner: runnerThat({ kind: "not-started", reason: "spawn-error", message: "ENOENT" }) }, { repo, number: 7 })).toBeUndefined();
+  });
+
+  it("says nothing after a timeout, even when gh stopped with a code and had printed a state", async () => {
+    expect(await readPullRequestState({ runner: runnerThat(finished(143, true)) }, { repo, number: 7 })).toBeUndefined();
+    expect(await readPullRequestState({ runner: runnerThat(finished(0, true)) }, { repo, number: 7 })).toBeUndefined();
+  });
+
+  it("reads the exit code before the text: a valid state on stdout with a non-zero exit code records nothing", async () => {
+    expect(await readPullRequestState({ runner: runnerThat(finished(1)) }, { repo, number: 7 })).toBeUndefined();
   });
 });

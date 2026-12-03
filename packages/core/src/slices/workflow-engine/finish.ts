@@ -11,6 +11,7 @@
 // checkout. Details never hold this machine's paths or a remote's user info.
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { type Clock, systemClock } from "../../kernel/clock/index.js";
 import { isThere, readTextFile, replaceTextSync } from "../../kernel/fs-safe/index.js";
 import type { Git } from "../../kernel/git/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
@@ -39,6 +40,10 @@ export interface FinishDeps {
   readonly sshAuthSock?: string;
   /** Runs a merge or discard that writes these refs, so a step running on the repo is not blamed for them. */
   readonly aroundRefs: <T>(repoPath: string, refs: readonly string[], write: () => Promise<T>) => Promise<T>;
+  /** Local-only mode: nothing leaves the machine, so the pull request state is not read. */
+  readonly localOnly?: boolean;
+  /** Spaces the state reads of one item. Default: the system clock. */
+  readonly clock?: Clock;
 }
 
 export interface FinishError {
@@ -53,7 +58,8 @@ export interface Finisher {
   acceptGitChanges(itemId: ItemId): Promise<Result<null, FinishError>>;
   /**
    * Reads the state of the item's pull request from the code host and records it when it changed.
-   * Says nothing when gh cannot answer: the last known state stays. One read at a time per item.
+   * Says nothing when gh cannot answer: the last known state stays. One read at a time per item,
+   * and none within 30 s of the last one. In local-only mode it reads nothing.
    */
   refreshPullRequest(itemId: ItemId): Promise<Result<null, FinishError>>;
   /** For a restart: actions recorded as running, on items this host owns, end as interrupted. */
@@ -70,6 +76,8 @@ const BASELINE_FILE = "baseline.json";
 export const GIT_SETTINGS_FILE = "baseline-git.json";
 const VALUE_MAX = 160;
 const CHANGES_MAX = 30;
+/** The pause after a pull request state read before the same item is read again. */
+const STATE_READ_GAP_MS = 30_000;
 
 export type GitSettings = { readonly settings: readonly GitSetting[]; readonly hooks: Readonly<Record<string, string>> };
 interface SteeringRefusal {
@@ -148,6 +156,9 @@ export function createFinisher(deps: FinishDeps): Finisher {
   const repoChains = new Map<RepoId, Promise<void>>();
   /** Items whose pull request state is being read now. */
   const checking = new Set<ItemId>();
+  /** When each item's last state read ended, in the clock's milliseconds. */
+  const lastRead = new Map<ItemId, number>();
+  const clock = deps.clock ?? systemClock;
   let closing = false;
 
   const fail = (code: CommandErrorCode, message: string): Result<never, FinishError> => err({ code, message });
@@ -412,6 +423,9 @@ export function createFinisher(deps: FinishDeps): Finisher {
       const hosted = pushUrl === undefined ? undefined : hostedRepo(pushUrl);
       // A merged pull request stays merged, and one read at a time is enough for an item.
       if (number === undefined || hosted === undefined || known.state === "merged" || checking.has(itemId)) return ok(null);
+      if (deps.localOnly === true) return ok(null);
+      const last = lastRead.get(itemId);
+      if (last !== undefined && clock.now() - last < STATE_READ_GAP_MS) return ok(null);
       checking.add(itemId);
       try {
         const state = await readPullRequestState({ runner: deps.runner, ...(deps.ghCommand !== undefined && { command: deps.ghCommand }) }, { repo: hosted, number: Number(number) });
@@ -422,6 +436,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
         }
       } finally {
         checking.delete(itemId);
+        lastRead.set(itemId, clock.now());
       }
       return ok(null);
     },

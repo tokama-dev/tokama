@@ -6,6 +6,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { manualClock } from "../../kernel/clock/index.js";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import { WorkflowRecordSchema, type FinishAction, type HostId, type ItemEventBody, type ItemId, type RepoId, type StepId, type StoredItem } from "../../kernel/schemas/index.js";
@@ -676,6 +677,37 @@ describe("the pull request's state", () => {
     const finish = finisher();
     await Promise.all([finish.refreshPullRequest(item.id), finish.refreshPullRequest(item.id)]);
     expect(stateReads()).toBe(1);
+  });
+
+  it("reads nothing in local-only mode: no gh call, nothing recorded, the last known state stays", SLOW, async () => {
+    const item = await opened();
+    ghMode("pr-merged");
+    const before = readFileSync(join(home, "items", item.id, "events.jsonl"), "utf8");
+    expect(await finisher({ localOnly: true }).refreshPullRequest(item.id)).toEqual({ ok: true, value: null });
+    expect(stateReads()).toBe(0);
+    expect(readFileSync(join(home, "items", item.id, "events.jsonl"), "utf8")).toBe(before);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("open");
+  });
+
+  it("waits 30 s after a read before it reads the same item again", SLOW, async () => {
+    const item = await opened();
+    const clock = manualClock(1_000_000);
+    const finish = finisher({ clock });
+    ghMode("pr-closed");
+    await finish.refreshPullRequest(item.id);
+    expect(stateReads()).toBe(1);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("closed");
+    // The second read returns at once, without a gh call, so the new state on the host is not seen yet.
+    ghMode("pr-open");
+    await finish.refreshPullRequest(item.id);
+    clock.advance(29_999);
+    await finish.refreshPullRequest(item.id);
+    expect(stateReads()).toBe(1);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("closed");
+    clock.advance(1);
+    await finish.refreshPullRequest(item.id);
+    expect(stateReads()).toBe(2);
+    expect(store.get(item.id)?.finish?.pullRequest?.state).toBe("open");
   });
 
   it("refuses an item without a pull request, and an item that is not there", SLOW, async () => {

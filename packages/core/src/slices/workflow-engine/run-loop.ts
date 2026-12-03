@@ -495,6 +495,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     store,
     git,
     aroundRefs: refLedger.around,
+    clock,
+    ...(deps.localOnly === true && { localOnly: true }),
     runner: deps.runner,
     repo: deps.repo,
     ...(deps.log !== undefined && { log: deps.log }),
