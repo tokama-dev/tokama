@@ -1,0 +1,25 @@
+    3 !== 4
+
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 4
+  actual: 3
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///work/orders-api/a.test.mjs:6:10)
+    Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+    Test.run (node:internal/test_runner/test:1447:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+    Test.postRun (node:internal/test_runner/test:1587:19)
+    Test.run (node:internal/test_runner/test:1512:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 6
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 115.614791

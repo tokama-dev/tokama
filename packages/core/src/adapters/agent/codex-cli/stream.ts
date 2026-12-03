@@ -10,7 +10,7 @@ import { isAbsolute, normalize, relative, sep } from "node:path";
 import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
-import { type AgentCallErrorKind, type AgentCallEvent, MAX_SERVER_NAME, outputHead, type TokenUsage } from "../../../kernel/schemas/index.js";
+import { type AgentCallErrorKind, type AgentCallEvent, MAX_SERVER_NAME, outputHead, outputTail,type TokenUsage } from "../../../kernel/schemas/index.js";
 import { scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
 
 // A count the CLI reports. A missing or odd value counts as absent rather than dropping the line.
@@ -166,8 +166,11 @@ export function createStreamParser(options: StreamOptions): StreamParser {
   /** How a command ended: its exit code and the first lines of its output. Other items carry neither. */
   const resultDetail = (item: ItemLine): Omit<Extract<AgentCallEvent, { type: "tool_result" }>, "type" | "id"> => {
     if (item.type !== "command_execution") return {};
-    const { output, more } = outputHead(item.aggregated_output ?? "", (value) => scrubTokens(scrub(value)));
+    const raw = item.aggregated_output ?? "";
+    const clean = (value: string) => scrubTokens(scrub(value));
+    const { output, more } = outputHead(raw, clean);
     return {
+      ...(more > 0 && { tail: outputTail(raw, clean) }),
       ...(item.exit_code !== undefined && { exitCode: item.exit_code, isError: item.exit_code !== 0 }),
       ...(output !== "" && { output }),
       ...(more > 0 && { more }),

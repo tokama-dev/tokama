@@ -104,6 +104,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     output: z.string().optional(),
     /** How many lines of the output are not in `output`. */
     more: z.int().positive().optional(),
+    /** The end of a long output (what `output` leaves out, up to a limit), cleaned the same way. Only the failed-command rule reads it; no line saves it. Absent when `more` is. */
+    tail: z.string().optional(),
   }),
   /**
    * A subagent the agent started sent a message or a tool result. It is no turn or tool call of

@@ -236,6 +236,21 @@ describe("Claude Code stream parser", () => {
       expect(result?.type === "tool_result" && result.output?.split("\n")).toHaveLength(20);
     });
 
+    it("hands over the end of a long output too, with its symbols kept and its control sequences and secrets removed, because a test summary is at the end", () => {
+      const recorded = readFileSync(join(import.meta.dirname, "..", "..", "..", "fixtures", "node-test-output", "node-spec-tail25.txt"), "utf8");
+      const raw = `${recorded}\u001b[31m✖ failing tests:\u001b[0m token=ghp_abcdefghijklmnopqrstuvwxyz0123456789`;
+      const [result] = ended([toolUse("t1", "Bash", { command: "node --test 2>&1 | tail -25" }, "m1"), toolResult("t1", raw)]);
+      const tail = result?.type === "tool_result" ? (result.tail ?? "") : "";
+      expect(result).toMatchObject({ exitCode: 0, more: 6 });
+      expect(tail).toContain("ℹ duration_ms 138.433542\n\n✖ failing tests:\n");
+      expect(tail).not.toContain("\u001b");
+      expect(tail).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+    });
+
+    it("hands over no end when the first lines hold the whole output", () => {
+      expect(ended([toolUse("t1", "Bash", { command: "ls | cat" }, "m1"), toolResult("t1", "a\nb")])[0]).not.toHaveProperty("tail");
+    });
+
     it("removes terminal control sequences and hides the working directory and secrets", () => {
       const raw = "\u001b[31mred\u001b[0m \u001b]0;title\u0007ok /tmp/fixture/repo/src/a.ts token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\u0000";
       const [result] = ended([toolUse("t1", "Bash", { command: "echo" }, "m1"), toolResult("t1", raw)]);

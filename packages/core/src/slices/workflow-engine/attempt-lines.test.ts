@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type AgentCallEvent, type DecisionId, type ItemEventBody, type LogLine, MAX_ATTEMPT_LINES, type StepId } from "../../kernel/schemas/index.js";
+import { type AgentCallEvent, type DecisionId, type ItemEventBody, type LogLine, MAX_ATTEMPT_LINES, outputHead, outputTail, type StepId } from "../../kernel/schemas/index.js";
 import { commandFailed, commandText, createAgentLines, createLineLog, type EventContext, type LineInput, linesForEvent, readLines, secondsText } from "./attempt-lines.js";
 
 let dir: string;
@@ -158,10 +158,127 @@ describe("a failed command, by one rule for the lines and for what the attempt r
     expect(commandFailed(command, { isError: false, exitCode: 0, output })).toBe(true);
   });
 
+  // Recorded summaries of a piped test run that exited 0 (the `tail` or `tee` ended it).
+  it.each([
+    ["node --test 2>&1 | tail -25", "# tests 12\n# suites 3\n# pass 11\n# fail 1\n# cancelled 0\n# skipped 0"],
+    ["cd packages/core && node --import tsx --test src/*.test.ts 2>&1 | tail -25", "# pass 4\n# fail 2"],
+    ["npx vitest run 2>&1 | tail -8", " Test Files  1 failed | 2 passed (3)\n      Tests  1 failed | 9 passed (10)\n   Duration  1.2s"],
+    ["pnpm exec vitest run 2>&1 | tail -8", "      Tests  12 failed | 9 passed (21)"],
+    ["npx jest 2>&1 | tail -8", "Test Suites: 1 failed, 2 passed, 3 total\nTests:       2 failed, 9 passed, 11 total"],
+    ["pytest -q 2>&1 | tail -5", "FAILED tests/test_orders.py::test_total - assert 3 == 4\n1 failed, 12 passed in 0.31s"],
+    ["python3 -m pytest 2>&1 | tail -5", "=========== 2 failed, 3 passed in 0.52s ==========="],
+    ["go test ./... 2>&1 | tail -20", "--- FAIL: TestTotal (0.00s)\nFAIL\nFAIL\torders-api/internal/cart\t0.004s"],
+    ["go test ./... 2>&1 | tail -3", "FAIL\torders-api/internal/cart\t0.004s"],
+    ["cargo test 2>&1 | tail -6", "test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"],
+    ["pnpm test 2>&1 | tail -25", "# pass 11\n# fail 1"],
+    ["pnpm -r test 2>&1 | tail -25", "      Tests  1 failed | 9 passed (10)"],
+    ["npm run test:unit 2>&1 | tee test.log", "1 failed, 4 passed in 0.10s"],
+    ["time (node --test 2>&1) | tail -5", "# fail 3"],
+    ["node --test 2>&1 | tail -8", "ℹ pass 6\nℹ fail 1\nℹ cancelled 0"],
+    ["node --test 2>&1 | tail -25", "ℹ duration_ms 138.4\n\n✖ failing tests:\n\ntest at a.test.mjs:5:1"],
+    ["npx tsx --test src/*.test.ts 2>&1 | tail -8", "# fail 1"],
+    ["tsx --test src/a.test.ts 2>&1 | tail -8", "ℹ fail 2"],
+    ["uv run pytest -q 2>&1 | tail -3", "1 failed, 12 passed in 0.31s"],
+    ["poetry run pytest 2>&1 | tail -3", "=========== 1 failed, 3 passed in 0.52s ==========="],
+    ["pnpm test 2>&1 | tail -25", "FAIL\torders-api/internal/cart\t0.004s"],
+    ["pnpm test 2>&1 | tail -25", "--- FAIL: TestTotal (0.00s)"],
+  ])("counts a piped test run that exited 0 but reported failures (%s)", (command, output) => {
+    expect(commandFailed(command, { isError: false, exitCode: 0, output })).toBe(true);
+    expect(ranOf(piped(command, output, "claude")).ran.errors).toBe(1);
+  });
+
+  it.each([
+    ["node --test 2>&1 | tail -25", "# tests 12\n# pass 12\n# fail 0\n# cancelled 0"],
+    ["npx vitest run 2>&1 | tail -8", " Test Files  3 passed (3)\n      Tests  10 passed (10)"],
+    ["npx vitest run 2>&1 | tail -8", "      Tests  0 failed | 10 passed (10)"],
+    ["npx jest 2>&1 | tail -8", "Tests:       0 failed, 11 passed, 11 total"],
+    ["pytest -q 2>&1 | tail -5", "0 failed, 12 passed in 0.31s"],
+    ["pytest -q 2>&1 | tail -5", "12 passed in 0.31s"],
+    ["go test ./... 2>&1 | tail -3", "ok  \torders-api/internal/cart\t0.004s"],
+    ["cargo test 2>&1 | tail -6", "test result: ok. 4 passed; 0 failed; 0 ignored"],
+    ["pnpm test 2>&1 | tail -25", "# pass 12\n# fail 0"],
+    ["node --test 2>&1 | tail -25", "ℹ pass 7\nℹ fail 0\nℹ cancelled 0"],
+    ["uv run ruff check 2>&1 | tail -3", "1 failed, 2 passed in 0.31s"],
+    // A package script may print `FAIL` for other reasons (jest names a failing file so); only go's own forms count there.
+    ["pnpm test 2>&1 | tail -25", "FAIL src/a.test.ts\nFAIL: retry later"],
+    // The marker belongs to the runner the command runs: another command that prints it is no test run.
+    ["cat results.txt | tail -3", "# fail 2"],
+    ["grep -h fail results.txt | head -3", "Tests: 2 failed"],
+    ["node build.js 2>&1 | tail -3", "# fail 2"],
+    ["go build ./... 2>&1 | tail -3", "FAIL"],
+    ["cargo build 2>&1 | tail -3", "test result: FAILED."],
+    ["pnpm lint 2>&1 | tail -3", "1 failed, 2 passed in 0.31s"],
+    ["echo \"node --test\" | cat", "# fail 2"],
+    ["node --test", "# fail 2"],
+  ])("does not count a piped command whose output is a passing run or no test run (%s)", (command, output) => {
+    expect(commandFailed(command, { isError: false, exitCode: 0, output })).toBe(false);
+  });
+
+  // Real `node --test` output (Node 26, one failing test of seven), cut as the parsers of both CLIs cut it: the first 20 lines, how many are left, and the end.
+  const real = (name: string) => readFileSync(join(import.meta.dirname, "..", "..", "fixtures", "node-test-output", name), "utf8");
+  const handed = (raw: string) => {
+    const head = outputHead(raw);
+    return { ...head, ...(head.more > 0 && { tail: outputTail(raw) }) };
+  };
+
+  it.each([
+    ["claude", "node --test 2>&1 | tail -25", "node-tap-tail25.txt", "# fail 1"],
+    ["codex", "node --test 2>&1 | tail -25", "node-spec-tail25.txt", "✖ failing tests:"],
+    ["claude", "pnpm test 2>&1 | cat", "node-tap-full.txt", "# fail 1"],
+    ["codex", "pnpm test 2>&1 | tee test.log", "node-tap-full.txt", "# fail 1"],
+    ["claude", "node --test; echo done", "node-tap-full.txt", "# fail 1"],
+  ] as const)("counts a real piped test run whose summary is past the saved head, and shows the deciding line on the row (%s: %s, %s)", (via, command, file, marker) => {
+    const result = handed(real(file));
+    // Except in the spec format, where `✖ failing tests:` is the fourth line, the summary is not among the saved lines: only the end of the output holds it.
+    if (file !== "node-spec-tail25.txt") expect(result.output?.split("\n").map((line) => line.trim())).not.toContain(marker);
+    const events: AgentCallEvent[] = [
+      { type: "tool_call", id: "p", name: via === "claude" ? "Bash" : "command", kind: "command", input: { command: via === "claude" ? command : `/bin/zsh -lc '${command}'` } },
+      { type: "tool_result", id: "p", isError: false, exitCode: 0, ...result },
+    ];
+    const { kinds, ran } = ranOf(events);
+    expect(kinds).toEqual(["run", "error"]);
+    expect(ran.errors).toBe(1);
+    const end = saved()[1];
+    expect(end?.exitCode).toBe(0);
+    expect(end?.more).toBe(result.more);
+    expect(end?.text.split("\n").filter((line) => line.trim() === marker)).toHaveLength(1);
+  });
+
+  it("does not add a line to a row whose saved head holds the deciding line, and counts a long passing run as good", () => {
+    expect(ranOf(piped("node --test 2>&1 | tail -8", "# tests 7\n# pass 6\n# fail 1", "claude")).ran.errors).toBe(1);
+    expect(saved()[1]?.text).toBe("# tests 7\n# pass 6\n# fail 1");
+    const passing = real("node-tap-full.txt").replace("not ok 7", "ok 7").replace("# pass 6", "# pass 7").replace("# fail 1", "# fail 0");
+    expect(commandFailed("pnpm test 2>&1 | cat", { isError: false, exitCode: 0, ...handed(passing) })).toBe(false);
+  });
+
+  it("reads the end of a long output for test summaries only, not for the error lines of other tools", () => {
+    const rows = `${Array.from({ length: 499 }, (_, i) => `row ${i}`).join("\n")}\nERROR: payment declined\nrow 501`;
+    const query = "az monitor app-insights query --app orders --analytics-query \"traces | project message\" -o tsv | cat";
+    expect(commandFailed(query, { isError: false, exitCode: 0, ...handed(rows) })).toBe(false);
+    const log = `${Array.from({ length: 300 }, (_, i) => `commit ${i}`).join("\n")}\nfatal: not a git repository was the message\ncommit 301`;
+    expect(commandFailed("git log -n 300 | cat", { isError: false, exitCode: 0, ...handed(log) })).toBe(false);
+    // The first lines still decide for these tools.
+    expect(commandFailed(query, { isError: false, exitCode: 0, ...handed(`ERROR: Please run 'az login'\n${rows}`) })).toBe(true);
+  });
+
+  it("keeps the deciding line on a row whose head fills the whole line length", () => {
+    const head = Array.from({ length: 20 }, (_, i) => `${String(i).padStart(2, "0")} ${"x".repeat(114)}`).join("\n");
+    // The parser's head is cut to 2,000 characters.
+    const events: AgentCallEvent[] = [
+      { type: "tool_call", id: "p", name: "Bash", kind: "command", input: { command: "node --test 2>&1 | cat" } },
+      { type: "tool_result", id: "p", isError: false, exitCode: 0, output: head.slice(0, 2000), more: 12, tail: "# tests 7\n# fail 1" },
+    ];
+    expect(ranOf(events).kinds).toEqual(["run", "error"]);
+    const text = saved()[1]?.text ?? "";
+    expect(text.length).toBeLessThanOrEqual(2000);
+    expect(text.split("\n").at(-1)).toBe("# fail 1");
+  });
+
   it("stays fast on a very long run of digits or redirect signs", () => {
     const started = performance.now();
     expect(commandFailed(`echo ${"1".repeat(60_000)} | cat`, { exitCode: 0, output: "ok" })).toBe(false);
     expect(commandFailed(`echo ${">".repeat(60_000)} | cat`, { exitCode: 0, output: "ok" })).toBe(false);
+    expect(commandFailed("pnpm test | tail", { exitCode: 0, output: `Tests ${" 1".repeat(30_000)}\n${"= 1 passed, ".repeat(5_000)}` })).toBe(false);
     expect(performance.now() - started).toBeLessThan(250);
   });
 

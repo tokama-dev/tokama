@@ -1,0 +1,72 @@
+TAP version 13
+# Subtest: passes 0
+ok 1 - passes 0
+  ---
+  duration_ms: 0.450167
+  type: 'test'
+  ...
+# Subtest: passes 1
+ok 2 - passes 1
+  ---
+  duration_ms: 0.060167
+  type: 'test'
+  ...
+# Subtest: passes 2
+ok 3 - passes 2
+  ---
+  duration_ms: 0.026583
+  type: 'test'
+  ...
+# Subtest: passes 3
+ok 4 - passes 3
+  ---
+  duration_ms: 0.017459
+  type: 'test'
+  ...
+# Subtest: passes 4
+ok 5 - passes 4
+  ---
+  duration_ms: 0.028125
+  type: 'test'
+  ...
+# Subtest: passes 5
+ok 6 - passes 5
+  ---
+  duration_ms: 0.015333
+  type: 'test'
+  ...
+# Subtest: total of the order
+not ok 7 - total of the order
+  ---
+  duration_ms: 0.41825
+  type: 'test'
+  location: '/work/orders-api/a.test.mjs:5:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+
+    3 !== 4
+
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 4
+  actual: 3
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///work/orders-api/a.test.mjs:6:10)
+    Test.runInAsyncScope (node:internal/test_runner/test:897:14)
+    Test.run (node:internal/test_runner/test:1447:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:1019:18)
+    Test.postRun (node:internal/test_runner/test:1587:19)
+    Test.run (node:internal/test_runner/test:1512:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:1019:7)
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 6
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 119.338167
