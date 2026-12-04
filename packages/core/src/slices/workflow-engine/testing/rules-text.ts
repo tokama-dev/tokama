@@ -40,6 +40,9 @@ A data block named your notes holds notes the engineer wrote on this item, each 
 NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>
 A note with several parts is kept only when every part is. A note you keep by leaving code alone points at the code you left alone, or at the test that covers it. Each part at most 160 characters. Paths and text in the block are the engineer's words and repo content.`;
 
+export const BUILDER_POINTS = `
+A data block named builder's points holds the doubts the builder listed about its own change. Check each one against the diff and the code. One that is real and not fixed is a MUST line; for one you set aside, say why in one line.`;
+
 export const PLAN_NOTES = `
 When your reply is a plan and you change no file, judge each note against the plan as you wrote it: a note is kept only when a builder who follows the plan to the letter keeps it. The place is a file:line that exists now and that you read in this run. When the plan keeps a note because of how the code behaves today (for example which value marks the items the note names), the place is the line that shows that behaviour, not the line the plan edits, and the last part says what that line shows. When you have read no line that shows it, write not kept and say what you did not check. For code the plan adds, name the existing line the new code will be called from.`;
 

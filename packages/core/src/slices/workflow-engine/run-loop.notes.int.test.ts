@@ -71,9 +71,10 @@ describe("run loop: the engineer's notes", () => {
     expect(replan).toContain(`You asked for changes:\n${NOTE}`);
     const review = reviewer.calls[0]!.request.prompt;
     expect(review).toContain(`Note 1 (given at plan):\n${NOTE}`);
-    // The reviewer sees the author's NOTE line under the note, and nothing else of what the author said.
+    // The reviewer sees the author's NOTE line under the note, and of the rest only its headline and POINT lines, in the builder's points block.
     expect(review).toContain(`build wrote: NOTE: 1 | kept | app.txt:1 | ${BUILT}`);
-    expect(review).not.toContain("Quote items show the new title.");
+    expect(review).toContain(`HEADLINE: Fixed the app.\nPOINT: Quote items show the new title.\n`);
+    expect(review.match(new RegExp(`NOTE: 1 \\| kept \\| app.txt:1 \\| ${BUILT}`, "g"))).toHaveLength(1);
     // The verdict rule stays the last of the rules.
     expect(review.indexOf("NOTE: <number>")).toBeGreaterThan(-1);
     expect(review.indexOf("NOTE: <number>")).toBeLessThan(review.indexOf(VERDICT_RULE.trim()));

@@ -28,6 +28,7 @@ import { parseJsonLine } from "../../kernel/json-line/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   CallIdSchema,
+  connectionDerivedSteps,
   DecisionIdSchema,
   DIFF_LIMITS,
   MAX_NOTE_CHARS,
@@ -89,7 +90,7 @@ import type { Agent, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
 import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitHashes, sharedGitSettings, summarizeChange } from "../integrity/index.js";
 import { countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
-import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, runsInCloud, scrubPromptText, type StepResults } from "../prompting/index.js";
+import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, itemTextSent, runsInCloud, scrubPromptText, type StepResults } from "../prompting/index.js";
 import { builtinWorkflowVersion, offersCommitByItself, withCommitByItself } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
 import {
@@ -128,7 +129,8 @@ import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./move
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
 import { describeFindings, digestOf, protectedInTree, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
-import { ASK_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, noteLinesFor, PLAN_NOTES_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, WHOLE_RULE, type BlockKind, type ReadContext, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
+import { ASK_RULE, BUILDER_POINTS_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, noteLinesFor, PLAN_NOTES_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, WHOLE_RULE, type BlockKind, type ReadContext, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
+import { builderPointsBlock } from "./builder-points.js";
 import { noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
 import { placeNotes } from "./note-place.js";
 import { deltaOf } from "./attempt-delta.js";
@@ -1788,8 +1790,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // The engineer's notes, word for word, and the rule for the line each one gets: only where the step is given the item text.
     const given = notesFor(ctx, item, step);
     const notesText = notesBlock(given, reviewer);
+    // The reviewed steps' own headlines and points go to the reviewer as data, under the data rule of the item text; the rule is sent only with the block. A cloud reviewer gets none of a step that has results from connections.
+    const builderPoints = reviewer && itemTextSent(agent.cliId, step.data) ? builderPointsBlock(item, reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)), runsInCloud(agent.cliId) ? connectionDerivedSteps(ctx.workflow.steps) : undefined) : undefined;
     const rules = reviewer
-      ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + (given.length > 0 ? REVIEWER_NOTES_RULE : "") + VERDICT_RULE
+      ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + (given.length > 0 ? REVIEWER_NOTES_RULE : "") + (builderPoints !== undefined ? BUILDER_POINTS_RULE : "") + VERDICT_RULE
       : (kind === "whole" && ranBefore(item, stepId, attempt) ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + (given.length > 0 ? NOTES_RULE + (plansWanted(ctx.workflow, step) ? PLAN_NOTES_RULE : "") : "") + (answered?.attempt.result === "passed" ? FOLLOW_UP_RULE : "") + ASK_RULE;
     const workflow = { ...ctx.workflow, steps: ctx.workflow.steps.map((s) => (s.id === stepId ? { ...s, instructions: { ...s.instructions, text: s.instructions.text + rules } } : s)) };
     const results = await resultsFor({ ...ctx, item }, step);
@@ -1823,6 +1827,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         results,
         itemText: item.text,
         ...(notesText !== undefined && { notes: notesText }),
+        ...(builderPoints !== undefined && { builderPoints }),
         ...feedback,
         ...(checks !== undefined && { checksRun: checks }),
         ...(diff !== undefined && { repoContext: { diff } }),
