@@ -236,7 +236,7 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
     const commands = [...new Set(latest.flatMap(({ attempt }) => attempt.checks.map((check) => check.command)))];
     // Every command exited 0, yet an attempt that ran them failed and so did the item: the engine ends an attempt that way only when it stops the item for something a check did (it moved the branch, or the worktree's .git pointer). A tick would clear the run that did it. Any step's attempt counts, not only the latest one.
     // A run that failed after its checks passed (a check moved another branch, left a process running, or a later check could not run) is the same: the item waits on Retry or Stop, or was stopped there.
-    if ((item.state === "failed" && latest.some(({ attempt }) => attempt.result === "failed")) || latest.some(({ attempt }) => attempt.result === "run_failed")) {
+    if ((item.state === "failed" && latest.some(({ attempt }) => attempt.result === "failed")) || (item.state !== "done" && latest.some(({ attempt }) => attempt.result === "run_failed"))) {
       return { key: "checked", label, mark: MARKS.warn, text: `the item stopped during these checks · ${counts}`, checksLink: true, detail: commands.join(" · ") };
     }
     return { key: "checked", label, mark: MARKS.ok, text: `${counts}${retried}`, checksLink: true, detail: commands.join(" · ") };

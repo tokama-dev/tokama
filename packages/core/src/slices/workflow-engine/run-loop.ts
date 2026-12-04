@@ -2378,7 +2378,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const runner = recording(item.id, stepId, attempt);
     const stop = (next: Next): CheckRun => ({ next });
     // A run failure keeps the agent's words on its attempt, as a stop does; one raised while the checks ran also names them.
-    const fail = (text: string, during = false) => runFailed(item, stepId, attempt, "crash", during ? duringChecks(text, commands) : text, undefined, said);
+    const fail = (text: string, during?: readonly string[]) => runFailed(item, stepId, attempt, "crash", during === undefined ? text : duringChecks(text, during), undefined, said);
     const watching = await watchRefs(item, stepId, attempt, ctx.repo.path, worktree.branch);
     if (watching !== undefined) return stop(watching);
     const cleaned = await git.cleanIgnored(worktree.path);
@@ -2416,21 +2416,30 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       reportActivity(item, stepId, attempt, "tokama", commandActivity(command));
       const result = await runOne(runner, command, worktree.path, signal, itemPath(item.id, outputFile)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
       if (signal.aborted) return stop(WAIT);
-      // The next check and the commit must not run beside a process this one left.
+      // The commands that ran so far: the later ones did not start.
+      const ran = commands.slice(0, index + 1);
+      const record = (passed: boolean) => append(item.id, [{ type: "check_result", stepId, attempt, command, exitCode: result.exitCode, passed, outputFile, durationMs: Math.max(0, Math.round(result.durationMs)) }]);
+      // The next check and the commit must not run beside a process this one left. The attempt records this check as failed, so the card does not tick it.
       const checkSweep = sweepProblem(item.id, result, { stepId, attempt, during: "check", command });
-      if (checkSweep !== undefined) return stop(fail(checkSweep, true));
+      if (checkSweep !== undefined) {
+        record(false);
+        return stop(fail(checkSweep, ran));
+      }
       if (result.outcome === "refused" || result.outcome === "not-started") {
         // An earlier check may have moved a ref before this one could not start.
-        const earlier = await refsMoved(item, stepId, attempt, said, commands);
+        const earlier = await refsMoved(item, stepId, attempt, said, ran);
         if (earlier !== undefined) return stop(earlier);
       }
       if (result.outcome === "refused" || result.outcome === "not-started") {
-        if (!advisory) return stop(fail(`The check could not run. ${commandFailure(result)}`, true));
-        // Before the commit question a check that cannot run is a failed check: the engineer still decides, and its log says why.
+        // Its log says why; before the commit question it is a failed check and the engineer still decides, otherwise the run fails with the failed check on the attempt.
         writeItemFile(item.id, outputFile, result.output);
+        if (!advisory) {
+          record(false);
+          return stop(fail(`The check could not run. ${commandFailure(result)}`, ran));
+        }
       }
       const passed = result.outcome === "passed";
-      append(item.id, [{ type: "check_result", stepId, attempt, command, exitCode: result.exitCode, passed, outputFile, durationMs: Math.max(0, Math.round(result.durationMs)) }]);
+      record(passed);
       if (!passed) failures.push(result);
     }
     // A check that moved the `.git` pointer or the item branch stops the item, pass or fail.
