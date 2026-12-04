@@ -79,7 +79,7 @@ export interface PromptInput {
    * gets only an approved summary gets no notes (see `itemTextSent`).
    */
   readonly notes?: string;
-  /** For a reviewer: the headline and POINT lines the builder wrote about its own change, word for word. Sent as its own block after the notes, under the same data rule as the item text. */
+  /** For a reviewer: the headline and POINT lines of each reviewed step, as the card shows them, a section for each step. Sent as its own block after the notes, under the same data rule as the item text. */
   readonly builderPoints?: string;
   /** The output of the last failed checks, for a retry. Only its last part is kept. */
   readonly lastCheckOutput?: string;
@@ -265,8 +265,8 @@ function build(input: PromptInput): BuiltPrompt {
     blocks.push({ kind: "approved-summary", name: "approved summary", text: input.approvedSummary! });
   } else {
     blocks.push({ kind: "item-text", name: "item text", text: text(input.itemText, "The item text") });
-    if (input.notes !== undefined) blocks.push(capped({ kind: "notes", name: "your notes", text: text(input.notes, "The notes") }, PROMPT_LIMITS.notesBytes));
-    if (input.builderPoints !== undefined) blocks.push(capped({ kind: "builder-points", name: "builder's points", text: text(input.builderPoints, "The builder's points") }, PROMPT_LIMITS.builderPointsBytes));
+    if (input.notes !== undefined) blocks.push(capped({ kind: "notes", name: "your notes", text: scrubTokens(text(input.notes, "The notes")) }, PROMPT_LIMITS.notesBytes));
+    if (input.builderPoints !== undefined) blocks.push(capped({ kind: "builder-points", name: "builder's points", text: scrubTokens(text(input.builderPoints, "The builder's points")) }, PROMPT_LIMITS.builderPointsBytes));
     const repo = input.repoContext;
     if (repo?.diff !== undefined) {
       blocks.push(capped({ kind: "diff", name: "diff", text: text(repo.diff, "The diff") }, PROMPT_LIMITS.diffBytes));
