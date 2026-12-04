@@ -41,6 +41,8 @@ export interface FinishProps {
   readonly item: ItemRecord;
   readonly setup: Setup | undefined;
   readonly busy: boolean;
+  /** The engine's words when it refused the last finish command (the command never started). */
+  readonly refusal?: string | undefined;
   readonly onFinish: (action: FinishAction) => void;
   /** Reads the setup again, e.g. after gh was installed or logged in. */
   readonly onCheckAgain?: () => void;
@@ -82,7 +84,7 @@ export function Text({ parts, codeClass = "mono" }: { readonly parts: Rich; read
   );
 }
 
-export function Finish({ item, setup, busy, onFinish, onCheckAgain, checkingAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy, onShowFlag, onShowDiff, editorLink }: FinishProps) {
+export function Finish({ item, setup, busy, refusal, onFinish, onCheckAgain, checkingAgain, onAcceptChanges, askDiscard, buttonElsewhere, onOpenCopy, onShowFlag, onShowDiff, editorLink }: FinishProps) {
   const [confirming, setConfirming] = useState(askDiscard !== undefined);
   const keep = useRef<HTMLButtonElement>(null);
   const view = finishView(item, setup);
@@ -118,6 +120,14 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, checkingAgai
   }, [confirming]);
 
   if (view === undefined) return null;
+  const refused = refusal !== undefined && (
+    <p className="finish-notice-body finish-refusal" role="status">
+      <span className="mark" data-tone="warn" aria-hidden="true">
+        !
+      </span>{" "}
+      {refusal}
+    </p>
+  );
   const branch = view.kind === "offer" ? view.branch : (item.outcome?.commits?.[0]?.branch ?? "the item branch");
   // Only while there is something to discard and nothing runs.
   const confirm = confirming && running === undefined && (view.kind === "offer" || view.kind === "on_disk" || view.removable || view.retry !== undefined) && (
@@ -200,6 +210,7 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, checkingAgai
             {view.failure}
           </p>
         )}
+        {refused}
         {confirm}
       </section>
     );
@@ -231,6 +242,7 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, checkingAgai
               {view.failure}
             </p>
           )}
+          {refused}
           {view.left !== undefined && (
             <p className="finish-notice-body" role="status">
               <span className="mark" data-tone="warn" aria-hidden="true">
@@ -302,6 +314,7 @@ export function Finish({ item, setup, busy, onFinish, onCheckAgain, checkingAgai
         </p>
       )}
       {view.rows.map((row) => row.notice !== undefined && <Notice key={row.action} row={row} notice={row.notice} />)}
+      {refused}
       {confirm}
     </section>
   );

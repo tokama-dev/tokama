@@ -1317,7 +1317,22 @@ describe("item drawer: Finish", () => {
     expect(($(".finish-off .btn-link") as HTMLButtonElement).disabled).toBe(false);
     fake.replyWith(async () => ({ ok: false, error: { code: "invalid_state", message: "Merge is still running." } }));
     await act(async () => button("Merge into main").click());
-    expect(text(".drawer-notice")).toContain("Merge is still running.");
+    expect(text(".finish-refusal")).toContain("Merge is still running.");
+    expect($(".drawer-notice")).toBeNull();
+  });
+
+  it("says a refused Discard in the Finish block, whatever the error code, and clears it on the next command", async () => {
+    const fake = fakeBridge([finishable]);
+    await renderDrawer(fake.bridge, finishable.id);
+    const refusal = "Repo orders-api is not set up on this machine. Add it, then try again.";
+    fake.replyWith(async () => ({ ok: false, error: { code: "not_found", message: refusal } }));
+    await discardFromMenu();
+    await act(async () => ($$(".finish-confirm .btn").find((el) => el.textContent === "Discard") as HTMLButtonElement).click());
+    expect(text(".finish .finish-refusal")).toContain(refusal);
+    expect($(".drawer-notice")).toBeNull();
+    fake.replyWith(async () => ({ ok: true, data: null }));
+    await act(async () => button("Merge into main").click());
+    expect($(".finish-refusal")).toBeNull();
   });
 
   it("after a pull request: PR #12 open with its URL as text, and Remove worktree asks first", async () => {
