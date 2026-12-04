@@ -149,6 +149,12 @@ describe("the prompt block and the facts", () => {
     expect(notesBlock([], true)).toBeUndefined();
   });
 
+  it("leaves out the author's line, and the no-line sentence, for a step in skip; the note itself stays", () => {
+    const records = [record(1, "Keep the title.", [slot("author", answerOf())]), record(2, "Also the footer.", [slot("author")])];
+    expect(notesBlock(records, true, new Set(["build"]))).toBe("Note 1 (given at plan):\nKeep the title.\n\nNote 2 (given at plan):\nAlso the footer.");
+    expect(notesBlock(records, true, new Set(["other"]))).toBe(notesBlock(records, true));
+  });
+
   it("rates: not kept by either agent; unchecked when the second agent has no line, no place or no such place; no notes means no facts", () => {
     expect(noteFacts([], withReviewer)).toBeUndefined();
     const both = [record(1, "n", [slot("author", answerOf()), slot("reviewer", answerOf())])];

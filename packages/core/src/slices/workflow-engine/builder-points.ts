@@ -18,7 +18,7 @@ export function builderPointsBlock(item: StoredItem, reviewed: readonly Workflow
     const last = attempts.reduce<(typeof attempts)[number] | undefined>((found, attempt) => (found === undefined || attempt.endedAt! >= found.endedAt! ? attempt : found), undefined);
     const said = last?.said;
     if (said === undefined || said.source !== "headline" || said.review !== undefined) continue;
-    const more = said.morePoints > 0 ? [`${said.morePoints} more points not shown`] : [];
+    const more = said.morePoints > 0 ? [`${said.morePoints} more ${said.morePoints === 1 ? "point" : "points"} not shown`] : [];
     sections.push([`Step ${def.name}:`, `HEADLINE: ${said.headline}`, ...said.points.map((point) => `POINT: ${point}`), ...more].join("\n"));
   }
   return sections.length === 0 ? undefined : sections.join("\n\n");
