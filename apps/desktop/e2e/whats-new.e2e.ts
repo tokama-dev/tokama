@@ -9,7 +9,7 @@ import type { TokamaBridge } from "../src/shared/bridge.js";
 import { flow, type Session, whatsNewFixture } from "./harness.js";
 
 /** The version the fixtures are named for. */
-const FIXTURE_VERSION = "0.0.2";
+const FIXTURE_VERSION = "0.1.0";
 
 const seedUpdate = (home: string) => {
   mkdirSync(join(home, ".tokama"), { recursive: true });
