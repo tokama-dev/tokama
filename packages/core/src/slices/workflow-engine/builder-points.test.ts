@@ -16,6 +16,10 @@ describe("builderPointsBlock", () => {
     expect(builderPointsBlock(itemOf({ build: [{ endedAt: 5, said: said({}) }] }), [def("build")])).toBe("Step build step:\nHEADLINE: Fixed the title.");
   });
 
+  it("says \"1 more point\" for one point not shown", () => {
+    expect(builderPointsBlock(itemOf({ build: [{ endedAt: 5, said: said({ points: ["One."], morePoints: 1 }) }] }), [def("build")])).toBe("Step build step:\nHEADLINE: Fixed the title.\nPOINT: One.\n1 more point not shown");
+  });
+
   it("says how many points were not carried, in one fixed line", () => {
     expect(builderPointsBlock(itemOf({ build: [{ endedAt: 5, said: said({ points: ["One."], morePoints: 2 }) }] }), [def("build")])).toBe("Step build step:\nHEADLINE: Fixed the title.\nPOINT: One.\n2 more points not shown");
   });

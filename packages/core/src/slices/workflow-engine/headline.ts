@@ -75,7 +75,7 @@ When your reply is a plan and you change no file, judge each note against the pl
 
 /** `NOTES_RULE` for a reviewer: a note that is not kept blocks approval, and the author's own line for each note is in the block. */
 export const REVIEWER_NOTES_RULE = `${NOTES_RULE}
-A note that is not kept is a MUST line and your verdict is VERDICT: changes. Under each note the block shows the line its author wrote; check it, do not trust it.`;
+A note that is not kept is a MUST line and your verdict is VERDICT: changes. When the block shows the line its author wrote under a note, check it; do not trust it.`;
 
 /** Added to a reviewer's instructions after `REVIEWER_NOTES_RULE`, only when a data block named builder's points is sent. */
 export const BUILDER_POINTS_RULE = `

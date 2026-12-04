@@ -93,13 +93,15 @@ export const noteLine = (answer: NoteAnswer): string => `NOTE: ${answer.note} | 
 /**
  * The text of the `your notes` block: each note word for word under its number and the step it was
  * given at. A reviewer also gets the line the author wrote for the note (that line only, never the
- * author's points), so a clash the author admitted reaches the review. Undefined without notes.
+ * author's points), so a clash the author admitted reaches the review. An author whose step name is
+ * in `skip` gives no line at all (the records hold the step name, not its id). Undefined without notes.
  */
-export function notesBlock(records: readonly NoteRecord[], forReviewer: boolean): string | undefined {
+export function notesBlock(records: readonly NoteRecord[], forReviewer: boolean, skip: ReadonlySet<string> = new Set()): string | undefined {
   if (records.length === 0) return undefined;
   return records
     .map((record) => {
-      const author = forReviewer ? record.answers.find((slot) => slot.by === "author") : undefined;
+      const found = forReviewer ? record.answers.find((slot) => slot.by === "author") : undefined;
+      const author = found !== undefined && skip.has(found.step) ? undefined : found;
       const said = author === undefined ? [] : [author.answer === undefined ? `${author.step} wrote no NOTE line for this note.` : `${author.step} wrote: ${noteLine(author.answer)}`];
       return [`Note ${record.number} (given at ${record.givenAt}):`, record.text, ...said].join("\n");
     })

@@ -47,7 +47,7 @@ export const PLAN_NOTES = `
 When your reply is a plan and you change no file, judge each note against the plan as you wrote it: a note is kept only when a builder who follows the plan to the letter keeps it. The place is a file:line that exists now and that you read in this run. When the plan keeps a note because of how the code behaves today (for example which value marks the items the note names), the place is the line that shows that behaviour, not the line the plan edits, and the last part says what that line shows. When you have read no line that shows it, write not kept and say what you did not check. For code the plan adds, name the existing line the new code will be called from.`;
 
 export const REVIEWER_NOTES = `${NOTES}
-A note that is not kept is a MUST line and your verdict is VERDICT: changes. Under each note the block shows the line its author wrote; check it, do not trust it.`;
+A note that is not kept is a MUST line and your verdict is VERDICT: changes. When the block shows the line its author wrote under a note, check it; do not trust it.`;
 
 export const REVIEWER_HEADLINE =`${HEADLINE}
 This block goes above the VERDICT line.`;

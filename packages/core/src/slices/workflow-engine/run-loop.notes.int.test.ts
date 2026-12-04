@@ -162,6 +162,35 @@ describe("run loop: the engineer's notes", () => {
     expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked_reviewed"] });
   });
 
+  it("a cloud reviewer gets the note but not the NOTE line of a step that has results from connections; a local reviewer still gets it", SLOW, async () => {
+    const cloud: Record<string, Agent> = { ...agents, reviewer: { ...agent("reviewer", false), cliId: "claude-code" } };
+    const connected = { ...QUIET_CHECKED, name: "Build it", connections: [{ connectionId: "northwind-logs", access: "query" }] };
+    const steps = [{ id: "plan", agentId: "architect", doneWhen: "you approve", maxAttempts: 3 }, connected, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", data: "repo-and-diff" }];
+    const uses = { uses: { repos: { picked: "edit", named: [] }, connections: [{ connectionId: "northwind-logs", access: "query" }] } };
+    const reviewPromptWith = async (roster: Record<string, Agent>) => {
+      const architect = fakeRuntime([says("Plan.\nHEADLINE: Plan one."), says("Plan.\nHEADLINE: Plan two.")]);
+      const builder = fakeRuntime([edits(FIXED, built(kept("app.txt:1", "Order 4411 is left out of the total.")))]);
+      const reviewer = fakeRuntime([says(approves(kept("app.txt:1")))]);
+      const loop = engine(builder, { agent: (_repo, id) => roster[id], runtime: (a) => (a.id === "architect" ? architect : a.id === "reviewer" ? reviewer : builder) });
+      const id = await start(loop, workflow(steps, uses));
+      const resolved = await loop.resolveDecision(id, openDecision(id)!.id, "request_changes", NOTE);
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      await loop.settled(id);
+      const approved = await loop.resolveDecision(id, openDecision(id)!.id, "approve");
+      if (!approved.ok) throw new Error(approved.error.message);
+      await loop.settled(id);
+      expect(item(id).state).toBe("done");
+      return reviewer.calls[0]!.request.prompt;
+    };
+    const toCloud = await reviewPromptWith(cloud);
+    expect(toCloud).toContain(`Note 1 (given at plan):\n${NOTE}`);
+    expect(toCloud).not.toContain("Build it wrote");
+    expect(toCloud).not.toContain("wrote: NOTE:");
+    expect(toCloud).not.toContain("Order 4411");
+    const toLocal = await reviewPromptWith(agents);
+    expect(toLocal).toContain("Build it wrote: NOTE: 1 | kept | app.txt:1 | Order 4411 is left out of the total.");
+  });
+
   it("an item without notes asks for no NOTE line and is rated as before", SLOW, async () => {
     const builder = fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed.")]);
     const reviewer = fakeRuntime([says("Fine.\nHEADLINE: Ok.\nVERDICT: approve")]);

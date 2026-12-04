@@ -143,6 +143,12 @@ describe("buildPrompt: inputs per step type", () => {
     expect(prompt.record.sentToCloud?.user).toBe(prompt.user);
   });
 
+  it("scrubs a token out of the notes block", () => {
+    const user = built(base("build", { notes: "Note 1 (given at plan):\nbuild wrote: NOTE: 1 | kept | a.ts:1 | token=abc123def456" })).user;
+    expect(user).toContain("token=<redacted>");
+    expect(user).not.toContain("abc123def456");
+  });
+
   it("sends the engineer's notes as their own block after the item text, and to a cloud summary-after-approval step none, as with the item text", () => {
     const notes = "Note 1 (given at plan):\nLeave Quote items out.";
     expect(includedNames(base("build", { notes }))).toEqual(expect.arrayContaining(["item-text:item text", "notes:your notes"]));

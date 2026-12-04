@@ -1789,9 +1789,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const kind = blockKindOf(ctx.workflow, step);
     // The engineer's notes, word for word, and the rule for the line each one gets: only where the step is given the item text.
     const given = notesFor(ctx, item, step);
-    const notesText = notesBlock(given, reviewer);
-    // The reviewed steps' own headlines and points go to the reviewer as data, under the data rule of the item text; the rule is sent only with the block. A cloud reviewer gets none of a step that has results from connections.
-    const builderPoints = reviewer && itemTextSent(agent.cliId, step.data) ? builderPointsBlock(item, reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)), runsInCloud(agent.cliId) ? connectionDerivedSteps(ctx.workflow.steps) : undefined) : undefined;
+    // A cloud step gets nothing a step with results from connections wrote: not its NOTE lines (named by step name in the records), not its points.
+    const derivedSteps = runsInCloud(agent.cliId) ? connectionDerivedSteps(ctx.workflow.steps) : undefined;
+    const notesText = notesBlock(given, reviewer, derivedSteps === undefined ? undefined : new Set(ctx.workflow.steps.filter((candidate) => derivedSteps.has(candidate.id)).map((candidate) => candidate.name)));
+    // The reviewed steps' own headlines and points go to the reviewer as data, under the data rule of the item text; the rule is sent only with the block.
+    const builderPoints = reviewer && itemTextSent(agent.cliId, step.data) ? builderPointsBlock(item, reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)), derivedSteps) : undefined;
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + (given.length > 0 ? REVIEWER_NOTES_RULE : "") + (builderPoints !== undefined ? BUILDER_POINTS_RULE : "") + VERDICT_RULE
       : (kind === "whole" && ranBefore(item, stepId, attempt) ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + (given.length > 0 ? NOTES_RULE + (plansWanted(ctx.workflow, step) ? PLAN_NOTES_RULE : "") : "") + (answered?.attempt.result === "passed" ? FOLLOW_UP_RULE : "") + ASK_RULE;
@@ -1842,7 +1844,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!first.ok) return runFailed(item, stepId, attempt, "crash", `The prompt was refused: ${first.error.message}`);
     let sent = first.value;
     // The session already holds the step's prompt: it gets the engineer's answer and the block rules.
-    const resumeMessage = answered === undefined ? undefined : `${answered.attempt.result === "no_change" ? "You changed no file. The engineer says:" : answered.attempt.result === "passed" ? "The engineer asks a follow-up question about your findings:" : "The engineer answered your question:"}\n${scrubPromptText(answered.note, callFolder)}\n${notesText === undefined ? "" : `The engineer's notes on this item, numbered:\n${scrubPromptText(notesText, callFolder)}\n`}${rules}\n`;
+    const resumeMessage = answered === undefined ? undefined : `${answered.attempt.result === "no_change" ? "You changed no file. The engineer says:" : answered.attempt.result === "passed" ? "The engineer asks a follow-up question about your findings:" : "The engineer answered your question:"}\n${scrubPromptText(answered.note, callFolder)}\n${notesText === undefined ? "" : `The engineer's notes on this item, numbered:\n${scrubTokens(scrubPromptText(notesText, callFolder))}\n`}${rules}\n`;
 
     const commands = step.doneWhen === "checks pass" ? checkCommands(ctx, step) : [];
     const limits: ToolLimits = reviewer || readsOnly(ctx.workflow) ? { ...agent.limits, edit: false } : agent.limits;
