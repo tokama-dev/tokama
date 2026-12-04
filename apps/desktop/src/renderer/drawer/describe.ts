@@ -46,7 +46,9 @@ export function attemptLine(attempt: AttemptSummary, followUp?: number): { reado
   const failedCheck = attempt.checks.find((check) => !check.passed);
   const why =
     failedCheck !== undefined
-      ? `${failedCheck.command} ${failedCheck.exitCode === null ? "stopped by a signal" : `exit ${failedCheck.exitCode}`}`
+      ? attempt.result === "run_failed"
+        ? failedCheck.command
+        : `${failedCheck.command} ${failedCheck.exitCode === null ? "stopped by a signal" : `exit ${failedCheck.exitCode}`}`
       : attempt.result === "run_failed"
         ? (attempt.detail ?? attempt.failure)
         : attempt.checks.length > 0 && attempt.result === "passed"

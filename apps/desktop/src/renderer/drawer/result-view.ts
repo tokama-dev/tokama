@@ -223,8 +223,10 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
     // What is counted is check commands (a test command, a lint command), not test cases.
     const counts = `${checks.passed} of ${checks.total} ${checks.total === 1 ? "check command" : "check commands"} passed`;
     if (checks.passed < checks.total) {
-      const failed = latest.flatMap(({ attempt }) => attempt.checks).find((check) => !check.passed);
-      const why = failed === undefined ? undefined : `${failed.command} ${failed.exitCode === null ? "stopped by a signal" : `exit ${failed.exitCode}`}`;
+      const owner = latest.find(({ attempt }) => attempt.checks.some((check) => !check.passed))?.attempt;
+      const failed = owner?.checks.find((check) => !check.passed);
+      // A run that failed in its checks recorded the command that could not run or left a process: its exit code says nothing true, so only the command shows.
+      const why = failed === undefined ? undefined : owner?.result === "run_failed" ? failed.command : `${failed.command} ${failed.exitCode === null ? "stopped by a signal" : `exit ${failed.exitCode}`}`;
       return { key: "checked", label, mark: MARKS.fail, text: counts, checksLink: true, ...(why !== undefined && { detail: why }) };
     }
     // The checks that decided it ran again after a failure: who ran them, and after which attempt.
@@ -235,7 +237,8 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
     const retried = last.attempt.attempt > 1 ? ` · run by Tokama after ${checked.name} ${last.attempt.attempt}` : "";
     const commands = [...new Set(latest.flatMap(({ attempt }) => attempt.checks.map((check) => check.command)))];
     // Every command exited 0, yet an attempt that ran them failed and so did the item: the engine ends an attempt that way only when it stops the item for something a check did (it moved the branch, or the worktree's .git pointer). A tick would clear the run that did it. Any step's attempt counts, not only the latest one.
-    if (item.state === "failed" && latest.some(({ attempt }) => attempt.result === "failed")) {
+    // A run that failed after its checks passed (a check moved another branch, left a process running, or a later check could not run) is the same: the item waits on Retry or Stop, or was stopped there.
+    if ((item.state === "failed" && latest.some(({ attempt }) => attempt.result === "failed")) || (item.state !== "done" && latest.some(({ attempt }) => attempt.result === "run_failed"))) {
       return { key: "checked", label, mark: MARKS.warn, text: `the item stopped during these checks · ${counts}`, checksLink: true, detail: commands.join(" · ") };
     }
     return { key: "checked", label, mark: MARKS.ok, text: `${counts}${retried}`, checksLink: true, detail: commands.join(" · ") };

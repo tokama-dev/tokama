@@ -104,6 +104,8 @@ describe("attempts and outcome", () => {
       text: "attempt 1 · failed · sh check.sh exit 1",
     });
     expect(attemptLine({ attempt: 2, result: "passed", checks: [{ command: "sh check.sh", passed: true, exitCode: 0 }] }).text).toBe("attempt 2 · passed · 1 check command passed");
+    // A run that failed in its checks recorded the command that could not run or left a process: no exit code or signal is claimed.
+    expect(attemptLine({ attempt: 2, result: "run_failed", checks: [{ command: "cat ok.sh | sh", passed: false, exitCode: null }] }).text).toBe("attempt 2 · run failed · cat ok.sh | sh");
     expect(attemptLine({ attempt: 1, result: "passed", checks: [], discarded: 2 }).text).toBe("attempt 1 · passed · changed 2 files; discarded");
     expect(attemptLine({ attempt: 3, result: "run_failed", failure: "engine_restart", checks: [] }).text).toBe("attempt 3 · run failed · engine_restart");
     expect(attemptLine({ attempt: 4, checks: [] })).toMatchObject({ mark: { word: "running" }, text: "attempt 4 · running" });

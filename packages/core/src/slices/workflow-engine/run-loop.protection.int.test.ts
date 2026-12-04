@@ -339,13 +339,59 @@ describe("run loop: protection", () => {
       expect(item(id).state).toBe("done");
     });
 
-    it("stops the item when the checks, which run code the agent wrote, move a branch", SLOW, async () => {
-      writeFileSync(join(repo.path, "mover.sh"), "git branch from-check\n");
+    const WORDS = "Done.\nHEADLINE: Added the list; a full run would make a branch.\nPOINT: mover.sh makes a branch";
+    const SAID = { headline: "Added the list; a full run would make a branch.", points: ["mover.sh makes a branch"] };
+    const duringChecks = (commands: string) => ` It happened while Tokama ran its checks (${commands}).`;
+    const committed = async (name: string, script: string) => {
+      writeFileSync(join(repo.path, name), script);
       await plain(repo.path, "add", "-A");
-      await plain(repo.path, "commit", "-q", "-m", "mover");
+      await plain(repo.path, "commit", "-q", "-m", name);
+    };
+    /** The run failure that a check caused keeps the agent's words once, before and after Stop; the row's checks all passed. */
+    const keepsWords = async (loop: RunLoop, id: ItemId, checks: { command: string; passed: boolean }[]) => {
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", checks, said: SAID });
+      await answer(loop, id, "stop");
+      expect(item(id).state).toBe("stopped");
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", said: SAID });
+      expect(story(id).filter((line) => line.startsWith("attempt_ended"))).toEqual(["attempt_ended build#1 run_failed crash"]);
+    };
+
+    it("stops the item when the checks, which run code the agent wrote, move a branch", SLOW, async () => {
+      await committed("mover.sh", "git branch from-check\n");
       setRepo({ ...repo, checks: ["sh mover.sh"] });
-      const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
-      stopped(id, STOPPED("branch from-check was created"));
+      const loop = engine(fakeRuntime([edits(FIXED, WORDS)]));
+      const id = await start(loop, workflow([BUILD_CHECKED]));
+      stopped(id, `${STOPPED("branch from-check was created")}${duringChecks("sh mover.sh")}`);
+      await keepsWords(loop, id, [{ command: "sh mover.sh", passed: true }]);
+    });
+
+    it("names the checks and keeps the agent's words when a later check cannot start and an earlier one passed", SLOW, async () => {
+      await committed("ok.sh", ":\n");
+      // The command policy refuses a pipe: the check does not start.
+      setRepo({ ...repo, checks: ["sh ok.sh", "cat ok.sh | sh"] });
+      const loop = engine(fakeRuntime([edits(FIXED, WORDS)]));
+      const id = await start(loop, workflow([BUILD_CHECKED]));
+      expect(story(id)).toContain("attempt_ended build#1 run_failed crash");
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringMatching(/^The check could not run\. .* It happened while Tokama ran its checks \(sh ok\.sh, cat ok\.sh \| sh\)\.$/) });
+      // The check that could not start is on the attempt as failed, so the card does not tick it.
+      await keepsWords(loop, id, [{ command: "sh ok.sh", passed: true }, { command: "cat ok.sh | sh", passed: false }]);
+    });
+
+    it("records the only check as failed when it cannot start, and names only it", SLOW, async () => {
+      await committed("ok.sh", ":\n");
+      setRepo({ ...repo, checks: ["cat ok.sh | sh", "sh ok.sh"] });
+      const id = await start(engine(fakeRuntime([edits(FIXED, WORDS)])), workflow([BUILD_CHECKED]));
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", checks: [{ command: "cat ok.sh | sh", passed: false }], said: SAID });
+      expect(openDecision(id)).toMatchObject({ detail: expect.stringMatching(/ It happened while Tokama ran its checks \(cat ok\.sh \| sh\)\.$/) });
+    });
+
+    it("keeps the agent's words when the approval question runs the checks and one moves a branch", SLOW, async () => {
+      await committed("mover.sh", "git branch from-check\n");
+      setRepo({ ...repo, checks: ["sh mover.sh"] });
+      const loop = engine(fakeRuntime([edits(FIXED, WORDS)]));
+      const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 1 }]));
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: `${STOPPED("branch from-check was created")}${duringChecks("sh mover.sh")}` });
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", checks: [{ command: "sh mover.sh", passed: true }], said: SAID });
     });
 
     describe("a check that commits on the item branch", () => {
@@ -392,7 +438,7 @@ describe("run loop: protection", () => {
       await plain(repo.path, "commit", "-q", "-m", "mover");
       setRepo({ ...repo, checks: ["sh mover.sh", "tokama-no-such-command-xyz"] });
       const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([BUILD_CHECKED]));
-      stopped(id, STOPPED("branch from-check was created"));
+      stopped(id, `${STOPPED("branch from-check was created")}${duringChecks("sh mover.sh, tokama-no-such-command-xyz")}`);
     });
 
     it("does not blame the step for a branch Tokama makes for another item meanwhile", SLOW, async () => {

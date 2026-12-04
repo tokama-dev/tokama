@@ -543,6 +543,33 @@ describe("an item that did not finish", () => {
     expect(view.rows.find((row) => row.key === "checked")).toMatchObject({ mark: { symbol: "!" }, text: "the item stopped during these checks · 1 of 1 check command passed", detail: "node --test" });
   });
 
+  it("warns on the Checked row while the item waits on Retry or Stop, and after Stop, when a run failed after its checks passed", () => {
+    const detail = "Branch from-check was created during this step. Tokama stopped the item; nothing was undone. It happened while Tokama ran its checks (sh mover.sh).";
+    const ran = attempt({ result: "run_failed", checks: [check("sh mover.sh", true)], detail, said: said({ headline: "Added the list." }) });
+    const warn = { mark: { symbol: "!" }, text: "the item stopped during these checks · 1 of 1 check command passed", detail: "sh mover.sh" };
+    const waiting = resultView(item([{ ...build, state: "needs_you", attempts: [ran] }], { state: "needs_you" }), setup);
+    expect(waiting.rows.find((row) => row.key === "checked")).toMatchObject(warn);
+    const stopped = resultView(item([{ ...build, state: "stopped", attempts: [ran] }], { state: "stopped", outcome: { kind: "stopped", detail: "Stopped by you." } }), setup);
+    expect(stopped.words).toMatchObject({ kind: "said", headline: "Added the list." });
+    expect(stopped.rows.find((row) => row.key === "checked")).toMatchObject(warn);
+  });
+
+  it("names only the command, with no exit code, for the check a failed run recorded as failed", () => {
+    const refused = attempt({ result: "run_failed", checks: [{ command: "cat ok.sh | sh", passed: false, exitCode: null }], detail: "The check could not run." });
+    const left = attempt({ result: "run_failed", checks: [{ command: "sh check.sh", passed: false, exitCode: 0 }], detail: "A process this step started is still running." });
+    for (const [ran, command] of [[refused, "cat ok.sh | sh"], [left, "sh check.sh"]] as const) {
+      const view = resultView(item([{ ...build, state: "needs_you", attempts: [ran] }], { state: "needs_you" }), setup);
+      expect(view.rows.find((row) => row.key === "checked")).toMatchObject({ mark: { symbol: "✕" }, text: "0 of 1 check command passed", detail: command });
+    }
+  });
+
+  it("shows no warning when a run failed after its checks passed and a retry then passed, and the item is done", () => {
+    const failed = attempt({ attempt: 1, result: "run_failed", checks: [check("sh mover.sh", true)], detail: "It happened while Tokama ran its checks (sh mover.sh)." });
+    const retried = attempt({ attempt: 2, result: "passed", checks: [] });
+    const view = resultView(item([{ ...build, state: "passed", attempts: [failed, retried] }], { state: "done" }), setup);
+    expect(view.rows.find((row) => row.key === "checked")?.text ?? "").not.toContain("stopped during");
+  });
+
   it("warns too when an earlier step passed its checks with a higher attempt number and the last step's checks were the ones that stopped the item", () => {
     const detail = "Stopped: the item branch tokama/59958846 moved while Tokama ran its checks (sh sync.sh).";
     const first = { ...build, name: "Build", state: "passed", doneWhen: "checks pass", attempts: [attempt({ attempt: 3, result: "passed", checks: [check("sh sync.sh", true)] })] };

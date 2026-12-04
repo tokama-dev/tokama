@@ -118,11 +118,64 @@ describe("run loop: processes a step left running", () => {
       const pid = childPid();
       expect(story(id)).toContain("attempt_ended build#1 run_failed crash");
       expect(story(id)).toContain("decision run_failure build");
-      expect(story(id).filter((line) => line.startsWith("check "))).toEqual([]);
-      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: `A process this step started is still running (pid ${pid}) and could change the files.` });
+      // Only the check that left the process is recorded, as failed, and only it is named.
+      expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check node detach.js exit 0"]);
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: `A process this step started is still running (pid ${pid}) and could change the files. It happened while Tokama ran its checks (node detach.js).` });
       // The second check never started: it would have written this file.
       expect(existsSync(join(worktreeDir(id), "check-output.txt"))).toBe(false);
       expect(item(id).state).not.toBe("done");
+    } finally {
+      killChild();
+    }
+  });
+
+  it("keeps the agent's words once, and names the checks, when a later check leaves a process and an earlier one passed", SLOW, async () => {
+    const unstoppable = createProcessRunner({
+      parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") },
+      killGraceMs: 100,
+      watchMs: 50,
+      orphans: { ...posixOrphanTable, signalPid: () => undefined },
+    });
+    const words = "Done.\nHEADLINE: Added the detach script.\nPOINT: it leaves a child running";
+    const said = { headline: "Added the detach script.", points: ["it leaves a child running"] };
+    const loop = engine(fakeRuntime([edits({ ...FIXED, "detach.js": DETACH() }, words)]), { runner: unstoppable });
+    try {
+      const id = await start(loop, workflow([{ ...BUILD_CHECKED, checks: { commands: ["sh check.sh", "node detach.js"] }, maxAttempts: 1 }]));
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringMatching(/ It happened while Tokama ran its checks \(sh check\.sh, node detach\.js\)\.$/) });
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", checks: [{ command: "sh check.sh", passed: true }, { command: "node detach.js", passed: false }], said });
+      await answer(loop, id, "stop");
+      expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "run_failed", said });
+      expect(story(id).filter((line) => line.startsWith("attempt_ended"))).toEqual(["attempt_ended build#1 run_failed crash"]);
+    } finally {
+      killChild();
+    }
+  });
+
+  it("records the only check as failed when it leaves a process on a rework, after an attempt whose check passed", SLOW, async () => {
+    const unstoppable = createProcessRunner({
+      parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") },
+      killGraceMs: 100,
+      watchMs: 50,
+      orphans: { ...posixOrphanTable, signalPid: () => undefined },
+    });
+    // The script exits at once the first time it runs and leaves a child the second time.
+    const flag = join(root, "detach-ran");
+    const script = `if (!require("fs").existsSync(${JSON.stringify(flag)})) { require("fs").writeFileSync(${JSON.stringify(flag)}, "1"); process.exit(0); }\n${DETACH()}`;
+    const builder = fakeRuntime([edits({ ...FIXED, "detach.js": script }), edits({ "app.txt": "fixed\nwith a test\n" })]);
+    const reviewer = fakeRuntime([says("Add a test.\nHEADLINE: A test is missing.\nVERDICT: changes")]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder), runner: unstoppable });
+    try {
+      const id = await start(
+        loop,
+        workflow([
+          { ...BUILD_CHECKED, checks: { commands: ["node detach.js"] }, maxAttempts: 2 },
+          { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2 },
+        ]),
+      );
+      const [first, second] = item(id).steps[0]?.attempts ?? [];
+      expect(first).toMatchObject({ result: "passed", checks: [{ command: "node detach.js", passed: true }] });
+      expect(second).toMatchObject({ result: "run_failed", checks: [{ command: "node detach.js", passed: false }] });
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringMatching(/ It happened while Tokama ran its checks \(node detach\.js\)\.$/) });
     } finally {
       killChild();
     }
@@ -138,8 +191,8 @@ describe("run loop: processes a step left running", () => {
     const id = await start(loop, workflow([BUILD_CHECKED]));
     expect(story(id)).toContain("attempt_ended build#1 run_failed crash");
     expect(story(id)).toContain("decision run_failure build");
-    expect(story(id).filter((line) => line.startsWith("check "))).toEqual([]);
-    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: "Tokama could not check whether this step left a process running (ps: fork failed)." });
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check sh check.sh exit 0"]);
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: "Tokama could not check whether this step left a process running (ps: fork failed). It happened while Tokama ran its checks (sh check.sh)." });
     expect(item(id).state).not.toBe("done");
   });
 

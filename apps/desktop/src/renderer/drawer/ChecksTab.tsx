@@ -217,6 +217,8 @@ function AttemptBody({ bridge, item, entry }: { readonly bridge: TokamaBridge; r
             check={check}
             name={{ itemId: item.id, stepIndex: index, attempt: attempt.attempt, file: at + 1 }}
             waitingFor={checked}
+            // The run failed in its checks: the failed command could not run or left a process, so its exit code says nothing true.
+            {...(attempt.result === "run_failed" && check.state === "failed" ? { noExit: true } : {})}
             {...(notRun && check.state === "not_run" ? { mark: markOf("unknown", "Not run") } : {})}
           />
         </li>
@@ -259,15 +261,17 @@ interface CheckRowProps {
   readonly mark?: Mark | undefined;
   /** The command is shown whole, wrapping onto more lines, never cut. */
   readonly whole?: boolean;
+  /** The exit code is not shown: the command did not end by itself. */
+  readonly noExit?: boolean;
 }
 
 /** One command: a failed one starts open with the end of its output, a passed one folded, one that waits is only a line. */
-function CheckRow({ bridge, check, name, waitingFor, mark, whole }: CheckRowProps) {
+function CheckRow({ bridge, check, name, waitingFor, mark, whole, noExit }: CheckRowProps) {
   // Until the engineer folds or unfolds it, it is open exactly while it is failed.
   const [chosen, setChosen] = useState<boolean | undefined>(undefined);
   const noteId = useId();
   const open = chosen ?? check.state === "failed";
-  const ended = check.state === "passed" || check.state === "failed";
+  const ended = (check.state === "passed" || check.state === "failed") && noExit !== true;
   const summary = check.state === "waiting" ? TEXT.waiting(waitingFor) : check.summary !== "" ? check.summary : check.state === "running" ? TEXT.running : undefined;
   const code = check.exitCode === null ? TEXT.signal : String(check.exitCode);
   const facts = [...(ended ? [`${TEXT.exit} ${code}`] : []), ...(check.durationMs === null ? [] : [durationText(check.durationMs)])].join(" · ");

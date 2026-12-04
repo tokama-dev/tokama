@@ -48,7 +48,7 @@ export function checkedRow(item: Pick<ItemRecord, "steps" | "repoIds">, decision
   if (failed.length === 0) {
     return { key: "checked", label, mark: MARKS.ok, text: `${checks.length} of ${checks.length} ${checks.length === 1 ? "check command" : "check commands"} passed`, checksLink: true, detail: `${commands} · ${detailTail}` };
   }
-  const named = failed.map((check) => `${check.command} ${check.exitCode === null ? "stopped by a signal" : `exit ${check.exitCode}`}`).join(", ");
+  const named = failed.map((check) => (attempt?.result === "run_failed" ? check.command : `${check.command} ${check.exitCode === null ? "stopped by a signal" : `exit ${check.exitCode}`}`)).join(", ");
   return { key: "checked", label, mark: MARKS.fail, text: `${failed.length} of ${plural(checks.length, "check command")} failed`, checksLink: true, detail: named };
 }
 
