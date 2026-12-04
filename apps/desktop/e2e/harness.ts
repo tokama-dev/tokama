@@ -600,5 +600,14 @@ export async function openRow(page: Page, title: string): Promise<void> {
   await drawer(page).getByRole("heading", { name: title }).waitFor();
   await page.locator('[role="tooltip"]').waitFor({ state: "detached" });
 }
+/**
+ * Presses Escape once the key can only reach the drawer or the full view: the pointer is off the page
+ * and no tooltip is open (an open tooltip takes the first Escape, as `openRow` explains).
+ */
+export async function pressEscape(page: Page): Promise<void> {
+  await page.mouse.move(0, 0);
+  await page.locator('[role="tooltip"]').waitFor({ state: "detached" });
+  await page.keyboard.press("Escape");
+}
 /** The titles of all rows on screen, in order. */
 export const titles = (page: Page): Promise<string[]> => page.locator(".pl-title").allTextContents();

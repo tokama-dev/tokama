@@ -1,7 +1,7 @@
 // The expanded item view in the real app: ⤢ opens the drawer's item in the whole main area, ⤡ or
 // Esc brings the drawer back on the same item. Window sizes match the design's frames.
 import { expect } from "vitest";
-import { drawer, flow, openRow, segment } from "./harness.js";
+import { drawer, flow, openRow, pressEscape, segment } from "./harness.js";
 
 // The plan whose agent wrote no choice, reach and risk lines: its card and its Output tab show the plan as text.
 const PLAN_APPROVAL = "Show the cart count in the page title";
@@ -27,7 +27,7 @@ flow("expands an item from the drawer header, and Esc brings back the list with 
   expect(await full.locator(".ex-back").innerText()).toBe("← All work");
   expect(await page.evaluate(() => document.activeElement?.classList.contains("expanded"))).toBe(true);
 
-  await page.keyboard.press("Escape");
+  await pressEscape(page);
   await full.waitFor({ state: "detached" });
   await drawer(page).getByRole("heading", { name: PLAN_APPROVAL }).waitFor();
   expect(await drawer(page).getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
@@ -148,7 +148,7 @@ flow("reads a plan in the reader from Read the plan and from Show full plan: Esc
   expect(await full.locator(".ex-back").innerText()).toBe("← Needs you");
   expect(await full.getByRole("tab").count()).toBe(0);
   await screenshot("9-reader-from-needs-you");
-  await page.keyboard.press("Escape");
+  await pressEscape(page);
   await full.waitFor({ state: "detached" });
   expect(await drawer(page).count()).toBe(0);
   await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label")), { message: "focus on the Read button" }).toBe(`Read the plan: ${PLAN_APPROVAL}`);
@@ -174,14 +174,14 @@ flow("reads a plan in the reader from Read the plan and from Show full plan: Esc
 
   await full.getByRole("button", { name: "All of this item: Steps, Output, Log →" }).click();
   await expect.poll(() => full.getByRole("tab", { name: "Output" }).getAttribute("aria-selected"), { message: "the Output tab after All of this item" }).toBe("true");
-  await page.keyboard.press("Escape");
+  await pressEscape(page);
   await drawer(page).getByRole("heading", { name: PLAN_APPROVAL }).waitFor();
 
   await drawer(page).getByRole("tab", { name: "Steps" }).click();
   await resize(1200, 700);
   await drawer(page).getByRole("button", { name: "Show full plan" }).click();
   await reader.waitFor();
-  await page.keyboard.press("Escape");
+  await pressEscape(page);
   await drawer(page).getByRole("heading", { name: PLAN_APPROVAL }).waitFor();
   expect(await drawer(page).getByRole("tab", { name: "Steps" }).getAttribute("aria-selected")).toBe("true");
   expect(await drawer(page).getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("false");
