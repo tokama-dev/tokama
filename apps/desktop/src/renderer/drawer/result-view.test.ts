@@ -543,6 +543,17 @@ describe("an item that did not finish", () => {
     expect(view.rows.find((row) => row.key === "checked")).toMatchObject({ mark: { symbol: "!" }, text: "the item stopped during these checks · 1 of 1 check command passed", detail: "node --test" });
   });
 
+  it("warns on the Checked row while the item waits on Retry or Stop, and after Stop, when a run failed after its checks passed", () => {
+    const detail = "Branch from-check was created during this step. Tokama stopped the item; nothing was undone. It happened while Tokama ran its checks (sh mover.sh).";
+    const ran = attempt({ result: "run_failed", checks: [check("sh mover.sh", true)], detail, said: said({ headline: "Added the list." }) });
+    const warn = { mark: { symbol: "!" }, text: "the item stopped during these checks · 1 of 1 check command passed", detail: "sh mover.sh" };
+    const waiting = resultView(item([{ ...build, state: "needs_you", attempts: [ran] }], { state: "needs_you" }), setup);
+    expect(waiting.rows.find((row) => row.key === "checked")).toMatchObject(warn);
+    const stopped = resultView(item([{ ...build, state: "stopped", attempts: [ran] }], { state: "stopped", outcome: { kind: "stopped", detail: "Stopped by you." } }), setup);
+    expect(stopped.words).toMatchObject({ kind: "said", headline: "Added the list." });
+    expect(stopped.rows.find((row) => row.key === "checked")).toMatchObject(warn);
+  });
+
   it("warns too when an earlier step passed its checks with a higher attempt number and the last step's checks were the ones that stopped the item", () => {
     const detail = "Stopped: the item branch tokama/59958846 moved while Tokama ran its checks (sh sync.sh).";
     const first = { ...build, name: "Build", state: "passed", doneWhen: "checks pass", attempts: [attempt({ attempt: 3, result: "passed", checks: [check("sh sync.sh", true)] })] };

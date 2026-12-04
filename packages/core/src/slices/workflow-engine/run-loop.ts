@@ -382,6 +382,16 @@ function withWords(next: Next, said: Said | undefined): Next {
   return next.kind === "end" && said !== undefined ? { ...next, said } : next;
 }
 
+/** What a stop after the checks says about when it happened: one of these commands did it. Empty when none ran. */
+function whileChecks(commands: readonly string[]): string {
+  return commands.length === 0 ? "" : ` while Tokama ran its checks (${commands.join(", ")})`;
+}
+
+/** A run failure's text with the checks it happened during, when it did. */
+function duringChecks(text: string, commands: readonly string[]): string {
+  return commands.length === 0 ? text : `${text} It happened${whileChecks(commands)}.`;
+}
+
 interface Live {
   chain: Promise<void>;
   /** Fires once, on stop; stop is final. */
@@ -769,7 +779,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   });
 
   /** The attempt's run failed: it does not count, and the engineer chooses Retry step / Stop. */
-  const runFailed = (item: StoredItem, stepId: StepId, attempt: number, failure: Exclude<RunFailure, "engine_restart">, text: string, problem?: AgentCallProblem): Next => {
+  const runFailed = (item: StoredItem, stepId: StepId, attempt: number, failure: Exclude<RunFailure, "engine_restart">, text: string, problem?: AgentCallProblem, said?: Said): Next => {
     // A follow-up on a finished item that did not run: the item was delivered before, so it ends delivered again, with the question unanswered. It never comes to Needs you.
     const workflow = parseWorkflowRecord(item.workflow.record);
     const step = workflow.ok ? workflow.value.steps.find((s) => s.id === stepId) : undefined;
@@ -777,7 +787,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       append(item.id, [attemptEnded(stepId, attempt, "run_failed", { failure, problem: failure === "crash" ? problem : undefined, detail: text }), { type: "step_ended", stepId, result: "passed" }]);
       return { kind: "finish" };
     }
-    append(item.id, [attemptEnded(stepId, attempt, "run_failed", { failure, problem: failure === "crash" ? problem : undefined, detail: text }), decision("run_failure", stepId, [RETRY, STOP], text)]);
+    append(item.id, [attemptEnded(stepId, attempt, "run_failed", { failure, problem: failure === "crash" ? problem : undefined, detail: text, said }), decision("run_failure", stepId, [RETRY, STOP], text)]);
     return WAIT;
   };
 
@@ -1298,7 +1308,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const intact = async (ctx: Context, worktree: Worktree, options: { branchMayMove?: boolean; afterChecks?: readonly string[] } = {}): Promise<Next | undefined> => {
     const stop = (text: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${text}` });
     // After the checks the stop names them: one of those commands did it.
-    const during = options.afterChecks === undefined || options.afterChecks.length === 0 ? "" : ` while Tokama ran its checks (${options.afterChecks.join(", ")})`;
+    const during = whileChecks(options.afterChecks ?? []);
     if (!(await pointsHome(git, ctx.repo.path, worktree.path))) return stop(`the worktree's .git file no longer points to this repo${during}.`);
     if (options.branchMayMove !== true) {
       const tip = await git.revParse(worktree.path, `refs/heads/${worktree.branch}`);
@@ -1340,15 +1350,15 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * Retry step is offered. A change in a repo the item only reads does not stop it: the attempt
    * records it, and the result card shows it.
    */
-  const refsMoved = async (item: StoredItem, stepId: StepId, attempt: number): Promise<Next | undefined> => {
+  const refsMoved = async (item: StoredItem, stepId: StepId, attempt: number, said?: Said, commands: readonly string[] = []): Promise<Next | undefined> => {
     const watched = refWatches.get(item.id);
     if (watched === undefined || watched.stepId !== stepId || watched.attempt !== attempt) return undefined;
     // The item's own repo goes last: its stop ends the attempt, which takes what was recorded for it until then.
     for (const { repoId, watch } of [...watched.watches].sort((a, b) => Number(a.repoId === undefined) - Number(b.repoId === undefined))) {
       const moved = await watch.moved();
       if (repoId === undefined) {
-        if (!moved.ok) return runFailed(item, stepId, attempt, "crash", `Cannot read the branches and tags of the repo: ${moved.error}`);
-        if (moved.value.length > 0) return runFailed(item, stepId, attempt, "crash", movedRefsText(moved.value));
+        if (!moved.ok) return runFailed(item, stepId, attempt, "crash", `Cannot read the branches and tags of the repo: ${moved.error}`, undefined, said);
+        if (moved.value.length > 0) return runFailed(item, stepId, attempt, "crash", duringChecks(movedRefsText(moved.value), commands), undefined, said);
       } else if (!moved.ok) {
         deps.log?.(`item ${item.id}: the branches and tags of repo ${repoId} could not be read: ${moved.error}`);
       } else if (moved.value.length > 0) {
@@ -2263,8 +2273,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const own = storedStep(item, step.id).attempts.find((a) => a.attempt === attempt);
     let checkedTree: string | undefined;
     if (commands.length > 0 && staged.value !== baseTree.value && own?.checks.length === 0 && !checkedOn(item, staged.value, commands)) {
-      const ran = await runChecks(ctx, step.id, attempt, signal, commands, true);
-      if ("next" in ran) return withWords(ran.next, said(false, false));
+      const words = said(false, false);
+      const ran = await runChecks(ctx, step.id, attempt, signal, commands, true, words);
+      if ("next" in ran) return withWords(ran.next, words);
       // A failed setup runs no check; the question still comes, and says so.
       if (!("setupFailed" in ran)) {
         if (ran.failures.length > 0) writeItemFile(item.id, `${attemptDir(step.id, attempt)}/feedback.txt`, failureText(ran.failures).slice(-FEEDBACK_MAX_BYTES));
@@ -2360,13 +2371,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * is staged and judged, then each command runs on it. Every result is recorded on the open
    * attempt. A `checks pass` step and the approval that ends a workflow that commits both run it.
    */
-  const runChecks = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, commands: readonly string[], advisory = false): Promise<CheckRun> => {
+  const runChecks = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, commands: readonly string[], advisory = false, said?: Said): Promise<CheckRun> => {
     const { item } = ctx;
     const worktree = worktreeOf(ctx)!;
     const dir = attemptDir(stepId, attempt);
     const runner = recording(item.id, stepId, attempt);
     const stop = (next: Next): CheckRun => ({ next });
-    const fail = (text: string) => runFailed(item, stepId, attempt, "crash", text);
+    // A run failure keeps the agent's words on its attempt, as a stop does; one raised while the checks ran also names them.
+    const fail = (text: string, during = false) => runFailed(item, stepId, attempt, "crash", during ? duringChecks(text, commands) : text, undefined, said);
     const watching = await watchRefs(item, stepId, attempt, ctx.repo.path, worktree.branch);
     if (watching !== undefined) return stop(watching);
     const cleaned = await git.cleanIgnored(worktree.path);
@@ -2385,7 +2397,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       append(item.id, [{ type: "check_result", stepId, attempt, command: setupCommand, exitCode: setup.exitCode, passed: setup.outcome === "passed", outputFile: setupLog, durationMs: Math.max(0, Math.round(setup.durationMs)), setup: true }]);
       const gate = await intact(ctx, worktree);
       if (gate !== undefined) return stop(gate);
-      const setupRefs = await refsMoved(item, stepId, attempt);
+      const setupRefs = await refsMoved(item, stepId, attempt, said);
       if (setupRefs !== undefined) return stop(setupRefs);
       // Before staging: a process setup left could still change the files.
       const setupSweep = sweepProblem(item.id, setup, { stepId, attempt, during: "setup", command: setupCommand });
@@ -2406,14 +2418,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (signal.aborted) return stop(WAIT);
       // The next check and the commit must not run beside a process this one left.
       const checkSweep = sweepProblem(item.id, result, { stepId, attempt, during: "check", command });
-      if (checkSweep !== undefined) return stop(fail(checkSweep));
+      if (checkSweep !== undefined) return stop(fail(checkSweep, true));
       if (result.outcome === "refused" || result.outcome === "not-started") {
         // An earlier check may have moved a ref before this one could not start.
-        const earlier = await refsMoved(item, stepId, attempt);
+        const earlier = await refsMoved(item, stepId, attempt, said, commands);
         if (earlier !== undefined) return stop(earlier);
       }
       if (result.outcome === "refused" || result.outcome === "not-started") {
-        if (!advisory) return stop(fail(`The check could not run. ${commandFailure(result)}`));
+        if (!advisory) return stop(fail(`The check could not run. ${commandFailure(result)}`, true));
         // Before the commit question a check that cannot run is a failed check: the engineer still decides, and its log says why.
         writeItemFile(item.id, outputFile, result.output);
       }
@@ -2424,14 +2436,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // A check that moved the `.git` pointer or the item branch stops the item, pass or fail.
     const gate = await intact(ctx, worktree, { afterChecks: commands });
     if (gate !== undefined) return stop(gate);
-    const checkRefs = await refsMoved(item, stepId, attempt);
+    const checkRefs = await refsMoved(item, stepId, attempt, said, commands);
     if (checkRefs !== undefined) return stop(checkRefs);
     return { tree: tree.value, failures };
   };
 
   const runChecksOf = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, said: Said | undefined): Promise<Next> => {
     const { item } = ctx;
-    const ran = await runChecks(ctx, stepId, attempt, signal, checkCommands(ctx, stepDef(ctx.workflow, stepId)));
+    const ran = await runChecks(ctx, stepId, attempt, signal, checkCommands(ctx, stepDef(ctx.workflow, stepId)), false, said);
     if ("next" in ran) return withWords(ran.next, said);
     if ("setupFailed" in ran) return askAfterSetupFailed(ctx, stepId, ran.setupFailed);
     if (ran.failures.length === 0) return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { tree: ran.tree, said })]);
