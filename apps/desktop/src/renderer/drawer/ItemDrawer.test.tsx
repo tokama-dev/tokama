@@ -1317,7 +1317,22 @@ describe("item drawer: Finish", () => {
     expect(($(".finish-off .btn-link") as HTMLButtonElement).disabled).toBe(false);
     fake.replyWith(async () => ({ ok: false, error: { code: "invalid_state", message: "Merge is still running." } }));
     await act(async () => button("Merge into main").click());
-    expect(text(".drawer-notice")).toContain("Merge is still running.");
+    expect(text(".finish-refusal")).toContain("Merge is still running.");
+    expect($(".drawer-notice")).toBeNull();
+  });
+
+  it("says a refused Discard in the Finish block, whatever the error code, and clears it on the next command", async () => {
+    const fake = fakeBridge([finishable]);
+    await renderDrawer(fake.bridge, finishable.id);
+    const refusal = "Repo orders-api is not set up on this machine. Add it, then try again.";
+    fake.replyWith(async () => ({ ok: false, error: { code: "not_found", message: refusal } }));
+    await discardFromMenu();
+    await act(async () => ($$(".finish-confirm .btn").find((el) => el.textContent === "Discard") as HTMLButtonElement).click());
+    expect(text(".finish .finish-refusal")).toContain(refusal);
+    expect($(".drawer-notice")).toBeNull();
+    fake.replyWith(async () => ({ ok: true, data: null }));
+    await act(async () => button("Merge into main").click());
+    expect($(".finish-refusal")).toBeNull();
   });
 
   it("after a pull request: PR #12 open with its URL as text, and Remove worktree asks first", async () => {
@@ -3198,6 +3213,52 @@ describe("item drawer: Discard on a stopped or failed item", () => {
     await renderDrawer(fakeBridge([stoppedAsk]).bridge, stoppedAsk.id);
     expect($$(".finish-disk li").map((li) => li.textContent)).toEqual(["Worktree tokama/ask-customer-name · no changes", "Read copy payments-api · ! 2 files changed during the run · Open the folder"]);
     expect(text(".finish > .finish-text")).toBe("Why it is here The copy was read-only, and the agent changed it. It is the only record of what was written, so Tokama keeps it until you discard.");
+  });
+
+  describe("a refused finish command in the Still on disk block", () => {
+    const refuse = async (fake: ReturnType<typeof fakeBridge>, code: string, message: string) => {
+      fake.replyWith(async () => ({ ok: false, error: { code, message } }));
+      await act(async () => ask()!.click());
+      await act(async () => choice("Discard").click());
+    };
+    const NOT_SET_UP = "Repo orders-api is not set up on this machine. Add it, then try again.";
+
+    it("is said in place with the warn mark, and an engine failure with the failed mark", async () => {
+      const fake = fakeBridge([failedItem]);
+      await renderDrawer(fake.bridge, failedItem.id);
+      await refuse(fake, "not_found", NOT_SET_UP);
+      expect(text(".finish-ondisk .finish-refusal")).toBe(`! ${NOT_SET_UP}`);
+      expect($(".drawer-notice")).toBeNull();
+      await refuse(fake, "internal", "Something broke.");
+      expect(text(".finish-ondisk .finish-refusal")).toContain("Something broke.");
+      expect(text(".finish-ondisk .finish-refusal")).not.toContain("!");
+      expect($(".finish-refusal [data-tone=warn]")).toBeNull();
+    });
+
+    it("stays when the item is read again unchanged, and goes when its state or finish record changes", async () => {
+      const fake = fakeBridge([failedItem]);
+      await renderDrawer(fake.bridge, failedItem.id);
+      await refuse(fake, "not_found", NOT_SET_UP);
+      await fake.push({ ...failedItem });
+      expect(text(".finish-refusal")).toContain(NOT_SET_UP);
+      await fake.push({ ...failedItem, finish: { failed: { action: "discard", detail: "It stopped halfway." } } } as unknown as ItemRecord);
+      expect($(".finish-refusal")).toBeNull();
+      // Same finish, other state.
+      await fake.push(failedItem);
+      await refuse(fake, "not_found", NOT_SET_UP);
+      await fake.push({ ...failedItem, state: "stopped" } as ItemRecord);
+      expect($(".finish-refusal")).toBeNull();
+    });
+
+    it("goes when the drawer shows another item", async () => {
+      const fake = fakeBridge([failedItem, stoppedAsk]);
+      await renderDrawer(fake.bridge, failedItem.id);
+      await refuse(fake, "not_found", NOT_SET_UP);
+      await act(async () => root.render(<ItemDrawer bridge={fake.bridge} itemId={stoppedAsk.id} setup={setup} onClose={vi.fn()} />));
+      expect($(".finish-refusal")).toBeNull();
+      await act(async () => root.render(<ItemDrawer bridge={fake.bridge} itemId={failedItem.id} setup={setup} onClose={vi.fn()} />));
+      expect($(".finish-refusal")).toBeNull();
+    });
   });
 
   it("offers nothing for a failed item with nothing on disk, and nothing to merge or open as a PR", async () => {

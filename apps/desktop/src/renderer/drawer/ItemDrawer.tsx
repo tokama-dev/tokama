@@ -124,7 +124,13 @@ export function problem(code: string, message: string): Notice {
 }
 
 /** Codes after which the drawer's copy of the item is out of date. */
-export const REFRESH_ON = new Set(["stale_decision", "invalid_state", "not_found"]);
+/** The codes that mean the engine refused a finish command; any other code is a failure. */
+const FINISH_REFUSALS = new Set(["not_found", "invalid_state", "invalid_request"]);
+
+/** What a finish refusal was about: the item's state and finish record, compared by value. */
+const finishSeen = (item: ItemRecord | undefined): string => JSON.stringify([item?.state, item?.finish]);
+
+export const REFRESH_ON =new Set(["stale_decision", "invalid_state", "not_found"]);
 
 export interface ItemDrawerProps {
   readonly bridge: TokamaBridge;
@@ -176,6 +182,11 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     void onCheckAgain().finally(() => setCheckingAgain(false));
   };
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
+  /** The engine's words for a refused finish command, shown in the Finish block while the item is as it was when it refused. */
+  const [refusalAt, setFinishRefusal] = useState<{ readonly text: string; readonly failed: boolean; readonly seen: string } | undefined>(undefined);
+  const finishRefusal = refusalAt !== undefined && refusalAt.seen === finishSeen(item) ? refusalAt : undefined;
+  const latest = useRef(item);
+  latest.current = item;
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [tab, setTab] = useState<Tab>("Steps");
   // The flag the Diff tab is cut to; one at a time, ended by its chip, Escape or another question.
@@ -198,6 +209,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     if (!drawer.current?.contains(active)) opener.current = active;
     drawer.current?.focus();
     setNotice(undefined);
+    setFinishRefusal(undefined);
     setConfirmingStop(false);
     setBusy(false);
     setTab("Steps");
@@ -299,6 +311,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     const sentFor = currentId.current;
     setBusy(true);
     setNotice(undefined);
+    setFinishRefusal(undefined);
     const reply = await bridge.command(command).catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
     // The drawer shows another item now: this reply, its notice and its busy state are not its own.
     if (currentId.current !== sentFor) return;
@@ -306,9 +319,11 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     // The button that sent it can be gone (the Stop confirmation): keep focus in the drawer.
     if (document.activeElement === document.body || document.activeElement === null) drawer.current?.focus();
     if (reply.ok) return;
-    // A refused finish action says why in the engine's own words.
-    const refusedFinish = command.type === "finish_item" && (reply.error.code === "invalid_state" || reply.error.code === "invalid_request");
-    setNotice(refusedFinish ? { tone: "warn", text: reply.error.message } : problem(reply.error.code, reply.error.message));
+    // A refused finish action says why in the engine's own words, in the Finish block where it was asked.
+    // Only a command that never reached the engine keeps the drawer's general notice.
+    const refusedFinish = command.type === "finish_item" && reply.error.code !== BRIDGE_ERROR_CODES.notConnected && reply.error.code !== "bridge_error";
+    if (refusedFinish) setFinishRefusal({ text: reply.error.message, failed: !FINISH_REFUSALS.has(reply.error.code), seen: finishSeen(latest.current) });
+    else setNotice(problem(reply.error.code, reply.error.message));
     if (REFRESH_ON.has(reply.error.code)) refresh();
   };
 
@@ -624,6 +639,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           item={item}
           setup={setup}
           busy={busy}
+          refusal={finishRefusal === undefined ? undefined : { text: finishRefusal.text, failed: finishRefusal.failed }}
           askDiscard={discardAsks > 0 ? discardAsks : undefined}
           buttonElsewhere={full}
           onOpenCopy={openCopy}
