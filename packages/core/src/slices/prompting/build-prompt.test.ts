@@ -156,6 +156,18 @@ describe("buildPrompt: inputs per step type", () => {
     expect(itemTextSent("claude-code", "repo-and-diff")).toBe(true);
   });
 
+  it("sends the builder's points as their own named data block, scrubbed like the notes, and to a cloud summary-after-approval step none", () => {
+    const builderPoints = "HEADLINE: Fixed the title.\nPOINT: Read /work/wt/src/a.ts: Quote items may lose their count.";
+    const sent = built(base("build", { builderPoints, worktreeRoot: "/work/wt" }));
+    expect(sent.record.included.map((input) => `${input.kind}:${input.name}`)).toContain("builder-points:builder's points");
+    expect(sent.user).toContain("Quote items may lose their count.");
+    expect(sent.user).toContain("HEADLINE: Fixed the title.\nPOINT: Read ./src/a.ts:");
+    expect(sent.user).not.toContain("/work/wt");
+    expect(includedNames(base("build")).some((name) => name.startsWith("builder-points:"))).toBe(false);
+    expect(built(base("report", { approvedSummary: "Slow checkout; an index was added.", builderPoints })).user).not.toContain("Quote items may lose");
+    expect(refusal(base("build", { builderPoints: "x".repeat(PROMPT_LIMITS.builderPointsBytes + 1) })).code).toBe("too-large");
+  });
+
   it("gives a local step on a summary rule everything: nothing leaves the machine", () => {
     const local = workflow([
       { id: "investigate", agentId: "investigator", text: "Look.", connections: ["northwind-logs"] },

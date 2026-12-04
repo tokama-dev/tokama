@@ -77,6 +77,10 @@ When your reply is a plan and you change no file, judge each note against the pl
 export const REVIEWER_NOTES_RULE = `${NOTES_RULE}
 A note that is not kept is a MUST line and your verdict is VERDICT: changes. Under each note the block shows the line its author wrote; check it, do not trust it.`;
 
+/** Added to a reviewer's instructions after `REVIEWER_NOTES_RULE`, only when a data block named builder's points is sent. */
+export const BUILDER_POINTS_RULE = `
+A data block named builder's points holds the doubts the builder listed about its own change. Check each one against the diff and the code. One that is real and not fixed is a MUST line; for one you set aside, say why in one line.`;
+
 /**
  * The marks an evidence line starts with, in the order the legend and the card use. The one place
  * the words exist: the legend of both rules is written from it and `summary.ts` reads the lines

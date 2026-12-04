@@ -25,6 +25,7 @@ export const PROMPT_LIMITS = {
   diffBytes: 256 * 1024,
   flagsBytes: 32 * 1024,
   notesBytes: 32 * 1024,
+  builderPointsBytes: 8 * 1024,
   repoFileBytes: 64 * 1024,
   resultBytes: 64 * 1024,
   userBytes: 1024 * 1024,
@@ -78,6 +79,8 @@ export interface PromptInput {
    * gets only an approved summary gets no notes (see `itemTextSent`).
    */
   readonly notes?: string;
+  /** For a reviewer: the headline and POINT lines the builder wrote about its own change, word for word. Sent as its own block after the notes, under the same data rule as the item text. */
+  readonly builderPoints?: string;
   /** The output of the last failed checks, for a retry. Only its last part is kept. */
   readonly lastCheckOutput?: string;
   /** For a reviewer: the commands of the checks the reviewed tree passed, with their results. Sent where the diff is. */
@@ -124,7 +127,7 @@ export interface PromptInput {
   readonly drawMark?: () => string;
 }
 
-export type IncludedKind = "item-text" | "notes" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "previous-reply" | "approved-summary" | "your-question" | "answer";
+export type IncludedKind = "item-text" | "notes" | "builder-points" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "previous-reply" | "approved-summary" | "your-question" | "answer";
 
 export interface IncludedInput {
   readonly kind: IncludedKind;
@@ -263,6 +266,7 @@ function build(input: PromptInput): BuiltPrompt {
   } else {
     blocks.push({ kind: "item-text", name: "item text", text: text(input.itemText, "The item text") });
     if (input.notes !== undefined) blocks.push(capped({ kind: "notes", name: "your notes", text: text(input.notes, "The notes") }, PROMPT_LIMITS.notesBytes));
+    if (input.builderPoints !== undefined) blocks.push(capped({ kind: "builder-points", name: "builder's points", text: text(input.builderPoints, "The builder's points") }, PROMPT_LIMITS.builderPointsBytes));
     const repo = input.repoContext;
     if (repo?.diff !== undefined) {
       blocks.push(capped({ kind: "diff", name: "diff", text: text(repo.diff, "The diff") }, PROMPT_LIMITS.diffBytes));
