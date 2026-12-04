@@ -42,7 +42,7 @@ export interface FinishProps {
   readonly setup: Setup | undefined;
   readonly busy: boolean;
   /** The engine's words when it refused the last finish command (the command never started). */
-  readonly refusal?: string | undefined;
+  readonly refusal?: { readonly text: string; /** A failure of the engine, not a refusal. */ readonly failed: boolean } | undefined;
   readonly onFinish: (action: FinishAction) => void;
   /** Reads the setup again, e.g. after gh was installed or logged in. */
   readonly onCheckAgain?: () => void;
@@ -122,10 +122,14 @@ export function Finish({ item, setup, busy, refusal, onFinish, onCheckAgain, che
   if (view === undefined) return null;
   const refused = refusal !== undefined && (
     <p className="finish-notice-body finish-refusal" role="status">
-      <span className="mark" data-tone="warn" aria-hidden="true">
-        !
-      </span>{" "}
-      {refusal}
+      {refusal.failed ? (
+        <StatusMark status="failed" />
+      ) : (
+        <span className="mark" data-tone="warn" aria-hidden="true">
+          !
+        </span>
+      )}{" "}
+      {refusal.text}
     </p>
   );
   const branch = view.kind === "offer" ? view.branch : (item.outcome?.commits?.[0]?.branch ?? "the item branch");
