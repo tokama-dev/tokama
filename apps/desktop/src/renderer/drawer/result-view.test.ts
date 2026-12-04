@@ -554,6 +554,15 @@ describe("an item that did not finish", () => {
     expect(stopped.rows.find((row) => row.key === "checked")).toMatchObject(warn);
   });
 
+  it("names only the command, with no exit code, for the check a failed run recorded as failed", () => {
+    const refused = attempt({ result: "run_failed", checks: [{ command: "cat ok.sh | sh", passed: false, exitCode: null }], detail: "The check could not run." });
+    const left = attempt({ result: "run_failed", checks: [{ command: "sh check.sh", passed: false, exitCode: 0 }], detail: "A process this step started is still running." });
+    for (const [ran, command] of [[refused, "cat ok.sh | sh"], [left, "sh check.sh"]] as const) {
+      const view = resultView(item([{ ...build, state: "needs_you", attempts: [ran] }], { state: "needs_you" }), setup);
+      expect(view.rows.find((row) => row.key === "checked")).toMatchObject({ mark: { symbol: "✕" }, text: "0 of 1 check command passed", detail: command });
+    }
+  });
+
   it("shows no warning when a run failed after its checks passed and a retry then passed, and the item is done", () => {
     const failed = attempt({ attempt: 1, result: "run_failed", checks: [check("sh mover.sh", true)], detail: "It happened while Tokama ran its checks (sh mover.sh)." });
     const retried = attempt({ attempt: 2, result: "passed", checks: [] });

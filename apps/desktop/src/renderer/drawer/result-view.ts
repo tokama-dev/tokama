@@ -223,8 +223,10 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
     // What is counted is check commands (a test command, a lint command), not test cases.
     const counts = `${checks.passed} of ${checks.total} ${checks.total === 1 ? "check command" : "check commands"} passed`;
     if (checks.passed < checks.total) {
-      const failed = latest.flatMap(({ attempt }) => attempt.checks).find((check) => !check.passed);
-      const why = failed === undefined ? undefined : `${failed.command} ${failed.exitCode === null ? "stopped by a signal" : `exit ${failed.exitCode}`}`;
+      const owner = latest.find(({ attempt }) => attempt.checks.some((check) => !check.passed))?.attempt;
+      const failed = owner?.checks.find((check) => !check.passed);
+      // A run that failed in its checks recorded the command that could not run or left a process: its exit code says nothing true, so only the command shows.
+      const why = failed === undefined ? undefined : owner?.result === "run_failed" ? failed.command : `${failed.command} ${failed.exitCode === null ? "stopped by a signal" : `exit ${failed.exitCode}`}`;
       return { key: "checked", label, mark: MARKS.fail, text: counts, checksLink: true, ...(why !== undefined && { detail: why }) };
     }
     // The checks that decided it ran again after a failure: who ran them, and after which attempt.

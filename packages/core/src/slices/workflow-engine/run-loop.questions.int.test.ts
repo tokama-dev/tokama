@@ -172,7 +172,8 @@ describe("run loop: processes a step left running", () => {
           { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2 },
         ]),
       );
-      const [first, second] = item(id).steps[0]?.attempts ?? [];      expect(first).toMatchObject({ result: "passed", checks: [{ command: "node detach.js", passed: true }] });
+      const [first, second] = item(id).steps[0]?.attempts ?? [];
+      expect(first).toMatchObject({ result: "passed", checks: [{ command: "node detach.js", passed: true }] });
       expect(second).toMatchObject({ result: "run_failed", checks: [{ command: "node detach.js", passed: false }] });
       expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringMatching(/ It happened while Tokama ran its checks \(node detach\.js\)\.$/) });
     } finally {
