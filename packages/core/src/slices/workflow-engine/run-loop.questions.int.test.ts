@@ -354,6 +354,17 @@ describe("run loop: an agent's question", () => {
     expect(runtime.calls[0]?.request).not.toHaveProperty("resume");
   });
 
+  it("a token in an earlier note is scrubbed from the notes the resumed session gets", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), saysInSession(ASKING, "sess-2"), edits(FIXED)], { resumes: true });
+    const id = await started(runtime);
+    await reply(id, "Use lib, token=abc123def456 reads it.");
+    await reply(id, "Use tools.");
+    expect(runtime.calls).toHaveLength(3);
+    const prompt = runtime.calls[2]!.request.prompt;
+    expect(prompt).toContain("Note 1 (given at build):\nUse lib, token=<redacted> reads it.");
+    expect(prompt).not.toContain("abc123def456");
+  });
+
   it("on a CLI that cannot resume, a reply starts a new session with the question and the answer as data", SLOW, async () => {
     const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), edits(FIXED)]);
     const id = await started(runtime);

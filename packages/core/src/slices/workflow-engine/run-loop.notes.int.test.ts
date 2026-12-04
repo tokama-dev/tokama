@@ -164,7 +164,7 @@ describe("run loop: the engineer's notes", () => {
 
   it("a cloud reviewer gets the note but not the NOTE line of a step that has results from connections; a local reviewer still gets it", SLOW, async () => {
     const cloud: Record<string, Agent> = { ...agents, reviewer: { ...agent("reviewer", false), cliId: "claude-code" } };
-    const connected = { ...QUIET_CHECKED, connections: [{ connectionId: "northwind-logs", access: "query" }] };
+    const connected = { ...QUIET_CHECKED, name: "Build it", connections: [{ connectionId: "northwind-logs", access: "query" }] };
     const steps = [{ id: "plan", agentId: "architect", doneWhen: "you approve", maxAttempts: 3 }, connected, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", data: "repo-and-diff" }];
     const uses = { uses: { repos: { picked: "edit", named: [] }, connections: [{ connectionId: "northwind-logs", access: "query" }] } };
     const reviewPromptWith = async (roster: Record<string, Agent>) => {
@@ -184,10 +184,11 @@ describe("run loop: the engineer's notes", () => {
     };
     const toCloud = await reviewPromptWith(cloud);
     expect(toCloud).toContain(`Note 1 (given at plan):\n${NOTE}`);
+    expect(toCloud).not.toContain("Build it wrote");
     expect(toCloud).not.toContain("wrote: NOTE:");
     expect(toCloud).not.toContain("Order 4411");
     const toLocal = await reviewPromptWith(agents);
-    expect(toLocal).toContain("build wrote: NOTE: 1 | kept | app.txt:1 | Order 4411 is left out of the total.");
+    expect(toLocal).toContain("Build it wrote: NOTE: 1 | kept | app.txt:1 | Order 4411 is left out of the total.");
   });
 
   it("an item without notes asks for no NOTE line and is rated as before", SLOW, async () => {
