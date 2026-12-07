@@ -1,6 +1,6 @@
 import { MAX_NOTE_CHARS, type PlanChoice, type PlanSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { CARD_CHOICES, CARD_RISKS, leadingPlan, PLAN_NOTE_LIMIT, planFallback, planIsEmpty, planMarks, planNote, planView, previousPlan } from "./plan-summary.js";
+import { CARD_RISKS, leadingPlan, PLAN_NOTE_LIMIT, planFallback, planIsEmpty, planMarks, planNote, planView, previousPlan } from "./plan-summary.js";
 
 const EMPTY: PlanSummary = { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 };
 const choice = (open: string, picked: string, more: Partial<PlanChoice> = {}): PlanChoice => ({ open, picked, ...more });
@@ -48,9 +48,9 @@ describe("planView", () => {
     ]);
   });
 
-  it("cuts the card to 5 choices and 2 risks and counts the rest, with those the engine only counted", () => {
+  it("cuts to the limits given and counts the rest, with those the engine only counted", () => {
     const many = Array.from({ length: 7 }, (_, i) => choice(`Q${i}`, `A${i}`));
-    const view = planView(plan({ choices: many, moreChoices: 2, risks: ["a", "b", "c"], moreRisks: 1 }), undefined, { choices: CARD_CHOICES, risks: CARD_RISKS });
+    const view = planView(plan({ choices: many, moreChoices: 2, risks: ["a", "b", "c"], moreRisks: 1 }), undefined, { choices: 5, risks: CARD_RISKS });
     expect(view.choices.map((row) => row.id)).toEqual([0, 1, 2, 3, 4]);
     expect(view.moreChoices).toBe(4);
     expect(view.risks).toEqual(["a", "b"]);

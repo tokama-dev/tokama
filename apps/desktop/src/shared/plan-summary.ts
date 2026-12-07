@@ -4,8 +4,7 @@
 // drawn as text by the screens. Type imports only: the renderer and its tests both use this file.
 import type { PlanChoice, PlanSummary, ReachKind, Said } from "@tokama/core";
 
-/** The card shows this many choices and risks; the reader and the Output tab show all that were carried. */
-export const CARD_CHOICES = 5;
+/** The card shows this many risks; the reader and the Output tab show all that were carried. Choices are never cut from the card. */
 export const CARD_RISKS = 2;
 /** The longest note the engine takes for Request changes. */
 export const PLAN_NOTE_LIMIT = 2000;
