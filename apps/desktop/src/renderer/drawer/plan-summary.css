@@ -40,6 +40,12 @@
   min-width: 0;
 }
 
+.plan-part,
+.plan-group {
+  /* "Answer N →" and the outline scroll a part here: it stops below what the full view pins at its top (--sec-top). */
+  scroll-margin-top: var(--sec-top, 0);
+}
+
 .plan-part {
   display: flex;
   flex-direction: column;

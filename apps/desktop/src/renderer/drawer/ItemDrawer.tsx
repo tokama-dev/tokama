@@ -487,14 +487,23 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
       if (target instanceof HTMLTextAreaElement) target.focus({ preventScroll: true });
       return true;
     };
-    if (scroll()) return;
+    // The page is still laying out (the bar's height, the fonts) when the questions first show: once more, a moment later, so they stay in view.
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const done = () => {
+      again = setTimeout(scroll, 200);
+    };
     const watcher = new MutationObserver(() => {
-      if (scroll()) watcher.disconnect();
+      if (scroll()) {
+        watcher.disconnect();
+        done();
+      }
     });
-    watcher.observe(page, { childList: true, subtree: true });
+    if (scroll()) done();
+    else watcher.observe(page, { childList: true, subtree: true });
     const settle = setTimeout(() => watcher.disconnect(), 3000);
     return () => {
       clearTimeout(settle);
+      clearTimeout(again);
       watcher.disconnect();
     };
   }, [answerAsked, full]);
