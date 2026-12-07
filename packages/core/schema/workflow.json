@@ -222,7 +222,8 @@
             "enum": [
               "none",
               "summary-after-approval",
-              "repo-and-diff"
+              "repo-and-diff",
+              "results"
             ]
           },
           "sees": {

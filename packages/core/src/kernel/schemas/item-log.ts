@@ -102,6 +102,8 @@ const ItemCreatedSchema = z.strictObject({
   reads: z.array(ReadRefSchema).min(1).max(MAX_READ_REPOS).optional(),
   /** Started with "Commit by itself when the checks pass" on: `workflow` is the copy that waits for checks, not for you. Absent when off. */
   commitByItself: z.literal(true).optional(),
+  /** The item has no repo to edit: its work folder is a scratch folder of its own, not a worktree. Absent: a worktree (every log from before it was recorded). */
+  workFolder: z.literal("scratch").optional(),
   /** The workflow's steps in order. */
   steps: z.array(z.strictObject({ id: StepIdSchema })).min(1).max(20),
 });
@@ -320,10 +322,10 @@ const BranchPushedSchema = z.strictObject({ type: z.literal("branch_pushed"), re
 const PrOpenedSchema = z.strictObject({ type: z.literal("pr_opened"), repoId: RepoIdSchema, url: PullRequestUrlSchema });
 /** The code host says the item's pull request is now closed or merged, or open again; written only when the state differs from the last one recorded. */
 const PrStateChangedSchema = z.strictObject({ type: z.literal("pr_state_changed"), state: PullRequestStateSchema });
-/** The worktree and the branch are gone. */
+/** The worktree and the branch are gone; for an item with a scratch folder, that folder is gone (no repo). */
 const DiscardedSchema = z.strictObject({
   type: z.literal("discarded"),
-  repoId: RepoIdSchema,
+  repoId: RepoIdSchema.optional(),
   /** How many read copies Discard removed. */
   readCopiesRemoved: z.int().nonnegative(),
   /** The repos whose read copy is still there, because the repo is not set up or the removal failed. */
@@ -568,6 +570,8 @@ export const StoredItemSchema = z.strictObject({
   reads: z.array(ReadRefSchema).optional(),
   /** Started with "Commit by itself when the checks pass" on. */
   commitByItself: z.literal(true).optional(),
+  /** The item works in a scratch folder of its own, with no repo and no worktree; absent for an item that works in a worktree. */
+  workFolder: z.literal("scratch").optional(),
   /** The read-only copies made so far, by repo; the folder is relative to the item's own repo. */
   readCopies: z.array(z.strictObject({ repoId: RepoIdSchema, dir: RepoDirSchema })).optional(),
   /** The read copies an ended item keeps, by repo, with why; Discard clears the ones it removes. */

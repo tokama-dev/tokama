@@ -63,7 +63,7 @@ export { killLeftoverTree,posixProcessTable, type LeftoverOutcome, type ProcessI
 export { posixEngineProcesses, probeSocket, readEngineLock, type EngineLock, type EngineProcesses, type Liveness } from "./kernel/process/own-engine.js";
 // Config, workflows and the cloud rule, for the engine service's real mode.
 export { BUILTIN_AGENT_IDS, BUILTIN_AGENT_TIERS, loadAgents, type Agent, type BrokenAgent, type ConfigProblem, type LoadedAgents } from "./slices/config/index.js";
-export { builtinWorkflowVersion, loadBuiltins, lineWarning, loadWorkflows, looksLikeQuestion, offersCommitByItself, workflowWarnings, type AgentLocation, type WorkflowLoad, type WorkflowProblem } from "./slices/workflows/index.js";
+export { builtinWorkflowVersion, loadBuiltins, lineWarning, loadPersonalWorkflows, loadWorkflows, mayRunWithoutRepo, withoutRepoContent, PERSONAL_WORKFLOWS_DIR, looksLikeQuestion, offersCommitByItself, workflowWarnings, type AgentLocation, type WorkflowLoad, type WorkflowProblem } from "./slices/workflows/index.js";
 export { runsInCloud } from "./slices/prompting/index.js";
 // Git and child processes, for the engine service's run loop and its startup checks.
 export { MIN_GIT_VERSION, supportsNoLazyFetch } from "./kernel/git/index.js";
@@ -206,6 +206,8 @@ export { createGit, type Git } from "./kernel/git/index.js";
 export { ghStatus, hostedRepo, type GhStatus, type HostedRepo } from "./slices/worktrees/index.js";
 // Try checks: the engine's start-up cleanup removes the worktrees a stopped engine left.
 export { removeTrialWorktree } from "./slices/worktrees/index.js";
+// Items with no repo work in a scratch folder beside the home folder.
+export { scratchRootOf } from "./slices/worktrees/index.js";
 // repos.yaml: load it, and the changes the engine makes to it.
 export {
   addRepo,

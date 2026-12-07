@@ -212,6 +212,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     title: cut(item.title, 200) ?? "Untitled",
     text: item.text,
     repoIds: item.repoIds,
+    workFolder: item.workFolder === "scratch" ? ("scratch" as const) : ("worktree" as const),
     ...(reads !== undefined && { reads }),
     ...(item.commitByItself === true && { commitByItself: true as const }),
     // An unreadable snapshot tells nothing about what may leave the machine: say it may.
@@ -265,9 +266,10 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
   const finished = item.outcome?.kind === "no_action_needed" && item.decisions.some((d) => d.proposes === "no_change" && d.resolved?.choice === "no_action_needed");
   // A stopped or failed item has one only once Discard ran on it.
   const left = (item.outcome?.kind === "stopped" || item.outcome?.kind === "failed") && item.finish !== undefined;
-  if (worktree === undefined || (item.outcome?.kind !== "done" && !finished && !left)) return undefined;
+  // An item with no repo has no worktree: it has a finish only once Discard started on its scratch folder.
+  if (item.workFolder === "scratch" ? item.finish === undefined : worktree === undefined || (item.outcome?.kind !== "done" && !finished && !left)) return undefined;
   const stored = item.finish;
-  const hosted = worktree.pushUrl === undefined ? undefined : hostedRepo(worktree.pushUrl);
+  const hosted = worktree?.pushUrl === undefined ? undefined : hostedRepo(worktree.pushUrl);
   const failed = stored?.failed && cut(stored.failed.detail, 500);
   const detail = cut(stored?.detail, 500);
   return {
@@ -298,6 +300,8 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
  * read copies Tokama kept. Undefined for any other item, and when nothing is left.
  */
 function toOnDisk(item: StoredItem): ItemRecord["onDisk"] {
+  // An item with no repo keeps its scratch folder, with what the agent wrote there, from its end until Discard, whatever way it ended.
+  if (item.workFolder === "scratch") return item.outcome !== undefined && item.finish?.worktreeRemoved !== true ? { scratch: true, readCopies: [] } : undefined;
   if (item.outcome?.kind !== "stopped" && item.outcome?.kind !== "failed") return undefined;
   const worktree = item.worktrees[0];
   const withWorktree = worktree !== undefined && item.finish?.worktreeRemoved !== true;
