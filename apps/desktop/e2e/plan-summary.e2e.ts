@@ -156,18 +156,19 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   const full = page.locator(".expanded");
   const doc = full.locator('.ot-step[aria-label="Plan step · output"]');
   await doc.locator(".plan-parts").waitFor();
-  expect((await names(doc)).filter((name) => !name.startsWith("Changed"))).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
+  expect((await names(doc)).filter((name) => !name.startsWith("Changed"))).toEqual(["Needs your answer", "Reach"]);
+  // The plan waits for you: this is the decision view. No side column, and the risks are in the box beside Approve, not here.
+  expect(await full.locator(".ot-aside").count()).toBe(0);
+  expect(await doc.locator(".plan-risks").count()).toBe(0);
+  expect(await full.locator(".risks-box").count()).toBe(1);
   // The full plan is one closed line: parts, size and read time.
   const fold = doc.locator(".plan-fold-line");
   expect(await fold.getAttribute("aria-expanded")).toBe("false");
   expect((await fold.innerText()).replace(/\s+/g, " ")).toMatch(/^Full plan 4 parts · [\d.]+ KB · about 2 min$/);
   expect(await doc.locator(".step-output-text").count()).toBe(0);
-  // The outline lists the summary parts first.
-  expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Needs your answer", "Reach", "Risks you accept", "Full plan"]);
   await screenshot("44-output-summary");
   await fold.click();
   await expect.poll(() => doc.locator(".step-output-text").innerText()).toContain("Release the reservation in OrderService.cancel");
-  expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Needs your answer", "Reach", "Risks you accept", "Full plan", "Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks"]);
   expect(await doc.locator("a, script, img:not(.backend-mark)").count()).toBe(0);
 
   // The reader: the same summary, the plan open. "Full plan →" is on the card, so close the full view first.
@@ -179,6 +180,8 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   expect(await reader.locator(".said-short").count()).toBe(0);
   expect(await reader.locator(".plan-fold-line").getAttribute("aria-expanded")).toBe("true");
   await expect.poll(() => reader.locator(".step-output-text").innerText()).toContain("Release the reservation in OrderService.cancel");
+  // The reader keeps its "On this page" column: the summary parts first, then the plan's own headings, and the risks as a part.
+  expect(await reader.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Needs your answer", "Reach", "Risks you accept", "Full plan", "Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks", "All of this item: Steps, Output, Log →"]);
   await screenshot("45-reader-summary");
   for (const width of [900, 760]) {
     await resize(width, 1100);
