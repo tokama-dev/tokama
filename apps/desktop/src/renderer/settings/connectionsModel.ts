@@ -127,8 +127,9 @@ export function commandFields(form: FormFields, previous?: Pick<Connection, "tra
   };
 }
 
-/** A server as the engine tells servers apart: a command line by its words (extra spaces are no change), a URL by its text. */
-export const serverKey = (kind: "stdio" | "http", reach: string): string => (kind === "stdio" ? JSON.stringify(splitCommand(reach)) : reach.trim());
+/** A server as the engine tells servers apart: a command line by its words (extra spaces are no change), a URL by its text, and the set of secret names (a changed set is another server; a replaced value is not). */
+export const serverKey = (kind: "stdio" | "http", reach: string, secretNames: readonly string[] = []): string =>
+  JSON.stringify([kind === "stdio" ? splitCommand(reach) : reach.trim(), [...new Set(secretNames)].sort()]);
 
 /** The names the engine accepts for a secret (the renderer may not import core's schemas; a test holds these to them). */
 const SECRET_NAMES = {

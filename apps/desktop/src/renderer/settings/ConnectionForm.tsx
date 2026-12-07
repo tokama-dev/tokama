@@ -54,7 +54,7 @@ const TEXT = {
   otherKindSecrets: (kind: Kind) => `The secrets saved for the ${kind === "stdio" ? "command" : "URL"} are deleted from your keychain when you save.`,
   nameTheSecret: "Name the secret you typed a value for.",
   giveValue: (name: string) => `Give a value for the secret “${name}”.`,
-  serverChanges: "Saving a new command or URL clears the tool list and the ticks: another server has its own tools. Test again to list them.",
+  serverChanges: "Changing the command, URL or secrets clears the tool list and ticks: another server has its own tools. Test again to list them.",
   save: "Save",
   saveAndTest: "Save and test",
   saving: "Saving…",
@@ -132,7 +132,7 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
   const reach = reaches[kind];
   const form: FormFields = { name, kind, reach, secretNames: rows.map((row) => row.name.trim()).filter((rowName) => rowName !== ""), account };
   const savedNames = connection === undefined ? [] : secretNamesOf(connection);
-  const serverChanged = connection !== undefined && savedKind !== undefined && serverKey(savedKind, reachOf(connection)) !== serverKey(kind, reach);
+  const serverChanged = connection !== undefined && savedKind !== undefined && serverKey(savedKind, reachOf(connection), savedNames) !== serverKey(kind, reach, form.secretNames);
   const fieldsDirty =
     connection === undefined ||
     connection.name !== name.trim() ||

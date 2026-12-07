@@ -278,6 +278,17 @@ describe("a draft and a running test", () => {
     expect(link().disabled).toBe(false);
   });
 
+  it("does not pull the user back when a test ends after they chose another connection", async () => {
+    let answer: (reply: Reply) => void = () => undefined;
+    const fake = open({ list: [READY, UNTESTED] }, () => new Promise<Reply>((resolve) => (answer = resolve)));
+    await render(fake);
+    await click(link());
+    await click($$(".cx-row")[1]);
+    expect($("form")?.getAttribute("aria-label")).toBe("Tickets · Northwind");
+    await act(async () => answer({ ok: true, data: { connection: READY, gone: [] } }));
+    expect($("form")?.getAttribute("aria-label")).toBe("Tickets · Northwind");
+  });
+
   it("does not wipe a draft when an unrelated setup change comes in", async () => {
     const store = { list: [READY] };
     const fake = open(store);
@@ -310,7 +321,17 @@ describe("a draft and a running test", () => {
 });
 
 describe("an edit that changes the server", () => {
-  const warning = "Saving a new command or URL clears the tool list and the ticks";
+  const warning = "Changing the command, URL or secrets clears the tool list and ticks";
+  it("warns when a secret is added, not when only a value is replaced", async () => {
+    await render(open({ list: [READY] }));
+    await click(button("Replace"));
+    await type($$("input[type=password]")[0] as HTMLInputElement, "new-value");
+    expect(document.body.textContent).not.toContain(warning);
+    await click(button("+ Add a secret"));
+    await typeKeys("Name of the secret", "API_KEY");
+    expect(document.body.textContent).toContain(warning);
+  });
+
   it("warns before Save, not for a new name or for extra spaces in the command", async () => {
     await render(open({ list: [READY] }));
     await type($$("input").find((el) => (el as HTMLInputElement).value === READY.name) as HTMLInputElement, "Other name");

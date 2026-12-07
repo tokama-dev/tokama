@@ -57,7 +57,7 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
   // (`base` is the list it was made against), so the list, the form and the tick count agree at once.
   const [patch, setPatch] = useState<{ readonly base: unknown; readonly connection: Connection } | undefined>(undefined);
   // Counts the saves of this page: only one of them starts a form again from its record. A setup change from elsewhere does not.
-  const [revision, setRevision] = useState(0);
+  const [revisions, setRevisions] = useState<Readonly<Record<string, number>>>({});
   const addButton = useRef<HTMLButtonElement>(null);
   // The list a callback of an older render must name when it sets `patch`.
   const loaded = useRef<unknown>(undefined);
@@ -168,7 +168,7 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
           />
         ) : (
           <ConnectionForm
-            key={adding ? "new" : `${current?.id}:${revision}`}
+            key={adding ? "new" : `${current?.id}:${revisions[current?.id ?? ""] ?? 0}`}
             bridge={bridge}
             connection={adding ? undefined : current}
             takenIds={connections.map((entry) => entry.id)}
@@ -185,8 +185,9 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
             onTicked={take}
             onDone={(saved, change) => {
               setChanges((all) => ({ ...all, [saved.id]: change }));
-              setSelected(saved.id);
-              setRevision((count) => count + 1);
+              // A save that ends after the user went to another connection must not pull them back.
+              setSelected((now) => (now === undefined || now === "new" || now === saved.id ? saved.id : now));
+              setRevisions((all) => ({ ...all, [saved.id]: (all[saved.id] ?? 0) + 1 }));
               take(saved);
             }}
           />

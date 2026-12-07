@@ -69,7 +69,13 @@ describe("serverKey", () => {
   it("ignores extra spaces in a command line and in a URL, not a changed word", () => {
     expect(serverKey("stdio", "  logs-mcp   --stdio ")).toBe(serverKey("stdio", "logs-mcp --stdio"));
     expect(serverKey("stdio", "logs-mcp --stdio")).not.toBe(serverKey("stdio", "logs-mcp --http"));
-    expect(serverKey("http", " https://a.example/mcp ")).toBe("https://a.example/mcp");
+    expect(serverKey("http", " https://a.example/mcp ")).toBe(serverKey("http", "https://a.example/mcp"));
+    expect(serverKey("http", "https://a.example/mcp")).not.toBe(serverKey("http", "https://b.example/mcp"));
+  });
+  it("counts the set of secret names, not their order", () => {
+    expect(serverKey("stdio", "x", ["B", "A"])).toBe(serverKey("stdio", "x", ["A", "B", "A"]));
+    expect(serverKey("stdio", "x", ["A"])).not.toBe(serverKey("stdio", "x", ["A", "B"]));
+    expect(serverKey("stdio", "x", ["A"])).not.toBe(serverKey("stdio", "x", []));
   });
 });
 
