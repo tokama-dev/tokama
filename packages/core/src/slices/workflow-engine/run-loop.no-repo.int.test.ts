@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -244,6 +244,110 @@ describe("an item with no repo", () => {
     // Discard refuses to follow the link, and the folder it points to stays.
     expect(item(created.value.id).outcome).toBeUndefined();
     expect(await loop.finishItem(created.value.id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+  });
+
+  describe("an agent's question", () => {
+    const ASKING = "I cannot tell which service.\nHEADLINE: Need an answer.\nASK: Which service?\nOPTION: orders-api\nOPTION: checkout-web";
+    const FOUND = "Found it.\nHEADLINE: Found it.";
+
+    it.each([
+      ["agent finishes", noRepo("agent finishes")],
+      ["you approve", noRepo("you approve", ["document"])],
+      ["the findings step (agent finishes)", noRepo("agent finishes", ["findings"])],
+      ["the findings step (you approve)", noRepo("you approve", ["findings"])],
+    ])("is asked as a question with buttons on a step that is %s, and the reply runs the next call in the same folder", SLOW, async (_name, workflow) => {
+      const runtime = fakeRuntime([says(ASKING), says(FOUND)]);
+      const loop = engine(runtime);
+      const id = await start(loop, workflow);
+      expect(item(id).state).toBe("needs_you");
+      const open = openDecisions(item(id));
+      expect(open).toHaveLength(1);
+      expect(open[0]).toMatchObject({ kind: "agent_question", stepId: "look", asks: { question: "Which service?", options: ["orders-api", "checkout-web"] } });
+      expect(open[0]!.choices.map((choice) => choice.id)).toEqual(["reply", "stop"]);
+      expect(runtime.calls[0]!.request.prompt).toContain("ASK:");
+      // The question uses no attempt: this step allows one.
+      expect((await loop.resolveDecision(id, open[0]!.id, "reply", "orders-api")).ok).toBe(true);
+      await loop.settled(id);
+      expect(runtime.calls).toHaveLength(2);
+      expect(runtime.calls[1]!.request.cwd).toBe(folderOf(id));
+      expect(runtime.calls[1]!.request.prompt).toContain("orders-api");
+      expect(item(id).steps[0]!.attempts.map((attempt) => attempt.result)).toEqual(["asked", expect.stringMatching(/passed/)]);
+    });
+
+    it("ends the item as stopped when the question is left unanswered", SLOW, async () => {
+      const loop = engine(fakeRuntime([says(ASKING)]));
+      const id = await start(loop);
+      expect((await loop.resolveDecision(id, openDecisions(item(id))[0]!.id, "stop")).ok).toBe(true);
+      await loop.settled(id);
+      expect(item(id).outcome?.kind).toBe("stopped");
+    });
+  });
+
+  describe("no action needed", () => {
+    it("is not offered at the attempt limit, so every ended item can be discarded", SLOW, async () => {
+      const loop = engine(fakeRuntime([says("Draft ready.")]));
+      const id = await start(loop, noRepo("you approve", ["document"]));
+      const approval = openDecisions(item(id))[0]!;
+      expect((await loop.resolveDecision(id, approval.id, "request_changes", "Shorter.")).ok).toBe(true);
+      await loop.settled(id);
+      const limit = openDecisions(item(id))[0]!;
+      expect(limit).toMatchObject({ kind: "after_failure", stepId: "look" });
+      expect(limit.choices.map((choice) => choice.id)).toEqual(["one_more_attempt", "stop"]);
+      expect((await loop.resolveDecision(id, limit.id, "no_action_needed")).ok).toBe(false);
+      expect((await loop.resolveDecision(id, limit.id, "stop")).ok).toBe(true);
+      await loop.settled(id);
+      expect((await loop.finishItem(id, "discard")).ok).toBe(true);
+      await loop.settled(id);
+      expect(existsSync(folderOf(id))).toBe(false);
+    });
+
+    it("is still discarded when an item that ended with it is on file", SLOW, async () => {
+      const loop = engine(fakeRuntime([says("x")]));
+      const created = store.create({ workflow: noRepo(), workFolder: "scratch", title: "Look", text: "Look", repoIds: [] });
+      if (!created.ok) throw new Error(created.error.message);
+      const id = created.value.id;
+      mkdirSync(scratchRoot, { mode: 0o700 });
+      mkdirSync(folderOf(id), { mode: 0o700 });
+      store.append(id, [{ type: "item_ended", outcome: "no_action_needed", detail: "Ended: no action needed." }]);
+      expect((await loop.finishItem(id, "discard")).ok).toBe(true);
+      await loop.settled(id);
+      expect(existsSync(folderOf(id))).toBe(false);
+    });
+  });
+
+  describe("the scratch folder before each attempt", () => {
+    const twice = (): WorkflowRecord => {
+      const base = noRepo("you approve", ["document"]);
+      return WorkflowRecordSchema.parse({ ...base, steps: [{ ...base.steps[0]!, maxAttempts: 2 }] });
+    };
+
+    it("makes a folder that was deleted since the last attempt again", SLOW, async () => {
+      const runtime = fakeRuntime([says("Draft ready."), says("Shorter draft.")]);
+      const loop = engine(runtime);
+      const id = await start(loop, twice());
+      rmSync(folderOf(id), { recursive: true });
+      expect((await loop.resolveDecision(id, openDecisions(item(id))[0]!.id, "request_changes", "Shorter.")).ok).toBe(true);
+      await loop.settled(id);
+      expect(runtime.calls).toHaveLength(2);
+      expect(runtime.calls[1]!.request.cwd).toBe(folderOf(id));
+      expect(lstatSync(folderOf(id)).mode & 0o777).toBe(0o700);
+      expect(openDecisions(item(id))[0]).toMatchObject({ kind: "plan_approval" });
+    });
+
+    it("refuses a link put in its place after the first attempt, and nothing is written through it", SLOW, async () => {
+      const outside = join(root, "elsewhere");
+      mkdirSync(outside);
+      const runtime = fakeRuntime([says("Draft ready."), edits({ "leak.txt": "x" })]);
+      const loop = engine(runtime);
+      const id = await start(loop, twice());
+      rmSync(folderOf(id), { recursive: true });
+      symlinkSync(outside, folderOf(id));
+      expect((await loop.resolveDecision(id, openDecisions(item(id))[0]!.id, "request_changes", "Shorter.")).ok).toBe(true);
+      await loop.settled(id);
+      expect(runtime.calls).toHaveLength(1);
+      expect(existsSync(join(outside, "leak.txt"))).toBe(false);
+      expect(openDecisions(item(id))[0]).toMatchObject({ kind: "run_failure", detail: expect.stringContaining("Cannot make the item's scratch folder") });
+    });
   });
 
   it("an item stored before the change (no workFolder) opens as an item with a worktree", () => {

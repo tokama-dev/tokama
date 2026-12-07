@@ -1526,6 +1526,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   // ---- before an attempt: budget, limit; a reviewer's tree ---------------------------------
 
+  /** "End: no action needed" for the questions that offer it. An item with no repo gets none: its end must be followed by Discard, which the end path does not leave room for. */
+  const noAction = (ctx: Context): readonly DecisionChoice[] => (ctx.scratch === undefined ? [NO_ACTION] : []);
+
   const beforeAttempt = (ctx: Context, stepId: StepId): Next | undefined => {
     const { item, workflow } = ctx;
     const step = stepDef(workflow, stepId);
@@ -1542,7 +1545,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (followUp) return undefined;
     const limit = attemptLimit(item, storedStep(item, stepId), step.maxAttempts);
     if (countedAttempts(storedStep(item, stepId)) >= limit) {
-      append(item.id, [decision("after_failure", stepId, [ONE_MORE, NO_ACTION, STOP], `Step ${step.name} reached its limit of ${limit} attempts.`)]);
+      append(item.id, [decision("after_failure", stepId, [ONE_MORE, ...noAction(ctx), STOP], `Step ${step.name} reached its limit of ${limit} attempts.`)]);
       return WAIT;
     }
     return undefined;
@@ -1758,6 +1761,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * False when the tree cannot be read.
    */
   const changedNothing = async (ctx: Context, startTree: string | undefined): Promise<boolean> => {
+    // An item with no repo has no tree to compare: nothing is committed from its folder, so its question always counts.
+    if (ctx.scratch !== undefined) return true;
     const worktree = worktreeOf(ctx);
     if (worktree === undefined || startTree === undefined) return false;
     const staged = await stage(ctx.item.id, worktree);
@@ -1798,6 +1803,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (copyGate !== undefined) return copyGate;
       const watching = await watchRefs(item, stepId, attempt, ctx.repo!.path, worktree.branch);
       if (watching !== undefined) return watching;
+    } else {
+      // The scratch folder is made again when it was deleted since the last attempt, and a link or a file in its place is refused.
+      const made = await createScratchFolder(deps.scratchRoot!, item.id);
+      if (!made.ok) return runFailed(item, stepId, attempt, "crash", `Cannot make the item's scratch folder: ${detail(made.error.message)}`);
     }
 
     // An item that reads several repos: the call runs in the item's folder, which holds its own
@@ -2536,7 +2545,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const sendsBack = rule.action === "back" && rule.stepId !== stepId;
     // Below the limit, or before a send-back: otherwise the limit question comes next anyway.
     if (same !== undefined && (sendsBack || countedAttempts(stored) < attemptLimit(item, stored, step.maxAttempts))) {
-      append(item.id, [decision("after_failure", stepId, [RETRY, NO_ACTION, STOP], `Step ${step.name} stopped early: ${same}`)]);
+      append(item.id, [decision("after_failure", stepId, [RETRY, ...noAction(ctx), STOP], `Step ${step.name} stopped early: ${same}`)]);
       return WAIT;
     }
     switch (rule.action) {
@@ -2547,13 +2556,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         const trips = stored.sentBack ?? 0;
         if (trips >= roundTripLimit(item, stored)) {
           const text = `${step.name} sent the work back to ${stepDef(ctx.workflow, rule.stepId).name} ${trips} ${trips === 1 ? "time" : "times"}. Run one more round, or end the item.`;
-          append(item.id, [decision("after_failure", stepId, [ONE_MORE_ROUND, NO_ACTION, STOP], text)]);
+          append(item.id, [decision("after_failure", stepId, [ONE_MORE_ROUND, ...noAction(ctx), STOP], text)]);
           return WAIT;
         }
         return { kind: "back", stepId };
       }
       case "ask":
-        append(item.id, [decision("after_failure", stepId, [RETRY, NO_ACTION, STOP], `Step ${step.name} failed. Retry it, or end the item.`)]);
+        append(item.id, [decision("after_failure", stepId, [RETRY, ...noAction(ctx), STOP], `Step ${step.name} failed. Retry it, or end the item.`)]);
         return WAIT;
     }
   };
@@ -2984,6 +2993,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** Starts an item that has no repo: it works in a scratch folder of its own, made when its first step begins. */
   const startWithoutRepo = (input: StartItemInput): Result<ItemId, CommandError> => {
     const { workflow } = input;
+    if (workflow.source.kind === "repo") return failure("invalid_request", `${workflow.ref} belongs to repo ${workflow.source.repoId} and runs only there.`);
     if (!mayRunWithoutRepo(workflow)) return failure("invalid_request", `${workflow.name} needs a repo.`);
     if ((input.reads?.length ?? 0) > 0) return failure("reads_not_allowed", `${workflow.name} read no repo to start with, so it cannot read others.`);
     if (input.commitByItself === true) return failure("invalid_request", `${workflow.name} has no commit question to skip: it has no repo.`);

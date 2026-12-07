@@ -3,8 +3,9 @@
 // them and has no repo word in `start.needs`.
 import type { WorkflowRecord } from "../../kernel/schemas/index.js";
 
-/** Whether an item of the workflow may start with no repo: the workflow uses none, or its repos are optional to read. */
-export function mayRunWithoutRepo(workflow: Pick<WorkflowRecord, "uses" | "start">): boolean {
+/** Whether an item of the workflow may start with no repo: the workflow uses none, or its repos are optional to read. A repo's own workflow runs only in that repo. */
+export function mayRunWithoutRepo(workflow: Pick<WorkflowRecord, "uses" | "start" | "source">): boolean {
+  if (workflow.source.kind === "repo") return false;
   const { picked, named } = workflow.uses.repos;
   const asksForRepo = workflow.start.needs.some((need) => need === "repo" || need === "repos");
   if (asksForRepo || named.length > 0) return false;

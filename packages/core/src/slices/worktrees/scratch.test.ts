@@ -68,6 +68,15 @@ describe("a scratch folder", () => {
     expect(existsSync(join(outside, "keep.txt"))).toBe(true);
   });
 
+  it("removes nothing when the root is a link", async () => {
+    const outside = join(base, "elsewhere");
+    mkdirSync(join(outside, ID), { recursive: true });
+    writeFileSync(join(outside, ID, "keep.txt"), "keep");
+    symlinkSync(outside, root);
+    expect(await removeScratchFolder(root, ID)).toMatchObject({ ok: false, error: { reason: "link" } });
+    expect(existsSync(join(outside, ID, "keep.txt"))).toBe(true);
+  });
+
   it("is refused when a file stands in its place", async () => {
     mkdirSync(root, { mode: 0o700 });
     writeFileSync(scratchPath(root, ID), "not a folder");

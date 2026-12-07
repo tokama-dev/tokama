@@ -865,6 +865,20 @@ finish: [findings]
     expect(given).toMatchObject({ ok: false, error: { code: "invalid_request", message: "Notes uses no repo: start it with no repo." } });
     expect(runtime.requests).toHaveLength(calls);
   });
+
+  it("refuses a repo's own workflow with no repo, and does not offer it as optional", SLOW, async () => {
+    writeFileSync(join(repoPath, ".tokama", "workflows", "triage.yaml"), notes.replace("name: Notes", "name: Triage"));
+    const runtime = scripted([{ writes: {}, says: "x" }]);
+    const { client } = await engine(runtime);
+    const setup = await client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    const summary = setup.data.workflows.find((workflow) => workflow.id === "orders-api/triage");
+    expect(summary).toBeDefined();
+    expect(summary?.start.repoOptional).toBeUndefined();
+    const refused = await client.command({ type: "start_item", workflowId: "orders-api/triage", repoIds: [], text: "Look" });
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request", message: "orders-api/triage belongs to repo orders-api and runs only there." } });
+    expect(runtime.requests).toHaveLength(0);
+  });
 });
 
 describe("the tool of each step", () => {

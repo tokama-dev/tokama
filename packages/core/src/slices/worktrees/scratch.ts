@@ -61,6 +61,9 @@ export async function removeScratchFolder(root: string, itemId: ItemId): Promise
   if (!ItemIdSchema.safeParse(itemId).success) return fail("bad_id", "the item id is not valid");
   const path = scratchPath(root, itemId);
   try {
+    // A link in the place of the root would send the removal to its target.
+    const base = await lstat(root);
+    if (base.isSymbolicLink()) return fail("link", "a link stands where the scratch folder root should be, so nothing was removed");
     const info = await lstat(path);
     if (info.isSymbolicLink()) return fail("link", "a link stands where the scratch folder should be, so nothing was removed");
     if (!info.isDirectory()) return fail("not_a_folder", "a file stands where the scratch folder should be, so nothing was removed");

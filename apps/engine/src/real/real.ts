@@ -415,6 +415,7 @@ export class RealEngine {
     const [repoId, ...others] = command.repoIds;
     if (repoId === undefined) {
       // No repo: allowed only for a workflow that can run with none. Git is not needed: nothing is made in a repo.
+      if (workflow.source.kind === "repo") return fail("invalid_request", `${workflow.ref} belongs to repo ${workflow.source.repoId} and runs only there.`);
       if (!mayRunWithoutRepo(workflow)) return fail("invalid_request", `${workflow.name} needs a repo.`);
       if ((command.readRepoIds?.length ?? 0) > 0) return fail("reads_not_allowed", `${workflow.name} has no repo to start with, so it cannot read others.`);
       const agents = agentsFor(config, workflow);

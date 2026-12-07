@@ -359,7 +359,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
   const startScratchDiscard = (item: StoredItem, action: FinishAction, approver: string | undefined): Result<null, FinishError> => {
     if (action !== "discard") return fail("invalid_state", "An item with no repo has no commit: it cannot be merged or opened as a pull request.");
     const ended = item.outcome?.kind;
-    if (ended !== "done" && ended !== "stopped" && ended !== "failed") return fail("invalid_state", "Only a done, stopped or failed item can be discarded.");
+    if (ended !== "done" && ended !== "stopped" && ended !== "failed" && ended !== "no_action_needed") return fail("invalid_state", "Only a done, stopped or failed item can be discarded.");
     if (item.finish?.running !== undefined) return fail("invalid_state", `${LABEL[item.finish.running]} is still running.`);
     if (item.finish?.worktreeRemoved === true) return fail("invalid_state", "The item's scratch folder is gone already.");
     if (deps.scratchRoot === undefined) return fail("invalid_state", "This engine has no scratch folder set up.");
