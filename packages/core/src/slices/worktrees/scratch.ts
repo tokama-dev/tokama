@@ -3,7 +3,7 @@
 // agents may not read or edit inside the home folder). It is not a git repo: nothing is ever
 // committed from it. Tokama makes it at Start, keeps it until Discard, and never follows a link
 // that stands in its place.
-import { chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { chmod, lstat, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { errnoCode } from "../../kernel/errno/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
@@ -81,11 +81,10 @@ export async function scratchExists(root: string, itemId: ItemId): Promise<boole
   }
 }
 
-/** Whether the item's scratch folder holds nothing: an agent that wrote no file left it so. A folder that cannot be read counts as not empty. */
-export async function scratchIsEmpty(root: string, itemId: ItemId): Promise<boolean> {
-  try {
-    return (await readdir(scratchPath(root, itemId))).length === 0;
-  } catch {
-    return false;
-  }
+/**
+ * The folder that holds the scratch folders: the Tokama home folder with `-scratch` added. It
+ * stands beside the home folder, so the closed home folder never covers it.
+ */
+export function scratchRootOf(tokamaHome: string): string {
+  return `${tokamaHome.replace(/[\\/]+$/, "")}-scratch`;
 }

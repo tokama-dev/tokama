@@ -206,6 +206,8 @@ export { createGit, type Git } from "./kernel/git/index.js";
 export { ghStatus, hostedRepo, type GhStatus, type HostedRepo } from "./slices/worktrees/index.js";
 // Try checks: the engine's start-up cleanup removes the worktrees a stopped engine left.
 export { removeTrialWorktree } from "./slices/worktrees/index.js";
+// Items with no repo work in a scratch folder beside the home folder.
+export { scratchRootOf } from "./slices/worktrees/index.js";
 // repos.yaml: load it, and the changes the engine makes to it.
 export {
   addRepo,

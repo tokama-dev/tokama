@@ -660,7 +660,10 @@ export const ItemRecordSchema = z.strictObject({
   title: z.string().min(1).max(200),
   /** What the engineer asked for: the description or the pasted alert. */
   text: z.string().max(4000),
+  /** Empty for an item with no repo. */
   repoIds: z.array(RepoIdSchema).max(20),
+  /** Where the item's agents work: a worktree of its repo, or (an item with no repo) a scratch folder of its own that stays until Discard. */
+  workFolder: z.enum(["worktree", "scratch"]),
   /** Only on an item that reads more than its own repo: the main repo first, then the read-only ones. */
   reads: z.array(ItemReadSchema).min(2).max(1 + MAX_READ_REPOS).optional(),
   /** Started with "Commit by itself when the checks pass" on: the item commits without asking once the checks pass. Absent when off. */
@@ -738,6 +741,8 @@ export const ItemRecordSchema = z.strictObject({
    */
   onDisk: z
     .strictObject({
+      /** The item has no repo and its scratch folder, with what the agent wrote there, is still on disk. */
+      scratch: z.literal(true).optional(),
       worktree: z
         .strictObject({
           branch: z.string().min(1).max(200),

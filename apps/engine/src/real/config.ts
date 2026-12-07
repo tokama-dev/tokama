@@ -24,6 +24,7 @@ import {
   loadRepos,
   loadWorkflows,
   mayReadRepos,
+  mayRunWithoutRepo,
   offersCommitByItself,
   PERSONAL_WORKFLOWS_DIR,
   type Repo,
@@ -162,7 +163,6 @@ export function startProblem(workflow: WorkflowRecord): string | undefined {
   if (workflow.start.askBeforeCloud) {
     return `${workflow.name} asks before each cloud step, and Tokama cannot ask yet. Turn ask_before_cloud off in the workflow to run it.`;
   }
-  if (workflow.uses.repos.picked === undefined) return `${workflow.name} picks no repo, and Tokama runs items in one repo for now.`;
   return undefined;
 }
 
@@ -230,7 +230,7 @@ export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, 
       ...(step.connections.length > 0 && { uses: step.connections.map(({ connectionId, access }) => ({ connectionId, access })) }),
       ...(step.checks !== undefined && { checks: "from" in step.checks ? { from: "repo" as const } : { commands: [...step.checks.commands] } }),
     })),
-    start: { needs: [...workflow.start.needs], askBeforeCloud: workflow.start.askBeforeCloud, ...(offersCommitByItself(workflow) && { commitByItself: true as const }), ...(mayReadRepos(workflow) && { readsRepos: true as const }) },
+    start: { needs: [...workflow.start.needs], askBeforeCloud: workflow.start.askBeforeCloud, ...(offersCommitByItself(workflow) && { commitByItself: true as const }), ...(mayReadRepos(workflow) && { readsRepos: true as const }), ...(mayRunWithoutRepo(workflow) && { repoOptional: true as const }) },
     ...(workflow.setup !== undefined && { setup: workflow.setup }),
     warnings: [...(start === undefined ? [] : [start]), ...stepProblems(workflow, agents), ...stepWarnings(workflow, agents), ...warnings].map((w) => w.slice(0, 1000)).slice(0, 50),
   };
