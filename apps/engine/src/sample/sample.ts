@@ -388,7 +388,9 @@ export class SampleEngine {
       this.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() }, finish: { worktreeRemoved: true } });
       return ok(null);
     }
-    if (command.note !== undefined && command.note.trim() !== "" && command.choice !== REQUEST_CHANGES_ID) return err({ code: "invalid_request", message: "Only Request changes and a reply take a note." });
+    // The approval of a plan (no diff to review) takes the engineer's answers as a note; it is kept on the item like the engine does.
+    const approvesPlan = command.choice === APPROVE && item.decision.kind === "plan_approval" && item.decision.hasDiff !== true && item.decision.proposes === undefined;
+    if (command.note !== undefined && command.note.trim() !== "" && command.choice !== REQUEST_CHANGES_ID && !approvesPlan) return err({ code: "invalid_request", message: "Only Request changes, a reply and the approval of a plan take a note." });
     if (command.choice === REQUEST_CHANGES_ID) {
       // The step runs again with the note; the tick moves the item on from here.
       const again = this.run(withoutDecision(item), item.decision.stepIndex, "runs again with your note · ");
@@ -408,7 +410,9 @@ export class SampleEngine {
       return ok(null);
     }
     // Approved: the waiting step runs now, and the tick moves the item on from here.
-    this.put(this.run(withoutDecision(item), item.decision.stepIndex, "approved · "));
+    const answers = approvesPlan ? command.note?.trim() : undefined;
+    const approved = this.run(withoutDecision(item), item.decision.stepIndex, "approved · ");
+    this.put(answers === undefined || answers === "" ? approved : { ...approved, notes: [...(approved.notes ?? []), { number: (approved.notes?.length ?? 0) + 1, text: answers, givenAt: item.steps[item.decision.stepIndex]?.name ?? "Plan", source: "answer", answers: [] }] });
     this.live.add(item.id);
     return ok(null);
   }

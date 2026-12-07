@@ -2,9 +2,19 @@
 // and the answer to an agent's question. Every step that may edit, every step that writes a plan and
 // every reviewer is given them, and is asked for one NOTE line per note; this reads the notes and those lines back from the
 // item's log, so the prompt, the record and the risk rating all see the same notes and answers.
-import { MAX_YOUR_NOTE_CHARS, MAX_YOUR_NOTES, REPLY_ID, REQUEST_CHANGES_ID, type AiCliId, type NoteAnswer, type NoteRecord, type StepId, type StoredItem, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
+import { MAX_YOUR_NOTE_CHARS, MAX_YOUR_NOTES, REPLY_ID, REQUEST_CHANGES_ID, type AiCliId, type NoteAnswer, type NoteRecord, type StepId, type StoredDecision, type StoredItem, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { itemTextSent } from "../prompting/index.js";
+
+/** The engine's choice id for Approve. */
+export const APPROVE_ID = "approve";
+
+/**
+ * Whether Approve may carry words: the approval of a plan, which changed no file (the item record's `hasDiff` is off) and does not end the item with its answer.
+ * They are the engineer's answers to the plan's open questions, and go to the later steps as a note.
+ */
+export const approvesWithNote = (decision: Pick<StoredDecision, "kind" | "tree" | "change" | "proposes">): boolean =>
+  decision.kind === "plan_approval" && decision.proposes === undefined && (decision.tree === undefined || decision.change?.files === 0);
 
 /** A note as the engineer wrote it; `number` counts every note of the item from 1, oldest first. */
 export interface GivenNote {
@@ -21,7 +31,12 @@ export function givenNotes(item: StoredItem): GivenNote[] {
     const { resolved, stepId } = decision;
     const text = resolved?.note;
     if (resolved === undefined || stepId === undefined || text === undefined || text.trim() === "") continue;
-    const source = decision.kind === "plan_approval" && resolved.choice === REQUEST_CHANGES_ID ? "request_changes" : decision.kind === "agent_question" && resolved.choice === REPLY_ID ? "answer" : undefined;
+    const source =
+      decision.kind === "plan_approval" && resolved.choice === REQUEST_CHANGES_ID
+        ? "request_changes"
+        : (decision.kind === "agent_question" && resolved.choice === REPLY_ID) || (resolved.choice === APPROVE_ID && approvesWithNote(decision))
+          ? "answer"
+          : undefined;
     if (source !== undefined) found.push({ number: found.length + 1, text, stepId, source });
   }
   return found;

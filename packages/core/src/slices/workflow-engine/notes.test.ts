@@ -1,11 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { NoteRecord, StoredItem, WorkflowRecord } from "../../kernel/schemas/index.js";
 import { noteLinesFor, NOTES_RULE, REVIEWER_NOTES_RULE, saidOf } from "./headline.js";
-import { givenNotes, noteFacts, noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
+import { approvesWithNote, givenNotes, noteFacts, noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
 import { parseHeadline } from "./summary.js";
 
 const reply = (...lines: string[]) => ["Body of the reply.", "HEADLINE: Did the work.", "POINT: One more thing.", ...lines].join("\n");
 const read = (...lines: string[]) => parseHeadline(reply(...lines), false, undefined, true)?.notes;
+
+describe("approvesWithNote", () => {
+  it("is true for a plan that changed no file, with no tree or a tree that changes nothing", () => {
+    expect(approvesWithNote({ kind: "plan_approval" })).toBe(true);
+    expect(approvesWithNote({ kind: "plan_approval", tree: "a".repeat(40), change: { files: 0 } })).toBe(true);
+  });
+
+  it("is false for a change to review, a no-change proposal, and every other question", () => {
+    expect(approvesWithNote({ kind: "plan_approval", tree: "a".repeat(40), change: { files: 2 } })).toBe(false);
+    expect(approvesWithNote({ kind: "plan_approval", tree: "a".repeat(40) })).toBe(false);
+    expect(approvesWithNote({ kind: "plan_approval", proposes: "no_change" })).toBe(false);
+    expect(approvesWithNote({ kind: "agent_question" })).toBe(false);
+  });
+});
 
 describe("NOTE lines", () => {
   it("reads number, word, place and what from the four parts", () => {
