@@ -21,10 +21,10 @@ export const fault = (reason: ConnectorReason, message: string): ConnectorError 
 
 /** One message of a server, cleaned to plain text: control characters become spaces, then it is cut. Secrets are hidden before the cut. */
 export function plain(text: string, max: number, secrets: readonly Secret[]): string {
-  return cutText(scrubSecrets(text, secrets).replace(/[\p{Cc}\p{Zl}\p{Zp}​-‏‪-‮⁦-⁩]+/gu, " ").trim(), max);
+  return cutText(scrubSecrets(text, secrets).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim(), max);
 }
 
-const message = z.looseObject({ jsonrpc: z.literal("2.0"), id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), result: z.unknown().optional(), error: z.looseObject({ message: z.string().optional() }).optional() });
+const message =z.looseObject({ jsonrpc: z.literal("2.0"), id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), result: z.unknown().optional(), error: z.looseObject({ message: z.string().optional() }).optional() });
 export type Message = z.output<typeof message>;
 
 /** One JSON-RPC message from text, or why it is not one. */

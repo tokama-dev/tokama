@@ -43,7 +43,7 @@ async function setUp(options: { secrets?: SecretStore } = {}) {
     replies.push(reply);
     return reply;
   };
-  return { root, home, dir, secrets, logs, events, replies, client: connected.value, command: (body: Command) => command(connected.value, body) };
+  return { root, home, dir, secrets, logs, events, replies, client: connected.value, command: (body: Record<string, unknown>) => command(connected.value, body as Command) };
 }
 
 const connections = async (client: EngineClient) => {

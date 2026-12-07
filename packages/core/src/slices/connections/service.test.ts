@@ -109,7 +109,7 @@ describe("addConnection", () => {
     ["plain http to another computer", { id: "orders-db", ...http({ server: { transport: "http", url: "http://mcp.example.com/" } }) }, "https://"],
     ["a value for a name that is not listed", { id: "orders-db", secrets: { API_KEY: "a", OTHER: "b" } }, "not in the list"],
   ])("refuses %s", async (_label, change, words) => {
-    const result = await addConnection(options, { id: "orders-db", ...stdio(), ...change } as never);
+    const result = await addConnection(options, Object.assign({ id: "orders-db" }, stdio(), change) as never);
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error.message).toContain(words);
     expect(await has("orders-db", "e-api-key")).toBe(false);

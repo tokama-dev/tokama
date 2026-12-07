@@ -92,7 +92,7 @@ export async function readConnectionsFile(tokamaHome: string): Promise<Result<Co
     if (read.error.reason === "not_found") return ok({ path, text: undefined, entries: [] });
     return err([problem(`can't be read (${read.error.code ?? read.error.reason})`)]);
   }
-  const text = read.value.replace(/^﻿/, "");
+  const text = read.value.charCodeAt(0) === 0xfeff ? read.value.slice(1) : read.value;
   const parsed = parseConnections(text);
   return parsed.ok ? ok({ path, text, entries: parsed.value }) : err(parsed.error);
 }

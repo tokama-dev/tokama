@@ -146,7 +146,7 @@ function check(input: ConnectionInput): Result<Checked, ConnectionsError> {
   const extras = { ...(input.account === undefined ? {} : { account: input.account }), ...(input.localAiOnly === true ? { local_ai_only: true } : {}) };
   if (input.server.transport === "stdio") {
     const command = input.server.command.trim();
-    if (command === "" || /[\u0000-\u001f\u007f]/.test(command) || command.startsWith("-")) return invalid("The command must be a program name or path on one line, not starting with '-'.");
+    if (command === "" || /\p{Cc}/u.test(command) || command.startsWith("-")) return invalid("The command must be a program name or path on one line, not starting with '-'.");
     if (input.server.args.some((arg) => arg.includes("\0"))) return invalid("An argument must not hold a NUL character.");
     const env = input.server.env ?? {};
     for (const [envName, value] of Object.entries(env)) {

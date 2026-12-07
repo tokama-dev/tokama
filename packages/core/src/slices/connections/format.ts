@@ -88,7 +88,7 @@ export function urlProblem(text: string): string | undefined {
   return undefined;
 }
 
-const text = (max: number) => z.string().min(1).max(max).refine((value) => !/[\u0000-\u001f\u007f]/.test(value), "can't hold control characters");
+const text = (max: number) => z.string().min(1).max(max).refine((value) => !/\p{Cc}/u.test(value), "can't hold control characters");
 
 const toolSchema = z.strictObject({
   name: ToolNameSchema,

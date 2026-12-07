@@ -225,7 +225,7 @@ export function roleLine(role: string): string | undefined {
 }
 
 /** `warnings` are the workflow load's own (a line note, the last-checks note); the problems found against this machine's agents are added here. */
-export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, warnings: readonly string[], clis: readonly CliHealth[], connections: readonly { readonly id: string }[]): WorkflowSummary {
+export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, warnings: readonly string[], clis: readonly CliHealth[], connections: readonly { readonly id: string }[] = []): WorkflowSummary {
   const start = startProblem(workflow, connections);
   return {
     id: workflow.ref,
