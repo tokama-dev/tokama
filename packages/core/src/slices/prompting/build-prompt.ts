@@ -6,6 +6,7 @@ import { isAbsolute } from "node:path";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   connectionDerivedSteps,
+  INPUT_REFERENCE,
   REFERENCE_PLACEHOLDER,
   type AgentId,
   type AiCliId,
@@ -74,6 +75,12 @@ export interface PromptInput {
   /** What the engineer asked for: the item's text. */
   readonly itemText: string;
   /**
+   * The values the engineer gave for the workflow's inputs, by input id. A step gets one only
+   * where its instructions say `{{ inputs.<id> }}`, as a data block of its own, under the same
+   * data rule as the item text.
+   */
+  readonly inputs?: Readonly<Record<string, string>>;
+  /**
    * The engineer's notes on the item, word for word and numbered, for a step that edits and a
    * reviewer. Sent as its own block after the item text, under the same data rule: a step that
    * gets only an approved summary gets no notes (see `itemTextSent`).
@@ -127,7 +134,7 @@ export interface PromptInput {
   readonly drawMark?: () => string;
 }
 
-export type IncludedKind = "item-text" | "notes" | "builder-points" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "previous-reply" | "approved-summary" | "your-question" | "answer";
+export type IncludedKind = "item-text" | "input" | "notes" | "builder-points" | "result" | "diff" | "flags" | "repo-file" | "check-output" | "feedback" | "previous-reply" | "approved-summary" | "your-question" | "answer";
 
 export interface IncludedInput {
   readonly kind: IncludedKind;
@@ -216,8 +223,11 @@ const refuse = (code: PromptRefusalCode, message: string): never => {
 };
 const bytesOf = (text: string) => Buffer.byteLength(text, "utf8");
 
-/** `cutAt: "end"`: the end was cut off and the first part is sent; by default the start was cut off and the last part is sent. */
-type Block = { kind: IncludedKind; name: string; text: string; cutFromBytes?: number; cutAt?: "end" };
+/**
+ * `cutAt: "end"`: the end was cut off and the first part is sent; by default the start was cut off and the last part is sent.
+ * `note`: a fixed word of Tokama's own for the block's begin line (never untrusted text).
+ */
+type Block = { kind: IncludedKind; name: string; text: string; cutFromBytes?: number; cutAt?: "end"; note?: string };
 
 export function buildPrompt(input: PromptInput): Result<BuiltPrompt, PromptRefusal> {
   try {
@@ -327,6 +337,22 @@ function build(input: PromptInput): BuiltPrompt {
       warnings.push(`${shown} left out: this step sends only the approved summary.`);
       return undefined;
     }
+    // `inputs` is not a step id (no step may take it), so this is only ever an input of the workflow.
+    const inputId = INPUT_REFERENCE.exec(raw)?.[1];
+    if (inputId !== undefined) {
+      if (!workflow.inputs.some((declared) => declared.id === inputId)) {
+        warnings.push(`${shown} is not an input of this workflow; it was left out.`);
+        return undefined;
+      }
+      const inputName = `inputs.${inputId}`;
+      const seen = byName.get(inputName);
+      if (seen) return seen;
+      const given = input.inputs !== undefined && Object.hasOwn(input.inputs, inputId) ? input.inputs[inputId] : undefined;
+      // An input left empty is a block with no content that says so itself, so no typed text can pass for it.
+      const block = given === undefined || given === "" ? { kind: "input" as const, name: inputName, text: "", note: "(not given)" } : capped({ kind: "input", name: inputName, text: text(given, `Input ${inputName}`) }, PROMPT_LIMITS.resultBytes);
+      byName.set(inputName, block);
+      return block;
+    }
     const match = STEP_FIELD.exec(raw);
     const [id, field] = match ? [match[1]!, match[2]!] : [undefined, undefined];
     if (id !== undefined) referencedSteps.add(id);
@@ -358,7 +384,7 @@ function build(input: PromptInput): BuiltPrompt {
   const render = (block: Block): string => {
     const bytes = bytesOf(block.text);
     included.push({ kind: block.kind, name: block.name, bytes, ...(block.cutFromBytes === undefined ? {} : { cutFromBytes: block.cutFromBytes }) });
-    const note = block.cutFromBytes === undefined ? undefined : `cut to the ${block.cutAt === "end" ? "first" : "last"} ${bytes} of ${block.cutFromBytes} bytes`;
+    const note = block.note ?? (block.cutFromBytes === undefined ? undefined : `cut to the ${block.cutAt === "end" ? "first" : "last"} ${bytes} of ${block.cutFromBytes} bytes`);
     return fence(block.name, block.text, markValue, note);
   };
 

@@ -28,6 +28,7 @@ import { parseJsonLine } from "../../kernel/json-line/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   CallIdSchema,
+  checkStartInputs,
   connectionDerivedSteps,
   DecisionIdSchema,
   DIFF_LIMITS,
@@ -61,6 +62,7 @@ import {
   type FinishAction,
   type FlagKind,
   type GitChange,
+  type InputValues,
   type ItemActivity,
   type ItemEventBody,
   type ItemChange,
@@ -213,6 +215,8 @@ export interface StartItemInput {
   /** The item's repo. Absent: the item has no repo and works in a scratch folder of its own (a workflow that can run with no repo only). */
   readonly repoId?: RepoId;
   readonly text: string;
+  /** The values for the workflow's inputs, by input id, as the client sent them; checked against the workflow's inputs before the item is made. */
+  readonly inputs?: Readonly<Record<string, string>>;
   /** Default: the first line of the text. */
   readonly title?: string;
   /** The repos the item reads besides its own, each with the commit of its base branch fixed now. Only for a workflow that reads. */
@@ -1886,6 +1890,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         shell: agent.limits.shell || runtime.shellAlwaysOn === true,
         results,
         itemText: item.text,
+        ...(item.inputs !== undefined && { inputs: item.inputs }),
         ...(notesText !== undefined && { notes: notesText }),
         ...(builderPoints !== undefined && { builderPoints }),
         ...feedback,
@@ -2991,7 +2996,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /** Starts an item that has no repo: it works in a scratch folder of its own, made when its first step begins. */
-  const startWithoutRepo = (input: StartItemInput): Result<ItemId, CommandError> => {
+  const startWithoutRepo = (input: StartItemInput, inputs: InputValues | undefined): Result<ItemId, CommandError> => {
     const { workflow } = input;
     if (workflow.source.kind === "repo") return failure("invalid_request", `${workflow.ref} belongs to repo ${workflow.source.repoId} and runs only there.`);
     if (!mayRunWithoutRepo(workflow)) return failure("invalid_request", `${workflow.name} needs a repo.`);
@@ -2999,7 +3004,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (input.commitByItself === true) return failure("invalid_request", `${workflow.name} has no commit question to skip: it has no repo.`);
     if (deps.scratchRoot === undefined) return failure("invalid_state", "This engine has no scratch folder set up, so an item with no repo cannot start.");
     const workflowVersion = workflow.source.kind === "builtin" ? builtinWorkflowVersion(workflow.id) : undefined;
-    const created = store.create({ workflow: withoutRepoContent(workflow), workFolder: "scratch", ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [] });
+    const created = store.create({ workflow: withoutRepoContent(workflow), workFolder: "scratch", ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, ...(inputs !== undefined && { inputs }), repoIds: [] });
     if (!created.ok) return failure("invalid_request", created.error.message);
     void drive(created.value.id, { kind: "begin" });
     return ok(created.value.id);
@@ -3012,7 +3017,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       await ready;
       if (noCommands) return closed();
       if (input.text.trim() === "") return failure("invalid_request", "The item needs a description.");
-      if (input.repoId === undefined) return startWithoutRepo(input);
+      // The values are checked here, whoever asks: what the item keeps is what the workflow declared.
+      const inputs = checkStartInputs(input.workflow.inputs, input.inputs);
+      if (!inputs.ok) return failure("invalid_request", inputs.error);
+      if (input.repoId === undefined) return startWithoutRepo(input, inputs.value);
       const repo = deps.repo(input.repoId);
       if (repo === undefined) return failure("not_found", `No repo ${input.repoId}.`);
       const reads = input.reads ?? [];
@@ -3030,7 +3038,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         if (!who.ok && isIdentityMessage(who.error.message)) return failure("invalid_request", `${IDENTITY_UNKNOWN}, so ${input.workflow.name} could not commit. Run ${IDENTITY_FIX}, then start it again.`);
       }
       const workflowVersion = input.workflow.source.kind === "builtin" ? builtinWorkflowVersion(input.workflow.id) : undefined;
-      const created = store.create({ workflow: input.commitByItself === true ? withCommitByItself(input.workflow) : input.workflow, ...(input.commitByItself === true && { commitByItself: true }), ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
+      const created = store.create({ workflow: input.commitByItself === true ? withCommitByItself(input.workflow) : input.workflow, ...(input.commitByItself === true && { commitByItself: true }), ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, ...(inputs.value !== undefined && { inputs: inputs.value }), repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
       if (!created.ok) return failure("invalid_request", created.error.message);
       void drive(created.value.id, { kind: "begin" });
       return ok(created.value.id);

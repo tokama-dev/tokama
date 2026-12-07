@@ -423,7 +423,7 @@ export class RealEngine {
       if (steps.length > 0) return fail("invalid_request", steps.join(" "));
       const tools = toolProblems(workflow, agents, health.clis);
       if (tools.length > 0) return fail("invalid_request", tools.join(" "));
-      const started = await this.loop.startItem({ workflow, text: command.text, ...(command.options?.commitByItself === true && { commitByItself: true }) });
+      const started = await this.loop.startItem({ workflow, text: command.text, ...(command.inputs !== undefined && { inputs: command.inputs }), ...(command.options?.commitByItself === true && { commitByItself: true }) });
       return started.ok ? ok({ itemId: started.value }) : started;
     }
     if (!health.git.ok) return fail("invalid_request", health.git.message ?? "git cannot be used.");
@@ -449,7 +449,7 @@ export class RealEngine {
     if (tools.length > 0) return fail("invalid_request", tools.join(" "));
     const reads = await this.readsFor(command, workflow, repoId, agents, config, health.git.version ?? "");
     if (!reads.ok) return reads;
-    const started = await this.loop.startItem({ workflow, repoId, text: command.text, ...(reads.value.length > 0 && { reads: reads.value }), ...(command.options?.commitByItself === true && { commitByItself: true }) });
+    const started = await this.loop.startItem({ workflow, repoId, text: command.text, ...(command.inputs !== undefined && { inputs: command.inputs }), ...(reads.value.length > 0 && { reads: reads.value }), ...(command.options?.commitByItself === true && { commitByItself: true }) });
     return started.ok ? ok({ itemId: started.value }) : started;
   }
 

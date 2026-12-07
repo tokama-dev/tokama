@@ -10,6 +10,13 @@ import {
   DoneWhenSchema,
   FinishSchema,
   IconNameSchema,
+  INPUT_TYPES,
+  InputIdSchema,
+  InputLabelSchema,
+  InputOptionSchema,
+  InputTypeSchema,
+  MAX_INPUTS,
+  MAX_OPTIONS,
   RepoAccessSchema,
   RepoIdSchema,
   StartNeedSchema,
@@ -25,6 +32,14 @@ const fewEntries = (value: object) => Object.keys(value).length <= MAX_ENTRIES;
 const tooMany = `has more than ${MAX_ENTRIES} entries`;
 const connections = z.record(ConnectionIdSchema, ConnectionAccessSchema).refine(fewEntries, tooMany);
 const back = z.strictObject({ back: StepIdSchema });
+
+/** One input the workflow asks for at Start. The rules between its fields (a choice has options, the others have none) are checked with the whole file. */
+export const InputFileSchema = z.strictObject({
+  label: InputLabelSchema,
+  type: InputTypeSchema,
+  options: z.array(InputOptionSchema).max(MAX_OPTIONS).optional(),
+  required: z.boolean().optional(),
+});
 
 export const StepFileSchema = z.strictObject({
   id: StepIdSchema,
@@ -67,6 +82,10 @@ export const WorkflowFileSchema = z.strictObject({
       notify: z.boolean().optional(),
     })
     .optional(),
+  inputs: z
+    .record(InputIdSchema, InputFileSchema)
+    .refine((value) => Object.keys(value).length <= MAX_INPUTS, `has more than ${MAX_INPUTS} entries`)
+    .optional(),
   setup: z.string().min(1).max(500).optional(),
   budget: z.strictObject({ time: z.string().regex(DURATION, "must be a time such as 90m, 2h or 1h30m") }).optional(),
   steps: z.array(StepFileSchema).min(1).max(20),
@@ -88,6 +107,7 @@ export const FIELD_WORDS: Readonly<Record<string, readonly string[]>> = {
   if_failed: ["retry", "ask", "stop", "back: <step id>"],
   if_changes_requested: ["ask", "back: <step id>"],
   checks: ["from-repo", "a list of commands"],
+  type: INPUT_TYPES,
 };
 
 /** The field names allowed at a place in the file, for "did you mean" on an unknown field. */
@@ -98,6 +118,7 @@ export function knownFields(path: readonly PropertyKey[]): readonly string[] {
   if (first === "uses" && path.length === 1) return ["repos", "connections"];
   if (first === "start" && path.length === 1) return ["needs", "ask_before_cloud", "notify"];
   if (first === "budget" && path.length === 1) return ["time"];
+  if (first === "inputs" && path.length === 2) return Object.keys(InputFileSchema.shape);
   if (first === "steps" && path.length === 2) return shape(StepFileSchema);
   if (first === "steps" && path.length === 3 && third === "uses") return ["connections"];
   if (first === "steps" && path.length === 3) return ["back"];

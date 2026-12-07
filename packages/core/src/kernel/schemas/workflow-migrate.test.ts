@@ -34,7 +34,7 @@ function withoutCommands(record: Record<string, unknown>): Record<string, unknow
 describe("a stored version 1 record", () => {
   it("becomes the current version with the empty `commands` lists dropped and nothing else changed, and parses", () => {
     const stored = deepFreeze(structuredClone(fixture.record));
-    const expected = { ...withoutCommands(fixture.record), schemaVersion: WORKFLOW_SCHEMA_VERSION };
+    const expected = { ...withoutCommands(fixture.record), inputs: [], schemaVersion: WORKFLOW_SCHEMA_VERSION };
     expect(migrateWorkflowRecord(stored)).toEqual({ ok: true, value: expected });
     const parsed = parseWorkflowRecord(stored);
     expect(parsed.ok && parsed.value).toEqual(expected);
@@ -44,7 +44,23 @@ describe("a stored version 1 record", () => {
   it("a version 2 record loses the same lists", () => {
     const v2 = deepFreeze({ ...structuredClone(fixture.record), schemaVersion: 2 });
     const migrated = migrateWorkflowRecord(v2);
-    expect(migrated).toEqual({ ok: true, value: { ...withoutCommands(fixture.record), schemaVersion: 3 } });
+    expect(migrated).toEqual({ ok: true, value: { ...withoutCommands(fixture.record), inputs: [], schemaVersion: WORKFLOW_SCHEMA_VERSION } });
+  });
+
+  it("a version 3 record, stored before workflows had inputs, declares none and parses as it was", () => {
+    const v3 = deepFreeze({ ...withoutCommands(fixture.record), schemaVersion: 3 });
+    const migrated = migrateWorkflowRecord(v3);
+    expect(migrated).toEqual({ ok: true, value: { ...withoutCommands(fixture.record), inputs: [], schemaVersion: 4 } });
+    const parsed = parseWorkflowRecord(v3);
+    expect(parsed.ok && parsed.value.inputs).toEqual([]);
+    expect(v3).not.toHaveProperty("inputs");
+  });
+
+  it("a version 4 record keeps the inputs it declares", () => {
+    const declared = [{ id: "ticket", label: "Ticket id", type: "line", required: false }];
+    const current = { ...withoutCommands(fixture.record), inputs: declared, schemaVersion: WORKFLOW_SCHEMA_VERSION };
+    const parsed = parseWorkflowRecord(current);
+    expect(parsed.ok && parsed.value.inputs).toEqual(declared);
   });
 
   it("gets the finish word update-tickets as outside-changes", () => {

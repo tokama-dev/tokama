@@ -433,6 +433,17 @@ describe("agent call events", () => {
   });
 });
 
+describe("engine API messages: input values", () => {
+  it("drop a __proto__ key instead of setting a prototype", () => {
+    const text = '{"apiVersion":' + API_VERSION + ',"kind":"command","requestId":"r1","command":{"type":"start_item","workflowId":"personal/incident","repoIds":[],"text":"x","inputs":{"__proto__":"yes","ticket":"y"}}}';
+    const parsed = parseClientMessage(JSON.parse(text));
+    const inputs = parsed.ok && parsed.value.kind === "command" && parsed.value.command.type === "start_item" ? parsed.value.command.inputs : undefined;
+    expect(inputs).toEqual({ ticket: "y" });
+    expect(Object.getPrototypeOf(inputs)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+  });
+});
+
 describe("engine API messages", () => {
   const valid = [
     {
@@ -446,6 +457,19 @@ describe("engine API messages", () => {
         text: "Add retries",
         options: { askBeforeCloud: false, notify: true },
       },
+    },
+    {
+      apiVersion: API_VERSION,
+      kind: "command",
+      requestId: "r1a",
+      command: { type: "start_item", workflowId: "personal/incident", repoIds: [], text: "Checkout is slow", inputs: { environment: "prod", ticket: "NW-1042", alert: "p95 1.8s\nsecond line" } },
+    },
+    // A value over its cap reaches the engine, which refuses it by the input's label.
+    {
+      apiVersion: API_VERSION,
+      kind: "command",
+      requestId: "r1c",
+      command: { type: "start_item", workflowId: "personal/incident", repoIds: [], text: "x", inputs: { alert: "a".repeat(100_000) } },
     },
     {
       apiVersion: API_VERSION,
@@ -505,6 +529,10 @@ describe("engine API messages", () => {
     ["a blank start text", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/quick-fix", repoIds: [], text: " \n " } }],
     ["an empty list of repos to read", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: [] } }],
     ["a repo to read that is not an id", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: "x", readRepoIds: ["../x"] } }],
+    ["an input value that is not text", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "personal/incident", repoIds: [], text: "x", inputs: { alert: 5 } } }],
+    ["an input id that is not an id", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "personal/incident", repoIds: [], text: "x", inputs: { "Not An Id": "x" } } }],
+    ["more than ten input values", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "personal/incident", repoIds: [], text: "x", inputs: Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`in-${i}`, "x"])) } }],
+    ["an input value far over a frame", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "personal/incident", repoIds: [], text: "x", inputs: { alert: "a".repeat(300_000) } } }],
     ["an unknown start option", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "start_item", workflowId: "builtin/quick-fix", repoIds: [], text: "x", options: { yolo: true } } }],
     ["an empty choice", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "resolve_decision", itemId: ITEM_ID, decisionId: DECISION_ID, choice: "" } }],
     ["the removed approve_step command", { apiVersion: API_VERSION, kind: "command", requestId: "r1", command: { type: "approve_step", itemId: ITEM_ID, stepIndex: 0 } }],
@@ -953,6 +981,25 @@ describe("setup query result", () => {
     ["with another field", { ok: true, secret: "x" }, "health.secrets"],
   ])("refuses a secret store entry %s", (_label, secrets, path) => {
     expect(paths(parseQueryResult("setup", { ...setup, health: { ...setup.health, secrets } }))).toContain(path);
+  });
+
+  it("passes a workflow's inputs through, in order", () => {
+    const inputs = [
+      { id: "environment", label: "Environment", type: "choice", options: ["prod", "staging"], required: true },
+      { id: "alert", label: "Alert", type: "text", required: false },
+    ];
+    const asking = { ...setup, workflows: [{ ...setup.workflows[0], inputs }] };
+    expect(parseQueryResult("setup", asking)).toEqual({ ok: true, value: asking });
+  });
+
+  it.each([
+    ["an empty list of inputs", []],
+    ["an input with an unknown type", [{ id: "a", label: "A", type: "date", required: false }]],
+    ["a choice with one option", [{ id: "a", label: "A", type: "choice", options: ["x"], required: false }]],
+    ["options on a line", [{ id: "a", label: "A", type: "line", options: ["x", "y"], required: false }]],
+    ["an input without required", [{ id: "a", label: "A", type: "line" }]],
+  ])("refuses %s in a workflow's inputs", (_label, inputs) => {
+    expect(paths(parseQueryResult("setup", { ...setup, workflows: [{ ...setup.workflows[0], inputs }] })).some((path) => path.startsWith("workflows.0.inputs"))).toBe(true);
   });
 
   it("passes an agent's icon through", () => {

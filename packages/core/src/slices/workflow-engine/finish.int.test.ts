@@ -31,7 +31,7 @@ let git: Git;
 let store: ItemStore;
 
 const WORKFLOW = WorkflowRecordSchema.parse({
-  schemaVersion: 3,
+  schemaVersion: 4,
   ref: "orders-api/quick-fix",
   id: "quick-fix",
   source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/quick-fix.yaml" },

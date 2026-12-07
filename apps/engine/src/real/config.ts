@@ -231,6 +231,7 @@ export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, 
       ...(step.checks !== undefined && { checks: "from" in step.checks ? { from: "repo" as const } : { commands: [...step.checks.commands] } }),
     })),
     start: { needs: [...workflow.start.needs], askBeforeCloud: workflow.start.askBeforeCloud, ...(offersCommitByItself(workflow) && { commitByItself: true as const }), ...(mayReadRepos(workflow) && { readsRepos: true as const }), ...(mayRunWithoutRepo(workflow) && { repoOptional: true as const }) },
+    ...(workflow.inputs.length > 0 && { inputs: workflow.inputs.map((input) => ({ ...input, ...(input.options !== undefined && { options: [...input.options] }) })) }),
     ...(workflow.setup !== undefined && { setup: workflow.setup }),
     warnings: [...(start === undefined ? [] : [start]), ...stepProblems(workflow, agents), ...stepWarnings(workflow, agents), ...warnings].map((w) => w.slice(0, 1000)).slice(0, 50),
   };
