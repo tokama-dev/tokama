@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { checkStartInputs, InputDefSchema, InputDefsSchema, InputValuesSchema, MAX_TEXT_BYTES, type InputDef } from "./workflow-inputs.js";
+import { API_VERSION } from "./api.js";
+import { checkStartInputs, InputDefSchema, InputDefsSchema, InputValuesSchema, MAX_INPUT_REPLY_CHARS, MAX_INPUTS, MAX_TEXT_BYTES, startInputsReply as replyFor, StartInputsSchema, type InputDef, type InputValues } from "./workflow-inputs.js";
+
+// The branded input ids are not what a test writes: plain ids and values go in, as they come off the log.
+const startInputsReply = (declared: readonly { id: string; label: string; type: InputDef["type"] }[], values: Record<string, string> | undefined) => replyFor(declared as InputDef[], values as InputValues | undefined);
 
 const DECLARED = [
   { id: "environment", label: "Environment", type: "choice", options: ["prod", "staging"], required: true },
@@ -170,5 +174,50 @@ describe("the declared inputs and the kept values", () => {
     expect(InputValuesSchema.safeParse({ ticket: "" }).success).toBe(false);
     expect(InputValuesSchema.safeParse({ "Bad Id": "x" }).success).toBe(false);
     expect(InputValuesSchema.safeParse(Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`in-${i}`, "x"]))).success).toBe(false);
+  });
+});
+
+describe("startInputsReply", () => {
+  it("lists the inputs that were given in the order the workflow declares them, with label and type", () => {
+    const reply = startInputsReply(DECLARED, { alert: "p95 1.8s\nsecond line", environment: "prod" });
+    expect(reply).toEqual({
+      inputs: [
+        { id: "environment", label: "Environment", type: "choice", value: "prod", truncated: false },
+        { id: "alert", label: "Alert", type: "text", value: "p95 1.8s\nsecond line", truncated: false },
+      ],
+    });
+    expect(StartInputsSchema.safeParse(reply).success).toBe(true);
+  });
+
+  it("lists nothing for an item without values, and leaves out a value the workflow does not declare", () => {
+    expect(startInputsReply(DECLARED, undefined)).toEqual({ inputs: [] });
+    expect(startInputsReply([], { ticket: "NW-1042" })).toEqual({ inputs: [] });
+  });
+
+  it("cuts a value over the reply cap, ends it with the cut mark and says so", () => {
+    const { inputs } = startInputsReply(DECLARED, { alert: "a".repeat(MAX_INPUT_REPLY_CHARS + 1), environment: "b".repeat(MAX_INPUT_REPLY_CHARS) });
+    expect(inputs[1]).toMatchObject({ id: "alert", truncated: true });
+    expect(inputs[1]!.value).toHaveLength(MAX_INPUT_REPLY_CHARS);
+    expect(inputs[1]!.value.endsWith("…")).toBe(true);
+    // A value of exactly the cap is whole.
+    expect(inputs[0]).toMatchObject({ id: "environment", truncated: false });
+    expect(inputs[0]!.value).toHaveLength(MAX_INPUT_REPLY_CHARS);
+  });
+
+  it("keeps ten of the largest values under the 1 MiB message limit (less its margin), also when each quote, line break and control character is escaped", () => {
+    const declared = Array.from({ length: MAX_INPUTS }, (_, i) => ({ id: `in-${i}`, label: "L".repeat(60), type: "text" as const }));
+    for (const unit of ['"', "\n", String.fromCharCode(0x1b), "\\"]) {
+      const values = Object.fromEntries(declared.map(({ id }) => [id, unit.repeat(MAX_TEXT_BYTES)]));
+      const reply = startInputsReply(declared, values);
+      expect(reply.inputs.every((input) => input.truncated)).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify({ apiVersion: API_VERSION, kind: "reply", requestId: "r1", result: { ok: true, data: reply } }))).toBeLessThan(1024 * 1024 - 4096);
+    }
+  });
+
+  it("does not split a pair of surrogates at the cut", () => {
+    const { inputs } = startInputsReply([DECLARED[1]!], { ticket: "a".repeat(MAX_INPUT_REPLY_CHARS - 2) + "😀😀" });
+    expect(inputs[0]!.truncated).toBe(true);
+    expect(inputs[0]!.value.at(-2)).not.toBe("\ud83d");
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(inputs[0]!.value)).toBe(false);
   });
 });

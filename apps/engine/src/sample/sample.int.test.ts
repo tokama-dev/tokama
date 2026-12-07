@@ -218,6 +218,17 @@ describe("fake engine mode", () => {
     expect(await start({ other: "x" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
   });
 
+  it("serves the start inputs of a sample item and of an item started with some, and none for an item without", async () => {
+    const { client } = await sampleEngine();
+    const first = await client.query({ type: "item_inputs", itemId: ITEM_IDS.findingsReady });
+    expect(first).toMatchObject({ ok: true, data: { inputs: [{ id: "environment", label: "Environment", type: "choice", value: "prod", truncated: false }, { id: "ticket", value: "NW-1042" }, { id: "alert", type: "text", value: expect.stringContaining("502 on POST /payments") }] } });
+    const started = await client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: ["checkout-web"], text: "Checkout is slow", inputs: { ticket: " NW-2001 " } });
+    if (!started.ok) throw new Error(started.error.message);
+    expect(await client.query({ type: "item_inputs", itemId: started.data.itemId })).toEqual({ ok: true, data: { inputs: [{ id: "ticket", label: "Ticket id", type: "line", value: "NW-2001", truncated: false }] } });
+    expect(await client.query({ type: "item_inputs", itemId: ITEM_IDS.planApproval })).toEqual({ ok: true, data: { inputs: [] } });
+    expect(await client.query({ type: "item_inputs", itemId: "item_00000000-0000-4000-8000-000000000000" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+
   it("start_item keeps Commit by itself on the item, and refuses it for a workflow that does not offer it", async () => {
     const { client, next } = await sampleEngine();
     const on = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["checkout-web"], text: "Tidy the cart badge", options: { commitByItself: true } });

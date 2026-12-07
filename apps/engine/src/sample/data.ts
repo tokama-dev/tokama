@@ -1700,6 +1700,15 @@ const SAID_INCIDENT = {
   },
 };
 
+/** The start inputs of the sample items that were started with some, by item (see the inputs of Investigate incident). */
+export const sampleInputs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  [ITEM_IDS.findingsReady]: {
+    environment: "prod",
+    ticket: "NW-1042",
+    alert: "orders-api returns 502 on POST /payments for card orders.\nFirst seen 14:04, after the 14:02 deploy.\n\nerror rate: 31% (normal: under 1%)",
+  },
+};
+
 /** What each attempt's agent wrote last, by item and step index, oldest attempt first. */
 export const sampleOutputs: Readonly<Record<string, Readonly<Record<number, readonly string[]>>>> = {
   [ITEM_IDS.failed]: {
