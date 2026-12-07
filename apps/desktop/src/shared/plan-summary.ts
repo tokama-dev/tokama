@@ -104,7 +104,11 @@ const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The most characters of the agent's label, and of its pick, that the answers note quotes. */
 const ANSWER_QUOTE_LIMIT = 80;
-/** Cuts to `max` characters (whole code points), ending with … when cut. */
+/**
+ * Cuts to `max` characters (whole code points), ending with … when cut. This file cannot import
+ * core values, so it keeps its own cut; it counts code points, unlike core's cutText (UTF-16
+ * units, cut between graphemes).
+ */
 const cut = (text: string, max: number): string => {
   const chars = [...text];
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
