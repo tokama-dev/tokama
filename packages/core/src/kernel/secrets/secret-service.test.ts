@@ -21,6 +21,8 @@ chmodSync(join(dir, "secret-tool"), 0o755);
 const TOOL = join(dir, "secret-tool");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+const argvOf = (request: RunRequest): readonly string[] => ("argv" in request.command ? request.command.argv : []);
+
 interface Script {
   readonly exitCode?: number | null;
   readonly stdout?: readonly string[];
@@ -35,7 +37,7 @@ function scripted(whole: Script = {}) {
   const runner: ProcessRunner = {
     run(request) {
       requests.push(request);
-      const script = request.command.argv[1] === "search" && whole.search !== undefined ? whole.search : whole;
+      const script = argvOf(request)[1] === "search" && whole.search !== undefined ? whole.search : whole;
       script.stdout?.forEach((line) => request.stdout?.onLine?.(line));
       script.stderr?.forEach((line) => request.stderr?.onLine?.(line));
       const exitCode = script.exitCode === undefined ? 0 : script.exitCode;
@@ -129,10 +131,10 @@ describe("Secret Service store: talking to secret-tool", () => {
     expect(!got.ok && got.error).toEqual({ code: "unavailable", message: "The keyring is locked and was not unlocked" });
     const has = await locked.store.has(ref);
     expect(!has.ok && has.error.code).toBe("unavailable");
-    const searches = locked.requests.filter((request) => request.command.argv[1] === "search");
+    const searches = locked.requests.filter((request) => argvOf(request)[1] === "search");
     expect(searches).toHaveLength(2);
-    expect(searches[0]?.command.argv).toEqual([TOOL, "search", "service", "dev.tokama.connection", "account", "postgres-prod.password"]);
-    expect(searches.every((request) => !request.command.argv.includes("--unlock") && request.stdin === undefined)).toBe(true);
+    expect(searches[0]?.command).toEqual({ argv: [TOOL, "search", "service", "dev.tokama.connection", "account", "postgres-prod.password"] });
+    expect(searches.every((request) => !argvOf(request).includes("--unlock") && request.stdin === undefined)).toBe(true);
     expect(JSON.stringify(got) + JSON.stringify(has)).not.toContain(ENCODED);
 
     // No output from `search`: the item is really missing.
@@ -147,7 +149,7 @@ describe("Secret Service store: talking to secret-tool", () => {
       const { store, requests } = storeFor(script);
       await store.get(ref);
       await store.has(ref);
-      expect(requests.some((request) => request.command.argv[1] === "search")).toBe(false);
+      expect(requests.some((request) => argvOf(request)[1] === "search")).toBe(false);
     }
   });
 
