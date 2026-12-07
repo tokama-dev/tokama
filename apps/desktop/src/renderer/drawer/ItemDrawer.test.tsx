@@ -2194,6 +2194,63 @@ describe("ItemDrawer full view", () => {
     expect(onCollapse).toHaveBeenCalledTimes(1);
   });
 
+  describe("a plan that waits, with the lines it wrote", () => {
+    const said = { source: "headline", headline: "Cache it.", points: [], morePoints: 0, bodyBytes: 10, plan: { choices: [{ open: "Source", picked: "Open-Meteo", unsure: true }], moreChoices: 0, reach: [], risks: ["A stale forecast."], moreRisks: 0 } };
+    const withLines = (item: ItemRecord): ItemRecord => ({ ...item, steps: [{ ...item.steps[0]!, attempts: [{ attempt: 1, result: "passed", checks: [], said }], state: "needs_you" }, ...item.steps.slice(1)] }) as unknown as ItemRecord;
+    const type = (field: HTMLTextAreaElement, value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+    it("keeps the changes typed in the full view when the view collapses: the drawer's card shows them, and Approve stays hidden", async () => {
+      const waiting = withLines(plan);
+      const { bridge } = bridgeFor([waiting]);
+      await show(bridge, waiting.id, full());
+      await click(tab("Output"));
+      await click($$(".plan-change")[0]);
+      await type($("textarea.plan-edit") as HTMLTextAreaElement, "Use the national service");
+      expect($(".ex-decision .plan-form")).not.toBeNull();
+      // Collapse to the drawer (a mouse click on the button is not held back by the change).
+      await show(bridge, waiting.id, {});
+      expect($(".drawer .plan-form")).not.toBeNull();
+      expect(button("Approve")).toBeUndefined();
+      expect(($("textarea.plan-edit") as HTMLTextAreaElement).value).toBe("Use the national service");
+      // Escape in the card's field only keeps the drawer open on what was typed.
+      const onClose = vi.fn();
+      await show(bridge, waiting.id, { onClose });
+      $("textarea.plan-edit")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(onClose).not.toHaveBeenCalled();
+      // Open again: the same change is still in the bar.
+      await show(bridge, waiting.id, full());
+      expect($(".ex-decision .plan-form")).not.toBeNull();
+    });
+
+    it("Escape from a tab or a header button does not undo the changes", async () => {
+      const waiting = withLines(plan);
+      const { bridge } = bridgeFor([waiting]);
+      await show(bridge, waiting.id, full());
+      await click(tab("Output"));
+      await click($$(".plan-change")[0]);
+      await type($("textarea.plan-edit") as HTMLTextAreaElement, "Use the national service");
+      const steps = tab("Steps") as HTMLElement;
+      steps.focus();
+      steps.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect($(".ex-decision .plan-form")).not.toBeNull();
+      expect(($("textarea.plan-edit") as HTMLTextAreaElement).value).toBe("Use the national service");
+    });
+
+    it("a plan approval with a diff to review keeps its risks part and its outline: the box is for the plan you decide on", async () => {
+      const diffed = withLines({ ...plan, decision: { ...plan.decision!, hasDiff: true } } as ItemRecord);
+      const { bridge } = bridgeFor([diffed]);
+      await show(bridge, diffed.id, full());
+      await click(tab("Output"));
+      expect($(".ot-aside")).not.toBeNull();
+      expect($$(".plan-risks")).toHaveLength(1);
+      expect($(".risks-box")).toBeNull();
+    });
+  });
+
   it("opens the full view on the tab the drawer has open, and Output shows it as a document with an outline and its agent", async () => {
     const { bridge } = bridgeFor([plan]);
     const onExpand = vi.fn();

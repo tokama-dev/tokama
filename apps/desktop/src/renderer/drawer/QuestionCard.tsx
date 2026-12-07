@@ -36,8 +36,8 @@ export interface QuestionCardProps {
   readonly children?: ReactNode;
   /** "Answer 1 →" on a card that is not the place to answer: opens the full view, where the reply box takes focus. Without it there is no such button. */
   readonly onAnswer?: (() => void) | undefined;
-  /** Names the item in the accessible name of "Answer 1 →", and keeps its pulse to the item's first arrival. */
-  readonly context?: { readonly title: string; readonly itemId: string } | undefined;
+  /** Names the item in the accessible name of "Answer 1 →", and keeps its pulse to the question's first arrival. */
+  readonly context?: { readonly title: string; readonly pulseKey: string } | undefined;
 }
 
 export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, compact = false, primary = true, children, onAnswer, context }: QuestionCardProps) {
@@ -79,7 +79,7 @@ export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, co
       {children}
       {onAnswer !== undefined && (
         <div className="choices">
-          <AnswerButton count={1} {...(context !== undefined && { context: context.title, itemId: context.itemId })} onClick={onAnswer} />
+          <AnswerButton count={1} {...(context !== undefined && { context: context.title, pulseKey: context.pulseKey })} onClick={onAnswer} />
         </div>
       )}
       {view.options.length > 0 && (

@@ -12,7 +12,7 @@ import { ChevronIcon } from "../ui/icons.js";
 import { Pill } from "../ui/Pill.js";
 import { unsureCount } from "./answer-view.js";
 import { DecisionChoices } from "./DecisionChoices.js";
-import { PlanChangeForm, usePlanChanges } from "./plan-changes.js";
+import { type PlanChanges, PlanChangeForm, usePlanChanges } from "./plan-changes.js";
 
 const TEXT = {
   choices: "Choices made for you",
@@ -453,8 +453,10 @@ export interface PlanCardProps {
   readonly primary?: boolean;
   /** "Answer N →" for the plan's Unsure choices: opens the full view with the questions. Without it the card has no such button. */
   readonly onAnswer?: (() => void) | undefined;
-  /** The item's id: "Answer N →" pulses on the item's first arrival only. */
-  readonly itemId?: string | undefined;
+  /** The question: "Answer N →" pulses on its first arrival only. */
+  readonly pulseKey?: string | undefined;
+  /** The changes kept above the card (the drawer and the full view share one set, so collapsing never hides a change). Without it the card keeps its own. */
+  readonly changes?: PlanChanges | undefined;
   /** "Full plan →": the plan's document; without it there is no link. */
   readonly onRead: (() => void) | undefined;
   /** The "Full plan →" button, for the page that returns focus to it when the reader it opened closes. */
@@ -470,7 +472,7 @@ export interface PlanCardProps {
  * a change is never lost by approving. The card is keyed by its question, so what you typed goes
  * with the question it was typed for.
  */
-export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, itemId, onRead, fullRef, onChoose, children }: PlanCardProps) {
+export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, pulseKey, changes: shared, onRead, fullRef, onChoose, children }: PlanCardProps) {
   const who = agent ?? "The agent";
   // Every carried choice: one the agent is unsure about is never cut from the card.
   const view = planView(plan, previous, { choices: plan.choices.length, risks: CARD_RISKS });
@@ -479,7 +481,8 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
   const named = (label: string) => (context === undefined ? undefined : `${label}: ${context}`);
   const root = useRef<HTMLDivElement>(null);
   // Escape in this card undoes the change before the drawer or the full view handles it (see usePlanChanges).
-  const changes = usePlanChanges(plan, busy, context, decision.id, root);
+  const own = usePlanChanges(plan, busy, context, decision.id, root);
+  const changes = shared ?? own;
   const { edit } = changes;
   const link =
     onRead === undefined ? undefined : (
@@ -495,7 +498,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
       {changes.changing ? (
         <PlanChangeForm changes={changes} agent={who} decision={decision} busy={busy} run={run} context={context} onChoose={onChoose} />
       ) : (
-        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} {...(itemId !== undefined && { itemId })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={changes.openForm} onChoose={onChoose} />
+        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} {...(pulseKey !== undefined && { pulseKey })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={changes.openForm} onChoose={onChoose} />
       )}
     </div>
   );

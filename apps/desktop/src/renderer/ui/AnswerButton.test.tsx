@@ -45,22 +45,31 @@ describe("AnswerButton", () => {
 
   it("pulses on the first arrival of its item only: a later mount (back from the full view, another page) is still", () => {
     forgetPulses();
-    const draw = () => act(() => root.render(<AnswerButton count={2} itemId="item_a" onClick={() => undefined} />));
+    const draw = () => act(() => root.render(<AnswerButton count={2} pulseKey="item_a" onClick={() => undefined} />));
     draw();
     expect(container.querySelector("button")?.getAttribute("data-ring")).toBe("once");
     act(() => root.render(<span />));
     draw();
     expect(container.querySelector("button")?.hasAttribute("data-ring")).toBe(false);
-    // Another item pulses on its own arrival.
+    // Another question (another item, or a new question of the same item) pulses on its own arrival.
     act(() => root.render(<span />));
-    act(() => root.render(<AnswerButton count={2} itemId="item_b" onClick={() => undefined} />));
+    act(() => root.render(<AnswerButton count={2} pulseKey="item_b" onClick={() => undefined} />));
+    expect(container.querySelector("button")?.getAttribute("data-ring")).toBe("once");
+  });
+
+  it("a new question of the same item pulses again", () => {
+    forgetPulses();
+    const draw = (key: string) => act(() => root.render(<AnswerButton count={1} pulseKey={key} onClick={() => undefined} />));
+    draw("item_d decision_1");
+    act(() => root.render(<span />));
+    draw("item_d decision_2");
     expect(container.querySelector("button")?.getAttribute("data-ring")).toBe("once");
   });
 
   it("a count that comes and goes on a mounted button keeps its pulse for the item's first showing", () => {
     forgetPulses();
-    act(() => root.render(<AnswerButton count={0} itemId="item_c" onClick={() => undefined} />));
-    act(() => root.render(<AnswerButton count={1} itemId="item_c" onClick={() => undefined} />));
+    act(() => root.render(<AnswerButton count={0} pulseKey="item_c" onClick={() => undefined} />));
+    act(() => root.render(<AnswerButton count={1} pulseKey="item_c" onClick={() => undefined} />));
     expect(container.querySelector("button")?.getAttribute("data-ring")).toBe("once");
   });
 

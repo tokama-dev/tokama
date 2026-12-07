@@ -21,6 +21,9 @@ const TEXT = {
   hint: (agent: string) => `${agent} plans again with this note. You are asked “Build it this way?” again before anything is built.`,
 } as const;
 
+/** The places where changes are made and sent. Escape undoes them only from focus in one of these. */
+const CHANGE_AREA = ".plan-card, .ex-decision, .plan-parts";
+
 export interface PlanChanges {
   /** The form is open, or a row is being changed, or a free note is typed: the card shows the form in place of its buttons. */
   readonly changing: boolean;
@@ -78,10 +81,12 @@ export function usePlanChanges(plan: PlanSummary | undefined, busy: boolean, con
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
-      const card = target?.closest(".plan-card") ?? null;
-      const mine = target !== null && scope.current?.contains(target) === true && (card === null || card === scope.current || scope.current.contains(card));
-      // Focus in another card is that card's business. Focus in no card (plain text, the drawer itself) must not close the drawer on typed changes.
-      if (card !== null && !mine) return;
+      // Where the changes are made and sent: a plan card, the full view's bar, the plan's parts.
+      const area = target?.closest(CHANGE_AREA) ?? null;
+      const mine = area !== null && scope.current?.contains(area) === true;
+      // Focus in another card is that card's business.
+      if (area !== null && !mine) return;
+      // Focus anywhere else (a tab, a header button, plain text) must not close the view on typed changes, and must not drop them.
       event.preventDefault();
       if (mine && !inTextField(event.target)) undoAll();
     };

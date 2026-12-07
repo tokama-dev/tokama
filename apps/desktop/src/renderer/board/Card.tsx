@@ -6,7 +6,7 @@
 import type { AgentSummary, ItemRecord } from "@tokama/core";
 import { PRIVACY } from "../drawer/describe.js";
 import { prLine } from "../drawer/finish-view.js";
-import { openQuestions } from "../drawer/answer-view.js";
+import { openQuestions, questionKey } from "../drawer/answer-view.js";
 import { cardStatus, rowAgent } from "../model.js";
 import { AnswerButton } from "../ui/AnswerButton.js";
 import { Button } from "../ui/Button.js";
@@ -39,7 +39,7 @@ export function Card({ item, agents, selected, onSelect, now, onOpenFull }: Card
   return (
     <div className="card-wrap">
       {card}
-      {questions > 0 && <AnswerButton size="sm" className="card-answer" count={questions} context={item.title} itemId={item.id} onClick={() => onOpenFull(item.id, true)} />}
+      {questions > 0 && <AnswerButton size="sm" className="card-answer" count={questions} context={item.title} pulseKey={questionKey(item)} onClick={() => onOpenFull(item.id, true)} />}
     </div>
   );
 }

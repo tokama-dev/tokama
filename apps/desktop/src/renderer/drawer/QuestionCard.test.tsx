@@ -174,7 +174,7 @@ describe("QuestionCard", () => {
 
   it("with onAnswer the card leads with Answer 1, and Send is outlined", () => {
     const onAnswer = vi.fn();
-    show({ compact: true, onAnswer, context: { title: "Fix the parser", itemId: "item_q1" } });
+    show({ compact: true, onAnswer, context: { title: "Fix the parser", pulseKey: "item_q1 decision_1" } });
     const answer = $(".answer-btn") as HTMLButtonElement;
     expect(answer.textContent).toBe("Answer 1→");
     expect(answer.getAttribute("aria-label")).toBe("Answer 1: Fix the parser");

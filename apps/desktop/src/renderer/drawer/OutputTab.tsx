@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { leadingPlan, planView, previousPlan } from "../../shared/plan-summary.js";
 import { pointCount, reviewView, verdictOf } from "../../shared/said-summary.js";
+import { waitingPlan } from "./answer-view.js";
 import { usePlanChangesContext } from "./plan-changes.js";
 import { FullPlan, PlanHeadline, PlanParts } from "./PlanSummary.js";
 import { ReviewSummary } from "./SaidNotes.js";
@@ -221,7 +222,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
   const said = step.doneWhen === "reviewer approves" ? undefined : step.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
   const plan = full ? leadingPlan(said) : undefined;
   // The plan waiting for your approval shows what needs you and folds the rest; one you already answered stays a record.
-  const waiting = item.state === "needs_you" && item.decision?.kind === "plan_approval" && item.decision.stepIndex === index && step.attempts?.at(-1)?.attempt === attempt;
+  const waiting = waitingPlan(item) !== undefined && item.decision?.stepIndex === index && step.attempts?.at(-1)?.attempt === attempt;
   // The full view of a plan that waits for you is where you decide: no side column, the risks sit beside Approve in the bar, and "Change…" is on every choice.
   const deciding = full && waiting && plan !== undefined && !reader;
   const changes = usePlanChangesContext();

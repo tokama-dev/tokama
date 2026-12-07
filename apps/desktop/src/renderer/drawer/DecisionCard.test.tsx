@@ -42,6 +42,7 @@ const said = (more: Partial<Said>): Said => ({ source: "headline", headline: "Ca
 const item = (attempts: { attempt: number; said: Said }[]) =>
   ({
     id: "item_1a2b3c4d-0095-4a1b-8c1d-000000000095",
+    state: "needs_you",
     steps: [{ name: "Plan", stage: "working", state: "needs_you", agentId: "architect", data: "none", attempts: attempts.map((a) => ({ ...a, result: "passed", checks: [] })) }],
     decision: DECISION,
   }) as unknown as ItemRecord;

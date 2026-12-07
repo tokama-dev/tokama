@@ -632,12 +632,12 @@ describe("the Needs you page", () => {
       await fake.pushItem({ ...planWaiting, state: "running", decision: undefined } as unknown as ItemRecord);
       await escape();
       await wait(10);
-      const composer = $(".np-text") as HTMLElement;
-      composer.focus();
+      // The focus is on the page: that is the case where a kept request would claim it later.
+      expect(document.activeElement).toBe(document.body);
       await fake.pushItem({ ...planWaiting, decision: { ...planWaiting.decision!, id: "decision_aaaaaaaa-0000-4000-8000-0000000000e7" } } as unknown as ItemRecord);
       await wait(10);
       expect($(".nr-title")).not.toBeNull();
-      expect(document.activeElement).toBe(composer);
+      expect(document.activeElement).toBe(document.body);
     });
   });
 

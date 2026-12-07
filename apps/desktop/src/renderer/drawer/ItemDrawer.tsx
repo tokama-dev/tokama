@@ -507,7 +507,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
       watcher.disconnect();
     };
   }, [answerAsked, full]);
-  // The full view decides in one place: "Change…" on the choices of the Output tab and "Change the plan…" of the bar are one set of changes.
+  // One set of changes for the drawer's plan card, the full view's bar and the choices of its Output tab: collapsing or opening the view never hides a change.
   const waiting = item === undefined ? undefined : waitingPlan(item);
   const changes = usePlanChanges(waiting, busy, item?.title, item?.decision?.id, drawer);
   // A question that waits: the card above the tabs.
@@ -615,7 +615,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   );
 
   return (
-    <PlanChangesContext.Provider value={full && waiting !== undefined ? changes : undefined}>
+    <PlanChangesContext.Provider value={waiting !== undefined ? changes : undefined}>
     <section
       className={full ? "expanded" : "drawer"}
       role={full ? "main" : "complementary"}

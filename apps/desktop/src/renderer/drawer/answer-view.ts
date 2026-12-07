@@ -7,7 +7,13 @@ import { leadingPlan } from "../../shared/plan-summary.js";
 /** The choices of a plan that the agent said it was unsure about. */
 export const unsureCount = (plan: PlanSummary): number => plan.choices.filter((choice) => choice.unsure === true).length;
 
-/** The plan a waiting plan approval asks about (the latest attempt's choices, reach and risks); undefined for any other item. */
+/** The question an item asks now: its item and its decision. A new question of the same item is a new card. */
+export const questionKey = (item: Pick<ItemRecord, "id" | "decision">): string => `${item.id} ${item.decision?.id ?? ""}`;
+
+/**
+ * The plan you decide on: a waiting plan approval with no diff to review, and the choices, reach and risks its latest
+ * attempt wrote. The full view's bar, its Output tab and its changes all ask this one question.
+ */
 export function waitingPlan(item: Pick<ItemRecord, "state" | "decision" | "steps">): PlanSummary | undefined {
   const decision = item.decision;
   if (item.state !== "needs_you" || decision?.kind !== "plan_approval" || decision.proposes === "no_change" || decision.hasDiff === true) return undefined;

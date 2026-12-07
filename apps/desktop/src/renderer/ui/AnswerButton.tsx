@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "./Button.js";
 
-/** The items whose button has pulsed in this session: a return from the full view, a page switch or a regroup does not pulse again. */
+/** The questions whose button has pulsed in this session: a return from the full view, a page switch or a regroup does not pulse again; a new question of the item does. */
 const pulsed = new Set<string>();
 
 /** For tests: forgets the items that pulsed. */
@@ -17,20 +17,20 @@ export interface AnswerButtonProps {
   readonly count: number;
   /** Names the item in the accessible name, where several items share a page. */
   readonly context?: string | undefined;
-  /** The item's id: its button pulses on the first mount only. Without it the button pulses on each mount. */
-  readonly itemId?: string | undefined;
+  /** The question it answers (the item and its decision): the button pulses on the first mount for it only. Without it the button pulses on each mount. */
+  readonly pulseKey?: string | undefined;
   readonly className?: string | undefined;
   /** "sm" inside a list row or a card; a bar uses the default. */
   readonly size?: "sm" | undefined;
   readonly onClick: () => void;
 }
 
-export function AnswerButton({ count, context, itemId, className, size, onClick }: AnswerButtonProps) {
+export function AnswerButton({ count, context, pulseKey, className, size, onClick }: AnswerButtonProps) {
   // Decided on the first render; it is remembered once the button is on screen (a double render must not decide twice).
-  const [ring] = useState(() => itemId === undefined || !pulsed.has(itemId));
+  const [ring] = useState(() => pulseKey === undefined || !pulsed.has(pulseKey));
   useEffect(() => {
-    if (itemId !== undefined && count > 0) pulsed.add(itemId);
-  }, [itemId, count]);
+    if (pulseKey !== undefined && count > 0) pulsed.add(pulseKey);
+  }, [pulseKey, count]);
   if (count <= 0) return null;
   const label = `Answer ${count}`;
   return (

@@ -6,9 +6,9 @@ import { saidOf } from "../../shared/item-said.js";
 import { leadingFindings } from "../../shared/said-summary.js";
 import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
-import { leadingPlan, planFallback, planIsEmpty, planView, previousPlan } from "../../shared/plan-summary.js";
+import { planFallback, planIsEmpty, planView, previousPlan } from "../../shared/plan-summary.js";
 import { AnswerButton } from "../ui/AnswerButton.js";
-import { openQuestions } from "./answer-view.js";
+import { openQuestions, questionKey, waitingPlan } from "./answer-view.js";
 import { DecisionChoices } from "./DecisionChoices.js";
 import { nextRunLine, runLine, stepAgent } from "./describe.js";
 import { FindingsBody, FollowUpForm } from "./FindingsEnd.js";
@@ -100,7 +100,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   const planLines = planNotesOf?.flatMap((one) => one.lines) ?? [];
   // The full view's bar: a plan that wrote its lines leads on the Output tab with its headline, so the bar neither repeats the
   // headline nor lists the risks: they sit in a box beside Approve.
-  const barPlan = full && decision?.kind === "plan_approval" && decision.hasDiff !== true ? leadingPlan(asking) : undefined;
+  const barPlan = full ? waitingPlan(item) : undefined;
   const questions = full && barPlan !== undefined && onAnswer !== undefined ? openQuestions(item) : 0;
   // The choices changed in the document (the Output tab) are sent from this bar.
   const changes = usePlanChangesContext();
@@ -143,6 +143,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
           {plan !== undefined && said !== undefined && latest !== undefined ? (
             <PlanCard
               key={decision.id}
+              {...(changes !== undefined && { changes })}
               said={said}
               plan={plan}
               previous={previousPlan(step?.attempts, latest.attempt)}
@@ -208,7 +209,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                   agent={agent}
                   run={nextRunLine(step)}
                   primary={questions === 0}
-                  lead={questions > 0 && onAnswer !== undefined ? <AnswerButton count={questions} itemId={item.id} onClick={onAnswer} /> : undefined}
+                  lead={questions > 0 && onAnswer !== undefined ? <AnswerButton count={questions} pulseKey={questionKey(item)} onClick={onAnswer} /> : undefined}
                   risks={barPlan === undefined ? undefined : <RisksBox view={planView(barPlan, undefined)} agent={agent} />}
                   {...(barPlan !== undefined && changes !== undefined && { onRequestChanges: changes.openForm })}
                   onChoose={(choice, note) => onChoose(decision, choice, note)}

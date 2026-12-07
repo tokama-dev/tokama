@@ -12,7 +12,7 @@ import { workingAgent } from "../agent/agent-info.js";
 import { formatDuration } from "../format/duration.js";
 import { useNow } from "../useNow.js";
 import { stepAgent, workflowOf } from "../drawer/describe.js";
-import { openQuestions } from "../drawer/answer-view.js";
+import { openQuestions, questionKey } from "../drawer/answer-view.js";
 import { finishNote } from "../drawer/finish-view.js";
 import { askOf, type GroupKey, type ItemGroup, listEntries, rowLine, rowMark, stoppedTimeOf, timeOf } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
@@ -290,7 +290,7 @@ function Row({ item, kept, setup, now, selected, onSelect, onOpenFull, onFinish,
         )}
         <RowTime item={item} now={now} kept={kept} />
       </Button>
-      {questions > 0 && <AnswerButton size="sm" className="pl-answer" count={questions} context={item.title} itemId={item.id} onClick={() => onOpenFull?.(item.id, true)} />}
+      {questions > 0 && <AnswerButton size="sm" className="pl-answer" count={questions} context={item.title} pulseKey={questionKey(item)} onClick={() => onOpenFull?.(item.id, true)} />}
       {info !== undefined && <AgentBadge info={info} stepName={line?.stepName} since={line?.since} className="pl-badge" onOpen={onOpenAgent} />}
       {kept && onDiscard !== undefined && (
         <Button variant="secondary" size="sm" className="pl-discard" aria-label={TEXT.discardItem(item.title)} onClick={() => onDiscard(item.id)}>
