@@ -17,7 +17,7 @@ const step = (id: string, doneWhen: string) => ({
 });
 const workflow = (...steps: Array<[string, string]>): WorkflowRecord =>
   WorkflowRecordSchema.parse({
-    schemaVersion: 3,
+    schemaVersion: 4,
     ref: "builtin/t",
     id: "t",
     source: { kind: "builtin" },

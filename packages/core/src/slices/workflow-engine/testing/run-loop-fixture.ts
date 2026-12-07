@@ -69,7 +69,7 @@ export const AGENTS: Record<string, Agent> = { builder: agent("builder"), review
 export type StepInput = { id: string } & Record<string, unknown>;
 export function workflow(steps: readonly StepInput[], extra: Record<string, unknown> = {}): WorkflowRecord {
   return WorkflowRecordSchema.parse({
-    schemaVersion: 3,
+    schemaVersion: 4,
     ref: "orders-api/quick-fix",
     id: "quick-fix",
     source: { kind: "builtin" },

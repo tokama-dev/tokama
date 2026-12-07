@@ -30,7 +30,7 @@ const agent: Agent = { id: "analyst" as AgentId, name: "Analyst", cliId: "claude
 /** A personal workflow with no `uses.repos`: it uses no repo. `doneWhen` and `finish` change per test. */
 const noRepo = (doneWhen: "agent finishes" | "you approve" = "agent finishes", finish: readonly string[] = ["findings"]): WorkflowRecord =>
   WorkflowRecordSchema.parse({
-    schemaVersion: 3,
+    schemaVersion: 4,
     ref: "personal/notes",
     id: "notes",
     source: { kind: "personal" },

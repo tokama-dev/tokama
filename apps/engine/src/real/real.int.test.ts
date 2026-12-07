@@ -881,6 +881,69 @@ finish: [findings]
   });
 });
 
+describe("workflow inputs", () => {
+  const incident = `format: 1
+name: Incident
+inputs:
+  environment: { label: Environment, type: choice, options: [prod, staging], required: true }
+  ticket: { label: Ticket id, type: line }
+  alert: { label: Alert, type: text, required: true }
+start:
+  needs: [text]
+steps:
+  - id: look
+    name: Look
+    agent: analyst
+    instructions: Look at {{ inputs.alert }} in {{ inputs.environment }}. Ticket {{ inputs.ticket }}.
+    done_when: agent finishes
+    data: results
+finish: [findings]
+`;
+  const GIVEN = { environment: "prod", alert: "p95 1.8s on /orders", ticket: " NW-1042 " };
+
+  it("shows the inputs in the setup, in file order, and starts an item with them as data blocks", SLOW, async () => {
+    mkdirSync(join(home, "workflows", "incident"), { recursive: true });
+    writeFileSync(join(home, "workflows", "incident", "workflow.yaml"), incident);
+    const runtime = scripted([{ writes: {}, says: "Found.\nHEADLINE: Found." }]);
+    const { client } = await engine(runtime);
+    const setup = await client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    expect(setup.data.workflows.find((workflow) => workflow.id === "personal/incident")?.inputs).toEqual([
+      { id: "environment", label: "Environment", type: "choice", options: ["prod", "staging"], required: true },
+      { id: "ticket", label: "Ticket id", type: "line", required: false },
+      { id: "alert", label: "Alert", type: "text", required: true },
+    ]);
+    // A workflow with no inputs has no field.
+    expect(setup.data.workflows.find((workflow) => workflow.id === "builtin/quick-change")?.inputs).toBeUndefined();
+
+    const itemId = await start(client, { workflowId: "personal/incident", repoIds: [], text: "Checkout is slow", inputs: GIVEN });
+    await waitItem(client, itemId, (current) => current.state === "done", "the item to finish");
+    const prompt = runtime.requests[0]!.prompt;
+    expect(prompt).toMatch(/<<<tokama-data name="inputs.alert" mark="[0-9a-f]{32}"\np95 1.8s on \/orders\ntokama-data-end/);
+    expect(prompt).toMatch(/<<<tokama-data name="inputs.ticket" mark="[0-9a-f]{32}"\nNW-1042\ntokama-data-end/);
+    expect(prompt).not.toContain("Look at p95");
+  });
+
+  it("refuses a bad start with the input's label, also for a value that is over its cap, and runs no agent", SLOW, async () => {
+    mkdirSync(join(home, "workflows", "incident"), { recursive: true });
+    writeFileSync(join(home, "workflows", "incident", "workflow.yaml"), incident);
+    const runtime = scripted([{ writes: {}, says: "x" }]);
+    const { client } = await engine(runtime);
+    const refused = async (inputs: Record<string, string> | undefined) => {
+      const reply = await client.command({ type: "start_item", workflowId: "personal/incident", repoIds: [], text: "Look", ...(inputs !== undefined && { inputs }) });
+      if (reply.ok) throw new Error("expected a refusal");
+      expect(reply.error.code).toBe("invalid_request");
+      return reply.error.message;
+    };
+    expect(await refused({ alert: "x" })).toBe('The input "Environment" is required: give it a value.');
+    expect(await refused({ ...GIVEN, environment: "dev" })).toBe('The input "Environment" must be one of: prod, staging.');
+    expect(await refused({ ...GIVEN, nope: "x" })).toBe('This workflow has no input "nope". Its inputs are environment, ticket, alert.');
+    expect(await refused({ ...GIVEN, alert: "a".repeat(64 * 1024 + 1) })).toBe('The input "Alert" is longer than 64 KiB.');
+    expect(await refused({ ...GIVEN, ticket: "t".repeat(201) })).toBe('The input "Ticket id" is longer than 200 characters.');
+    expect(runtime.requests).toHaveLength(0);
+  });
+});
+
 describe("the tool of each step", () => {
   const git254 = { ok: true, version: "git version 2.54.0" };
   const checksWith =

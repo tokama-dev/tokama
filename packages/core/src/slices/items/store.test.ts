@@ -65,10 +65,32 @@ describe("ItemStore", () => {
       delete rest["commands"];
       return rest;
     };
-    expect(parsed.value).toEqual({ ...fixture.record, schemaVersion: 3, uses: dropCommands(fixture.record["uses"]), steps: (fixture.record["steps"] as unknown[]).map(dropCommands) });
+    expect(parsed.value).toEqual({ ...fixture.record, schemaVersion: 4, inputs: [], uses: dropCommands(fixture.record["uses"]), steps: (fixture.record["steps"] as unknown[]).map(dropCommands) });
     // The log keeps the JSON as it was written: its hash is the one the item recorded.
     expect(workflowSnapshot(fixture.record as never).sha256).toBe(fixture.sha256);
     expect(fixture.record["schemaVersion"]).toBe(1);
+  });
+
+  it("keeps the values of the workflow's inputs in the item's first event, with the largest values it may hold, and reloads them", () => {
+    const { store } = openStore();
+    const values = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`alert-${i}`, `${i}`.repeat(64 * 1024)]));
+    const created = store.create({ ...input, inputs: values as never });
+    if (!created.ok) throw new Error(created.error.message);
+    expect(created.value.inputs).toEqual(values);
+    expect(readLog(logFile(created.value.id)).ok).toBe(true);
+    const reloaded = openStore();
+    expect(reloaded.problems).toEqual([]);
+    expect(reloaded.store.get(created.value.id)?.inputs).toEqual(values);
+    // An item that was given none has no field, so a log from before reads and writes as it did.
+    expect(createItem(store).inputs).toBeUndefined();
+    expect(readFileSync(logFile(createItem(store).id), "utf8")).not.toContain('"inputs":{');
+  });
+
+  it("refuses an empty input value and more than ten inputs in the log", () => {
+    const { store } = openStore();
+    expect(store.create({ ...input, inputs: { ticket: "" } as never }).ok).toBe(false);
+    const eleven = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`in-${i}`, "x"]));
+    expect(store.create({ ...input, inputs: eleven as never }).ok).toBe(false);
   });
 
   it("appends events without rewriting earlier lines, and reloads the same item from the log", () => {

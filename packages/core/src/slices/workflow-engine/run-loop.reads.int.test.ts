@@ -73,7 +73,7 @@ const agent = (cliId: "ollama" | "claude-code"): Agent => ({
 
 const ask = (picked: "read" | "edit" = "read", data: "none" | "repo-and-diff" = "none"): WorkflowRecord =>
   WorkflowRecordSchema.parse({
-    schemaVersion: 3,
+    schemaVersion: 4,
     ref: picked === "read" ? "builtin/ask" : "builtin/quick-fix",
     id: picked === "read" ? "ask" : "quick-fix",
     source: { kind: "builtin" },
