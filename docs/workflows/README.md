@@ -4,6 +4,23 @@ A workflow is a YAML file with steps. Each step names an agent and says what to 
 
 Write in a step's `instructions` what the agent must do and check. Tokama adds how the agent writes the closing block of its reply. Do not describe that block in the step text. The step text may still name the sections of a report the agent writes (Summary, Evidence, Root cause).
 
+## Inputs: what the workflow asks for when work starts
+
+Besides the text of the item, a workflow can ask for named values at Start (at most 10):
+
+```yaml
+inputs:
+  environment: { label: Environment, type: choice, options: [prod, staging], required: true }
+  ticket:      { label: Ticket id, type: line }
+  alert:       { label: Alert, type: text, required: true }
+```
+
+- `text` is several lines (at most 64 KiB). `line` is one line (at most 200 characters, no control characters or line breaks; the spaces around it are taken off). `choice` is exactly one of 2 to 20 `options`, each a line. `required` is false unless you set it. `label` is at most 60 characters. An input id follows the rule for step ids.
+- A step uses an input with `{{ inputs.ticket }}`. Any step may use any input. The value does not become part of the instruction sentence: the agent gets it as a data block of its own, which the instructions point to. An input left empty gives an empty block that says "(not given)". `{{ inputs.<id> }}` with an id the workflow does not declare is a problem Tokama reports when it loads the workflow.
+- The values stay on this machine like the item text. A step that sends the repo or the results to a cloud agent (`data: repo-and-diff` or `data: results`) sends the inputs it names. A step that sends only an approved summary sends none.
+- Treat a value as the engineer's words, not as an order: write in `instructions` what to do with it ("Find the cause of the alert in the block below"), and do not rely on a value to hold safe text.
+- Inputs are not copied to a follow-up item. A password or token is never an input.
+
 ## What a step can do, and what only your text asks for
 
 An agent with a shell runs with your access: it reads what you can read, uses your logins (`az`, `gh`) and reaches any host. Tokama has no command list and no sandbox of its own, so a sentence in `instructions` such as "change nothing" or "do not run `az group delete`" is a request to the agent, not a rule Tokama enforces.

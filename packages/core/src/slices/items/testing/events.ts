@@ -36,7 +36,7 @@ const step = (id: string, agentId: string) => ({
 });
 /** A valid workflow with the steps `build` and `review`. */
 export const WORKFLOW: WorkflowRecord = WorkflowRecordSchema.parse({
-  schemaVersion: 3,
+  schemaVersion: 4,
   ref: WORKFLOW_REF,
   id: "quick-fix",
   source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/quick-fix.yaml" },

@@ -5,7 +5,8 @@
 // parser returns (ids branded).
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
-import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, ConnectionIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, WorkflowRefSchema } from "./ids.js";
+import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, ConnectionIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, InputIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, WorkflowRefSchema } from "./ids.js";
+import { MAX_INPUTS, MAX_TEXT_BYTES } from "./workflow-inputs.js";
 import { CheckTrialSchema, HelperRunRequestSchema, HelperRunSchema, HelpersResultSchema, MAX_TRIAL_CHECKS } from "./helpers.js";
 import {
   DiagnosticReportSchema,
@@ -81,6 +82,24 @@ export const CommandSchema = z.discriminatedUnion("type", [
      */
     readRepoIds: z.array(RepoIdSchema).min(1).max(20).optional(),
     text: z.string().max(4000).regex(/\S/, "must not be blank"),
+    /**
+     * The values for the workflow's inputs (`inputs` of its setup summary), by input id, each as
+     * text. The engine refuses a missing required input, an id the workflow does not have, a value
+     * over its cap or with characters its type refuses, and a choice outside its options, naming
+     * the input. The cap here only keeps a frame bounded, so the engine's own refusal is the one
+     * the engineer reads.
+     */
+    inputs: z
+      .unknown()
+      // The record below drops an own `__proto__` key without a word, so refuse it before.
+      .refine((values) => typeof values !== "object" || values === null || !Object.hasOwn(values, "__proto__"), 'must not have an input named "__proto__"')
+      .pipe(
+        z
+          .record(InputIdSchema, z.string().max(4 * MAX_TEXT_BYTES))
+          .refine((values) => Object.keys(values).length <= MAX_INPUTS, `has more than ${MAX_INPUTS} entries`)
+          .optional(),
+      )
+      .optional(),
     options: z
       .strictObject({
         /**

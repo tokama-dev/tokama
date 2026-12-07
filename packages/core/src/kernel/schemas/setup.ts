@@ -7,6 +7,7 @@ import { MAX_CONNECTION_TOOLS, ToolNameSchema } from "./connections.js";
 import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
 import { ConnectionUsesSchema, DataRuleSchema, ItemKindSchema, StageSchema } from "./item.js";
 import { IconNameSchema, StartNeedSchema, TagColorSchema } from "./workflow.js";
+import { InputDefsSchema } from "./workflow-inputs.js";
 
 const label = z.string().min(1).max(100);
 
@@ -121,6 +122,8 @@ export const WorkflowSummarySchema = z.strictObject({
    * `repoOptional`: the workflow may run with no repo, so New work offers to start without one (`repoIds` empty in start_item); absent when it needs a repo.
    */
   start: z.strictObject({ needs: z.array(StartNeedSchema).max(3), askBeforeCloud: z.boolean(), commitByItself: z.literal(true).optional(), readsRepos: z.literal(true).optional(), repoOptional: z.literal(true).optional() }),
+  /** What New work asks for besides the text and the repos, in file order (`inputs` of start_item, by id); absent when the workflow asks for none. */
+  inputs: InputDefsSchema.min(1).optional(),
   /** Runs in the item's new worktree before the first step, with the engineer's rights. */
   setup: command.optional(),
   /** Things the workflow does that the engineer may not expect, or why a step cannot run now. */

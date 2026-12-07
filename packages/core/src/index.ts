@@ -603,10 +603,13 @@ export {
 // Workflow files for the Workflows page: the validator, for the engine service's sample
 // workflows, and the records the page shows.
 export { validateWorkflow, type ValidateContext } from "./slices/workflows/index.js";
-export { MAX_WORKFLOW_ENTRIES, RESERVED_REPO_IDS } from "./kernel/schemas/index.js";
+export { checkStartInputs, MAX_INPUT_LINE_CHARS, MAX_INPUTS, MAX_TEXT_BYTES, MAX_WORKFLOW_ENTRIES, RESERVED_REPO_IDS } from "./kernel/schemas/index.js";
 export type {
   DoneWhen,
   Finish,
+  InputDef,
+  InputType,
+  InputValues,
   StartNeed,
   WorkflowDetail,
   WorkflowDetailResult,

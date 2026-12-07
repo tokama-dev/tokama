@@ -302,6 +302,12 @@ const workflows = {
     color: "clay",
     connections: [],
     start: { needs: ["text", "repo"], askBeforeCloud: false },
+    // All three types, none required: New work has no fields for them yet, so a required one would block the sample.
+    inputs: [
+      { id: "environment", label: "Environment", type: "choice", options: ["prod", "staging"], required: false },
+      { id: "ticket", label: "Ticket id", type: "line", required: false },
+      { id: "alert", label: "Alert", type: "text", required: false },
+    ],
     warnings: [],
     steps: [
       { name: "Investigate", stage: "working", agentId: "investigator", data: "repo-and-diff" },

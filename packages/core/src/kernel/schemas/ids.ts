@@ -18,6 +18,8 @@ export const RESERVED_REPO_IDS: readonly string[] = ["builtin", "personal"];
 export const ConnectionIdSchema = name.brand<"ConnectionId">();
 /** A step's id inside its workflow (`build`); `back: <id>` and references use it. */
 export const StepIdSchema = name.brand<"StepId">();
+/** A workflow input's id (`ticket`): the step id rule. `{{ inputs.<id> }}` and `start_item` use it. */
+export const InputIdSchema = name.brand<"InputId">();
 /**
  * A workflow as the engine refers to it: `<repo id>/<workflow id>` for a repo's workflow,
  * `builtin/<workflow id>` for one that ships with Tokama. Two repos can each have a `quick-fix`.
@@ -68,6 +70,7 @@ export type AgentId = z.output<typeof AgentIdSchema>;
 export type RepoId = z.output<typeof RepoIdSchema>;
 export type ConnectionId = z.output<typeof ConnectionIdSchema>;
 export type StepId = z.output<typeof StepIdSchema>;
+export type InputId = z.output<typeof InputIdSchema>;
 export type WorkflowRef = z.output<typeof WorkflowRefSchema>;
 export type ItemId = z.output<typeof ItemIdSchema>;
 export type CallId = z.output<typeof CallIdSchema>;

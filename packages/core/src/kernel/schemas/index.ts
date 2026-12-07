@@ -66,6 +66,7 @@ export * from "./machine.js";
 export * from "./setup.js";
 export * from "./workflow.js";
 export * from "./workflow-files.js";
+export * from "./workflow-inputs.js";
 export * from "./workflow-migrate.js";
 export { parseWith, type ParseError, type ParseIssue } from "./parse.js";
 

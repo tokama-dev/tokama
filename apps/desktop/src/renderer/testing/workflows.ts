@@ -7,7 +7,7 @@ const step = (fields: { readonly id: string; readonly name: string; readonly age
   ({ doneWhen: "agent finishes", ifFailed: { action: "ask" }, maxAttempts: 1, data: "none", sees: [], connections: [], ...fields }) as unknown as WorkflowStepView;
 
 export const planAndBuild = {
-  schemaVersion: 3,
+  schemaVersion: 4,
   ref: "orders-api/plan-and-build",
   id: "plan-and-build",
   source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/plan-and-build.yaml" },
