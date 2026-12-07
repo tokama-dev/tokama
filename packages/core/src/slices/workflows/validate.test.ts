@@ -71,8 +71,9 @@ describe("validateWorkflow: a valid workflow", () => {
   it("fills the defaults and reads instruction files", async () => {
     const workflow = await record(BASE);
     expect(workflow).toMatchObject({
-      schemaVersion: 3,
+      schemaVersion: 4,
       ref: "orders-api/sample",
+      inputs: [],
       id: "sample",
       uses: { repos: { picked: "edit", named: [] }, connections: [] },
       start: { needs: ["text", "repo"], askBeforeCloud: false, notify: false },
@@ -665,8 +666,8 @@ describe("reference roots", () => {
     `Step "${step}" uses {{ ${root}... }} in its instructions, but "${root}" is not a step in this workflow. Only {{ <step id>.<field> }} references are allowed.`;
 
   it("refuses a reference whose first word is not a step of the workflow", async () => {
-    expect(await problems(edit("instructions: Review the diff.", "instructions: Check {{ inputs.ticket }}."))).toEqual([
-      { line: 19, message: MISSING_ROOT("inputs") },
+    expect(await problems(edit("instructions: Review the diff.", "instructions: Check {{ item.title }}."))).toEqual([
+      { line: 19, message: MISSING_ROOT("item") },
     ]);
   });
 
@@ -681,8 +682,8 @@ describe("reference roots", () => {
   });
 
   it("reports an unknown root once per step, however often it is used", async () => {
-    expect(await problems(edit("instructions: Review the diff.", "instructions: Check {{ inputs.a }} and {{ inputs.b }}."))).toEqual([
-      { line: 19, message: MISSING_ROOT("inputs") },
+    expect(await problems(edit("instructions: Review the diff.", "instructions: Check {{ item.a }} and {{ item.b }}."))).toEqual([
+      { line: 19, message: MISSING_ROOT("item") },
     ]);
   });
 

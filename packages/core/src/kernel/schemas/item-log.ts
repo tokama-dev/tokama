@@ -13,6 +13,7 @@ import {
   StepIdSchema,
   WorkflowRefSchema,
 } from "./ids.js";
+import { InputValuesSchema } from "./workflow-inputs.js";
 import {
   AgentLaunchSchema,
   AskedSchema,
@@ -97,6 +98,8 @@ const ItemCreatedSchema = z.strictObject({
   title: z.string().min(1).max(200),
   /** What the engineer asked for: the description or the pasted alert. */
   text: z.string().max(4000),
+  /** The values given for the workflow's inputs, by input id: only the inputs that were given. Stays on this machine like `text`. Absent when none was given. */
+  inputs: InputValuesSchema.optional(),
   repoIds: z.array(RepoIdSchema).max(20),
   /** The repos the item reads besides its own (read-only), distinct and not the item's own; absent for an item of one repo. */
   reads: z.array(ReadRefSchema).min(1).max(MAX_READ_REPOS).optional(),
@@ -554,6 +557,8 @@ export const StoredItemSchema = z.strictObject({
   workflowVersion: WORKFLOW_VERSION.optional(),
   title: z.string(),
   text: z.string(),
+  /** The values given for the workflow's inputs, by input id; absent when none was given. */
+  inputs: InputValuesSchema.optional(),
   repoIds: z.array(RepoIdSchema),
   worktrees: z.array(
     z.strictObject({

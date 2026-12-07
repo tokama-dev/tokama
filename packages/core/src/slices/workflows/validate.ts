@@ -9,12 +9,16 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   connectionDerivedSteps,
   ConnectionAccessSchema,
+  INPUT_REFERENCE,
+  MAX_OPTIONS,
+  MIN_OPTIONS,
   RESERVED_STEP_IDS,
   REFERENCE_PLACEHOLDER,
   WORKFLOW_SCHEMA_VERSION,
   WorkflowRecordSchema,
   type AgentId,
   type ConnectionId,
+  type InputDef,
   type RepoId,
   type StepId,
   type WorkflowId,
@@ -96,7 +100,10 @@ export async function validateWorkflow(text: string, ctx: ValidateContext): Prom
   const report: Report = (path, message) => problems.push({ line: lineOf(path), message });
   const warnings: WorkflowProblem[] = [];
   const warn: Report = (path, message) => warnings.push({ line: lineOf(path), message });
-  const record = await buildRecord(parsed.data, ctx, report, warn);
+  // `toJS` puts keys that look like whole numbers first; the inputs keep the order of the file.
+  const inputsNode = doc.get("inputs", true);
+  const inputOrder = isMap(inputsNode) ? inputsNode.items.map((pair) => String((pair.key as { value?: unknown } | null)?.value)) : [];
+  const record = await buildRecord(parsed.data, inputOrder, ctx, report, warn);
   problems.sort((a, b) => a.line - b.line);
   if (problems.length > 0) return err(problems);
   // The file schema's limits match the record's, so this only fails on a bug here; it keeps a
@@ -238,7 +245,7 @@ function commandProblem(command: string): string | undefined {
 
 // ---- Rules that need the whole file and the agents
 
-async function buildRecord(file: WorkflowFile, ctx: ValidateContext, report: Report, warn: Report): Promise<WorkflowRecord> {
+async function buildRecord(file: WorkflowFile, inputOrder: readonly string[], ctx: ValidateContext, report: Report, warn: Report): Promise<WorkflowRecord> {
   const stepIds = file.steps.map((step) => step.id);
   const indexOf = new Map<string, number>();
   file.steps.forEach((step, i) => {
@@ -297,10 +304,12 @@ async function buildRecord(file: WorkflowFile, ctx: ValidateContext, report: Rep
       [step.done_when === "reviewer approves" ? undefined : step.if_failed, step.if_changes_requested].flatMap((rule) => (typeof rule === "object" ? [rule.back] : [])),
     ),
   );
+  const inputs = buildInputs(file, inputOrder, report);
   const scope: StepScope = {
     file,
     ctx,
     stepIds,
+    inputIds: inputs.map((input) => input.id),
     indexOf,
     backTargets,
     workflowConnections: new Map(Object.entries(file.uses?.connections ?? {})),
@@ -326,6 +335,7 @@ async function buildRecord(file: WorkflowFile, ctx: ValidateContext, report: Rep
       connections: [...scope.workflowConnections].map(([connectionId, access]) => ({ connectionId: connectionId as ConnectionId, access })),
     },
     start: { needs, askBeforeCloud: file.start?.ask_before_cloud ?? false, notify: file.start?.notify ?? false },
+    inputs,
     steps,
     finish: file.finish,
   };
@@ -336,10 +346,34 @@ async function buildRecord(file: WorkflowFile, ctx: ValidateContext, report: Rep
   return record;
 }
 
+/** The workflow's inputs in file order, with the rules between a type and its options. */
+function buildInputs(file: WorkflowFile, order: readonly string[], report: Report): InputDef[] {
+  const declared = new Map(Object.entries(file.inputs ?? {}));
+  // Any key the YAML read gave a different text than `toJS` did still counts, after the others.
+  const ids = [...order.filter((id) => declared.has(id)), ...[...declared.keys()].filter((id) => !order.includes(id))];
+  return ids.map((id) => {
+    const input = declared.get(id)!;
+    const at = (...rest: PropertyKey[]): Path => ["inputs", id, ...rest];
+    const name = `Input ${quote(id)}`;
+    const { options } = input;
+    if (input.type === "choice") {
+      if (options === undefined || options.length < MIN_OPTIONS || options.length > MAX_OPTIONS) {
+        report(at(options === undefined ? "type" : "options"), `${name} is a choice, so it needs ${MIN_OPTIONS} to ${MAX_OPTIONS} options: add options: [prod, staging].`);
+      } else if (new Set(options).size !== options.length) {
+        report(at("options"), `${name} lists the same option twice.`);
+      }
+    } else if (options !== undefined) {
+      report(at("options"), `${name} has options, but it is ${input.type === "text" ? "a text" : "a line"} input; options belong to type: choice.`);
+    }
+    return { id: id as InputDef["id"], label: input.label, type: input.type, ...(input.type === "choice" && options !== undefined && { options }), required: input.required ?? false };
+  });
+}
+
 interface StepScope {
   readonly file: WorkflowFile;
   readonly ctx: ValidateContext;
   readonly stepIds: readonly string[];
+  readonly inputIds: readonly string[];
   readonly indexOf: ReadonlyMap<string, number>;
   readonly backTargets: ReadonlySet<string>;
   readonly workflowConnections: ReadonlyMap<string, string>;
@@ -539,15 +573,25 @@ function checkCloudData(file: WorkflowFile, steps: readonly WorkflowStepDef[], s
 
 /**
  * Every `{{ root.field }}` in a step's instructions must start with the id of a step of this
- * workflow. A reference with no `root.` shape is left to the prompt builder's own warning. A
- * reserved root such as `inputs` is allowed here once the feature behind it exists.
+ * workflow, or be `{{ inputs.<id> }}` with the id of one of its inputs (any step may use any
+ * input). A reference with no `root.` shape is left to the prompt builder's own warning.
  */
 function checkReferences(steps: readonly WorkflowStepDef[], scope: StepScope): void {
   for (const [i, step] of steps.entries()) {
     const roots = new Set<string>();
+    const badInputs = new Set<string>();
     for (const match of step.instructions.text.matchAll(REFERENCE_PLACEHOLDER)) {
       const root = /^\s*([^\s.{}]+)\./.exec(match[1]!)?.[1];
-      if (root !== undefined && !scope.indexOf.has(root)) roots.add(root);
+      if (root === "inputs") {
+        const id = INPUT_REFERENCE.exec(match[1]!)?.[1];
+        if (id === undefined || !scope.inputIds.includes(id)) badInputs.add(match[1]!.trim());
+      } else if (root !== undefined && !scope.indexOf.has(root)) roots.add(root);
+    }
+    for (const reference of badInputs) {
+      const id = INPUT_REFERENCE.exec(reference)?.[1];
+      const list = scope.inputIds.length === 0 ? "This workflow has no inputs: declare them in inputs:." : `Its inputs are ${scope.inputIds.map(clean).join(", ")}.`;
+      const how = id === undefined ? "An input is written {{ inputs.<id> }}, with the id of one of the workflow's inputs." : `The workflow has no input ${quote(id)}.${didYouMean(id, scope.inputIds)}`;
+      scope.report(["steps", i, "instructions"], `Step ${quote(step.id)} uses {{ ${clean(reference)} }} in its instructions. ${how} ${list}`);
     }
     for (const root of roots) {
       scope.report(
@@ -617,8 +661,9 @@ function valueAt(data: unknown, path: Path): unknown {
   return current;
 }
 
-/** `step "fix"` for a path inside a step, else undefined. */
+/** `step "fix"` for a path inside a step, `input "ticket"` for a path inside an input, else undefined. */
 function subjectOf(path: Path, data: unknown): string | undefined {
+  if (path[0] === "inputs" && path.length >= 3 && typeof path[1] === "string") return `input ${quote(path[1])}`;
   if (path[0] !== "steps" || typeof path[1] !== "number") return undefined;
   const id = valueAt(data, ["steps", path[1], "id"]);
   return typeof id === "string" && id !== "" ? `step ${quote(id)}` : `step ${path[1] + 1}`;

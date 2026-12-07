@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { AgentIdSchema, ConnectionIdSchema, RepoIdSchema, StepIdSchema, WorkflowIdSchema, WorkflowRefSchema, type StepId } from "./ids.js";
 import { DataRuleSchema, DoneWhenSchema } from "./item.js";
+import { InputDefsSchema } from "./workflow-inputs.js";
 
 /** The 8 tag colours; a workflow or step colours its icon with one. */
 export const TagColorSchema = z.enum(["slate", "sky", "teal", "moss", "sand", "clay", "rose", "plum"]);
@@ -17,10 +18,12 @@ export const FinishSchema = z.enum(["commit", "pull-request", "findings", "docum
 /** What a workflow file may ask of a connection. */
 export const ConnectionAccessSchema = z.enum(["read", "write"]);
 
-/** Names kept for later reference roots such as {{ inputs.ticket }}; no step may take them. */
+/** Names that are roots in `{{ ... }}` (`inputs` is the workflow's inputs, `{{ inputs.ticket }}`); no step may take them. */
 export const RESERVED_STEP_IDS: readonly string[] = ["inputs", "item", "repo", "steps"];
 /** `{{ ... }}` with no braces inside: a nested `{{ {{ x }} }}` only ever matches its inner part. */
 export const REFERENCE_PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
+/** What stands between the braces of a reference to an input: `inputs.<id>`, and the id. */
+export const INPUT_REFERENCE = /^\s*inputs\.([a-z0-9][a-z0-9-]{0,63})\s*$/;
 
 /** A connection a workflow or step may use, with the access it asks for. The file allows read or write; the record keeps text so older records still read. */
 export const ConnectionUseSchema = z.strictObject({ connectionId: ConnectionIdSchema, access: z.string().min(1).max(100) });
@@ -65,10 +68,10 @@ export const WorkflowStepDefSchema = z.strictObject({
 });
 
 /**
- * Unchanged by the `personal` source and the `results` data rule: both are new words, so every
- * stored version 3 record reads as it is, and no step is needed.
+ * Version 4 added `inputs`. An older Tokama must not run a version 4 record: it would start the
+ * item without asking for the inputs its steps refer to.
  */
-export const WORKFLOW_SCHEMA_VERSION = 3;
+export const WORKFLOW_SCHEMA_VERSION = 4;
 
 export const WorkflowRecordSchema = z.strictObject({
   schemaVersion: z.literal(WORKFLOW_SCHEMA_VERSION),
@@ -97,6 +100,8 @@ export const WorkflowRecordSchema = z.strictObject({
     askBeforeCloud: z.boolean(),
     notify: z.boolean(),
   }),
+  /** What Start asks for besides the text and the repos, in file order. Any step may reference any of them. */
+  inputs: InputDefsSchema.default([]),
   /** Runs in a new worktree before the first step, e.g. `pnpm install`. */
   setup: z.string().min(1).max(500).optional(),
   steps: z.array(WorkflowStepDefSchema).min(1).max(20),

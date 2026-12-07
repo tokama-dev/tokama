@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import {
   type AgentSummary,
   checkReadRepoIds,
+  checkStartInputs,
   type Clock,
   type Command,
   type CommandErrorCode,
@@ -304,6 +305,8 @@ export class SampleEngine {
     if (workflow.kind === "task" && command.repoIds.length === 0) {
       return err({ code: "invalid_request", message: "a task needs at least one repo" });
     }
+    const inputs = checkStartInputs(workflow.inputs ?? [], command.inputs);
+    if (!inputs.ok) return err({ code: "invalid_request", message: inputs.error });
     if (command.options?.commitByItself === true && workflow.start.commitByItself !== true) {
       return err({ code: "invalid_request", message: `${workflow.name} has no commit question to skip: its last step does not wait for you.` });
     }

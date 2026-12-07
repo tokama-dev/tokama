@@ -6,7 +6,7 @@ type StepInput = { readonly id: string; readonly doneWhen?: string };
 
 function workflow(steps: readonly StepInput[], finish: readonly string[], picked: "read" | "edit" = "read"): WorkflowRecord {
   return WorkflowRecordSchema.parse({
-    schemaVersion: 3,
+    schemaVersion: 4,
     ref: "orders-api/sample",
     id: "sample",
     source: { kind: "builtin" },

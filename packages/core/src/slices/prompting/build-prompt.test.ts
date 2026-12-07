@@ -27,7 +27,7 @@ interface StepSpec {
 
 function workflow(steps: StepSpec[]): WorkflowRecord {
   return WorkflowRecordSchema.parse({
-    schemaVersion: 3,
+    schemaVersion: 4,
     ref: "orders-api/incident-fix",
     id: "incident-fix",
     source: { kind: "repo", repoId: "orders-api", file: ".tokama/workflows/incident-fix.yaml" },

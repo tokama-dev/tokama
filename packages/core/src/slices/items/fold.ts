@@ -62,6 +62,7 @@ export function applyEvent(item: StoredItem | undefined, event: ItemEvent): Resu
       ...(event.workflowVersion !== undefined && { workflowVersion: event.workflowVersion }),
       title: event.title,
       text: event.text,
+      ...(event.inputs !== undefined && { inputs: event.inputs }),
       repoIds: event.repoIds,
       worktrees: [],
       ...(event.reads !== undefined && { reads: event.reads }),

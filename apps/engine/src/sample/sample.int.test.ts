@@ -200,6 +200,24 @@ describe("fake engine mode", () => {
     expect((await board(client)).some((entry) => entry.id === itemId)).toBe(true);
   });
 
+  it("shows the inputs of the sample workflow that has them, and checks them at start_item", async () => {
+    const { client } = await sampleEngine();
+    const setup = await client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    const summary = setup.data.workflows.find((workflow) => workflow.id === "builtin/investigate-incident");
+    expect(summary?.inputs?.map((input) => [input.id, input.type, input.required])).toEqual([
+      ["environment", "choice", false],
+      ["ticket", "line", false],
+      ["alert", "text", false],
+    ]);
+    expect(setup.data.workflows.find((workflow) => workflow.id === "builtin/quick-change")?.inputs).toBeUndefined();
+    const start = (inputs?: Record<string, string>) => client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: ["checkout-web"], text: "Checkout is slow", ...(inputs && { inputs }) });
+    expect((await start({ environment: "prod", ticket: " NW-1042 ", alert: "p95 1.8s" })).ok).toBe(true);
+    expect((await start()).ok).toBe(true);
+    expect(await start({ environment: "dev" })).toMatchObject({ ok: false, error: { code: "invalid_request", message: 'The input "Environment" must be one of: prod, staging.' } });
+    expect(await start({ other: "x" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+  });
+
   it("start_item keeps Commit by itself on the item, and refuses it for a workflow that does not offer it", async () => {
     const { client, next } = await sampleEngine();
     const on = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["checkout-web"], text: "Tidy the cart badge", options: { commitByItself: true } });

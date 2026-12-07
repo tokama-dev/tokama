@@ -15,6 +15,7 @@ import {
   newId,
   parseItemEvent,
   type HostId,
+  type InputValues,
   type ItemEvent,
   type ItemEventBody,
   type ItemId,
@@ -45,6 +46,8 @@ export interface CreateItem {
   readonly workflowVersion?: string;
   readonly title: string;
   readonly text: string;
+  /** The checked values of the workflow's inputs (see `checkStartInputs`); absent when none was given. */
+  readonly inputs?: InputValues;
   readonly repoIds: readonly RepoId[];
   /** The repos the item reads besides its own, each with the commit fixed now. */
   readonly reads?: readonly ReadRef[];
@@ -135,6 +138,7 @@ export class ItemStore {
       ...(input.workflowVersion !== undefined && { workflowVersion: input.workflowVersion }),
       title: input.title,
       text: input.text,
+      ...(input.inputs !== undefined && { inputs: input.inputs }),
       repoIds: [...input.repoIds],
       ...(input.reads !== undefined && input.reads.length > 0 && { reads: input.reads.map((read) => ({ ...read })) }),
       ...(input.commitByItself === true && { commitByItself: true as const }),
