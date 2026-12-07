@@ -2251,6 +2251,82 @@ describe("ItemDrawer full view", () => {
     });
   });
 
+  describe("a plan with Unsure choices: the question wizard", () => {
+    const said = {
+      source: "headline",
+      headline: "Cache it.",
+      points: [],
+      morePoints: 0,
+      bodyBytes: 10,
+      plan: { choices: [{ open: "Source", picked: "Open-Meteo", unsure: true }, { open: "Day", picked: "local clock", unsure: true }, { open: "Refresh", picked: "hourly" }], moreChoices: 0, reach: [], risks: ["A stale forecast."], moreRisks: 0 },
+    };
+    const asking = {
+      ...plan,
+      id: "item_1a2b3c4d-0022-4a1b-8c1d-000000000022",
+      decision: { ...plan.decision!, id: "decision_00000000-0000-4000-8000-0000000000f3", choices: [{ id: "approve", label: "Approve and start Build" }, { id: "request_changes", label: "Change the plan…" }, { id: "stop", label: "Stop" }] },
+      steps: [{ ...plan.steps[0]!, attempts: [{ attempt: 1, result: "passed", checks: [], said }] }, plan.steps[1]!],
+    } as unknown as ItemRecord;
+    const press = (name: string) => act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+    const typeText = (field: HTMLInputElement, value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+    it("opens by itself with the full view, replaces the bar and the tabs, and the drawer never shows it", async () => {
+      const { bridge } = bridgeFor([asking]);
+      await show(bridge, asking.id, {});
+      expect($(".wizard")).toBeNull();
+      await show(bridge, asking.id, full());
+      expect($(".wizard .wz-count")?.textContent).toBe("Question 1 of 2");
+      expect($(".ex-decision")).toBeNull();
+      expect($$('[role="tab"]')).toHaveLength(0);
+      // The header stays.
+      expect($(".ex-header")).not.toBeNull();
+    });
+
+    it("Later keeps the answers: the bar says Answer 1, Approve sends the changed answer as its note, and the row shows it", async () => {
+      const fake = bridgeFor([asking]);
+      await show(fake.bridge, asking.id, full());
+      // Question 1: Something else.
+      await press("2");
+      await typeText($(".wz-else-input") as HTMLInputElement, "our proxy");
+      await act(async () => $(".wz-else-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      expect($(".wz-count")?.textContent).toBe("Question 2 of 2");
+      await press("Escape");
+      expect($(".wizard")).toBeNull();
+      expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 1→");
+      expect($(".ex-decision .answer-btn")?.hasAttribute("data-ring")).toBe(false);
+      expect(document.activeElement).toBe($(".ex-decision .answer-btn"));
+      expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContain("1 answer you changed goes with Approve.");
+      // The row of the Output tab says what you answered; its Change… opens the question again.
+      await click(tab("Output"));
+      expect($$(".plan-row").find((row) => row.textContent?.includes("Source"))?.textContent).toContain("your answer our proxy");
+      await click($$(".plan-change").find((el) => el.getAttribute("aria-label")?.startsWith("Change: Source")));
+      expect($(".wz-title")?.textContent).toBe("Source");
+      await press("Escape");
+      await click($$(".ex-decision .btn").find((el) => el.textContent === "Approve and start Build"));
+      expect(fake.command).toHaveBeenCalledWith({
+        type: "resolve_decision",
+        itemId: asking.id,
+        decisionId: asking.decision!.id,
+        choice: "approve",
+        note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- Source: the plan picked "Open-Meteo". My answer: our proxy',
+      });
+    });
+
+    it("Build with these and Send back to Architect go through the engine's own choices", async () => {
+      const fake = bridgeFor([asking]);
+      await show(fake.bridge, asking.id, full());
+      await press("Enter");
+      await press("Enter");
+      expect($(".wz-count")?.textContent).toBe("Your answers · 2");
+      await click($$(".wizard .btn").find((el) => el.textContent?.startsWith("Build with these")));
+      // Every pick kept: a plain approval, no note.
+      expect(fake.command).toHaveBeenCalledWith({ type: "resolve_decision", itemId: asking.id, decisionId: asking.decision!.id, choice: "approve" });
+    });
+  });
+
   it("opens the full view on the tab the drawer has open, and Output shows it as a document with an outline and its agent", async () => {
     const { bridge } = bridgeFor([plan]);
     const onExpand = vi.fn();

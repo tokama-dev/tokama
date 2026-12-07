@@ -8,7 +8,7 @@ import { answersNote, PLAN_NOTE_LIMIT, planNote, planView } from "../../shared/p
 import { Button } from "../ui/Button.js";
 import { inTextField } from "./DecisionChoices.js";
 import { RisksBox } from "./PlanSummary.js";
-import { type Answer, ANSWER_LIMIT, answerText, answeredCount, changedChoices, defaultAnswer, isChange, type Wizard, type WizardQuestion } from "./wizard.js";
+import { type Answer, ANSWER_LIMIT, answerText, changedChoices, defaultAnswer, isChange, type Wizard, type WizardQuestion } from "./wizard.js";
 
 const TEXT = {
   region: "Questions",
@@ -248,23 +248,29 @@ function QuestionScreen({ wizard, question, at, total, agent, answer, canNext, l
           {question.options.map((option, index) => {
             const checked = answer?.kind === "option" && answer.index === index;
             return (
-              <button key={index} type="button" role="radio" aria-checked={checked} className="wz-option" data-checked={checked || undefined} onClick={() => onAnswer({ kind: "option", index })}>
+              <Button key={index} variant="plain" role="radio" aria-checked={checked} className="wz-option" data-checked={checked || undefined} onClick={() => onAnswer({ kind: "option", index })}>
                 <kbd className="wz-key">{index + 1}</kbd>
                 <span className="wz-mark" aria-hidden="true" />
                 <span className="wz-option-text">{option}</span>
                 {question.pick !== undefined && index === 0 && <span className="wz-tag">{TEXT.pick(agent)}</span>}
-              </button>
+              </Button>
             );
           })}
           <div className="wz-option wz-else" data-checked={other || undefined}>
-            <button type="button" role="radio" aria-checked={other} className="wz-else-radio" onClick={(event) => {
-              onAnswer({ kind: "other", text: answer?.kind === "other" ? answer.text : "" });
-              event.currentTarget.parentElement?.querySelector("input")?.focus();
-            }}>
+            <Button
+              variant="plain"
+              role="radio"
+              aria-checked={other}
+              className="wz-else-radio"
+              onClick={(event) => {
+                onAnswer({ kind: "other", text: answer?.kind === "other" ? answer.text : "" });
+                event.currentTarget.parentElement?.querySelector("input")?.focus();
+              }}
+            >
               <kbd className="wz-key">{lastKey}</kbd>
               <span className="wz-mark" aria-hidden="true" />
               <span className="wz-else-label">{TEXT.something}</span>
-            </button>
+            </Button>
             <input
               type="text"
               className="wz-else-input"

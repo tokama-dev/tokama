@@ -86,7 +86,6 @@
   font: inherit;
   font-size: var(--text-base);
   text-align: left;
-  cursor: pointer; /* pointer: not a button, an option of a radio group */
 }
 
 .wz-option[data-checked] {
@@ -150,7 +149,6 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  cursor: pointer; /* pointer: not a button, the label of the "Something else" option */
 }
 
 .wz-else-input {
