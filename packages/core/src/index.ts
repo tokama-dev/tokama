@@ -403,6 +403,8 @@ export {
   type ConnectionsResult,
   type TestConnectionResult,
   CONNECTION_TYPE,
+  SecretEnvNameSchema,
+  SecretHeaderNameSchema,
   type ConnectionUses,
   type DataRule,
   type Decision,

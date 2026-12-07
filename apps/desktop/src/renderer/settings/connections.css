@@ -172,15 +172,6 @@
   color: var(--text);
 }
 
-.cx-chip {
-  padding: 1px var(--space-8);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  font-size: var(--text-sm);
-  color: var(--text-2);
-  white-space: nowrap;
-}
-
 .cx-state {
   display: flex;
   flex-wrap: wrap;
@@ -202,14 +193,6 @@
 
 .cx-plain {
   color: var(--text);
-}
-
-.cx-server {
-  margin: 0;
-  max-height: 180px;
-  overflow: auto;
-  color: var(--muted);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 

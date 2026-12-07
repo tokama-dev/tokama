@@ -68,12 +68,6 @@ export const toolCount = (count: number): string => (count === 1 ? "1 tool" : `$
 /** The tools the server says only read: what "Tick the ones the server says only read" ticks. */
 export const readOnlyTools = (tools: readonly ConnectionTool[]): string[] => tools.filter((tool) => tool.readHint === true).map((tool) => tool.name);
 
-/** The reason of a failed test: its first line is the plain reason, the rest is what the server itself printed. */
-export function splitReason(reason: string): { readonly plain: string; readonly server: string } {
-  const at = reason.indexOf("\n");
-  return at < 0 ? { plain: reason, server: "" } : { plain: reason.slice(0, at).trim(), server: reason.slice(at + 1).trim() };
-}
-
 /** What a Test changed in the listing: tools that were not there before (not ticked) and ticked tools that are gone. Absent for the first Test, where every tool is new. */
 export interface ListingChange {
   readonly added: readonly string[];
@@ -131,6 +125,27 @@ export function commandFields(form: FormFields, previous?: Pick<Connection, "tra
     // This screen has no control for the switch yet; an edit replaces the whole record, so a saved value is carried over.
     ...(previous?.localAiOnly === true ? { localAiOnly: true } : {}),
   };
+}
+
+/** A server as the engine tells servers apart: a command line by its words (extra spaces are no change), a URL by its text. */
+export const serverKey = (kind: "stdio" | "http", reach: string): string => (kind === "stdio" ? JSON.stringify(splitCommand(reach)) : reach.trim());
+
+/** The names the engine accepts for a secret (the renderer may not import core's schemas; a test holds these to them). */
+const SECRET_NAMES = {
+  stdio: { pattern: /^[A-Za-z][A-Za-z0-9_]{0,59}$/, rule: "must be an environment variable name: letters, digits and _, starting with a letter" },
+  http: { pattern: /^[A-Za-z0-9][A-Za-z0-9-]{0,59}$/, rule: "must be a header name: letters, digits and -" },
+} as const;
+
+/** Why the engine would refuse these secret names for a server of this kind, or undefined. Checked before Save, so a refusal does not cost the typed values. */
+export function secretNamesProblem(kind: "stdio" | "http", names: readonly string[]): string | undefined {
+  const { pattern, rule } = SECRET_NAMES[kind];
+  const seen = new Set<string>();
+  for (const name of names) {
+    if (!pattern.test(name)) return `The secret name “${name}” ${rule}.`;
+    if (seen.has(name)) return `The secret “${name}” is listed twice.`;
+    seen.add(name);
+  }
+  return undefined;
 }
 
 /** Save stays grey until there is a name and something to reach. */

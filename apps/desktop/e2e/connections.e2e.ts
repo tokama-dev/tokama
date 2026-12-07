@@ -42,7 +42,7 @@ flow("adds, tests, ticks and removes a connection from Settings", async ({ page,
   expect(await list.getByRole("button", { name: /Postgres · staging/ }).textContent()).toContain("! not tested");
   await list.getByRole("button", { name: /Azure · prod/ }).click();
   await page.locator(".cx-failure .cx-plain").waitFor();
-  expect(await page.locator(".cx-server").textContent()).toContain("ECONNREFUSED");
+  expect(await page.locator(".cx-failure .cx-plain").textContent()).toMatch(/^The server exited with code 1 before it answered\. It said: .*ECONNREFUSED/);
   expect(await page.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
   await screenshot("777-connections-failed");
 
@@ -51,13 +51,16 @@ flow("adds, tests, ticks and removes a connection from Settings", async ({ page,
   await page.getByLabel("Name", { exact: true }).fill("Orders logs");
   await page.getByLabel("Command", { exact: true }).fill(`"${process.execPath}" "${join(dir, "server.mjs")}"`);
   await page.getByRole("button", { name: "+ Add a secret" }).click();
-  await page.getByLabel("Name of the secret").fill("API_KEY");
+  // Key by key, as a person types: the field must stay a field after the first key.
+  await page.getByLabel("Name of the secret").pressSequentially("API_KEY");
+  expect(await page.getByLabel("Name of the secret").inputValue()).toBe("API_KEY");
   await page.getByLabel("Value of API_KEY").fill(MARKER);
   await screenshot("777-connections-add");
   await writeServer(dir, toolsFile, [tool("query", "Run a query and return rows.", true), tool("drop-table", "Delete a table.")]);
   await page.getByRole("button", { name: "Save and test" }).click();
-  await page.getByText("✓ ready", { exact: false }).first().waitFor();
+  // The state line of the open connection, not the first "✓ ready" on the page (a sample row has one).
   const detail = page.locator(".cx-detail");
+  await detail.locator(".cx-state", { hasText: "✓ ready" }).waitFor();
   await detail.getByText("Saved in your keychain").waitFor();
   expect(await detail.textContent()).toContain("2 tools");
   expect(await page.locator("body").innerHTML()).not.toContain(MARKER);
@@ -65,10 +68,12 @@ flow("adds, tests, ticks and removes a connection from Settings", async ({ page,
   expect(readFileSync(join(home, ".tokama", "connections.yaml"), "utf8")).not.toContain(MARKER);
   expect(await list.getByRole("button", { name: /Orders logs/ }).textContent()).toContain("no tool ticked yet");
 
-  // Tick one tool and save.
-  await page.getByLabel("Agents may call query").check();
-  await page.getByRole("button", { name: "Save", exact: true }).click();
+  // Tick one tool: the click is saved, with no Save.
+  // The box shows the saved state, so it turns on when the engine has answered, not at the click.
+  await page.getByLabel("Agents may call query").click();
+  await expect.poll(() => page.getByLabel("Agents may call query").isChecked()).toBe(true);
   await expect.poll(() => list.getByRole("button", { name: /Orders logs/ }).textContent()).toContain("read tools only");
+  expect(await page.locator(".cx-tools-head").textContent()).toContain("1 of 2 ticked");
   await screenshot("777-connections-tested");
 
   // The server changes its tools: the ticked one is gone and a new one is not ticked.

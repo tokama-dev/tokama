@@ -53,7 +53,19 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
   // What the last Test of each connection changed in its tool list, in this session only: the engine does not keep it.
   const [changes, setChanges] = useState<Readonly<Record<string, ListingChange | undefined>>>({});
   const [removing, setRemoving] = useState(false);
+  // The record a command of this page just returned. It stands in for the list entry until the next load of the list
+  // (`base` is the list it was made against), so the list, the form and the tick count agree at once.
+  const [patch, setPatch] = useState<{ readonly base: unknown; readonly connection: Connection } | undefined>(undefined);
+  // Counts the saves of this page: only one of them starts a form again from its record. A setup change from elsewhere does not.
+  const [revision, setRevision] = useState(0);
   const addButton = useRef<HTMLButtonElement>(null);
+  // The list a callback of an older render must name when it sets `patch`.
+  const loaded = useRef<unknown>(undefined);
+  loaded.current = state.status === "loaded" ? state.data : undefined;
+  const take = (connection: Connection) => {
+    setPatch({ base: loaded.current, connection });
+    reload();
+  };
 
   if (connection.status === "failed") {
     return (
@@ -80,7 +92,9 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
     );
   }
 
-  const { connections, secretStore } = state.data;
+  const { secretStore } = state.data;
+  const patched = patch !== undefined && patch.base === state.data ? patch.connection : undefined;
+  const connections = patched === undefined ? state.data.connections : state.data.connections.some((entry) => entry.id === patched.id) ? state.data.connections.map((entry) => (entry.id === patched.id ? patched : entry)) : [...state.data.connections, patched];
   const workflows = new Map((setup?.workflows ?? []).map((workflow) => [workflow.id as string, workflow.name]));
   const workflowName = (ref: string) => workflows.get(ref) ?? ref;
   const current = selected === "new" ? undefined : (connections.find((entry) => entry.id === selected) ?? connections[0]);
@@ -154,7 +168,7 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
           />
         ) : (
           <ConnectionForm
-            key={adding ? "new" : `${current?.id}:${JSON.stringify(current)}`}
+            key={adding ? "new" : `${current?.id}:${revision}`}
             bridge={bridge}
             connection={adding ? undefined : current}
             takenIds={connections.map((entry) => entry.id)}
@@ -168,10 +182,12 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
               setSelected(undefined);
             }}
             onRemove={() => setRemoving(true)}
-            onDone={(id, change) => {
-              setChanges((all) => ({ ...all, [id]: change }));
-              setSelected(id);
-              reload();
+            onTicked={take}
+            onDone={(saved, change) => {
+              setChanges((all) => ({ ...all, [saved.id]: change }));
+              setSelected(saved.id);
+              setRevision((count) => count + 1);
+              take(saved);
             }}
           />
         )}

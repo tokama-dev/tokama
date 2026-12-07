@@ -2,16 +2,22 @@
 // a password field the page never reads into state: it is read from the field when Save is pressed,
 // the field is cleared before the command goes out, and nothing keeps the value after that. Text
 // from the engine and the server (reasons, tool names, descriptions) is React text only.
+// The fields are a draft: they change the record only when Save (or Save and test) is pressed. The
+// tick boxes are not part of the draft: each click is saved at once, so the record is the one source
+// of the count and of the list.
 import type { Connection } from "@tokama/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { clock, sameDay, stamp } from "../format/time.js";
 import { Button } from "../ui/Button.js";
 import { PlugIcon } from "../ui/icons.js";
+import { Pill } from "../ui/Pill.js";
 import { Segmented } from "../ui/Segmented.js";
 import { StatusMark } from "../ui/status.js";
 import { ConnectionTools } from "./ConnectionTools.js";
-import { canSave, commandFields, connectionId, type FormFields, labelsOf, listingChange, type ListingChange, reachOf, secretNamesOf, splitReason, stateOf, toolCount } from "./connectionsModel.js";
+import { canSave, commandFields, connectionId, type FormFields, labelsOf, listingChange, type ListingChange, reachOf, secretNamesOf, secretNamesProblem, serverKey, stateOf, toolCount } from "./connectionsModel.js";
+
+type Kind = "stdio" | "http";
 
 const TEXT = {
   newHeading: "New connection",
@@ -45,6 +51,10 @@ const TEXT = {
   notSandbox: "This is not a sandbox.",
   notSandboxText:
     "Tokama passes this connection only to the steps that name it, and only the tools you ticked. It cannot prove that a tool only reads: the real wall is a read-only key or account. An agent with a shell still runs with your access and can use your own logins (az, psql) without this connection.",
+  otherKindSecrets: (kind: Kind) => `The secrets saved for the ${kind === "stdio" ? "command" : "URL"} are deleted from your keychain when you save.`,
+  nameTheSecret: "Name the secret you typed a value for.",
+  giveValue: (name: string) => `Give a value for the secret “${name}”.`,
+  serverChanges: "Saving a new command or URL clears the tool list and the ticks: another server has its own tools. Test again to list them.",
   save: "Save",
   saveAndTest: "Save and test",
   saving: "Saving…",
@@ -70,12 +80,14 @@ interface SecretRow {
   readonly locked: boolean;
   /** A new secret or a replacement is being typed; the password field is shown. */
   readonly typing: boolean;
+  /** Added in this form, so its name can still be typed. A row from the record keeps its name. */
+  readonly fresh: boolean;
 }
 
 const rowsOf = (connection: Connection | undefined): SecretRow[] => {
   if (connection === undefined) return [];
   const list = connection.transport.kind === "stdio" ? connection.transport.secretEnv : connection.transport.secretHeaders;
-  return list.map((secret, key) => ({ key, name: secret.name, saved: secret.hasSecret, locked: secret.locked === true, typing: false }));
+  return list.map((secret, key) => ({ key, name: secret.name, saved: secret.hasSecret, locked: secret.locked === true, typing: false, fresh: false }));
 };
 
 export interface ConnectionFormProps {
@@ -89,106 +101,137 @@ export interface ConnectionFormProps {
   /** Workflow names by ref, and the steps of this connection by name, for "Used by". */
   readonly workflowName: (ref: string) => string;
   readonly now: number;
-  /** A command was applied (and maybe tested): the page reads the list again and selects `id`. */
-  readonly onDone: (id: string, change?: ListingChange | undefined) => void;
+  /** Save (and maybe Test) ended: the page takes the record, reads the list again, selects it and starts this form from the record. */
+  readonly onDone: (connection: Connection, change?: ListingChange | undefined) => void;
+  /** The ticks were saved: the page takes the record and reads the list again; the form keeps its draft. */
+  readonly onTicked: (connection: Connection) => void;
   readonly onProblem: (message: string | undefined) => void;
   readonly problem: string | undefined;
   readonly onCancel: () => void;
   readonly onRemove: () => void;
 }
 
-export function ConnectionForm({ bridge, connection, takenIds, change, workflowName, now, onDone, onProblem, problem, onCancel, onRemove }: ConnectionFormProps) {
+export function ConnectionForm({ bridge, connection, takenIds, change, workflowName, now, onDone, onTicked, onProblem, problem, onCancel, onRemove }: ConnectionFormProps) {
   const ids = { name: useId(), reach: useId(), reachHint: useId(), nameHint: useId() };
   const sample = connection?.sample === true;
+  const savedKind = connection?.transport.kind;
   const [name, setName] = useState(connection?.name ?? "");
-  const [kind, setKind] = useState<"stdio" | "http">(connection?.transport.kind ?? "stdio");
-  const [reaches, setReaches] = useState({ stdio: connection?.transport.kind === "stdio" ? reachOf(connection) : "", http: connection?.transport.kind === "http" ? reachOf(connection) : "" });
-  const [rows, setRows] = useState<SecretRow[]>(() => rowsOf(connection));
+  const [kind, setKind] = useState<Kind>(savedKind ?? "stdio");
+  const [reaches, setReaches] = useState({ stdio: savedKind === "stdio" ? reachOf(connection!) : "", http: savedKind === "http" ? reachOf(connection!) : "" });
+  // Secret names are valid for one kind only (a header name has no "_"), so each kind keeps its own rows.
+  const [rowsByKind, setRowsByKind] = useState<Record<Kind, SecretRow[]>>(() => ({ stdio: savedKind === "stdio" ? rowsOf(connection) : [], http: savedKind === "http" ? rowsOf(connection) : [] }));
   const [account, setAccount] = useState(connection?.account === "read-only");
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set(connection?.ticked ?? []));
-  const [busy, setBusy] = useState<"save" | "test" | undefined>(undefined);
-  const nextKey = useRef(rows.length);
+  const [busy, setBusy] = useState<"save" | "test" | "tick" | undefined>(undefined);
+  // The state above lags a click by a render; this answers at once, so a second click cannot start a second command.
+  const working = useRef(false);
+  const nextKey = useRef(rowsOf(connection).length);
   const inputs = useRef(new Map<number, HTMLInputElement>());
-  // A secret still typed when the form goes away is wiped from its field.
-  useEffect(() => {
-    const fields = inputs.current;
-    return () => fields.forEach((field) => (field.value = ""));
-  }, []);
 
+  const rows = rowsByKind[kind];
+  const setRows = (change: (rows: SecretRow[]) => SecretRow[]) => setRowsByKind((all) => ({ ...all, [kind]: change(all[kind]) }));
   const reach = reaches[kind];
   const form: FormFields = { name, kind, reach, secretNames: rows.map((row) => row.name.trim()).filter((rowName) => rowName !== ""), account };
-  const saved = connection === undefined ? undefined : { name: connection.name, kind: connection.transport.kind, reach: reachOf(connection), names: secretNamesOf(connection) };
+  const savedNames = connection === undefined ? [] : secretNamesOf(connection);
+  const serverChanged = connection !== undefined && savedKind !== undefined && serverKey(savedKind, reachOf(connection)) !== serverKey(kind, reach);
   const fieldsDirty =
-    saved === undefined ||
-    saved.name !== name.trim() ||
-    saved.kind !== kind ||
-    saved.reach !== reach.trim() ||
-    (connection?.account === "read-only") !== account ||
+    connection === undefined ||
+    connection.name !== name.trim() ||
+    savedKind !== kind ||
+    serverChanged ||
+    (connection.account === "read-only") !== account ||
     rows.some((row) => row.typing) ||
-    rows.length !== saved.names.length;
-  const savedTicks = new Set(connection?.ticked ?? []);
-  const ticksDirty = ticked.size !== savedTicks.size || [...ticked].some((tool) => !savedTicks.has(tool));
-  const dirty = fieldsDirty || ticksDirty;
+    form.secretNames.join("\n") !== savedNames.join("\n");
+  // The secrets of the other kind stay in the keychain until a save of this kind deletes them.
+  const otherKindSaved = connection !== undefined && savedKind !== undefined && savedKind !== kind && rowsByKind[savedKind].some((row) => row.saved);
+
+  /** The text in a password field, without clearing it. */
+  const typed = (row: SecretRow): string => inputs.current.get(row.key)?.value ?? "";
+  /** What the engine would refuse in the secrets, found before anything is read or sent: a refusal must not cost the typed values. */
+  const secretsProblem = (): string | undefined => {
+    for (const row of rows) if (row.name.trim() === "" && typed(row) !== "") return TEXT.nameTheSecret;
+    const problem = secretNamesProblem(kind, form.secretNames);
+    if (problem !== undefined) return problem;
+    for (const row of rows) if (row.fresh && row.name.trim() !== "" && typed(row) === "") return TEXT.giveValue(row.name.trim());
+    return undefined;
+  };
 
   /** The values typed in the password fields, by secret name. Every field is cleared as it is read. */
   const takeSecrets = (): Record<string, string> => {
     const values: Record<string, string> = {};
     for (const row of rows) {
-      const field = inputs.current.get(row.key);
-      if (field === undefined) continue;
-      if (field.value !== "" && row.name.trim() !== "") values[row.name.trim()] = field.value;
-      field.value = "";
+      const value = typed(row);
+      if (value !== "" && row.name.trim() !== "") values[row.name.trim()] = value;
     }
+    for (const field of inputs.current.values()) field.value = "";
     return values;
   };
 
-  const run = async (test: boolean) => {
-    setBusy(test ? "test" : "save");
-    onProblem(undefined);
-    const secrets = takeSecrets();
-    let current = connection;
-    let changed = false;
+  /** Runs one step of a command chain: nothing else starts until it ends. */
+  const guarded = async (step: () => Promise<void>) => {
+    if (working.current || sample) return;
+    working.current = true;
     try {
-      if (fieldsDirty) {
-        const fields = { ...commandFields(form, connection), ...(Object.keys(secrets).length > 0 ? { secrets } : {}) };
-        const reply =
-          connection === undefined
-            ? await bridge.command({ type: "add_connection", id: connectionId(form.name, takenIds), ...fields })
-            : await bridge.command({ type: "edit_connection", connectionId: connection.id, ...fields });
-        if (!reply.ok) return onProblem(reply.error.message);
-        current = reply.data.connection;
-        changed = true;
-      }
-      if (current !== undefined && ticksDirty) {
-        const want = current.tools.filter((tool) => ticked.has(tool.name)).map((tool) => tool.name);
-        if (want.length !== current.ticked.length || want.some((tool) => !current!.ticked.includes(tool))) {
-          const reply = await bridge.command({ type: "set_connection_tools", connectionId: current.id, ticked: want });
-          if (!reply.ok) {
-            if (changed) onDone(current.id);
-            return onProblem(reply.error.message);
-          }
-          current = reply.data.connection;
-          changed = true;
-        }
-      }
-      let listing: ListingChange | undefined;
-      if (test && current !== undefined) {
-        const before = current.tools;
-        const reply = await bridge.command({ type: "test_connection", connectionId: current.id });
-        if (!reply.ok) {
-          if (changed) onDone(current.id);
-          return onProblem(reply.error.message);
-        }
-        listing = listingChange(before, reply.data.connection.tools, reply.data.gone);
-        changed = true;
-      }
-      if (current !== undefined && changed) onDone(current.id, listing);
+      await step();
     } catch (error) {
       onProblem(String(error));
     } finally {
+      working.current = false;
       setBusy(undefined);
     }
   };
+
+  /** Save, and when `test` is set (or the connection is new) Test. A saved connection that has no edits is only tested. */
+  const run = (test: boolean) =>
+    guarded(async () => {
+      const refused = secretsProblem();
+      if (refused !== undefined) return onProblem(refused);
+      onProblem(undefined);
+      let current = connection;
+      let saved = false;
+      try {
+        if (fieldsDirty) {
+          setBusy("save");
+          const secrets = takeSecrets();
+          const fields = { ...commandFields(form, connection), ...(Object.keys(secrets).length > 0 ? { secrets } : {}) };
+          const reply =
+            connection === undefined
+              ? await bridge.command({ type: "add_connection", id: connectionId(form.name, takenIds), ...fields })
+              : await bridge.command({ type: "edit_connection", connectionId: connection.id, ...fields });
+          if (!reply.ok) return onProblem(reply.error.message);
+          current = reply.data.connection;
+          saved = true;
+        }
+        let listing: ListingChange | undefined;
+        if (test && current !== undefined) {
+          setBusy("test");
+          const reply = await bridge.command({ type: "test_connection", connectionId: current.id });
+          if (!reply.ok) {
+            if (saved) onDone(current);
+            return onProblem(reply.error.message);
+          }
+          listing = listingChange(current.tools, reply.data.connection.tools, reply.data.gone);
+          current = reply.data.connection;
+          saved = true;
+        }
+        if (current !== undefined && saved) onDone(current, listing);
+      } catch (error) {
+        // The record changed before the failure: the page must show it.
+        if (current !== undefined && saved) onDone(current);
+        throw error;
+      }
+    });
+
+  /** One click on a tick box: the new set of ticked tools is saved at once. */
+  const tick = (next: ReadonlySet<string>) =>
+    guarded(async () => {
+      if (connection === undefined) return;
+      onProblem(undefined);
+      setBusy("tick");
+      const ticked = connection.tools.filter((tool) => next.has(tool.name)).map((tool) => tool.name);
+      const reply = await bridge.command({ type: "set_connection_tools", connectionId: connection.id, ticked });
+      if (!reply.ok) return onProblem(reply.error.message);
+      onTicked(reply.data.connection);
+    });
 
   const patchRow = (key: number, patch: Partial<SecretRow>) => setRows((all) => all.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   const dropRow = (key: number) => {
@@ -197,11 +240,10 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
     inputs.current.delete(key);
     setRows((all) => all.filter((row) => row.key !== key));
   };
-  const addRow = () => setRows((all) => [...all, { key: nextKey.current++, name: "", saved: false, locked: false, typing: true }]);
+  const addRow = () => setRows((all) => [...all, { key: nextKey.current++, name: "", saved: false, locked: false, typing: true, fresh: true }]);
 
   const state = connection === undefined ? undefined : stateOf(connection);
   const tested = connection?.tested;
-  const failure = tested?.ok === false && tested.reason !== undefined ? splitReason(tested.reason) : undefined;
   const busyNow = busy !== undefined;
   const goneSteps = (connection?.usedBy ?? []).flatMap((use) => (use.steps.length === 0 ? [workflowName(use.workflowId)] : use.steps.map((step) => `${workflowName(use.workflowId)} › ${step}`))).join(", ");
 
@@ -211,7 +253,7 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
       aria-label={connection?.name ?? TEXT.newHeading}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!sample && canSave(form) && !busyNow && dirty) void run(connection === undefined);
+        if (!sample && canSave(form) && !busyNow && fieldsDirty) void run(connection === undefined);
       }}
     >
       <header className="cx-head">
@@ -220,7 +262,12 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
           <h2 className="ellipsis" title={connection?.name}>
             {connection?.name ?? TEXT.newHeading}
           </h2>
-          {connection !== undefined && labelsOf(connection).map((label) => <span key={label} className="cx-chip">{label}</span>)}
+          {connection !== undefined &&
+            labelsOf(connection).map((label) => (
+              <Pill key={label} round>
+                {label}
+              </Pill>
+            ))}
         </div>
         <p className="cx-muted">{TEXT.type}</p>
         {connection !== undefined && state !== undefined && (
@@ -229,16 +276,15 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
             {tested !== undefined && <span className="cx-muted"> {TEXT.testedAt(tested.at, now)}{tested.ok ? ` · ${toolCount(connection.tools.length)}` : ""}</span>}
             {!sample && (
               <Button variant="link" disabled={busyNow || !canSave(form)} onClick={() => void run(true)}>
-                {busy === "test" ? TEXT.testing : tested === undefined ? TEXT.test : TEXT.testAgain}
+                {busy === "save" ? TEXT.saving : busy === "test" ? TEXT.testing : fieldsDirty ? TEXT.saveAndTest : tested === undefined ? TEXT.test : TEXT.testAgain}
               </Button>
             )}
           </p>
         )}
         {tested === undefined && connection !== undefined && <p className="cx-muted">{TEXT.notTested}</p>}
-        {failure !== undefined && (
+        {tested?.ok === false && tested.reason !== undefined && (
           <div className="cx-failure">
-            <p className="cx-plain">{failure.plain}</p>
-            {failure.server !== "" && <pre className="cx-server mono">{failure.server}</pre>}
+            <p className="cx-plain">{tested.reason}</p>
             <p className="cx-muted">{TEXT.willNotStart}</p>
           </div>
         )}
@@ -286,10 +332,10 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
         <p className="cx-hint">{TEXT.secretsHint}</p>
         {rows.map((row) => (
           <div key={row.key} className="cx-secret">
-            {row.saved || row.locked || row.name !== "" || !row.typing ? (
-              <span className="mono cx-secret-name">{row.name}</span>
+            {row.fresh ? (
+              <input className="cx-input mono cx-secret-name" type="text" aria-label={TEXT.secretName} autoComplete="off" spellCheck={false} value={row.name} onChange={(event) => patchRow(row.key, { name: event.target.value })} />
             ) : (
-              <input className="cx-input mono cx-secret-name" type="text" aria-label={TEXT.secretName} autoComplete="off" spellCheck={false} onChange={(event) => patchRow(row.key, { name: event.target.value })} />
+              <span className="mono cx-secret-name">{row.name}</span>
             )}
             {row.typing ? (
               <input
@@ -350,6 +396,11 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
             <p className="cx-hint">{TEXT.secretsKind[kind]}</p>
           </>
         )}
+        {otherKindSaved && savedKind !== undefined && (
+          <p className="cx-line">
+            <StatusMark status="warning" /> {TEXT.otherKindSecrets(savedKind)}
+          </p>
+        )}
         <label className="cx-check">
           <input type="checkbox" checked={account} disabled={sample} onChange={(event) => setAccount(event.target.checked)} />
           <span>
@@ -374,7 +425,7 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
         </div>
       )}
       {connection !== undefined && (
-        <ConnectionTools tools={connection.tools} ticked={ticked} added={change?.added ?? []} disabled={sample} onChange={setTicked} />
+        <ConnectionTools tools={connection.tools} ticked={new Set(connection.ticked)} added={change?.added ?? []} disabled={sample || busyNow} onChange={(next) => void tick(next)} />
       )}
 
       {connection !== undefined && (
@@ -407,10 +458,15 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
           <StatusMark status="failed" /> {problem}
         </p>
       )}
+      {connection !== undefined && serverChanged && connection.tools.length > 0 && (
+        <p className="cx-line">
+          <StatusMark status="warning" /> {TEXT.serverChanges}
+        </p>
+      )}
       {!sample && (
         <div className="cx-actions">
-          <Button type="submit" variant="primary" size="lg" disabled={!canSave(form) || busyNow || (connection !== undefined && !dirty)}>
-            {busy === "save" || (busy === "test" && connection === undefined) ? TEXT.saving : connection === undefined ? TEXT.saveAndTest : TEXT.save}
+          <Button type="submit" variant="primary" size="lg" disabled={!canSave(form) || busyNow || (connection !== undefined && !fieldsDirty)}>
+            {busy === "save" ? TEXT.saving : busy === "test" && connection === undefined ? TEXT.testing : connection === undefined ? TEXT.saveAndTest : TEXT.save}
           </Button>
           {connection === undefined && (
             <Button variant="secondary" size="lg" onClick={onCancel}>

@@ -1,5 +1,6 @@
+import { SecretEnvNameSchema, SecretHeaderNameSchema } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { canSave, commandFields, connectionId, joinCommand, labelsOf, listingChange, reachOf, splitCommand, splitReason, stateOf } from "./connectionsModel.js";
+import { canSave, commandFields, connectionId, joinCommand, labelsOf, listingChange, reachOf, secretNamesProblem, serverKey, splitCommand, stateOf } from "./connectionsModel.js";
 
 describe("the command line", () => {
   it("splits on spaces and groups quoted words", () => {
@@ -38,10 +39,37 @@ describe("words of a connection", () => {
     expect(labelsOf({ ticked: ["query"], account: undefined })).toEqual(["read tools only"]);
     expect(labelsOf({ ticked: ["query"], account: "read-only" })).toEqual(["read tools only", "read-only account"]);
   });
+});
 
-  it("splits a failed test's reason into the plain line and the server's own output", () => {
-    expect(splitReason("It stopped (exit code 1).\nError: refused\nsecond")).toEqual({ plain: "It stopped (exit code 1).", server: "Error: refused\nsecond" });
-    expect(splitReason("Timed out.")).toEqual({ plain: "Timed out.", server: "" });
+describe("secretNamesProblem", () => {
+  it("accepts names the engine accepts for the kind of server", () => {
+    expect(secretNamesProblem("stdio", ["API_KEY", "DATABASE_URL"])).toBeUndefined();
+    expect(secretNamesProblem("http", ["X-Api-Key", "Authorization"])).toBeUndefined();
+  });
+  it("refuses a name the engine would refuse, a repeated name, and an underscore in a header", () => {
+    expect(secretNamesProblem("stdio", ["api-key"])).toContain("“api-key” must be an environment variable name");
+    expect(secretNamesProblem("http", ["DATABASE_URL"])).toContain("must be a header name");
+    expect(secretNamesProblem("stdio", ["A", "A"])).toBe("The secret “A” is listed twice.");
+  });
+});
+
+describe("secretNamesProblem against the engine's schemas", () => {
+  it("agrees with SecretEnvNameSchema and SecretHeaderNameSchema on every kind of name", () => {
+    const names = ["API_KEY", "api-key", "x", "9lives", "_x", "X-Api-Key", "9-x", "-x", "a".repeat(60), "a".repeat(61), "", "a b", "é"];
+    for (const name of names) {
+      expect(secretNamesProblem("stdio", [name]) === undefined, `stdio ${name}`).toBe(SecretEnvNameSchema.safeParse(name).success);
+      expect(secretNamesProblem("http", [name]) === undefined, `http ${name}`).toBe(SecretHeaderNameSchema.safeParse(name).success);
+    }
+    expect(SecretEnvNameSchema.safeParse("api-key").error?.issues[0]?.message).toBe("must be an environment variable name: letters, digits and _, starting with a letter");
+    expect(secretNamesProblem("stdio", ["api-key"])).toBe("The secret name “api-key” must be an environment variable name: letters, digits and _, starting with a letter.");
+  });
+});
+
+describe("serverKey", () => {
+  it("ignores extra spaces in a command line and in a URL, not a changed word", () => {
+    expect(serverKey("stdio", "  logs-mcp   --stdio ")).toBe(serverKey("stdio", "logs-mcp --stdio"));
+    expect(serverKey("stdio", "logs-mcp --stdio")).not.toBe(serverKey("stdio", "logs-mcp --http"));
+    expect(serverKey("http", " https://a.example/mcp ")).toBe("https://a.example/mcp");
   });
 });
 
