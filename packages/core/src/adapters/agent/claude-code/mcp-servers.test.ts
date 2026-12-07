@@ -40,8 +40,8 @@ describe("connectionServers", () => {
     ...extra,
   });
   const ordersApi: ConnectionHandOver = { id: "orders-api", server: { transport: "http", url: "https://orders.example.test/mcp", secrets: { Authorization: new Secret(`Bearer ${MARKER}-h`) } }, tools: ["search"] };
-  const built = (connections: ConnectionHandOver[]) => {
-    const result = connectionServers(connections);
+  const built = (connections: ConnectionHandOver[], prefix = "") => {
+    const result = connectionServers(connections, prefix);
     if (!result.ok) throw new Error(result.error);
     return result.value;
   };
@@ -51,6 +51,23 @@ describe("connectionServers", () => {
     expect(servers["northwind-prod"]).toEqual({ type: "stdio", command: "northwind-mcp", args: ["--read-only"], env: { REGION: "eu", API_TOKEN: MARKER } });
     expect(servers["orders-api"]).toEqual({ type: "http", url: "https://orders.example.test/mcp", headers: { Authorization: `Bearer ${MARKER}-h` } });
     expect(tools).toEqual({ "northwind-prod": ["list_orders", "get_order"], "orders-api": ["search"] });
+  });
+
+  it("names each server with the call's prefix, maps the name back to the id, and keeps the tools it may not use under the same name", () => {
+    const { servers, tools, denied, ids } = built([northwind({ denied: ["delete_order", "bad tool"] }), ordersApi], "tkab12cd_");
+    expect(Object.keys(servers)).toEqual(["tkab12cd_northwind-prod", "tkab12cd_orders-api"]);
+    expect(tools["tkab12cd_northwind-prod"]).toEqual(["list_orders", "get_order"]);
+    // A name that is no tool name is not put in a rule.
+    expect(denied).toEqual({ "tkab12cd_northwind-prod": ["delete_order"], "tkab12cd_orders-api": [] });
+    expect(ids).toEqual({ "tkab12cd_northwind-prod": "northwind-prod", "tkab12cd_orders-api": "orders-api" });
+  });
+
+  it("refuses an id that is too long once the prefix is in front of it, with the length it may have", () => {
+    const long = northwind({ id: "a".repeat(60) });
+    expect(connectionServers([long]).ok).toBe(true);
+    const refused = connectionServers([long], "tkab12cd_");
+    expect(refused.ok).toBe(false);
+    expect(!refused.ok && refused.error).toContain("at most 55");
   });
 
   it("leaves out a connection with no allowed tool", () => {

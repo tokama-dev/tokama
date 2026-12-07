@@ -1,6 +1,11 @@
 // The connections of an agent step (`AgentCallRequest.connections`) as Codex MCP server tables.
 // Each one is one `-c mcp_servers.<id>` entry that allows only the connection's tools; the secret values never
 // reach the argument list: `hideSecrets` moves them to the environment of the `codex` process.
+//
+// Known limit: `enabled_tools` limits the tools of a server, not its resources. Codex 0.172 registers its
+// `list_mcp_resources` and `read_mcp_resource` tools whenever a call has any MCP server, and no config key or
+// feature turns them off, so a step can read what a connection exposes as resources, from the same connection and
+// to the same AI service. Claude Code has the same pair of tools, and Tokama denies them there.
 import type { ConnectionHandOver } from "../../../kernel/ports/index.js";
 import { nameMap, type TomlValue } from "./toml.js";
 

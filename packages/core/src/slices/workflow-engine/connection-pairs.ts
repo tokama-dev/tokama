@@ -1,10 +1,12 @@
 // Where connection results can go: for each connection and each cloud AI service a workflow would
 // produce, one pair. This is the one place that decides it. A cloud step carries a connection when
 // it uses the connection itself, sees (directly or through other steps) a step that does, or gets the
-// notes block while another step of the workflow carries it (a note can quote that step's words). A step
+// notes block while another step of the workflow carries it (a note can quote that step's words), or is in
+// the range of a reviewer and so gets its feedback, which carries what the reviewer carries. A step
 // on a local agent gives no pair. The start refusal, the "blocked" mark in `setup`, the line "Results
 // from X go to Y" and the check before each agent call all read these pairs.
 import type { AiCliId, ConnectionId, StepId, WorkflowStepDef } from "../../kernel/schemas/index.js";
+import { reviewedSteps } from "./review-range.js";
 
 /** The AI service a cloud step's agent sends its prompt to. */
 export interface StepProvider {
@@ -52,12 +54,21 @@ function reaching(steps: readonly Pick<WorkflowStepDef, "id" | "sees">[], from: 
  * The pairs of a workflow, in workflow order of the first step that carries each. `providerOf` answers
  * for a step's agent: undefined for a local agent or one that is not known.
  */
-export function connectionPairs(steps: readonly Pick<WorkflowStepDef, "id" | "sees" | "connections">[], providerOf: (stepId: StepId) => StepProvider | undefined): ConnectionPair[] {
+export function connectionPairs(
+  steps: readonly (Pick<WorkflowStepDef, "id" | "sees" | "connections"> & Partial<Pick<WorkflowStepDef, "doneWhen" | "ifChangesRequested">>)[],
+  providerOf: (stepId: StepId) => StepProvider | undefined,
+): ConnectionPair[] {
   const pairs = new Map<string, { connectionId: ConnectionId; provider: StepProvider; stepIds: StepId[] }>();
   for (const step of steps) {
     const provider = providerOf(step.id);
     if (provider === undefined) continue;
     const reach = reaching(steps, step.id);
+    // The feedback route: a reviewer's words go back to a step in the range it reviews, which need not see the reviewer. That step carries what the reviewer carries.
+    for (const [at, reviewer] of steps.entries()) {
+      if (reviewer.doneWhen !== "reviewer approves" || !reviewedSteps(steps, at).some((reviewed) => reviewed.id === step.id)) continue;
+      for (const id of reaching(steps, reviewer.id)) reach.add(id);
+      if (providerOf(reviewer.id)?.notes === true) for (const other of steps) for (const id of reaching(steps, other.id)) reach.add(id);
+    }
     // The notes route: the notes are the item's, so a step is given the ones written after any other step, and a retry after Request changes runs a step again after a later one. Any other step counts, not only an earlier one.
     if (provider.notes === true) for (const other of steps) for (const id of reaching(steps, other.id)) reach.add(id);
     const ids = new Set(steps.filter((candidate) => reach.has(candidate.id)).flatMap((candidate) => candidate.connections.map((use) => use.connectionId)));

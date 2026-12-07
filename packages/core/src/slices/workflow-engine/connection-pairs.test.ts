@@ -72,6 +72,32 @@ describe("connectionPairs", () => {
     });
   });
 
+  describe("the reviewer feedback route", () => {
+    const reviewer = (id: string, sees: string[], back?: string) => ({
+      ...step(id, [], sees),
+      doneWhen: "reviewer approves" as const,
+      ...(back !== undefined && { ifChangesRequested: { action: "back" as const, stepId: back as StepId } }),
+    });
+    // `build` sees nothing, and gets no notes: only the reviewer's words come back to it.
+    const steps = [step("logs", ["logs"], []), step("build", [], []), reviewer("review", ["logs"], "build"), step("after", [], [])];
+
+    it("gives a step in the reviewer's range what the reviewer carries, though it does not see the reviewer", () => {
+      const pairs = connectionPairs(steps, by({ logs: undefined, build: anthropic, review: undefined, after: anthropic }));
+      expect(pairs.map((pair) => [pair.connectionId, pair.stepIds])).toEqual([["logs", ["build"]]]);
+    });
+
+    it("follows a reviewer with no back target to the steps since the last reviewer, and leaves the ones before", () => {
+      const plain = [step("old", [], []), reviewer("first", [], undefined), step("logs", ["logs"], []), step("build", [], []), reviewer("second", ["logs"])];
+      const pairs = connectionPairs(plain, by({ old: anthropic, logs: undefined, build: anthropic }));
+      expect(pairs.map((pair) => [pair.connectionId, pair.stepIds])).toEqual([["logs", ["build"]]]);
+    });
+
+    it("is blocked by the Local AI only switch like the other routes", () => {
+      const pairs = connectionPairs(steps, by({ build: anthropic }));
+      expect(blockedPairs(pairs, new Set(["logs"])).map((one) => [one.connectionId, one.stepId])).toEqual([["logs", "build"]]);
+    });
+  });
+
   it("tells a routed call from a named company", () => {
     expect(pairKey(anthropic)).toBe("Anthropic");
     expect(pairKey(routed)).toBe("routed:claude-code");

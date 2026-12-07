@@ -97,6 +97,11 @@ function run(prompt: string): void {
       process.stderr.write(`Error: failed with ${Object.values(process.env).join(" ")}\n`);
       process.exitCode = 1;
       return;
+    // A CLI whose error text is cut at 1 000 characters 12 characters into a secret of its environment.
+    case "secret-at-cut":
+      process.stderr.write(`${"e".repeat(1_000 - 12)}${process.env["ORDERS_DB_PASSWORD"] ?? "none"}\n`);
+      process.exitCode = 1;
+      return;
     // A CLI that says what is wrong with an override by quoting it: the error must not carry the values on.
     case "mcp-error":
       process.stderr.write(`Error: invalid value in -c/--config override: ${process.argv.find((word) => word.startsWith("mcp_servers=")) ?? "none"}\n`);

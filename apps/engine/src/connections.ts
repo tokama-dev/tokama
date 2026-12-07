@@ -6,6 +6,7 @@ import {
   connectionTarget,
   connectorAdapter,
   editConnection,
+  formatConnectionsProblem,
   recordSentTo,
   listConnections,
   loadConnections,
@@ -101,7 +102,9 @@ export class ConnectionsEngine {
     return {
       list: async () => {
         const own = home === undefined ? undefined : await loadConnections(home);
-        return own?.ok === true ? own.value.entries.map((entry) => ({ id: entry.id, name: entry.name, localAiOnly: entry.local_ai_only === true, ticked: [...(entry.ticked ?? [])], sentTo: [...(entry.sent_to ?? [])] })) : [];
+        // A file that cannot be read is not an empty list: the run loop would then see every Local AI only switch as off.
+        if (own !== undefined && !own.ok) throw new Error(own.error.map(formatConnectionsProblem).join("; "));
+        return own === undefined ? [] : own.value.entries.map((entry) => ({ id: entry.id, name: entry.name, localAiOnly: entry.local_ai_only === true, ticked: [...(entry.ticked ?? [])], listed: (entry.tools ?? []).map((tool) => tool.name), sentTo: [...(entry.sent_to ?? [])] }));
       },
       target: async (id) => (home === undefined ? { ok: false, error: `The connection '${id}' is not set up on this computer.` } : connectionTarget(this.slice(home), id)),
       recordSentTo: async (id, key) => {

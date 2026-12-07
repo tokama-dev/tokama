@@ -34,6 +34,12 @@ function mcpFile(): { path: string | null; fileMode?: number; dirMode?: number; 
   return { path, fileMode: statSync(path).mode & 0o777, dirMode: statSync(dirname(path)).mode & 0o777, servers, secretsSeenInArgv };
 }
 
+/** The servers of this call's `--mcp-config` file, with their definitions; none without the flag. */
+function mcpDefinitions(): Record<string, { env?: Record<string, string>; headers?: Record<string, string> }> {
+  const flag = process.argv.find((word) => word.startsWith("--mcp-config="));
+  return flag === undefined ? {} : (JSON.parse(readFileSync(flag.slice("--mcp-config=".length), "utf8")) as { mcpServers: Record<string, { env?: Record<string, string>; headers?: Record<string, string> }> }).mcpServers;
+}
+
 /** One request and its answer, with a server over stdio. */
 function pingServer(command: string, args: string[], env: Record<string, string>): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -115,15 +121,26 @@ function run(prompt: string): void {
     case "mcp-live":
       void mcpLive();
       return;
-    // The agent calls two tools of the server sql and one of logs, and one built-in tool.
-    case "mcp-calls":
+    // The agent fails with an error text whose 1 000-character cut falls 12 characters into the last secret value of the file (one that holds `fixture-secret`: a connection's, which the runtime writes after the person's own servers).
+    case "secret-at-cut": {
       init();
-      for (const [id, name] of [["t1", "mcp__sql__query"], ["t2", "mcp__logs__tail"], ["t3", "Read"], ["t4", "mcp__sql__describe"]] as const) {
+      const secret = Object.values(mcpDefinitions()).flatMap((server) => Object.values({ ...server.env, ...server.headers })).findLast((value) => value.includes("fixture-secret")) ?? "none";
+      emit({ type: "result", subtype: "success", is_error: true, result: `${"e".repeat(1_000 - 12)}${secret}`, session_id: SESSION, usage: { input_tokens: 1, output_tokens: 1 } });
+      return;
+    }
+    // The agent calls two tools of the server sql and one of logs, and one built-in tool. A connection's server has a name of its own for the call
+    // (a word, `_`, and the id), so a name counts for the id it ends with.
+    case "mcp-calls": {
+      init();
+      const names = Object.keys(mcpDefinitions());
+      const named = (id: string) => names.find((name) => name === id || name.endsWith(`_${id}`)) ?? id;
+      for (const [id, name] of [["t1", `mcp__${named("sql")}__query`], ["t2", `mcp__${named("logs")}__tail`], ["t3", "Read"], ["t4", `mcp__${named("sql")}__describe`]] as const) {
         emit({ type: "assistant", message: { id: `msg_${id}`, content: [{ type: "tool_use", id, name, input: name === "Read" ? { file_path: "README.md" } : {} }] }, session_id: SESSION });
         emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] }, session_id: SESSION });
       }
       success();
       return;
+    }
     // A line of 30 000 characters before the result: a test sets the line limit between that and the result lines.
     case "long-line":
       init();

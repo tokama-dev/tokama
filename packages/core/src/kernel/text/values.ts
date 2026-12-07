@@ -15,6 +15,17 @@ export function textValuesIn(value: unknown, found: Set<string> = new Set()): Se
   return found;
 }
 
+/** The values as typed and as each would stand inside a JSON string (quotes and backslashes escaped): a server or CLI that echoes its input as JSON repeats the second form. */
+export function withJsonForms(values: Iterable<string>): Set<string> {
+  const forms = new Set<string>();
+  for (const value of values) {
+    if (value === "") continue;
+    forms.add(value);
+    forms.add(JSON.stringify(value).slice(1, -1));
+  }
+  return forms;
+}
+
 /** `text` with each of `values` replaced by `<redacted>`, longest first, so a value that holds another is hidden whole. */
 export function scrubValues(text: string, values: Iterable<string>): string {
   let out = text;

@@ -11,7 +11,7 @@ import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
 import { type AgentCallErrorKind, type AgentCallEvent, MAX_SERVER_NAME, outputHead, outputTail,type TokenUsage } from "../../../kernel/schemas/index.js";
-import { scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
+import { scrubPaths, scrubTokens, scrubValues } from "../../../kernel/text/index.js";
 
 // A count the CLI reports. A missing or odd value counts as absent rather than dropping the line.
 const count = z.int().nonnegative().optional().catch(undefined);
@@ -70,6 +70,8 @@ export interface StreamOptions {
   readonly home?: string;
   /** The MCP servers the call was given: a tool call names only those. Default: none. */
   readonly servers?: ReadonlySet<string>;
+  /** Values (each form, as `withJsonForms` gives them) that no text of the parser may hold: the call's MCP server definitions. */
+  readonly secrets?: ReadonlySet<string>;
 }
 
 /** What the stream said about the call so far. */
@@ -126,7 +128,8 @@ export function createStreamParser(options: StreamOptions): StreamParser {
     return rel === "" ? "." : inside(rel) ? rel : undefined;
   };
   // Longest first, so the cwd is replaced before the home folder that may hold it.
-  const scrub = (value: string): string => scrubPaths(value, { roots: [[cwd, "."], [home, "~"]] });
+  // The call's secret values (each form) go from every text this parser gives back, before any later cut.
+  const scrub = (value: string): string => scrubValues(scrubPaths(value, { roots: [[cwd, "."], [home, "~"]] }), options.secrets ?? []);
 
   const turn = (): AgentCallEvent[] => {
     if (!needTurn) return [];

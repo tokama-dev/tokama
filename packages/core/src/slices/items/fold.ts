@@ -224,7 +224,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (running === undefined) return fail(`attempt ${event.attempt} of ${event.stepId} is not running`);
       // A second call of the attempt (a session that did not continue) names the same connections again: each is kept once, with its counts.
       const kept = (running.connections ??= []);
-      for (const given of event.connections) if (!kept.some((one) => one.connectionId === given.connectionId) && kept.length < MAX_ATTEMPT_CONNECTIONS) kept.push({ connectionId: given.connectionId, ...(given.sentTo !== undefined && { sentTo: given.sentTo }), calls: 0 });
+      for (const given of event.connections) if (!kept.some((one) => one.connectionId === given.connectionId) && kept.length < MAX_ATTEMPT_CONNECTIONS) kept.push({ connectionId: given.connectionId, ...(given.sentTo !== undefined && { sentTo: given.sentTo }), ...(given.given === false && { given: false as const }), calls: 0 });
       break;
     }
 

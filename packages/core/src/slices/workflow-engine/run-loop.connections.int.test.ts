@@ -39,6 +39,8 @@ const AGENTS: Record<string, Agent> = {
   analyst: { id: "analyst" as AgentId, name: "Analyst", cliId: "claude-code", model: "m", limits, role: "You are Analyst.", owner: { kind: "personal" } } as Agent,
   // An agent on a local model: its steps give no pair.
   local: { id: "local" as AgentId, name: "Local", cliId: "ollama", model: "m", limits: { ...limits, edit: false }, role: "You are Local.", owner: { kind: "personal" } } as Agent,
+  // A cloud agent of another AI service: the same connection gives a second pair.
+  second: { id: "second" as AgentId, name: "Second", cliId: "codex-cli", model: "m", limits, role: "You are Second.", owner: { kind: "personal" } } as Agent,
 };
 
 const orders: RunConnection = { id: "orders-api", name: "Orders API · Northwind prod", localAiOnly: false, ticked: ["get_order", "list_orders"], sentTo: [] };
@@ -90,7 +92,7 @@ const flow = (specs: readonly StepSpec[]): WorkflowRecord =>
     })),
   });
 
-function engine(runtime: FakeRuntime, connections: ConnectionsForRuns | undefined, extra: { provider?: (agent: Agent) => StepProvider | undefined } = {}): RunLoop {
+function engine(runtime: FakeRuntime, connections: ConnectionsForRuns | undefined, extra: { provider?: (agent: Agent) => StepProvider | undefined; localOnly?: boolean } = {}): RunLoop {
   const runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: root } });
   return createRunLoop({
     store,
@@ -258,13 +260,7 @@ describe("Local AI only", () => {
     }
   });
 
-  const turnsOn = (fake: ReturnType<typeof fakePort>): Behavior =>
-    async function* (call) {
-      fake.connections[0] = { ...logs, localAiOnly: true };
-      yield* says("Read.\nHEADLINE: Read.")(call);
-    };
-
-  it("stops a cloud step that sees the results when the switch was turned on while the step before it ran: its prompt is refused, no CLI starts", SLOW, async () => {
+  it("stops a cloud step that sees the results when the switch was turned on while the step before it ran, with the switch's own sentence: no CLI starts", SLOW, async () => {
     const fake = fakePort([logs]);
     const runtime = fakeRuntime([turnsOn(fake), says("never")]);
     // Both steps start: the switch was off.
@@ -272,7 +268,7 @@ describe("Local AI only", () => {
     if (!result.ok) throw new Error(result.error.message);
     expect(runtime.calls).toHaveLength(1);
     expect(attemptOf(result.value, 0)).toMatchObject({ result: "passed" });
-    expect(attemptOf(result.value, 1)).toMatchObject({ result: "run_failed", detail: expect.stringContaining("Local AI only") });
+    expect(attemptOf(result.value, 1)).toMatchObject({ result: "run_failed", detail: "'Logs · Northwind prod' is set to Local AI only, and the step 'Write' runs on Claude Code. Give the step a local agent, or turn the switch off in Settings › Connections." });
     expect(item(result.value).outcome).toBeUndefined();
   });
 
@@ -311,12 +307,106 @@ describe("Local AI only", () => {
   });
 });
 
+/** A first call that turns the connection's switch on while it runs. */
+const turnsOn = (fake: ReturnType<typeof fakePort>): Behavior =>
+  async function* (call) {
+    fake.connections[0] = { ...logs, localAiOnly: true };
+    yield* says("Read.\nHEADLINE: Read.")(call);
+  };
+
+const openai = (agent: Agent): StepProvider => (agent.id === "second" ? { cliId: "codex-cli", cliName: "Codex CLI", name: "OpenAI", routed: false } : { cliId: agent.cliId, cliName: "Claude Code", name: "Anthropic", routed: false });
+
+describe("the record of where results went", () => {
+  const reads = { id: "read", uses: [use("logs")] };
+
+  it("keeps, on the attempt of a step that only sees the results, the pair with `given: false`, and on the first step the connection it was given", SLOW, async () => {
+    const fake = fakePort([logs]);
+    const result = await started(engine(fakeRuntime([says("Read.\nHEADLINE: Read."), says("Wrote.\nHEADLINE: Wrote.")]), fake.port, { provider: openai }), flow([reads, { id: "write", agentId: "second", sees: ["read"] }]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(attemptOf(result.value, 0).connections).toEqual([{ connectionId: "logs", sentTo: "Anthropic", calls: 0 }]);
+    expect(attemptOf(result.value, 1).connections).toEqual([{ connectionId: "logs", sentTo: "OpenAI", given: false, calls: 0 }]);
+  });
+
+  it("writes sent_to when a cloud call starts, for each pair of the step, and not before", SLOW, async () => {
+    const fake = fakePort([orders, logs]);
+    const atCall: string[][] = [];
+    const first: Behavior = async function* (call) {
+      atCall.push([...fake.sent]);
+      yield* says("Read.\nHEADLINE: Read.")(call);
+    };
+    const second: Behavior = async function* (call) {
+      atCall.push([...fake.sent]);
+      yield* says("Wrote.\nHEADLINE: Wrote.")(call);
+    };
+    const result = await started(engine(fakeRuntime([first, second]), fake.port, { provider: openai }), flow([{ id: "read", uses: [use("orders-api"), use("logs")] }, { id: "write", agentId: "second", sees: ["read"] }]));
+    if (!result.ok) throw new Error(result.error.message);
+    // The first call has its own pairs written when it starts; the second adds the pairs of the other service only when it starts.
+    expect([...atCall[0]!].sort()).toEqual(["logs:Anthropic", "orders-api:Anthropic"]);
+    expect([...atCall[1]!].sort()).toEqual(["logs:Anthropic", "logs:OpenAI", "orders-api:Anthropic", "orders-api:OpenAI"]);
+  });
+
+  it("writes no pair for a step whose call the switch stops, and none for an item that local-only mode refuses", SLOW, async () => {
+    const fake = fakePort([logs]);
+    const runtime = fakeRuntime([turnsOn(fake), says("never")]);
+    const result = await started(engine(runtime, fake.port, { provider: openai }), flow([reads, { id: "write", agentId: "second", sees: ["read"] }]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(attemptOf(result.value, 1)).toMatchObject({ result: "run_failed" });
+    // Results of the connection went to Anthropic and nowhere else: the second step's call never started.
+    expect(fake.sent).toEqual(["logs:Anthropic"]);
+
+    const local = fakePort([logs]);
+    const refused = fakeRuntime([says("never")]);
+    const second = await started(engine(refused, local.port, { localOnly: true }), flow([reads]));
+    if (!second.ok) throw new Error(second.error.message);
+    expect(refused.calls).toHaveLength(0);
+    expect(local.sent).toEqual([]);
+  });
+});
+
+describe("a connections.yaml that cannot be read", () => {
+  const broken = (fake: ReturnType<typeof fakePort>, state: { broken: boolean }): ConnectionsForRuns => ({
+    ...fake.port,
+    list: async () => {
+      if (state.broken) throw new Error("connections.yaml line 3: isn't valid YAML");
+      return fake.port.list();
+    },
+  });
+
+  it("refuses to start a workflow that uses a connection, and still starts one that uses none", SLOW, async () => {
+    const state = { broken: true };
+    const runtime = fakeRuntime([says("Wrote.\nHEADLINE: Wrote.")]);
+    const loop = engine(runtime, broken(fakePort([logs]), state));
+    const refused = await started(loop, flow([{ id: "read", uses: [use("logs")] }]));
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("cannot be read") } });
+    expect(refused).toMatchObject({ error: { message: expect.stringContaining("connections.yaml line 3") } });
+    expect(runtime.calls).toHaveLength(0);
+    const plain = await started(loop, flow([{ id: "write" }]));
+    expect(plain.ok).toBe(true);
+  });
+
+  it("stops a call that comes after the file broke, instead of treating the list as empty", SLOW, async () => {
+    const state = { broken: false };
+    const fake = fakePort([logs]);
+    const runtime = fakeRuntime([
+      async function* (call) {
+        state.broken = true;
+        yield* says("Read.\nHEADLINE: Read.")(call);
+      },
+      says("never"),
+    ]);
+    const result = await started(engine(runtime, broken(fake, state)), flow([{ id: "read", uses: [use("logs")] }, { id: "write", sees: ["read"] }]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(runtime.calls).toHaveLength(1);
+    expect(attemptOf(result.value, 1)).toMatchObject({ result: "run_failed", detail: expect.stringContaining("cannot be read") });
+  });
+});
+
 describe("sent_to", () => {
-  it("records each connection and service once, when the item starts", SLOW, async () => {
+  it("records each connection and service when a cloud call starts", SLOW, async () => {
     const { port, sent } = fakePort([orders, logs]);
     const result = await started(engine(fakeRuntime([says("Read.\nHEADLINE: Read."), says("Wrote.\nHEADLINE: Wrote.")]), port), flow([{ id: "read", uses: [use("orders-api"), use("logs")] }, { id: "write", sees: ["read"] }]));
     if (!result.ok) throw new Error(result.error.message);
-    expect(sent.sort()).toEqual(["logs:Anthropic", "orders-api:Anthropic"]);
+    expect(new Set(sent)).toEqual(new Set(["logs:Anthropic", "orders-api:Anthropic"]));
   });
 
   it("does not stop the item when it cannot be recorded", SLOW, async () => {

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { err, ok } from "../../kernel/result/index.js";
 import { Secret } from "../../kernel/secrets/index.js";
 import type { ConnectorTarget } from "../../kernel/ports/index.js";
-import { WorkflowRecordSchema, type WorkflowRecord } from "../../kernel/schemas/index.js";
+import { WorkflowRecordSchema, type StepId, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import type { StepProvider } from "./connection-pairs.js";
-import { allowedTools, blockedProblem, connectionLinesOf, connectionStartProblem, handOverFor, type ConnectionsForRuns, type RunConnection } from "./run-connections.js";
+import { allowedTools, blockedFor, blockedProblem, carriedBy, connectionLinesOf, connectionStartProblem, handOverFor, type ConnectionsForRuns, type RunConnection } from "./run-connections.js";
 
 const anthropic: StepProvider = { cliId: "claude-code", cliName: "Claude Code", name: "Anthropic", routed: false };
 const openai: StepProvider = { cliId: "codex-cli", cliName: "Codex CLI", name: "OpenAI", routed: false };
@@ -101,8 +101,28 @@ describe("handOverFor", () => {
   it("hands a step its connections with the allowed tools and the service each goes to", async () => {
     const flow = workflow([use("orders-api", ["get_order"])]);
     const handed = await handOverFor(flow, read(flow), port([orders]), everyStepOn(anthropic));
-    expect(handed.ok && handed.value?.connections).toEqual([{ id: "orders-api", server: target, tools: ["get_order"] }]);
+    expect(handed.ok && handed.value?.connections).toEqual([{ id: "orders-api", server: target, tools: ["get_order"], denied: [] }]);
     expect(handed.ok && handed.value?.sentTo.get("orders-api")).toBe("Anthropic");
+  });
+
+  it("names, as denied, the tools of the stored listing that the call may not use: the unticked and the ones the step leaves out", async () => {
+    const flow = workflow([use("orders-api", ["get_order"])]);
+    const listed = { ...orders, listed: ["get_order", "list_orders", "delete_order"] };
+    const handed = await handOverFor(flow, read(flow), port([listed]), everyStepOn(anthropic));
+    expect(handed.ok && handed.value?.connections[0]?.denied).toEqual(["list_orders", "delete_order"]);
+    const whole = workflow([use("orders-api")]);
+    const all = await handOverFor(whole, read(whole), port([listed]), everyStepOn(anthropic));
+    expect(all.ok && all.value?.connections[0]?.denied).toEqual(["delete_order"]);
+  });
+
+  it("fails closed when the connections cannot be read: a workflow that uses one gets the reason, one that uses none reads nothing", async () => {
+    const unreadable: ConnectionsForRuns = { ...port([]), list: async () => Promise.reject(new Error("connections.yaml line 2: isn't valid YAML")) };
+    const flow = workflow([use("orders-api")]);
+    expect(await handOverFor(flow, read(flow), unreadable, everyStepOn(anthropic))).toEqual(err("The connections of this computer cannot be read, so nothing that uses a connection runs: connections.yaml line 2: isn't valid YAML"));
+    expect(await connectionStartProblem(flow, unreadable, everyStepOn(anthropic))).toContain("connections.yaml line 2");
+    const none = workflow([]);
+    expect(await handOverFor(none, read(none), unreadable, everyStepOn(anthropic))).toEqual(ok(undefined));
+    expect(await connectionStartProblem(none, unreadable, everyStepOn(anthropic))).toBeUndefined();
   });
 
   it("keeps the routed key for a call that can be sent elsewhere, and names no service for a local agent", async () => {
@@ -141,6 +161,30 @@ describe("handOverFor", () => {
     const flow = workflow([use("orders-api")]);
     const outcomes = [await handOverFor(flow, read(flow), port([{ ...orders, ticked: [] }]), everyStepOn(anthropic)), await handOverFor(flow, read(flow), port([]), everyStepOn(anthropic))];
     expect(JSON.stringify(outcomes)).not.toContain(MARKER);
+  });
+});
+
+describe("carriedBy and blockedFor", () => {
+  const flow = workflow([use("orders-api")]);
+  const byStep = (map: Record<string, StepProvider | undefined>) => (step: { id: string }) => map[step.id];
+
+  it("lists, for a step, the pairs of the one computation: handed ones plain, the others marked `given: false`", () => {
+    const providers = byStep({ read: anthropic, plan: openai, write: undefined });
+    expect(carriedBy(flow, "read" as StepId, providers, new Set(["orders-api"]))).toEqual([{ connectionId: "orders-api", sentTo: "Anthropic" }]);
+    expect(carriedBy(flow, "plan" as StepId, providers, new Set())).toEqual([{ connectionId: "orders-api", sentTo: "OpenAI", given: false }]);
+    expect(carriedBy(flow, "write" as StepId, providers, new Set())).toEqual([]);
+  });
+
+  it("gives the routed key, as `sent_to` keeps it", () => {
+    expect(carriedBy(flow, "read" as StepId, byStep({ read: { ...anthropic, routed: true } }), new Set(["orders-api"]))).toEqual([{ connectionId: "orders-api", sentTo: "routed:claude-code" }]);
+  });
+
+  it("gives the switch's sentence for a step a connection set to Local AI only would reach, and nothing for another step", () => {
+    const secret = workflow([use("logs")]);
+    const sentence = blockedFor(secret, secret.steps[1]!, [logs], everyStepOn(anthropic));
+    expect(sentence).toBe("'Logs · Northwind prod' is set to Local AI only, and the step 'Plan' runs on Claude Code. Give the step a local agent, or turn the switch off in Settings › Connections.");
+    expect(blockedFor(secret, secret.steps[2]!, [logs], onlyOn(anthropic, "plan"))).toBeUndefined();
+    expect(blockedFor(secret, secret.steps[1]!, [{ ...logs, localAiOnly: false }], everyStepOn(anthropic))).toBeUndefined();
   });
 });
 

@@ -71,6 +71,7 @@ import {
   type ItemDiff,
   type ItemId,
   type ItemOutcome,
+  MAX_ATTEMPT_CONNECTIONS,
   MAX_USED_SERVERS,
   type ReadRef,
   type RepoId,
@@ -142,8 +143,9 @@ import { placeNotes } from "./note-place.js";
 import { deltaOf } from "./attempt-delta.js";
 import { parseHeadline, parseHeadlineOfTail, withoutHeadlineBlock, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
-import { pairKey, type StepProvider } from "./connection-pairs.js";
-import { connectionStartProblem, handOverFor, localAiOnlyIds, pairsOf, type ConnectionsForRuns, type ProviderOf } from "./run-connections.js";
+import { type StepProvider } from "./connection-pairs.js";
+import { reviewedSteps } from "./review-range.js";
+import { blockedFor, carriedBy, connectionsOf, connectionStartProblem, handOverFor, localAiOnlyIds, type ConnectionsForRuns, type ProviderOf } from "./run-connections.js";
 
 /** An agent call that ended, as the run loop saw it. */
 export interface AgentCallFact {
@@ -528,14 +530,6 @@ function mayProposeNoChange(item: StoredItem, workflow: WorkflowRecord, step: Wo
   return !item.decisions.some((d) => d.stepId === step.id && d.proposes === "no_change" && d.resolved?.choice === REQUEST_CHANGES_ID);
 }
 
-/** The steps a reviewer step reviews, as workflow validation draws them: from the back target, or after the previous reviewer. */
-function reviewedSteps(workflow: WorkflowRecord, index: number): WorkflowStepDef[] {
-  const step = workflow.steps[index]!;
-  const target = step.ifChangesRequested?.action === "back" ? workflow.steps.findIndex((s) => s.id === (step.ifChangesRequested as { stepId: StepId }).stepId) : -1;
-  const previous = workflow.steps.slice(0, index).findLastIndex((s) => s.doneWhen === "reviewer approves");
-  const start = target >= 0 && target < index ? target : previous + 1;
-  return workflow.steps.slice(start, index);
-}
 
 type Worktree = ItemWorktree & { readonly path: string; readonly protectedDigest?: string };
 
@@ -1744,7 +1738,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * never gets them claimed for its tree.
    */
   const checkSummaryFor = async (ctx: Context, step: WorkflowStepDef, reviewed: string | undefined): Promise<string | undefined> => {
-    const checked = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
+    const checked = reviewedSteps(ctx.workflow.steps, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
     const attempt = checked === undefined ? undefined : storedStep(ctx.item, checked.id).attempts.findLast((a) => a.result === "passed");
     if (checked === undefined || attempt === undefined || attempt.checks.length === 0 || attempt.tree === undefined || attempt.tree !== reviewed) return undefined;
     const header = `Checks of step ${checked.name} on the tree you review:`;
@@ -1820,7 +1814,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const reviewer = step.doneWhen === "reviewer approves";
     if (reviewer) {
       // Workflow validation refuses this; a forged or damaged record is refused here too.
-      const own = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).find((s) => s.agentId === step.agentId);
+      const own = reviewedSteps(ctx.workflow.steps, ctx.workflow.steps.indexOf(step)).find((s) => s.agentId === step.agentId);
       if (own !== undefined) return runFailed(item, stepId, attempt, "crash", `Step ${step.name} reviews step ${own.name} with the same agent, ${step.agentId}; a reviewer must be another agent.`);
     }
     if (worktree !== undefined) {
@@ -1876,11 +1870,16 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // The engineer's notes, word for word, and the rule for the line each one gets: only where the step is given the item text.
     const given = notesFor(ctx, item, step);
     // A cloud step gets nothing a step with results from a connection set to Local AI only wrote: not its NOTE lines (named by step name in the records), not its points. The switch is read now, at the call.
-    const noCloudFor = localAiOnlyIds(deps.connections === undefined ? [] : await deps.connections.list());
+    const listed = await connectionsOf(ctx.workflow, deps.connections);
+    if (!listed.ok) return runFailed(item, stepId, attempt, "crash", listed.error);
+    // Checked before the prompt is built, so a stop in mid-run gives the switch's own sentence on every route: the step's own connection, a step it sees, and a reviewer's feedback.
+    const stopped = blockedFor(ctx.workflow, step, listed.value, providerFor(ctx.repo, ctx.workflow));
+    if (stopped !== undefined) return runFailed(item, stepId, attempt, "crash", stopped);
+    const noCloudFor = localAiOnlyIds(listed.value);
     const derivedSteps = runsInCloud(agent.cliId) ? connectionDerivedSteps(ctx.workflow.steps, noCloudFor) : undefined;
     const notesText = notesBlock(given, reviewer, derivedSteps === undefined ? undefined : new Set(ctx.workflow.steps.filter((candidate) => derivedSteps.has(candidate.id)).map((candidate) => candidate.name)));
     // The reviewed steps' own headlines and points go to the reviewer as data, under the data rule of the item text; the rule is sent only with the block.
-    const builderPoints = reviewer && itemTextSent(agent.cliId, step.data) ? builderPointsBlock(item, reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)), derivedSteps) : undefined;
+    const builderPoints = reviewer && itemTextSent(agent.cliId, step.data) ? builderPointsBlock(item, reviewedSteps(ctx.workflow.steps, ctx.workflow.steps.indexOf(step)), derivedSteps) : undefined;
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + (given.length > 0 ? REVIEWER_NOTES_RULE : "") + (builderPoints !== undefined ? BUILDER_POINTS_RULE : "") + VERDICT_RULE
       : (kind === "whole" && ranBefore(item, stepId, attempt) ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + (given.length > 0 ? NOTES_RULE + (plansWanted(ctx.workflow, step) ? PLAN_NOTES_RULE : "") : "") + (answered?.attempt.result === "passed" ? FOLLOW_UP_RULE : "") + ASK_RULE;
@@ -1945,9 +1944,23 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     // Calls to each connection's tools in this attempt, counted from the stream; only ids and numbers are kept.
     const connectionCalls = new Map<string, number>();
-    if (handed.value !== undefined) {
-      append(item.id, [{ type: "connections_given", stepId, attempt, connections: handed.value.connections.map((one) => ({ connectionId: one.id as ConnectionId, ...(handed.value!.sentTo.has(one.id) && { sentTo: handed.value!.sentTo.get(one.id)! }) })) }]);
-    }
+    // What this call carries to its AI service: the pairs of the one pair computation for this step. Written, with `sent_to`, when a cloud call starts.
+    const carried = carriedBy(ctx.workflow, stepId, providerFor(ctx.repo, ctx.workflow), new Set(handed.value?.connections.map((one) => one.id)));
+    const carriedRecord = [
+      ...(handed.value?.connections ?? []).map((one) => ({ connectionId: one.id as ConnectionId, ...(handed.value!.sentTo.has(one.id) && { sentTo: handed.value!.sentTo.get(one.id)! }) })),
+      ...carried.filter((one) => one.given === false),
+    ].slice(0, MAX_ATTEMPT_CONNECTIONS);
+    const recordCarried = async (): Promise<void> => {
+      if (carriedRecord.length > 0) append(item.id, [{ type: "connections_given", stepId, attempt, connections: carriedRecord }]);
+      if (deps.connections === undefined) return;
+      for (const one of carried) {
+        try {
+          await deps.connections.recordSentTo(one.connectionId, one.sentTo);
+        } catch (error) {
+          deps.log?.(`the first start with connection ${one.connectionId} was not recorded: ${String(error)}`);
+        }
+      }
+    };
     // A step that may not edit still has a shell, so what it writes is put back after the call. The tree
     // before is the one later steps build on.
     let before: string | undefined;
@@ -2001,6 +2014,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const callWith = async (text: string, resume: { readonly sessionId: string } | undefined): Promise<GuardedCallResult> => {
     // What the runtime says it used for this call: it reads the person's switch itself when the call starts.
     let ownSetup: boolean | undefined;
+    // Only now: a call that was refused or stopped before its CLI started has sent nothing anywhere.
+    await recordCarried();
     const call = await runGuardedCall(
       runtime,
       {
@@ -3043,18 +3058,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return ok(item);
   };
 
-  /** Keeps, on each connection, the AI services a started workflow sends its results to. Only information: a failure is logged. */
-  const recordPairs = async (repo: Repo | undefined, workflow: WorkflowRecord): Promise<void> => {
-    if (deps.connections === undefined) return;
-    for (const pair of pairsOf(workflow, providerFor(repo, workflow))) {
-      try {
-        await deps.connections.recordSentTo(pair.connectionId, pairKey(pair.provider));
-      } catch (error) {
-        deps.log?.(`the first start with connection ${pair.connectionId} was not recorded: ${String(error)}`);
-      }
-    }
-  };
-
   /** Starts an item that has no repo: it works in a scratch folder of its own, made when its first step begins. */
   const startWithoutRepo = (input: StartItemInput, inputs: InputValues | undefined): Result<ItemId, CommandError> => {
     const { workflow } = input;
@@ -3066,7 +3069,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const workflowVersion = workflow.source.kind === "builtin" ? builtinWorkflowVersion(workflow.id) : undefined;
     const created = store.create({ workflow: withoutRepoContent(workflow), workFolder: "scratch", ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, ...(inputs !== undefined && { inputs }), repoIds: [] });
     if (!created.ok) return failure("invalid_request", created.error.message);
-    void recordPairs(undefined, workflow);
     void drive(created.value.id, { kind: "begin" });
     return ok(created.value.id);
   };
@@ -3103,7 +3105,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const workflowVersion = input.workflow.source.kind === "builtin" ? builtinWorkflowVersion(input.workflow.id) : undefined;
       const created = store.create({ workflow: input.commitByItself === true ? withCommitByItself(input.workflow) : input.workflow, ...(input.commitByItself === true && { commitByItself: true }), ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, ...(inputs.value !== undefined && { inputs: inputs.value }), repoIds: [input.repoId], ...(reads.length > 0 && { reads }) });
       if (!created.ok) return failure("invalid_request", created.error.message);
-      void recordPairs(repo, input.workflow);
       void drive(created.value.id, { kind: "begin" });
       return ok(created.value.id);
     },

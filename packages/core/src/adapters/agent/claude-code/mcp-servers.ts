@@ -8,6 +8,7 @@
 // from the CLI's files to one file of this call, mode 0600 in a folder of mode 0700, and nowhere else:
 // no log line, event, record or error carries one, and a file that cannot be read or parsed is left
 // out without a word about its text. Only the names leave this module.
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
@@ -150,35 +151,50 @@ export interface ConnectionServers {
   readonly servers: McpServerSet;
   /** For each server in `servers`, the tools the call may use, one by one. */
   readonly tools: Readonly<Record<string, readonly string[]>>;
+  /** For each server in `servers`, the tools of its stored listing that the call may not use: they get a deny rule, which no allow rule of the person's can override. */
+  readonly denied: Readonly<Record<string, readonly string[]>>;
+  /** The connection id behind each server name of the file, for the records and logs. */
+  readonly ids: Readonly<Record<string, string>>;
   /** Every secret value, revealed: what an error of the call must not repeat, whatever its length. */
   readonly secrets: ReadonlySet<string>;
 }
+
+/** A random word for each call, put before a connection's id in the server name: no rule that was written before the call can name its server. */
+export const newCallPrefix = (): string => `tk${randomBytes(3).toString("hex")}_`;
 
 /**
  * The connections as servers of the call's config file: a stdio one gets its plain and secret variables
  * in `env`, an http one its secret headers. A connection with no allowed tool is left out. A name the CLI
  * would change, a tool name that is not one, or two connections with one name fails the whole call, with a
  * message that holds none of the values. Writes nothing.
+ *
+ * The server's name is `prefix` and the id, so a prefix that is new for each call keeps an allow rule
+ * from the person's settings (`mcp__<id>`, `mcp__<id>__*`) from matching it; `ids` maps the name back.
  */
-export function connectionServers(connections: readonly ConnectionHandOver[]): Result<ConnectionServers, string> {
+export function connectionServers(connections: readonly ConnectionHandOver[], prefix = ""): Result<ConnectionServers, string> {
   const servers: Record<string, ServerDefinition> = {};
   const tools: Record<string, readonly string[]> = {};
+  const denied: Record<string, readonly string[]> = {};
+  const ids: Record<string, string> = {};
   const secrets = new Set<string>();
   for (const connection of connections) {
     if (connection.tools.length === 0) continue;
-    if (!SAFE_NAME.test(connection.id)) return err("A connection has a name Claude Code cannot use: it may hold only letters, digits, _ and -, at most 64.");
-    if (Object.hasOwn(servers, connection.id)) return err("Two connections of the step have the same name.");
+    const name = `${prefix}${connection.id}`;
+    if (!SAFE_NAME.test(name)) return err(`A connection has a name Claude Code cannot use: it may hold only letters, digits, _ and -, at most ${64 - prefix.length}.`);
+    if (Object.hasOwn(servers, name)) return err("Two connections of the step have the same name.");
     if (!connection.tools.every((tool) => ToolNameSchema.safeParse(tool).success)) return err("A connection has an allowed tool with a name Claude Code cannot use.");
     const target = connection.server;
-    const revealed = Object.entries(target.secrets).map(([name, secret]): [string, string] => [name, secret.reveal()]);
+    const revealed = Object.entries(target.secrets).map(([secretName, secret]): [string, string] => [secretName, secret.reveal()]);
     for (const [, value] of revealed) if (value !== "") secrets.add(value);
-    servers[connection.id] =
+    servers[name] =
       target.transport === "stdio"
         ? { type: "stdio", command: target.command, args: [...target.args], env: { ...target.env, ...Object.fromEntries(revealed) } }
         : { type: "http", url: target.url, headers: Object.fromEntries(revealed) };
-    tools[connection.id] = [...new Set(connection.tools)];
+    tools[name] = [...new Set(connection.tools)];
+    denied[name] = (connection.denied ?? []).filter((tool) => ToolNameSchema.safeParse(tool).success);
+    ids[name] = connection.id;
   }
-  return ok({ servers, tools, secrets });
+  return ok({ servers, tools, denied, ids, secrets });
 }
 
 /**

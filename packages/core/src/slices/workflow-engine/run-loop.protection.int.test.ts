@@ -728,7 +728,8 @@ describe("run loop: protection", () => {
       const logs = fakeRuntime([says("Found CUSTOMER_SECRET_123 in the logs.")]);
       const loop = engine(builder, { connections: port, agent: (_r, id) => agents[id], runtime: runtimes(reviewer, builder, logs) });
       const id = await start(loop, tpl());
-      expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringContaining("feedback of \"review\", which has results from a connection set to Local AI only") });
+      // The switch's own sentence, as on every route: the connection by name, the step, and what to do.
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringMatching(/^'.+' is set to Local AI only, and the step 'build' runs on .+\. Give the step a local agent, or turn the switch off in Settings › Connections\.$/) });
       expect(builder.calls).toHaveLength(1);
     });
   });

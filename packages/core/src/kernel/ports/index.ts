@@ -81,6 +81,12 @@ export interface ConnectionHandOver {
   readonly server: ConnectorTarget;
   /** The only tools of the server the call may use; never empty (a connection with no allowed tool is not handed over). */
   readonly tools: readonly string[];
+  /**
+   * Tools of the server's stored listing that the call may not use (the ones not ticked, and the ones the step
+   * leaves out). A CLI that merges allow rules from the person's settings gets a deny rule for each, which wins.
+   * Tools the listing does not know are not named: they stay unlisted.
+   */
+  readonly denied?: readonly string[];
 }
 
 export interface AgentCallRequest {

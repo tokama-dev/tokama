@@ -100,7 +100,7 @@ describe("fake engine mode", () => {
       "Azure · prod",
       "Grafana · prod",
     ]);
-    expect(setup.workflows.length).toBe(8);
+    expect(setup.workflows.length).toBe(9);
 
     // Every workflow step names a known agent, or none for checks run by Tokama.
     const agentIds = new Set(setup.agents.map((agent) => agent.id));
@@ -119,6 +119,7 @@ describe("fake engine mode", () => {
       "builtin/ask/circle-question/sand",
       "builtin/investigate-incident/magnifying-glass/clay",
       "builtin/orders-slow-path/magnifying-glass/teal",
+      "builtin/orders-latency-review/magnifying-glass/sand",
     ]);
     const emergency = setup.workflows.find((workflow) => workflow.id === "builtin/emergency-investigator");
     expect(emergency?.steps.map((step) => `${step.name}/${step.stage}/${step.agentId ?? "-"}/${step.data}`)).toEqual([
@@ -149,6 +150,24 @@ describe("fake engine mode", () => {
     // No item was made.
     expect(await client.command({ type: "start_item", workflowId: "builtin/emergency-investigator", repoIds: [], text: "5xx on /cart" })).toMatchObject({ ok: true });
     expect(await next()).toMatchObject({ seq: 0, item: { workflowId: "builtin/emergency-investigator" } });
+  });
+
+  it("has a workflow that starts and shows the other three lines: a first send, one the connection has made before (quiet), and a routed call", async () => {
+    const { client, next } = await sampleEngine();
+    const reply = await client.query({ type: "setup" });
+    if (!reply.ok) throw new Error(reply.error.message);
+    const workflow = reply.data.workflows.find((candidate) => candidate.id === "builtin/orders-latency-review");
+    const clouds = new Set(reply.data.agents.filter((agent) => agent.runsOn === "cloud").map((agent) => agent.id));
+    expect(workflow?.steps.every((step) => step.agentId !== undefined && clouds.has(step.agentId) && (step.uses ?? []).length === 3)).toBe(true);
+    expect(workflow?.connectionLines).toEqual([
+      { connectionId: "app-insights-prod", cliId: "claude-code", provider: "Anthropic", firstTime: true, stepIds: ["review"] },
+      { connectionId: "azure-prod", cliId: "claude-code", provider: "Anthropic", firstTime: false, stepIds: ["review"] },
+      { connectionId: "grafana-prod", cliId: "claude-code", provider: "Anthropic", routed: true, firstTime: true, stepIds: ["review"] },
+    ]);
+    // None of its connections has the switch on, so nothing blocks it.
+    expect(workflow?.connectionLines?.some((line) => line.blocked !== undefined)).toBe(false);
+    expect(await client.command({ type: "start_item", workflowId: "builtin/orders-latency-review", repoIds: [], text: "Orders are slow" })).toMatchObject({ ok: true });
+    expect(await next()).toMatchObject({ seq: 0, item: { workflowId: "builtin/orders-latency-review" } });
   });
 
   it("has items in every stage, of both kinds and privacy modes, and one that needs a decision", async () => {

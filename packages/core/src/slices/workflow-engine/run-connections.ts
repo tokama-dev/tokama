@@ -4,7 +4,7 @@
 // imports neither (only `workflow-engine` composes slices, and it takes the port from its caller).
 import type { ConnectorTarget } from "../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import type { ConnectionLine, ConnectionUse, WorkflowRecord, WorkflowStepDef } from "../../kernel/schemas/index.js";
+import type { ConnectionId, ConnectionLine, ConnectionUse, StepId, WorkflowRecord, WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { blockedMessage, blockedPairs, connectionPairs, pairKey, type ConnectionPair, type StepProvider } from "./connection-pairs.js";
 
 /** A connection as it is now. Read at each use: its switch can change while an item runs. */
@@ -14,11 +14,14 @@ export interface RunConnection {
   readonly localAiOnly: boolean;
   /** The tools the person ticked. */
   readonly ticked: readonly string[];
+  /** Every tool of the last listing, ticked or not. Absent: no listing is known, so no tool can be named in a deny rule. */
+  readonly listed?: readonly string[];
   /** The AI services (`sentTo` keys) this connection's results have gone to. */
   readonly sentTo: readonly string[];
 }
 
 export interface ConnectionsForRuns {
+  /** The stored connections. Rejects with one plain reason when connections.yaml cannot be read: a list that is unknown is never an empty one. */
   list(): Promise<readonly RunConnection[]>;
   /** The server definition with its secret values read from the OS secret store, or one plain reason (a secret is missing, the store is locked). */
   target(id: string): Promise<Result<ConnectorTarget, string>>;
@@ -43,6 +46,20 @@ export const pairsOf = (workflow: Pick<WorkflowRecord, "steps">, providerOf: Pro
   return connectionPairs(workflow.steps, (id) => providerOf(byId.get(id)!));
 };
 
+/**
+ * The connections of this machine for a workflow, or one plain reason when they cannot be read. A
+ * workflow that names none does not read them. Failing closed matters: with an empty list the Local AI
+ * only switch of every connection would be off.
+ */
+export async function connectionsOf(workflow: Pick<WorkflowRecord, "steps">, port: ConnectionsForRuns | undefined): Promise<Result<readonly RunConnection[], string>> {
+  if (port === undefined || !workflow.steps.some((step) => step.connections.length > 0)) return ok([]);
+  try {
+    return ok(await port.list());
+  } catch (error) {
+    return err(`The connections of this computer cannot be read, so nothing that uses a connection runs: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 const nameOf = (connections: readonly RunConnection[], id: string): string => connections.find((connection) => connection.id === id)?.name ?? id;
 
 /** The sentence that refuses a start, or undefined. The connections are checked in the order the workflow's steps name them. */
@@ -50,7 +67,9 @@ export async function connectionStartProblem(workflow: WorkflowRecord, port: Con
   const named = workflow.steps.filter((step) => step.connections.length > 0);
   if (named.length === 0) return undefined;
   if (port === undefined) return `${workflow.name} uses connections, and this engine has none set up.`;
-  const connections = await port.list();
+  const listed = await connectionsOf(workflow, port);
+  if (!listed.ok) return listed.error;
+  const connections = listed.value;
   for (const step of named) {
     for (const use of step.connections) {
       const connection = connections.find((candidate) => candidate.id === use.connectionId);
@@ -73,9 +92,33 @@ export function blockedProblem(workflow: WorkflowRecord, connections: readonly R
   return blockedMessage(blocked, nameOf(connections, blocked.connectionId), workflow.steps.find((step) => step.id === blocked.stepId)?.name ?? blocked.stepId);
 }
 
+/** The sentence that stops a call of `step` because a connection set to Local AI only would reach a cloud AI through it, or undefined. */
+export function blockedFor(workflow: WorkflowRecord, step: WorkflowStepDef, connections: readonly RunConnection[], providerOf: ProviderOf): string | undefined {
+  const blocked = blockedPairs(pairsOf(workflow, providerOf), localAiOnlyIds(connections)).find((pair) => pair.stepId === step.id);
+  return blocked === undefined ? undefined : blockedMessage(blocked, nameOf(connections, blocked.connectionId), step.name);
+}
+
+/** What an attempt records of one connection its call carries. `given: false`: the step's agent got no tool of it; its results reach the agent through a step it sees or through the notes. */
+export interface CarriedConnection {
+  readonly connectionId: ConnectionId;
+  readonly sentTo: string;
+  readonly given?: false;
+}
+
+/**
+ * The connections an agent call of `stepId` carries to its AI service, from the one pair computation:
+ * the ones it is handed and, marked `given: false`, the ones whose results only reach it indirectly.
+ * Empty for a local agent. The lines and `sent_to` read the same pairs, so the item says what they say.
+ */
+export function carriedBy(workflow: Pick<WorkflowRecord, "steps">, stepId: StepId, providerOf: ProviderOf, handedIds: ReadonlySet<string>): CarriedConnection[] {
+  return pairsOf(workflow, providerOf)
+    .filter((pair) => pair.stepIds.includes(stepId))
+    .map((pair) => ({ connectionId: pair.connectionId, sentTo: pairKey(pair.provider), ...(!handedIds.has(pair.connectionId) && { given: false as const }) }));
+}
+
 /** The connections of one step's call, ready to hand to the agent. */
 export interface StepHandOver {
-  readonly connections: readonly { readonly id: string; readonly server: ConnectorTarget; readonly tools: readonly string[] }[];
+  readonly connections: readonly { readonly id: string; readonly server: ConnectorTarget; readonly tools: readonly string[]; readonly denied: readonly string[] }[];
   /** The AI service key each connection goes to (absent for a local agent). */
   readonly sentTo: ReadonlyMap<string, string>;
 }
@@ -86,10 +129,12 @@ export interface StepHandOver {
  * An `Err` is a run failure with that reason.
  */
 export async function handOverFor(workflow: WorkflowRecord, step: WorkflowStepDef, port: ConnectionsForRuns | undefined, providerOf: ProviderOf): Promise<Result<StepHandOver | undefined, string>> {
-  const connections = port === undefined ? [] : await port.list();
+  const listed = await connectionsOf(workflow, port);
+  if (!listed.ok) return listed;
+  const connections = listed.value;
   // The switch is asked again at every call, for a step that only sees results that came from a connection too.
-  const blocked = blockedPairs(pairsOf(workflow, providerOf), localAiOnlyIds(connections)).find((pair) => pair.stepId === step.id);
-  if (blocked !== undefined) return err(blockedMessage(blocked, nameOf(connections, blocked.connectionId), step.name));
+  const stopped = blockedFor(workflow, step, connections, providerOf);
+  if (stopped !== undefined) return err(stopped);
   if (step.connections.length === 0) return ok(undefined);
   if (port === undefined) return err(`The step '${step.name}' uses connections, and this engine has none set up.`);
   const provider = providerOf(step);
@@ -101,7 +146,7 @@ export async function handOverFor(workflow: WorkflowRecord, step: WorkflowStepDe
     if (!tools.ok) return tools;
     const target = await port.target(connection.id);
     if (!target.ok) return target;
-    handed.push({ id: connection.id, server: target.value, tools: tools.value });
+    handed.push({ id: connection.id, server: target.value, tools: tools.value, denied: (connection.listed ?? []).filter((tool) => !tools.value.includes(tool)) });
   }
   return ok({ connections: handed, sentTo: new Map(provider === undefined ? [] : handed.map((one) => [one.id, pairKey(provider)] as const)) });
 }

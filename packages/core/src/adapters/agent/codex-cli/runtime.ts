@@ -7,11 +7,11 @@ import { createProcessRunner, findCli, interruptTree, LINE_CUT_EXPLANATION, posi
 import { READ_ONLY, type AgentRuntime } from "../../../kernel/ports/index.js";
 import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, SkippedRepoServer, TokenUsage } from "../../../kernel/schemas/index.js";
-import { scrubValues } from "../../../kernel/text/index.js";
+import { scrubValues, withJsonForms } from "../../../kernel/text/index.js";
 import { buildArgs, type CodexArgsOptions, DEFAULT_TOKAMA_HOME } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
 import { connectionTables, usable, withPlainEnv } from "./connections.js";
-import { hideSecrets, readCodexMcpServers, readUserCodexMcpServers, splitRepoServers } from "./mcp-servers.js";
+import { hideSecrets, readCodexMcpServers, readRepoCodexFile, readUserCodexMcpServers, splitRepoServers } from "./mcp-servers.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { repoCodexConfigExists } from "./repo-config.js";
 import { checkCodexSandbox } from "./support.js";
@@ -231,10 +231,17 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
             if (taken.length > 0 && (ownSetup || repoConfig)) {
               // With the person's setup off, only the repo's file can clash. With it on, their own listing tells whose server it is.
               const userHas = (id: string) => user?.names.includes(id) === true;
-              const fromSetup = ownSetup && (user === undefined || taken.some(userHas));
-              const fromRepo = repoConfig && (!ownSetup || user === undefined || !taken.every(userHas));
-              yield refused(CONNECTIONS_NAME_TAKEN(taken, { setup: fromSetup, repoFile: fromRepo }));
-              return;
+              // The repo file's own server names, asked of Codex: the listing above also holds the person's servers, which a call with their setup off does not load. Undefined: not known, so the repo file counts.
+              const inRepoFile = repoConfig ? await readRepoCodexFile({ command, runner, cwd: request.cwd, env: listEnv, signal, ...(options.runDir !== undefined && { runDir: options.runDir }) }) : undefined;
+              const repoHas = (id: string) => inRepoFile === undefined || Object.hasOwn(inRepoFile, id);
+              // With the person's setup on, a server they have is loaded, and so is any other the listing shows: all clash. With it off, only the repo file's servers do.
+              const clash = ownSetup ? taken : taken.filter(repoHas);
+              if (clash.length > 0) {
+                const fromSetup = ownSetup && (user === undefined || clash.some(userHas));
+                const fromRepo = repoConfig && clash.some((id) => repoHas(id) && (!ownSetup || user === undefined || !userHas(id)));
+                yield refused(CONNECTIONS_NAME_TAKEN(clash, { setup: fromSetup, repoFile: fromRepo }));
+                return;
+              }
             }
             ownServersLeftOut = taken;
             // With the person's config loaded Codex has the definitions: only the approval is passed, so the person's tool limits stay and no value is in the argument list.
@@ -263,7 +270,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         }
       }
       // A connection's secret never comes back in an error, in any of its forms.
-      secrets = new Set([...secrets, ...handed.secretTexts]);
+      secrets = withJsonForms(new Set([...secrets, ...handed.secretTexts]));
       const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, ownSetup, keepSecretNames, ...(mcp !== undefined && { mcp }) });
       if (!args.ok) {
         yield refused(scrubValues(args.error, secrets));
@@ -287,7 +294,8 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       // The runner's own stop (SIGTERM, then SIGKILL, to the group) is only the last resort behind `stopTree`.
       const backstop = new AbortController();
       const events = createAsyncQueue<AgentCallEvent>();
-      const parser = createStreamParser({ cwd: request.cwd, web: limits.web, servers: given });
+      // The connections' values, in each form, leave every text of the parser, an error included, before anything is cut.
+      const parser = createStreamParser({ cwd: request.cwd, web: limits.web, servers: given, secrets: handed.secretTexts });
       const stderr: string[] = [];
       let pid: number | undefined;
       let reason: StopReason | undefined;

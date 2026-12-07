@@ -380,7 +380,12 @@ export const MAX_USED_SERVERS = 50;
 /** Most connections one attempt keeps; a step names at most 20. */
 export const MAX_ATTEMPT_CONNECTIONS = 20;
 /** A connection an attempt's call was given and the AI service it sends it to: a company word, or `routed:<cli>`. Absent for a local agent. */
-export const AttemptConnectionGivenSchema = z.strictObject({ connectionId: ConnectionIdSchema, sentTo: z.string().min(1).max(60).optional() });
+export const AttemptConnectionGivenSchema = z.strictObject({
+  connectionId: ConnectionIdSchema,
+  sentTo: z.string().min(1).max(60).optional(),
+  /** `false`: the agent was given no tool of this connection. Its results still reach the AI service, through a step the step sees or through the notes. Absent: the agent was given the connection. */
+  given: z.literal(false).optional(),
+});
 /** What an attempt records of one connection: whom its results were sent to, and how often its agent called a tool of it. Never the tool, its input or its result. */
 export const AttemptConnectionSchema = AttemptConnectionGivenSchema.extend({ calls: z.int().nonnegative() });
 

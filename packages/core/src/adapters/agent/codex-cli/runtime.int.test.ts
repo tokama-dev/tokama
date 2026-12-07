@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
-import { createProcessRunner } from "../../../kernel/process/index.js";
+import { createProcessRunner, type ProcessRunner } from "../../../kernel/process/index.js";
 import type { AgentCallRequest, AgentRuntime, ConnectionHandOver } from "../../../kernel/ports/index.js";
 import { Secret } from "../../../kernel/secrets/index.js";
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
@@ -896,6 +896,18 @@ describe("createCodexCliRuntime: connections", () => {
     }
   });
 
+  it("loses the whole secret from an error whose 1 000-character cut falls inside it, and from the one of a call that failed to run", SLOW, async () => {
+    const windows = (text: string, length = 8): string[] => Array.from({ length: Math.max(0, text.length - length + 1) }, (_, at) => text.slice(at, at + length));
+    const secret = `${MARKER}-db`;
+    const failed = endOf(await run(withListing("[]", false), request("secret-at-cut", { limits: MCP, connections: [orders] })));
+    expect(failed).toMatchObject({ outcome: "failed", error: expect.stringContaining("<redacted>") });
+    expect(windows(secret).filter((part) => (failed.error ?? "").includes(part))).toEqual([]);
+    const rejecting = runtime({ FAKE_CODEX_MCP_LIST: "[]" }, { ownSetup: () => false, runner: { run: (spec: Parameters<ProcessRunner["run"]>[0]) => ("argv" in spec.command && spec.command.argv.includes("exec") ? Promise.reject(new Error(`could not start with ${secret}`)) : createProcessRunner().run(spec)) } as unknown as ProcessRunner });
+    const rejected = endOf(await run(rejecting, request("echo", { limits: MCP, connections: [orders] })));
+    expect(rejected).toMatchObject({ outcome: "failed", error: expect.stringContaining("the call failed") });
+    expect(rejected.error).not.toContain(MARKER);
+  });
+
   it("leaves the files of the person's CODEX_HOME as they were", SLOW, async () => {
     const home = mkdtempSync(join(tmpdir(), "tokama-codex-home-"));
     try {
@@ -952,11 +964,23 @@ describe("createCodexCliRuntime: connections", () => {
   it("names the repo's .codex/config.toml, and offers no switch, when the clash comes from the repo and the person's config is off", SLOW, async () => {
     mkdirSync(join(dir, ".codex"), { recursive: true });
     writeFileSync(join(dir, ".codex", "config.toml"), "");
-    const events = await run(withListing(ownOrders, false), request("echo", { limits: MCP, connections: [orders] }));
+    // The person's own listing is empty: the server in the call's folder comes from the repo's file.
+    const events = await run(withListing(ownOrders, false, { FAKE_CODEX_MCP_LIST_USER: "[]" }), request("echo", { limits: MCP, connections: [orders] }));
     expect(events.map((event) => event.type)).toEqual(["end"]);
     const error = endOf(events).error ?? "";
     expect(error).toMatch(/\(orders-api\).*the repo's \.codex\/config\.toml.*another id.*Claude Code/);
     expect(error).not.toMatch(/Bring my Codex CLI setup|your Codex CLI setup|rename that server/i);
+  });
+
+  it("does not blame a repo file that has no server of the connection's id: with the person's config off, their own server of that id is not loaded and no merge occurs", SLOW, async () => {
+    mkdirSync(join(dir, ".codex"), { recursive: true });
+    writeFileSync(join(dir, ".codex", "config.toml"), "");
+    // The server is in the person's own config (both listings hold it) and the repo has some other file with no such server.
+    const events = await run(withListing(ownOrders, false, { FAKE_CODEX_MCP_LIST_USER: ownOrders }), request("echo", { limits: MCP, connections: [orders] }));
+    expect(events.map((event) => event.type)).not.toEqual(["end"]);
+    const seen = seenBy(events);
+    expect(tableOf(seen.argv)).toContain('"command"="orders-mcp"');
+    expect(JSON.stringify(seen.argv)).not.toContain("own-orders-mcp");
   });
 
   it("does not start when the listing fails and the person's config is loaded, but goes on when it is not and the repo has no config", SLOW, async () => {

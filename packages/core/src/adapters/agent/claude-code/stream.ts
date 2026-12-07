@@ -7,7 +7,7 @@ import { z } from "zod";
 import { sha256Hex } from "../../../kernel/hash/index.js";
 import { parseJsonLine } from "../../../kernel/json-line/index.js";
 import { addTokens, type AgentCallErrorKind, type AgentCallEvent, MAX_SERVER_NAME, outputHead, outputTail,type RateLimitWindow, type TokenUsage } from "../../../kernel/schemas/index.js";
-import { isNotUserDataPath, scrubPaths, scrubTokens } from "../../../kernel/text/index.js";
+import { isNotUserDataPath, scrubPaths, scrubTokens, scrubValues } from "../../../kernel/text/index.js";
 
 /** A tool of an MCP server is named `mcp__<server>__<tool>`; group 1 is the server. */
 const MCP_TOOL = /^mcp__(.+?)__./;
@@ -147,7 +147,7 @@ export interface StreamParser {
 }
 
 /** `cwd` is the call's working directory: paths in tool calls are recorded relative to it. `servers` are the MCP servers the call was given: a tool call names only those. */
-export function createStreamParser(cwd: string, home: string = homedir(), servers: ReadonlySet<string> = new Set()): StreamParser {
+export function createStreamParser(cwd: string, home: string = homedir(), servers: ReadonlySet<string> = new Set(), secrets: ReadonlySet<string> = new Set()): StreamParser {
   // Claude reports its own view of the cwd (on macOS /tmp is /private/tmp); both are tried.
   const roots = [cwd];
   let sessionId: string | undefined;
@@ -176,7 +176,8 @@ export function createStreamParser(cwd: string, home: string = homedir(), server
   };
 
   // Longest first, so the cwd is replaced before the home folder that may hold it.
-  const scrub = (text: string): string => scrubPaths(text, { roots: [...roots.map((root): [string, string] => [root, "."]), [home, "~"]] });
+  // `secrets` (the values of the call's MCP server definitions, in each form) go first and from every text this parser gives back, so a later cut of an error or a line cannot leave a part of one.
+  const scrub = (text: string): string => scrubValues(scrubPaths(text, { roots: [...roots.map((root): [string, string] => [root, "."]), [home, "~"]] }), secrets);
 
   /**
    * The fields that make two tool calls the same call. A path is relative to the working
