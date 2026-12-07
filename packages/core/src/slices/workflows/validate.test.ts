@@ -238,6 +238,10 @@ describe("validateWorkflow: rules", () => {
   it("refuses a reviewer as the first step", async () => {
     const text = `format: 1
 name: Only review
+uses:
+  repos: read
+start:
+  needs: [text, repo]
 steps:
   - id: review
     name: Review
@@ -247,7 +251,7 @@ steps:
 finish: [findings]
 `;
     expect(await problems(text)).toEqual([
-      { line: 8, message: 'Step "review" waits for a reviewer, but there is no earlier step for it to review.' },
+      { line: 12, message: 'Step "review" waits for a reviewer, but there is no earlier step for it to review.' },
     ]);
   });
 

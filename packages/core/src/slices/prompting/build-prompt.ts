@@ -427,7 +427,9 @@ function checkCloud(workflow: WorkflowRecord, step: WorkflowStepDef, approvedSum
         refuse("missing-summary", `${name} sends only an approved summary, and no approved summary was given.`);
       }
       return;
+    case "results":
     case "repo-and-diff": {
+      // `results` sends the inputs and earlier results with no one reading them first, as the repo rule does.
       const derived = connectionDerivedSteps(workflow.steps);
       const first = step.sees.find((seen) => derived.has(seen));
       if (first !== undefined) {

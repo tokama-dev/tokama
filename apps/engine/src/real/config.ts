@@ -2,6 +2,7 @@
 // agents (personal, each repo's shared ones, built-in) and workflows. Reading never fails: a file
 // that does not load becomes a config problem and the rest still loads.
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
   cutText,
   displayPath,
@@ -19,10 +20,12 @@ import {
   loadAgents,
   type LoadedAgents,
   loadBuiltins,
+  loadPersonalWorkflows,
   loadRepos,
   loadWorkflows,
   mayReadRepos,
   offersCommitByItself,
+  PERSONAL_WORKFLOWS_DIR,
   type Repo,
   type RepoId,
   RESERVED_REPO_IDS,
@@ -80,6 +83,8 @@ export async function loadConfig(tokamaHome: string): Promise<Config> {
       if (load.ok ? load.workflow.source.kind === "repo" : load.origin !== "builtin") workflows.push(load);
     }
   }
+  // The user's own workflows run on personal and built-in agents, never a repo's.
+  workflows.push(...(await loadPersonalWorkflows(join(tokamaHome, PERSONAL_WORKFLOWS_DIR), locations(homeAgents))));
   workflows.push(...(await loadBuiltins(locations(homeAgents))));
   for (const load of workflows) {
     if (load.ok) continue;

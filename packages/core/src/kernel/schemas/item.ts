@@ -9,8 +9,11 @@ export const StageSchema = z.enum(["queued", "working", "verifying", "review", "
 export const ItemKindSchema = z.enum(["task", "investigation"]);
 export const StepStateSchema = z.enum(["pending", "running", "needs_you", "passed", "failed", "stopped"]);
 export const ItemStateSchema = z.enum(["queued", "running", "needs_you", "done", "failed", "stopped"]);
-/** What a step may send off the machine. */
-export const DataRuleSchema = z.enum(["none", "summary-after-approval", "repo-and-diff"]);
+/**
+ * What a step may send off the machine. `results` sends the step's inputs and the earlier steps'
+ * results, and no repo content: it is the rule of a workflow that uses no repo.
+ */
+export const DataRuleSchema = z.enum(["none", "summary-after-approval", "repo-and-diff", "results"]);
 /** What ends a step: its agent finishing, its checks passing, a reviewer's approval or yours. */
 export const DoneWhenSchema = z.enum(["agent finishes", "checks pass", "reviewer approves", "you approve"]);
 /** The card's privacy label: "local only" when no step may send anything out. */

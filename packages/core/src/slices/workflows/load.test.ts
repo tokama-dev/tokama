@@ -16,6 +16,10 @@ const AGENTS: ReadonlyMap<string, AgentLocation> = new Map([
 
 const workflow = (name: string, instructions = "Do the work.") => `format: 1
 name: ${name}
+uses:
+  repos: read
+start:
+  needs: [text, repo]
 steps:
   - id: work
     name: Work
@@ -85,7 +89,7 @@ finish: [findings]
     const [first] = await loadWorkflows({ repos: [orders], agents: AGENTS });
     expect(first).toMatchObject({
       ok: true,
-      warnings: ['Line 14: Step "review": "if_failed" has no effect on a reviewer step; use "if_changes_requested".'],
+      warnings: ['Line 18: Step "review": "if_failed" has no effect on a reviewer step; use "if_changes_requested".'],
     });
   });
 
@@ -110,7 +114,7 @@ finish: [findings]
         ref: "orders-api/a",
         origin: "orders-api",
         file: ".tokama/workflows/a.yaml",
-        problems: [{ line: 7, message: 'Step "work": the instructions file "instructions/gone.md" does not exist.' }],
+        problems: [{ line: 11, message: 'Step "work": the instructions file "instructions/gone.md" does not exist.' }],
         text: workflow("A", "instructions/gone.md"),
       },
     ]);
@@ -231,7 +235,7 @@ finish: [findings]
       symlinkSync(join(outside, "secret.md"), join(workflowsDir(orders.path), "a.md"));
       const [failure] = failures(await loadWorkflows({ repos: [orders], agents: AGENTS }));
       expect(failure && !failure.ok && failure.problems).toEqual([
-        { line: 7, message: `Step "work": the instructions file "a.md" is not read. Tokama doesn't follow links in config folders: ".tokama/workflows/a.md".` },
+        { line: 11, message: `Step "work": the instructions file "a.md" is not read. Tokama doesn't follow links in config folders: ".tokama/workflows/a.md".` },
       ]);
     });
 
@@ -242,14 +246,14 @@ finish: [findings]
       symlinkSync(outside, join(workflowsDir(orders.path), "shared"));
       const refused = `Step "work": the instructions file "shared/deep/a.md" is not read. Tokama doesn't follow links in config folders: `;
       let [failure] = failures(await loadWorkflows({ repos: [orders], agents: AGENTS }));
-      expect(failure && !failure.ok && failure.problems).toEqual([{ line: 7, message: `${refused}".tokama/workflows/shared".` }]);
+      expect(failure && !failure.ok && failure.problems).toEqual([{ line: 11, message: `${refused}".tokama/workflows/shared".` }]);
 
       // A link deeper on the path, to a folder inside the workflows folder.
       rmSync(join(workflowsDir(orders.path), "shared"));
       mkdirSync(join(workflowsDir(orders.path), "shared"));
       symlinkSync(join(workflowsDir(orders.path), "real", "deep"), join(workflowsDir(orders.path), "shared", "deep"));
       [failure] = failures(await loadWorkflows({ repos: [orders], agents: AGENTS }));
-      expect(failure && !failure.ok && failure.problems).toEqual([{ line: 7, message: `${refused}".tokama/workflows/shared/deep".` }]);
+      expect(failure && !failure.ok && failure.problems).toEqual([{ line: 11, message: `${refused}".tokama/workflows/shared/deep".` }]);
     });
 
     it("refuses a workflows folder that links outside the repo", async () => {

@@ -323,7 +323,7 @@ export function reviewedRow(item: ItemRecord, setup: Setup | undefined, describe
   return { key: "reviewed", label, mark: MARKS.none, text: "Review did not run" };
 }
 
-const SENT_PHRASE = { "repo-and-diff": "Code and diffs to", "summary-after-approval": "The summary you approved to" } as const;
+const SENT_PHRASE = { "repo-and-diff": "Code and diffs to", "summary-after-approval": "The summary you approved to", results: "Your text and earlier results to" } as const;
 
 const SENT_HELP =
   "Beyond what Tokama put in the prompt, a cloud agent also gets the output of every command it runs and of every file it reads itself. Tokama counts them from the agent's live log: numbers only, never the content. A file the agent read through a shell command (cat, sed) is one of the commands; files read are those the agent opened with its own Read tool.";

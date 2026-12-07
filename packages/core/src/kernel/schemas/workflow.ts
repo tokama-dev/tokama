@@ -64,15 +64,20 @@ export const WorkflowStepDefSchema = z.strictObject({
   color: TagColorSchema.optional(),
 });
 
+/**
+ * Unchanged by the `personal` source and the `results` data rule: both are new words, so every
+ * stored version 3 record reads as it is, and no step is needed.
+ */
 export const WORKFLOW_SCHEMA_VERSION = 3;
 
 export const WorkflowRecordSchema = z.strictObject({
   schemaVersion: z.literal(WORKFLOW_SCHEMA_VERSION),
   ref: WorkflowRefSchema,
   id: WorkflowIdSchema,
-  /** Where the file lives: shipped with Tokama, or a repo-relative path in a repo. */
+  /** Where the file lives: shipped with Tokama, in the user's own workflows folder, or a repo-relative path in a repo. */
   source: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("builtin") }),
+    z.strictObject({ kind: z.literal("personal") }),
     z.strictObject({ kind: z.literal("repo"), repoId: RepoIdSchema, file: z.string().min(1).max(300) }),
   ]),
   name: z.string().min(1).max(100),

@@ -125,8 +125,10 @@ steps:
 finish: [findings]
 `;
 
-const INVESTIGATE_INCIDENT = `# Finds the cause of an incident from logs, telemetry and code, with your own command-line logins, and
-# changes nothing. A second step tries to prove the report wrong. You approve it or ask for another go.
+const INVESTIGATE_INCIDENT = `# Finds the cause of an incident from logs, telemetry and, when you give it repos, code, with your own
+# command-line logins, and changes nothing. A repo is optional: with none, the item works in its own
+# empty scratch folder and sends the agent nothing but the text and the earlier results. A second
+# step tries to prove the report wrong. You approve it or ask for another go.
 format: 1
 name: Investigate incident
 icon: magnifying-glass
@@ -134,7 +136,7 @@ color: clay
 uses:
   repos: read
 start:
-  needs: [text, repo]
+  needs: [text]
   notify: true
 budget:
   time: 45m
@@ -145,8 +147,9 @@ steps:
     instructions: |
       The text below is a complaint or alert about a live system, as it was posted. Find the cause.
       Change nothing: only read. You have the engineer's own command-line logins in the shell.
+      If the engineer gave you repos, they are in your working folder, read-only; if not, the folder is empty and the evidence is in the systems you can reach.
       Write the report with these sections: Summary, Impact, Evidence (each query or command and its key rows),
-      Root cause (with file and line when the cause is in code), Recommended fix, Prevention.
+      Root cause (with file and line when the cause is in code you were given), Recommended fix, Prevention.
       Write resource ids and queries in full, never shortened.
       Under Evidence, list each check of your method that you skipped, and why you skipped it.
       If you found no cause, say what you ruled out and what access is missing.
@@ -157,7 +160,7 @@ steps:
     agent: investigator
     instructions: |
       Try to prove the report below wrong. Run its two strongest queries or commands again, and one that
-      would show a different cause. Read the code line it names, if it names one. Always check the
+      would show a different cause. Read the code line it names, if it names one and you were given the code. Always check the
       deploys and the merged pull requests of the incident day, even when the report names none.
       Do not repeat the whole investigation. Change nothing.
       Then write the final report in the same sections: keep what holds, correct what does not,
