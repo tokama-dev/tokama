@@ -67,7 +67,7 @@ flow("the wizard opens with the view: 2, a typed answer, Enter, Enter starts Bui
   const item = await itemOf(page);
   // The item already has a note from before (the first plan was sent back once); the answers are the newest.
   expect(item.notes?.at(-1)?.source).toBe("answer");
-  expect(item.notes?.at(-1)?.text).toBe('My answers to the questions the plan left open. Build the plan with these answers:\n- Cancelled order: the plan picked "release at once". My answer: release after 5 minutes, 12');
+  expect(item.notes?.at(-1)?.text).toBe('My answers to the questions the plan left open. Build the plan with these answers:\n- "Cancelled order": the plan picked "release at once". My answer: release after 5 minutes, 12');
   expect(item.steps.some((step) => step.changesNote !== undefined)).toBe(false);
 });
 

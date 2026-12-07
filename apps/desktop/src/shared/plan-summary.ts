@@ -142,7 +142,8 @@ export function planNote(choices: readonly PlanChoice[], edits: ReadonlyMap<numb
 export function answersNote(choices: readonly PlanChoice[], edits: ReadonlyMap<number, string>): PlanNote {
   const lines = choices.flatMap((choice, id) => {
     const words = oneLine(edits.get(id) ?? "");
-    return words === "" ? [] : [`- ${oneLine(labelOf(choice))}: the plan picked "${oneLine(choice.picked)}". My answer: ${words}`];
+    // The agent's words are quoted as JSON strings, so a quote or "My answer:" inside them stays inside the quotes and never passes for the engineer's answer.
+    return words === "" ? [] : [`- ${JSON.stringify(oneLine(labelOf(choice)))}: the plan picked ${JSON.stringify(oneLine(choice.picked))}. My answer: ${words}`];
   });
   if (lines.length === 0) return { text: "", changes: 0, tooLong: false };
   const text = ["My answers to the questions the plan left open. Build the plan with these answers:", ...lines].join("\n");

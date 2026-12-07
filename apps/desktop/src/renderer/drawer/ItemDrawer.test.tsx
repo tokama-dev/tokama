@@ -2313,7 +2313,7 @@ describe("ItemDrawer full view", () => {
         itemId: asking.id,
         decisionId: asking.decision!.id,
         choice: "approve",
-        note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- Source: the plan picked "Open-Meteo". My answer: our proxy',
+        note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- "Source": the plan picked "Open-Meteo". My answer: our proxy',
       });
     });
 
@@ -2357,7 +2357,7 @@ describe("ItemDrawer full view", () => {
         itemId: asking.id,
         decisionId: asking.decision!.id,
         choice: "approve",
-        note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- Source: the plan picked "Open-Meteo". My answer: our proxy',
+        note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- "Source": the plan picked "Open-Meteo". My answer: our proxy',
       });
       // The decision is resolved: its answers are forgotten.
       expect(approveNote(asking, "approve", undefined)).toBeUndefined();

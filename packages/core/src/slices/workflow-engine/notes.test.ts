@@ -21,6 +21,26 @@ describe("approvesWithNote", () => {
   });
 });
 
+describe("noteRecords sizes", () => {
+  const approved = (text: string) => decision("plan_approval", "approve", text);
+  const itemWith = (...decisions: ReturnType<typeof decision>[]) => ({ decisions, steps: [] }) as unknown as StoredItem;
+  it("keeps the answers sent with Approve whole up to 2000 characters, and cuts other notes to 600", () => {
+    const records = noteRecords(itemWith(approved("x".repeat(1900))), undefined);
+    expect(records[0]?.text).toHaveLength(1900);
+    const changes = noteRecords(itemWith(decision("plan_approval", "request_changes", "y".repeat(1900))), undefined);
+    expect(changes[0]?.text).toHaveLength(600);
+  });
+
+  it("keeps all notes within one budget, the newest first", () => {
+    const records = noteRecords(itemWith(...Array.from({ length: 5 }, (_, i) => approved(String(i).repeat(2000)))), undefined);
+    // A note past the budget keeps one character (a record's text is never empty).
+    expect(records.reduce((sum, record) => sum + record.text.length, 0)).toBeLessThanOrEqual(6000 + records.length);
+    expect(records.map((record) => record.text.length)).toEqual([1, 1, 2000, 2000, 2000]);
+    expect(records.at(-1)?.text).toHaveLength(2000);
+    expect(records.every((record) => record.text.length >= 1)).toBe(true);
+  });
+});
+
 describe("NOTE lines", () => {
   it("reads number, word, place and what from the four parts", () => {
     expect(read("NOTE: 2 | kept | src/quotes/title.ts:12 | the test at title.test.ts:30 covers it")).toEqual([{ note: 2, kept: true, where: "src/quotes/title.ts:12", what: "the test at title.test.ts:30 covers it" }]);

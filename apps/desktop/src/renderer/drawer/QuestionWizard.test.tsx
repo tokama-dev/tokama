@@ -232,7 +232,7 @@ describe("the question wizard", () => {
     await click(button(/^Build with these/));
     expect(view.handlers.onBuild).toHaveBeenCalledTimes(1);
     const note = view.handlers.onBuild.mock.calls[0]![0] as string;
-    expect(note).toContain('- Weather source: the plan picked "Open-Meteo". My answer: our proxy');
+    expect(note).toContain('- "Weather source": the plan picked "Open-Meteo". My answer: our proxy');
     expect(note).not.toMatch(/plan again/i);
     expect(note).not.toContain("Day or night");
     await press("Enter");
