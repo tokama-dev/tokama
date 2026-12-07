@@ -108,6 +108,7 @@ describe("validateWorkflow: a valid workflow", () => {
     const workflow = await record(`format: 1
 name: Investigate
 uses:
+  repos: read
   connections: { app-insights: read }
 steps:
   - id: query
@@ -136,7 +137,7 @@ budget: { time: 1h30m }
     expect(workflow.steps.map((step) => step.sees)).toEqual([[], ["query"], ["dig"], []]);
     expect(workflow.steps[0]?.data).toBe("none");
     expect(workflow.steps[0]?.connections).toEqual([{ connectionId: "app-insights", access: "read" }]);
-    expect(workflow.uses.repos).toEqual({ named: [] });
+    expect(workflow.uses.repos).toEqual({ picked: "read", named: [] });
     expect(workflow.start.needs).toEqual(["text"]);
     expect(workflow.budget).toEqual({ timeMinutes: 90 });
   });

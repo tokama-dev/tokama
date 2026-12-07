@@ -256,6 +256,10 @@ async function buildRecord(file: WorkflowFile, ctx: ValidateContext, report: Rep
   if (repos === undefined && picksRepos) {
     report(["start", "needs"], `"needs" asks for a repo, but the workflow has no uses.repos, so it uses no repo. Add uses.repos: read or edit, or take repo out of start.needs.`);
   }
+  // A repo's own workflow runs only in that repo, so one that uses no repo could never start.
+  if (repos === undefined && ctx.source.kind === "repo") {
+    report(["uses"], `A repo's workflow runs in its repo, but this one has no uses.repos. Add uses.repos: read, or move the file to your personal workflows folder.`);
+  }
   // A repo to edit is always picked at Start; only a read-only workflow may take zero or more repos.
   if (repos === "edit" && !picksRepos) {
     report(["uses", "repos"], `"repos: edit" gives access to the repos picked at Start, but start.needs asks for no repo. Add repo to start.needs, or name the repos.`);

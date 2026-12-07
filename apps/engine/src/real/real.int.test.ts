@@ -867,7 +867,7 @@ finish: [findings]
   });
 
   it("refuses a repo's own workflow with no repo, and does not offer it as optional", SLOW, async () => {
-    writeFileSync(join(repoPath, ".tokama", "workflows", "triage.yaml"), notes.replace("name: Notes", "name: Triage"));
+    writeFileSync(join(repoPath, ".tokama", "workflows", "triage.yaml"), notes.replace("name: Notes", "name: Triage").replace("start:", "uses:\n  repos: read\nstart:"));
     const runtime = scripted([{ writes: {}, says: "x" }]);
     const { client } = await engine(runtime);
     const setup = await client.query({ type: "setup" });

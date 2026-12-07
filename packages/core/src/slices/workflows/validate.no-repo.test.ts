@@ -55,6 +55,19 @@ const edit = (base: string, from: string, to: string) => {
   return base.replace(from, to);
 };
 
+describe("a repo's own workflow", () => {
+  const inRepo = { ref: "orders-api/look" as WorkflowRef, source: { kind: "repo", repoId: "orders-api" as never, file: ".tokama/workflows/look.yaml" }, agents: AGENTS, readInstructions } as const;
+
+  it("is refused when it has no uses.repos, because it could never start", async () => {
+    const result = await validateWorkflow(NONE, inRepo);
+    expect(result).toMatchObject({ ok: false, error: [{ message: expect.stringContaining("Add uses.repos: read, or move the file to your personal workflows folder") }] });
+  });
+
+  it("is accepted with uses.repos: read", async () => {
+    expect((await validateWorkflow(OPTIONAL, inRepo)).ok).toBe(true);
+  });
+});
+
 describe("a workflow that uses no repo", () => {
   it("is a workflow with no uses.repos, and its record names no repo", async () => {
     const workflow = await record(NONE);

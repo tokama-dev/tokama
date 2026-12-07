@@ -221,6 +221,8 @@ describe("an item with no repo", () => {
     expect(await loop.startItem({ workflow: needsRepo, text: "Fix it" })).toMatchObject({ ok: false, error: { code: "invalid_request", message: "Notes needs a repo." } });
     expect(await loop.startItem({ workflow: noRepo(), text: "Look", reads: [{ repoId: "orders-api" as never, baseBranch: "main", commit: "a".repeat(40) }] })).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
     expect(await loop.startItem({ workflow: noRepo(), text: "Look", commitByItself: true })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    const fromRepo = WorkflowRecordSchema.parse({ ...noRepo(), ref: "orders-api/notes", source: { kind: "repo", repoId: "orders-api" } });
+    expect(await loop.startItem({ workflow: fromRepo, text: "Look" })).toMatchObject({ ok: false, error: { code: "invalid_request", message: "orders-api/notes belongs to repo orders-api and runs only there." } });
     const bare = engine(fakeRuntime([says("x")]), {}, false);
     expect(await bare.startItem({ workflow: noRepo(), text: "Look" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
   });
