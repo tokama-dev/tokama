@@ -16,3 +16,6 @@ allowBuilds:
 # tree still pulls 9.x and 10.x; force the patched release for those ranges only.
 overrides:
   "minimatch@>=7.0.0 <11.0.1": 11.0.10
+  # tar below 8.0.2 has open security advisories. app-builder-lib and node-gyp still ask for
+  # tar 7 and load it with require(); tar 8 is ESM-only, so this needs Node's require(esm).
+  "tar@<8.0.0": 8.0.2
