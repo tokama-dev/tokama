@@ -4,6 +4,8 @@ One section per version, written for people who use Tokama.
 
 ## Unreleased
 
+- Settings now has a Connections page, first under Setup. Add a connection to a system a workflow step may read (an MCP server, by command or URL), type its secrets into write-only fields (a saved secret reads "Saved in your keychain" and is never shown again), test it, and tick the tools agents may call. A failed test shows one plain reason and the server's own output as text. After a new test the page says which tools are new (not ticked) and which ticked tools are gone.
+
 ## 0.1.0 (2026-12-06)
 
 First public alpha.

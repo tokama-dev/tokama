@@ -1,0 +1,379 @@
+/* The Connections page, in Settings. Colours come from theme.css tokens only. */
+.cx-page {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.cx-state-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--space-28) var(--space-32);
+  overflow: auto;
+}
+
+.cx-list-pane {
+  flex: 0 1 300px;
+  min-width: 240px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+  padding: var(--space-14) var(--space-12);
+  border-right: 1px solid var(--hairline);
+  overflow: auto;
+}
+
+.cx-list-hint {
+  margin: 0;
+  padding: var(--space-2) var(--space-8) var(--space-8);
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+
+.cx-filter,
+.cx-input {
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 0 var(--space-10);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+}
+
+.cx-filter {
+  margin-bottom: var(--space-6);
+}
+
+.cx-input {
+  width: 100%;
+}
+
+.cx-input:disabled {
+  color: var(--muted);
+}
+
+.cx-add {
+  min-height: 32px;
+  padding: 0 var(--space-8);
+  border-radius: var(--radius);
+  color: var(--link);
+  text-align: left;
+}
+
+.cx-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cx-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--space-8);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  text-align: left;
+}
+
+.cx-row:hover,
+.cx-row[aria-pressed="true"] {
+  background: var(--raised);
+}
+
+.cx-row[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.cx-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.cx-row-state {
+  flex: none;
+  font-size: var(--text-base);
+  white-space: nowrap;
+}
+
+.cx-row-meta {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.cx-no-match {
+  padding: var(--space-8);
+}
+
+.cx-foot {
+  margin: auto 0 0;
+  padding: var(--space-12) var(--space-8) 0;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-base);
+  color: var(--muted);
+}
+
+.cx-pane {
+  flex: 1 1 560px;
+  min-width: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-22);
+  padding: var(--space-28) var(--space-32) var(--space-40);
+  overflow: auto;
+}
+
+.cx-detail {
+  width: 100%;
+  max-width: 800px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-22);
+}
+
+.cx-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.cx-head p {
+  margin: 0;
+}
+
+.cx-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.cx-title h2 {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cx-chip {
+  padding: 1px var(--space-8);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.cx-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-12);
+  font-size: var(--text-base);
+}
+
+.cx-muted {
+  color: var(--muted);
+}
+
+.cx-failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin-top: var(--space-6);
+}
+
+.cx-plain {
+  color: var(--text);
+}
+
+.cx-server {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cx-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.cx-field > label,
+.cx-field > span,
+.cx-field h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.cx-hint {
+  margin: 0;
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+
+.cx-note-line {
+  margin: 0;
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.cx-secret {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-12);
+}
+
+.cx-secret-name {
+  flex: 0 0 170px;
+  width: 170px;
+  color: var(--text);
+}
+
+.cx-secret-value {
+  flex: 1 1 220px;
+  width: auto;
+}
+
+.cx-secret-state {
+  font-size: var(--text-base);
+}
+
+.cx-secret-actions {
+  display: inline-flex;
+  gap: var(--space-12);
+}
+
+.cx-start {
+  align-self: flex-start;
+}
+
+.cx-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  padding-top: var(--space-6);
+  font-size: var(--text-base);
+  color: var(--text);
+}
+
+.cx-check input,
+.cx-tick input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--live);
+}
+
+.cx-check small {
+  display: block;
+  font-size: var(--text-md);
+  color: var(--muted);
+}
+
+.cx-tools-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-6) var(--space-12);
+}
+
+.cx-tools-head h3 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.cx-push {
+  margin-left: auto;
+}
+
+.cx-tick {
+  width: 28px;
+}
+
+.cx-tool-name {
+  white-space: nowrap;
+}
+
+.cx-tool-text {
+  overflow-wrap: anywhere;
+}
+
+.cx-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.cx-line,
+.cx-problem {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.cx-problem {
+  color: var(--text);
+}
+
+.cx-used {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-base);
+}
+
+.cx-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  font-size: var(--text-base);
+  color: var(--text-2);
+}
+
+.cx-note p {
+  margin: 0;
+}
+
+.cx-note-title {
+  color: var(--text);
+}
+
+.cx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-10);
+}
+
+.cx-empty {
+  margin: auto;
+}
