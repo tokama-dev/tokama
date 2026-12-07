@@ -10,6 +10,7 @@ import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, SkippedRepoS
 import { scrubValues } from "../../../kernel/text/index.js";
 import { buildArgs, type CodexArgsOptions, DEFAULT_TOKAMA_HOME } from "./args.js";
 import { CODEX_CLI_COMMAND } from "./command.js";
+import { connectionTables, usable, withPlainEnv } from "./connections.js";
 import { hideSecrets, readCodexMcpServers, readUserCodexMcpServers, splitRepoServers } from "./mcp-servers.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { repoCodexConfigExists } from "./repo-config.js";
@@ -50,7 +51,13 @@ const MCP_REPO_UNREADABLE = "Tokama could not read the MCP servers of your Codex
 const unnamed = (count: number): string => `Codex CLI lists ${count} MCP server${count === 1 ? "" : "s"} that Tokama cannot name (no name, a name that is too long, or more than 100 servers)`;
 const MCP_OFF_UNNAMED = (count: number): string => `${unnamed(count)}, so it could not switch ${count === 1 ? "it" : "them"} off for this agent, and the step did not start. Remove ${count === 1 ? "it" : "them"} from your Codex CLI setup or the repo's .codex/config.toml, or turn off 'Bring my Codex CLI setup' in Settings › AI CLIs.`;
 const MCP_REPO_UNNAMED = (count: number): string => `${unnamed(count)}, so it could not keep ${count === 1 ? "it" : "them"} from starting if ${count === 1 ? "it is" : "they are"} the repo's, and the step did not start. Remove ${count === 1 ? "it" : "them"} from your Codex CLI setup or the repo's .codex/config.toml, or turn off 'Bring my Codex CLI setup' in Settings › AI CLIs.`;
-const NO_TOKENS: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const CONNECTIONS_PLAIN = "A helper call answers from its prompt alone, so it cannot use connections, and the step did not start.";
+const CONNECTIONS_NEED_MCP = "This agent has MCP turned off, so it cannot use connections, and the step did not start. Turn on MCP for the agent.";
+const CONNECTIONS_UNREADABLE = "Tokama could not read the MCP servers of your Codex CLI setup, so it could not tell whether one has the name of a connection, and the step did not start. Check that `codex mcp list --json` works.";
+// Codex merges a `-c` table into the table of the same name in the config: the person's `env`, headers and transport would stay in the connection's server.
+const CONNECTIONS_NAME_TAKEN = (names: readonly string[]): string => `Codex CLI already has an MCP server named like ${names.length === 1 ? "a connection" : "connections"} of this step (${names.join(", ")}), and Codex would merge the two. The step did not start. Rename that server in your Codex CLI setup or the repo's .codex/config.toml, rename the connection, or turn off 'Bring my Codex CLI setup' in Settings › AI CLIs.`;
+const CONNECTIONS_NO_VARIABLE = (names: readonly string[]): string => `The secrets of ${names.length === 1 ? "a connection" : "connections"} of this step (${names.join(", ")}) need an environment variable name that a call cannot set, or that another connection sets to another value. The step did not start.`;
+const NO_TOKENS: TokenUsage ={ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const STDERR_LINES = 20;
 const ERROR_CHARS = 1_000;
 const RESULT_GRACE_MS = 10_000;
@@ -109,6 +116,15 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         return;
       }
       const timeoutMs = request.timeoutMs;
+      const connections = usable(request.connections);
+      if (connections.length > 0 && request.plain === true) {
+        yield refused(CONNECTIONS_PLAIN);
+        return;
+      }
+      if (connections.length > 0 && request.limits?.mcp !== true) {
+        yield refused(CONNECTIONS_NEED_MCP);
+        return;
+      }
       const start = startCommand();
       if ("problem" in start) {
         yield refused(start.problem);
@@ -162,6 +178,20 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
       let secretEnv: Readonly<Record<string, string>> = {};
       // The servers of the repo's own `.codex/config.toml` that the call is not given: the person did not start them for the repo, or they changed since.
       let repoServersSkipped: readonly SkippedRepoServer[] = [];
+      // The person's own servers with the name of a connection: not in the call.
+      let ownServersLeftOut: readonly string[] = [];
+      const handed = connectionTables(connections);
+      // Sets the call's servers: the connections first, so their variable names win over a server of the person's. Returns why a connection cannot be passed.
+      const assemble = (own: Parameters<typeof hideSecrets>[0], approve: readonly string[], disable: readonly string[]): string | undefined => {
+        const hidden = hideSecrets({ ...handed.servers, ...own }, new Set(Object.keys({ ...extra, ...options.env })));
+        const missing = connections.map((connection) => connection.id).filter((id) => !Object.hasOwn(hidden.servers, id));
+        if (missing.length > 0) return CONNECTIONS_NO_VARIABLE(missing);
+        const servers = withPlainEnv(hidden.servers, handed.plainEnv);
+        mcp = { servers, approve, disable, hide: Object.keys(hidden.env) };
+        secretEnv = hidden.env;
+        given = new Set([...approve, ...Object.keys(servers)]);
+        return undefined;
+      };
       if (mcpOn || ownSetup) {
         const listEnv = { ...extra, ...options.env };
         // A listing that fails is asked for once more: the usual cause is a busy machine and the listing's time limit.
@@ -172,6 +202,8 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
         }
         // Whether the repo can define servers of its own. Only asked where the answer is used: with the person's config loaded Codex starts them itself.
         const repoFile = mcpOn && ownSetup ? await repoCodexConfigExists(request.cwd) : false;
+        // A call with connections also needs it when the person's config is off: a repo server of the connection's name would merge into the connection's.
+        const repoConfig = repoFile || (connections.length > 0 && !ownSetup && (await repoCodexConfigExists(request.cwd)));
         if (known !== undefined && known.dropped > 0 && ownSetup && (!mcpOn || repoFile)) {
           // A server Tokama cannot name cannot be switched off by name, and Codex would start it. With the switch on and no repo config file, it can only be the person's own.
           yield refused(mcpOn ? MCP_REPO_UNNAMED(known.dropped) : MCP_OFF_UNNAMED(known.dropped));
@@ -189,15 +221,19 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
             }
             const split = splitRepoServers(known, user, request.repoMcp, repoFile);
             repoServersSkipped = split.skipped;
-            if (ownSetup) {
-              // Codex has the definitions: only the approval is passed, so the person's tool limits stay and no value is in the argument list.
-              mcp = { servers: {}, approve: split.enabled, disable: split.skipped.map((server) => server.name), hide: [] };
-              given = new Set(split.enabled);
-            } else {
-              const hidden = hideSecrets(split.servers, new Set(Object.keys({ ...extra, ...options.env })));
-              mcp = { servers: hidden.servers, approve: [], disable: [], hide: Object.keys(hidden.env) };
-              secretEnv = hidden.env;
-              given = new Set(Object.keys(hidden.servers));
+            // Codex merges a connection's table into a server of the same name: only a server that is not loaded can be left out.
+            const taken = connections.map((connection) => connection.id).filter((id) => known.names.includes(id));
+            if (taken.length > 0 && (ownSetup || repoConfig)) {
+              yield refused(CONNECTIONS_NAME_TAKEN(taken));
+              return;
+            }
+            ownServersLeftOut = taken;
+            // With the person's config loaded Codex has the definitions: only the approval is passed, so the person's tool limits stay and no value is in the argument list.
+            const own = ownSetup ? {} : Object.fromEntries(Object.entries(split.servers).filter(([name]) => !taken.includes(name)));
+            const problem = assemble(own, ownSetup ? split.enabled : [], ownSetup ? split.skipped.map((server) => server.name) : []);
+            if (problem !== undefined) {
+              yield refused(problem);
+              return;
             }
           }
         } else if (!mcpOn) {
@@ -208,8 +244,17 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
           // Nor can the repo's: Codex would start them. A repo with no `.codex/config.toml` has none to start, so its step runs as it did.
           yield refused(MCP_REPO_UNREADABLE);
           return;
+        } else if (connections.length > 0) {
+          // Without the names, a server of the connection's name cannot be told: only a call that loads no config of the person's or the repo's can go on.
+          const problem = ownSetup || repoConfig ? CONNECTIONS_UNREADABLE : assemble({}, [], []);
+          if (problem !== undefined) {
+            yield refused(problem);
+            return;
+          }
         }
       }
+      // A connection's secret never comes back in an error, in any of its forms.
+      secrets = new Set([...secrets, ...handed.secretTexts]);
       const args = buildArgs(request, { tokamaHome: customHome ?? DEFAULT_TOKAMA_HOME, closedDirs, ownSetup, keepSecretNames, ...(mcp !== undefined && { mcp }) });
       if (!args.ok) {
         yield refused(scrubValues(args.error, secrets));
@@ -271,7 +316,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
           onSpawn: (spawned) => {
             pid = spawned;
             // Codex cannot take its shell away: with the shell off the agent still runs with it on.
-            events.push({ type: "started", pid: spawned, ownSetup, access: { shell: true, web: limits.web, ...(!limits.shell && !plain && { shellForcedOn: true as const }) }, ...(extraNames.length > 0 && { envNames: extraNames }), ...(repoServersSkipped.length > 0 && { repoServersSkipped: [...repoServersSkipped] }) });
+            events.push({ type: "started", pid: spawned, ownSetup, access: { shell: true, web: limits.web, ...(!limits.shell && !plain && { shellForcedOn: true as const }) }, ...(extraNames.length > 0 && { envNames: extraNames }), ...(repoServersSkipped.length > 0 && { repoServersSkipped: [...repoServersSkipped] }), ...(ownServersLeftOut.length > 0 && { ownServersLeftOut: [...ownServersLeftOut] }) });
             // An abort that came while the process started.
             if (signal.aborted) stopTree("abort");
           },
@@ -289,7 +334,7 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
             // Codex may repeat a value of a server's definition in its error: those never leave the call.
             return { ...(end.error !== undefined && secrets.size > 0 ? { ...end, error: scrubValues(end.error, secrets) } : end), ...sweepFields(result) };
           },
-          (error: unknown) => failed(parser, `the call failed: ${String(error)}`, "crash"),
+          (error: unknown) => failed(parser, scrubValues(`the call failed: ${String(error)}`, secrets), "crash"),
         )
         .then((end) => {
           finished = true;

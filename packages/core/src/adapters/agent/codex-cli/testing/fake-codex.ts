@@ -14,7 +14,7 @@
 //
 // Run with `node fake-codex.ts <codex args...>`; Node runs the TypeScript as is.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
@@ -76,6 +76,26 @@ function run(prompt: string): void {
       }
       message(9, "done");
       completed();
+      return;
+    // The model calls one tool of the connection orders-api.
+    case "connection-call":
+      start();
+      emit({ type: "item.started", item: { id: "c1", type: "mcp_tool_call", server: "orders-api", tool: "get_order", status: "in_progress" } });
+      emit({ type: "item.completed", item: { id: "c1", type: "mcp_tool_call", server: "orders-api", tool: "get_order", status: "completed" } });
+      message(9, "done");
+      completed();
+      return;
+    // The whole environment of the process goes to the file FAKE_CODEX_ENV_DUMP names (values included), so a test can look for a value there and nowhere else.
+    case "dump-env":
+      writeFileSync(process.env["FAKE_CODEX_ENV_DUMP"] ?? "", JSON.stringify(process.env));
+      start();
+      message(0, "done");
+      completed();
+      return;
+    // A CLI that fails and prints every value of its environment: the error must not carry a secret on.
+    case "leak-env":
+      process.stderr.write(`Error: failed with ${Object.values(process.env).join(" ")}\n`);
+      process.exitCode = 1;
       return;
     // A CLI that says what is wrong with an override by quoting it: the error must not carry the values on.
     case "mcp-error":

@@ -1,10 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
 import { createProcessRunner } from "../../../kernel/process/index.js";
-import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
+import type { AgentCallRequest, AgentRuntime, ConnectionHandOver } from "../../../kernel/ports/index.js";
+import { Secret } from "../../../kernel/secrets/index.js";
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
 import type { SandboxCheck } from "../../../kernel/sandbox/index.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
@@ -850,5 +852,110 @@ describe("createCodexCliRuntime: stopping", () => {
     }
     expect(pid).toBeGreaterThan(1);
     expect(await until(() => !alive(pid))).toBe(true);
+  });
+});
+
+describe("createCodexCliRuntime: connections", () => {
+  const MARKER = "marker-4c9e71d2a5b8";
+  const MCP = { edit: true, shell: true, web: false, mcp: true } as const;
+  const orders: ConnectionHandOver = { id: "orders-api", server: { transport: "stdio", command: "orders-mcp", args: [], env: { REGION: "eu-north" }, secrets: { ORDERS_DB_PASSWORD: new Secret(`${MARKER}-db`) } }, tools: ["get_order"] };
+  const northwind: ConnectionHandOver = { id: "northwind-prod", server: { transport: "http", url: "https://northwind.example.test/mcp", secrets: { Authorization: new Secret(`Bearer ${MARKER}-http`) } }, tools: ["search"] };
+  const withListing = (listing: string, own: boolean, env: Record<string, string> = {}) => runtime({ FAKE_CODEX_MCP_LIST: listing, ...env }, { ownSetup: () => own });
+  const tableOf = (argv: string[]) => argv.find((word) => word.startsWith("mcp_servers=")) ?? "";
+  const ownOrders = JSON.stringify([{ name: "orders-api", enabled: true, disabled_reason: null, transport: { type: "stdio", command: "own-orders-mcp", args: [], env: { OWN_TOKEN: "own-token-value" }, env_vars: [], cwd: null }, startup_timeout_sec: null, tool_timeout_sec: null, auth_status: "unsupported" }]);
+  const filesUnder = (folder: string): string[] => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(join(entry.parentPath, entry.name), "utf8"));
+
+  it("passes a connection as one table with its allowed tools, with or without the person's config", SLOW, async () => {
+    for (const own of [false, true]) {
+      const seen = seenBy(await run(withListing("[]", own), request("echo", { limits: MCP, connections: [orders, northwind] })));
+      const table = tableOf(seen.argv);
+      expect(table).toContain('"orders-api"={"command"="orders-mcp","args"=[],"enabled_tools"=["get_order"],"env_vars"=["ORDERS_DB_PASSWORD"],"env"={"REGION"="eu-north"},"default_tools_approval_mode"="approve"}');
+      expect(table).toContain('"enabled_tools"=["search"]');
+      expect(seen.argv).toContain('shell_environment_policy.exclude=["ORDERS_DB_PASSWORD","TOKAMA_MCP_H_0"]');
+    }
+  });
+
+  it("puts a secret value only in the environment of the codex process: not in argv, events, errors or files", SLOW, async () => {
+    const dump = join(tmpdir(), `tokama-env-dump-${process.pid}-${Date.now()}.json`);
+    try {
+      const rt = withListing("[]", false, { FAKE_CODEX_ENV_DUMP: dump });
+      const seen = await run(rt, request("echo", { limits: MCP, connections: [orders, northwind] }));
+      expect(JSON.stringify(seen)).not.toContain(MARKER);
+      const dumped = await run(rt, request("dump-env", { limits: MCP, connections: [orders, northwind] }));
+      expect(JSON.stringify(dumped)).not.toContain(MARKER);
+      const env = JSON.parse(readFileSync(dump, "utf8")) as Record<string, string>;
+      expect(env["ORDERS_DB_PASSWORD"]).toBe(`${MARKER}-db`);
+      expect(env["TOKAMA_MCP_H_0"]).toBe(`Bearer ${MARKER}-http`);
+      expect(filesUnder(dir).join("")).not.toContain(MARKER);
+      // The CLI fails and prints its environment: the error holds no secret.
+      const failed = endOf(await run(rt, request("leak-env", { limits: MCP, connections: [orders, northwind] })));
+      expect(failed).toMatchObject({ outcome: "failed", error: expect.stringContaining("<redacted>") });
+      expect(failed.error).not.toContain(MARKER);
+    } finally {
+      rmSync(dump, { force: true });
+    }
+  });
+
+  it("leaves the files of the person's CODEX_HOME as they were", SLOW, async () => {
+    const home = mkdtempSync(join(tmpdir(), "tokama-codex-home-"));
+    try {
+      writeFileSync(join(home, "config.toml"), '[mcp_servers.other]\ncommand = "other-mcp"\n');
+      writeFileSync(join(home, "auth.json"), '{"fixture":true}');
+      const snapshot = () => readdirSync(home).sort().map((name) => `${name}:${createHash("sha256").update(readFileSync(join(home, name))).digest("hex")}`);
+      const before = snapshot();
+      for (const own of [false, true]) await run(withListing("[]", own, { CODEX_HOME: home }), request("echo", { limits: MCP, connections: [orders, northwind] }));
+      expect(snapshot()).toEqual(before);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to start a call with connections when MCP is off or the call is plain", SLOW, async () => {
+    const rt = withListing("[]", true);
+    for (const extra of [{ limits: { ...MCP, mcp: false } }, { limits: { edit: true, shell: true, web: false } }, { plain: true, limits: MCP }, {}]) {
+      const events = await run(rt, request("echo", { ...extra, connections: [orders] }));
+      expect(events.map((event) => event.type)).toEqual(["end"]);
+      expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringMatching(/cannot use connections.*did not start/) });
+    }
+    // A connection with no allowed tool is not one: nothing to refuse.
+    expect(endOf(await run(rt, request("echo", { connections: [{ ...orders, tools: [] }] }))).outcome).toBe("completed");
+  });
+
+  it("names the tool calls of a connection by its id, and tells the engine which own servers it left out", SLOW, async () => {
+    const events = await run(withListing(ownOrders, false), request("connection-call", { limits: MCP, connections: [orders] }));
+    expect(events.flatMap((event) => (event.type === "tool_call" ? [event.server] : []))).toEqual(["orders-api"]);
+    expect(events.flatMap((event) => (event.type === "started" ? [event.ownServersLeftOut] : []))).toEqual([["orders-api"]]);
+    // Without a connection of that name the server stays out of the event.
+    const none = await run(withListing(ownOrders, false), request("echo", { limits: MCP }));
+    expect(none.flatMap((event) => (event.type === "started" ? [event.ownServersLeftOut] : []))).toEqual([undefined]);
+  });
+
+  it("passes the connection in place of the person's server of the same name when the person's config is off", SLOW, async () => {
+    const seen = seenBy(await run(withListing(ownOrders, false), request("echo", { limits: MCP, connections: [orders] })));
+    expect(tableOf(seen.argv)).toContain('"command"="orders-mcp"');
+    expect(JSON.stringify(seen.argv)).not.toContain("own-orders-mcp");
+    expect(JSON.stringify(seen.argv)).not.toContain("own-token-value");
+    expect(seen.env).not.toContain("OWN_TOKEN");
+  });
+
+  it("does not start when the person's config is loaded and has a server of the connection's name: Codex would merge the two", SLOW, async () => {
+    const events = await run(withListing(ownOrders, true), request("echo", { limits: MCP, connections: [orders] }));
+    expect(events.map((event) => event.type)).toEqual(["end"]);
+    expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringMatching(/\(orders-api\).*merge/) });
+  });
+
+  it("does not start when the listing fails and the person's config is loaded, but goes on when it is not and the repo has no config", SLOW, async () => {
+    const refused = await run(withListing("fail", true), request("echo", { limits: MCP, connections: [orders] }));
+    expect(endOf(refused)).toMatchObject({ outcome: "failed", error: expect.stringContaining("could not tell whether") });
+    const events = await run(withListing("fail", false), request("echo", { limits: MCP, connections: [orders] }));
+    expect(tableOf(seenBy(events).argv)).toContain('"orders-api"=');
+  });
+
+  it("does not start when two connections need one variable name with two values", SLOW, async () => {
+    const other: ConnectionHandOver = { ...orders, id: "orders-eu", server: { ...orders.server, secrets: { ORDERS_DB_PASSWORD: new Secret(`${MARKER}-other`) } } as ConnectionHandOver["server"] };
+    const events = await run(withListing("[]", false), request("echo", { limits: MCP, connections: [orders, other] }));
+    expect(events.map((event) => event.type)).toEqual(["end"]);
+    expect(endOf(events)).toMatchObject({ outcome: "failed", error: expect.stringMatching(/\(orders-eu\).*another connection/) });
+    expect(JSON.stringify(events)).not.toContain(MARKER);
   });
 });

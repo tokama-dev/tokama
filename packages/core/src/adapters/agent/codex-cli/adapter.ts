@@ -6,6 +6,7 @@ import { CODEX_CLI_COMMAND } from "./command.js";
 import { codexCliLaunch } from "./launch.js";
 import { readRepoCodexFile } from "./mcp-servers.js";
 import { codexModels } from "./models.js";
+import { CODEX_PROVIDER, codexRouted } from "./provider.js";
 import { createCodexCliRuntime } from "./runtime.js";
 import { codexCliStatus } from "./status.js";
 import { CODEX_MIN, LOGIN_COMMAND, UPDATE_COMMAND } from "./version.js";
@@ -19,6 +20,8 @@ export const codexCliAdapter: AiCliAdapter = {
   updateCommand: UPDATE_COMMAND,
   minimumVersion: CODEX_MIN,
   ownSetupPaths: ["~/.codex/config.toml"],
+  provider: CODEX_PROVIDER,
+  routed: codexRouted,
   createRuntime: (options) => createCodexCliRuntime(options),
   shellOffWarning: SHELL_OFF_WARNING,
   repoMcpServers: async ({ repoPath, runner, env, signal, runDir }) => {

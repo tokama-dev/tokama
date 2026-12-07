@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import type { ConnectionId, StepId } from "../../kernel/schemas/index.js";
+import { blockedMessage, blockedPairs, connectionPairs, pairKey, type StepProvider } from "./connection-pairs.js";
+
+const anthropic: StepProvider = { cliId: "claude-code", cliName: "Claude Code", name: "Anthropic", routed: false };
+const openai: StepProvider = { cliId: "codex-cli", cliName: "Codex CLI", name: "OpenAI", routed: false };
+const routed: StepProvider = { ...anthropic, routed: true };
+
+const step = (id: string, connections: string[], sees: string[]) => ({
+  id: id as StepId,
+  sees: sees as StepId[],
+  connections: connections.map((connectionId) => ({ connectionId: connectionId as ConnectionId, access: "read" })),
+});
+const by = (map: Record<string, StepProvider | undefined>) => (id: StepId) => map[id];
+
+describe("connectionPairs", () => {
+  it("gives one pair for a cloud step that uses a connection", () => {
+    const pairs = connectionPairs([step("investigate", ["postgres-prod"], [])], by({ investigate: anthropic }));
+    expect(pairs).toEqual([{ connectionId: "postgres-prod", provider: anthropic, stepIds: ["investigate"] }]);
+  });
+
+  it("gives no pair for a step on a local agent", () => {
+    expect(connectionPairs([step("investigate", ["postgres-prod"], [])], by({ investigate: undefined }))).toEqual([]);
+  });
+
+  it("counts results that reach a cloud step through an earlier step", () => {
+    const steps = [step("read", ["postgres-prod"], []), step("middle", [], ["read"]), step("write-up", [], ["middle"])];
+    const pairs = connectionPairs(steps, by({ read: undefined, middle: undefined, "write-up": openai }));
+    expect(pairs).toEqual([{ connectionId: "postgres-prod", provider: openai, stepIds: ["write-up"] }]);
+  });
+
+  it("keeps a pair per provider and lists every carrying step", () => {
+    const steps = [step("a", ["logs"], []), step("b", ["logs"], []), step("c", ["logs"], [])];
+    const pairs = connectionPairs(steps, by({ a: anthropic, b: openai, c: anthropic }));
+    expect(pairs.map((pair) => [pair.provider.name, pair.stepIds])).toEqual([["Anthropic", ["a", "c"]], ["OpenAI", ["b"]]]);
+  });
+
+  it("does not hang on a sees loop", () => {
+    const steps = [step("a", ["logs"], ["b"]), step("b", [], ["a"])];
+    expect(connectionPairs(steps, by({ a: undefined, b: anthropic })).map((pair) => pair.stepIds)).toEqual([["b"]]);
+  });
+
+  it("tells a routed call from a named company", () => {
+    expect(pairKey(anthropic)).toBe("Anthropic");
+    expect(pairKey(routed)).toBe("routed:claude-code");
+  });
+});
+
+describe("blockedPairs", () => {
+  const steps = [step("read", ["postgres-prod", "logs"], []), step("write-up", [], ["read"])];
+  const pairs = connectionPairs(steps, by({ read: anthropic, "write-up": routed }));
+
+  it("blocks only a connection set to Local AI only, once per carrying step, a routed provider included", () => {
+    const blocked = blockedPairs(pairs, new Set(["postgres-prod"]));
+    expect(blocked.map((one) => [one.connectionId, one.stepId, one.provider.routed])).toEqual([
+      ["postgres-prod", "read", false],
+      ["postgres-prod", "write-up", true],
+    ]);
+  });
+
+  it("blocks nothing when no switch is on", () => {
+    expect(blockedPairs(pairs, new Set())).toEqual([]);
+  });
+
+  it("names the connection, the step and the AI CLI", () => {
+    const [first] = blockedPairs(pairs, new Set(["postgres-prod"]));
+    expect(blockedMessage(first!, "Postgres · Northwind prod", "Investigate")).toBe(
+      "'Postgres · Northwind prod' is set to Local AI only, and the step 'Investigate' runs on Claude Code. Give the step a local agent, or turn the switch off in Settings › Connections.",
+    );
+  });
+});

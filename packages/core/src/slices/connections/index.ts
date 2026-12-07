@@ -4,6 +4,8 @@ export { formatProblem as formatConnectionsProblem, parseConnections, type Conne
 export { applyListing, checkTicks } from "./ticks.js";
 export {
   addConnection,
+  connectionTarget,
+  recordSentTo,
   editConnection,
   listConnections,
   loadConnections,

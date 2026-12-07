@@ -73,6 +73,8 @@ export { createSecretStore, createMemorySecretStore, type SecretStore } from "./
 // Connections: the store in connections.yaml, and the MCP connector that reaches one server.
 export {
   addConnection,
+  connectionTarget,
+  recordSentTo,
   editConnection,
   formatConnectionsProblem,
   listConnections,
@@ -102,7 +104,22 @@ export const connectorAdapter = collectConnectorAdapter(Object.values(adapters))
 // The run loop and its commands, for the engine service.
 export {
   type AgentCallFact,
+  allowedTools,
   attemptLimit,
+  blockedMessage,
+  blockedPairs,
+  blockedProblem,
+  connectionPairs,
+  connectionStartProblem,
+  localAiOnlyIds,
+  pairKey,
+  pairsOf,
+  type BlockedPair,
+  type ConnectionPair,
+  type ConnectionsForRuns,
+  type ProviderOf,
+  type RunConnection,
+  type StepProvider,
   cleanCliText,
   createCheckTrialRunner,
   createHelperRunner,
