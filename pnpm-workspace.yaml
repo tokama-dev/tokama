@@ -16,3 +16,9 @@ allowBuilds:
 # tree still pulls 9.x and 10.x; force the patched release for those ranges only.
 overrides:
   "minimatch@>=7.0.0 <11.0.1": 11.0.10
+  # tar below 8.0.2 has open security advisories. app-builder-lib and node-gyp still ask for
+  # tar 7. tar 8 needs Node 22+ and has a new API: app-builder-lib's tar.extract({ file })
+  # works with it, but node-gyp's header download (a piped tar.extract with no file) fails.
+  # That path is off today (npmRebuild and nodeGypRebuild are false in electron-builder.yml).
+  # Turning rebuilds on or adding a native module needs this override removed first.
+  "tar@<8.0.0": 8.0.2
