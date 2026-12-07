@@ -58,14 +58,17 @@ export function createFakeModelHost(models: readonly ModelInfo[], { up = true } 
 }
 
 export function createFakeConnector(tools: readonly ToolInfo[], { up = true } = {}): Connector {
+  const aborted = err({ ...ABORTED, reason: "aborted" as const });
+  const down = err({ ...DOWN, reason: "unreachable" as const });
   return {
     listTools(signal) {
-      if (signal.aborted) return Promise.resolve(err(ABORTED));
-      return Promise.resolve(up ? ok(tools.map((tool) => ({ ...tool }))) : err(DOWN));
+      if (signal.aborted) return Promise.resolve(aborted);
+      return Promise.resolve(up ? ok(tools.map((tool) => ({ ...tool }))) : down);
     },
-    health(signal) {
-      if (signal.aborted) return Promise.resolve(err(ABORTED));
-      return Promise.resolve(up ? ok(undefined) : err(DOWN));
+    callTool(name, _args, signal) {
+      if (signal.aborted) return Promise.resolve(aborted);
+      if (!up) return Promise.resolve(down);
+      return Promise.resolve(tools.some((tool) => tool.name === name) ? ok({ text: `called ${name}`, isError: false }) : err({ code: "failed" as const, message: "no such tool", reason: "failed" as const }));
     },
   };
 }

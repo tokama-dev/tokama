@@ -6,6 +6,7 @@
 // - Every call takes an AbortSignal and returns promptly once it fires.
 // - Everything returned is plain JSON data.
 import type { Result } from "../result/index.js";
+import type { Secret } from "../secrets/index.js";
 import type { AgentCallEvent, RepoServerReason } from "../schemas/index.js";
 
 export * from "./ai-cli.js";
@@ -120,16 +121,64 @@ export interface ModelHost {
   listModels(signal: AbortSignal): Promise<Result<readonly ModelInfo[], PortError>>;
 }
 
+/**
+ * The system a connector reaches, with its secrets as `Secret` values. `secrets` is by name: the
+ * environment variable (stdio) or the header (http) each value belongs to.
+ */
+export type ConnectorTarget =
+  | {
+      readonly transport: "stdio";
+      readonly command: string;
+      readonly args: readonly string[];
+      /** Plain environment values, added to the allowlisted environment. */
+      readonly env: Readonly<Record<string, string>>;
+      readonly secrets: Readonly<Record<string, Secret>>;
+    }
+  | { readonly transport: "http"; readonly url: string; readonly secrets: Readonly<Record<string, Secret>> };
+
+/** One tool of a connected system, as the system lists it. Text from the system: shown as text only. */
 export interface ToolInfo {
   readonly name: string;
+  /** Plain text cut to 300 characters; empty when the system gave none. */
   readonly description: string;
+  /** The system's own annotation says the tool only reads. Its claim, not a fact. */
+  readonly readHint?: true;
 }
 
-/** Gives agents tools on an outside system (an MCP server, built-in Postgres, ...). */
+/** Why a connector call failed, for the one plain sentence a person reads. */
+export type ConnectorReason =
+  | "not_found"
+  | "exited"
+  | "timed_out"
+  | "refused_sign_in"
+  | "needs_browser_sign_in"
+  | "not_mcp"
+  | "too_large"
+  | "unreachable"
+  | "aborted"
+  | "failed";
+
+/** A call that failed. `message` is one plain sentence with no secret value in it; text of the system's own is cut and cleaned. */
+export interface ConnectorError extends PortError {
+  readonly reason: ConnectorReason;
+}
+
+/** What a tool call answered: its text (cut to 1 MiB) and whether the system calls it an error. */
+export interface ToolOutput {
+  readonly text: string;
+  readonly isError: boolean;
+}
+
+/**
+ * Gives agents tools on an outside system, here an MCP server. One connector is one configured
+ * system; each call reaches it and leaves it as it found it (a started server is ended with its
+ * whole process group). Expected failures are values.
+ */
 export interface Connector {
-  listTools(signal: AbortSignal): Promise<Result<readonly ToolInfo[], PortError>>;
-  /** `ok` when the system is reachable with the configured credentials and scope. */
-  health(signal: AbortSignal): Promise<Result<void, PortError>>;
+  /** Starts the system, asks for its tools and ends it. */
+  listTools(signal: AbortSignal): Promise<Result<readonly ToolInfo[], ConnectorError>>;
+  /** Starts the system, calls one tool with `args` and ends it. */
+  callTool(name: string, args: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<Result<ToolOutput, ConnectorError>>;
 }
 
 /** One reading of machine load. A sampler fills the metrics its platform can measure. */

@@ -15,6 +15,13 @@ only headers are `Content-Type` and `Content-Encoding`, with no cookie, no auth 
   (with the `accepted` and `dropped` counts when the receiver gives them), or with `expect: "ok"`,
   for a request that stores nothing, `{ "ok": true }`.
 
-Every failure comes back as a value (`too_large`, `not_allowed`, `timeout`, `network`, `status`,
+`postJson` (`request.ts`) is the second function: it sends one JSON text to a server the person set up
+(an MCP server over HTTP) with the caller's own headers, secret ones included, and returns the status, the
+`content-type`, `mcp-session-id` and `www-authenticate` headers and the reply text. It has the same
+destination rules (HTTPS, loopback HTTP, no user name or password in the URL, no redirect followed), ends the
+whole exchange after the caller's timeout, and reads at most the caller's cap of reply bytes. A status other
+than 2xx is a reply the caller reads, not a failure; its body is not read. No header value is ever put in a failure.
+
+Every failure of `postGzipJson` comes back as a value (`too_large`, `not_allowed`, `timeout`, `network`, `status`,
 `bad_reply`). Of the server's own text only a 4xx reply's `{ "error": "..." }` is passed on, as one
 line of plain text cut to 200 characters.

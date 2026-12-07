@@ -3,6 +3,7 @@
 // workflow file format comes with the workflows slice.
 import { z } from "zod";
 import { AiCliStateSchema } from "./ai-clis.js";
+import { MAX_CONNECTION_TOOLS, ToolNameSchema } from "./connections.js";
 import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
 import { ConnectionUsesSchema, DataRuleSchema, ItemKindSchema, StageSchema } from "./item.js";
 import { IconNameSchema, StartNeedSchema, TagColorSchema } from "./workflow.js";
@@ -28,11 +29,18 @@ export const RepoSummarySchema = z.strictObject({
   localOnly: z.literal(true).optional(),
 });
 
+/** What `setup` carries of a connection: no secret state, so the polled query never asks the OS secret store. The `connections` query has the rest. */
 export const ConnectionSummarySchema = z.strictObject({
   id: ConnectionIdSchema,
   name: label,
   /** The connector, e.g. "App Insights", "Postgres", "MCP server". */
   type: label,
+  /** The person said the key or account behind this connection can only read. */
+  account: z.literal("read-only").optional(),
+  /** No result of this connection may reach a cloud AI service. Absent when it may. */
+  localAiOnly: z.literal(true).optional(),
+  /** The tool names an agent step may call. Absent for a connection that lists none. */
+  ticked: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS).optional(),
 });
 
 /** Listed in join order; clients colour the first agents' names by that order. */
