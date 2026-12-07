@@ -35,10 +35,10 @@ export const INSTALL_DIR = "opt/Tokama";
 /**
  * Electron's libraries, then what Tokama runs: the library of the engine's Node (it links libatomic), git,
  * bubblewrap for Codex CLI's sandbox, and `secret-tool` for the connection credentials (the Debian package
- * `libsecret-tools`; on Fedora the `libsecret` package ships it).
+ * `libsecret-tools`; the .rpm names the file, since the package name differs on Fedora and openSUSE).
  */
 export const DEB_DEPENDS: readonly string[] = ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libsecret-tools", "libatomic1", "git", "bubblewrap"];
-export const RPM_DEPENDS: readonly string[] = ["gtk3", "libnotify", "nss", "libXScrnSaver", "(libXtst or libXtst6)", "xdg-utils", "at-spi2-core", "(libuuid or libuuid1)", "libsecret", "libatomic", "git", "bubblewrap"];
+export const RPM_DEPENDS: readonly string[] = ["gtk3", "libnotify", "nss", "libXScrnSaver", "(libXtst or libXtst6)", "xdg-utils", "at-spi2-core", "(libuuid or libuuid1)", "/usr/bin/secret-tool", "libatomic", "git", "bubblewrap"];
 
 /** What rpmbuild adds to the requirements of every package whatever the spec says: the RPM features it uses, and the shell of the install scripts. */
 export const RPM_AUTO_REQUIRES =/^(rpmlib\(.+\)(\s.*)?|\/bin\/(ba)?sh)$/;

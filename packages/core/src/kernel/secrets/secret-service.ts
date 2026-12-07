@@ -50,7 +50,7 @@ const NO_COLLECTION = /does not exist at path|no such (object|collection)/i;
 const NO_KEYRING = /org\.freedesktop\.secrets|d-?bus|autolaunch|connect|ServiceUnknown|NameHasNoOwner|not provided by any/i;
 
 /** `stderr` is all of the tool's error output, for choosing a message only. */
-type Outcome = { readonly code: number; readonly stdout: readonly string[]; readonly stderr: string };
+type Outcome = { readonly code: number; readonly stdout: readonly string[]; readonly lines: number; readonly stderr: string };
 
 const NOT_FOUND: SecretError = { code: "not_found", message: "no secret stored under this ref" };
 
@@ -59,7 +59,8 @@ export function createSecretServiceStore(options: SecretServiceStoreOptions = {}
   const timeoutMs = options.timeoutMs ?? 30_000;
   const dirs = options.dirs ?? STANDARD_DIRS;
   const parent = options.env ?? process.env;
-  const env: Record<string, string> = {};
+  // C locale: the stderr patterns below are English, and GLib translates its messages.
+  const env: Record<string, string> = { LC_ALL: "C" };
   for (const name of BUS_VARIABLES) {
     const value = parent[name];
     if (value !== undefined && value !== "") env[name] = value;
@@ -69,10 +70,11 @@ export function createSecretServiceStore(options: SecretServiceStoreOptions = {}
   let program: string | undefined;
   const tool = () => (program ??= dirs.map((dir) => join(dir, "secret-tool")).find(isExecutable));
 
-  async function run(command: string, args: readonly string[], limit: number, io: { readonly stdin?: string; readonly capture?: true } = {}): Promise<Result<Outcome, SecretError>> {
+  async function run(command: string, args: readonly string[], limit: number, io: { readonly stdin?: string; readonly output?: "keep" | "count" } = {}): Promise<Result<Outcome, SecretError>> {
     const file = tool();
     if (file === undefined) return err({ code: "unavailable", message: "secret-tool is not installed" });
     const stdout: string[] = [];
+    let lines = 0;
     let stderr = "";
     try {
       const result = await runner.run({
@@ -81,13 +83,20 @@ export function createSecretServiceStore(options: SecretServiceStoreOptions = {}
         env,
         timeoutMs: limit,
         ...(io.stdin !== undefined && { stdin: io.stdin }),
-        ...(io.capture === true && { stdout: { onLine: (line: string) => stdout.push(line) } }),
+        ...(io.output !== undefined && {
+          stdout: {
+            onLine: (line: string) => {
+              lines++;
+              if (io.output === "keep") stdout.push(line);
+            },
+          },
+        }),
         stderr: { onLine: (line) => (stderr = `${stderr} ${line}`.slice(0, 2000)) },
       });
       if (result.kind === "not-started") return err({ code: "unavailable", message: "secret-tool could not be started" });
       if (result.timedOut) return err({ code: "unavailable", message: `The keyring did not answer within ${limit / 1000} s; an unlock dialog may be waiting` });
       if (result.exitCode === null) return err({ code: "failed", message: `secret-tool ${command} was killed by ${result.signal}` });
-      return ok({ code: result.exitCode, stdout, stderr: stderr.trim() });
+      return ok({ code: result.exitCode, stdout, lines, stderr: stderr.trim() });
     } catch {
       return err({ code: "failed", message: `secret-tool ${command} could not be run` });
     }
@@ -102,6 +111,17 @@ export function createSecretServiceStore(options: SecretServiceStoreOptions = {}
     if (LOCKED.test(outcome.stderr)) return { code: "unavailable", message: "The keyring is locked and was not unlocked" };
     if (NO_KEYRING.test(outcome.stderr)) return { code: "unavailable", message: "No keyring is running in this session" };
     return { code: "failed", message: `secret-tool ${command} failed` };
+  }
+
+  /**
+   * A locked item whose unlock dialog was dismissed makes `lookup` exit 1 and say nothing, the same
+   * as a missing item. `search` without `--unlock` tells them apart. Only the number of output
+   * lines is read: the output holds the value, so it is neither kept nor logged.
+   */
+  async function missOrLocked(name: { readonly service: string; readonly account: string }): Promise<SecretError> {
+    const outcome = await run("search", attributes(name), timeoutMs, { output: "count" });
+    if (!outcome.ok) return outcome.error;
+    return outcome.value.lines > 0 ? { code: "unavailable", message: "The keyring is locked and was not unlocked" } : NOT_FOUND;
   }
 
   return {
@@ -122,9 +142,12 @@ export function createSecretServiceStore(options: SecretServiceStoreOptions = {}
     async get(ref) {
       const name = storeName(ref);
       if (!name.ok) return name;
-      const outcome = await run("lookup", attributes(name.value), timeoutMs, { capture: true });
+      const outcome = await run("lookup", attributes(name.value), timeoutMs, { output: "keep" });
       if (!outcome.ok) return outcome;
-      if (outcome.value.code !== 0) return err(failure("lookup", outcome.value));
+      if (outcome.value.code !== 0) {
+        const error = failure("lookup", outcome.value);
+        return err(error.code === "not_found" ? await missOrLocked(name.value) : error);
+      }
       const text = decode(outcome.value.stdout);
       if (text === undefined) return err({ code: "failed", message: "the stored secret is not in the form Tokama writes" });
       return ok(new Secret(text));
@@ -147,7 +170,9 @@ export function createSecretServiceStore(options: SecretServiceStoreOptions = {}
       if (!outcome.ok) return outcome;
       if (outcome.value.code === 0) return ok(true);
       const error = failure("lookup", outcome.value);
-      return error.code === "not_found" ? ok(false) : err(error);
+      if (error.code !== "not_found") return err(error);
+      const miss = await missOrLocked(name.value);
+      return miss.code === "not_found" ? ok(false) : err(miss);
     },
 
     // Looks up an item that cannot exist: shows whether a Secret Service answers and reads nothing.

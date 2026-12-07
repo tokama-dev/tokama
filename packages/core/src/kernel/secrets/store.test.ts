@@ -18,7 +18,7 @@ describe("memory secret store", () => {
 describe.runIf(process.platform === "darwin")("macOS Keychain secret store", { timeout: 20_000 }, () => {
   const runner = createProcessRunner();
   let dir: string;
-  let keychain: string;
+  let keychain: string | undefined;
   const security = async (...args: string[]) => {
     const result = await runner.run({ command: { argv: ["/usr/bin/security", ...args] }, cwd: dir, timeoutMs: 15_000 });
     if (result.kind !== "finished" || result.exitCode !== 0) throw new Error(`security ${args[0]} failed`);
@@ -32,11 +32,16 @@ describe.runIf(process.platform === "darwin")("macOS Keychain secret store", { t
     await security("set-keychain-settings", keychain); // no auto-lock during the run
   });
   afterAll(async () => {
-    await security("delete-keychain", keychain).catch(() => undefined);
+    // Without a path, `delete-keychain` would act on the default keychain.
+    if (keychain !== undefined) await security("delete-keychain", keychain).catch(() => undefined);
     rmSync(dir, { recursive: true, force: true });
   });
 
-  describeSecretStoreContract(() => createKeychainStore({ runner, keychain }));
+  describeSecretStoreContract(() => {
+    // Never a store without a path: that one would use the login keychain.
+    if (keychain === undefined) throw new Error("the test keychain was not created");
+    return createKeychainStore({ runner, keychain });
+  });
 });
 
 describe("createSecretStore", () => {

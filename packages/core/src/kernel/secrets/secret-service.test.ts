@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { ProcessRunner, RunRequest, RunResult } from "../process/index.js";
 import { Secret } from "./secret.js";
 import { createSecretServiceStore } from "./secret-service.js";
-import type { SecretStore } from "./store.js";
+import { MAX_SECRET_BYTES, type SecretStore } from "./store.js";
 
 // How the Linux store drives `secret-tool`, with a scripted runner, so it runs on every OS and never
 // touches a real keyring. secret-service.int.test.ts runs the same store against a real Secret Service.
@@ -26,13 +26,16 @@ interface Script {
   readonly stdout?: readonly string[];
   readonly stderr?: readonly string[];
   readonly result?: Partial<RunResult>;
+  /** What the `search` call answers, when it differs from the rest. */
+  readonly search?: Omit<Script, "search">;
 }
 
-function scripted(script: Script = {}) {
+function scripted(whole: Script = {}) {
   const requests: RunRequest[] = [];
   const runner: ProcessRunner = {
     run(request) {
       requests.push(request);
+      const script = request.command.argv[1] === "search" && whole.search !== undefined ? whole.search : whole;
       script.stdout?.forEach((line) => request.stdout?.onLine?.(line));
       script.stderr?.forEach((line) => request.stderr?.onLine?.(line));
       const exitCode = script.exitCode === undefined ? 0 : script.exitCode;
@@ -112,11 +115,46 @@ describe("Secret Service store: talking to secret-tool", () => {
     const env = { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus", XDG_RUNTIME_DIR: "/run/user/1000", SSH_AUTH_SOCK: "/tmp/agent", ANTHROPIC_API_KEY: "x", DISPLAY: ":0" };
     const { store, requests } = storeFor({}, env);
     await store.has(ref);
-    expect(requests[0]?.env).toEqual({ DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus", XDG_RUNTIME_DIR: "/run/user/1000" });
+    expect(requests[0]?.env).toEqual({ LC_ALL: "C", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus", XDG_RUNTIME_DIR: "/run/user/1000" });
 
     const none = storeFor({}, { DBUS_SESSION_BUS_ADDRESS: "", XDG_RUNTIME_DIR: undefined });
     await none.store.has(ref);
-    expect(none.requests[0]?.env).toEqual({});
+    expect(none.requests[0]?.env).toEqual({ LC_ALL: "C" });
+  });
+
+  it("answers unavailable for a locked item whose unlock was dismissed, and keeps no value", async () => {
+    // What `lookup` does then: exit 1 and nothing on stderr. `search` shows the item is there.
+    const locked = storeFor({ exitCode: 1, search: { exitCode: 0, stdout: ["[/org/freedesktop/secrets/collection/login/1]", "secret = " + ENCODED] } });
+    const got = await locked.store.get(ref);
+    expect(!got.ok && got.error).toEqual({ code: "unavailable", message: "The keyring is locked and was not unlocked" });
+    const has = await locked.store.has(ref);
+    expect(!has.ok && has.error.code).toBe("unavailable");
+    const searches = locked.requests.filter((request) => request.command.argv[1] === "search");
+    expect(searches).toHaveLength(2);
+    expect(searches[0]?.command.argv).toEqual([TOOL, "search", "service", "dev.tokama.connection", "account", "postgres-prod.password"]);
+    expect(searches.every((request) => !request.command.argv.includes("--unlock") && request.stdin === undefined)).toBe(true);
+    expect(JSON.stringify(got) + JSON.stringify(has)).not.toContain(ENCODED);
+
+    // No output from `search`: the item is really missing.
+    const missing = storeFor({ exitCode: 1, search: { exitCode: 1 } });
+    const none = await missing.store.get(ref);
+    expect(!none.ok && none.error.code).toBe("not_found");
+    expect(await missing.store.has(ref)).toEqual({ ok: true, value: false });
+  });
+
+  it("does not search after an answer or an error of lookup", async () => {
+    for (const script of [{ exitCode: 0, stdout: [ENCODED] }, { exitCode: 1, stderr: ["secret-tool: something else"] }, { exitCode: 2 }]) {
+      const { store, requests } = storeFor(script);
+      await store.get(ref);
+      await store.has(ref);
+      expect(requests.some((request) => request.command.argv[1] === "search")).toBe(false);
+    }
+  });
+
+  it("keeps MAX_SECRET_BYTES below what secret-tool store reads from stdin", () => {
+    // secret-tool reads at most 8192 bytes of stdin and stores a cut value with exit 0.
+    expect(Math.ceil(MAX_SECRET_BYTES / 3) * 4).toBeLessThanOrEqual(8192);
+    expect(MAX_SECRET_BYTES).toBeLessThanOrEqual(6141);
   });
 
   it("maps a silent exit 1 to not found for get, has and delete", async () => {
@@ -140,7 +178,6 @@ describe("Secret Service store: failures", () => {
     ["no session bus", ["secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY"], "No keyring is running in this session"],
     ["a bus that refuses", ["secret-tool: Could not connect: No such file or directory"], "No keyring is running in this session"],
     ["a locked collection", ["secret-tool: Cannot create an item in a locked collection"], "The keyring is locked and was not unlocked"],
-    ["a dismissed unlock dialog", ["secret-tool: The prompt was dismissed"], "The keyring is locked and was not unlocked"],
     ["no prompter to ask for the unlock", ["secret-tool: The name org.gnome.keyring.SystemPrompter was not provided by any .service files"], "The keyring is locked and was not unlocked"],
     ["no collection to store in", ["secret-tool: Object does not exist at path “/org/freedesktop/secrets/collection/login”"], "The keyring has no unlocked collection to keep secrets in"],
   ])("answers unavailable for %s, for every call", async (_name, stderr, message) => {

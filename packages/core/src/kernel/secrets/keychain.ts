@@ -40,7 +40,10 @@ const UNAVAILABLE = new Map([
   [152, "the keychain is locked"], // errAuthorizationInternal (-60008), reported for a locked keychain
 ]);
 
-type Outcome = { readonly code: number; readonly stderr: readonly string[] };
+/** The most a health check waits: the setup reply waits for it. */
+const CHECK_TIMEOUT_MS = 8_000;
+
+type Outcome ={ readonly code: number; readonly stderr: readonly string[] };
 
 export function createKeychainStore(options: KeychainStoreOptions = {}): SecretStore {
   const runner = options.runner ?? createProcessRunner();
@@ -56,7 +59,7 @@ export function createKeychainStore(options: KeychainStoreOptions = {}): SecretS
     throw new TypeError("keychain file does not exist");
   }
 
-  async function run(command: string, args: readonly string[], stdin?: string): Promise<Result<Outcome, SecretError>> {
+  async function run(command: string, args: readonly string[], stdin?: string, limit = timeoutMs): Promise<Result<Outcome, SecretError>> {
     if (options.keychain !== undefined && !isFile(options.keychain)) {
       return err({ code: "unavailable", message: "the keychain file does not exist" });
     }
@@ -65,14 +68,14 @@ export function createKeychainStore(options: KeychainStoreOptions = {}): SecretS
       const result = await runner.run({
         command: { argv: [SECURITY, ...args] },
         cwd: "/",
-        timeoutMs,
+        timeoutMs: limit,
         ...(stdin !== undefined && { stdin }),
         stderr: { onLine: (line) => stderr.push(line) },
       });
       if (result.kind === "not-started") {
         return err({ code: "unavailable", message: `could not start ${SECURITY}${result.code === undefined ? "" : ` (${result.code})`}` });
       }
-      if (result.timedOut) return err({ code: "unavailable", message: `security ${command} timed out after ${timeoutMs} ms` });
+      if (result.timedOut) return err({ code: "unavailable", message: `security ${command} timed out after ${limit} ms` });
       if (result.exitCode === null) return err({ code: "failed", message: `security ${command} was killed by ${result.signal}` });
       return ok({ code: result.exitCode, stderr });
     } catch {
@@ -139,7 +142,7 @@ export function createKeychainStore(options: KeychainStoreOptions = {}): SecretS
 
     // `default-keychain` only names the keychain; it opens no item.
     async check() {
-      const outcome = await run("default-keychain", ["default-keychain"]);
+      const outcome = await run("default-keychain", ["default-keychain"], undefined, Math.min(timeoutMs, CHECK_TIMEOUT_MS));
       if (!outcome.ok) return outcome;
       return outcome.value.code === 0 ? ok(undefined) : err({ code: "unavailable", message: "No keychain is available in this session" });
     },

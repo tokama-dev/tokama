@@ -97,8 +97,8 @@ linux:
       StartupWMClass: tokama
 # The package names and dependencies repeat electron-builder's defaults (Electron's libraries) and add what
 # Tokama runs: the library of the engine's own Node (the official build links libatomic), git,
-# bubblewrap for Codex CLI's sandbox, and secret-tool (libsecret-tools on Debian, libsecret on
-# Fedora) for connection credentials. scripts/verify-package-linux.ts holds the same lists and
+# bubblewrap for Codex CLI's sandbox, and secret-tool (libsecret-tools on Debian; the file
+# /usr/bin/secret-tool on Fedora and openSUSE, where the package name differs) for connection credentials. scripts/verify-package-linux.ts holds the same lists and
 # fails when a built package differs.
 deb:
   packageName: tokama
@@ -106,7 +106,7 @@ deb:
   fpm: ["--license=Apache-2.0"]
 rpm:
   packageName: tokama
-  depends: [gtk3, libnotify, nss, libXScrnSaver, "(libXtst or libXtst6)", xdg-utils, at-spi2-core, "(libuuid or libuuid1)", libsecret, libatomic, git, bubblewrap]
+  depends: [gtk3, libnotify, nss, libXScrnSaver, "(libXtst or libXtst6)", xdg-utils, at-spi2-core, "(libuuid or libuuid1)", /usr/bin/secret-tool, libatomic, git, bubblewrap]
   fpm: ["--license=Apache-2.0"]
 dmg:
   sign: true

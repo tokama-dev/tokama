@@ -76,7 +76,7 @@ describe("dependsProblem", () => {
 
   it("refuses a package without the package that ships secret-tool", () => {
     expect(dependsProblem(DEB_DEPENDS.filter((entry) => entry !== "libsecret-tools"), DEB_DEPENDS)).toBe("it does not depend on libsecret-tools");
-    expect(dependsProblem(RPM_DEPENDS.filter((entry) => entry !== "libsecret"), RPM_DEPENDS)).toBe("it does not depend on libsecret");
+    expect(dependsProblem(RPM_DEPENDS.filter((entry) => entry !== "/usr/bin/secret-tool"), RPM_DEPENDS)).toBe("it does not depend on /usr/bin/secret-tool");
   });
 
   it("refuses a dependency the build does not ask for", () => {
@@ -91,7 +91,7 @@ describe("dependsProblem", () => {
 
   it("names the Debian and the Fedora spelling of the same libraries", () => {
     expect(DEB_DEPENDS).toEqual(expect.arrayContaining(["git", "bubblewrap", "libgtk-3-0", "libuuid1", "libatomic1", "libsecret-tools"]));
-    expect(RPM_DEPENDS).toEqual(expect.arrayContaining(["git", "bubblewrap", "libsecret", "gtk3", "(libXtst or libXtst6)", "(libuuid or libuuid1)", "libatomic"]));
+    expect(RPM_DEPENDS).toEqual(expect.arrayContaining(["git", "bubblewrap", "/usr/bin/secret-tool", "gtk3", "(libXtst or libXtst6)", "(libuuid or libuuid1)", "libatomic"]));
   });
 });
 

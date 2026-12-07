@@ -79,6 +79,7 @@ describe("macOS Keychain store: talking to security", () => {
     const { runner, requests } = scripted(0);
     expect(await createKeychainStore({ runner }).check()).toEqual({ ok: true, value: undefined });
     expect(requests.map((request) => request.command)).toEqual([{ argv: ["/usr/bin/security", "default-keychain"] }]);
+    expect(requests[0]?.timeoutMs).toBe(8_000);
 
     const none = await createKeychainStore({ runner: scripted(1).runner }).check();
     expect(!none.ok && none.error).toEqual({ code: "unavailable", message: "No keychain is available in this session" });
