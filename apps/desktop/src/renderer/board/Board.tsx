@@ -15,9 +15,11 @@ export interface BoardProps {
   readonly selectedItemId: string | undefined;
   readonly onSelect: (itemId: string) => void;
   readonly now: number;
+  /** A card that waits for you opens the full view; "Answer N →" on a card with open questions does so too. */
+  readonly onOpenFull?: ((itemId: string, answer?: boolean) => void) | undefined;
 }
 
-export function Board({ items, notLoaded = 0, agents, workflow, selectedItemId, onSelect, now }: BoardProps) {
+export function Board({ items, notLoaded = 0, agents, workflow, selectedItemId, onSelect, now, onOpenFull }: BoardProps) {
   const focus = useFocusFollow();
   return (
     <div className="columns" onFocus={focus.onFocus} onBlur={focus.onBlur}>
@@ -30,7 +32,7 @@ export function Board({ items, notLoaded = 0, agents, workflow, selectedItemId, 
             <span className="column-count mono">{column.items.length + (column.key === "done" ? notLoaded : 0)}</span>
           </h3>
           {column.items.map((item) => (
-            <Card key={item.id} item={item} agents={agents} selected={item.id === selectedItemId} onSelect={onSelect} now={now} />
+            <Card key={item.id} item={item} agents={agents} selected={item.id === selectedItemId} onSelect={onSelect} now={now} onOpenFull={onOpenFull} />
           ))}
         </section>
       ))}

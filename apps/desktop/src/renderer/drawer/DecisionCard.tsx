@@ -6,7 +6,9 @@ import { saidOf } from "../../shared/item-said.js";
 import { leadingFindings } from "../../shared/said-summary.js";
 import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
-import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
+import { planFallback, planIsEmpty, planView, previousPlan } from "../../shared/plan-summary.js";
+import { AnswerButton } from "../ui/AnswerButton.js";
+import { openQuestions, questionKey, waitingPlan } from "./answer-view.js";
 import { DecisionChoices } from "./DecisionChoices.js";
 import { nextRunLine, runLine, stepAgent } from "./describe.js";
 import { FindingsBody, FollowUpForm } from "./FindingsEnd.js";
@@ -16,8 +18,9 @@ import { NoChangeFacts } from "./NoChangeFacts.js";
 import { NotesBlock } from "./NotesBlock.js";
 import { Row } from "./ResultCard.js";
 import { notesView } from "./result-view.js";
-import { PlanCard, PlanFallback } from "./PlanSummary.js";
+import { PlanCard, PlanFallback, RisksBox } from "./PlanSummary.js";
 import { NothingChangedWords } from "./NothingChangedWords.js";
+import { PlanChangeForm, usePlanChangesContext } from "./plan-changes.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { SaidLine } from "./SaidBlock.js";
 import { SetupFailedFacts } from "./SetupFailedFacts.js";
@@ -74,9 +77,11 @@ interface NeedsYouProps {
   /** The flag the Diff tab is cut to. */
   readonly selectedFlag?: FlagKind | undefined;
   readonly onChoose: (decision: Decision, choice: string, note?: string) => void;
+  /** The full view's "Answer N →": brings the questions into view. Undefined hides the button. */
+  readonly onAnswer?: (() => void) | undefined;
 }
 
-export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose }: NeedsYouProps) {
+export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer }: NeedsYouProps) {
   const step = decision === undefined ? undefined : item.steps[decision.stepIndex];
   const agent = step?.agentId === undefined ? undefined : stepAgent(step, setup?.agents ?? []).name;
   // What the agent says of the work you are asked to approve: the latest attempt's headline, never an earlier attempt's.
@@ -93,6 +98,12 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   const planNotes = full ? undefined : planNotesOf;
   // The full view keeps its bar small: one line when the planner said a note was not kept or wrote no answer, never the block.
   const planLines = planNotesOf?.flatMap((one) => one.lines) ?? [];
+  // The full view's bar: a plan that wrote its lines leads on the Output tab with its headline, so the bar neither repeats the
+  // headline nor lists the risks: they sit in a box beside Approve.
+  const barPlan = full ? waitingPlan(item) : undefined;
+  const questions = full && barPlan !== undefined && onAnswer !== undefined ? openQuestions(item) : 0;
+  // The choices changed in the document (the Output tab) are sent from this bar.
+  const changes = usePlanChangesContext();
   const planWarning = !full ? undefined : planLines.some((line) => line.word === "not kept") ? ({ status: "warning", text: TEXT.plannerNotKept } as const) : planLines.some((line) => line.word === "did not answer") ? ({ status: "pending", text: TEXT.plannerSilent } as const) : undefined;
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
@@ -132,6 +143,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
           {plan !== undefined && said !== undefined && latest !== undefined ? (
             <PlanCard
               key={decision.id}
+              {...(changes !== undefined && { changes })}
               said={said}
               plan={plan}
               previous={previousPlan(step?.attempts, latest.attempt)}
@@ -163,7 +175,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                   </div>
                 </div>
               ) : (
-                said !== undefined && <SaidLine said={said} agent={agent} />
+                said !== undefined && barPlan === undefined && <SaidLine said={said} agent={agent} />
               )}
               {notes !== undefined && decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && <NotesBlock notes={notes} />}
               {planNotes !== undefined && <NotesBlock notes={planNotes} />}
@@ -187,7 +199,22 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                 decision.kind === "plan_approval" &&
                 decision.proposes !== "no_change" &&
                 (full ? <FlagsLine change={item.change} label={TEXT.flags} onSelect={onShowFlag} /> : <FlagsBlock change={item.change} selected={selectedFlag} onSelect={(kind) => onShowFlag(kind, true)} />)}
-              <DecisionChoices key={decision.id} decision={decision} busy={busy} agent={agent} run={nextRunLine(step)} onChoose={(choice, note) => onChoose(decision, choice, note)} />
+              {barPlan !== undefined && changes?.changing === true ? (
+                <PlanChangeForm key={decision.id} changes={changes} agent={agent ?? "The agent"} decision={decision} busy={busy} run={nextRunLine(step)} context={item.title} onChoose={(choice, note) => onChoose(decision, choice, note)} />
+              ) : (
+                <DecisionChoices
+                  key={decision.id}
+                  decision={decision}
+                  busy={busy}
+                  agent={agent}
+                  run={nextRunLine(step)}
+                  primary={questions === 0}
+                  lead={questions > 0 && onAnswer !== undefined ? <AnswerButton count={questions} pulseKey={questionKey(item)} onClick={onAnswer} /> : undefined}
+                  risks={barPlan === undefined ? undefined : <RisksBox view={planView(barPlan, undefined)} agent={agent} />}
+                  {...(barPlan !== undefined && changes !== undefined && { onRequestChanges: changes.openForm })}
+                  onChoose={(choice, note) => onChoose(decision, choice, note)}
+                />
+              )}
             </>
           )}
         </>

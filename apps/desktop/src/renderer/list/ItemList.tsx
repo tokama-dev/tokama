@@ -12,11 +12,13 @@ import { workingAgent } from "../agent/agent-info.js";
 import { formatDuration } from "../format/duration.js";
 import { useNow } from "../useNow.js";
 import { stepAgent, workflowOf } from "../drawer/describe.js";
+import { openQuestions, questionKey } from "../drawer/answer-view.js";
 import { finishNote } from "../drawer/finish-view.js";
 import { askOf, type GroupKey, type ItemGroup, listEntries, rowLine, rowMark, stoppedTimeOf, timeOf } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { RowFinish } from "./RowFinish.js";
 import { useFocusFollow } from "./useFocusFollow.js";
+import { AnswerButton } from "../ui/AnswerButton.js";
 import { Button } from "../ui/Button.js";
 import { AgentName } from "../ui/agent.js";
 import { Facts } from "../ui/Facts.js";
@@ -51,6 +53,8 @@ export interface ItemListProps {
   readonly now: number;
   readonly selectedItemId: string | undefined;
   readonly onSelect: (itemId: string) => void;
+  /** A row that waits for you opens the full decision view with this; `answer` is "Answer N →". Without it such a row opens the drawer like any other. */
+  readonly onOpenFull?: ((itemId: string, answer?: boolean) => void) | undefined;
   /** The repo the list is filtered to, named in the empty message. */
   readonly repoId?: string | undefined;
   /** Finish actions from a Done row's split button; without it the row has none. */
@@ -65,7 +69,7 @@ export interface ItemListProps {
   readonly onDisk?: OnDiskControl;
 }
 
-export function ItemList({ groups, setup, now, selectedItemId, onSelect, repoId, onFinish, onDiscard, onOpenAgent, footers, onDisk }: ItemListProps) {
+export function ItemList({ groups, setup, now, selectedItemId, onSelect, onOpenFull, repoId, onFinish, onDiscard, onOpenAgent, footers, onDisk }: ItemListProps) {
   const focus = useFocusFollow();
   return (
     <div className="pipeline-list" onFocus={focus.onFocus} onBlur={focus.onBlur}>
@@ -83,7 +87,7 @@ export function ItemList({ groups, setup, now, selectedItemId, onSelect, repoId,
                   <span className="pl-day-count mono">{entry.count}</span>
                 </h4>
               ) : (
-                <Row key={entry.item.id} item={entry.item} kept={kept} setup={setup} now={now} selected={entry.item.id === selectedItemId} onSelect={onSelect} onFinish={onFinish} onDiscard={onDiscard} onOpenAgent={onOpenAgent} />
+                <Row key={entry.item.id} item={entry.item} kept={kept} setup={setup} now={now} selected={entry.item.id === selectedItemId} onSelect={onSelect} onOpenFull={onOpenFull} onFinish={onFinish} onDiscard={onDiscard} onOpenAgent={onOpenAgent} />
               ),
             )}
             {footers?.[group.key]}
@@ -147,6 +151,7 @@ interface RowProps {
   readonly now: number;
   readonly selected: boolean;
   readonly onSelect: (itemId: string) => void;
+  readonly onOpenFull: ((itemId: string, answer?: boolean) => void) | undefined;
   readonly onFinish: ((itemId: string, action: FinishAction) => void | Promise<void>) | undefined;
   readonly onDiscard: ((itemId: string) => void) | undefined;
   readonly onOpenAgent: ((agent: AgentTarget) => void) | undefined;
@@ -191,8 +196,11 @@ function MoreRepos({ item }: { readonly item: ItemRecord }) {
   );
 }
 
-function Row({ item, kept, setup, now, selected, onSelect, onFinish, onDiscard, onOpenAgent }: RowProps) {
+function Row({ item, kept, setup, now, selected, onSelect, onOpenFull, onFinish, onDiscard, onOpenAgent }: RowProps) {
   const mark = rowMark(item);
+  // A row that waits for you opens the full decision view; every other row opens the drawer, for browsing.
+  const open = (): void => (item.state === "needs_you" && onOpenFull !== undefined ? onOpenFull(item.id) : onSelect(item.id));
+  const questions = onOpenFull === undefined || kept ? 0 : openQuestions(item);
   const line = rowLine(item, setup?.agents ?? []);
   const workflow = workflowOf(item, setup);
   // The working agent's badge is the row's running mark; a step Tokama runs itself (the checks) shows its own mark.
@@ -215,7 +223,7 @@ function Row({ item, kept, setup, now, selected, onSelect, onFinish, onDiscard, 
   );
   return (
     <div className="pl-row-wrap">
-      <Button variant="plain" className="pl-row" data-item-id={item.id} data-state={item.state} aria-current={selected ? "true" : undefined} onClick={() => onSelect(item.id)}>
+      <Button variant="plain" className="pl-row" data-item-id={item.id} data-state={item.state} aria-current={selected ? "true" : undefined} onClick={open}>
         <span className="pl-mark" data-tone={mark.tone}>
           {info === undefined && <span aria-hidden="true">{mark.symbol}</span>}
           <span className="visually-hidden">{mark.word}: </span>
@@ -282,6 +290,7 @@ function Row({ item, kept, setup, now, selected, onSelect, onFinish, onDiscard, 
         )}
         <RowTime item={item} now={now} kept={kept} />
       </Button>
+      {questions > 0 && <AnswerButton size="sm" className="pl-answer" count={questions} context={item.title} pulseKey={questionKey(item)} onClick={() => onOpenFull?.(item.id, true)} />}
       {info !== undefined && <AgentBadge info={info} stepName={line?.stepName} since={line?.since} className="pl-badge" onOpen={onOpenAgent} />}
       {kept && onDiscard !== undefined && (
         <Button variant="secondary" size="sm" className="pl-discard" aria-label={TEXT.discardItem(item.title)} onClick={() => onDiscard(item.id)}>

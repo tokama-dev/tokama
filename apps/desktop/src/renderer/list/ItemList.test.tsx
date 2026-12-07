@@ -2,7 +2,7 @@
 import type { ItemRecord, Said } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ITEMS, NOW, setup } from "../testing/sample.js";
 import { ItemList } from "./ItemList.js";
 
@@ -99,5 +99,69 @@ describe("a done row's third line", () => {
     await render([withSaid(said("Tried it."), { ...ITEMS.failed })], "Failed");
     expect(third()).toBeNull();
     expect(container.querySelector(".pl-facts")?.textContent).toBe("stopped at Fix, step 1 of 2");
+  });
+});
+
+describe("a row that waits for you", () => {
+  /** A plan that waits for approval, with `unsure` choices the agent was unsure about. */
+  const planWaiting = (unsure: number): ItemRecord => ({
+    ...ITEMS.needsYou,
+    title: "Add order export endpoint",
+    decision: { id: "decision_aaaaaaaa-0000-4000-8000-000000000001", kind: "plan_approval", stepIndex: 0, question: "Build it this way?", choices: [{ id: "approve", label: "Approve and start Build" }] },
+    steps: ITEMS.needsYou.steps.map((step, index) =>
+      index === 0
+        ? {
+            ...step,
+            state: "needs_you",
+            attempts: [
+              {
+                attempt: 1,
+                result: "passed",
+                checks: [],
+                said: { ...said("Stream the export."), plan: { choices: Array.from({ length: unsure + 1 }, (_, at) => ({ open: `Choice ${at}`, picked: "a pick", ...(at < unsure && { unsure: true as const }) })), moreChoices: 0, reach: [], risks: [], moreRisks: 0 } },
+              },
+            ],
+          }
+        : step,
+    ),
+  } as ItemRecord);
+  const renderWaiting = (items: ItemRecord[], onSelect = vi.fn(), onOpenFull?: (id: string, answer?: boolean) => void) =>
+    act(async () => root.render(<ItemList groups={[{ key: "needs", name: "Needs you", items }]} setup={setup} now={NOW} selectedItemId={undefined} onSelect={onSelect} {...(onOpenFull !== undefined && { onOpenFull })} />));
+
+  it("opens the full view on a click, and a row that does not wait opens the drawer", async () => {
+    const onSelect = vi.fn();
+    const onOpenFull = vi.fn();
+    await renderWaiting([planWaiting(0), ITEMS.working], onSelect, onOpenFull);
+    const [waiting, running] = [...container.querySelectorAll<HTMLElement>(".pl-row")];
+    await act(async () => waiting!.click());
+    expect(onOpenFull).toHaveBeenCalledExactlyOnceWith(ITEMS.needsYou.id);
+    expect(onSelect).not.toHaveBeenCalled();
+    await act(async () => running!.click());
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(ITEMS.working.id);
+    expect(onOpenFull).toHaveBeenCalledOnce();
+  });
+
+  it("opens the drawer when the list has no way to open the full view", async () => {
+    const onSelect = vi.fn();
+    await renderWaiting([planWaiting(0)], onSelect, undefined);
+    await act(async () => container.querySelector<HTMLElement>(".pl-row")!.click());
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(container.querySelector(".answer-btn")).toBeNull();
+  });
+
+  it("shows Answer N for the open questions, always, and it opens the full view with the questions", async () => {
+    const onOpenFull = vi.fn();
+    await renderWaiting([planWaiting(3)], vi.fn(), onOpenFull);
+    const button = container.querySelector<HTMLElement>(".pl-row-wrap > .answer-btn")!;
+    expect(button.textContent).toBe("Answer 3→");
+    expect(button.getAttribute("aria-label")).toBe("Answer 3: Add order export endpoint");
+    expect(button.getAttribute("data-ring")).toBe("once");
+    await act(async () => button.click());
+    expect(onOpenFull).toHaveBeenCalledExactlyOnceWith(ITEMS.needsYou.id, true);
+  });
+
+  it("shows no Answer button without an open question, or on a row that does not wait", async () => {
+    await renderWaiting([planWaiting(0), ITEMS.working], vi.fn(), vi.fn());
+    expect(container.querySelector(".answer-btn")).toBeNull();
   });
 });

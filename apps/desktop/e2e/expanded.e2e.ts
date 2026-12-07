@@ -1,7 +1,8 @@
 // The expanded item view in the real app: ⤢ opens the drawer's item in the whole main area, ⤡ or
 // Esc brings the drawer back on the same item. Window sizes match the design's frames.
 import { expect } from "vitest";
-import { drawer, flow, openRow, pressEscape, segment } from "./harness.js";
+import type { Locator } from "playwright-core";
+import { drawer, flow, openFullRow, openRow, pressEscape, row, segment, sidebarRow } from "./harness.js";
 
 // The plan whose agent wrote no choice, reach and risk lines: its card and its Output tab show the plan as text.
 const PLAN_APPROVAL = "Show the cart count in the page title";
@@ -212,4 +213,163 @@ flow("shows a running item's header in the full view: the agent's badge, the sta
     }),
   ).toBe(1);
   await screenshot("37-expanded-running-header");
+});
+
+// The plan with an Unsure choice and two risks (apps/engine/src/sample/data.ts).
+const UNSURE_PLAN = "Reserve stock when an order is placed";
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+const barButtons = async (bar: Locator) => (await bar.locator(".choices .btn").allInnerTexts()).map(squash);
+
+flow("a Needs you card opens the full decision view at once: the steps said once, the bar asks once, Answer N leads, the risks sit beside Approve", async ({ page, resize, screenshot }) => {
+  await resize(1440, 900);
+  await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
+  const card = page.locator(".nr-row", { hasText: UNSURE_PLAN });
+  await card.locator(".nr-title").click();
+  const full = page.locator(".expanded");
+  await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
+  // No drawer step, and the page the card came from is named.
+  expect(await drawer(page).count()).toBe(0);
+  expect(await full.locator(".ex-back").innerText()).toBe("← Needs you");
+  // The header names the steps once: the step track says Plan needs you, and no second state line repeats it.
+  expect(await full.locator(".ex-heading .track").count()).toBe(1);
+  expect(await full.locator(".ex-heading .track").innerText()).toContain("needs you");
+  expect(await full.locator(".ex-heading .drawer-state").count()).toBe(0);
+  // The bar asks the question and never repeats the plan's headline or says "Architect says".
+  const bar = full.locator(".ex-decision");
+  await expect.poll(() => bar.locator(".needs-you-question").innerText(), { message: "the bar's question" }).toContain("Build it this way?");
+  expect(await bar.locator(".said-line, .said-who").count()).toBe(0);
+  expect(await bar.innerText()).not.toContain("Reserve stock at checkout and release it");
+  // Answer 1 is the filled button; Approve stays, outlined, at the end, with the risks in a box beside it.
+  expect(await barButtons(bar)).toEqual(["Answer 1 →", "Change the plan…", "Stop", "Approve and start Build"]);
+  expect((await bar.locator(".btn-primary").allInnerTexts()).map(squash)).toEqual(["Answer 1 →"]);
+  expect(await bar.locator(".risks-box-title").innerText()).toBe("By approving you accept · 2");
+  expect(await bar.locator(".risks-box li").allInnerTexts()).toEqual(["!\nThe reserve call adds a network hop to checkout.", "!\nThe migration adds a table; DROP TABLE undoes it."]);
+  expect(await bar.locator(".choices-approve > *").evaluateAll((nodes) => nodes.map((node) => node.className.split(" ")[0]))).toEqual(["risks-box", "btn"]);
+  await screenshot("expanded-decide-bar");
+
+  // Answer 1 brings the questions into view on the Output tab, under the pinned bar.
+  await bar.getByRole("button", { name: /^Answer 1/ }).click();
+  expect(await full.getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
+  const choices = full.locator(".plan-choices");
+  await choices.waitFor();
+  await expect
+    .poll(async () => ((await choices.boundingBox())?.y ?? 0) >= ((await bar.boundingBox())?.y ?? 0) + ((await bar.boundingBox())?.height ?? 0) - 1, { message: "the questions are below the bar, in view" })
+    .toBe(true);
+
+  // Esc returns to the list: the page has no drawer to return to.
+  await pressEscape(page);
+  await full.waitFor({ state: "detached" });
+  expect(await drawer(page).count()).toBe(0);
+  await card.waitFor();
+});
+
+flow("a work list row that waits for you opens the full view, and Esc brings the drawer back; the other rows keep the drawer", async ({ page, resize, screenshot }) => {
+  await resize(1440, 900);
+  await segment(page, "Needs you").click();
+  const waiting = row(page, UNSURE_PLAN);
+  // "Answer 1 →" is on the row without hovering it.
+  const answer = page.locator(".pl-row-wrap", { has: waiting }).locator(".answer-btn");
+  expect(squash(await answer.innerText())).toBe("Answer 1 →");
+  await screenshot("expanded-decide-row");
+  await openFullRow(page, UNSURE_PLAN);
+  const full = page.locator(".expanded");
+  expect(await drawer(page).count()).toBe(0);
+  expect(await full.locator(".ex-back").innerText()).toBe("← All work");
+  await pressEscape(page);
+  await full.waitFor({ state: "detached" });
+  await drawer(page).getByRole("heading", { name: UNSURE_PLAN }).waitFor();
+
+  // The button opens the same view with the questions in view.
+  await drawer(page).getByRole("button", { name: "Close" }).click();
+  await answer.click();
+  await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
+  expect(await full.getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
+  await full.locator(".plan-choices").waitFor();
+  await pressEscape(page);
+  await full.waitFor({ state: "detached" });
+
+  // A row that runs opens the drawer, as before.
+  await segment(page, "All").click();
+  await openRow(page, "Paginate the orders list");
+  expect(await page.locator(".expanded").count()).toBe(0);
+});
+
+flow("Answer N pulses once when it arrives and never with reduced motion; its words carry the meaning either way", async ({ page, resize }) => {
+  await resize(1440, 900);
+  await segment(page, "Needs you").click();
+  const answer = page.locator(".pl-row-wrap", { has: row(page, UNSURE_PLAN) }).locator(".answer-btn");
+  await answer.waitFor();
+  const motion = () => answer.evaluate((el) => ({ name: getComputedStyle(el).animationName, count: getComputedStyle(el).animationIterationCount, ring: el.getAttribute("data-ring") }));
+  // One pulse, not the three of a chip that rises in.
+  expect(await motion()).toEqual({ name: "tk-ring", count: "1", ring: "once" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect((await motion()).name).toBe("none");
+  // Still the same words and count, and the same filled button.
+  expect(squash(await answer.innerText())).toBe("Answer 1 →");
+  expect(await answer.getAttribute("class")).toContain("btn-primary");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+});
+
+flow("a kanban card that waits for you opens the full view and Esc brings the drawer back; a card that runs keeps the drawer", async ({ page, resize }) => {
+  await resize(1440, 900);
+  await sidebarRow(page, "Plan and build").click();
+  await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
+  await page.locator(".columns").waitFor();
+  const card = (title: string) => page.locator(".card", { has: page.locator(".card-title", { hasText: title }) });
+  // The card's whole body opens the full view; no drawer comes first.
+  await card(UNSURE_PLAN).click();
+  const full = page.locator(".expanded");
+  await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
+  expect(await drawer(page).count()).toBe(0);
+  // Opened from a work list: Esc leads to the drawer on the item, the button's name says so.
+  expect(await full.locator(".ex-collapse").getAttribute("aria-label")).toBe("Close full view, back to the list with the drawer open (Esc)");
+  await pressEscape(page);
+  await full.waitFor({ state: "detached" });
+  await drawer(page).getByRole("heading", { name: UNSURE_PLAN }).waitFor();
+  await drawer(page).getByRole("button", { name: "Close" }).click();
+  await drawer(page).waitFor({ state: "detached" });
+
+  // "Answer N →" on the card leads to the same view, with the questions shown.
+  await page.locator(".card-wrap", { has: card(UNSURE_PLAN) }).locator(".answer-btn").click();
+  await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
+  await full.locator(".plan-choices").waitFor();
+  await pressEscape(page);
+  await full.waitFor({ state: "detached" });
+  await drawer(page).getByRole("button", { name: "Close" }).click();
+
+  // A card that does not wait for you opens the drawer, as before.
+  await card("Paginate the orders list").click();
+  await drawer(page).getByRole("heading", { name: "Paginate the orders list" }).waitFor();
+  expect(await page.locator(".expanded").count()).toBe(0);
+});
+
+flow("the decision view: no side column, the risks once, Change… on the choices sent from the bar; Esc returns to the card", async ({ page, resize }) => {
+  await resize(1440, 900);
+  await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
+  const card = page.locator(".nr-row", { hasText: UNSURE_PLAN });
+  await card.locator(".nr-title").click();
+  const full = page.locator(".expanded");
+  await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
+  expect(await full.locator(".ot-aside").count()).toBe(0);
+  const doc = full.locator('.ot-step[aria-label="Plan step · output"]');
+  await doc.locator(".plan-choices").waitFor();
+  expect(await doc.locator(".plan-risks").count()).toBe(0);
+  expect(await full.locator(".risks-box").count()).toBe(1);
+  // "Change…" on the choice the agent is unsure about; what you type goes out from the bar.
+  const unsure = doc.locator("[data-needs-answer] .plan-row").first();
+  await unsure.getByRole("button", { name: /^Change: / }).click();
+  await unsure.locator("textarea").fill("Reserve at checkout, not at cart");
+  const bar = full.locator(".ex-decision");
+  await bar.getByRole("button", { name: "Send 1 change and plan again" }).waitFor();
+  expect(await bar.getByRole("button", { name: "Approve and start Build" }).count()).toBe(0);
+  await bar.getByRole("button", { name: "Undo all" }).click();
+  await bar.getByRole("button", { name: "Approve and start Build" }).waitFor();
+
+  // Opened from the Needs you page, Esc leads back to it, says so, and the card's title has the focus.
+  expect(await full.locator(".ex-collapse").getAttribute("aria-label")).toBe("Close full view · back to Needs you");
+  await pressEscape(page);
+  await full.waitFor({ state: "detached" });
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.classList.contains("nr-title") === true && document.activeElement?.textContent), { message: "the card's title has the focus" })
+    .toBe(UNSURE_PLAN);
 });

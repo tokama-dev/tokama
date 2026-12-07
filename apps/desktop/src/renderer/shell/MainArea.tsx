@@ -52,6 +52,8 @@ export interface MainAreaProps {
   readonly views: ViewState;
   readonly selectedItemId: string | undefined;
   readonly onSelectItem: (itemId: string) => void;
+  /** A row that waits for you, and "Answer N →" (`answer`): the item in the full view, with no drawer step. */
+  readonly onOpenFull?: ((itemId: string, answer?: boolean) => void) | undefined;
   /** Finish actions from a Done row's split button. */
   readonly onFinish?: (itemId: string, action: FinishAction) => void | Promise<void>;
   /** Discard… from a Done row: opens the item with its Discard question. */
@@ -198,6 +200,7 @@ function Body(props: MainAreaProps & { readonly workflow: Setup["workflows"][num
             now={now}
             selectedItemId={selectedItemId}
             onSelectItem={onSelectItem}
+            onOpenFull={props.onOpenFull}
             onFinish={props.onFinish}
             onDiscard={props.onDiscard}
             onOpenAgent={props.onOpenAgent}

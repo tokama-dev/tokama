@@ -595,10 +595,36 @@ export const drawer = (page: Page): Locator => page.locator(".drawer");
  * leaves before the list moves, and no tooltip is left open when this returns.
  */
 export async function openRow(page: Page, title: string): Promise<void> {
-  await row(page, title).click();
+  const target = row(page, title);
+  const waiting = (await target.getAttribute("data-state")) === "needs_you";
+  await target.click();
+  if (waiting) {
+    // A row that waits for you opens the full view, not the drawer. The drawer is what this opens: closing the full view brings it back on the item.
+    const full = page.locator(".expanded");
+    await full.getByRole("heading", { name: title, level: 1 }).waitFor();
+    await full.getByRole("button", { name: /^Close full view/ }).click();
+  }
   await page.mouse.move(0, 0);
   await drawer(page).getByRole("heading", { name: title }).waitFor();
-  await page.locator('[role="tooltip"]').waitFor({ state: "detached" });
+  await noTooltip(page);
+}
+/**
+ * Waits until no tooltip is open. Not `locator.waitFor({ state: "detached" })`: that throws "strict mode violation" the
+ * moment two tooltips exist at once, and two can: a list that moves under a still pointer opens the tooltip of the row
+ * it lands on (after 120 ms) while the one it left is still closing (after 200 ms).
+ */
+export async function noTooltip(page: Page): Promise<void> {
+  await page.waitForFunction(() => document.querySelector('[role="tooltip"]') === null);
+}
+/**
+ * Opens the item in the full view by a click on its row (a row that waits for you), and takes the pointer off the list.
+ * No drawer comes before the view.
+ */
+export async function openFullRow(page: Page, title: string): Promise<void> {
+  await row(page, title).click();
+  await page.mouse.move(0, 0);
+  await page.locator(".expanded").getByRole("heading", { name: title, level: 1 }).waitFor();
+  await noTooltip(page);
 }
 /**
  * Presses Escape once the key can only reach the drawer or the full view: the pointer is off the page
@@ -606,7 +632,7 @@ export async function openRow(page: Page, title: string): Promise<void> {
  */
 export async function pressEscape(page: Page): Promise<void> {
   await page.mouse.move(0, 0);
-  await page.locator('[role="tooltip"]').waitFor({ state: "detached" });
+  await noTooltip(page);
   await page.keyboard.press("Escape");
 }
 /** The titles of all rows on screen, in order. */

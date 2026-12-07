@@ -67,10 +67,10 @@ const PLAN: PlanSummary = {
 };
 const SAID: Said = { source: "headline", headline: "Fetch the weather from Open-Meteo and draw it on the sky.", points: [], morePoints: 0, bodyBytes: 100, readMinutes: 4, plan: PLAN };
 
-function card(more: { plan?: PlanSummary; previous?: PlanSummary; onChoose?: (choice: string, note?: string) => void; onRead?: (() => void) | undefined; busy?: boolean } = {}) {
+function card(more: { plan?: PlanSummary; previous?: PlanSummary; onChoose?: (choice: string, note?: string) => void; onRead?: (() => void) | undefined; busy?: boolean; onAnswer?: () => void } = {}) {
   const onChoose = more.onChoose ?? vi.fn();
   const element = (
-    <PlanCard said={SAID} plan={more.plan ?? PLAN} previous={more.previous} agent="Architect" decision={DECISION} busy={more.busy ?? false} onRead={"onRead" in more ? more.onRead : () => undefined} onChoose={onChoose} />
+    <PlanCard said={SAID} plan={more.plan ?? PLAN} previous={more.previous} agent="Architect" decision={DECISION} busy={more.busy ?? false} onRead={"onRead" in more ? more.onRead : () => undefined} onAnswer={more.onAnswer} onChoose={onChoose} />
   );
   return { element, onChoose };
 }
@@ -85,8 +85,9 @@ describe("PlanCard", () => {
     await show();
     expect(text(".plan-headline")).toBe(SAID.headline);
     expect(text(".plan-said")).toBe("Architect proposesfull plan · about 4 min");
-    expect($$(".plan-part").map((part) => part.querySelector(".plan-label span")?.textContent)).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
-    expect(buttons().slice(-4)).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
+    // The risks are boxed beside Approve, not listed as a part.
+    expect($$(".plan-part").map((part) => part.querySelector(".plan-label span")?.textContent)).toEqual(["Needs your answer", "Reach"]);
+    expect(buttons().slice(-4)).toEqual(["Change the plan…", "Stop", "Approve and start Build", "Full plan →"]);
   });
 
   it("opens with the choices that need an answer; the confident ones are one closed line", async () => {
@@ -124,7 +125,7 @@ describe("PlanCard", () => {
   it("with nothing unsure it says only the one line; with no confident choice there is no line", async () => {
     await show({ plan: { ...PLAN, choices: PLAN.choices.filter((c) => c.unsure !== true).slice(0, 3), moreChoices: 0 } });
     expect($(".plan-more-line")?.textContent).toBe("3 choices, all confidentshow");
-    expect($$(".plan-part").map((part) => part.querySelector(".plan-label span")?.textContent ?? part.getAttribute("aria-label"))).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+    expect($$(".plan-part").map((part) => part.querySelector(".plan-label span")?.textContent ?? part.getAttribute("aria-label"))).toEqual(["Choices made for you", "Reach"]);
     await show({ plan: { ...PLAN, choices: [{ open: "Refresh", picked: "hourly", unsure: true }], moreChoices: 0 } });
     expect($(".plan-more-line")).toBeNull();
     expect(text(".plan-choices .plan-count")).toBe("· 1");
@@ -157,11 +158,29 @@ describe("PlanCard", () => {
     expect($$(".plan-row").find((r) => r.querySelector(".plan-q")?.textContent === "Cache")!.querySelector(".plan-why")).toBeNull();
   });
 
-  it("shows 2 risks with a ! and counts the rest", async () => {
+  it("boxes 2 risks with a ! beside Approve and counts the rest", async () => {
     await show();
-    expect($$(".plan-risk-list li").map((li) => li.textContent)).toEqual(["!Each visitor's browser sends its IP address to Open-Meteo.", "!A free service with no uptime promise."]);
-    expect(text(".plan-risks .plan-label")).toBe("Risks you accept· 3by approving");
-    expect(text(".plan-risks .plan-more")).toBe("+1 more in the full plan");
+    expect($$(".risks-box li").map((li) => li.textContent)).toEqual(["!Each visitor's browser sends its IP address to Open-Meteo.", "!A free service with no uptime promise."]);
+    expect(text(".risks-box-title")).toBe("By approving you accept · 3");
+    expect(text(".risks-box .plan-more")).toBe("+1 more in the full plan");
+    expect($(".plan-risks")).toBeNull();
+    expect($(".choices-approve")?.firstElementChild).toBe($(".risks-box"));
+  });
+
+  it("leads with Answer N for the Unsure choices when the card can open the full view, and Approve is outlined", async () => {
+    const onAnswer = vi.fn();
+    await show({ onAnswer });
+    expect($$(".choices .btn").map((el) => el.textContent)).toEqual(["Answer 1→", "Change the plan…", "Stop", "Approve and start Build", "Full plan →"]);
+    expect($(".answer-btn")?.className).toContain("btn-primary");
+    expect($(".choices-approve .btn")?.className).toContain("btn-secondary");
+    await click($(".answer-btn"));
+    expect(onAnswer).toHaveBeenCalledOnce();
+  });
+
+  it("has no Answer button without the way to open the full view", async () => {
+    await show();
+    expect($(".answer-btn")).toBeNull();
+    expect($(".choices-approve .btn")?.className).toContain("btn-primary");
   });
 
   it("draws reach as flags: what is new or sensitive, never the none lines, and says what the agent left out", async () => {
@@ -374,7 +393,7 @@ describe("PlanCard: Change…", () => {
     await click(rowButton("Refresh"));
     await type($(".plan-edit")!, "hourly");
     await click(button("Undo all"));
-    expect(buttons().slice(-4)).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
+    expect(buttons().slice(-4)).toEqual(["Change the plan…", "Stop", "Approve and start Build", "Full plan →"]);
     await click(rowButton("Refresh"));
     expect(($(".plan-edit") as HTMLTextAreaElement).value).toBe("");
   });

@@ -40,6 +40,12 @@
   min-width: 0;
 }
 
+.plan-part,
+.plan-group {
+  /* "Answer N →" and the outline scroll a part here: it stops below what the full view pins at its top (--sec-top). */
+  scroll-margin-top: var(--sec-top, 0);
+}
+
 .plan-part {
   display: flex;
   flex-direction: column;
@@ -374,6 +380,47 @@
   .plan-fact {
     grid-template-columns: 7rem minmax(0, 1fr);
   }
+}
+
+/* "By approving you accept": the risks in a frame, beside Approve. The "!" and the words carry the meaning; amber is only the "!". */
+.risks-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 22rem;
+  margin: 0;
+  padding: var(--space-6) var(--space-10);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: var(--text-base);
+  text-align: left;
+}
+
+.risks-box-title {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.risks-box .plan-risk-list {
+  gap: var(--space-2);
+}
+
+.risks-box .plan-more {
+  margin: 0;
+}
+
+/* The box and Approve sit together at the end of the buttons. */
+.choices-approve {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  min-width: 0;
+  margin-left: auto;
 }
 
 /* In the Output tab and the reader the summary is part of the document. */

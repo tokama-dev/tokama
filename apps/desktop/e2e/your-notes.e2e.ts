@@ -39,8 +39,9 @@ flow("a note both agents say was kept shows the note, both lines with their plac
 
 flow("a plan that says your note was not kept shows ✕ under the plan, before Build runs", async ({ page, resize, screenshot }) => {
   await resize(1200, 1100);
-  await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
-  await page.locator(".nr-row", { hasText: PLAN }).locator(".nr-title").click();
+  // The work list opens the drawer (through the full view, for a row that waits for you); the Needs you page opens the full view.
+  await segment(page, "Needs you").click();
+  await openRow(page, PLAN);
   const card = drawer(page).locator(".plan-card");
   await card.waitFor();
   const notes = card.getByRole("region", { name: "Your notes" });
@@ -56,7 +57,7 @@ flow("a plan that says your note was not kept shows ✕ under the plan, before B
   // Under the plan's parts and above the buttons.
   const order = await card.evaluate((node) => {
     const at = (selector: string) => [...node.children].findIndex((child) => child.matches(selector) || child.querySelector(selector) !== null);
-    return [at(".plan-risks"), at(".rc-notes"), at(".choices")];
+    return [at(".plan-reach"), at(".rc-notes"), at(".choices")];
   });
   expect(order[0]).toBeLessThan(order[1]!);
   expect(order[1]).toBeLessThan(order[2]!);

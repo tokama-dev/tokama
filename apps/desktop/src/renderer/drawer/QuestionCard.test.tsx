@@ -172,6 +172,20 @@ describe("QuestionCard", () => {
     expect($$("button").map((b) => b.textContent)).toEqual(["lib", "tools", "Send to Builder", "End without answering"]);
   });
 
+  it("with onAnswer the card leads with Answer 1, and Send is outlined", () => {
+    const onAnswer = vi.fn();
+    show({ compact: true, onAnswer, context: { title: "Fix the parser", pulseKey: "item_q1 decision_1" } });
+    const answer = $(".answer-btn") as HTMLButtonElement;
+    expect(answer.textContent).toBe("Answer 1→");
+    expect(answer.getAttribute("aria-label")).toBe("Answer 1: Fix the parser");
+    expect(button("Send to Builder").className).not.toContain("btn-primary");
+    click(answer);
+    expect(onAnswer).toHaveBeenCalledOnce();
+    show({ compact: true });
+    expect($(".answer-btn")).toBeNull();
+    expect(button("Send to Builder").className).toContain("btn-primary");
+  });
+
   it("renders engine text as text, never as markup", () => {
     show({ decision: decision({ question: "<img src=x onerror=alert(1)>", options: ["<b>bold</b>"] }) });
     expect($("img")).toBeNull();
