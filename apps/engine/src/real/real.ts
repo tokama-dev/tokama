@@ -103,6 +103,10 @@ export interface RealEngineOptions {
   readonly ownSetup?: (cliId: AiCliId) => boolean;
   /** The extra environment variables the agents of a CLI get, with their values; read at each agent call. Default: none. Not used with a `runtime`. */
   readonly extraEnv?: (cliId: AiCliId) => Readonly<Record<string, string>>;
+  /** The stored connections, for the steps that use them. Read at each use. */
+  readonly connections?: RunLoopDeps["connections"];
+  /** The AI service a cloud agent's calls go to; read at each use, since the person's setup can change. */
+  readonly provider?: RunLoopDeps["provider"];
   /** Time between SIGTERM and SIGKILL for a leftover agent tree at start. */
   readonly recoveryGraceMs?: number;
   /** argv that starts gh for Open PR. Default: `["gh"]`. */
@@ -191,6 +195,8 @@ export class RealEngine {
       scratchRoot: scratchRootOf(options.home),
       agent: (_repo, id, workflow) => resolveAgent(agentsFor(this.config, workflow), id),
       runtime,
+      ...(options.connections !== undefined && { connections: options.connections }),
+      ...(options.provider !== undefined && { provider: options.provider }),
       ...(options.recoveryGraceMs !== undefined && { recoveryGraceMs: options.recoveryGraceMs }),
       log,
       ...(options.ghCommand !== undefined && { ghCommand: options.ghCommand }),
@@ -312,7 +318,7 @@ export class RealEngine {
   /** With `fresh`, the health checks run again now instead of reusing an answer of the last few seconds. */
   async setup(options: { readonly fresh?: boolean } = {}): Promise<Setup> {
     const [config, health] = await Promise.all([this.reload(), this.health.get(options.fresh === true)]);
-    return toSetup(config, { ...health, config: [] });
+    return toSetup(config, { ...health, config: [] }, this.options.provider);
   }
 
   /** The AI CLI health checks as they stand now (kept for a few seconds), for the tool of each step. */

@@ -4,8 +4,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  connectionLinesOf,
   cutText,
   displayPath,
+  type StepProvider,
   formatConnectionsProblem,
   loadConnections,
   summariesOf,
@@ -112,7 +114,11 @@ export async function loadConfig(tokamaHome: string): Promise<Config> {
  */
 function locations(agents: LoadedAgents): Map<string, AgentLocation> {
   const map = new Map<string, AgentLocation>(agents.broken.map((broken) => [broken.id, { cloud: false }]));
-  for (const agent of agents.agents) map.set(agent.id, { cloud: runsInCloud(agent.cliId) });
+  // An agent calls a connection's tools only with a shell and the MCP switch on. Codex CLI cannot turn its shell off.
+  for (const agent of agents.agents) {
+    const noMcp = agent.limits.mcp !== true ? ("mcp" as const) : !agent.limits.shell && agent.cliId !== "codex-cli" ? ("shell" as const) : undefined;
+    map.set(agent.id, { cloud: runsInCloud(agent.cliId), ...(noMcp !== undefined && { noMcp }) });
+  }
   return map;
 }
 
@@ -225,8 +231,19 @@ export function roleLine(role: string): string | undefined {
 }
 
 /** `warnings` are the workflow load's own (a line note, the last-checks note); the problems found against this machine's agents are added here. */
-export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, warnings: readonly string[], clis: readonly CliHealth[], connections: readonly { readonly id: string }[] = []): WorkflowSummary {
+export function workflowSummary(
+  workflow: WorkflowRecord,
+  agents: LoadedAgents,
+  warnings: readonly string[],
+  clis: readonly CliHealth[],
+  connections: readonly ConnectionSummary[] = [],
+  providerOf?: (agent: Agent) => StepProvider | undefined,
+): WorkflowSummary {
   const start = startProblem(workflow, connections);
+  const lines = connectionLinesOf(workflow, connections, (step) => {
+    const agent = resolveAgent(agents, step.agentId);
+    return agent === undefined || "problem" in agent || !runsInCloud(agent.cliId) ? undefined : (providerOf?.(agent) ?? { cliId: agent.cliId, cliName: agent.cliId, name: agent.cliId, routed: false });
+  });
   return {
     id: workflow.ref,
     name: workflow.name,
@@ -234,6 +251,7 @@ export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, 
     ...(workflow.icon !== undefined && { icon: workflow.icon }),
     ...(workflow.color !== undefined && { color: workflow.color }),
     connections: workflow.uses.connections.map(({ connectionId, access }) => ({ connectionId, access })),
+    ...(lines.length > 0 && { connectionLines: lines }),
     steps: workflow.steps.map((step) => ({
       name: step.name,
       stage: stageOf(step),
@@ -241,7 +259,7 @@ export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, 
       ...accessOf(resolveAgent(agents, step.agentId)),
       ...toolOf(agents, step.agentId, clis),
       data: step.data,
-      ...(step.connections.length > 0 && { uses: step.connections.map(({ connectionId, access }) => ({ connectionId, access })) }),
+      ...(step.connections.length > 0 && { uses: step.connections.map(({ connectionId, access, tools }) => ({ connectionId, access, ...(tools !== undefined && { tools }) })) }),
       ...(step.checks !== undefined && { checks: "from" in step.checks ? { from: "repo" as const } : { commands: [...step.checks.commands] } }),
     })),
     start: { needs: [...workflow.start.needs], askBeforeCloud: workflow.start.askBeforeCloud, ...(offersCommitByItself(workflow) && { commitByItself: true as const }), ...(mayReadRepos(workflow) && { readsRepos: true as const }), ...(mayRunWithoutRepo(workflow) && { repoOptional: true as const }) },
@@ -251,7 +269,7 @@ export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, 
   };
 }
 
-export function toSetup(config: Config, health: Health): Setup {
+export function toSetup(config: Config, health: Health, providerOf?: (agent: Agent) => StepProvider | undefined): Setup {
   const agents: AgentSummary[] = [];
   const listed = new Set<string>();
   const add = (agent: Agent) => {
@@ -265,7 +283,7 @@ export function toSetup(config: Config, health: Health): Setup {
   const workflows = config.workflows.flatMap((load) => {
     if (!load.ok) return [];
     const { workflow, warnings } = load;
-    return [workflowSummary(workflow, agentsFor(config, workflow), warnings, health.clis, config.connections)];
+    return [workflowSummary(workflow, agentsFor(config, workflow), warnings, health.clis, config.connections, providerOf)];
   });
   return {
     repos: config.repos.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: repo.checks.filter((check) => check.length <= 500).slice(0, 20), ...(repo.setup === undefined ? {} : { setup: repo.setup }), path: displayPath(repo.path), ...(existsSync(repo.path) ? {} : { folder: "missing" as const }) })),

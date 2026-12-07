@@ -4,7 +4,7 @@
 // imports neither (only `workflow-engine` composes slices, and it takes the port from its caller).
 import type { ConnectorTarget } from "../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
-import type { ConnectionUse, WorkflowRecord, WorkflowStepDef } from "../../kernel/schemas/index.js";
+import type { ConnectionLine, ConnectionUse, WorkflowRecord, WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { blockedMessage, blockedPairs, connectionPairs, pairKey, type ConnectionPair, type StepProvider } from "./connection-pairs.js";
 
 /** A connection as it is now. Read at each use: its switch can change while an item runs. */
@@ -104,6 +104,35 @@ export async function handOverFor(workflow: WorkflowRecord, step: WorkflowStepDe
     handed.push({ id: connection.id, server: target.value, tools: tools.value });
   }
   return ok({ connections: handed, sentTo: new Map(provider === undefined ? [] : handed.map((one) => [one.id, pairKey(provider)] as const)) });
+}
+
+/**
+ * The facts for the lines "Results from X go to Y" of a workflow: per connection and AI service, whether
+ * it is the first time, which steps carry it, and, for a connection set to Local AI only, the first step
+ * that blocks the start. A client writes the sentence. Only connections this machine has are listed.
+ */
+export function connectionLinesOf(
+  workflow: Pick<WorkflowRecord, "steps">,
+  connections: readonly { readonly id: string; readonly localAiOnly?: true | undefined; readonly sentTo?: readonly string[] | undefined }[],
+  providerOf: ProviderOf,
+): ConnectionLine[] {
+  const known = new Map(connections.map((connection) => [connection.id, connection]));
+  return pairsOf(workflow, providerOf).flatMap((pair) => {
+    const connection = known.get(pair.connectionId);
+    if (connection === undefined) return [];
+    const { provider } = pair;
+    return [
+      {
+        connectionId: pair.connectionId,
+        cliId: provider.cliId,
+        provider: provider.name,
+        ...(provider.routed && { routed: true as const }),
+        firstTime: !(connection.sentTo ?? []).includes(pairKey(provider)),
+        stepIds: pair.stepIds.slice(0, 20),
+        ...(connection.localAiOnly === true && { blocked: { reason: "local_ai_only" as const, stepId: pair.stepIds[0]! } }),
+      },
+    ];
+  });
 }
 
 /** The ids of the connections set to Local AI only. */

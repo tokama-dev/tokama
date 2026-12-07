@@ -109,6 +109,7 @@ export {
   blockedMessage,
   blockedPairs,
   blockedProblem,
+  connectionLinesOf,
   connectionPairs,
   connectionStartProblem,
   localAiOnlyIds,

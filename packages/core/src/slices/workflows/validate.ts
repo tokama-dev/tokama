@@ -160,6 +160,10 @@ function issueProblems(issue: Issue, prefix: Path, data: unknown, lineOf: (path:
       }));
     }
     case "invalid_union": {
+      // A step's connection takes a word or a list of tools; the field is a connection id, which must not pick up the word list of a field of the same name.
+      if (path.at(-2) === "connections") {
+        return [{ line: lineOf(path), message: prefixed(subject, `connection ${name} ${wordsMessage("", value, [...ConnectionAccessSchema.options, "{ tools: [...] }"])}`) }];
+      }
       // When the value is of the kind one branch takes (a map for back:), report that branch's
       // own problems; otherwise list the forms the field takes.
       const fits = issue.errors.find(

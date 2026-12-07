@@ -191,6 +191,7 @@ export const SetupSchema = z.strictObject({
 export type AiCliId = z.output<typeof AiCliIdSchema>;
 export type RepoSummary = z.output<typeof RepoSummarySchema>;
 export type ConnectionSummary = z.output<typeof ConnectionSummarySchema>;
+export type ConnectionLine = z.output<typeof ConnectionLineSchema>;
 export type AgentSummary = z.output<typeof AgentSummarySchema>;
 export type AgentAccess = z.output<typeof AgentAccessSchema>;
 export type AgentTool = z.output<typeof AgentToolSchema>;

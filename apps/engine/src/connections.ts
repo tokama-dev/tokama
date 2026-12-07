@@ -3,8 +3,10 @@
 // No secret value is logged or put in a reply: a command's `secrets` go to the slice and stop there.
 import {
   addConnection,
+  connectionTarget,
   connectorAdapter,
   editConnection,
+  recordSentTo,
   listConnections,
   loadConnections,
   removeConnection,
@@ -14,6 +16,7 @@ import {
   type Command,
   type Connection,
   type ConnectionInput,
+  type ConnectionsForRuns,
   type ConnectionsError,
   type ConnectionsOptions,
   type ConnectionSummary,
@@ -90,6 +93,23 @@ export class ConnectionsEngine {
   async summaries(): Promise<ConnectionSummary[]> {
     const own = this.options.home === undefined ? undefined : await loadConnections(this.options.home);
     return own?.ok === true ? summariesOf(own.value.entries) : [];
+  }
+
+  /** What the run loop needs of the stored connections, read fresh at each use: a switch turned on a second ago counts. */
+  runPort(): ConnectionsForRuns {
+    const { home } = this.options;
+    return {
+      list: async () => {
+        const own = home === undefined ? undefined : await loadConnections(home);
+        return own?.ok === true ? own.value.entries.map((entry) => ({ id: entry.id, name: entry.name, localAiOnly: entry.local_ai_only === true, ticked: [...(entry.ticked ?? [])], sentTo: [...(entry.sent_to ?? [])] })) : [];
+      },
+      target: async (id) => (home === undefined ? { ok: false, error: `The connection '${id}' is not set up on this computer.` } : connectionTarget(this.slice(home), id)),
+      recordSentTo: async (id, key) => {
+        if (home === undefined) return;
+        const recorded = await this.exclusive(() => recordSentTo(this.slice(home), id, key));
+        if (!recorded.ok) this.options.log(`could not record where results of connection ${id} went: ${recorded.error.message}`);
+      },
+    };
   }
 
   /** The `connections` query. */
