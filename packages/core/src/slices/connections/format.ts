@@ -78,7 +78,7 @@ export function urlProblem(text: string): string | undefined {
     return "The URL is not a valid address. Use one like https://mcp.example.com/mcp.";
   }
   if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))) {
-    return "The URL must start with https://. Plain http:// works only for this computer (localhost).";
+    return "The URL must be an https address. A plain http address works only for this computer (localhost).";
   }
   if (url.username !== "" || url.password !== "") return "The URL must not hold a user name or password. List the secret as a header.";
   for (const name of url.searchParams.keys()) {

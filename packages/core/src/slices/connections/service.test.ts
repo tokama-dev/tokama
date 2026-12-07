@@ -106,7 +106,7 @@ describe("addConnection", () => {
     ["two secrets that share a key", { id: "orders-db", secretNames: ["API_KEY", "api_key"], secrets: { API_KEY: "a", api_key: "b" } }, "same key"],
     ["a plain variable that looks like a secret", { id: "orders-db", server: { transport: "stdio" as const, command: "x", args: [], env: { AUTH_TOKEN: "abc" } } }, "looks like a secret"],
     ["a URL with a password", { id: "orders-db", ...http({ server: { transport: "http", url: "https://u:p@mcp.example.com/" } }) }, "user name or password"],
-    ["plain http to another computer", { id: "orders-db", ...http({ server: { transport: "http", url: "http://mcp.example.com/" } }) }, "https://"],
+    ["plain http to another computer", { id: "orders-db", ...http({ server: { transport: "http", url: "http://mcp.example.com/" } }) }, "https address"],
     ["a value for a name that is not listed", { id: "orders-db", secrets: { API_KEY: "a", OTHER: "b" } }, "not in the list"],
   ])("refuses %s", async (_label, change, words) => {
     const result = await addConnection(options, Object.assign({ id: "orders-db" }, stdio(), change) as never);
