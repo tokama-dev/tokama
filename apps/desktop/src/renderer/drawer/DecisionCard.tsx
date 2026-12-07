@@ -31,6 +31,7 @@ const TEXT = {
   measured: "Tokama measured",
   flags: "Flags",
   noQuestion: "This item waits for you, but the engine sent no question yet.",
+  answersGo: (count: number) => `${count} ${count === 1 ? "answer" : "answers"} you changed ${count === 1 ? "goes" : "go"} with Approve.`,
   willBeSent: "Will be sent",
   notSentYet: "Nothing has been sent yet",
   makingChanges: (agent: string, run: string | undefined) => `${agent} is making your changes${run === undefined ? "" : ` · ${run}`}`,
@@ -79,9 +80,13 @@ interface NeedsYouProps {
   readonly onChoose: (decision: Decision, choice: string, note?: string) => void;
   /** The full view's "Answer N →": brings the questions into view. Undefined hides the button. */
   readonly onAnswer?: (() => void) | undefined;
+  /** How many of the open questions the wizard has an answer for: "Answer N →" counts the rest. */
+  readonly answered?: number | undefined;
+  /** The answers you changed in the wizard: Approve sends them as its note. */
+  readonly approving?: { readonly text: string; readonly changes: number } | undefined;
 }
 
-export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer }: NeedsYouProps) {
+export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer, answered = 0, approving }: NeedsYouProps) {
   const step = decision === undefined ? undefined : item.steps[decision.stepIndex];
   const agent = step?.agentId === undefined ? undefined : stepAgent(step, setup?.agents ?? []).name;
   // What the agent says of the work you are asked to approve: the latest attempt's headline, never an earlier attempt's.
@@ -101,7 +106,9 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   // The full view's bar: a plan that wrote its lines leads on the Output tab with its headline, so the bar neither repeats the
   // headline nor lists the risks: they sit in a box beside Approve.
   const barPlan = full ? waitingPlan(item) : undefined;
-  const questions = full && barPlan !== undefined && onAnswer !== undefined ? openQuestions(item) : 0;
+  const questions = full && barPlan !== undefined && onAnswer !== undefined ? Math.max(openQuestions(item) - answered, 0) : 0;
+  // Approve goes with the answers you changed in the wizard, and says so.
+  const approveWith = barPlan !== undefined && approving !== undefined && approving.changes > 0 ? approving : undefined;
   // The choices changed in the document (the Output tab) are sent from this bar.
   const changes = usePlanChangesContext();
   const planWarning = !full ? undefined : planLines.some((line) => line.word === "not kept") ? ({ status: "warning", text: TEXT.plannerNotKept } as const) : planLines.some((line) => line.word === "did not answer") ? ({ status: "pending", text: TEXT.plannerSilent } as const) : undefined;
@@ -213,8 +220,13 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                   lead={questions > 0 && onAnswer !== undefined ? <AnswerButton count={questions} pulseKey={questionKey(item)} onClick={onAnswer} /> : undefined}
                   risks={barPlan === undefined ? undefined : <RisksBox view={planView(barPlan, undefined)} agent={agent} />}
                   {...(barPlan !== undefined && changes !== undefined && { onRequestChanges: changes.openForm })}
-                  onChoose={(choice, note) => onChoose(decision, choice, note)}
+                  onChoose={(choice, note) => onChoose(decision, choice, choice === "approve" && note === undefined ? approveWith?.text : note)}
                 />
+              )}
+              {approveWith !== undefined && !changes?.changing && (
+                <p className="needs-you-why" role="status">
+                  {TEXT.answersGo(approveWith.changes)}
+                </p>
               )}
             </>
           )}

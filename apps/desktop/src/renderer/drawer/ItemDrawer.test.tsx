@@ -2195,7 +2195,7 @@ describe("ItemDrawer full view", () => {
   });
 
   describe("a plan that waits, with the lines it wrote", () => {
-    const said = { source: "headline", headline: "Cache it.", points: [], morePoints: 0, bodyBytes: 10, plan: { choices: [{ open: "Source", picked: "Open-Meteo", unsure: true }], moreChoices: 0, reach: [], risks: ["A stale forecast."], moreRisks: 0 } };
+    const said = { source: "headline", headline: "Cache it.", points: [], morePoints: 0, bodyBytes: 10, plan: { choices: [{ open: "Source", picked: "Open-Meteo" }], moreChoices: 0, reach: [], risks: ["A stale forecast."], moreRisks: 0 } };
     const withLines = (item: ItemRecord): ItemRecord => ({ ...item, steps: [{ ...item.steps[0]!, attempts: [{ attempt: 1, result: "passed", checks: [], said }], state: "needs_you" }, ...item.steps.slice(1)] }) as unknown as ItemRecord;
     const type = (field: HTMLTextAreaElement, value: string) =>
       act(async () => {

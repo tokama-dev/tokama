@@ -7,6 +7,11 @@ import { Button } from "./Button.js";
 /** The questions whose button has pulsed in this session: a return from the full view, a page switch or a regroup does not pulse again; a new question of the item does. */
 const pulsed = new Set<string>();
 
+/** The question was shown another way (the wizard opened on it): its button, when it comes, does not pulse. */
+export function markPulsed(key: string): void {
+  pulsed.add(key);
+}
+
 /** For tests: forgets the items that pulsed. */
 export function forgetPulses(): void {
   pulsed.clear();

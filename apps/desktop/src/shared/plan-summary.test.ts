@@ -1,6 +1,6 @@
 import { MAX_NOTE_CHARS, type PlanChoice, type PlanSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { CARD_RISKS, leadingPlan, PLAN_NOTE_LIMIT, planFallback, planIsEmpty, planMarks, planNote, planView, previousPlan } from "./plan-summary.js";
+import { answersNote, CARD_RISKS, leadingPlan, PLAN_NOTE_LIMIT, planFallback, planIsEmpty, planMarks, planNote, planView, previousPlan } from "./plan-summary.js";
 
 const EMPTY: PlanSummary = { choices: [], moreChoices: 0, reach: [], risks: [], moreRisks: 0 };
 const choice = (open: string, picked: string, more: Partial<PlanChoice> = {}): PlanChoice => ({ open, picked, ...more });
@@ -110,6 +110,27 @@ describe("previousPlan", () => {
     expect(previousPlan(attempts, 3)?.choices[0]?.picked).toBe("one");
     expect(previousPlan(attempts, 1)).toBeUndefined();
     expect(previousPlan(undefined, 2)).toBeUndefined();
+  });
+});
+
+describe("answersNote", () => {
+  it("lists only the changed answers with the pick each replaces, and never says to plan again", () => {
+    const note = answersNote(WEATHER, new Map([[0, "  Use our own\n proxy "], [1, "   "]]));
+    expect(note).toEqual({
+      text: ["My answers to the questions the plan left open. Build the plan with these answers:", '- Weather source: the plan picked "Open-Meteo, no API key". My answer: Use our own proxy'].join("\n"),
+      changes: 1,
+      tooLong: false,
+    });
+    expect(note.text).not.toMatch(/plan again/i);
+  });
+
+  it("is empty when every answer is kept, and names a choice with no first part by its pick", () => {
+    expect(answersNote(WEATHER, new Map())).toEqual({ text: "", changes: 0, tooLong: false });
+    expect(answersNote([{ picked: "SQLite" }], new Map([[0, "Postgres"]])).text).toContain('- SQLite: the plan picked "SQLite". My answer: Postgres');
+  });
+
+  it("says when the answers pass the limit", () => {
+    expect(answersNote(WEATHER, new Map([[0, "y".repeat(PLAN_NOTE_LIMIT)]])).tooLong).toBe(true);
   });
 });
 

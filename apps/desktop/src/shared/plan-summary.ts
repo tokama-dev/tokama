@@ -134,3 +134,17 @@ export function planNote(choices: readonly PlanChoice[], edits: ReadonlyMap<numb
   const text = withKeep.length <= PLAN_NOTE_LIMIT || kept.length === 0 ? withKeep : [...head, ...tail, "Other choices: decide again."].join("\n");
   return { text, changes: changed.length, tooLong: text.length > PLAN_NOTE_LIMIT };
 }
+
+/**
+ * The note "Build with these" sends with Approve: only the answers you changed, each with the pick it replaces.
+ * The plan stays as written and is not planned again, so there is no Keep part. Empty when no answer changed.
+ */
+export function answersNote(choices: readonly PlanChoice[], edits: ReadonlyMap<number, string>): PlanNote {
+  const lines = choices.flatMap((choice, id) => {
+    const words = oneLine(edits.get(id) ?? "");
+    return words === "" ? [] : [`- ${oneLine(labelOf(choice))}: the plan picked "${oneLine(choice.picked)}". My answer: ${words}`];
+  });
+  if (lines.length === 0) return { text: "", changes: 0, tooLong: false };
+  const text = ["My answers to the questions the plan left open. Build the plan with these answers:", ...lines].join("\n");
+  return { text, changes: lines.length, tooLong: text.length > PLAN_NOTE_LIMIT };
+}

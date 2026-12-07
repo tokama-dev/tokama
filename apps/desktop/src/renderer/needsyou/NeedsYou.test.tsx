@@ -413,43 +413,34 @@ describe("the Needs you page", () => {
         expect($(".nr-row .answer-btn")?.getAttribute("aria-label")).toBe("Answer 2: Reserve stock when an order is placed");
       });
 
-      it("opens the full view with the questions in view, and sends no answer", async () => {
-        const scrolled = vi.fn();
-        const original = Element.prototype.scrollIntoView;
-        Element.prototype.scrollIntoView = scrolled;
-        try {
-          const fake = await open(planItem(unsureSaid));
-          await click($(".nr-row .answer-btn"));
-          await wait(20);
-          expect($(".drawer")).toBeNull();
-          expect($(".expanded h1")?.textContent).toBe("Reserve stock when an order is placed");
-          expect($(".ex-back")?.textContent).toBe("← Needs you");
-          expect(fake.bridge.countUsage).toHaveBeenCalledWith("expand_view");
-          expect(fake.command).not.toHaveBeenCalled();
-          // The bar leads with the same button, and the Output tab was scrolled to the choices.
-          expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 2→");
-          expect(scrolled).toHaveBeenCalled();
-          expect((scrolled.mock.contexts as Element[]).some((el) => el.hasAttribute("data-needs-answer"))).toBe(true);
-        } finally {
-          Element.prototype.scrollIntoView = original;
-        }
+      it("opens the full view with the question wizard on the first question, and sends no answer", async () => {
+        const fake = await open(planItem(unsureSaid));
+        await click($(".nr-row .answer-btn"));
+        await wait(20);
+        expect($(".drawer")).toBeNull();
+        expect($(".expanded h1")?.textContent).toBe("Reserve stock when an order is placed");
+        expect($(".ex-back")?.textContent).toBe("← Needs you");
+        expect(fake.bridge.countUsage).toHaveBeenCalledWith("expand_view");
+        expect(fake.command).not.toHaveBeenCalled();
+        // The wizard stands in for the bar and the tabs.
+        expect($(".wizard .wz-count")?.textContent).toBe("Question 1 of 2");
+        expect($(".wz-title")?.textContent).toBe("Hold time");
+        expect($(".ex-decision")).toBeNull();
+        expect($('[role="tab"]')).toBeNull();
       });
 
-      it("the bar's Answer N scrolls again, after the engineer moved away from the questions", async () => {
-        const scrolled = vi.fn();
-        const original = Element.prototype.scrollIntoView;
-        Element.prototype.scrollIntoView = scrolled;
-        try {
-          await open(planItem(unsureSaid));
-          await click($(".nr-row .answer-btn"));
-          await wait(20);
-          scrolled.mockClear();
-          await click($(".ex-decision .answer-btn"));
-          await wait(20);
-          expect((scrolled.mock.contexts as Element[]).some((el) => el.hasAttribute("data-needs-answer"))).toBe(true);
-        } finally {
-          Element.prototype.scrollIntoView = original;
-        }
+      it("Later leaves Answer N on the bar, and the bar's button opens the wizard again", async () => {
+        await open(planItem(unsureSaid));
+        await click($(".nr-row .answer-btn"));
+        await wait(20);
+        await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+        // The full view stays open: Escape was the wizard's.
+        expect($(".wizard")).toBeNull();
+        expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 2→");
+        // It does not pulse: the wizard already showed the question.
+        expect($(".ex-decision .answer-btn")?.hasAttribute("data-ring")).toBe(false);
+        await click($(".ex-decision .answer-btn"));
+        expect($(".wz-count")?.textContent).toBe("Question 1 of 2");
       });
     });
 

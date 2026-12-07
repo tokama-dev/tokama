@@ -25,9 +25,13 @@ import { ChecksTab } from "./ChecksTab.js";
 import { attemptLine, hasEnded, KIND, launchOf, outcomeLine, PRIVACY, stepAgent, stepPosition, workflowOf, whereLine } from "./describe.js";
 import { rowLine, rowMark, timeOf } from "../model.js";
 import { cardOffersStop, inTextField } from "./DecisionChoices.js";
-import { waitingPlan } from "./answer-view.js";
+import { questionKey, waitingPlan } from "./answer-view.js";
 import { After, NeedsYou } from "./DecisionCard.js";
-import { PlanChangesContext, usePlanChanges } from "./plan-changes.js";
+import { type PlanChanges, PlanChangesContext, usePlanChanges } from "./plan-changes.js";
+import { QuestionWizard } from "./QuestionWizard.js";
+import { answeredCount, changedChoices, firstOpen, useWizard, wizardQuestions } from "./wizard.js";
+import { markPulsed } from "../ui/AnswerButton.js";
+import { answersNote } from "../../shared/plan-summary.js";
 import { DiffTab, type DiffState, type DiffTabProps } from "../ui/DiffView.js";
 import { OpenInEditor } from "../ui/OpenInEditor.js";
 import { useDecisionDiff } from "./useDecisionDiff.js";
@@ -177,9 +181,6 @@ export interface Expanded {
   /** Set when "Answer N →" opened the view: the page brings the questions into view. Each ask has a new number. */
   readonly answer?: number | undefined;
 }
-
-/** Where "Answer N →" goes, in this order: the plan's questions, or the reply box of the agent's question (it takes focus). */
-const ANSWER_ANCHORS = ["[data-needs-answer]", ".question-card textarea"] as const;
 
 export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckAgain, onOpenAgent, request, onExpand, onRead, onStartFrom, expanded }: ItemDrawerProps) {
   const { item, usage, error, refresh } = useItem(bridge, itemId);
@@ -472,44 +473,45 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     if (path !== undefined) setDiffAt((last) => ({ path, seq: (last?.seq ?? 0) + 1 }));
     showTab("Diff")();
   };
-  // "Answer N →" (the bar's button, or the card or row that opened the view): the Output tab, scrolled to the questions. The
-  // tab loads after the ask, so the scroll waits for the questions to show, for a few seconds at most.
-  const [answerAsks, setAnswerAsks] = useState(0);
-  const answerAsked = answerAsks + (expanded?.answer ?? 0);
-  useEffect(() => {
-    const page = drawer.current;
-    if (answerAsked === 0 || page === null || !full) return;
-    setTab("Output");
-    const scroll = () => {
-      const target = ANSWER_ANCHORS.map((anchor) => page.querySelector<HTMLElement>(anchor)).find((found) => found !== null);
-      if (target === undefined || target === null) return false;
-      target.scrollIntoView?.({ block: "start" });
-      if (target instanceof HTMLTextAreaElement) target.focus({ preventScroll: true });
-      return true;
-    };
-    // The page is still laying out (the bar's height, the fonts) when the questions first show: once more, a moment later, so they stay in view.
-    let again: ReturnType<typeof setTimeout> | undefined;
-    const done = () => {
-      again = setTimeout(scroll, 200);
-    };
-    const watcher = new MutationObserver(() => {
-      if (scroll()) {
-        watcher.disconnect();
-        done();
-      }
-    });
-    if (scroll()) done();
-    else watcher.observe(page, { childList: true, subtree: true });
-    const settle = setTimeout(() => watcher.disconnect(), 3000);
-    return () => {
-      clearTimeout(settle);
-      clearTimeout(again);
-      watcher.disconnect();
-    };
-  }, [answerAsked, full]);
-  // One set of changes for the drawer's plan card, the full view's bar and the choices of its Output tab: collapsing or opening the view never hides a change.
+  // The question wizard: the open questions of the waiting decision, one screen each, in place of the bar and the tabs of
+  // the full view. It opens by itself when the full view of that item opens (and on "Answer N →"), never later on a new question.
   const waiting = item === undefined ? undefined : waitingPlan(item);
-  const changes = usePlanChanges(waiting, busy, item?.title, item?.decision?.id, drawer);
+  const asker = item?.decision === undefined ? undefined : item.steps[item.decision.stepIndex];
+  const askerName = asker === undefined ? "The agent" : stepAgent(asker, setup?.agents ?? []).name;
+  const questions = item === undefined || item.id !== itemId ? [] : wizardQuestions(item, askerName);
+  const wizard = useWizard(item?.decision?.id);
+  const answeredChoices = changedChoices(questions, wizard.answers);
+  const wizardShown = full && wizard.open && questions.length > 0 && expanded?.reader === undefined;
+  const nextStep = item?.decision === undefined ? undefined : item.steps[item.decision.stepIndex + 1];
+  // What Approve sends with the answers you changed in the wizard (none when every answer is the agent's pick).
+  const approving = waiting === undefined ? undefined : answersNote(waiting.choices, answeredChoices);
+  const toQuestion = () => wizard.show(firstOpen(questions, wizard.answers));
+  const wizardFor = useRef<string | undefined>(undefined);
+  const hasQuestions = questions.length > 0;
+  useEffect(() => {
+    if (!full) {
+      wizardFor.current = undefined;
+      return;
+    }
+    if (!hasQuestions || wizardFor.current === itemId) return;
+    wizardFor.current = itemId;
+    toQuestion();
+    // Only the first load of the item in the full view opens it: later answers and new questions never do.
+  }, [full, hasQuestions, itemId]);
+  useEffect(() => {
+    if (wizardShown && item?.decision !== undefined) markPulsed(questionKey(item));
+  }, [wizardShown, item]);
+  // Later puts the focus back on "Answer N →" of the bar.
+  const wasShown = useRef(false);
+  useEffect(() => {
+    if (wasShown.current && !wizardShown) drawer.current?.querySelector<HTMLElement>(".ex-decision .answer-btn")?.focus();
+    wasShown.current = wizardShown;
+  }, [wizardShown]);
+  // One set of changes for the drawer's plan card, the full view's bar and the choices of its Output tab: collapsing or opening the view never hides a change.
+  const planChanges = usePlanChanges(waiting, busy, item?.title, item?.decision?.id, drawer, answeredChoices);
+  // In the full view "Change…" on a choice the agent is unsure about opens its question in the wizard, and the row shows what you answered.
+  const changes: PlanChanges =
+    full && hasQuestions ? { ...planChanges, edit: { ...planChanges.edit, onAsk: (id) => wizard.show(Math.max(questions.findIndex((question) => question.choiceId === id), 0), true), answers: answeredChoices } } : planChanges;
   // A question that waits: the card above the tabs.
   const showNeedsYou = () => document.querySelector(".needs-you")?.scrollIntoView?.({ block: "start" });
   // Whether the Log tab's picked step runs now; until the tab reports it, whether any agent step does.
@@ -638,7 +640,20 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
       {stoppedDecision !== undefined && item !== undefined && (
         <StoppedCard bridge={bridge} item={item} setup={setup} usage={usage} decision={stoppedDecision} busy={busy} full={full} onChoose={resolve} onShow={showStopped} onShowChecksAt={showChecksAt} />
       )}
-      {item?.state === "needs_you" && stoppedDecision === undefined && (
+      {wizardShown && item?.decision !== undefined && (
+        <QuestionWizard
+          wizard={wizard}
+          questions={questions}
+          agent={askerName}
+          then={nextStep === undefined ? undefined : { step: nextStep.name, agent: stepAgent(nextStep, setup?.agents ?? []).name }}
+          plan={waiting}
+          busy={busy}
+          onBuild={(note) => resolve(item.decision!, "approve", note)}
+          onSendBack={(note) => resolve(item.decision!, "request_changes", note)}
+          onReply={(text) => resolve(item.decision!, "reply", text)}
+        />
+      )}
+      {item?.state === "needs_you" && stoppedDecision === undefined && !wizardShown && (
         <NeedsYou
           item={item}
           setup={setup}
@@ -656,7 +671,9 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onShowFlag={showFlag}
           selectedFlag={cutKind}
           onChoose={resolve}
-          onAnswer={full ? () => setAnswerAsks((count) => count + 1) : undefined}
+          onAnswer={full ? toQuestion : undefined}
+          answered={answeredCount(questions, wizard.answers)}
+          approving={approving}
         />
       )}
       {item !== undefined && !hasEnded(item) && <ReadsBlock item={item} setup={setup} />}
@@ -703,7 +720,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
         />
       )}
 
-      {item && (
+      {item && !wizardShown && (
         <>
           {expanded?.reader !== undefined ? (
             <Reader bridge={bridge} item={item} setup={setup} stepIndex={expanded.reader.stepIndex} onShowAll={expanded.onShowAll} onOpenAgent={onOpenAgent} />

@@ -57,6 +57,7 @@ const TEXT = {
   was: (answer: string) => `was: ${answer}`,
   unsure: "Unsure",
   changed: "changed",
+  answered: "your answer",
   new: "new",
   notSaid: "– not said",
   none: "none",
@@ -85,6 +86,10 @@ export interface RowEdit {
   readonly onOpen: (id: number) => void;
   readonly onUndo: (id: number) => void;
   readonly onText: (id: number, text: string) => void;
+  /** Where the full view has a wizard: "Change…" on a choice the agent is unsure about opens its question, not an inline edit. */
+  readonly onAsk?: ((id: number) => void) | undefined;
+  /** What you answered in the wizard, by choice: the row says so. */
+  readonly answers?: ReadonlyMap<number, string> | undefined;
 }
 
 export interface PlanPartsProps {
@@ -342,6 +347,9 @@ function ChoiceItem({ row, edit, fold }: { readonly row: ChoiceRow; readonly edi
   const whyId = useId();
   const [pinned, setPinned] = useState(false);
   const why = fold === true && choice.means !== undefined;
+  // A choice the agent is unsure about is changed in the wizard where there is one: its answer shows on the row.
+  const asked = choice.unsure === true && edit?.onAsk !== undefined;
+  const answer = asked ? edit?.answers?.get(row.id) : undefined;
   return (
     <li className="plan-row" data-open={opened || undefined}>
       <span className="plan-q">{choice.open ?? ""}</span>
@@ -378,12 +386,17 @@ function ChoiceItem({ row, edit, fold }: { readonly row: ChoiceRow; readonly edi
             )}
             {mark?.kind === "changed" && <span className="plan-muted">{` · ${TEXT.was(mark.was)}`}</span>}
             {mark !== undefined && <Pill className="plan-mark">{mark.kind === "changed" ? TEXT.changed : TEXT.new}</Pill>}
+            {answer !== undefined && (
+              <span className="plan-answered">
+                <Pill className="plan-mark">{TEXT.answered}</Pill> {answer}
+              </span>
+            )}
           </>
         )}
       </span>
       {/* A choice with no first part has nothing to match the next plan by: it cannot be changed here. */}
       {edit !== undefined && choice.open !== undefined && (
-        <Button variant="link" className="plan-change" disabled={edit.busy} aria-label={`${opened ? TEXT.undoRow(label) : TEXT.changeRow(label)}${edit.context === undefined ? "" : ` · ${edit.context}`}`} onClick={() => (opened ? edit.onUndo(row.id) : edit.onOpen(row.id))}>
+        <Button variant="link" className="plan-change" disabled={edit.busy} aria-label={`${opened ? TEXT.undoRow(label) : TEXT.changeRow(label)}${edit.context === undefined ? "" : ` · ${edit.context}`}`} onClick={() => (asked ? edit.onAsk?.(row.id) : opened ? edit.onUndo(row.id) : edit.onOpen(row.id))}>
           {opened ? TEXT.undo : TEXT.change}
         </Button>
       )}
