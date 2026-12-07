@@ -23,34 +23,41 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   await row.locator(".plan-card").waitFor();
   // Order: the one line, choices, reach, risks, then the buttons; no cut preview.
   expect(await row.locator(".plan-headline").innerText()).toBe("Reserve stock at checkout and release it when an order is cancelled: 6 files, one reversible migration.");
-  expect(await names(row)).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
+  // The second plan changed one choice: it stays on screen under its own heading.
+  const heads = await names(row);
+  expect(heads.map((name, at) => (at === 1 ? "changed" : name))).toEqual(["Needs your answer", "changed", "Reach", "Risks you accept"]);
+  expect(heads[1]).toMatch(/^Changed (after your note|since the last plan)$/);
   expect(await row.locator(".nr-preview").count()).toBe(0);
-  expect(await row.locator(".plan-choices .plan-count").innerText()).toBe("· 1");
   // The agent was unsure about one choice: it is the one line that needs you, with the word.
-  const needs = row.locator(".plan-choices .plan-rows").first();
+  const needs = row.locator(".plan-group").first();
+  expect(await needs.locator(".plan-count").innerText()).toBe("· 1");
   expect(await needs.locator(".plan-row").count()).toBe(1);
   expect(await needs.locator(".plan-row").innerText()).toMatch(/^Cancelled order\s+Unsure\s+release at once/);
-  // The three confident choices are one closed line; their rows are not on screen.
-  const fold = row.getByRole("button", { name: /^3 more choices, all confident/ });
-  expect(await fold.getAttribute("aria-expanded")).toBe("false");
+  // The hold time changed since the first plan: on screen with its old answer, no click needed.
   const hold = row.locator(".plan-row", { hasText: "Hold time" });
-  expect(await hold.isVisible()).toBe(false);
-  await fold.click();
   expect(await hold.isVisible()).toBe(true);
+  expect(await hold.locator(".plan-mark").innerText()).toBe("changed");
+  // The other two choices are as before: one closed line, their rows are not on screen.
+  const fold = row.getByRole("button", { name: /^2 more choices, as before, all confident/ });
+  expect(await fold.getAttribute("aria-expanded")).toBe("false");
+  const when = row.locator(".plan-row", { hasText: "When to reserve" });
+  expect(await when.isVisible()).toBe(false);
+  await fold.click();
+  expect(await when.isVisible()).toBe(true);
   // The grey line stays out of the row until asked for.
   expect(await hold.locator(".plan-why-line").isVisible()).toBe(false);
   // The second plan holds the hold time at 30 minutes, the first said 60: marked with the old answer.
   await hold.getByRole("button", { name: "Why: Hold time" }).click();
   expect((await hold.innerText()).replace(/\s+/g, " ")).toContain("30 minutes, then released why an abandoned cart blocks stock for half an hour · was: 60 minutes, then released changed");
   expect(await row.locator(".plan-mark").count()).toBe(1);
-  expect(await row.locator(".plan-choices > .plan-more").innerText()).toBe("1 changed since the last plan · 3 as before");
   // Reach is flags: the outside service has its arrow; none lines are not drawn; the file list is folded.
   expect((await row.locator(".plan-flag-list li").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual(["! calls an outside service inventory-service POST /reservations ↗ · called by orders-api when an order is placed"]);
   expect(await row.locator(".plan-files > span").innerText()).toBe("6 files");
   const files = row.locator(".plan-file-list");
   expect(await files.isVisible()).toBe(false);
   await row.getByRole("button", { name: "Files: show" }).click();
-  expect(await files.innerText()).toBe("6 files: 4 in inventory-service, 2 in orders-api");
+  expect(await files.innerText()).toBe("6 files: 4 in inventory-service, 2 in orders-api · Architect says · not measured yet");
+  expect(await row.locator(".plan-reach .plan-label").textContent()).toBe("Reach");
   expect(await row.locator(".plan-risk-list li").allInnerTexts()).toEqual(["!\nThe reserve call adds a network hop to checkout.", "!\nThe migration adds a table; DROP TABLE undoes it."]);
   expect(await row.locator(".choices .btn").allInnerTexts()).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
   await screenshot("40-plan-card-needs-you");
@@ -59,7 +66,7 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   await row.locator(".nr-title").click();
   const card = drawer(page).locator(".plan-card");
   await card.waitFor();
-  expect(await names(card)).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
+  expect((await names(card)).filter((name) => !name.startsWith("Changed"))).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
   await screenshot("41-plan-card-drawer");
   // 760 and 900 wide: nothing passes the card's edge.
   for (const width of [900, 760]) {
@@ -74,7 +81,7 @@ flow("Change… on two rows composes one note, shows it exactly, and sends it wi
   await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
   const row = planRow(page, PLAN);
   await row.locator(".plan-card").waitFor();
-  await row.getByRole("button", { name: /^3 more choices, all confident/ }).click();
+  await row.getByRole("button", { name: /^2 more choices, as before, all confident/ }).click();
   await row.getByRole("button", { name: "Change: Hold time" }).click();
   await row.getByRole("button", { name: "Change: When to reserve" }).click();
   // Approve and the other choices are gone while a change is open; Stop stays.
@@ -137,18 +144,18 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   const full = page.locator(".expanded");
   const doc = full.locator('.ot-step[aria-label="Plan step · output"]');
   await doc.locator(".plan-parts").waitFor();
-  expect(await names(doc)).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
+  expect((await names(doc)).filter((name) => !name.startsWith("Changed"))).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
   // The full plan is one closed line: parts, size and read time.
   const fold = doc.locator(".plan-fold-line");
   expect(await fold.getAttribute("aria-expanded")).toBe("false");
   expect((await fold.innerText()).replace(/\s+/g, " ")).toMatch(/^Full plan 4 parts · [\d.]+ KB · about 2 min$/);
   expect(await doc.locator(".step-output-text").count()).toBe(0);
   // The outline lists the summary parts first.
-  expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Choices made for you", "Reach", "Risks you accept", "Full plan"]);
+  expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Needs your answer", "Reach", "Risks you accept", "Full plan"]);
   await screenshot("44-output-summary");
   await fold.click();
   await expect.poll(() => doc.locator(".step-output-text").innerText()).toContain("Release the reservation in OrderService.cancel");
-  expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Choices made for you", "Reach", "Risks you accept", "Full plan", "Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks"]);
+  expect(await doc.locator(".ot-aside .ot-link").allInnerTexts()).toEqual(["Needs your answer", "Reach", "Risks you accept", "Full plan", "Plan: reserve stock when an order is placed", "Changes", "Tests", "Risks"]);
   expect(await doc.locator("a, script, img:not(.backend-mark)").count()).toBe(0);
 
   // The reader: the same summary, the plan open. "Full plan →" is on the card, so close the full view first.
@@ -172,35 +179,49 @@ flow("the folds of a plan waiting for you work with the keyboard alone: the conf
   await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
   const row = planRow(page, PLAN);
   await row.locator(".plan-card").waitFor();
-  const hold = row.locator(".plan-row", { hasText: "Hold time" });
+  const when = row.locator(".plan-row", { hasText: "When to reserve" });
   const focused = (el: Locator) => el.evaluate((node) => node === document.activeElement);
 
-  // Enter opens the confident line, Space closes it.
-  const fold = row.getByRole("button", { name: /^3 more choices, all confident/ });
+  // Enter opens the line of the choices as before, Space closes it.
+  const fold = row.getByRole("button", { name: /^2 more choices, as before, all confident/ });
   await fold.focus();
   await page.keyboard.press("Enter");
   expect(await fold.getAttribute("aria-expanded")).toBe("true");
-  expect(await hold.isVisible()).toBe(true);
+  expect(await when.isVisible()).toBe(true);
   await page.keyboard.press("Space");
   expect(await fold.getAttribute("aria-expanded")).toBe("false");
-  expect(await hold.isVisible()).toBe(false);
+  expect(await when.isVisible()).toBe(false);
   await page.keyboard.press("Enter");
 
-  // Tab goes into the first confident row: focus alone shows its grey line, Enter keeps it, Tab leaves it shown.
+  // Tab goes into the first row of the line: focus alone shows its grey line, Enter keeps it, Tab leaves it shown.
   await page.keyboard.press("Tab");
-  const why = hold.getByRole("button", { name: "Why: Hold time" });
+  const why = when.getByRole("button", { name: "Why: When to reserve" });
   expect(await focused(why)).toBe(true);
-  const line = hold.locator(".plan-why-line");
+  const line = when.locator(".plan-why-line");
   expect(await line.isVisible()).toBe(true);
   await page.keyboard.press("Enter");
   expect(await why.getAttribute("aria-expanded")).toBe("true");
   await page.keyboard.press("Tab");
-  expect(await focused(hold.getByRole("button", { name: "Change: Hold time" }))).toBe(true);
+  expect(await focused(when.getByRole("button", { name: "Change: When to reserve" }))).toBe(true);
   expect(await line.isVisible()).toBe(true);
   // Shift+Tab and Enter put it away again.
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Enter");
   expect(await why.getAttribute("aria-expanded")).toBe("false");
+
+  // Change a row, then hide the line: it hides, says the change is not sent, and focus is on the line, not in the hidden list.
+  await when.getByRole("button", { name: "Change: When to reserve" }).click();
+  await when.getByRole("textbox").fill("when the cart is paid");
+  await fold.focus();
+  await page.keyboard.press("Enter");
+  expect(await fold.getAttribute("aria-expanded")).toBe("false");
+  expect(await when.isVisible()).toBe(false);
+  expect(await fold.getAttribute("aria-label")).toBe("2 more choices, as before, all confident · 1 changed by you, not sent yet");
+  expect(await focused(fold)).toBe(true);
+  await page.keyboard.press("Enter");
+  expect(await when.getByRole("textbox").inputValue()).toBe("when the cart is paid");
+  await when.getByRole("button", { name: "Undo the change: When to reserve" }).click();
+  expect(await when.isVisible()).toBe(true);
 
   // The file list opens with Enter on its own button and closes the same way.
   await row.getByRole("button", { name: "Files: show" }).focus();

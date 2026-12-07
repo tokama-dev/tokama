@@ -365,8 +365,9 @@ describe("the Needs you page", () => {
       expect(text(".plan-more-line")).toMatch(/all confident/);
       expect(text(".plan-picked")).toBe("30 minutes <i>then</i> released");
       expect($$(".nr-row b, .nr-row i")).toEqual([]);
-      expect($$(".plan-flag-list li").map((el) => el.textContent)).toEqual(["Outside services: not said", "Secrets: not said"]);
-      expect($(".plan-file-list")?.textContent).toBe("src/reserve.ts (new)");
+      expect($(".plan-flag-list")).toBeNull();
+      expect(text(".plan-unsaid")).toMatch(/^Outside services, secrets: not said by /);
+      expect($(".plan-file-list .plan-value")?.textContent).toBe("src/reserve.ts (new)");
     });
 
     it("Change… on a row, then Send, answers Request changes with the note the card shows", async () => {

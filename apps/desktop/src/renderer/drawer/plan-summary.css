@@ -160,6 +160,17 @@
   outline-offset: var(--focus-offset);
 }
 
+.plan-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-bottom: var(--space-8);
+}
+
+.plan-edited {
+  color: var(--warn);
+}
+
 .plan-more-toggle {
   color: var(--link);
   font-size: var(--text-base);

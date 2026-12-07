@@ -92,6 +92,9 @@ describe("PlanCard", () => {
   it("opens with the choices that need an answer; the confident ones are one closed line", async () => {
     await show();
     expect(text(".plan-choices .plan-label")).toBe("Needs your answer· 1Leave one and Architect's pick stays.");
+    // The "Answer N" button of the decision bar scrolls to this section.
+    expect($$("[data-needs-answer]")).toHaveLength(1);
+    expect($("[data-needs-answer] .plan-label")?.textContent).toMatch(/^Needs your answer/);
     const needs = $(".plan-choices .plan-rows")!;
     expect([...needs.querySelectorAll(".plan-q")].map((q) => q.textContent)).toEqual(["Refresh"]);
     expect(needs.textContent).toContain("RefreshUnsureevery 15 min");
@@ -163,7 +166,8 @@ describe("PlanCard", () => {
 
   it("draws reach as flags: what is new or sensitive, never the none lines, and says what the agent left out", async () => {
     await show();
-    expect($$(".plan-flag-list li").map((li) => li.textContent)).toEqual(["!calls an outside service api.open-meteo.com ↗ · called by the page when it runs", "Secrets: not said"]);
+    expect($$(".plan-flag-list li").map((li) => li.textContent)).toEqual(["!calls an outside service api.open-meteo.com ↗ · called by the page when it runs"]);
+    expect(text(".plan-unsaid")).toBe("Secrets: not said by Architect");
     expect($(".plan-fact")).toBeNull();
     // Without a count in the line the summary is just "Files"; the list is folded.
     expect(text(".plan-files > span")).toBe("Files");
@@ -173,7 +177,9 @@ describe("PlanCard", () => {
     expect(toggle.getAttribute("aria-label")).toBe("Files: show");
     await click(toggle);
     expect(list.hidden).toBe(false);
-    expect(list.textContent).toBe("src/main.js, src/weather.js (new)");
+    // The "not measured yet" note shows with the opened list only, never under the Reach heading.
+    expect(text(".plan-reach .plan-label")).toBe("Reach");
+    expect(list.textContent).toBe("src/main.js, src/weather.js (new) · Architect says · not measured yet");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -192,7 +198,9 @@ describe("PlanCard", () => {
   it("never says 'nothing new' while a reach line is missing", async () => {
     await show({ plan: { ...PLAN, reach: [{ kind: "files", value: "2 files" }, { kind: "deps", none: true }] } });
     expect(text(".plan-files > span")).toBe("2 files");
-    expect($$(".plan-flag-list li").map((li) => li.textContent)).toEqual(["Outside services: not said", "Secrets: not said"]);
+    expect($(".plan-flag-list")).toBeNull();
+    // One grey line for everything left out.
+    expect($$(".plan-unsaid").map((p) => p.textContent)).toEqual(["Outside services, secrets: not said by Architect"]);
   });
 
   it("says how many choices were listed when reach or risks are missing, and offers no Change… for a choice with no first part", async () => {
@@ -211,8 +219,9 @@ describe("PlanCard", () => {
   it("says what is missing when only some lines were written", async () => {
     await show({ plan: { choices: [], moreChoices: 0, reach: [], risks: ["slow"], moreRisks: 0 } });
     expect(text(".plan-choices")).toBe("none listed by Architect");
-    expect($$(".plan-flag-list li").map((li) => li.textContent)).toEqual(["New dependencies: not said", "Outside services: not said", "Secrets: not said"]);
-    expect(text(".plan-files > span")).toBe("files not said");
+    expect($(".plan-flag-list")).toBeNull();
+    expect(text(".plan-unsaid")).toBe("Files, new dependencies, outside services, secrets: not said by Architect");
+    expect($(".plan-files")).toBeNull();
     expect($(".plan-row")).toBeNull();
   });
 
@@ -224,7 +233,51 @@ describe("PlanCard", () => {
     expect(first.querySelector(".plan-mark")?.textContent).toBe("changed");
     expect($$(".plan-row").find((row) => row.querySelector(".plan-q")?.textContent === "Location")!.querySelector(".plan-mark")?.textContent).toBe("new");
     expect($$(".plan-row").find((row) => row.querySelector(".plan-q")?.textContent === "Refresh")!.querySelector(".plan-mark")).toBeNull();
-    expect($$(".plan-choices > .plan-more").map((el) => el.textContent)).toContain("1 changed since the last plan · 5 new · 1 as before");
+    // Changed and new choices stay on screen under their own heading; nothing is left for the fold.
+    expect($$(".plan-group .plan-label").map((el) => el.textContent)).toEqual(["Needs your answer· 1Leave one and Architect's pick stays.", "Changed since the last plan· 61 changed · 5 new"]);
+    expect($$(".plan-group")[1]!.querySelectorAll(".plan-row")).toHaveLength(6);
+    expect($(".plan-more-line")).toBeNull();
+  });
+
+  it("names the group after your note when the earlier attempt had one, and folds only the choices as before", async () => {
+    const previous: PlanSummary = { ...PLAN, choices: [{ open: "Weather source", picked: "our proxy" }, ...PLAN.choices.slice(1)] };
+    const made = card({ previous });
+    await act(async () => root.render(<PlanCard {...made.element.props} said={{ ...SAID, notes: [{ note: 1, kept: true, where: "a.ts:1", what: "x", place: "found" }] }} />));
+    expect($$(".plan-group .plan-label").map((el) => el.textContent)).toEqual(["Needs your answer· 1Leave one and Architect's pick stays.", "Changed after your note· 11 changed"]);
+    expect($(".plan-more-line")?.textContent).toBe("5 more choices, as before, all confidentshow");
+    expect($(".plan-more-line")?.getAttribute("aria-label")).toBe("5 more choices, as before, all confident");
+    // The changed row is on screen without opening the line.
+    const body = $(`#${CSS.escape($(".plan-more-line")!.getAttribute("aria-controls")!)}`) as HTMLElement;
+    expect($$(".plan-group")[1]!.querySelector(".plan-mark")?.textContent).toBe("changed");
+    expect(body.querySelector(".plan-mark")).toBeNull();
+  });
+
+  it("an Unsure choice shows its grey line on the row, with no why", async () => {
+    await show({ plan: { ...PLAN, choices: [{ open: "Refresh", picked: "hourly", means: "stale data for an hour", unsure: true }, ...PLAN.choices.slice(0, 2)] } });
+    const unsure = $$(".plan-group")[0]!.querySelector(".plan-row")!;
+    expect(unsure.querySelector(".plan-why")).toBeNull();
+    expect(unsure.textContent).toContain("stale data for an hour");
+  });
+
+  it("hide always hides, even while a row inside is being changed; the line says so and focus stays on it", async () => {
+    await show();
+    const fold = $(".plan-more-line") as HTMLButtonElement;
+    await click(fold);
+    const change = $$(".plan-row .plan-change").find((b) => b.getAttribute("aria-label") === "Change: Day or night")!;
+    await click(change);
+    await type($(".plan-edit")!, "words");
+    expect(fold.getAttribute("aria-label")).toBe("6 more choices, all confident · 1 changed by you, not sent yet");
+    expect($(".plan-edited")?.textContent).toBe(" · 1 changed by you, not sent yet");
+    fold.focus();
+    await click(fold);
+    const body = $(`#${CSS.escape(fold.getAttribute("aria-controls")!)}`) as HTMLElement;
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(fold.textContent).toContain("show");
+    expect(body.hidden).toBe(true);
+    // What was typed stays, and focus is on the line, never inside the hidden list.
+    expect(($(".plan-edit") as HTMLTextAreaElement).value).toBe("words");
+    expect(document.activeElement).toBe(fold);
+    expect(body.contains(document.activeElement)).toBe(false);
   });
 
   it("draws the agent's words as text, never as HTML", async () => {

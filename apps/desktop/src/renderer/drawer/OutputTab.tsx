@@ -250,7 +250,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
         {plan !== undefined && said !== undefined ? (
           <>
             <PlanHeadline said={said} agent={info.name} />
-            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} decide={waiting} />
+            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} decide={waiting} afterNote={said?.notes !== undefined} />
             <FullPlan open={textOpen} onToggle={() => setTextOpen((was) => !was)} parts={headings.length} size={text === undefined ? undefined : sizeOf(text)} minutes={said.readMinutes}>
               {output !== undefined && <StepOutput state={output} label={head} />}
             </FullPlan>
@@ -277,11 +277,15 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
             <div className="ot-group">
               <span className="ot-label">{TEXT.outline}</span>
               {plan !== undefined &&
-                SUMMARY_PARTS.map(([className, name]) => (
-                  <Button variant="link" key={className} className="ot-link" onClick={() => section.current?.querySelector(`.${className}`)?.scrollIntoView({ block: "start" })}>
-                    {name}
-                  </Button>
-                ))}
+                SUMMARY_PARTS.map(([className, recordName]) => {
+                  // The outline names the part as the plan waiting for you names it.
+                  const name = className === "plan-choices" && waiting && plan.choices.some((choice) => choice.unsure === true) ? "Needs your answer" : recordName;
+                  return (
+                    <Button variant="link" key={className} className="ot-link" onClick={() => section.current?.querySelector(`.${className}`)?.scrollIntoView({ block: "start" })}>
+                      {name}
+                    </Button>
+                  );
+                })}
               {plan !== undefined && (
                 <Button
                   variant="link"
