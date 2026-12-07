@@ -924,30 +924,48 @@ finish: [findings]
     expect(prompt).not.toContain("Look at p95");
   });
 
-  it("returns the inputs of an item from its log after an engine restart, none for an item without, and not_found for an unknown item", SLOW, async () => {
+  it("returns the inputs of an item from its log after an engine restart, an empty optional one with no value, only the inputs the item's workflow had, and not_found for an unknown item", SLOW, async () => {
     mkdirSync(join(home, "workflows", "incident"), { recursive: true });
     writeFileSync(join(home, "workflows", "incident", "workflow.yaml"), incident);
     const first = await engine(scripted([{ writes: {}, says: "Found.\nHEADLINE: Found." }, { writes: {}, says: "Found.\nHEADLINE: Found." }]));
     const given = await start(first.client, { workflowId: "personal/incident", repoIds: [], text: "Checkout is slow", inputs: GIVEN });
+    const partial = await start(first.client, { workflowId: "personal/incident", repoIds: [], text: "Checkout is slow", inputs: { environment: "staging", alert: "p95 2s", ticket: "" } });
     const without = await start(first.client, { workflowId: "builtin/quick-change" });
     await waitItem(first.client, given, (current) => current.state === "done", "the item to finish");
     const expected = {
       ok: true,
       data: {
         inputs: [
-          { id: "environment", label: "Environment", type: "choice", value: "prod", truncated: false },
-          { id: "ticket", label: "Ticket id", type: "line", value: "NW-1042", truncated: false },
-          { id: "alert", label: "Alert", type: "text", value: "p95 1.8s on /orders", truncated: false },
+          { id: "environment", label: "Environment", type: "choice", value: "prod", chars: 4, truncated: false },
+          { id: "ticket", label: "Ticket id", type: "line", value: "NW-1042", chars: 7, truncated: false },
+          { id: "alert", label: "Alert", type: "text", value: "p95 1.8s on /orders", chars: 19, truncated: false },
         ],
       },
     };
+    const expectedPartial = {
+      ok: true,
+      data: {
+        inputs: [
+          { id: "environment", label: "Environment", type: "choice", value: "staging", chars: 7, truncated: false },
+          { id: "ticket", label: "Ticket id", type: "line", truncated: false },
+          { id: "alert", label: "Alert", type: "text", value: "p95 2s", chars: 6, truncated: false },
+        ],
+      },
+    };
+    expect(await first.client.query({ type: "item_inputs", itemId: partial })).toEqual(expectedPartial);
     expect(await first.client.query({ type: "item_inputs", itemId: given })).toEqual(expected);
     // The values are not on the item record, which travels in every list and update.
     expect(JSON.stringify(await item(first.client, given))).not.toContain("p95 1.8s");
     await first.stop();
 
+    // An input added to the workflow after Start is not on the old items: they keep the workflow they started with.
+    writeFileSync(join(home, "workflows", "incident", "workflow.yaml"), incident.replace("  alert:", "  region: { label: Region, type: line }\n  alert:"));
     const second = await engine(scripted([]), first.dir);
+    const setup = await second.client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    expect(setup.data.workflows.find((workflow) => workflow.id === "personal/incident")?.inputs?.map((input) => input.id)).toEqual(["environment", "ticket", "region", "alert"]);
     expect(await second.client.query({ type: "item_inputs", itemId: given })).toEqual(expected);
+    expect(await second.client.query({ type: "item_inputs", itemId: partial })).toEqual(expectedPartial);
     expect(await second.client.query({ type: "item_inputs", itemId: without })).toEqual({ ok: true, data: { inputs: [] } });
     expect(await second.client.query({ type: "item_inputs", itemId: "item_00000000-0000-4000-8000-000000000000" })).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
@@ -966,7 +984,7 @@ finish: [findings]
     const reply = await client.query({ type: "item_inputs", itemId });
     if (!reply.ok) throw new Error(reply.error.message);
     expect(reply.data.inputs.map((input) => input.id)).toEqual(names);
-    expect(reply.data.inputs.every((input) => input.truncated && input.value.length === MAX_INPUT_REPLY_CHARS && input.value.endsWith("…"))).toBe(true);
+    expect(reply.data.inputs.every((input) => input.truncated && input.value?.length === MAX_INPUT_REPLY_CHARS && input.value.endsWith("…") && input.chars! > MAX_INPUT_REPLY_CHARS)).toBe(true);
     expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThan(MAX_MESSAGE_BYTES);
   });
 

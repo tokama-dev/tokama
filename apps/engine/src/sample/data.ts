@@ -1705,7 +1705,8 @@ export const sampleInputs: Readonly<Record<string, Readonly<Record<string, strin
   [ITEM_IDS.findingsReady]: {
     environment: "prod",
     ticket: "NW-1042",
-    alert: "orders-api returns 502 on POST /payments for card orders.\nFirst seen 14:04, after the 14:02 deploy.\n\nerror rate: 31% (normal: under 1%)",
+    // The alert with the log lines pasted under it: longer than a reply carries, so the item shows a cut value.
+    alert: `orders-api returns 502 on POST /payments for card orders.\nFirst seen 14:04, after the 14:02 deploy.\n\nerror rate: 31% (normal: under 1%)\n\n${Array.from({ length: 300 }, (_, i) => `14:${String(4 + Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")} ERROR payments-client request ${1000 + i} to payments.internal timed out after 3000 ms (retry 3 of 3)`).join("\n")}`,
   },
 };
 

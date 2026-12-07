@@ -178,29 +178,37 @@ describe("the declared inputs and the kept values", () => {
 });
 
 describe("startInputsReply", () => {
-  it("lists the inputs that were given in the order the workflow declares them, with label and type", () => {
+  it("lists each declared input in declared order with label and type; one left empty has no value", () => {
     const reply = startInputsReply(DECLARED, { alert: "p95 1.8s\nsecond line", environment: "prod" });
     expect(reply).toEqual({
       inputs: [
-        { id: "environment", label: "Environment", type: "choice", value: "prod", truncated: false },
-        { id: "alert", label: "Alert", type: "text", value: "p95 1.8s\nsecond line", truncated: false },
+        { id: "environment", label: "Environment", type: "choice", value: "prod", chars: 4, truncated: false },
+        { id: "ticket", label: "Ticket id", type: "line", truncated: false },
+        { id: "alert", label: "Alert", type: "text", value: "p95 1.8s\nsecond line", chars: 20, truncated: false },
       ],
     });
     expect(StartInputsSchema.safeParse(reply).success).toBe(true);
   });
 
-  it("lists nothing for an item without values, and leaves out a value the workflow does not declare", () => {
-    expect(startInputsReply(DECLARED, undefined)).toEqual({ inputs: [] });
+  it("lists every declared input as not given for an item without values, and nothing for a workflow without inputs", () => {
+    const reply = startInputsReply(DECLARED, undefined);
+    expect(reply.inputs.map((input) => [input.id, input.value, input.truncated])).toEqual([["environment", undefined, false], ["ticket", undefined, false], ["alert", undefined, false]]);
+    expect(startInputsReply([], undefined)).toEqual({ inputs: [] });
+  });
+
+  it("follows the workflow the item has: an input added later is not listed, and a value without a declared input is left out", () => {
+    const atStart = DECLARED.slice(0, 2);
+    expect(startInputsReply(atStart, { environment: "prod" }).inputs.map((input) => input.id)).toEqual(["environment", "ticket"]);
     expect(startInputsReply([], { ticket: "NW-1042" })).toEqual({ inputs: [] });
   });
 
-  it("cuts a value over the reply cap, ends it with the cut mark and says so", () => {
+  it("cuts a value over the reply cap, ends it with the cut mark, and gives its full length", () => {
     const { inputs } = startInputsReply(DECLARED, { alert: "a".repeat(MAX_INPUT_REPLY_CHARS + 1), environment: "b".repeat(MAX_INPUT_REPLY_CHARS) });
-    expect(inputs[1]).toMatchObject({ id: "alert", truncated: true });
-    expect(inputs[1]!.value).toHaveLength(MAX_INPUT_REPLY_CHARS);
-    expect(inputs[1]!.value.endsWith("…")).toBe(true);
+    expect(inputs[2]).toMatchObject({ id: "alert", truncated: true, chars: MAX_INPUT_REPLY_CHARS + 1 });
+    expect(inputs[2]!.value).toHaveLength(MAX_INPUT_REPLY_CHARS);
+    expect(inputs[2]!.value!.endsWith("…")).toBe(true);
     // A value of exactly the cap is whole.
-    expect(inputs[0]).toMatchObject({ id: "environment", truncated: false });
+    expect(inputs[0]).toMatchObject({ id: "environment", truncated: false, chars: MAX_INPUT_REPLY_CHARS });
     expect(inputs[0]!.value).toHaveLength(MAX_INPUT_REPLY_CHARS);
   });
 
@@ -217,7 +225,7 @@ describe("startInputsReply", () => {
   it("does not split a pair of surrogates at the cut", () => {
     const { inputs } = startInputsReply([DECLARED[1]!], { ticket: "a".repeat(MAX_INPUT_REPLY_CHARS - 2) + "😀😀" });
     expect(inputs[0]!.truncated).toBe(true);
-    expect(inputs[0]!.value.at(-2)).not.toBe("\ud83d");
-    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(inputs[0]!.value)).toBe(false);
+    expect(inputs[0]!.value!.at(-2)).not.toBe("\ud83d");
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(inputs[0]!.value!)).toBe(false);
   });
 });
