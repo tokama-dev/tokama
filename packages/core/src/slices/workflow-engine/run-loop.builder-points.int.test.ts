@@ -3,7 +3,7 @@ import type { Agent } from "../config/index.js";
 import { BUILDER_POINTS_RULE } from "./headline.js";
 import { VERDICT_RULE } from "./verdict.js";
 import { edits, fakeRuntime, says } from "./testing/fake-runtime.js";
-import { agent, AGENTS, engine, FIXED, QUIET_CHECKED, SLOW, start, useRunLoopFixture, workflow } from "./testing/run-loop-fixture.js";
+import { agent, AGENTS, engine, FIXED, NORTHWIND_LOGS, northwindLogs, QUIET_CHECKED, repo, SLOW, start, useRunLoopFixture, withMcp, workflow } from "./testing/run-loop-fixture.js";
 
 // The Reviewer never sees the Builder's reply, so a doubt the Builder wrote about its own change
 // reached no one. The headline and POINT lines of each reviewed step go to the Reviewer as a data
@@ -74,17 +74,28 @@ describe("run loop: the builder's points reach the reviewer", () => {
     expect(reviewer.calls).toHaveLength(0);
   });
 
-  it("a cloud reviewer gets nothing of a step that has results from connections", SLOW, async () => {
-    const agents: Record<string, Agent> = { ...AGENTS, reviewer: { ...agent("reviewer", false), cliId: "claude-code" } };
-    const builder = fakeRuntime([edits(FIXED, "Body.\nHEADLINE: Fixed the null total that customer 4411 hit.\nPOINT: The logs show 212 more orders with the same fault.")]);
-    const reviewer = fakeRuntime([says(APPROVE)]);
-    await start(
-      engine(builder, { agent: (_repo, id) => agents[id], runtime: (a) => (a.id === "reviewer" ? reviewer : builder) }),
-      workflow([{ ...QUIET_CHECKED, connections: [{ connectionId: "northwind-logs", access: "query" }] }, { ...REVIEW, data: "repo-and-diff" }], { uses: { repos: { picked: "edit", named: [] }, connections: [{ connectionId: "northwind-logs", access: "query" }] } }),
-    );
-    expect(reviewer.calls).toHaveLength(1);
-    expect(reviewer.calls[0]!.request.prompt).not.toContain("212 more orders");
-    expect(reviewer.calls[0]!.request.prompt).not.toContain(NAME);
-    expect(reviewer.calls[0]!.request.prompt).not.toContain(BUILDER_POINTS_RULE);
+  describe("a step that has results from a connection", () => {
+    const agents: Record<string, Agent> = { ...AGENTS, builder: withMcp(AGENTS["builder"]!), reviewer: { ...agent("reviewer", false), cliId: "claude-code" } };
+    const flow = () => workflow([{ ...QUIET_CHECKED, connections: [{ connectionId: "northwind-logs", access: "query" }] }, { ...REVIEW, data: "repo-and-diff" }], { uses: { repos: { picked: "edit", named: [] }, connections: [{ connectionId: "northwind-logs", access: "query" }] } });
+    const said = "Body.\nHEADLINE: Fixed the null total that customer 4411 hit.\nPOINT: The logs show 212 more orders with the same fault.";
+
+    it("reaches a cloud reviewer like any other step while the connection's Local AI only switch is off", SLOW, async () => {
+      const builder = fakeRuntime([edits(FIXED, said)]);
+      const reviewer = fakeRuntime([says(APPROVE)]);
+      await start(engine(builder, { connections: NORTHWIND_LOGS, agent: (_repo, id) => agents[id], runtime: (a) => (a.id === "reviewer" ? reviewer : builder) }), flow());
+      expect(reviewer.calls).toHaveLength(1);
+      expect(reviewer.calls[0]!.request.prompt).toContain("212 more orders");
+      expect(reviewer.calls[0]!.request.prompt).toContain(NAME);
+    });
+
+    it("does not start with a cloud reviewer while the switch is on: the reviewer gets the notes block, which can carry the step's words", SLOW, async () => {
+      const builder = fakeRuntime([edits(FIXED, said)]);
+      const reviewer = fakeRuntime([says(APPROVE)]);
+      const loop = engine(builder, { connections: northwindLogs(true), agent: (_repo, id) => agents[id], runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+      const started = await loop.startItem({ workflow: flow(), repoId: repo.id, text: "Fix the app\nIt is broken." });
+      expect(started).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("'Northwind logs' is set to Local AI only, and the step 'review' runs on") } });
+      expect(builder.calls).toHaveLength(0);
+      expect(reviewer.calls).toHaveLength(0);
+    });
   });
 });
