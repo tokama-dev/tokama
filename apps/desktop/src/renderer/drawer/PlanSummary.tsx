@@ -11,7 +11,8 @@ import { Button } from "../ui/Button.js";
 import { ChevronIcon } from "../ui/icons.js";
 import { Pill } from "../ui/Pill.js";
 import { unsureCount } from "./answer-view.js";
-import { DecisionChoices, inTextField, REQUEST_CHANGES_ID } from "./DecisionChoices.js";
+import { DecisionChoices } from "./DecisionChoices.js";
+import { PlanChangeForm, usePlanChanges } from "./plan-changes.js";
 
 const TEXT = {
   choices: "Choices made for you",
@@ -53,7 +54,6 @@ const TEXT = {
   changeRow: (label: string) => `Change: ${label}`,
   undoRow: (label: string) => `Undo the change: ${label}`,
   undo: "Undo",
-  undoAll: "Undo all",
   was: (answer: string) => `was: ${answer}`,
   unsure: "Unsure",
   changed: "changed",
@@ -62,16 +62,8 @@ const TEXT = {
   none: "none",
   insteadOf: (open: string) => `What should “${open}” be instead?`,
   instead: "What should it be instead?",
-  also: (agent: string) => `Anything else for ${agent} (optional)`,
-  alsoExample: "For example: keep the clock icon as it is",
-  noteLabel: (agent: string) => `The note ${agent} gets`,
-  noteExact: "exactly this text",
-  count: (used: number) => `${used} of ${PLAN_NOTE_LIMIT}`,
-  tooLong: (over: number) => `${over} characters too long: shorten a change`,
-  send: (n: number) => (n === 0 ? "Send and plan again" : `Send ${n} ${n === 1 ? "change" : "changes"} and plan again`),
   noSummary: (agent: string) => `No summary from ${agent}. Read the plan before you approve.`,
   noLines: (agent: string) => `Choices, reach and risks: not listed by ${agent}. Read the plan before you approve.`,
-  hint: (agent: string) => `${agent} plans again with this note. You are asked “Build it this way?” again before anything is built.`,
 } as const;
 
 /** Drawn by Tokama after an outside service, never taken from the agent's text. */
@@ -461,6 +453,8 @@ export interface PlanCardProps {
   readonly primary?: boolean;
   /** "Answer N →" for the plan's Unsure choices: opens the full view with the questions. Without it the card has no such button. */
   readonly onAnswer?: (() => void) | undefined;
+  /** The item's id: "Answer N →" pulses on the item's first arrival only. */
+  readonly itemId?: string | undefined;
   /** "Full plan →": the plan's document; without it there is no link. */
   readonly onRead: (() => void) | undefined;
   /** The "Full plan →" button, for the page that returns focus to it when the reader it opened closes. */
@@ -476,68 +470,17 @@ export interface PlanCardProps {
  * a change is never lost by approving. The card is keyed by its question, so what you typed goes
  * with the question it was typed for.
  */
-export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, onRead, fullRef, onChoose, children }: PlanCardProps) {
+export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, itemId, onRead, fullRef, onChoose, children }: PlanCardProps) {
   const who = agent ?? "The agent";
   // Every carried choice: one the agent is unsure about is never cut from the card.
   const view = planView(plan, previous, { choices: plan.choices.length, risks: CARD_RISKS });
   // With open questions "Answer N →" is the filled button and Approve keeps the agent's picks, outlined.
   const questions = onAnswer === undefined ? 0 : unsureCount(plan);
-  const [form, setForm] = useState(false);
-  const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
-  const [edits, setEdits] = useState<ReadonlyMap<number, string>>(new Map());
-  const [free, setFree] = useState("");
-  const alsoId = useId();
-  const hintId = useId();
-  // A typed free note counts: undoing the last row never hides it.
-  const changing = form || open.size > 0 || free.trim() !== "";
-  const note = planNote(plan.choices, edits, free);
   const named = (label: string) => (context === undefined ? undefined : `${label}: ${context}`);
   const root = useRef<HTMLDivElement>(null);
-  const refocus = useRef(false);
-  const undoAll = () => {
-    refocus.current = true;
-    setForm(false);
-    setOpen(new Set());
-    setEdits(new Map());
-    setFree("");
-  };
-  // The button that had focus is gone with the form: focus goes to the card's filled button (Approve, or Answer N), not to the page.
-  useEffect(() => {
-    if (changing || !refocus.current) return;
-    refocus.current = false;
-    (root.current?.querySelector<HTMLElement>(".choices .btn-primary") ?? root.current?.querySelector<HTMLElement>(".choices .btn"))?.focus();
-  }, [changing]);
-
-  // Escape undoes the change before anything else handles it (the drawer, the full view), only in this card:
-  // another card on the page keeps what was typed in it. In a field of this card it only keeps the drawer from
-  // closing on what you typed; Undo all is the way out.
-  useEffect(() => {
-    if (!changing) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const card = event.target instanceof Element ? event.target.closest(".plan-card") : null;
-      // Focus in another card is that card's business. Focus in no card (plain text, the drawer itself) must not close the drawer on typed changes.
-      if (card !== null && card !== root.current) return;
-      event.preventDefault();
-      if (card !== null && !inTextField(event.target)) undoAll();
-    };
-    document.addEventListener("keydown", onKey, { capture: true });
-    return () => document.removeEventListener("keydown", onKey, { capture: true });
-  }, [changing]);
-
-  const edit: RowEdit = {
-    open,
-    edits,
-    busy,
-    context,
-    onOpen: (id) => setOpen((rows) => new Set(rows).add(id)),
-    onUndo: (id) => {
-      setOpen((rows) => new Set([...rows].filter((row) => row !== id)));
-      setEdits((words) => new Map([...words].filter(([row]) => row !== id)));
-    },
-    onText: (id, text) => setEdits((words) => new Map(words).set(id, text)),
-  };
-  const stop = decision.choices.find((choice) => choice.id === "stop");
+  // Escape in this card undoes the change before the drawer or the full view handles it (see usePlanChanges).
+  const changes = usePlanChanges(plan, busy, context, decision.id, root);
+  const { edit } = changes;
   const link =
     onRead === undefined ? undefined : (
       <Button variant="link" className="plan-full" {...(fullRef !== undefined && { ref: fullRef })} aria-label={named("Full plan")} onClick={onRead}>
@@ -549,56 +492,10 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
       <PlanHeadline said={said} agent={who} />
       <PlanParts view={view} agent={who} edit={edit} afterNote={said.notes !== undefined} hideRisks />
       {children}
-      {changing ? (
-        <form
-          className="plan-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (note.text !== "" && !note.tooLong && !busy) onChoose(REQUEST_CHANGES_ID, note.text);
-          }}
-        >
-          <label className="plan-also" htmlFor={alsoId}>
-            {TEXT.also(who)}
-          </label>
-          <input id={alsoId} className="decision-note-text" type="text" autoFocus={open.size === 0} maxLength={PLAN_NOTE_LIMIT} placeholder={TEXT.alsoExample} aria-describedby={hintId} value={free} onChange={(event) => setFree(event.target.value)} />
-          {note.text !== "" && (
-            <div className="plan-note">
-              <p className="plan-label">
-                <span>{TEXT.noteLabel(who)}</span>
-                <span className="plan-note-line">{`${TEXT.noteExact} · ${TEXT.count(note.text.length)}`}</span>
-              </p>
-              {/* Focusable, so a long note can be scrolled with the keyboard. */}
-              <pre className="plan-note-text mono" tabIndex={0} aria-label={TEXT.noteLabel(who)}>
-                {note.text}
-              </pre>
-              {note.tooLong && (
-                <p className="plan-over" role="status">
-                  <span aria-hidden="true">! </span>
-                  {TEXT.tooLong(note.text.length - PLAN_NOTE_LIMIT)}
-                </p>
-              )}
-            </div>
-          )}
-          <span id={hintId} className="decision-note-hint">
-            {TEXT.hint(who)}
-            {run === undefined ? "" : ` ${run}.`}
-          </span>
-          <div className="choices">
-            <Button variant="primary" type="submit" disabled={busy || note.text === "" || note.tooLong} aria-label={named(TEXT.send(note.changes))}>
-              {TEXT.send(note.changes)}
-            </Button>
-            <Button variant="secondary" disabled={busy} aria-label={named(TEXT.undoAll)} onClick={undoAll}>
-              {TEXT.undoAll}
-            </Button>
-            {stop !== undefined && (
-              <Button variant="danger" disabled={busy} aria-label={named(stop.label)} onClick={() => onChoose(stop.id)}>
-                {stop.label}
-              </Button>
-            )}
-          </div>
-        </form>
+      {changes.changing ? (
+        <PlanChangeForm changes={changes} agent={who} decision={decision} busy={busy} run={run} context={context} onChoose={onChoose} />
       ) : (
-        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={() => setForm(true)} onChoose={onChoose} />
+        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} {...(itemId !== undefined && { itemId })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={changes.openForm} onChoose={onChoose} />
       )}
     </div>
   );

@@ -257,7 +257,7 @@ export function WorkArea(props: WorkAreaProps) {
         />
       )}
       {board ? (
-        <Board items={boardItems} notLoaded={notLoaded} agents={setup.agents} workflow={workflow} selectedItemId={props.selectedItemId} onSelect={props.onSelectItem} onAnswer={props.onOpenFull === undefined ? undefined : (itemId) => props.onOpenFull?.(itemId, true)} now={now} />
+        <Board items={boardItems} notLoaded={notLoaded} agents={setup.agents} workflow={workflow} selectedItemId={props.selectedItemId} onSelect={props.onSelectItem} onOpenFull={props.onOpenFull} now={now} />
       ) : hiddenAll && emptyTitle !== undefined ? (
         <div role="status">
           <EmptyState

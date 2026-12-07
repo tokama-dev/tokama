@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { leadingPlan, planView, previousPlan } from "../../shared/plan-summary.js";
 import { pointCount, reviewView, verdictOf } from "../../shared/said-summary.js";
+import { usePlanChangesContext } from "./plan-changes.js";
 import { FullPlan, PlanHeadline, PlanParts } from "./PlanSummary.js";
 import { ReviewSummary } from "./SaidNotes.js";
 import { AgentLabel } from "../agent/AgentLabel.js";
@@ -207,18 +208,23 @@ export interface OutputDocProps extends OutputTabProps {
   readonly planOpen?: boolean;
   /** Links under the outline, for the reader. */
   readonly also?: ReactNode;
+  /** The reader keeps its "On this page" column and the plan's risks as a part even for a plan that waits; the Output tab of the full view does not. */
+  readonly reader?: boolean;
   /** The output as its step's line already asked for it; without it the document asks for itself. */
   readonly state?: OutputState | undefined;
 }
 
 /** One step's output as a document: the text, and in the full view its outline and agent beside it. */
-export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAgent, focus, also, state, planOpen = false }: OutputDocProps) {
+export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAgent, focus, also, reader = false, state, planOpen = false }: OutputDocProps) {
   const step = item.steps[index]!;
   // A plan that wrote its choices, reach and risks: in the full view they lead, and the text is one closed line under them. The drawer's question card already leads with them.
   const said = step.doneWhen === "reviewer approves" ? undefined : step.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
   const plan = full ? leadingPlan(said) : undefined;
   // The plan waiting for your approval shows what needs you and folds the rest; one you already answered stays a record.
   const waiting = item.state === "needs_you" && item.decision?.kind === "plan_approval" && item.decision.stepIndex === index && step.attempts?.at(-1)?.attempt === attempt;
+  // The full view of a plan that waits for you is where you decide: no side column, the risks sit beside Approve in the bar, and "Change…" is on every choice.
+  const deciding = full && waiting && plan !== undefined && !reader;
+  const changes = usePlanChangesContext();
   const own = useStepOutput(bridge, item.id, index, attempt, state === undefined ? `${index} ${attempt}` : undefined);
   const output = state ?? own;
   // A reviewer's attempt with must-fix lines (or a verdict it gave with none) leads with the verdict; its text is one closed line, open when nothing says what must be fixed.
@@ -250,7 +256,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
         {plan !== undefined && said !== undefined ? (
           <>
             <PlanHeadline said={said} agent={info.name} />
-            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} decide={waiting} afterNote={said?.notes !== undefined} />
+            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} decide={waiting} afterNote={said?.notes !== undefined} hideRisks={deciding} {...(deciding && changes !== undefined && { edit: changes.edit })} />
             <FullPlan open={textOpen} onToggle={() => setTextOpen((was) => !was)} parts={headings.length} size={text === undefined ? undefined : sizeOf(text)} minutes={said.readMinutes}>
               {output !== undefined && <StepOutput state={output} label={head} />}
             </FullPlan>
@@ -271,7 +277,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
           output !== undefined && <StepOutput state={output} label={head} />
         )}
       </article>
-      {full && (
+      {full && !deciding && (
         <aside className="ot-aside" aria-label={TEXT.about}>
           {(headings.length > 0 || plan !== undefined) && (plan !== undefined || review === undefined || textOpen) && (
             <div className="ot-group">

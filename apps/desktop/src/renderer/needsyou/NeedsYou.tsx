@@ -310,6 +310,7 @@ function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReview
           fullRef={readButton}
           onRead={() => onRead(item.id, approval.stepIndex)}
           onAnswer={onAnswer === undefined ? undefined : () => onAnswer(item.id)}
+          itemId={item.id}
           onChoose={(choice, note) => void choose(choice, note)}
         >
           {planNotes !== undefined && <NotesBlock notes={planNotes} />}
@@ -330,7 +331,7 @@ function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReview
       {decision?.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && <RowFlags item={item} decision={decision} setup={setup} />}
       {plan === undefined && notice !== undefined && <NoticeLine notice={notice} />}
       {decision?.kind === "agent_question" && decision.asks !== undefined && (
-        <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)} />
+        <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)} onAnswer={onAnswer === undefined ? undefined : () => onAnswer(item.id)} context={{ title: item.title, itemId: item.id }} />
       )}
       {decision?.kind === "nothing_changed" && (
         <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)}>

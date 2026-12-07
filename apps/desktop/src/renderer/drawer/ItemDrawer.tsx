@@ -25,7 +25,9 @@ import { ChecksTab } from "./ChecksTab.js";
 import { attemptLine, hasEnded, KIND, launchOf, outcomeLine, PRIVACY, stepAgent, stepPosition, workflowOf, whereLine } from "./describe.js";
 import { rowLine, rowMark, timeOf } from "../model.js";
 import { cardOffersStop, inTextField } from "./DecisionChoices.js";
+import { waitingPlan } from "./answer-view.js";
 import { After, NeedsYou } from "./DecisionCard.js";
+import { PlanChangesContext, usePlanChanges } from "./plan-changes.js";
 import { DiffTab, type DiffState, type DiffTabProps } from "../ui/DiffView.js";
 import { OpenInEditor } from "../ui/OpenInEditor.js";
 import { useDecisionDiff } from "./useDecisionDiff.js";
@@ -166,6 +168,8 @@ export interface Expanded {
   readonly wide: boolean;
   /** ⤡, Escape and ← back: the list again, with the drawer on the same item and tab. */
   readonly onCollapse: () => void;
+  /** Where ⤡ and Escape lead when that is not the drawer (a view opened from the Needs you page): the button's accessible name says so. */
+  readonly collapseLabel?: string | undefined;
   /** Set while one step's document is shown in place of the tabs. */
   readonly reader?: { readonly stepIndex: number } | undefined;
   /** "All of this item": leaves the reader for the tabs. */
@@ -174,8 +178,8 @@ export interface Expanded {
   readonly answer?: number | undefined;
 }
 
-/** Where "Answer N →" scrolls to: the questions. The first one that exists on the page wins. */
-const ANSWER_ANCHORS = "[data-needs-answer], .plan-choices";
+/** Where "Answer N →" goes, in this order: the plan's questions, or the reply box of the agent's question (it takes focus). */
+const ANSWER_ANCHORS = ["[data-needs-answer]", ".question-card textarea"] as const;
 
 export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckAgain, onOpenAgent, request, onExpand, onRead, onStartFrom, expanded }: ItemDrawerProps) {
   const { item, usage, error, refresh } = useItem(bridge, itemId);
@@ -274,7 +278,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     () => () => {
       if (document.activeElement !== null && document.activeElement !== document.body) return;
       const target = opener.current;
-      if (target instanceof HTMLElement && target.isConnected) target.focus();
+      // The page itself is no opener: a list that was replaced by the full view left the focus there.
+      if (target instanceof HTMLElement && target !== document.body && target.isConnected) target.focus();
       else itemElement(currentId.current)?.focus();
     },
     [],
@@ -476,9 +481,11 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     if (answerAsked === 0 || page === null || !full) return;
     setTab("Output");
     const scroll = () => {
-      const target = page.querySelector(ANSWER_ANCHORS);
-      target?.scrollIntoView?.({ block: "start" });
-      return target !== null;
+      const target = ANSWER_ANCHORS.map((anchor) => page.querySelector<HTMLElement>(anchor)).find((found) => found !== null);
+      if (target === undefined || target === null) return false;
+      target.scrollIntoView?.({ block: "start" });
+      if (target instanceof HTMLTextAreaElement) target.focus({ preventScroll: true });
+      return true;
     };
     if (scroll()) return;
     const watcher = new MutationObserver(() => {
@@ -491,6 +498,9 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
       watcher.disconnect();
     };
   }, [answerAsked, full]);
+  // The full view decides in one place: "Change…" on the choices of the Output tab and "Change the plan…" of the bar are one set of changes.
+  const waiting = item === undefined ? undefined : waitingPlan(item);
+  const changes = usePlanChanges(waiting, busy, item?.title, item?.decision?.id, drawer);
   // A question that waits: the card above the tabs.
   const showNeedsYou = () => document.querySelector(".needs-you")?.scrollIntoView?.({ block: "start" });
   // Whether the Log tab's picked step runs now; until the tab reports it, whether any agent step does.
@@ -564,7 +574,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
         )}
       </div>
       {item && <FinishButton item={item} setup={setup} busy={busy} onFinish={finishWith(item)} onAcceptChanges={acceptChanges(item)} onAskDiscard={() => setDiscardAsks((count) => count + 1)} />}
-      <Button variant="secondary" className="ex-collapse" aria-label={TEXT.collapse} title={TEXT.collapseTip} onClick={expanded.onCollapse}>
+      <Button variant="secondary" className="ex-collapse" aria-label={expanded.collapseLabel ?? TEXT.collapse} title={TEXT.collapseTip} onClick={expanded.onCollapse}>
         <CollapseIcon />
         <kbd>Esc</kbd>
       </Button>
@@ -596,6 +606,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   );
 
   return (
+    <PlanChangesContext.Provider value={full && waiting !== undefined ? changes : undefined}>
     <section
       className={full ? "expanded" : "drawer"}
       role={full ? "main" : "complementary"}
@@ -759,6 +770,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
       {editingSetup !== undefined && checkedRepo !== undefined && <RepoDialog bridge={bridge} repo={checkedRepo} focusSetup={editingSetup === "setup"} onClose={() => setEditingSetup(undefined)} />}
       {mcpRepo !== undefined && <RepoDialog bridge={bridge} repo={mcpRepo} focusMcp onClose={() => setEditingMcpOf(undefined)} />}
     </section>
+    </PlanChangesContext.Provider>
   );
 }
 

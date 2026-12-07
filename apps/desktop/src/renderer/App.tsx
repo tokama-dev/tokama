@@ -169,9 +169,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     if (focusBack === undefined) return;
     // Focus the engineer put elsewhere stays; an item shown again ends the wait.
     if (selectedItemId !== undefined || (document.activeElement !== null && document.activeElement !== document.body)) return setFocusBack(undefined);
-    const element = itemElement(focusBack);
-    if (element === undefined) return;
-    element.focus();
+    // One try, on the render that brings the list back: an item that is not on the page (answered, filtered) must not take focus when it shows up later.
+    itemElement(focusBack)?.focus();
     setFocusBack(undefined);
   });
   // A row's request is for one showing of the drawer: leaving the work views drops it, so the drawer does not repeat it on return.
@@ -759,11 +758,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           itemId={selectedItemId}
           setup={setup}
           diffAsked={diffAsked}
-          onClose={() => {
-            // The list may have been rebuilt since the row was clicked (the full view replaces it): the row now shown takes the focus.
-            setFocusBack(selectedItemId);
-            selectItem(undefined);
-          }}
+          // The drawer returns the focus itself: to the control that opened it, or to the item's row or card.
+          onClose={() => selectItem(undefined)}
           onCheckAgain={() => refreshSetup(true)}
           onOpenAgent={openAgent}
           request={rowRequest?.itemId === selectedItemId ? rowRequest : undefined}
@@ -781,6 +777,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
                   reader: expanded?.reader,
                   answer: expanded?.answer,
                   onCollapse: closeReader,
+                  // From the Needs you page there is no drawer to go back to: the name says where Escape leads.
+                  ...((expanded?.direct === true || expanded?.reader?.from === "page") && { collapseLabel: `Close full view · back to ${backTo}` }),
                   onShowAll: () => setExpanded((current) => current && { itemId: current.itemId, page: current.page, ...(current.direct === true && { direct: true as const }) }),
                 }
               : undefined

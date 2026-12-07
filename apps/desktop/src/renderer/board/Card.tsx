@@ -22,24 +22,29 @@ export interface CardProps {
   readonly onSelect: (itemId: string) => void;
   /** For an ended card's day or clock time. */
   readonly now: number;
-  /** "Answer N →" on a card with open questions: the full view with the questions. Without it the card has no such button. */
-  readonly onAnswer?: ((itemId: string) => void) | undefined;
+  /**
+   * A card that waits for you opens the item's full view (with the questions for "Answer N →") in place of the drawer.
+   * Without it the card selects, and has no such button.
+   */
+  readonly onOpenFull?: ((itemId: string, answer?: boolean) => void) | undefined;
 }
 
-export function Card({ item, agents, selected, onSelect, now, onAnswer }: CardProps) {
-  const questions = onAnswer === undefined ? 0 : openQuestions(item);
-  const card = <CardButton item={item} agents={agents} selected={selected} onSelect={onSelect} now={now} />;
-  if (questions === 0 || onAnswer === undefined) return card;
-  // A button cannot sit inside the card's button: the two are siblings, the answer button over the card's foot.
+export function Card({ item, agents, selected, onSelect, now, onOpenFull }: CardProps) {
+  const questions = onOpenFull === undefined ? 0 : openQuestions(item);
+  const open = (itemId: string): void => (item.state === "needs_you" && onOpenFull !== undefined ? onOpenFull(itemId) : onSelect(itemId));
+  const card = <CardButton item={item} agents={agents} selected={selected} onSelect={open} now={now} />;
+  if (onOpenFull === undefined) return card;
+  // A button cannot sit inside the card's button: the two are siblings, the answer button over the card's foot. The wrapper is
+  // always there, so the button showing later never remounts the card (a focused card keeps its focus).
   return (
     <div className="card-wrap">
       {card}
-      <AnswerButton size="sm" className="card-answer" count={questions} context={item.title} onClick={() => onAnswer(item.id)} />
+      {questions > 0 && <AnswerButton size="sm" className="card-answer" count={questions} context={item.title} itemId={item.id} onClick={() => onOpenFull(item.id, true)} />}
     </div>
   );
 }
 
-function CardButton({ item, agents, selected, onSelect, now }: Omit<CardProps, "onAnswer">) {
+function CardButton({ item, agents, selected, onSelect, now }: Omit<CardProps, "onOpenFull">) {
   const status = cardStatus(item, now);
   const agent = rowAgent(item, agents);
   // Until a Merge, a pull request or a discard has ended it, a done card and a failed card say what

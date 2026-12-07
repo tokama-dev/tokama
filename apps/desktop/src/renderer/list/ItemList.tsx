@@ -290,7 +290,7 @@ function Row({ item, kept, setup, now, selected, onSelect, onOpenFull, onFinish,
         )}
         <RowTime item={item} now={now} kept={kept} />
       </Button>
-      {questions > 0 && <AnswerButton size="sm" className="pl-answer" count={questions} context={item.title} onClick={() => onOpenFull?.(item.id, true)} />}
+      {questions > 0 && <AnswerButton size="sm" className="pl-answer" count={questions} context={item.title} itemId={item.id} onClick={() => onOpenFull?.(item.id, true)} />}
       {info !== undefined && <AgentBadge info={info} stepName={line?.stepName} since={line?.since} className="pl-badge" onOpen={onOpenAgent} />}
       {kept && onDiscard !== undefined && (
         <Button variant="secondary" size="sm" className="pl-discard" aria-label={TEXT.discardItem(item.title)} onClick={() => onDiscard(item.id)}>

@@ -4,6 +4,7 @@
 // (the question, the suggestions) is rendered as React text only.
 import type { Decision, StepRecord } from "@tokama/core";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { AnswerButton } from "../ui/AnswerButton.js";
 import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
 import { MAX_NOTE_CHARS } from "./DecisionChoices.js";
@@ -33,9 +34,13 @@ export interface QuestionCardProps {
   readonly primary?: boolean;
   /** What goes between the question and the reply box: for an attempt that changed nothing, the agent's own words. */
   readonly children?: ReactNode;
+  /** "Answer 1 →" on a card that is not the place to answer: opens the full view, where the reply box takes focus. Without it there is no such button. */
+  readonly onAnswer?: (() => void) | undefined;
+  /** Names the item in the accessible name of "Answer 1 →", and keeps its pulse to the item's first arrival. */
+  readonly context?: { readonly title: string; readonly itemId: string } | undefined;
 }
 
-export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, compact = false, primary = true, children }: QuestionCardProps) {
+export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, compact = false, primary = true, children, onAnswer, context }: QuestionCardProps) {
   const view = questionView(decision, step, agent);
   const [reply, setReply] = useState("");
   // Typed by the engineer: a suggestion is then added to the text instead of replacing it.
@@ -72,6 +77,11 @@ export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, co
       )}
       {!compact && view.question !== "" && <p className="question-text">{view.question}</p>}
       {children}
+      {onAnswer !== undefined && (
+        <div className="choices">
+          <AnswerButton count={1} {...(context !== undefined && { context: context.title, itemId: context.itemId })} onClick={onAnswer} />
+        </div>
+      )}
       {view.options.length > 0 && (
         <div className="question-options" role="group" aria-label={TEXT.suggested(view.options.length)}>
           <p className="rc-label">{TEXT.suggested(view.options.length)}</p>
@@ -128,7 +138,7 @@ export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, co
           <p className="question-then muted">{view.then}</p>
           <p className="question-then muted">{view.attempts}</p>
           <div className="choices">
-            <Button variant={primary ? "primary" : "secondary"} type="submit" disabled={busy || empty} aria-label={view.send}>
+            <Button variant={primary && onAnswer === undefined ? "primary" : "secondary"} type="submit" disabled={busy || empty} aria-label={view.send}>
               {view.send}
             </Button>
             {canEnd && (

@@ -429,7 +429,7 @@ describe("the Needs you page", () => {
           // The bar leads with the same button, and the Output tab was scrolled to the choices.
           expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 2→");
           expect(scrolled).toHaveBeenCalled();
-          expect((scrolled.mock.contexts as Element[]).some((el) => el.classList.contains("plan-choices"))).toBe(true);
+          expect((scrolled.mock.contexts as Element[]).some((el) => el.hasAttribute("data-needs-answer"))).toBe(true);
         } finally {
           Element.prototype.scrollIntoView = original;
         }
@@ -446,7 +446,7 @@ describe("the Needs you page", () => {
           scrolled.mockClear();
           await click($(".ex-decision .answer-btn"));
           await wait(20);
-          expect((scrolled.mock.contexts as Element[]).some((el) => el.classList.contains("plan-choices"))).toBe(true);
+          expect((scrolled.mock.contexts as Element[]).some((el) => el.hasAttribute("data-needs-answer"))).toBe(true);
         } finally {
           Element.prototype.scrollIntoView = original;
         }

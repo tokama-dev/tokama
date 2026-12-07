@@ -106,25 +106,43 @@ describe("Card line", () => {
           },
         ],
       });
-    const drawn = (item: ItemRecord, onAnswer: ((id: string) => void) | undefined) => act(() => root.render(<Card item={item} agents={[]} selected={false} onSelect={() => undefined} onAnswer={onAnswer} now={60_000} />));
+    const drawn = (item: ItemRecord, onOpenFull: ((id: string, answer?: boolean) => void) | undefined, onSelect: (id: string) => void = () => undefined) =>
+      act(() => root.render(<Card item={item} agents={[]} selected={false} onSelect={onSelect} onOpenFull={onOpenFull} now={60_000} />));
 
     it("sits beside the card's button, not inside it, and opens the questions", () => {
-      const onAnswer = vi.fn();
-      drawn(waiting(2), onAnswer);
+      const onOpenFull = vi.fn();
+      drawn(waiting(2), onOpenFull);
       const button = container.querySelector<HTMLElement>(".card-wrap > .answer-btn")!;
       expect(button.textContent).toBe("Answer 2→");
       expect(container.querySelector(".card .answer-btn")).toBeNull();
       expect(button.getAttribute("data-ring")).toBe("once");
       act(() => button.click());
-      expect(onAnswer).toHaveBeenCalledExactlyOnceWith("item_1");
+      expect(onOpenFull).toHaveBeenCalledExactlyOnceWith("item_1", true);
     });
 
-    it("leaves a card with no open question as it was: the card's button alone", () => {
+    it("a card that waits for you opens the full view; any other card selects", () => {
+      const onOpenFull = vi.fn();
+      const onSelect = vi.fn();
+      drawn(waiting(0), onOpenFull, onSelect);
+      act(() => container.querySelector<HTMLElement>(".card")!.click());
+      expect(onOpenFull).toHaveBeenCalledExactlyOnceWith("item_1");
+      expect(onSelect).not.toHaveBeenCalled();
+      drawn(done({}), onOpenFull, onSelect);
+      act(() => container.querySelector<HTMLElement>(".card")!.click());
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith("item_1");
+      expect(onOpenFull).toHaveBeenCalledOnce();
+    });
+
+    it("a card with no open question has no button, and the button showing later keeps the card's element", () => {
       drawn(waiting(0), vi.fn());
-      expect(container.querySelector(".card-wrap")).toBeNull();
-      expect(container.firstElementChild?.classList.contains("card")).toBe(true);
+      expect(container.querySelector(".answer-btn")).toBeNull();
+      const before = container.querySelector(".card");
+      drawn(waiting(2), vi.fn());
+      expect(container.querySelector(".answer-btn")).not.toBeNull();
+      expect(container.querySelector(".card")).toBe(before);
       drawn(waiting(2), undefined);
       expect(container.querySelector(".answer-btn")).toBeNull();
+      expect(container.querySelector(".card-wrap")).toBeNull();
     });
   });
 

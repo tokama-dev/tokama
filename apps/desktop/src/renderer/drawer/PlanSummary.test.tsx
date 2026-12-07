@@ -125,7 +125,7 @@ describe("PlanCard", () => {
   it("with nothing unsure it says only the one line; with no confident choice there is no line", async () => {
     await show({ plan: { ...PLAN, choices: PLAN.choices.filter((c) => c.unsure !== true).slice(0, 3), moreChoices: 0 } });
     expect($(".plan-more-line")?.textContent).toBe("3 choices, all confidentshow");
-    expect($$(".plan-part").map((part) => part.querySelector(".plan-label span")?.textContent ?? part.getAttribute("aria-label"))).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+    expect($$(".plan-part").map((part) => part.querySelector(".plan-label span")?.textContent ?? part.getAttribute("aria-label"))).toEqual(["Choices made for you", "Reach"]);
     await show({ plan: { ...PLAN, choices: [{ open: "Refresh", picked: "hourly", unsure: true }], moreChoices: 0 } });
     expect($(".plan-more-line")).toBeNull();
     expect(text(".plan-choices .plan-count")).toBe("· 1");

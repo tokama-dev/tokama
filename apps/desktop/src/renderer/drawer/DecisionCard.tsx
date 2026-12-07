@@ -20,6 +20,7 @@ import { Row } from "./ResultCard.js";
 import { notesView } from "./result-view.js";
 import { PlanCard, PlanFallback, RisksBox } from "./PlanSummary.js";
 import { NothingChangedWords } from "./NothingChangedWords.js";
+import { PlanChangeForm, usePlanChangesContext } from "./plan-changes.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { SaidLine } from "./SaidBlock.js";
 import { SetupFailedFacts } from "./SetupFailedFacts.js";
@@ -101,6 +102,8 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   // headline nor lists the risks: they sit in a box beside Approve.
   const barPlan = full && decision?.kind === "plan_approval" && decision.hasDiff !== true ? leadingPlan(asking) : undefined;
   const questions = full && barPlan !== undefined && onAnswer !== undefined ? openQuestions(item) : 0;
+  // The choices changed in the document (the Output tab) are sent from this bar.
+  const changes = usePlanChangesContext();
   const planWarning = !full ? undefined : planLines.some((line) => line.word === "not kept") ? ({ status: "warning", text: TEXT.plannerNotKept } as const) : planLines.some((line) => line.word === "did not answer") ? ({ status: "pending", text: TEXT.plannerSilent } as const) : undefined;
   return (
     <section className={full ? "needs-you ex-decision" : "needs-you"} aria-label={TEXT.needsYou}>
@@ -195,17 +198,22 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                 decision.kind === "plan_approval" &&
                 decision.proposes !== "no_change" &&
                 (full ? <FlagsLine change={item.change} label={TEXT.flags} onSelect={onShowFlag} /> : <FlagsBlock change={item.change} selected={selectedFlag} onSelect={(kind) => onShowFlag(kind, true)} />)}
-              <DecisionChoices
-                key={decision.id}
-                decision={decision}
-                busy={busy}
-                agent={agent}
-                run={nextRunLine(step)}
-                primary={questions === 0}
-                lead={questions > 0 && onAnswer !== undefined ? <AnswerButton count={questions} onClick={onAnswer} /> : undefined}
-                risks={barPlan === undefined ? undefined : <RisksBox view={planView(barPlan, undefined)} agent={agent} />}
-                onChoose={(choice, note) => onChoose(decision, choice, note)}
-              />
+              {barPlan !== undefined && changes?.changing === true ? (
+                <PlanChangeForm key={decision.id} changes={changes} agent={agent ?? "The agent"} decision={decision} busy={busy} run={nextRunLine(step)} context={item.title} onChoose={(choice, note) => onChoose(decision, choice, note)} />
+              ) : (
+                <DecisionChoices
+                  key={decision.id}
+                  decision={decision}
+                  busy={busy}
+                  agent={agent}
+                  run={nextRunLine(step)}
+                  primary={questions === 0}
+                  lead={questions > 0 && onAnswer !== undefined ? <AnswerButton count={questions} itemId={item.id} onClick={onAnswer} /> : undefined}
+                  risks={barPlan === undefined ? undefined : <RisksBox view={planView(barPlan, undefined)} agent={agent} />}
+                  {...(barPlan !== undefined && changes !== undefined && { onRequestChanges: changes.openForm })}
+                  onChoose={(choice, note) => onChoose(decision, choice, note)}
+                />
+              )}
             </>
           )}
         </>
