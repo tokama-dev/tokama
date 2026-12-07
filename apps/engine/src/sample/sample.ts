@@ -46,6 +46,7 @@ import {
   type WorkflowRef,
   type TimerHandle,
   type Setup,
+  blockedMessage,
   summarizeOutput,
   withoutHeadlineBlock,
 } from "@tokama/core";
@@ -307,6 +308,15 @@ export class SampleEngine {
     }
     const inputs = checkStartInputs(workflow.inputs ?? [], command.inputs);
     if (!inputs.ok) return err({ code: "invalid_request", message: inputs.error });
+    // A connection set to Local AI only that a cloud step carries: the start is refused with the real sentence.
+    for (const line of workflow.connectionLines ?? []) {
+      if (line.blocked === undefined) continue;
+      const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const stepName = workflow.steps.find((step) => slug(step.name) === line.blocked?.stepId)?.name ?? line.blocked.stepId;
+      const connectionName = this.setup.connections.find((connection) => connection.id === line.connectionId)?.name ?? line.connectionId;
+      const provider = { cliId: line.cliId, cliName: line.cliId === "codex-cli" ? "Codex CLI" : "Claude Code", name: line.provider, routed: line.routed === true };
+      return err({ code: "invalid_request", message: blockedMessage({ connectionId: line.connectionId, stepId: line.blocked.stepId, provider }, connectionName, stepName) });
+    }
     if (command.options?.commitByItself === true && workflow.start.commitByItself !== true) {
       return err({ code: "invalid_request", message: `${workflow.name} has no commit question to skip: its last step does not wait for you.` });
     }

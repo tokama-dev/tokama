@@ -55,9 +55,13 @@ describe("connectionPairs", () => {
       expect(connectionPairs(steps, by({ read: undefined, plan: undefined, "write-up": undefined }))).toEqual([]);
     });
 
-    it("does not reach a connection of a later step, and follows what an earlier step sees", () => {
-      const later = [step("first", [], []), step("second", ["logs"], [])];
-      expect(connectionPairs(later, by({ first: withNotes, second: undefined }))).toEqual([]);
+    it("also reaches a connection of a later step: a retry after Request changes runs a step again with a note written after a later one", () => {
+      const later = [step("build", [], []), step("investigate", ["logs"], []), step("review", [], ["build", "investigate"])];
+      const pairs = connectionPairs(later, by({ build: withNotes, investigate: undefined, review: withNotes }));
+      expect(pairs.map((pair) => [pair.connectionId, pair.stepIds])).toEqual([["logs", ["build", "review"]]]);
+    });
+
+    it("follows what a step sees", () => {
       const chain = [step("a", ["logs"], []), step("b", [], ["a"]), step("c", [], [])];
       expect(connectionPairs(chain, by({ c: withNotes })).map((pair) => pair.stepIds)).toEqual([["c"]]);
     });

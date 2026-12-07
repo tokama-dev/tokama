@@ -545,6 +545,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const commandTimeoutMs = deps.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
   const live = new Map<ItemId, Live>();
   const refLedger = createRefLedger(git);
+  /** Which AI service each step of the workflow sends to; undefined for a local agent or one that cannot run. Declared first: a call that recovery restarts reaches it before the rest of this function has run. */
+  const providerFor = (repo: Repo | undefined, workflow: WorkflowRecord): ProviderOf => stepProviders(workflow, (step) => deps.agent(repo, step.agentId, workflow), deps.provider);
   /** The branches and tags an item's latest attempt started from, in its own repo and in each repo it reads (`repoId`); only that attempt is judged by it. */
   const refWatches = new Map<ItemId, { readonly stepId: StepId; readonly attempt: number; readonly watches: ReadonlyArray<{ readonly repoId?: RepoId; readonly watch: RefWatch }> }>();
   const finisher = createFinisher({
@@ -3040,9 +3042,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (item.outcome !== undefined) return failure("invalid_state", `Item ${itemId} has ended.`);
     return ok(item);
   };
-
-  /** Which AI service each step of the workflow sends to; undefined for a local agent or one that cannot run. */
-  const providerFor = (repo: Repo | undefined, workflow: WorkflowRecord): ProviderOf => stepProviders(workflow, (step) => deps.agent(repo, step.agentId, workflow), deps.provider);
 
   /** Keeps, on each connection, the AI services a started workflow sends its results to. Only information: a failure is logged. */
   const recordPairs = async (repo: Repo | undefined, workflow: WorkflowRecord): Promise<void> => {

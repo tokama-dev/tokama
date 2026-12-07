@@ -100,7 +100,7 @@ describe("fake engine mode", () => {
       "Azure · prod",
       "Grafana · prod",
     ]);
-    expect(setup.workflows.length).toBe(7);
+    expect(setup.workflows.length).toBe(8);
 
     // Every workflow step names a known agent, or none for checks run by Tokama.
     const agentIds = new Set(setup.agents.map((agent) => agent.id));
@@ -118,6 +118,7 @@ describe("fake engine mode", () => {
       "builtin/review-only/eye/slate",
       "builtin/ask/circle-question/sand",
       "builtin/investigate-incident/magnifying-glass/clay",
+      "builtin/orders-slow-path/magnifying-glass/teal",
     ]);
     const emergency = setup.workflows.find((workflow) => workflow.id === "builtin/emergency-investigator");
     expect(emergency?.steps.map((step) => `${step.name}/${step.stage}/${step.agentId ?? "-"}/${step.data}`)).toEqual([
@@ -126,6 +127,28 @@ describe("fake engine mode", () => {
       "Find the cause/working/local-investigator/none",
       "Propose a fix/review/architect/summary-after-approval",
     ]);
+  });
+
+  it("has a workflow whose cloud steps name the sample connections: one line for a first send, one blocked by the Local AI only switch, and the start is refused", async () => {
+    const { client, next } = await sampleEngine();
+    const reply = await client.query({ type: "setup" });
+    if (!reply.ok) throw new Error(reply.error.message);
+    const workflow = reply.data.workflows.find((candidate) => candidate.id === "builtin/orders-slow-path");
+    const clouds = new Set(reply.data.agents.filter((agent) => agent.runsOn === "cloud").map((agent) => agent.id));
+    expect(workflow?.steps.every((step) => step.agentId !== undefined && clouds.has(step.agentId) && (step.uses ?? []).length > 0)).toBe(true);
+    expect(workflow?.connectionLines).toEqual([
+      { connectionId: "app-insights-prod", cliId: "claude-code", provider: "Anthropic", firstTime: true, stepIds: ["query-logs"] },
+      { connectionId: "postgres-prod", cliId: "claude-code", provider: "Anthropic", firstTime: true, stepIds: ["check-orders"], blocked: { reason: "local_ai_only", stepId: "check-orders" } },
+    ]);
+    // The connection behind the blocked line is the one with the switch on.
+    expect(reply.data.connections.find((connection) => connection.id === "postgres-prod")?.localAiOnly).toBe(true);
+    expect(await client.command({ type: "start_item", workflowId: "builtin/orders-slow-path", repoIds: [], text: "Orders are slow" })).toMatchObject({
+      ok: false,
+      error: { code: "invalid_request", message: "'Postgres · Northwind prod' is set to Local AI only, and the step 'Check orders' runs on Claude Code. Give the step a local agent, or turn the switch off in Settings › Connections." },
+    });
+    // No item was made.
+    expect(await client.command({ type: "start_item", workflowId: "builtin/emergency-investigator", repoIds: [], text: "5xx on /cart" })).toMatchObject({ ok: true });
+    expect(await next()).toMatchObject({ seq: 0, item: { workflowId: "builtin/emergency-investigator" } });
   });
 
   it("has items in every stage, of both kinds and privacy modes, and one that needs a decision", async () => {
