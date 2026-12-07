@@ -595,9 +595,27 @@ export const drawer = (page: Page): Locator => page.locator(".drawer");
  * leaves before the list moves, and no tooltip is left open when this returns.
  */
 export async function openRow(page: Page, title: string): Promise<void> {
-  await row(page, title).click();
+  const target = row(page, title);
+  const waiting = (await target.getAttribute("data-state")) === "needs_you";
+  await target.click();
+  if (waiting) {
+    // A row that waits for you opens the full view, not the drawer. The drawer is what this opens: closing the full view brings it back on the item.
+    const full = page.locator(".expanded");
+    await full.getByRole("heading", { name: title, level: 1 }).waitFor();
+    await full.getByRole("button", { name: /^Close full view/ }).click();
+  }
   await page.mouse.move(0, 0);
   await drawer(page).getByRole("heading", { name: title }).waitFor();
+  await page.locator('[role="tooltip"]').waitFor({ state: "detached" });
+}
+/**
+ * Opens the item in the full view by a click on its row (a row that waits for you), and takes the pointer off the list.
+ * No drawer comes before the view.
+ */
+export async function openFullRow(page: Page, title: string): Promise<void> {
+  await row(page, title).click();
+  await page.mouse.move(0, 0);
+  await page.locator(".expanded").getByRole("heading", { name: title, level: 1 }).waitFor();
   await page.locator('[role="tooltip"]').waitFor({ state: "detached" });
 }
 /**

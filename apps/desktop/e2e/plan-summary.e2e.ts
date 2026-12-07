@@ -14,6 +14,8 @@ const planRow = (page: Page, title: string): Locator => page.locator(".nr-row", 
 /** Nothing in the element scrolls sideways or passes its right edge. */
 const fits = (el: Locator) => el.evaluate((node) => node.scrollWidth <= node.clientWidth + 1 && [...node.querySelectorAll("*")].every((child) => child.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1));
 // textContent: the labels are drawn in capitals by CSS, which innerText would return.
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+const buttonTexts = async (card: Locator) => (await card.locator(".choices .btn").allInnerTexts()).map(squash);
 const names = (card: Locator) => card.locator(".plan-part .plan-label > span:first-child").allTextContents();
 
 flow("a plan's card leads with the choices made for you, the reach and the risks; the second plan marks the row that changed", async ({ page, resize, screenshot }) => {
@@ -23,7 +25,8 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   await row.locator(".plan-card").waitFor();
   // Order: the one line, choices, reach, risks, then the buttons; no cut preview.
   expect(await row.locator(".plan-headline").innerText()).toBe("Reserve stock at checkout and release it when an order is cancelled: 6 files, one reversible migration.");
-  expect(await names(row)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+  // The risks are not a part of the card: they are in a box beside Approve.
+  expect(await names(row)).toEqual(["Choices made for you", "Reach"]);
   expect(await row.locator(".nr-preview").count()).toBe(0);
   expect(await row.locator(".plan-choices .plan-count").innerText()).toBe("· 4");
   // The agent was unsure about one choice: it comes first, with the word.
@@ -41,15 +44,22 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
     "inventory-service POST /reservations ↗ · called by orders-api when an order is placed",
     "none · the call uses the existing service token",
   ]);
-  expect(await row.locator(".plan-risk-list li").allInnerTexts()).toEqual(["!\nThe reserve call adds a network hop to checkout.", "!\nThe migration adds a table; DROP TABLE undoes it."]);
-  expect(await row.locator(".choices .btn").allInnerTexts()).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
+  expect(await row.locator(".risks-box").getAttribute("aria-label")).toBe("By approving you accept");
+  expect(await row.locator(".risks-box-title").innerText()).toBe("By approving you accept · 2");
+  expect(await row.locator(".risks-box li").allInnerTexts()).toEqual(["!\nThe reserve call adds a network hop to checkout.", "!\nThe migration adds a table; DROP TABLE undoes it."]);
+  // The agent was unsure about one choice: "Answer 1 →" leads and is the filled button; Approve ends the row beside the box.
+  expect(await buttonTexts(row)).toEqual(["Answer 1 →", "Change the plan…", "Stop", "Approve and start Build", "Full plan →"]);
+  expect((await row.locator(".choices .btn-primary").allInnerTexts()).map(squash)).toEqual(["Answer 1 →"]);
+  expect(await row.locator(".choices-approve > *").evaluateAll((nodes) => nodes.map((node) => node.className.split(" ")[0]))).toEqual(["risks-box", "btn"]);
   await screenshot("40-plan-card-needs-you");
 
-  // The same card in the drawer.
-  await row.locator(".nr-title").click();
+  // The same card in the drawer, which the work list opens (through the full view, for a row that waits for you).
+  await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: "Board", exact: true }).click();
+  await segment(page, "Needs you").click();
+  await openRow(page, PLAN);
   const card = drawer(page).locator(".plan-card");
   await card.waitFor();
-  expect(await names(card)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+  expect(await names(card)).toEqual(["Choices made for you", "Reach"]);
   await screenshot("41-plan-card-drawer");
   // 760 and 900 wide: nothing passes the card's edge.
   for (const width of [900, 760]) {
@@ -89,7 +99,7 @@ flow("Change… on two rows composes one note, shows it exactly, and sends it wi
 
   // Undo all: the card is back with its buttons and nothing typed.
   await row.getByRole("button", { name: "Undo all" }).click();
-  expect(await row.locator(".choices .btn").allInnerTexts()).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
+  expect(await buttonTexts(row)).toEqual(["Answer 1 →", "Change the plan…", "Stop", "Approve and start Build", "Full plan →"]);
   expect(await row.locator(".plan-edit").count()).toBe(0);
 
   // Again, and send: the item plans again with that note.
@@ -111,7 +121,9 @@ flow("a plan whose agent wrote no lines keeps today's card with one grey line, a
   // The row is below the others: bring it into the picture.
   await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await screenshot("43-plan-no-lines-row");
-  await row.locator(".nr-title").click();
+  await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: "Board", exact: true }).click();
+  await segment(page, "Needs you").click();
+  await openRow(page, NO_LINES);
   const card = drawer(page).locator(".needs-you");
   await expect.poll(() => card.locator(".plan-fallback").innerText()).toContain("not listed by Architect");
   await screenshot("43-plan-no-lines-drawer");

@@ -155,7 +155,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   // behind Insights, About and Settings and is there again on return.
   // `reader` shows one step's document instead of the tabs; `from` is where closing it returns to:
   // the drawer on the item, or the Needs you list.
-  // `direct` is set when a card or row opened the view with no drawer before it: closing it returns to the list, not to a drawer.
+  // `direct` is set when a card on the Needs you page opened the view: that page has no drawer, so closing it returns to the list.
+  // A work list row that waits for you opens the view too, and closing it brings the drawer back on the same item, as from ⤢.
   // `answer` is "Answer N →": each ask has a new number, and the view brings the questions into view.
   const [expanded, setExpanded] = useState<
     { readonly itemId: string; readonly page: "board" | "needs-you"; readonly direct?: true; readonly answer?: number; readonly reader?: { readonly stepIndex: number; readonly from: "drawer" | "page" } } | undefined
@@ -194,7 +195,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   const openFull = (itemId: string, answer = false) => {
     selectItem(itemId);
     void bridge.countUsage("expand_view").catch(() => undefined);
-    setExpanded({ itemId, page: page === "needs-you" ? "needs-you" : "board", direct: true, ...(answer && { answer: ++requests.current }) });
+    setExpanded({ itemId, page: page === "needs-you" ? "needs-you" : "board", ...(page === "needs-you" && { direct: true as const }), ...(answer && { answer: ++requests.current }) });
   };
   const closeReader = () => {
     const reader = expanded?.reader;
@@ -203,7 +204,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
       setReturnToRead(items.find((item) => item.id === expanded?.itemId)?.state === "needs_you" ? expanded?.itemId : undefined);
       setSelectedItemId(undefined);
     } else if (expanded?.direct === true) {
-      // No drawer came before the view, so none follows it; focus goes back to the item's row or card once the list is back.
+      // The Needs you page has no drawer; focus goes back to the item's title once the list is back.
       setFocusBack(expanded.itemId);
       setSelectedItemId(undefined);
     }
@@ -758,7 +759,11 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           itemId={selectedItemId}
           setup={setup}
           diffAsked={diffAsked}
-          onClose={() => selectItem(undefined)}
+          onClose={() => {
+            // The list may have been rebuilt since the row was clicked (the full view replaces it): the row now shown takes the focus.
+            setFocusBack(selectedItemId);
+            selectItem(undefined);
+          }}
           onCheckAgain={() => refreshSetup(true)}
           onOpenAgent={openAgent}
           request={rowRequest?.itemId === selectedItemId ? rowRequest : undefined}

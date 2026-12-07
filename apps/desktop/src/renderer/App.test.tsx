@@ -211,7 +211,7 @@ describe("App shell", () => {
     expect(text(".ex-back")).toBe("← Needs you");
   });
 
-  it("opens a work list row that waits for you in the full view with no drawer step; Esc returns to the list with focus on the row", async () => {
+  it("opens a work list row that waits for you in the full view with no drawer step; Esc brings the drawer back on the item", async () => {
     const fake = fakeBridge(CONNECTED);
     await render(fake.bridge);
     const waiting = $('.pl-row[data-state="needs_you"]') as HTMLElement;
@@ -224,9 +224,9 @@ describe("App shell", () => {
     expect(fake.bridge.countUsage).toHaveBeenCalledExactlyOnceWith("expand_view");
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect($(".expanded")).toBeNull();
-    expect($(".drawer")).toBeNull();
     expect(text(".main-header h1")).toBe("All work");
-    expect((document.activeElement as HTMLElement | null)?.dataset["itemId"]).toBe((waiting as HTMLElement).dataset["itemId"]);
+    expect(text(".drawer h2")).toBe(title);
+    expect(document.activeElement).toBe($(".drawer"));
   });
 
   it("keeps the drawer for the rows that do not wait for you", async () => {
