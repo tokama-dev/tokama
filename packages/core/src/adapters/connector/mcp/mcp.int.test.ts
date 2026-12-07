@@ -77,6 +77,16 @@ describe("mcp over stdio", () => {
     expect(!listed.ok && listed.error.message).toContain("Welcome to the orders server!");
   });
 
+  it("hides a secret that a server writes on many lines, wherever the edge of the kept tail falls", { timeout: 60_000 }, async () => {
+    const key = "Zq7wPm3xKd9TrLb2VnYc5HsJ8aGf4EuO1iXe6Ny0";
+    for (const pad of [0, 7, 13, 29, 41, 53, 64, 77, 95, 121]) {
+      const listed = await connect(stdio("retry", { args: [FAKE, "retry", String(pad)], secrets: { API_KEY: new Secret(key) } })).listTools(live());
+      const message = !listed.ok ? listed.error.message : "";
+      expect(message, `pad ${pad}`).toContain("code 1");
+      for (let at = 0; at + 8 <= key.length; at++) expect(message.includes(key.slice(at, at + 8)), `pad ${pad}: ${key.slice(at, at + 8)}`).toBe(false);
+    }
+  });
+
   it("hides a secret that lies across the edge of the stderr tail: no 8-character part of it is in the reason", SLOW, async () => {
     const key = "Zq7wPm3xKd9TrLb2VnYc5HsJ8aGf4EuO1iXe6Ny0";
     const listed = await connect(stdio("edge", { secrets: { API_KEY: new Secret(key) } })).listTools(live());

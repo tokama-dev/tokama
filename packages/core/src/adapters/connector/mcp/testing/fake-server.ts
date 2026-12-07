@@ -7,6 +7,7 @@
 //   huge     answers tools/list with one line of 2 MiB
 //   garbage  prints a line that is not JSON, then speaks MCP
 //   banner-exit  prints a line that is not JSON and exits with code 4
+//   retry    logs API_KEY on 60 lines, then a last line of argv[3] dots, and exits with code 1
 //   edge     writes API_KEY to stderr across the edge of the kept tail and exits with code 5
 //   silent   reads and never answers
 //   exit     writes a line to stderr and exits with code 3
@@ -26,6 +27,12 @@ if (scenario === "garbage") {
 if (scenario === "banner-exit") {
   process.stdout.write("Welcome to the orders server!\n");
   process.exit(4);
+}
+if (scenario === "retry") {
+  // A retry loop that logs its token on every attempt; the last line's length (argv[3]) moves where the kept tail starts.
+  const token = process.env["API_KEY"] ?? "";
+  for (let attempt = 1; attempt <= 60; attempt++) process.stderr.write(`retry ${String(attempt).padStart(2, "0")}: auth failed token=${token}\n`);
+  process.stderr.write(`giving up${".".repeat(Number(process.argv[3] ?? "0"))}\n`, () => process.exit(1));
 }
 if (scenario === "edge") {
   // The value of API_KEY lies across the edge of the 2000 characters of the tail that are kept.

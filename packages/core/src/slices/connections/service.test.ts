@@ -92,6 +92,14 @@ describe("addConnection", () => {
     expect(file()).not.toContain(MARKER);
   });
 
+  it("refuses a secret value that holds a line break, and stores nothing", async () => {
+    for (const value of ["one\ntwo", "one\rtwo"]) {
+      expect(await addConnection(options, { id: "orders-db", ...stdio({ secrets: { API_KEY: value } }) })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    }
+    expect(await has("orders-db", "e-api-key")).toBe(false);
+    expect(() => file()).toThrow();
+  });
+
   it("refuses while the secret store cannot be used, and stores nothing anywhere", async () => {
     const result = await addConnection({ ...options, secrets: unusable(secrets, { check: true }) }, { id: "orders-db", ...stdio() });
     expect(result).toMatchObject({ ok: false, error: { code: "invalid_state" } });

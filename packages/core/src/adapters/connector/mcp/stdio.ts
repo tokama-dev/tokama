@@ -34,6 +34,14 @@ const NOISE_KEPT = 300;
 /** A write to a server that is not there. Compared by identity: the real reason is read from how the server ended. */
 const CLOSED = fault("exited", "The server closed its input.");
 
+/** The last STDERR_KEPT characters; when the text was cut, the partial line at its start is dropped too, so no part of a line leads the reason. */
+function keepTail(text: string): string {
+  if (text.length <= STDERR_KEPT) return text;
+  const tail = cutText(text, STDERR_KEPT, { keep: "tail" });
+  const lineBreak = tail.indexOf("\n");
+  return lineBreak < 0 ? tail : tail.slice(lineBreak);
+}
+
 /** Runs `work` while the server runs, and ends the server's process group when it returns. */
 export async function withStdio<T>(server: StdioServer, options: StdioOptions, work: (rpc: Rpc) => Promise<Result<T, ConnectorError>>): Promise<Result<T, ConnectorError>> {
   const values = Object.values(server.secrets);
@@ -46,8 +54,6 @@ export async function withStdio<T>(server: StdioServer, options: StdioOptions, w
     let found: ConnectorError | undefined;
     let stderr = "";
     let noise = "";
-    // The raw tail is longer than what is shown by the longest form of a secret, so a value at the edge of the window is whole when it is hidden.
-    const rawKept = STDERR_KEPT + Math.max(0, ...values.flatMap((secret) => [secret.reveal().length, JSON.stringify(secret.reveal()).length]));
     let worked: Promise<Result<T, ConnectorError>> | undefined;
     let outcome: Result<T, ConnectorError> | undefined;
 
@@ -115,7 +121,8 @@ export async function withStdio<T>(server: StdioServer, options: StdioOptions, w
         });
       },
       stdout: { onLine },
-      stderr: { onLine: (line) => void (stderr = cutText(`${stderr}\n${line}`, rawKept, { keep: "tail" })) },
+      // Each line is scrubbed as it arrives (a secret holds no line break), so no later cut can leave a part of a value.
+      stderr: { onLine: (line) => void (stderr = keepTail(`${stderr}\n${scrubSecrets(line, values)}`)) },
     });
     // The server is gone: whoever still waits for an answer gets the reason.
     failAll(found ?? ended(result, server, { stderr, noise }, values, options.signal));
@@ -138,8 +145,7 @@ function ended(result: RunResult, server: StdioServer, said: { stderr: string; n
   }
   if (result.timedOut) return fault("timed_out", "The server did not answer in time (20 seconds).");
   if (signal.aborted) return fault("aborted", "The test was stopped.");
-  // Hide the secrets in the whole raw tail first, then cut: a cut inside a value would leave a part no later scrub can match.
-  const tail = plain(cutText(scrubSecrets(said.stderr, secrets), STDERR_KEPT, { keep: "tail" }), 300, secrets);
+  const tail = plain(said.stderr, 300, secrets);
   const printed = plain(said.noise, 150, secrets);
   const detail = `${tail === "" ? "" : ` It said: ${tail}`}${printed === "" ? "" : ` It printed text that is not MCP: ${printed}`}`;
   if (result.exitCode !== null) return fault("exited", `The server exited with code ${result.exitCode} before it answered.${detail}`);

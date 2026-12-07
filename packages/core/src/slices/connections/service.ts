@@ -141,6 +141,8 @@ function check(input: ConnectionInput): Result<Checked, ConnectionsError> {
     if (!keys.value.has(secretName)) return invalid(`A value is given for '${cutText(secretName.replace(CONTROL, "?"), 60)}', which is not in the list of secrets.`);
     if (kind === "header" && !/^[\x20-\x7e]+$/.test(value)) return invalid(`The value of the header '${secretName}' must be plain ASCII text on one line.`);
     if (value.includes("\0")) return invalid(`The value of '${secretName}' must not hold a NUL character.`);
+    // A value on one line can be hidden line by line in what a server writes.
+    if (/[\r\n]/.test(value)) return invalid(`The value of '${secretName}' must be on one line.`);
     values.set(secretName, new Secret(value));
   }
   const extras = { ...(input.account === undefined ? {} : { account: input.account }), ...(input.localAiOnly === true ? { local_ai_only: true } : {}) };
