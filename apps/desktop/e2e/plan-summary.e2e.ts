@@ -45,7 +45,7 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   expect(await row.locator(".plan-mark").count()).toBe(1);
   expect(await row.locator(".plan-choices > .plan-more").innerText()).toBe("1 changed since the last plan · 3 as before");
   // Reach is flags: the outside service has its arrow; none lines are not drawn; the file list is folded.
-  expect((await row.locator(".plan-flag-list li").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual(["! sends data to a new service inventory-service POST /reservations ↗ · called by orders-api when an order is placed"]);
+  expect((await row.locator(".plan-flag-list li").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual(["! calls an outside service inventory-service POST /reservations ↗ · called by orders-api when an order is placed"]);
   expect(await row.locator(".plan-files > span").innerText()).toBe("6 files");
   const files = row.locator(".plan-file-list");
   expect(await files.isVisible()).toBe(false);

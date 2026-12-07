@@ -163,7 +163,7 @@ describe("PlanCard", () => {
 
   it("draws reach as flags: what is new or sensitive, never the none lines, and says what the agent left out", async () => {
     await show();
-    expect($$(".plan-flag-list li").map((li) => li.textContent)).toEqual(["!sends data to a new service api.open-meteo.com ↗ · called by the page when it runs", "Secrets: not said"]);
+    expect($$(".plan-flag-list li").map((li) => li.textContent)).toEqual(["!calls an outside service api.open-meteo.com ↗ · called by the page when it runs", "Secrets: not said"]);
     expect($(".plan-fact")).toBeNull();
     // Without a count in the line the summary is just "Files"; the list is folded.
     expect(text(".plan-files > span")).toBe("Files");

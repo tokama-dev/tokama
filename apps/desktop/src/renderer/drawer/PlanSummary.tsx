@@ -26,7 +26,8 @@ const TEXT = {
   filesName: "Files",
   files: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
   flagDeps: "new dependency",
-  flagServices: "sends data to a new service",
+  // The plan rule asks for the outside services the code will call, not for new ones: the flag does not say "new".
+  flagServices: "calls an outside service",
   flagSecrets: "touches secrets",
   flagUnsaid: (label: string) => `${label}: not said`,
   choicesNote: (agent: string) => `${agent} decided these. You did not ask for them.`,
