@@ -1,0 +1,37 @@
+name: keyring-debug
+on:
+  push:
+    branches: [feature/772-linux-secrets]
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
+      - run: gnome-keyring-daemon --version; gnome-keyring-daemon --help-all 2>&1 | head -40; dpkg -L gnome-keyring | grep -i "service\|bin" | head -20
+      - name: variants
+        shell: bash
+        run: |
+          try() {
+            name="$1"; shift
+            echo "=== $name: $*"
+            T=$(mktemp -d); mkdir -p "$T/home" "$T/run"; chmod 700 "$T/run"
+            export HOME="$T/home" XDG_DATA_HOME="$T/home/data" XDG_RUNTIME_DIR="$T/run"
+            dbus-run-session -- bash -c '
+              printf "pw\n" | timeout 20 gnome-keyring-daemon '"$*"' > "$0/gk.log" 2>&1 &
+              sleep 4
+              echo "--- daemon log"; cat "$0/gk.log"
+              echo "--- names"; dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames | grep -i "secrets\|keyring"
+              echo "--- lookup"; secret-tool lookup service x account y; echo "exit $?"
+              echo "--- store"; printf "v" | timeout 10 secret-tool store --label=t service x account y; echo "exit $?"
+              echo "--- lookup2"; secret-tool lookup service x account y; echo; echo "exit $?"
+            ' "$T" || true
+          }
+          try login-fg --foreground --login --components=secrets
+          try login --login
+          try unlock-fg --foreground --unlock --components=secrets
+          try unlock --unlock
+          try start-fg --foreground --start --components=secrets
+          try daemonize --daemonize --login
