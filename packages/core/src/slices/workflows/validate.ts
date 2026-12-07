@@ -252,20 +252,35 @@ async function buildRecord(file: WorkflowFile, ctx: ValidateContext, report: Rep
   if (needs.includes("repo") && needs.includes("repos")) report(["start", "needs"], `"needs" has both repo and repos; use repo for exactly one, repos for one or more.`);
   if (new Set(needs).size !== needs.length) report(["start", "needs"], `"needs" lists the same thing twice.`);
   const repos = file.uses?.repos;
-  if (typeof repos === "string" && !picksRepos) {
-    report(["uses", "repos"], `"repos: ${repos}" gives access to the repos picked at Start, but start.needs asks for no repo. Add repo to start.needs, or name the repos.`);
+  // No `uses.repos` means the workflow uses no repo at all, and then Start has none to pick.
+  if (repos === undefined && picksRepos) {
+    report(["start", "needs"], `"needs" asks for a repo, but the workflow has no uses.repos, so it uses no repo. Add uses.repos: read or edit, or take repo out of start.needs.`);
   }
-  const picked = picksRepos ? (typeof repos === "string" ? repos : "read") : undefined;
+  // A repo's own workflow runs only in that repo, so one that uses no repo could never start.
+  if (repos === undefined && ctx.source.kind === "repo") {
+    report(["uses"], `A repo's workflow runs in its repo, but this one has no uses.repos. Add uses.repos: read, or move the file to your personal workflows folder.`);
+  }
+  // A repo to edit is always picked at Start; only a read-only workflow may take zero or more repos.
+  if (repos === "edit" && !picksRepos) {
+    report(["uses", "repos"], `"repos: edit" gives access to the repos picked at Start, but start.needs asks for no repo. Add repo to start.needs, or name the repos.`);
+  }
+  const picked = picksRepos ? (typeof repos === "string" ? repos : "read") : repos === "read" ? "read" : undefined;
   const named = typeof repos === "object" ? Object.entries(repos).map(([repoId, access]) => ({ repoId: repoId as RepoId, access })) : [];
+  const usesNoRepo = repos === undefined;
+  /** Whether an item of this workflow may have no repo: it uses none, or its repos are optional to read. */
+  const mayHaveNoRepo = !picksRepos && (repos === undefined || repos === "read");
   if (new Set(file.finish).size !== file.finish.length) report(["finish"], `"finish" lists the same thing twice.`);
   const changesRepo = file.finish.filter((finish) => finish === "commit" || finish === "pull-request");
-  if (changesRepo.length > 0 && picked !== "edit" && !named.some((repo) => repo.access === "edit")) {
+  if (changesRepo.length > 0 && usesNoRepo) {
+    report(["finish"], `"finish: ${changesRepo.join(", ")}" commits to a repo, but this workflow uses no repo. A workflow with no repo finishes with findings, document or outside-changes.`);
+  } else if (changesRepo.length > 0 && picked !== "edit" && !named.some((repo) => repo.access === "edit")) {
     report(["finish"], `"finish: ${changesRepo.join(", ")}" needs a repo with edit access, but uses.repos gives none.`);
   }
 
   if (file.setup !== undefined) {
     const problem = commandProblem(file.setup);
     if (problem) report(["setup"], `The setup command ${problem}.`);
+    else if (usesNoRepo) report(["setup"], `"setup" runs in a repo's worktree, but this workflow uses no repo, so it would never run.`);
   }
 
   let budget: WorkflowRecord["budget"];
@@ -289,6 +304,9 @@ async function buildRecord(file: WorkflowFile, ctx: ValidateContext, report: Rep
     indexOf,
     backTargets,
     workflowConnections: new Map(Object.entries(file.uses?.connections ?? {})),
+    usesNoRepo,
+    mayHaveNoRepo,
+    mayHaveRepo: picked !== undefined || named.length > 0,
     report,
     warn,
   };
@@ -325,13 +343,19 @@ interface StepScope {
   readonly indexOf: ReadonlyMap<string, number>;
   readonly backTargets: ReadonlySet<string>;
   readonly workflowConnections: ReadonlyMap<string, string>;
+  /** The workflow has no `uses.repos`: it uses no repo at all. */
+  readonly usesNoRepo: boolean;
+  /** An item of the workflow may start with no repo: it uses none, or its repos are optional to read. */
+  readonly mayHaveNoRepo: boolean;
+  /** An item of the workflow may get a repo, so an agent may read repo content. */
+  readonly mayHaveRepo: boolean;
   readonly report: Report;
   readonly warn: Report;
 }
 
 const isCloud = (scope: StepScope, step: StepFile) => scope.ctx.agents.get(step.agent)?.cloud ?? false;
-/** A cloud step that sends the repo and diff: what it sees leaves the machine with no one reading it first. */
-const sendsRepo = (scope: StepScope, step: StepFile) => isCloud(scope, step) && step.data === "repo-and-diff";
+/** A cloud step that sends the repo and diff, or only results: what it sees leaves the machine with no one reading it first. */
+const sendsRepo = (scope: StepScope, step: StepFile) => isCloud(scope, step) && (step.data === "repo-and-diff" || step.data === "results");
 
 async function buildStep(step: StepFile, i: number, scope: StepScope): Promise<WorkflowStepDef> {
   const { ctx, stepIds, indexOf, workflowConnections, report } = scope;
@@ -361,17 +385,32 @@ async function buildStep(step: StepFile, i: number, scope: StepScope): Promise<W
   if (step.if_changes_requested !== undefined && doneWhen !== "reviewer approves") {
     report(at("if_changes_requested"), `${name}: "if_changes_requested" applies only with done_when: reviewer approves.`);
   }
-  if (doneWhen === "reviewer approves") checkReviewer(step, i, scope, name);
+  if (doneWhen === "reviewer approves") {
+    if (scope.mayHaveNoRepo) report(at("done_when"), `${name} waits for a reviewer, who judges a change in a repo, but this workflow can run with no repo. Use done_when: you approve.`);
+    checkReviewer(step, i, scope, name);
+  }
   if (doneWhen === "reviewer approves" && step.if_failed !== undefined) {
     scope.warn(at("if_failed"), `${name}: "if_failed" has no effect on a reviewer step; use "if_changes_requested".`);
   }
 
-  const checks = buildChecks(step, doneWhen, name, at, report, i === scope.file.steps.length - 1 && scope.file.finish.includes("commit"));
+  // An item with no repo has no repo checks to run: not a list of commands either, since they would run in no repo.
+  const noRepoChecks = scope.mayHaveNoRepo && (doneWhen === "checks pass" || step.checks === "from-repo");
+  if (noRepoChecks) {
+    const field = doneWhen === "checks pass" ? "done_when" : "checks";
+    report(at(field), `${name} waits for ${doneWhen === "checks pass" ? "checks to pass" : "the repo's checks"}, but this workflow can run with no repo, and there is no repo to run checks in. Use done_when: you approve or agent finishes, and take out the checks.`);
+  }
+  const checks = noRepoChecks ? undefined : buildChecks(step, doneWhen, name, at, report, i === scope.file.steps.length - 1 && scope.file.finish.includes("commit"));
 
+  if (step.data === "repo-and-diff" && scope.usesNoRepo) {
+    report(at("data"), `${name} has data: repo-and-diff, but this workflow uses no repo, so there is no repo or diff to send. Use data: results.`);
+  } else if (step.data === "results" && scope.mayHaveRepo) {
+    report(at("data"), `${name} has data: results, which sends no repo content, but this workflow may get a repo. Use data: repo-and-diff, or take uses.repos out of the workflow.`);
+  }
+  const rules = scope.usesNoRepo ? "summary-after-approval or data: results" : "summary-after-approval or data: repo-and-diff";
   if (cloud && step.data === undefined) {
-    report(at("agent"), `${name} runs on ${quote(step.agent)}, a cloud agent, so it must say what may leave this machine: add data: summary-after-approval or data: repo-and-diff.`);
+    report(at("agent"), `${name} runs on ${quote(step.agent)}, a cloud agent, so it must say what may leave this machine: add data: ${rules}.`);
   } else if (cloud && step.data === "none") {
-    report(at("data"), `${name} has data: none, but ${quote(step.agent)} is a cloud agent and would get nothing. Use summary-after-approval or repo-and-diff, or a local agent.`);
+    report(at("data"), `${name} has data: none, but ${quote(step.agent)} is a cloud agent and would get nothing. Use ${scope.usesNoRepo ? "summary-after-approval or results" : "summary-after-approval or repo-and-diff"}, or a local agent.`);
   }
 
   const stepConnections = Object.entries(step.uses?.connections ?? {});

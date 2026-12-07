@@ -70,6 +70,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     type: z.literal("start_item"),
     /** The workflow's ref: `<repo>/<id>` or `builtin/<id>`. */
     workflowId: WorkflowRefSchema,
+    /** The item's repo. Empty only for a workflow whose `start.repoOptional` is set: the item then has no repo and works in a scratch folder. */
     repoIds: z.array(RepoIdSchema).max(20),
     /**
      * Other repos the item reads, read-only, at the last commit of each one's base branch: only
@@ -354,6 +355,8 @@ export const QuerySchema = z.discriminatedUnion("type", [
     since: LocalDaySchema.optional(),
     endedAfter: EpochMsSchema.optional(),
     repo: RepoIdSchema.optional(),
+    /** Only items with no repo (their `repoIds` is empty). Together with `repo` nothing matches. */
+    noRepo: z.literal(true).optional(),
     workflow: WorkflowRefSchema.optional(),
     q: z.string().max(MAX_LIST_SEARCH).optional(),
     before: ListCursorSchema.optional(),

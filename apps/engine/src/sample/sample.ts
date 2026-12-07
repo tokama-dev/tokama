@@ -335,6 +335,7 @@ export class SampleEngine {
       title: titleOf(command.text),
       text: command.text,
       repoIds: [...new Set(command.repoIds)],
+      workFolder: command.repoIds.length === 0 ? "scratch" : "worktree",
       ...(reads !== undefined && { reads }),
       ...(command.options?.commitByItself === true && { commitByItself: true as const }),
       privacy: workflow.steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud",

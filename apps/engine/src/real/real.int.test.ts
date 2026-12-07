@@ -794,6 +794,93 @@ finish: [findings]
   });
 });
 
+describe("items with no repo", () => {
+  const notes = `format: 1
+name: Notes
+start:
+  needs: [text]
+steps:
+  - id: look
+    name: Look
+    agent: analyst
+    instructions: Write what you find in notes.md.
+    done_when: agent finishes
+    data: results
+finish: [findings]
+`;
+
+  it("starts a personal workflow with no repo, runs in the scratch folder beside the home folder, and Discard removes it", SLOW, async () => {
+    mkdirSync(join(home, "workflows", "notes"), { recursive: true });
+    writeFileSync(join(home, "workflows", "notes", "workflow.yaml"), notes);
+    const runtime = scripted([{ writes: { "notes.md": "cache misses\n" }, says: "Cache misses.\nHEADLINE: Cache misses." }]);
+    const { client } = await engine(runtime);
+    const setup = await client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    const summary = setup.data.workflows.find((workflow) => workflow.id === "personal/notes");
+    expect(summary?.start).toMatchObject({ needs: ["text"], repoOptional: true });
+    expect(setup.data.workflows.find((workflow) => workflow.id === "builtin/quick-change")?.start.repoOptional).toBeUndefined();
+
+    const itemId = await start(client, { workflowId: "personal/notes", repoIds: [], text: "Why did checkout slow down?" });
+    const done = await waitItem(client, itemId, (current) => current.state === "done", "the item to finish");
+    expect(done).toMatchObject({ repoIds: [], workFolder: "scratch" });
+    const cwd = runtime.requests[0]!.cwd;
+    expect(cwd).toBe(join(`${home}-scratch`, itemId));
+    expect(cwd.startsWith(`${home}/`)).toBe(false);
+    expect(readFileSync(join(cwd, "notes.md"), "utf8")).toBe("cache misses\n");
+    expect(await client.query({ type: "item_diff", itemId: itemId as never })).toMatchObject({ ok: true, data: { kind: "none" } });
+    const listed = await client.query({ type: "item_list", group: "done", noRepo: true, limit: 10 });
+    expect(listed.ok && listed.data.items.map((entry) => entry.id)).toEqual([itemId]);
+    const others = await client.query({ type: "item_list", group: "done", repo: "orders-api", limit: 10 });
+    expect(others.ok && others.data.items).toEqual([]);
+
+    expect(await client.command({ type: "finish_item", itemId: itemId as never, action: "discard" })).toMatchObject({ ok: true });
+    await waitItem(client, itemId, () => !existsSync(cwd), "the scratch folder to go");
+    expect(existsSync(cwd)).toBe(false);
+  });
+
+  it("starts Investigate incident with no repo and with one repo, and refuses what needs a repo", SLOW, async () => {
+    const runtime = scripted([{ writes: {}, says: "The pool is exhausted.\nHEADLINE: The pool is exhausted." }]);
+    const { client } = await engine(runtime);
+    const bare = await start(client, { workflowId: "builtin/investigate-incident", repoIds: [], text: "Alert: checkout p95 above 1.5 s" });
+    const first = await waitItem(client, bare, (current) => current.state === "done" || current.state === "needs_you", "the bare item to end its steps");
+    expect(first.workFolder).toBe("scratch");
+    const scratchCall = runtime.requests[0]!;
+    expect(scratchCall.cwd).toBe(join(`${home}-scratch`, bare));
+    expect(scratchCall.prompt).not.toContain("orders-api");
+
+    const withRepo = await start(client, { workflowId: "builtin/investigate-incident", repoIds: ["orders-api"], text: "Alert: checkout p95 above 1.5 s" });
+    const second = await waitItem(client, withRepo, (current) => current.state === "done" || current.state === "needs_you", "the item with a repo to end its steps");
+    expect(second).toMatchObject({ workFolder: "worktree", repoIds: ["orders-api"] });
+
+    const needsRepo = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: [], text: "Fix it" });
+    expect(needsRepo).toMatchObject({ ok: false, error: { code: "invalid_request", message: "Quick change needs a repo." } });
+    const readsNone = await client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: [], text: "Alert", readRepoIds: ["orders-api" as never] });
+    expect(readsNone).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
+
+    // A workflow that uses no repo takes none: a repo given is refused, and nothing ran for it.
+    mkdirSync(join(home, "workflows", "notes"), { recursive: true });
+    writeFileSync(join(home, "workflows", "notes", "workflow.yaml"), notes);
+    const calls = runtime.requests.length;
+    const given = await client.command({ type: "start_item", workflowId: "personal/notes", repoIds: ["orders-api"], text: "Look" });
+    expect(given).toMatchObject({ ok: false, error: { code: "invalid_request", message: "Notes uses no repo: start it with no repo." } });
+    expect(runtime.requests).toHaveLength(calls);
+  });
+
+  it("refuses a repo's own workflow with no repo, and does not offer it as optional", SLOW, async () => {
+    writeFileSync(join(repoPath, ".tokama", "workflows", "triage.yaml"), notes.replace("name: Notes", "name: Triage").replace("start:", "uses:\n  repos: read\nstart:").replace("data: results", "data: repo-and-diff"));
+    const runtime = scripted([{ writes: {}, says: "x" }]);
+    const { client } = await engine(runtime);
+    const setup = await client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    const summary = setup.data.workflows.find((workflow) => workflow.id === "orders-api/triage");
+    expect(summary).toBeDefined();
+    expect(summary?.start.repoOptional).toBeUndefined();
+    const refused = await client.command({ type: "start_item", workflowId: "orders-api/triage", repoIds: [], text: "Look" });
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request", message: "orders-api/triage belongs to repo orders-api and runs only there." } });
+    expect(runtime.requests).toHaveLength(0);
+  });
+});
+
 describe("the tool of each step", () => {
   const git254 = { ok: true, version: "git version 2.54.0" };
   const checksWith =

@@ -217,6 +217,8 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
   // A plan that wrote its choices, reach and risks: in the full view they lead, and the text is one closed line under them. The drawer's question card already leads with them.
   const said = step.doneWhen === "reviewer approves" ? undefined : step.attempts?.find((candidate) => candidate.attempt === attempt)?.said;
   const plan = full ? leadingPlan(said) : undefined;
+  // The plan waiting for your approval shows what needs you and folds the rest; one you already answered stays a record.
+  const waiting = item.state === "needs_you" && item.decision?.kind === "plan_approval" && item.decision.stepIndex === index && step.attempts?.at(-1)?.attempt === attempt;
   const own = useStepOutput(bridge, item.id, index, attempt, state === undefined ? `${index} ${attempt}` : undefined);
   const output = state ?? own;
   // A reviewer's attempt with must-fix lines (or a verdict it gave with none) leads with the verdict; its text is one closed line, open when nothing says what must be fixed.
@@ -248,7 +250,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
         {plan !== undefined && said !== undefined ? (
           <>
             <PlanHeadline said={said} agent={info.name} />
-            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} />
+            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} decide={waiting} afterNote={said?.notes !== undefined} />
             <FullPlan open={textOpen} onToggle={() => setTextOpen((was) => !was)} parts={headings.length} size={text === undefined ? undefined : sizeOf(text)} minutes={said.readMinutes}>
               {output !== undefined && <StepOutput state={output} label={head} />}
             </FullPlan>
@@ -275,11 +277,15 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
             <div className="ot-group">
               <span className="ot-label">{TEXT.outline}</span>
               {plan !== undefined &&
-                SUMMARY_PARTS.map(([className, name]) => (
-                  <Button variant="link" key={className} className="ot-link" onClick={() => section.current?.querySelector(`.${className}`)?.scrollIntoView({ block: "start" })}>
-                    {name}
-                  </Button>
-                ))}
+                SUMMARY_PARTS.map(([className, recordName]) => {
+                  // The outline names the part as the plan waiting for you names it.
+                  const name = className === "plan-choices" && waiting && plan.choices.some((choice) => choice.unsure === true) ? "Needs your answer" : recordName;
+                  return (
+                    <Button variant="link" key={className} className="ot-link" onClick={() => section.current?.querySelector(`.${className}`)?.scrollIntoView({ block: "start" })}>
+                      {name}
+                    </Button>
+                  );
+                })}
               {plan !== undefined && (
                 <Button
                   variant="link"

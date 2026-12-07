@@ -49,6 +49,8 @@ export interface ListQuery {
   /** Done and failed items that ended at or after this time (epoch ms), whenever they started; live groups ignore it. */
   readonly endedAfter?: number | undefined;
   readonly repo?: string | undefined;
+  /** Only items with no repo. */
+  readonly noRepo?: true | undefined;
   readonly workflow?: string | undefined;
   /** The search text, as the engineer typed it. */
   readonly q?: string | undefined;
@@ -108,6 +110,7 @@ export function listPage(items: readonly ItemRecord[], query: ListQuery, names: 
       !(finished && query.since !== undefined && listDay(item) < query.since) &&
       !(finished && query.endedAfter !== undefined && (item.outcome?.at ?? -1) < query.endedAfter) &&
       (query.repo === undefined || (item.repoIds as readonly string[]).includes(query.repo)) &&
+      (query.noRepo !== true || item.repoIds.length === 0) &&
       (query.workflow === undefined || item.workflowId === query.workflow) &&
       (text === "" || matchesSearch(item, text, names)),
   );

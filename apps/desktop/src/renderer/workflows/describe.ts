@@ -67,6 +67,7 @@ const DONE: Record<WorkflowStepView["doneWhen"], string> = {
 const SENDS: Record<WorkflowStepView["data"], string> = {
   "repo-and-diff": "repo + diff",
   "summary-after-approval": "summary, after you approve",
+  results: "your text + earlier results",
   none: "nothing",
 };
 

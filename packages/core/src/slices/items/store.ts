@@ -50,6 +50,8 @@ export interface CreateItem {
   readonly reads?: readonly ReadRef[];
   /** The item starts with "Commit by itself when the checks pass" on; `workflow` is then the copy that waits for checks. */
   readonly commitByItself?: boolean;
+  /** `scratch`: the item has no repo, and works in a scratch folder of its own. */
+  readonly workFolder?: "scratch";
 }
 
 export interface StoreError {
@@ -136,6 +138,7 @@ export class ItemStore {
       repoIds: [...input.repoIds],
       ...(input.reads !== undefined && input.reads.length > 0 && { reads: input.reads.map((read) => ({ ...read })) }),
       ...(input.commitByItself === true && { commitByItself: true as const }),
+      ...(input.workFolder === "scratch" && { workFolder: "scratch" as const }),
       steps: input.workflow.steps.map((step) => ({ id: step.id })),
     };
     const events = this.envelop(itemId, -1, [body], now);

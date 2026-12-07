@@ -66,6 +66,7 @@ export function applyEvent(item: StoredItem | undefined, event: ItemEvent): Resu
       worktrees: [],
       ...(event.reads !== undefined && { reads: event.reads }),
       ...(event.commitByItself === true && { commitByItself: true as const }),
+      ...(event.workFolder === "scratch" && { workFolder: "scratch" as const }),
       state: "queued",
       steps: event.steps.map((step) => ({ id: step.id, state: "pending", attempts: [] })),
       decisions: [],
@@ -372,7 +373,8 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
     }
 
     case "finish_started": {
-      if (next.worktrees.length === 0) return fail("the item has no worktree");
+      // An item with a scratch folder has no worktree; its folder is what Discard removes.
+      if (next.worktrees.length === 0 && next.workFolder !== "scratch") return fail("the item has no worktree");
       const finish = next.finish ?? { worktreeRemoved: false };
       if (finish.running !== undefined) return fail(`${finish.running} is still running`);
       // A Discard may run again while a read copy it left is still there.

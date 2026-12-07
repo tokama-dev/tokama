@@ -58,7 +58,9 @@ import {
   type WorkflowRecord,
   type LoadedAgents,
   checkReadRepoIds,
+  mayRunWithoutRepo,
   runsInCloud,
+  scratchRootOf,
   type Result,
   type RunLoop,
   type RunLoopDeps,
@@ -186,6 +188,7 @@ export class RealEngine {
       clock: options.clock,
       processes: options.processes,
       repo: (id) => this.config.repos.find((repo) => repo.id === id),
+      scratchRoot: scratchRootOf(options.home),
       agent: (_repo, id, workflow) => resolveAgent(agentsFor(this.config, workflow), id),
       runtime,
       ...(options.recoveryGraceMs !== undefined && { recoveryGraceMs: options.recoveryGraceMs }),
@@ -399,7 +402,6 @@ export class RealEngine {
 
   private async startItem(command: Extract<Command, { type: "start_item" }>): Promise<Result<{ itemId: StoredItem["id"] }, CommandError>> {
     const [config, health] = await Promise.all([this.reload(), this.health.get()]);
-    if (!health.git.ok) return fail("invalid_request", health.git.message ?? "git cannot be used.");
     const load = findWorkflow(config, command.workflowId);
     if (load === undefined) return fail("not_found", `No workflow ${command.workflowId}.`);
     if (!load.ok) return fail("invalid_request", `Workflow ${command.workflowId} does not load: ${load.problems.map((p) => `line ${p.line}: ${p.message}`).join(" ")}`);
@@ -411,7 +413,21 @@ export class RealEngine {
     const problem = startProblem(workflow);
     if (problem !== undefined) return fail("invalid_request", problem);
     const [repoId, ...others] = command.repoIds;
-    if (repoId === undefined) return fail("invalid_request", `${workflow.name} needs a repo.`);
+    if (repoId === undefined) {
+      // No repo: allowed only for a workflow that can run with none. Git is not needed: nothing is made in a repo.
+      if (workflow.source.kind === "repo") return fail("invalid_request", `${workflow.ref} belongs to repo ${workflow.source.repoId} and runs only there.`);
+      if (!mayRunWithoutRepo(workflow)) return fail("invalid_request", `${workflow.name} needs a repo.`);
+      if ((command.readRepoIds?.length ?? 0) > 0) return fail("reads_not_allowed", `${workflow.name} has no repo to start with, so it cannot read others.`);
+      const agents = agentsFor(config, workflow);
+      const steps = stepProblems(workflow, agents);
+      if (steps.length > 0) return fail("invalid_request", steps.join(" "));
+      const tools = toolProblems(workflow, agents, health.clis);
+      if (tools.length > 0) return fail("invalid_request", tools.join(" "));
+      const started = await this.loop.startItem({ workflow, text: command.text, ...(command.options?.commitByItself === true && { commitByItself: true }) });
+      return started.ok ? ok({ itemId: started.value }) : started;
+    }
+    if (!health.git.ok) return fail("invalid_request", health.git.message ?? "git cannot be used.");
+    if (workflow.uses.repos.picked === undefined) return fail("invalid_request", `${workflow.name} uses no repo: start it with no repo.`);
     if (others.length > 0) return fail("invalid_request", "Tokama runs an item in one repo for now: choose one.");
     if (workflow.source.kind === "repo" && workflow.source.repoId !== repoId) {
       return fail("invalid_request", `${workflow.ref} belongs to repo ${workflow.source.repoId} and runs only there.`);
