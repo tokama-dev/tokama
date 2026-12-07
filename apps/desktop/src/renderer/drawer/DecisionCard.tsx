@@ -150,6 +150,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               agent={agent}
               decision={decision}
               busy={busy}
+              afterNote={latest.why === "your_note"}
               run={nextRunLine(step)}
               onRead={onRead && (() => onRead(decision.stepIndex))}
               onChoose={(choice, note) => onChoose(decision, choice, note)}

@@ -1180,7 +1180,7 @@ function rawItems(now: number): RawItem[] {
               maxAttempts: 3,
               attempts: [
                 { attempt: 1, result: "passed", checks: [], said: SAID_PLAN_FIRST },
-                { attempt: 2, result: "passed", checks: [], said: { ...SAID_PLAN, notes: [PLAN_NOTE_ANSWER] } },
+                { attempt: 2, result: "passed", why: "your_note", checks: [], said: { ...SAID_PLAN, notes: [PLAN_NOTE_ANSWER] } },
               ],
             }
           : step,

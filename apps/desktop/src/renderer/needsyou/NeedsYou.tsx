@@ -312,6 +312,7 @@ function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReview
           onRead={() => onRead(item.id, approval.stepIndex)}
           onAnswer={onAnswer === undefined ? undefined : () => onAnswer(item.id)}
           pulseKey={questionKey(item)}
+          afterNote={latest.why === "your_note"}
           onChoose={(choice, note) => void choose(choice, note)}
         >
           {planNotes !== undefined && <NotesBlock notes={planNotes} />}

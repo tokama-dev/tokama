@@ -211,7 +211,8 @@ function DecideChoices({ view, agent, edit, afterNote }: { readonly view: PlanVi
   const sure = view.choices.filter((row) => row.choice.unsure !== true);
   const changed = sure.filter((row) => row.mark !== undefined);
   const rest = sure.filter((row) => row.mark === undefined);
-  const editing = rest.filter((row) => edit?.open.has(row.id) === true).length;
+  // A row that is open but has no words yet changes nothing: it is not counted.
+  const editing = rest.filter((row) => edit?.open.has(row.id) === true && (edit.edits.get(row.id) ?? "").trim() !== "").length;
   const fresh = changed.filter((row) => row.mark?.kind === "new").length;
   const foldText = TEXT.confident(rest.length, needs.length > 0 || changed.length > 0, changed.length > 0);
   const editedText = editing > 0 ? TEXT.editing(editing) : "";
@@ -240,7 +241,7 @@ function DecideChoices({ view, agent, edit, afterNote }: { readonly view: PlanVi
           </h4>
           <ul className="plan-rows" aria-labelledby={changedId}>
             {changed.map((row) => (
-              <ChoiceItem key={row.id} row={row} edit={edit} fold />
+              <ChoiceItem key={row.id} row={row} edit={edit} />
             ))}
           </ul>
         </div>
@@ -455,6 +456,8 @@ export interface PlanCardProps {
   readonly onAnswer?: (() => void) | undefined;
   /** The question: "Answer N →" pulses on its first arrival only. */
   readonly pulseKey?: string | undefined;
+  /** This plan was asked for after your Request changes note: the changed choices read "Changed after your note". */
+  readonly afterNote?: boolean | undefined;
   /** The changes kept above the card (the drawer and the full view share one set, so collapsing never hides a change). Without it the card keeps its own. */
   readonly changes?: PlanChanges | undefined;
   /** "Full plan →": the plan's document; without it there is no link. */
@@ -472,7 +475,7 @@ export interface PlanCardProps {
  * a change is never lost by approving. The card is keyed by its question, so what you typed goes
  * with the question it was typed for.
  */
-export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, pulseKey, changes: shared, onRead, fullRef, onChoose, children }: PlanCardProps) {
+export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, pulseKey, changes: shared, afterNote, onRead, fullRef, onChoose, children }: PlanCardProps) {
   const who = agent ?? "The agent";
   // Every carried choice: one the agent is unsure about is never cut from the card.
   const view = planView(plan, previous, { choices: plan.choices.length, risks: CARD_RISKS });
@@ -493,7 +496,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
   return (
     <div className="plan-card" ref={root}>
       <PlanHeadline said={said} agent={who} />
-      <PlanParts view={view} agent={who} edit={edit} afterNote={said.notes !== undefined} hideRisks />
+      <PlanParts view={view} agent={who} edit={edit} afterNote={afterNote === true} hideRisks />
       {children}
       {changes.changing ? (
         <PlanChangeForm changes={changes} agent={who} decision={decision} busy={busy} run={run} context={context} onChoose={onChoose} />
