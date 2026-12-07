@@ -17,14 +17,18 @@ export const MAX_OPTIONS = 20;
 
 // One line: no control character (line breaks included), no line or paragraph separator, and no
 // bidirectional override or isolate, which would make the text read in another order than it is.
-const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}‪-‮⁦-⁩]/u;
-// Several lines: control characters other than tab and the line breaks.
-const NOT_TEXT = /(?![\t\n\r])\p{Cc}/u;
+const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u;
+// Several lines: control characters other than tab, the line breaks and ESC. ESC stays because a
+// log copied from a terminal or a CI run holds colour codes.
+const NOT_TEXT = new RegExp(`(?![\\t\\n\\r${String.fromCharCode(0x1b)}])\\p{Cc}`, "u");
 
 /** Whether the text is one printable line. */
 export const isOneLine = (text: string): boolean => !NOT_ONE_LINE.test(text);
-/** Whether the text holds only printable characters and line breaks. */
-export const isPlainText = (text: string): boolean => !NOT_TEXT.test(text);
+/** The line (from 1) of the first character that a `text` value does not accept, or `undefined` when it accepts all. */
+export const firstRefusedTextLine = (text: string): number | undefined => {
+  const at = text.search(NOT_TEXT);
+  return at < 0 ? undefined : text.slice(0, at).split(/\r\n|\r|\n/).length;
+};
 
 const ONE_LINE_MESSAGE = "must be one line with no control characters";
 /** A label or an option: one printable line. */
@@ -94,7 +98,8 @@ export function checkStartInputs(declared: readonly Pick<InputDef, "id" | "label
       if (!isOneLine(value)) return err(`${name} must be one line with no control characters.`);
     } else if (input.type === "text") {
       if (bytesOf(value) > MAX_TEXT_BYTES) return err(`${name} is longer than ${MAX_TEXT_BYTES / 1024} KiB.`);
-      if (!isPlainText(value)) return err(`${name} has control characters that Tokama does not accept (line breaks and tabs are fine).`);
+      const refusedLine = firstRefusedTextLine(value);
+      if (refusedLine !== undefined) return err(`${name} has a control character on line ${refusedLine} that Tokama does not accept (line breaks, tabs and colour codes are fine).`);
     } else if (!(input.options ?? []).includes(value)) {
       return err(`${name} must be one of: ${(input.options ?? []).join(", ")}.`);
     }

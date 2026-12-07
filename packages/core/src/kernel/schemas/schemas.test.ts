@@ -434,12 +434,11 @@ describe("agent call events", () => {
 });
 
 describe("engine API messages: input values", () => {
-  it("drop a __proto__ key instead of setting a prototype", () => {
-    const text = '{"apiVersion":' + API_VERSION + ',"kind":"command","requestId":"r1","command":{"type":"start_item","workflowId":"personal/incident","repoIds":[],"text":"x","inputs":{"__proto__":"yes","ticket":"y"}}}';
+  it.each([['"yes"'], ['{"polluted":"1"}']])("refuse a __proto__ key with the value %s, and set no prototype", (value) => {
+    const text = '{"apiVersion":' + API_VERSION + ',"kind":"command","requestId":"r1","command":{"type":"start_item","workflowId":"personal/incident","repoIds":[],"text":"x","inputs":{"__proto__":' + value + ',"ticket":"y"}}}';
     const parsed = parseClientMessage(JSON.parse(text));
-    const inputs = parsed.ok && parsed.value.kind === "command" && parsed.value.command.type === "start_item" ? parsed.value.command.inputs : undefined;
-    expect(inputs).toEqual({ ticket: "y" });
-    expect(Object.getPrototypeOf(inputs)).toBe(Object.prototype);
+    expect(parsed.ok).toBe(false);
+    expect(JSON.stringify(parsed)).toContain('must not have an input named \\"__proto__\\"');
     expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
   });
 });

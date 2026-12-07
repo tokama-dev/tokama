@@ -147,7 +147,7 @@ describe("starting an item with inputs", () => {
     expect(await refused({ environment: "prod", alert: "x", ticket: "a\nb" })).toBe('The input "Ticket id" must be one line with no control characters.');
     expect(await refused({ environment: "prod", alert: "x", ticket: "t".repeat(201) })).toBe('The input "Ticket id" is longer than 200 characters.');
     expect(await refused({ environment: "prod", alert: "a".repeat(64 * 1024 + 1) })).toBe('The input "Alert" is longer than 64 KiB.');
-    expect(await refused({ environment: "prod", alert: "a\u0000b" })).toContain('The input "Alert" has control characters');
+    expect(await refused({ environment: "prod", alert: "a\u0000b" })).toContain('The input "Alert" has a control character on line 1');
     expect(store.list()).toEqual([]);
     expect(runtime.calls).toHaveLength(0);
   });

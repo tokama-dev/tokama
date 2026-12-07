@@ -79,10 +79,10 @@ describe("checkStartInputs", () => {
       ["a null byte", "NW\u00001042"],
       ["an escape", "NW\u001b[31m1042"],
       ["a next line", "NW\u00851042"],
-      ["a line separator", "NW 1042"],
-      ["a paragraph separator", "NW 1042"],
-      ["a right-to-left override", "NW‮1042"],
-      ["a bidi isolate", "NW⁦1042"],
+      ["a line separator", "NW\u20281042"],
+      ["a paragraph separator", "NW\u20291042"],
+      ["a right-to-left override", "NW\u202e1042"],
+      ["a bidi isolate", "NW\u20661042"],
     ])("refuses %s inside it", (_what, ticket) => {
       expect(refused({ ...GOOD, ticket })).toBe('The input "Ticket id" must be one line with no control characters.');
     });
@@ -108,11 +108,22 @@ describe("checkStartInputs", () => {
 
     it.each([
       ["a null byte", "a\u0000b"],
-      ["an escape", "a\u001b[2Jb"],
       ["a delete", "a\u007fb"],
       ["a C1 control", "a\u009bb"],
-    ])("refuses %s", (_what, alert) => {
-      expect(refused({ ...GOOD, alert })).toBe('The input "Alert" has control characters that Tokama does not accept (line breaks and tabs are fine).');
+    ])("refuses %s, naming the line", (_what, alert) => {
+      expect(refused({ ...GOOD, alert })).toBe('The input "Alert" has a control character on line 1 that Tokama does not accept (line breaks, tabs and colour codes are fine).');
+    });
+
+    it("names the line of the first refused character, counting every kind of line break, and never the value", () => {
+      const message = refused({ ...GOOD, alert: "one\ntwo\r\nthree\rfour\u0000 secret-token" });
+      expect(message).toContain("on line 4 ");
+      expect(message).not.toContain("secret-token");
+    });
+
+    it("keeps terminal colour codes, byte for byte", () => {
+      const alert = "\u001b[31mERROR\u001b[0m boom\n\u001b[2Kdone";
+      const result = checked({ ...GOOD, alert });
+      expect(result.ok && Object.values(result.value ?? {}).includes(alert)).toBe(true);
     });
   });
 

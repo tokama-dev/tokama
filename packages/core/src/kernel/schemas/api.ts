@@ -89,8 +89,15 @@ export const CommandSchema = z.discriminatedUnion("type", [
      * the engineer reads.
      */
     inputs: z
-      .record(InputIdSchema, z.string().max(4 * MAX_TEXT_BYTES))
-      .refine((values) => Object.keys(values).length <= MAX_INPUTS, `has more than ${MAX_INPUTS} entries`)
+      .unknown()
+      // The record below drops an own `__proto__` key without a word, so refuse it before.
+      .refine((values) => typeof values !== "object" || values === null || !Object.hasOwn(values, "__proto__"), 'must not have an input named "__proto__"')
+      .pipe(
+        z
+          .record(InputIdSchema, z.string().max(4 * MAX_TEXT_BYTES))
+          .refine((values) => Object.keys(values).length <= MAX_INPUTS, `has more than ${MAX_INPUTS} entries`)
+          .optional(),
+      )
       .optional(),
     options: z
       .strictObject({
