@@ -91,16 +91,18 @@ import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallR
 import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitHashes, sharedGitSettings, summarizeChange } from "../integrity/index.js";
 import { countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, itemTextSent, runsInCloud, scrubPromptText, type StepResults } from "../prompting/index.js";
-import { builtinWorkflowVersion, offersCommitByItself, withCommitByItself } from "../workflows/index.js";
+import { builtinWorkflowVersion, mayRunWithoutRepo, offersCommitByItself, withCommitByItself, withoutRepoContent } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
 import {
   changedFileCount,
   checkReadCopy,
   commitItem,
   createReadCopy,
+  createScratchFolder,
   createWorktree,
   discardWorktree,
   restoreWorktree,
+  scratchPath,
   findItemWorktree,
   itemBranch,
   originPushUrl,
@@ -163,11 +165,17 @@ export interface RunLoopDeps {
   readonly processes: ProcessTable;
   readonly repo: (id: RepoId) => Repo | undefined;
   /**
-   * The agent a step of the workflow names, for that repo; `problem` when its id is claimed by a
-   * file that cannot be used. The workflow says where it comes from, so a built-in workflow never
-   * gets a repo's own agent of the same id.
+   * Where the work folders of items with no repo are made: the Tokama home folder with `-scratch`
+   * added, beside it, because agents may not read or edit inside the home folder. Absent: an item
+   * with no repo cannot start.
    */
-  readonly agent: (repo: Repo, id: Agent["id"], workflow: WorkflowRecord) => Agent | { readonly problem: string } | undefined;
+  readonly scratchRoot?: string;
+  /**
+   * The agent a step of the workflow names, for that repo (none for an item with no repo);
+   * `problem` when its id is claimed by a file that cannot be used. The workflow says where it
+   * comes from, so a built-in workflow never gets a repo's own agent of the same id.
+   */
+  readonly agent: (repo: Repo | undefined, id: Agent["id"], workflow: WorkflowRecord) => Agent | { readonly problem: string } | undefined;
   readonly runtime: (agent: Agent) => AgentRuntime | undefined;
   /** Loop guards of every agent call; its timeout is also the call's. Default: `agentCliGuardDefaults`. */
   readonly guard?: LoopGuardSettings;
@@ -202,7 +210,8 @@ export interface RunLoopDeps {
 
 export interface StartItemInput {
   readonly workflow: WorkflowRecord;
-  readonly repoId: RepoId;
+  /** The item's repo. Absent: the item has no repo and works in a scratch folder of its own (a workflow that can run with no repo only). */
+  readonly repoId?: RepoId;
   readonly text: string;
   /** Default: the first line of the text. */
   readonly title?: string;
@@ -521,6 +530,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     ...(deps.repoLocalOnly !== undefined && { repoLocalOnly: deps.repoLocalOnly }),
     runner: deps.runner,
     repo: deps.repo,
+    ...(deps.scratchRoot !== undefined && { scratchRoot: deps.scratchRoot }),
     ...(deps.log !== undefined && { log: deps.log }),
     ...(deps.ghCommand !== undefined && { ghCommand: deps.ghCommand }),
     ...(deps.sshAuthSock !== undefined && { sshAuthSock: deps.sshAuthSock }),
@@ -804,7 +814,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /** The command that gets a new worktree ready: the workflow's own replaces the repo's, which is read as it is now. */
-  const setupOf = (ctx: { readonly workflow: WorkflowRecord; readonly repo: Repo }): string | undefined => ctx.workflow.setup ?? ctx.repo.setup;
+  const setupOf = (ctx: { readonly workflow: WorkflowRecord; readonly repo: Repo | undefined }): string | undefined => ctx.workflow.setup ?? ctx.repo?.setup;
 
   /**
    * What the sweep of a call's leftover processes says. Returns the run failure's sentence when a
@@ -936,7 +946,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   interface Context {
     readonly item: StoredItem;
     readonly workflow: WorkflowRecord;
-    readonly repo: Repo;
+    /** The item's repo; absent for an item that works in a scratch folder. */
+    readonly repo: Repo | undefined;
+    /** The item's scratch folder, an absolute path; set exactly when the item has no repo. */
+    readonly scratch: string | undefined;
   }
 
   /** The item's workflow (from its snapshot) and repo; a decision when either is missing. */
@@ -948,6 +961,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (newerVersion !== undefined) return askRunFailure(item, newerWorkflowRecordMessage(newerVersion));
       return { kind: "end", outcome: "failed", detail: "The item's workflow snapshot is not a valid workflow." };
     }
+    // An item with no repo works in a scratch folder of its own: no repo, worktree or git.
+    if (item.workFolder === "scratch") {
+      if (deps.scratchRoot === undefined) return askRunFailure(item, "Items with no repo cannot run: this engine has no scratch folder set up.");
+      const scratch = scratchPath(deps.scratchRoot, item.id);
+      rootsOf(item.id).set(scratch, "<scratch folder>");
+      return { item, workflow: workflow.value, repo: undefined, scratch };
+    }
     const repoId = item.repoIds[0];
     const repo = repoId === undefined ? undefined : deps.repo(repoId);
     if (repo === undefined) return askRunFailure(item, `Repo ${repoId ?? "(none)"} is not set up on this machine. Add it, then retry.`);
@@ -958,7 +978,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     } catch {
       // A repo folder that cannot be read has no real path to hide.
     }
-    return { item, workflow: workflow.value, repo };
+    return { item, workflow: workflow.value, repo, scratch: undefined };
   };
   const isNext = (value: object): value is Next => "kind" in value;
 
@@ -981,7 +1001,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   const worktreeOf = (ctx: Pick<Context, "item" | "repo">): Worktree | undefined => {
     const w = ctx.item.worktrees[0];
-    if (w === undefined || w.baseCommit === undefined) return undefined;
+    // An item with no repo has no worktree: its folder is a scratch folder, which is no git work tree.
+    if (w === undefined || w.baseCommit === undefined || ctx.repo === undefined) return undefined;
     return located(ctx.item.id, ctx.repo, {
       branch: w.branch,
       folder: w.dir,
@@ -1140,6 +1161,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const item = store.get(itemId);
       const kind = item?.outcome?.kind;
       if (item === undefined || (kind !== "failed" && kind !== "stopped") || item.keptWorktree !== undefined || item.finish?.worktreeRemoved === true || item.finish?.running !== undefined || item.hostId !== store.hostId) return;
+      // An item with no repo has no worktree to count: its scratch folder is told apart by its folder alone.
+      if (item.workFolder === "scratch") return;
       const repo = deps.repo(item.repoIds[0]!);
       const worktree = repo === undefined ? undefined : worktreeOf({ item, repo });
       if (repo === undefined || worktree === undefined || !existsSync(worktree.path)) return;
@@ -1160,7 +1183,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
   };
 
-  const checkCommands = (ctx: Context, step: WorkflowStepDef): readonly string[] => checkCommandsOf(ctx.workflow, step, ctx.repo.checks);
+  const checkCommands = (ctx: Context, step: WorkflowStepDef): readonly string[] => checkCommandsOf(ctx.workflow, step, ctx.repo?.checks ?? []);
 
   /** A runner that records each process it starts on the attempt, for restart recovery. */
   const recording = (itemId: ItemId, stepId: StepId, attempt: number): ProcessRunner => ({
@@ -1307,6 +1330,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    */
   const intact = async (ctx: Context, worktree: Worktree, options: { branchMayMove?: boolean; afterChecks?: readonly string[] } = {}): Promise<Next | undefined> => {
     const stop = (text: string): Next => ({ kind: "end", outcome: "failed", detail: `Stopped: ${text}` });
+    // An item with no repo has no worktree to move.
+    if (ctx.repo === undefined) return undefined;
     // After the checks the stop names them: one of those commands did it.
     const during = whileChecks(options.afterChecks ?? []);
     if (!(await pointsHome(git, ctx.repo.path, worktree.path))) return stop(`the worktree's .git file no longer points to this repo${during}.`);
@@ -1408,6 +1433,15 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const ctx = contextOf(item);
     if (isNext(ctx)) return ctx;
     const { workflow, repo } = ctx;
+    if (repo === undefined) {
+      // An item with no repo: its own empty folder is made (once: a start that crashed after making it reuses it), and the first step starts. No worktree, branch, baseline or setup.
+      if (deps.scratchRoot === undefined) return askRunFailure(item, "Items with no repo cannot run: this engine has no scratch folder set up.");
+      const made = await createScratchFolder(deps.scratchRoot, item.id);
+      if (!made.ok) return askRunFailure(item, `Cannot make the item's scratch folder: ${detail(made.error.message)}`);
+      const first = workflow.steps[0]!.id;
+      append(item.id, [{ type: "step_started", stepId: first }]);
+      return { kind: "attempt", stepId: first };
+    }
     // With "Commit by itself" on, the last step waits for the repo's checks; a repo that lists none is allowed there, and the step passes after the agent.
     const bareLast = item.commitByItself === true ? workflow.steps.at(-1)?.id : undefined;
     const unchecked = workflow.steps.find((step) => step.doneWhen === "checks pass" && step.id !== bareLast && checkCommands(ctx, step).length === 0);
@@ -1742,10 +1776,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const item = append(ctx.item.id, [
       { type: "attempt_started", stepId, attempt, ...(why !== undefined && { why }), ...(answered !== undefined && { reply: { toAttempt: answered.attempt.attempt, sameSession, ...(answered.attempt.result === "passed" && { followUp: true as const, decisionId: answered.decisionId }) } }) },
     ]);
+    // An item with no repo has no worktree: every git step below is skipped for it, and its calls run in its scratch folder.
     const worktree = worktreeOf(ctx);
-    if (worktree === undefined) return runFailed(item, stepId, attempt, "crash", "The item has no worktree with a recorded base commit.");
+    if (worktree === undefined && ctx.repo !== undefined) return runFailed(item, stepId, attempt, "crash", "The item has no worktree with a recorded base commit.");
     const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
-    if (agent === undefined) return runFailed(item, stepId, attempt, "crash", `Agent ${step.agentId} is not set up for repo ${ctx.repo.id}.`);
+    if (agent === undefined) return runFailed(item, stepId, attempt, "crash", ctx.repo === undefined ? `Agent ${step.agentId} is not set up.` : `Agent ${step.agentId} is not set up for repo ${ctx.repo.id}.`);
     if ("problem" in agent) return runFailed(item, stepId, attempt, "crash", `Agent ${step.agentId} cannot run: ${agent.problem}`);
     const runtime = deps.runtime(agent);
     if (runtime === undefined) return runFailed(item, stepId, attempt, "crash", `No runtime for ${agent.cliId}, which agent ${agent.id} runs on.`);
@@ -1755,23 +1790,25 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const own = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).find((s) => s.agentId === step.agentId);
       if (own !== undefined) return runFailed(item, stepId, attempt, "crash", `Step ${step.name} reviews step ${own.name} with the same agent, ${step.agentId}; a reviewer must be another agent.`);
     }
-    const gate = await intact({ ...ctx, item }, worktree);
-    if (gate !== undefined) return gate;
-    // Copies are checked before each attempt: one deleted is made again, files written in one (by a call that was stopped, or before a restart) are put back, one that cannot be put back stops the item.
-    const copyGate = await copiesGate({ ...ctx, item }, worktree, { remake: true, problem: (text) => runFailed(item, stepId, attempt, "crash", text), restore: { stepId, attempt } });
-    if (copyGate !== undefined) return copyGate;
-    const watching = await watchRefs(item, stepId, attempt, ctx.repo.path, worktree.branch);
-    if (watching !== undefined) return watching;
+    if (worktree !== undefined) {
+      const gate = await intact({ ...ctx, item }, worktree);
+      if (gate !== undefined) return gate;
+      // Copies are checked before each attempt: one deleted is made again, files written in one (by a call that was stopped, or before a restart) are put back, one that cannot be put back stops the item.
+      const copyGate = await copiesGate({ ...ctx, item }, worktree, { remake: true, problem: (text) => runFailed(item, stepId, attempt, "crash", text), restore: { stepId, attempt } });
+      if (copyGate !== undefined) return copyGate;
+      const watching = await watchRefs(item, stepId, attempt, ctx.repo!.path, worktree.branch);
+      if (watching !== undefined) return watching;
+    }
 
     // An item that reads several repos: the call runs in the item's folder, which holds its own
-    // worktree and the copies, and none of them is writable.
+    // worktree and the copies, and none of them is writable. An item with no repo runs in its scratch folder.
     const several = item.reads !== undefined;
-    const callFolder = several ? dirname(worktree.path) : worktree.path;
-    const copies = copiesOf(item, worktree);
+    const callFolder = worktree === undefined ? ctx.scratch! : several ? dirname(worktree.path) : worktree.path;
+    const copies = worktree === undefined ? ok([]) : copiesOf(item, worktree);
     // No read-only roots is never the fallback: a call that cannot name its copies does not run.
     if (!copies.ok) return runFailed(item, stepId, attempt, "crash", copies.error);
     const workspace =
-      item.reads === undefined
+      item.reads === undefined || ctx.repo === undefined
         ? undefined
         : [
             { id: ctx.repo.id, role: "main" as const },
@@ -1782,6 +1819,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
     let diff: string | undefined;
     if (reviewer) {
+      // Workflow validation refuses a reviewer in a workflow that can run with no repo; a forged record is refused here.
+      if (worktree === undefined) return runFailed(item, stepId, attempt, "crash", `Step ${step.name} waits for a reviewer, who judges a change in a repo, and this item has no repo.`);
       const shown = reviewed === undefined ? undefined : await git.diffTrees(worktree.path, worktree.baseCommit, reviewed);
       if (shown === undefined || !shown.ok) return runFailed(item, stepId, attempt, "crash", "Cannot read the diff for the reviewer.");
       diff = shown.value;
@@ -1790,7 +1829,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const checks = reviewer ? await checkSummaryFor({ ...ctx, item }, step, reviewed) : undefined;
     // What Tokama measured on the reviewed tree goes where the diff goes. A read that fails leaves it out and says why: the reviewer still has the diff.
     let flags: string | undefined;
-    if (reviewer && reviewed !== undefined) {
+    if (reviewer && reviewed !== undefined && worktree !== undefined) {
       const measured = await readFlagText(git, worktree.path, worktree.baseCommit, reviewed, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) });
       if (measured.ok) flags = measured.value;
       else deps.log?.(`item ${item.id}: the flags for the reviewer of step ${stepId} were not read: ${measured.error.message}`);
@@ -1861,7 +1900,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // A step that may not edit still has a shell, so what it writes is put back after the call. The tree
     // before is the one later steps build on.
     let before: string | undefined;
-    if (!limits.edit) {
+    // Nothing is put back in a scratch folder: nothing is ever committed from it, so what a step writes there stays until Discard.
+    if (!limits.edit && worktree !== undefined) {
       // An earlier attempt of the same step may have ended with its writes still in the worktree (a killed engine, or a stop before the discard): they go first.
       const earlier = await pendingBeforeTree(item.id, stepId, attempt);
       if (earlier !== undefined) {
@@ -1875,7 +1915,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     // The tree the call starts from, for the one fact that tells an attempt changed nothing. A tree that cannot be read here only leaves a question uncounted.
     let startTree = before;
-    if (startTree === undefined && !reviewer) {
+    if (startTree === undefined && !reviewer && worktree !== undefined) {
       const staged = await stage(item.id, worktree);
       if (staged.ok) startTree = staged.value;
       else deps.log?.(`item ${item.id}: the tree before step ${stepId} attempt ${attempt} was not read: ${staged.error.message}`);
@@ -1917,8 +1957,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         prompt: text,
         role: sent.system,
         cwd: callFolder,
-        repoPath: ctx.repo.path,
-        ...(ctx.repo.mcpServers !== undefined && { repoMcp: ctx.repo.mcpServers }),
+        // An item with no repo has no repo whose own CLI settings or MCP servers could apply.
+        ...(ctx.repo !== undefined && { repoPath: ctx.repo.path }),
+        ...(ctx.repo?.mcpServers !== undefined && { repoMcp: ctx.repo.mcpServers }),
         limits,
         timeoutMs: guard.timeoutMs,
         ...(resume !== undefined && { resume }),
@@ -1927,10 +1968,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       {
         clock,
         settings: guard,
-        files: {
-          snapshot: () => worktreeSnapshot(git, worktree.path),
-          checksPass: commands.length > 0 ? checksPass(deps.runner, commands, { rules: commands.map(firstWord), cwd: worktree.path, env: { CI: "1" } }) : async () => false,
-        },
+        // A scratch folder is no git work tree and has no checks: its idle stop never fires, and the other guards (silence, turns, time) stay on.
+        files:
+          worktree === undefined
+            ? { snapshot: async () => undefined, checksPass: async () => false }
+            : {
+                snapshot: () => worktreeSnapshot(git, worktree.path),
+                checksPass: commands.length > 0 ? checksPass(deps.runner, commands, { rules: commands.map(firstWord), cwd: worktree.path, env: { CI: "1" } }) : async () => false,
+              },
         onEvent: (event) => {
           try {
             agentLines.event(event);
@@ -2007,7 +2052,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // What was sent (for a cloud agent, the exact prompt), how the call ended, and its guard report.
     writeItemFile(item.id, `${dir}/call.json`, `${JSON.stringify({ ...(resumed ? { resumed: { sessionId: answered!.attempt.sessionId, message: resumeMessage } } : { prompt: sent.record }), end: call.end, guard: call.guard }, null, 2)}\n`);
     // Puts the worktree back to the tree the attempt started from and marks that in the attempt's folder.
-    const dropWrites = async (startTree: string) => {
+    const dropWrites = async (startTree: string): Promise<Result<number, string>> => {
+      // `before` is only set with a worktree.
+      if (worktree === undefined) return ok(0);
       const dropped = await discardWrites(item.id, worktree, startTree, `${dir}/${DISCARDED_FILE}`);
       if (dropped.ok) {
         writeItemFile(item.id, `${dir}/${BEFORE_TREE_FILE}`, `${startTree}\n${BEFORE_TREE_DONE}\n`);
@@ -2023,15 +2070,15 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       }
       // The copies too: a file a command wrote in one is not evidence of a change, and the next attempt must not stop on it.
       // Only while the item's own worktree is still where the engine made it: a link on the item's folder would lead the put-back elsewhere.
-      const whole = await intact({ ...ctx, item: store.get(item.id)! }, worktree);
-      const stopped = whole !== undefined ? whole : await copiesGate({ ...ctx, item: store.get(item.id)! }, worktree, { remake: false, problem: (text) => ({ kind: "end", outcome: "failed", detail: text }), restore: { stepId, attempt } });
+      const whole = worktree === undefined ? undefined : await intact({ ...ctx, item: store.get(item.id)! }, worktree);
+      const stopped = worktree === undefined ? undefined : whole !== undefined ? whole : await copiesGate({ ...ctx, item: store.get(item.id)! }, worktree, { remake: false, problem: (text) => ({ kind: "end", outcome: "failed", detail: text }), restore: { stepId, attempt } });
       if (stopped !== undefined) deps.log?.(`item ${item.id}: a read-only copy was not put back after step ${stepId} was stopped`);
       return WAIT;
     }
 
     // Whatever the call's end, a moved `.git` pointer or item branch stops the item first.
     const current = store.get(item.id)!;
-    const after = await intact({ ...ctx, item: current }, worktree);
+    const after = worktree === undefined ? undefined : await intact({ ...ctx, item: current }, worktree);
     if (after !== undefined) return stopWithWords({ ...ctx, item: current }, stepId, attempt, after);
     // Before the gates below, which can stop the attempt and offer Retry step: what a step that may not edit wrote is put back, whatever way its call ended, so a retry never starts from those files.
     if (before !== undefined) {
@@ -2039,7 +2086,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (!dropped.ok) return runFailed(item, stepId, attempt, "crash", `Cannot discard what the step wrote: ${dropped.error}`);
     }
     // No copy may have gone while the agent worked: a stop. Files a command wrote in a copy are put back, as for the worktree; a copy that cannot be put back stops the item and is kept.
-    const copiesAfter = await copiesGate({ ...ctx, item: current }, worktree, { remake: false, problem: (text) => runFailed(item, stepId, attempt, "crash", text), restore: { stepId, attempt } });
+    const copiesAfter = worktree === undefined ? undefined : await copiesGate({ ...ctx, item: current }, worktree, { remake: false, problem: (text) => runFailed(item, stepId, attempt, "crash", text), restore: { stepId, attempt } });
     if (copiesAfter !== undefined) return stopWithWords({ ...ctx, item: current }, stepId, attempt, copiesAfter);
     const refs = await refsMoved(item, stepId, attempt);
     if (refs !== undefined) return refs;
@@ -2223,6 +2270,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       case "you approve":
         // The last step of a workflow that delivers findings: they are delivered, not approved.
         if (endsWithFindings(ctx.workflow, step)) return askFindings(ctx, step, attempt, said());
+        if (ctx.scratch !== undefined) return askApprovalWithoutChange(ctx, step, attempt, said);
         return askApproval(ctx, step, attempt, signal, said, parsed?.planUnread === true);
       case "reviewer approves": {
         const verdict = parseVerdict(reply);
@@ -2250,6 +2298,19 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       return patch.ok ? ok(buildDiff(entries, patch.value)) : err({ message: patch.error.message });
     };
     return filterByFlag(git, dir, from, to, flag, build, { planFiles: approvedPlanFiles(item.steps) });
+  };
+
+  /**
+   * The step of an item with no repo is done and waits for you: there is no tree, diff or check to
+   * show, so the question carries only the agent's words. Approve goes on; Request changes sends your note back.
+   */
+  const askApprovalWithoutChange = (ctx: Context, step: WorkflowStepDef, attempt: number, said: (approvesText: boolean, noChangeOffered: boolean) => Said | undefined): Next => {
+    const found = deps.agent(undefined, step.agentId, ctx.workflow);
+    const agent = found !== undefined && "name" in found ? found.name : step.agentId;
+    const next = ctx.workflow.steps[ctx.workflow.steps.findIndex((s) => s.id === step.id) + 1];
+    const text = `${agent} finished step ${step.name}. ${next === undefined ? "The item ends" : `${next.name} starts`} after you approve. Request changes sends your note to ${agent} for another run.`;
+    append(ctx.item.id, [attemptEnded(step.id, attempt, "passed", { said: said(true, false) }), decision("plan_approval", step.id, [APPROVE, REQUEST_CHANGES, NO_ACTION, STOP], text)]);
+    return WAIT;
   };
 
   /**
@@ -2310,7 +2371,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const text = unchanged
       ? `${agent} finished step ${step.name}. ${next === undefined ? "The item ends" : `${next.name} starts`} after you approve.`
       : commits
-      ? `${agent} changed ${changed} in a worktree of ${ctx.repo.id}.${checkNote} Nothing is committed until you approve. Request changes sends your note${failedChecks > 0 && handsOver ? " and the failed check's output" : ""} to ${agent} for another run.`
+      ? `${agent} changed ${changed} in a worktree of ${ctx.repo!.id}.${checkNote} Nothing is committed until you approve. Request changes sends your note${failedChecks > 0 && handsOver ? " and the failed check's output" : ""} to ${agent} for another run.`
       : `${agent} finished step ${step.name} and changed ${changed}. Approve to go on. Request changes sends your note to ${agent} for another run.`;
     // The agent's "no change needed" counts only when it was asked for, the tree equals the base
     // tree and a step follows; otherwise the line is ignored and the usual question comes.
@@ -2379,7 +2440,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const stop = (next: Next): CheckRun => ({ next });
     // A run failure keeps the agent's words on its attempt, as a stop does; one raised while the checks ran also names them.
     const fail = (text: string, during?: readonly string[]) => runFailed(item, stepId, attempt, "crash", during === undefined ? text : duringChecks(text, during), undefined, said);
-    const watching = await watchRefs(item, stepId, attempt, ctx.repo.path, worktree.branch);
+    const watching = await watchRefs(item, stepId, attempt, ctx.repo!.path, worktree.branch);
     if (watching !== undefined) return stop(watching);
     const cleaned = await git.cleanIgnored(worktree.path);
     if (!cleaned.ok) return stop(fail(`Cannot remove ignored files before the checks: ${cleaned.error.message}`));
@@ -2452,6 +2513,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   const runChecksOf = async (ctx: Context, stepId: StepId, attempt: number, signal: AbortSignal, said: Said | undefined): Promise<Next> => {
     const { item } = ctx;
+    // Workflow validation refuses checks in a workflow that can run with no repo; a forged record is refused here.
+    if (ctx.repo === undefined) return runFailed(item, stepId, attempt, "crash", "The step waits for checks, which run in a repo, and this item has no repo.", undefined, said);
     const ran = await runChecks(ctx, stepId, attempt, signal, checkCommands(ctx, stepDef(ctx.workflow, stepId)), false, said);
     if ("next" in ran) return withWords(ran.next, said);
     if ("setupFailed" in ran) return askAfterSetupFailed(ctx, stepId, ran.setupFailed);
@@ -2576,6 +2639,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   const finish = async (ctx: Context): Promise<Next> => {
     const { item } = ctx;
+    // An item with no repo changes nothing to commit: it ends with its words, and its scratch folder stays until Discard.
+    if (ctx.scratch !== undefined) {
+      append(item.id, [{ type: "item_ended", outcome: "done", detail: ctx.workflow.finish.includes("findings") ? FINDINGS_DELIVERED : "Finished: the output is the result." }]);
+      return WAIT;
+    }
     const worktree = worktreeOf(ctx);
     if (worktree === undefined) return { kind: "end", outcome: "failed", detail: "The item's worktree has no recorded base commit." };
     const gate = await intact(ctx, worktree, { branchMayMove: true });
@@ -2632,7 +2700,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
     const done = async (commit: string): Promise<Next> => {
       const change = await readChange(git, worktree.path, worktree.baseCommit, commit, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) });
-      append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`Committed ${commit.slice(0, 12)} on ${worktree.branch}.`), commits: [{ repoId: ctx.repo.id, commit }], change, tree }]);
+      append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`Committed ${commit.slice(0, 12)} on ${worktree.branch}.`), commits: [{ repoId: ctx.repo!.id, commit }], change, tree }]);
       return WAIT;
     };
     const tip = await git.revParse(worktree.path, `refs/heads/${worktree.branch}`);
@@ -2646,7 +2714,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       return { kind: "end", outcome: "failed", detail: `Stopped: the item branch ${worktree.branch} moved off its base commit.` };
     }
     const commitTree = (toCommit: string) =>
-      refLedger.around(ctx.repo.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: workHeadline(item) ?? item.title, text: item.text, tree: toCommit }, (text) => deps.log?.(`item ${item.id}: ${text}`)));
+      refLedger.around(ctx.repo!.path, [branchRef(worktree.branch)], () => commitItem(git, worktree.path, worktree, { id: item.id, title: workHeadline(item) ?? item.title, text: item.text, tree: toCommit }, (text) => deps.log?.(`item ${item.id}: ${text}`)));
     const commit = await commitTree(tree);
     if (!commit.ok && commit.error.reason === "nothing-to-commit") {
       // Setup's own files are not the item's change; when they are all there is, the engineer can still commit them.
@@ -2913,6 +2981,20 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return ok(item);
   };
 
+  /** Starts an item that has no repo: it works in a scratch folder of its own, made when its first step begins. */
+  const startWithoutRepo = (input: StartItemInput): Result<ItemId, CommandError> => {
+    const { workflow } = input;
+    if (!mayRunWithoutRepo(workflow)) return failure("invalid_request", `${workflow.name} needs a repo.`);
+    if ((input.reads?.length ?? 0) > 0) return failure("reads_not_allowed", `${workflow.name} read no repo to start with, so it cannot read others.`);
+    if (input.commitByItself === true) return failure("invalid_request", `${workflow.name} has no commit question to skip: it has no repo.`);
+    if (deps.scratchRoot === undefined) return failure("invalid_state", "This engine has no scratch folder set up, so an item with no repo cannot start.");
+    const workflowVersion = workflow.source.kind === "builtin" ? builtinWorkflowVersion(workflow.id) : undefined;
+    const created = store.create({ workflow: withoutRepoContent(workflow), workFolder: "scratch", ...(workflowVersion !== undefined && { workflowVersion }), title: input.title ?? titleFrom(input.text), text: input.text, repoIds: [] });
+    if (!created.ok) return failure("invalid_request", created.error.message);
+    void drive(created.value.id, { kind: "begin" });
+    return ok(created.value.id);
+  };
+
   return {
     ready,
 
@@ -2920,6 +3002,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       await ready;
       if (noCommands) return closed();
       if (input.text.trim() === "") return failure("invalid_request", "The item needs a description.");
+      if (input.repoId === undefined) return startWithoutRepo(input);
       const repo = deps.repo(input.repoId);
       if (repo === undefined) return failure("not_found", `No repo ${input.repoId}.`);
       const reads = input.reads ?? [];
@@ -2980,6 +3063,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (words === "") return failure("invalid_request", "A follow-up needs text: say what to ask.");
       const ctx = contextOf(item);
       if (isNext(ctx)) return failure("invalid_state", "The item's workflow or repo is not available.");
+      // A follow-up makes the item's worktree again; an item with no repo has none.
+      const repo = ctx.repo;
+      if (repo === undefined) return failure("invalid_state", "An item with no repo takes no follow-up. Start a new item with the findings.");
       const last = ctx.workflow.steps.at(-1);
       if (item.hostId !== store.hostId) return failure("invalid_state", "The item belongs to another machine.");
       const findings = item.steps.at(-1)?.attempts.findLast((a) => a.result === "passed" && a.reply?.followUp !== true && a.said?.findings !== undefined);
@@ -2995,7 +3081,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // The branch is made here, like at Start: the ledger tells the watch of another item in the repo that this write is Tokama's.
       const { branch, dir, baseCommit } = recorded;
       const place = { branch, folder: dir, baseCommit };
-      const restored = await refLedger.around(ctx.repo.path, [branchRef(branch)], () => restoreWorktree(git, ctx.repo, place));
+      const restored = await refLedger.around(repo.path, [branchRef(branch)], () => restoreWorktree(git, repo, place));
       if (!restored.ok) return failure("invalid_state", detail(`Cannot make the item's worktree again: ${restored.error.message}`));
       // One write: the item is running again at once, and no moment of it waits on Needs you.
       const asked = decision("findings_ready", last.id, [FINDINGS_DONE, ASK_FOLLOW_UP, STOP], "Follow-up on the findings of a finished item.");
@@ -3004,7 +3090,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const appended = store.append(itemId, [{ type: "item_reopened", stepId: last.id }, asked, resolved]);
       if (!appended.ok) {
         // No agent runs: the worktree and branch made above go again, so a refused write leaves nothing behind.
-        if (restored.value) await refLedger.around(ctx.repo.path, [branchRef(branch)], () => discardWorktree(git, ctx.repo.path, place));
+        if (restored.value) await refLedger.around(repo.path, [branchRef(branch)], () => discardWorktree(git, repo.path, place));
         return failure("invalid_state", appended.error.message);
       }
       // The question is a line in the log of the attempt it is about.
@@ -3190,6 +3276,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (closing) return closed();
       const item = store.get(itemId);
       if (item === undefined || item.deleted) return failure("not_found", `No item ${itemId}.`);
+      if (item.workFolder === "scratch") {
+        const folder = deps.scratchRoot === undefined ? undefined : scratchPath(deps.scratchRoot, item.id);
+        return folder !== undefined && existsSync(folder) ? ok({ path: folder, where: "worktree" as const }) : failure("not_found", "The scratch folder of this item is not there any more.");
+      }
       const repo = item.repoIds[0] === undefined ? undefined : deps.repo(item.repoIds[0]);
       if (repo === undefined) return failure("not_found", `Item ${itemId} has no repo set up on this machine.`);
       // A merged change is in the repo's own checkout; the worktree is usually gone by then.

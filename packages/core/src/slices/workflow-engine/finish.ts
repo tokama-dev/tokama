@@ -24,7 +24,7 @@ import type { ItemStore } from "../items/index.js";
 import { digestOf, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { branchRef } from "./moved-refs.js";
 import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
-import { discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, readCopyPath, readPullRequestState, removeItemFolder, removeReadCopy, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
+import { removeScratchFolder, discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, readCopyPath, readPullRequestState, removeItemFolder, removeReadCopy, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
 
 export interface FinishDeps {
   readonly store: ItemStore;
@@ -32,6 +32,8 @@ export interface FinishDeps {
   /** Runs gh. */
   readonly runner: ProcessRunner;
   readonly repo: (id: RepoId) => Repo | undefined;
+  /** Where the scratch folders of items with no repo are. Absent: such an item cannot be discarded here. */
+  readonly scratchRoot?: string;
   /** Where a note about something Discard left behind goes. */
   readonly log?: (message: string) => void;
   /** argv that starts gh. Default: `["gh"]`. */
@@ -349,11 +351,50 @@ export function createFinisher(deps: FinishDeps): Finisher {
     }
   };
 
+  /**
+   * An item with no repo changes nothing to merge or push: Discard is its only action, and it
+   * removes the item's scratch folder with whatever the agent wrote there. Actions of such items
+   * are not queued per repo: each has its own folder.
+   */
+  const startScratchDiscard = (item: StoredItem, action: FinishAction, approver: string | undefined): Result<null, FinishError> => {
+    if (action !== "discard") return fail("invalid_state", "An item with no repo has no commit: it cannot be merged or opened as a pull request.");
+    const ended = item.outcome?.kind;
+    if (ended !== "done" && ended !== "stopped" && ended !== "failed") return fail("invalid_state", "Only a done, stopped or failed item can be discarded.");
+    if (item.finish?.running !== undefined) return fail("invalid_state", `${LABEL[item.finish.running]} is still running.`);
+    if (item.finish?.worktreeRemoved === true) return fail("invalid_state", "The item's scratch folder is gone already.");
+    if (deps.scratchRoot === undefined) return fail("invalid_state", "This engine has no scratch folder set up.");
+    const root = deps.scratchRoot;
+    const started = store.append(item.id, [{ type: "finish_started", action, ...(approver !== undefined && { approver }) }]);
+    if (!started.ok) return fail("invalid_state", started.error.message);
+    const work = (async () => {
+      let result: ItemEventBody;
+      try {
+        const removed = closing ? undefined : await removeScratchFolder(root, item.id);
+        if (removed === undefined) result = { type: "finish_failed", action, detail: `The engine stopped before ${LABEL[action]} ran; nothing was done. Try again.` };
+        else if (!removed.ok) result = { type: "finish_failed", action, detail: scrub(`Cannot remove the scratch folder: ${removed.error.message}`, undefined) };
+        else result = { type: "discarded", readCopiesRemoved: 0 };
+      } catch (error) {
+        result = { type: "finish_failed", action, detail: scrub(`Tokama hit an error: ${error instanceof Error ? error.message : String(error)}`, undefined) };
+      }
+      try {
+        append(item.id, [result]);
+      } catch (error) {
+        store.append(item.id, [{ type: "finish_failed", action, detail: scrub(`Tokama could not record the result of ${LABEL[action]}: ${error instanceof Error ? error.message : String(error)}`, undefined) }]);
+      }
+    })();
+    running.set(item.id, work);
+    void work.finally(() => {
+      if (running.get(item.id) === work) running.delete(item.id);
+    });
+    return ok(null);
+  };
+
   return {
     start(itemId, action, approver) {
       if (closing) return fail("invalid_state", "The engine is shutting down.");
       const item = store.get(itemId);
       if (item === undefined || item.deleted) return fail("not_found", `No item ${itemId}.`);
+      if (item.workFolder === "scratch") return startScratchDiscard(item, action, approver);
       const repoId = item.repoIds[0];
       const repo = repoId === undefined ? undefined : deps.repo(repoId);
       const refused = refusal(item, action, repo);
