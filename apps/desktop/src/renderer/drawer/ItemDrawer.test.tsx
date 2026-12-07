@@ -11,6 +11,7 @@ import { board, EDITOR_OPTIONS, itemList, type ListQuery } from "../testing/brid
 import { approved, committed, DECISION_ID, finishable, noChangeAsked, noChangeDone, needsYou, setup, stoppedReview, task } from "../testing/drawer.js";
 import { cardOffersStop } from "./DecisionChoices.js";
 import { ItemDrawer, tabsOf } from "./ItemDrawer.js";
+import { approveNote, dropAnswers } from "./wizard.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,6 +87,7 @@ function fakeBridge(start: ItemRecord[], activities = new Map<string, ItemActivi
 let container: HTMLElement;
 let root: Root;
 beforeEach(() => {
+  dropAnswers();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -2298,7 +2300,7 @@ describe("ItemDrawer full view", () => {
       expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 1→");
       expect($(".ex-decision .answer-btn")?.hasAttribute("data-ring")).toBe(false);
       expect(document.activeElement).toBe($(".ex-decision .answer-btn"));
-      expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContain("1 answer you changed goes with Approve. Review answers");
+      expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContain("Your 1 answer goes with Approve. Review answers");
       // The row of the Output tab says what you answered; its Change… opens the question again.
       await click(tab("Output"));
       expect($$(".plan-row").find((row) => row.textContent?.includes("Source"))?.textContent).toContain("your answer our proxy");
@@ -2313,6 +2315,52 @@ describe("ItemDrawer full view", () => {
         choice: "approve",
         note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- Source: the plan picked "Open-Meteo". My answer: our proxy',
       });
+    });
+
+    it("a question that comes while you look at the item never opens the wizard over what you read", async () => {
+      const running = { ...asking, state: "running", decision: undefined } as unknown as ItemRecord;
+      const fake = bridgeFor([running]);
+      await show(fake.bridge, asking.id, full());
+      expect($(".wizard")).toBeNull();
+      await fake.push(asking);
+      expect($(".wizard")).toBeNull();
+      expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 2→");
+      // Opening the view again, with the question waiting, opens it.
+      await show(fake.bridge, asking.id, {});
+      await show(fake.bridge, asking.id, full());
+      expect($(".wizard .wz-count")?.textContent).toBe("Question 1 of 2");
+    });
+
+    it("the answers live until the decision is resolved: they survive a collapsed view and a closed drawer, and every Approve sends them", async () => {
+      dropAnswers();
+      const fake = bridgeFor([asking]);
+      await show(fake.bridge, asking.id, full());
+      await press("2");
+      await typeText($(".wz-else-input") as HTMLInputElement, "our proxy");
+      await act(async () => $(".wz-else-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      await press("Escape");
+      // The drawer (the view collapsed): the line says it, with a link to the full view, and Approve carries the answer.
+      const onExpand = vi.fn();
+      await show(fake.bridge, asking.id, { onExpand });
+      expect($$(".needs-you-why").map((el) => el.textContent)).toContain("Your 1 answer goes with Approve. Review answers");
+      await click($$(".drawer button").find((el) => el.textContent === "Review answers"));
+      expect(onExpand).toHaveBeenCalledTimes(1);
+      // The drawer closed and opens again: nothing was lost, and the wizard goes on at the question with no answer yet.
+      await act(async () => root.render(null));
+      await show(fake.bridge, asking.id, full());
+      expect($(".wizard .wz-count")?.textContent).toBe("Question 2 of 2");
+      await press("Escape");
+      await show(fake.bridge, asking.id, {});
+      await click($$(".drawer .btn").find((el) => el.textContent === "Approve and start Build"));
+      expect(fake.command).toHaveBeenCalledWith({
+        type: "resolve_decision",
+        itemId: asking.id,
+        decisionId: asking.decision!.id,
+        choice: "approve",
+        note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- Source: the plan picked "Open-Meteo". My answer: our proxy',
+      });
+      // The decision is resolved: its answers are forgotten.
+      expect(approveNote(asking, "approve", undefined)).toBeUndefined();
     });
 
     it("Build with these and Send back to Architect go through the engine's own choices", async () => {

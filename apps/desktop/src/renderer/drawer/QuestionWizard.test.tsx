@@ -4,13 +4,15 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuestionWizard } from "./QuestionWizard.js";
-import { useWizard, wizardQuestions } from "./wizard.js";
+import { questionKey } from "./answer-view.js";
+import { dropAnswers, useWizard, wizardQuestions } from "./wizard.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let container: HTMLElement;
 let root: Root;
 beforeEach(() => {
+  dropAnswers();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -63,10 +65,12 @@ const askedItem = (options: string[]) =>
 /** `plan` is the plan being decided; "none" is an agent's question, which has no plan. */
 function setup(item: ItemRecord, decided: PlanSummary | "none" = PLAN, busy = false) {
   const plan = decided === "none" ? undefined : decided;
-  const handlers = { onBuild: vi.fn(), onSendBack: vi.fn(), onReply: vi.fn(), later: vi.fn() };
+  let current: ReturnType<typeof useWizard> | undefined;
+  const handlers = { onBuild: vi.fn(), onSendBack: vi.fn(), onReply: vi.fn(), later: vi.fn(), wizard: () => current! };
   const questions = wizardQuestions(item, "Architect");
   function Harness() {
-    const wizard = useWizard(item.decision?.id);
+    const wizard = useWizard(questionKey(item));
+    current = wizard;
     // Open on first render, as the full view does.
     if (!wizard.open) wizard.show(0);
     return <QuestionWizard wizard={{ ...wizard, later: () => { handlers.later(); wizard.later(); } }} questions={questions} agent="Architect" then={{ step: "Build", agent: "Builder" }} plan={plan} busy={busy} onBuild={handlers.onBuild} onSendBack={handlers.onSendBack} onReply={handlers.onReply} />;
@@ -155,6 +159,67 @@ describe("the question wizard", () => {
     expect(button(/^Build with these/)).toBeDefined();
     expect(text(".wz-hint")).toBe("Builder gets the plan and these 1 answer. Nothing is planned again.");
     expect(handlers.onBuild).not.toHaveBeenCalled();
+  });
+
+  it("keys from outside the wizard are not its keys: Enter in another field never approves, and Escape stays with that field", async () => {
+    const view = setup(planItem());
+    await view.show();
+    await click(button(/^Skip/));
+    await click(button(/^Skip/));
+    expect(text(".wz-count")).toBe("Your answers · 2");
+    const outside = document.createElement("input");
+    document.body.append(outside);
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => void outside.dispatchEvent(enter));
+    expect(view.handlers.onBuild).not.toHaveBeenCalled();
+    expect(enter.defaultPrevented).toBe(false);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => void outside.dispatchEvent(escape));
+    expect(view.handlers.later).not.toHaveBeenCalled();
+    expect(escape.defaultPrevented).toBe(false);
+    outside.remove();
+  });
+
+  it("while a modal dialog is open, an open tooltip has the Escape, or the key was handled, the wizard leaves the key alone", async () => {
+    const view = setup(planItem());
+    await view.show();
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("open", "");
+    document.body.append(dialog);
+    await press("Enter");
+    expect(text(".wz-count")).toBe("Question 1 of 2");
+    await press("Escape");
+    expect(view.handlers.later).not.toHaveBeenCalled();
+    await press("1");
+    dialog.remove();
+    const tip = document.createElement("div");
+    tip.setAttribute("role", "tooltip");
+    document.body.append(tip);
+    await press("Escape");
+    expect(view.handlers.later).not.toHaveBeenCalled();
+    tip.remove();
+    const handled = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    handled.preventDefault();
+    await act(async () => void document.body.dispatchEvent(handled));
+    expect(text(".wz-count")).toBe("Question 1 of 2");
+    await press("Escape");
+    expect(view.handlers.later).toHaveBeenCalledTimes(1);
+  });
+
+  it("Enter on the last screen does not build while a question has no answer, and the row names no pick next to no answer", async () => {
+    const view = setup(planItem());
+    await view.show();
+    await press("2");
+    await typeIn($(".wz-else-input") as HTMLInputElement, "our proxy");
+    await press("Enter", {}, $(".wz-else-input")!);
+    // Question 2: Something else, nothing typed. Later and "Review answers" lead to the last screen.
+    await press("2");
+    await act(async () => view.handlers.wizard().show(2));
+    expect(text(".wz-count")).toBe("Your answers · 2");
+    expect($$(".wz-answer").map((el) => el.textContent?.replace(/\s+/g, " "))).toEqual(["1Weather sourceour proxy changedChange", "2Day or nightno answer yet Change"]);
+    expect((button(/^Build with these/) as HTMLButtonElement).disabled).toBe(true);
+    await press("Enter");
+    expect(view.handlers.onBuild).not.toHaveBeenCalled();
   });
 
   it("Build with these sends only the changed answers as a note that does not say plan again; Enter does the same", async () => {

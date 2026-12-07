@@ -3,8 +3,9 @@
 // marked Unsure and the question an agent asks. Everything an agent wrote is text here; the screen draws
 // it as text. Pure functions and one hook, no drawing.
 import type { ItemRecord, StepRecord } from "@tokama/core";
-import { useCallback, useState } from "react";
-import { leadingPlan, planView } from "../../shared/plan-summary.js";
+import { useCallback, useState, useSyncExternalStore } from "react";
+import { answersNote, leadingPlan, planView, type PlanNote } from "../../shared/plan-summary.js";
+import { questionKey, waitingPlan } from "./answer-view.js";
 import { questionView } from "./question-view.js";
 
 /** The longest answer typed into "Something else": a few of them fit in one note. */
@@ -91,9 +92,46 @@ export interface Wizard {
   readonly answer: (key: string, answer: Answer | undefined) => void;
 }
 
+// The answers you gave, kept for each decision until it is resolved: closing the full view or leaving the page does not
+// lose them, and every Approve of that decision (drawer, Needs you row, bar) sends them. The key is `questionKey(item)`.
+const kept = new Map<string, ReadonlyMap<string, Answer>>();
+const listeners = new Set<() => void>();
+const NONE: ReadonlyMap<string, Answer> = new Map();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+const changed = () => listeners.forEach((listener) => listener());
+
+/** The answers kept for a decision; re-reads when they change. */
+export function useKeptAnswers(storeKey: string | undefined): ReadonlyMap<string, Answer> {
+  return useSyncExternalStore(subscribe, () => (storeKey === undefined ? NONE : (kept.get(storeKey) ?? NONE)));
+}
+
+/** Forgets the answers of a decision: it was resolved. Without a key it forgets all (for tests). */
+export function dropAnswers(storeKey?: string): void {
+  if (storeKey === undefined) kept.clear();
+  else kept.delete(storeKey);
+  changed();
+}
+
+/** What Approve of this item's decision sends with the answers you changed: no text when none changed. */
+export function pendingAnswers(item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">, answers: ReadonlyMap<string, Answer>): PlanNote {
+  const plan = waitingPlan(item);
+  if (plan === undefined) return { text: "", changes: 0, tooLong: false };
+  return answersNote(plan.choices, changedChoices(wizardQuestions(item, undefined), answers));
+}
+
+/** The note an Approve sends: the one given, or else the kept answers you changed. */
+export function approveNote(item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">, choice: string, note: string | undefined): string | undefined {
+  if (choice !== "approve" || note !== undefined) return note;
+  const pending = pendingAnswers(item, kept.get(questionKey(item)) ?? NONE);
+  return pending.changes > 0 ? pending.text : undefined;
+}
+
 /**
- * The wizard's state for one question: it starts closed with no answers, and a new question (another decision) starts again.
- * Later keeps the answers; the screens read them.
+ * The wizard's state for one question: it starts closed, and a new question (another decision) starts again.
+ * The answers are kept apart (above), so Later, a closed view and another page leave them.
  */
 export function useWizard(resetKey: string | undefined): Wizard {
   interface State {
@@ -101,9 +139,8 @@ export function useWizard(resetKey: string | undefined): Wizard {
     readonly open: boolean;
     readonly at: number;
     readonly fromEnd: boolean;
-    readonly answers: ReadonlyMap<string, Answer>;
   }
-  const fresh = (key: string | undefined): State => ({ key, open: false, at: 0, fromEnd: false, answers: new Map() });
+  const fresh = (key: string | undefined): State => ({ key, open: false, at: 0, fromEnd: false });
   const [stored, setState] = useState<State>(() => fresh(resetKey));
   // What was kept for another question is not this one's: it reads as new at once, with no render in between.
   const state = stored.key === resetKey ? stored : fresh(resetKey);
@@ -111,15 +148,17 @@ export function useWizard(resetKey: string | undefined): Wizard {
   const show = useCallback((at: number, fromEnd = false) => update(() => ({ open: true, at, fromEnd })), [update]);
   const later = useCallback(() => update(() => ({ open: false, fromEnd: false })), [update]);
   const setAt = useCallback((at: number) => update(() => ({ at, fromEnd: false })), [update]);
+  const answers = useKeptAnswers(resetKey);
   const answer = useCallback(
-    (key: string, given: Answer | undefined) =>
-      update((was) => {
-        const answers = new Map(was.answers);
-        if (given === undefined) answers.delete(key);
-        else answers.set(key, given);
-        return { answers };
-      }),
-    [update],
+    (key: string, given: Answer | undefined) => {
+      if (resetKey === undefined) return;
+      const next = new Map(kept.get(resetKey) ?? NONE);
+      if (given === undefined) next.delete(key);
+      else next.set(key, given);
+      kept.set(resetKey, next);
+      changed();
+    },
+    [resetKey],
   );
-  return { open: state.open, at: state.at, fromEnd: state.fromEnd, answers: state.answers, show, later, setAt, answer };
+  return { open: state.open, at: state.at, fromEnd: state.fromEnd, answers, show, later, setAt, answer };
 }

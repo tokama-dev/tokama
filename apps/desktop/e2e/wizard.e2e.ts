@@ -85,7 +85,7 @@ flow("Later closes the wizard and leaves Answer N on the bar with the answers ke
   const bar = full.locator(".ex-decision");
   await bar.waitFor();
   expect(await bar.getByRole("button", { name: /^Answer/ }).count()).toBe(0);
-  expect(await bar.locator(".needs-you-why").allInnerTexts()).toContain("1 answer you changed goes with Approve. Review answers");
+  expect(await bar.locator(".needs-you-why").allInnerTexts()).toContain("Your 1 answer goes with Approve. Review answers");
   await bar.getByRole("button", { name: "Review answers" }).click();
   expect(squash(await wizard.locator(".wz-count").innerText())).toBe("Your answers · 1");
   expect(squash(await wizard.locator(".wz-answer").innerText())).toContain("keep it for a minute");
@@ -122,7 +122,7 @@ flow("Approve after Later keeps the answers you gave: they go with it as a note"
   const bar = full.locator(".ex-decision");
   // The answer is given, so no question is open: Approve is the filled button and says where the answer goes.
   expect(await bar.getByRole("button", { name: /^Answer/ }).count()).toBe(0);
-  expect(await bar.locator(".needs-you-why").allInnerTexts()).toContain("1 answer you changed goes with Approve. Review answers");
+  expect(await bar.locator(".needs-you-why").allInnerTexts()).toContain("Your 1 answer goes with Approve. Review answers");
   await bar.getByRole("button", { name: "Approve and start Build" }).click();
   await expect.poll(async () => (await itemOf(page)).state, { message: "the item runs on" }).not.toBe("needs_you");
   expect((await itemOf(page)).notes?.at(-1)?.text).toContain("My answer: release after 5 minutes");

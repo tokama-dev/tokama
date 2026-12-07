@@ -9,7 +9,9 @@ import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, us
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { flagsView, raisesRisk, ROW_FLAGS_SHOWN } from "../../shared/flag-words.js";
 import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
+import { AnswersGo } from "../drawer/AnswersGo.js";
 import { questionKey } from "../drawer/answer-view.js";
+import { approveNote, dropAnswers } from "../drawer/wizard.js";
 import { checkedRow } from "../drawer/measured-view.js";
 import { FlagLine } from "../ui/FlagList.js";
 import { StatusMark } from "../ui/status.js";
@@ -237,9 +239,12 @@ function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReview
     if (decision === undefined) return;
     setBusy(true);
     setNotice(undefined);
+    // Approve carries the answers kept for this decision; a resolved decision forgets them.
+    const sending = approveNote(item, choice, note);
     const reply = await bridge
-      .command({ type: "resolve_decision", itemId: item.id, decisionId: decision.id, choice, ...(note !== undefined && { note }) })
+      .command({ type: "resolve_decision", itemId: item.id, decisionId: decision.id, choice, ...(sending !== undefined && { note: sending }) })
       .catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
+    if (reply.ok) dropAnswers(questionKey(item));
     if (!mounted.current) return;
     setBusy(false);
     if (reply.ok) return;
@@ -319,6 +324,7 @@ function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReview
           {notice !== undefined && <NoticeLine notice={notice} />}
         </PlanCard>
       )}
+      {plan !== undefined && approval !== undefined && <AnswersGo item={item} onReview={onAnswer === undefined ? undefined : () => onAnswer(item.id)} />}
       {plan === undefined && fallback !== undefined && <PlanFallback kind={fallback} agent={row.agent?.name} />}
       {plan === undefined && preview !== "" && (
         <div className="nr-output">

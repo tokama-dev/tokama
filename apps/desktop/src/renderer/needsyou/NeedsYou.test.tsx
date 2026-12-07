@@ -442,6 +442,27 @@ describe("the Needs you page", () => {
         await click($(".ex-decision .answer-btn"));
         expect($(".wz-count")?.textContent).toBe("Question 1 of 2");
       });
+
+      it("the answers outlive the full view: the row says they go with Approve, and its Approve sends them", async () => {
+        const fake = await open(planItem(unsureSaid));
+        await click($(".nr-row .answer-btn"));
+        await wait(20);
+        const key = (target: Element | Document, name: string) => act(async () => void target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+        await key(document, "2");
+        const field = $(".wz-else-input") as HTMLInputElement;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "10 minutes");
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await key(field, "Enter");
+        // Later, then Escape leaves the full view for the Needs you page.
+        await key(document, "Escape");
+        await key(document, "Escape");
+        expect($(".expanded")).toBeNull();
+        expect($$(".nr-row .needs-you-why").map((el) => el.textContent)).toContain("Your 1 answer goes with Approve. Review answers");
+        await click($$(".nr-row .btn").find((el) => el.textContent === "Approve and start Build"));
+        expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "resolve_decision", choice: "approve", note: expect.stringContaining("My answer: 10 minutes") }));
+      });
     });
 
     it("shows the planner's answer to your note under the plan, before Approve, and only the answer of this step", async () => {

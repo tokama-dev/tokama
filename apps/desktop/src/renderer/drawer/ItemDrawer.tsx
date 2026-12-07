@@ -29,9 +29,8 @@ import { questionKey, waitingPlan } from "./answer-view.js";
 import { After, NeedsYou } from "./DecisionCard.js";
 import { type PlanChanges, PlanChangesContext, usePlanChanges } from "./plan-changes.js";
 import { QuestionWizard } from "./QuestionWizard.js";
-import { answeredCount, changedChoices, firstOpen, useWizard, wizardQuestions } from "./wizard.js";
+import { answeredCount, approveNote, changedChoices, dropAnswers, firstOpen, useWizard, wizardQuestions } from "./wizard.js";
 import { markPulsed } from "../ui/AnswerButton.js";
-import { answersNote } from "../../shared/plan-summary.js";
 import { DiffTab, type DiffState, type DiffTabProps } from "../ui/DiffView.js";
 import { OpenInEditor } from "../ui/OpenInEditor.js";
 import { useDecisionDiff } from "./useDecisionDiff.js";
@@ -325,17 +324,18 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     setFinishRefusal(undefined);
     const reply = await bridge.command(command).catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
     // The drawer shows another item now: this reply, its notice and its busy state are not its own.
-    if (currentId.current !== sentFor) return;
+    if (currentId.current !== sentFor) return reply.ok;
     setBusy(false);
     // The button that sent it can be gone (the Stop confirmation): keep focus in the drawer.
     if (document.activeElement === document.body || document.activeElement === null) drawer.current?.focus();
-    if (reply.ok) return;
+    if (reply.ok) return true;
     // A refused finish action says why in the engine's own words, in the Finish block where it was asked.
     // Only a command that never reached the engine keeps the drawer's general notice.
     const refusedFinish = command.type === "finish_item" && reply.error.code !== BRIDGE_ERROR_CODES.notConnected && reply.error.code !== "bridge_error";
     if (refusedFinish) setFinishRefusal({ text: reply.error.message, failed: !FINISH_REFUSALS.has(reply.error.code), seen: finishSeen(latest.current) });
     else setNotice(problem(reply.error.code, reply.error.message));
     if (REFRESH_ON.has(reply.error.code)) refresh();
+    return false;
   };
 
   const finishWith = (done: ItemRecord) => (action: FinishAction) => void send({ type: "finish_item", itemId: done.id, action });
@@ -354,7 +354,13 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   // "Open in your editor ↗" on a changed file, in the worktree while it is there and in the checkout after a merge.
   const openFile: DiffTabProps["openFile"] = item === undefined ? undefined : (path, variant) => <OpenInEditor bridge={bridge} itemId={item.id} path={path} variant={variant} />;
   const resolve = (decision: Decision, choice: string, note?: string) => {
-    if (item) void send({ type: "resolve_decision", itemId: item.id, decisionId: decision.id, choice, ...(note !== undefined && { note }) });
+    if (item === undefined) return;
+    // Approve from anywhere (the drawer, the bar) carries the answers kept for this decision; a resolved decision forgets them.
+    const sending = approveNote(item, choice, note);
+    const kept = questionKey(item);
+    void send({ type: "resolve_decision", itemId: item.id, decisionId: decision.id, choice, ...(sending !== undefined && { note: sending }) }).then((ok) => {
+      if (ok) dropAnswers(kept);
+    });
   };
   const stop = () => {
     setConfirmingStop(false);
@@ -479,25 +485,25 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const asker = item?.decision === undefined ? undefined : item.steps[item.decision.stepIndex];
   const askerName = asker === undefined ? "The agent" : stepAgent(asker, setup?.agents ?? []).name;
   const questions = item === undefined || item.id !== itemId ? [] : wizardQuestions(item, askerName);
-  const wizard = useWizard(item?.decision?.id);
+  const wizard = useWizard(item === undefined || item.decision === undefined ? undefined : questionKey(item));
   const answeredChoices = changedChoices(questions, wizard.answers);
   const wizardShown = full && wizard.open && questions.length > 0 && expanded?.reader === undefined;
   const nextStep = item?.decision === undefined ? undefined : item.steps[item.decision.stepIndex + 1];
-  // What Approve sends with the answers you changed in the wizard (none when every answer is the agent's pick).
-  const approving = waiting === undefined ? undefined : answersNote(waiting.choices, answeredChoices);
   const toQuestion = () => wizard.show(firstOpen(questions, wizard.answers));
   const wizardFor = useRef<string | undefined>(undefined);
   const hasQuestions = questions.length > 0;
+  const loadedHere = item !== undefined && item.id === itemId;
   useEffect(() => {
     if (!full) {
       wizardFor.current = undefined;
       return;
     }
-    if (!hasQuestions || wizardFor.current === itemId) return;
+    if (!loadedHere || wizardFor.current === itemId) return;
+    // The item is seen once it has loaded in the full view, whatever it shows then: only what is asked at that moment opens
+    // the wizard. A question that comes later never opens it over what you read.
     wizardFor.current = itemId;
-    toQuestion();
-    // Only the first load of the item in the full view opens it: later answers and new questions never do.
-  }, [full, hasQuestions, itemId]);
+    if (hasQuestions) toQuestion();
+  }, [full, loadedHere, hasQuestions, itemId]);
   useEffect(() => {
     if (wizardShown && item?.decision !== undefined) markPulsed(questionKey(item));
   }, [wizardShown, item]);
@@ -673,8 +679,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onChoose={resolve}
           onAnswer={full ? toQuestion : undefined}
           answered={answeredCount(questions, wizard.answers)}
-          approving={approving}
-          onReview={full ? () => wizard.show(questions.length) : undefined}
+          onReview={full ? () => wizard.show(questions.length) : onExpand}
         />
       )}
       {item !== undefined && !hasEnded(item) && <ReadsBlock item={item} setup={setup} />}

@@ -8,6 +8,7 @@ import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
 import { planFallback, planIsEmpty, planView, previousPlan } from "../../shared/plan-summary.js";
 import { AnswerButton } from "../ui/AnswerButton.js";
+import { AnswersGo } from "./AnswersGo.js";
 import { openQuestions, questionKey, waitingPlan } from "./answer-view.js";
 import { DecisionChoices } from "./DecisionChoices.js";
 import { nextRunLine, runLine, stepAgent } from "./describe.js";
@@ -31,8 +32,6 @@ const TEXT = {
   measured: "Tokama measured",
   flags: "Flags",
   noQuestion: "This item waits for you, but the engine sent no question yet.",
-  reviewAnswers: "Review answers",
-  answersGo: (count: number) => `${count} ${count === 1 ? "answer" : "answers"} you changed ${count === 1 ? "goes" : "go"} with Approve.`,
   willBeSent: "Will be sent",
   notSentYet: "Nothing has been sent yet",
   makingChanges: (agent: string, run: string | undefined) => `${agent} is making your changes${run === undefined ? "" : ` · ${run}`}`,
@@ -83,13 +82,11 @@ interface NeedsYouProps {
   readonly onAnswer?: (() => void) | undefined;
   /** How many of the open questions the wizard has an answer for: "Answer N →" counts the rest. */
   readonly answered?: number | undefined;
-  /** The answers you changed in the wizard: Approve sends them as its note. */
-  readonly approving?: { readonly text: string; readonly changes: number } | undefined;
-  /** Opens the wizard's last screen, where the answers can be read again. */
+  /** Opens the wizard's last screen (the full view), or the full view, where the answers kept for Approve can be read again. */
   readonly onReview?: (() => void) | undefined;
 }
 
-export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer, answered = 0, approving, onReview }: NeedsYouProps) {
+export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer, answered = 0, onReview }: NeedsYouProps) {
   const step = decision === undefined ? undefined : item.steps[decision.stepIndex];
   const agent = step?.agentId === undefined ? undefined : stepAgent(step, setup?.agents ?? []).name;
   // What the agent says of the work you are asked to approve: the latest attempt's headline, never an earlier attempt's.
@@ -110,8 +107,6 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   // headline nor lists the risks: they sit in a box beside Approve.
   const barPlan = full ? waitingPlan(item) : undefined;
   const questions = full && barPlan !== undefined && onAnswer !== undefined ? Math.max(openQuestions(item) - answered, 0) : 0;
-  // Approve goes with the answers you changed in the wizard, and says so.
-  const approveWith = barPlan !== undefined && approving !== undefined && approving.changes > 0 ? approving : undefined;
   // The choices changed in the document (the Output tab) are sent from this bar.
   const changes = usePlanChangesContext();
   const planWarning = !full ? undefined : planLines.some((line) => line.word === "not kept") ? ({ status: "warning", text: TEXT.plannerNotKept } as const) : planLines.some((line) => line.word === "did not answer") ? ({ status: "pending", text: TEXT.plannerSilent } as const) : undefined;
@@ -151,6 +146,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
             </div>
           )}
           {plan !== undefined && said !== undefined && latest !== undefined ? (
+            <>
             <PlanCard
               key={decision.id}
               {...(changes !== undefined && { changes })}
@@ -167,6 +163,8 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
             >
               {planNotes !== undefined && <NotesBlock notes={planNotes} />}
             </PlanCard>
+            <AnswersGo item={item} onReview={onReview} />
+            </>
           ) : (
             <>
               {decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && !full ? (
@@ -223,22 +221,10 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                   lead={questions > 0 && onAnswer !== undefined ? <AnswerButton count={questions} pulseKey={questionKey(item)} onClick={onAnswer} /> : undefined}
                   risks={barPlan === undefined ? undefined : <RisksBox view={planView(barPlan, undefined)} agent={agent} />}
                   {...(barPlan !== undefined && changes !== undefined && { onRequestChanges: changes.openForm })}
-                  onChoose={(choice, note) => onChoose(decision, choice, choice === "approve" && note === undefined ? approveWith?.text : note)}
+                  onChoose={(choice, note) => onChoose(decision, choice, note)}
                 />
               )}
-              {approveWith !== undefined && !changes?.changing && (
-                <p className="needs-you-why" role="status">
-                  {TEXT.answersGo(approveWith.changes)}
-                  {onReview !== undefined && (
-                    <>
-                      {" "}
-                      <Button variant="link" onClick={onReview}>
-                        {TEXT.reviewAnswers}
-                      </Button>
-                    </>
-                  )}
-                </p>
-              )}
+              {!changes?.changing && <AnswersGo item={item} onReview={onReview} />}
             </>
           )}
         </>

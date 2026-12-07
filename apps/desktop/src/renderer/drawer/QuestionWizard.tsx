@@ -92,7 +92,9 @@ export function QuestionWizard({ wizard, questions, agent, then, plan, busy, onB
   };
   const back = () => wizard.setAt(Math.max(at - 1, 0));
   const build = () => {
-    if (busy || (buildNote?.tooLong ?? false)) return;
+    // The same guard as the disabled button: Enter never goes past a question with no answer.
+    const unanswered = questions.some((q) => answerText(q, answerOf(q)) === undefined);
+    if (busy || unanswered || (buildNote?.tooLong ?? false)) return;
     if (plan === undefined) {
       const only = questions[0];
       const text = only === undefined ? undefined : answerText(only, wizard.answers.get(only.key));
@@ -119,7 +121,12 @@ export function QuestionWizard({ wizard, questions, agent, then, plan, busy, onB
   // Keys, before the page's own (Escape closes the full view, a change form undoes): the wizard owns them while it is open.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+      // Only keys of the wizard itself (or of a page with nothing focused). A field or button elsewhere keeps its keys, and a
+      // modal dialog (its own Enter and Escape) or an open tooltip (its Escape) goes first.
+      const target = event.target instanceof Node ? event.target : null;
+      const own = target === null || target === document || target === document.body || target === document.documentElement || root.current?.contains(target) === true;
+      if (!own || document.querySelector("dialog[open]") !== null || (event.key === "Escape" && document.querySelector('[role="tooltip"]') !== null)) return;
       const now = latest.current;
       const typing = inTextField(event.target);
       if (event.key === "Escape") {
@@ -131,10 +138,10 @@ export function QuestionWizard({ wizard, questions, agent, then, plan, busy, onB
         return;
       }
       if (event.key === "Enter") {
-        const target = event.target instanceof Element ? event.target : null;
+        const element = event.target instanceof Element ? event.target : null;
         // A button (Back, Skip, Change...) keeps its own Enter; an option or the screen itself means Next.
-        if (target?.closest("button, a") !== null && target?.closest(".wz-option") === null) return;
-        if (typing && event.shiftKey && target?.closest("textarea") !== null) return;
+        if (element?.closest("button, a") !== null && element?.closest(".wz-option") === null) return;
+        if (typing && event.shiftKey && element?.closest("textarea") !== null) return;
         event.preventDefault();
         event.stopPropagation();
         if (now.at >= now.total) now.build();
@@ -376,7 +383,7 @@ function ReviewScreen({ wizard, questions, agent, then, plan, busy, buildNote, s
                 <p className="wz-answer-title">{q.title}</p>
                 <p className="wz-answer-text">
                   <strong>{text ?? TEXT.noAnswer}</strong>{" "}
-                  {q.pick !== undefined && <span className="wz-tag">{isChange(q, given) ? TEXT.changedTag : TEXT.pick(agent)}</span>}
+                  {q.pick !== undefined && text !== undefined && <span className="wz-tag">{isChange(q, given) ? TEXT.changedTag : TEXT.pick(agent)}</span>}
                 </p>
               </div>
               <Button variant="link" aria-label={TEXT.changeName(q.title)} onClick={() => wizard.show(index, true)}>
