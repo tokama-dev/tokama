@@ -2363,6 +2363,47 @@ describe("ItemDrawer full view", () => {
       expect(approveNote(asking, "approve", undefined)).toBeUndefined();
     });
 
+    describe("answers too long for one note", () => {
+      const TOO_LONG = /^Your answers are \d+ characters too long to send\. Review answers$/;
+      const approve = () => $$(".btn").find((el) => el.textContent === "Approve and start Build") as HTMLButtonElement;
+      const giveLongAnswer = async () => {
+        await press("2");
+        await typeText($(".wz-else-input") as HTMLInputElement, "w".repeat(2100));
+        await act(async () => $(".wz-else-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+        await press("Escape");
+      };
+
+      it("the bar: the line says how much is too long, Approve waits, and a click sends nothing", async () => {
+        const fake = bridgeFor([asking]);
+        await show(fake.bridge, asking.id, full());
+        await giveLongAnswer();
+        expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContainEqual(expect.stringMatching(TOO_LONG));
+        expect(approve().disabled).toBe(true);
+        await click(approve());
+        expect(fake.command).not.toHaveBeenCalled();
+      });
+
+      it("the drawer: the same line, and Approve waits", async () => {
+        const fake = bridgeFor([asking]);
+        await show(fake.bridge, asking.id, full());
+        await giveLongAnswer();
+        await show(fake.bridge, asking.id, { onExpand: vi.fn() });
+        expect($$(".drawer .needs-you-why").map((el) => el.textContent)).toContainEqual(expect.stringMatching(TOO_LONG));
+        expect(approve().disabled).toBe(true);
+        await click(approve());
+        expect(fake.command).not.toHaveBeenCalled();
+        // A shorter answer lifts it.
+        await show(fake.bridge, asking.id, full());
+        // The wizard opens again with the view, on the question still open; Back leads to the long answer.
+        await click($$(".wizard button").find((el) => el.textContent?.startsWith("Back")));
+        await typeText($(".wz-else-input") as HTMLInputElement, "our proxy");
+        await press("Escape");
+        await press("Escape");
+        await show(fake.bridge, asking.id, {});
+        expect(approve().disabled).toBe(false);
+      });
+    });
+
     it("Build with these and Send back to Architect go through the engine's own choices", async () => {
       const fake = bridgeFor([asking]);
       await show(fake.bridge, asking.id, full());

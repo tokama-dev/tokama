@@ -478,6 +478,8 @@ export interface PlanCardProps {
   /** The "Full plan →" button, for the page that returns focus to it when the reader it opened closes. */
   readonly fullRef?: Ref<HTMLButtonElement> | undefined;
   readonly onChoose: (choice: string, note?: string) => void;
+  /** Approve waits: the answers kept for it are too long to send. */
+  readonly approveBlocked?: boolean | undefined;
   /** Between the parts and the buttons. */
   readonly children?: ReactNode;
 }
@@ -488,7 +490,7 @@ export interface PlanCardProps {
  * a change is never lost by approving. The card is keyed by its question, so what you typed goes
  * with the question it was typed for.
  */
-export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, pulseKey, changes: shared, afterNote, onRead, fullRef, onChoose, children }: PlanCardProps) {
+export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, pulseKey, changes: shared, afterNote, onRead, fullRef, onChoose, approveBlocked, children }: PlanCardProps) {
   const who = agent ?? "The agent";
   // Every carried choice: one the agent is unsure about is never cut from the card.
   const view = planView(plan, previous, { choices: plan.choices.length, risks: CARD_RISKS });
@@ -514,7 +516,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
       {changes.changing ? (
         <PlanChangeForm changes={changes} agent={who} decision={decision} busy={busy} run={run} context={context} onChoose={onChoose} />
       ) : (
-        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} {...(pulseKey !== undefined && { pulseKey })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={changes.openForm} onChoose={onChoose} />
+        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} {...(pulseKey !== undefined && { pulseKey })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={changes.openForm} approveBlocked={approveBlocked} onChoose={onChoose} />
       )}
     </div>
   );

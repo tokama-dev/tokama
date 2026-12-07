@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuestionWizard } from "./QuestionWizard.js";
 import { questionKey } from "./answer-view.js";
-import { dropAnswers, useWizard, wizardQuestions } from "./wizard.js";
+import { approveNote, dropAnswers, pruneAnswers, useWizard, wizardQuestions } from "./wizard.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -220,6 +220,18 @@ describe("the question wizard", () => {
     expect((button(/^Build with these/) as HTMLButtonElement).disabled).toBe(true);
     await press("Enter");
     expect(view.handlers.onBuild).not.toHaveBeenCalled();
+  });
+
+  it("an update of the items that shows the decision gone drops the answers kept for it; a decision still waiting keeps them", async () => {
+    const item = { ...planItem(), id: "item_00000000-0000-4000-8000-00000000000a" } as ItemRecord;
+    await setup(item).show();
+    await press("2");
+    await typeIn($(".wz-else-input") as HTMLInputElement, "our proxy");
+    expect(approveNote(item, "approve", undefined)).toContain("My answer: our proxy");
+    pruneAnswers([item]);
+    expect(approveNote(item, "approve", undefined)).toContain("My answer: our proxy");
+    pruneAnswers([{ ...item, decision: undefined } as ItemRecord]);
+    expect(approveNote(item, "approve", undefined)).toBeUndefined();
   });
 
   it("Build with these sends only the changed answers as a note that does not say plan again; Enter does the same", async () => {

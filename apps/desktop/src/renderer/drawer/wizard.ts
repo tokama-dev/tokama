@@ -4,7 +4,7 @@
 // it as text. Pure functions and one hook, no drawing.
 import type { ItemRecord, StepRecord } from "@tokama/core";
 import { useCallback, useState, useSyncExternalStore } from "react";
-import { answersNote, leadingPlan, planView, type PlanNote } from "../../shared/plan-summary.js";
+import { answersNote, leadingPlan, PLAN_NOTE_LIMIT, planView, type PlanNote } from "../../shared/plan-summary.js";
 import { questionKey, waitingPlan } from "./answer-view.js";
 import { questionView } from "./question-view.js";
 
@@ -122,7 +122,26 @@ export function pendingAnswers(item: Pick<ItemRecord, "id" | "state" | "decision
   return answersNote(plan.choices, changedChoices(wizardQuestions(item, undefined), answers));
 }
 
-/** The note an Approve sends: the one given, or else the kept answers you changed. */
+/** Forgets the answers of every decision that an update of the items shows is gone: resolved, or replaced by another. */
+export function pruneAnswers(items: readonly Pick<ItemRecord, "id" | "decision">[]): void {
+  const current = new Map(items.map((item) => [item.id as string, questionKey(item)]));
+  for (const key of [...kept.keys()]) {
+    const now = current.get(key.split(" ")[0]!);
+    if (now !== undefined && now !== key) kept.delete(key);
+  }
+  changed();
+}
+
+/** How many characters the answers kept for this decision are over what one note can carry; 0 when they fit. */
+export function answersOver(item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">, answers: ReadonlyMap<string, Answer>): number {
+  const pending = pendingAnswers(item, answers);
+  return pending.tooLong ? pending.text.length - PLAN_NOTE_LIMIT : 0;
+}
+
+/** Whether Approve of this decision must wait: the kept answers are too long to send. */
+export const approveBlocked = (item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">): boolean => answersOver(item, kept.get(questionKey(item)) ?? NONE) > 0;
+
+/** The note an Approve sends: the one given, or else the kept answers you changed. Never called while `approveBlocked`. */
 export function approveNote(item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">, choice: string, note: string | undefined): string | undefined {
   if (choice !== "approve" || note !== undefined) return note;
   const pending = pendingAnswers(item, kept.get(questionKey(item)) ?? NONE);

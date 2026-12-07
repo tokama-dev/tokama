@@ -102,6 +102,14 @@ export function previousPlan(attempts: readonly { readonly attempt: number; read
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** The most characters of the agent's label, and of its pick, that the answers note quotes. */
+const ANSWER_QUOTE_LIMIT = 80;
+/** Cuts to `max` characters (whole code points), ending with … when cut. */
+const cut = (text: string, max: number): string => {
+  const chars = [...text];
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+};
+
 /** What a choice is called in the note: its first part, or its answer when the agent wrote no first part. */
 const labelOf = (choice: PlanChoice): string => choice.open ?? choice.picked;
 
@@ -143,7 +151,8 @@ export function answersNote(choices: readonly PlanChoice[], edits: ReadonlyMap<n
   const lines = choices.flatMap((choice, id) => {
     const words = oneLine(edits.get(id) ?? "");
     // The agent's words are quoted as JSON strings, so a quote or "My answer:" inside them stays inside the quotes and never passes for the engineer's answer.
-    return words === "" ? [] : [`- ${JSON.stringify(oneLine(labelOf(choice)))}: the plan picked ${JSON.stringify(oneLine(choice.picked))}. My answer: ${words}`];
+    // Each is cut to ANSWER_QUOTE_LIMIT first, so a few answers with long agent text still fit one note.
+    return words === "" ? [] : [`- ${JSON.stringify(cut(oneLine(labelOf(choice)), ANSWER_QUOTE_LIMIT))}: the plan picked ${JSON.stringify(cut(oneLine(choice.picked), ANSWER_QUOTE_LIMIT))}. My answer: ${words}`];
   });
   if (lines.length === 0) return { text: "", changes: 0, tooLong: false };
   const text = ["My answers to the questions the plan left open. Build the plan with these answers:", ...lines].join("\n");

@@ -138,6 +138,19 @@ describe("answersNote", () => {
     expect(line.replace(/"(?:[^"\\]|\\.)*"/g, '""').match(/My answer:/g)).toHaveLength(1);
   });
 
+  it("cuts the agent's label and pick to 80 characters each, so three full answers with long agent text fit one note", () => {
+    const choices = [1, 2, 3].map((n) => ({ open: `Question ${n} ${"o".repeat(200)}`, picked: `Pick ${n} ${"p".repeat(200)}` }));
+    const note = answersNote(choices, new Map([[0, "a".repeat(300)], [1, "b".repeat(300)], [2, "c".repeat(300)]]));
+    expect(note.changes).toBe(3);
+    expect(note.tooLong).toBe(false);
+    expect(note.text.length).toBeLessThanOrEqual(PLAN_NOTE_LIMIT);
+    const first = note.text.split("\n")[1]!;
+    expect(first).toContain(`"Question 1 ${"o".repeat(68)}…"`);
+    expect(first).toContain(`"Pick 1 ${"p".repeat(72)}…"`);
+    // The engineer's answers are never cut here.
+    expect(note.text).toContain("c".repeat(300));
+  });
+
   it("says when the answers pass the limit", () => {
     expect(answersNote(WEATHER, new Map([[0, "y".repeat(PLAN_NOTE_LIMIT)]])).tooLong).toBe(true);
   });

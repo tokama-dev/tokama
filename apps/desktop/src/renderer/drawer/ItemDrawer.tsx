@@ -29,7 +29,7 @@ import { questionKey, waitingPlan } from "./answer-view.js";
 import { After, NeedsYou } from "./DecisionCard.js";
 import { type PlanChanges, PlanChangesContext, usePlanChanges } from "./plan-changes.js";
 import { QuestionWizard } from "./QuestionWizard.js";
-import { answeredCount, approveNote, changedChoices, dropAnswers, firstOpen, useWizard, wizardQuestions } from "./wizard.js";
+import { answeredCount, approveBlocked, approveNote, changedChoices, dropAnswers, firstOpen, useWizard, wizardQuestions } from "./wizard.js";
 import { markPulsed } from "../ui/AnswerButton.js";
 import { DiffTab, type DiffState, type DiffTabProps } from "../ui/DiffView.js";
 import { OpenInEditor } from "../ui/OpenInEditor.js";
@@ -356,6 +356,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
   const resolve = (decision: Decision, choice: string, note?: string) => {
     if (item === undefined) return;
     // Approve from anywhere (the drawer, the bar) carries the answers kept for this decision; a resolved decision forgets them.
+    if (choice === "approve" && note === undefined && approveBlocked(item)) return;
     const sending = approveNote(item, choice, note);
     const kept = questionKey(item);
     void send({ type: "resolve_decision", itemId: item.id, decisionId: decision.id, choice, ...(sending !== undefined && { note: sending }) }).then((ok) => {

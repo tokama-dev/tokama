@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TokamaBridge } from "../../shared/bridge.js";
 import { App } from "../App.js";
+import { dropAnswers } from "../drawer/wizard.js";
 import { CONNECTED, fakeBridge } from "../testing/bridge.js";
 import { ITEMS, items, NOW } from "../testing/sample.js";
 
@@ -13,6 +14,7 @@ import { ITEMS, items, NOW } from "../testing/sample.js";
 let container: HTMLElement;
 let root: Root;
 beforeEach(() => {
+  dropAnswers();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -441,6 +443,28 @@ describe("the Needs you page", () => {
         expect($(".ex-decision .answer-btn")?.hasAttribute("data-ring")).toBe(false);
         await click($(".ex-decision .answer-btn"));
         expect($(".wz-count")?.textContent).toBe("Question 1 of 2");
+      });
+
+      it("answers too long for one note: the row says so and Approve waits", async () => {
+        const fake = await open(planItem(unsureSaid));
+        await click($(".nr-row .answer-btn"));
+        await wait(20);
+        const key = (target: Element | Document, name: string) => act(async () => void target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+        await key(document, "2");
+        const field = $(".wz-else-input") as HTMLInputElement;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "w".repeat(2100));
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await key(field, "Enter");
+        await key(document, "Escape");
+        await key(document, "Escape");
+        expect($(".expanded")).toBeNull();
+        expect($$(".nr-row .needs-you-why").map((el) => el.textContent)).toContainEqual(expect.stringMatching(/^Your answers are \d+ characters too long to send\. Review answers$/));
+        const approve = $$(".nr-row .btn").find((el) => el.textContent === "Approve and start Build") as HTMLButtonElement;
+        expect(approve.disabled).toBe(true);
+        await click(approve);
+        expect(fake.command).not.toHaveBeenCalled();
       });
 
       it("the answers outlive the full view: the row says they go with Approve, and its Approve sends them", async () => {
