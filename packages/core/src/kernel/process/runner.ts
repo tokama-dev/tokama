@@ -49,6 +49,14 @@ export interface OutputSink {
   readonly onLine?: (line: string, cut?: boolean) => void;
 }
 
+/** The writing end of a child's stdin, for `RunRequest.interactive`. Neither call throws. */
+export interface ChildInput {
+  /** Writes `text` as it is; false when the stdin is already closed. */
+  write(text: string): boolean;
+  /** Closes the stdin. */
+  end(): void;
+}
+
 export interface RunRequest {
   readonly command: ProcessCommand;
   readonly cwd: string;
@@ -61,6 +69,13 @@ export interface RunRequest {
    * (visible to every local user in `ps`), such as a secret. Without it, stdin is /dev/null.
    */
   readonly stdin?: string;
+  /**
+   * A conversation with the child: called once with a writer to its stdin, right after the child
+   * started, and the stdin stays open until `end()` or the end of the call. For a program that
+   * answers each line it is sent (an MCP server over stdio), read through `stdout.onLine`. Not
+   * together with `stdin`. A throw stops the process and rejects the run.
+   */
+  readonly interactive?: (input: ChildInput) => void;
   readonly stdout?: OutputSink;
   readonly stderr?: OutputSink;
   /**
@@ -256,7 +271,7 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
           child = spawn(file, args, {
             cwd: request.cwd,
             env,
-            stdio: [request.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+            stdio: [request.stdin === undefined && request.interactive === undefined ? "ignore" : "pipe", "pipe", "pipe"],
             detached: tree.detached,
             windowsHide: true,
           });
@@ -331,6 +346,22 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
         if (child.pid !== undefined && request.onSpawn !== undefined) {
           try {
             request.onSpawn(child.pid);
+          } catch (error) {
+            fail(error);
+          }
+        }
+
+        if (request.interactive !== undefined && child.stdin !== null) {
+          const stdin = child.stdin;
+          // A child that exits without reading makes a write fail with EPIPE; its exit still reports what happened.
+          stdin.on("error", () => {});
+          try {
+            request.interactive({
+              write: (text) => stdin.writable && !stdin.writableEnded && stdin.write(text),
+              end: () => {
+                if (!stdin.writableEnded) stdin.end();
+              },
+            });
           } catch (error) {
             fail(error);
           }

@@ -7,7 +7,7 @@
 // values, and an abort signal ends the call. Not part of the build output.
 import { describe, expect, it } from "vitest";
 import { AgentCallEventSchema, type AgentCallEvent } from "../../schemas/index.js";
-import type { AgentCallRequest, AgentRuntime, Connector, ModelHost, PortError, Sampler } from "../index.js";
+import type { AgentCallRequest, AgentRuntime, Connector, ConnectorError, ModelHost, PortError, Sampler } from "../index.js";
 
 type Setup<T> = () => T | Promise<T>;
 
@@ -17,7 +17,7 @@ const liveSignal = () => new AbortController().signal;
 /** Asserts that `value` is plain JSON data: a JSON round trip gives back the same value. */
 const expectJson = (value: unknown) => expect(JSON.parse(JSON.stringify(value))).toStrictEqual(value);
 
-const expectPortError = (error: PortError, code?: PortError["code"]) => {
+const expectPortError = (error: PortError | ConnectorError, code?: PortError["code"]) => {
   expectJson(error);
   expect(["aborted", "unavailable", "failed"]).toContain(error.code);
   if (code !== undefined) expect(error.code).toBe(code);
@@ -142,22 +142,29 @@ export function describeConnectorContract(name: string, setup: Setup<ConnectorCo
       }
     });
 
-    it("reports healthy when it can reach its system", async () => {
-      const { connector } = await setup();
-      expect(await connector.health(liveSignal())).toStrictEqual({ ok: true, value: undefined });
+    it("calls a tool it lists and answers with text", async () => {
+      const { connector, expectedTool } = await setup();
+      const result = await connector.callTool(expectedTool, {}, liveSignal());
+      if (!result.ok) throw new Error(`callTool failed: ${result.error.message}`);
+      expectJson(result.value);
+      expect(typeof result.value.text).toBe("string");
+      expect(typeof result.value.isError).toBe("boolean");
     });
 
     it("returns errors, not throws, when its system is down", async () => {
-      const { downConnector } = await setup();
-      for (const result of [await downConnector.health(liveSignal()), await downConnector.listTools(liveSignal())]) {
+      const { downConnector, expectedTool } = await setup();
+      for (const result of [await downConnector.listTools(liveSignal()), await downConnector.callTool(expectedTool, {}, liveSignal())]) {
         expect(result.ok).toBe(false);
-        if (!result.ok) expectPortError(result.error);
+        if (!result.ok) {
+          expectPortError(result.error);
+          expect(typeof result.error.reason).toBe("string");
+        }
       }
     });
 
     it("returns aborted errors when the signal has already fired", async () => {
-      const { connector } = await setup();
-      for (const result of [await connector.health(abortedSignal()), await connector.listTools(abortedSignal())]) {
+      const { connector, expectedTool } = await setup();
+      for (const result of [await connector.listTools(abortedSignal()), await connector.callTool(expectedTool, {}, abortedSignal())]) {
         expect(result.ok).toBe(false);
         if (!result.ok) expectPortError(result.error, "aborted");
       }

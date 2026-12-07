@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+import { ConnectionIdSchema } from "../../kernel/schemas/index.js";
+import { parseConnections } from "./file.js";
+import { secretKey, secretKeys } from "./format.js";
+import { applyListing, checkTicks } from "./ticks.js";
+
+describe("secretKey", () => {
+  it("derives a key the secret store accepts, with a prefix that keeps variables and headers apart", () => {
+    expect(secretKey("env", "API_KEY")).toBe("e-api-key");
+    expect(secretKey("header", "X-Api-Key")).toBe("h-x-api-key");
+    for (const key of [secretKey("env", "A".repeat(60)), secretKey("header", "Z".repeat(60))]) expect(ConnectionIdSchema.safeParse(key).success).toBe(true);
+  });
+
+  it("refuses two names of one connection that give one key, and a name that cannot be a variable or header", () => {
+    expect(secretKeys("env", ["API_KEY", "api_key"]).ok).toBe(false);
+    expect(secretKeys("env", ["API_KEY", "API__KEY"]).ok).toBe(true);
+    expect(secretKeys("header", ["X-Api-Key", "x-api-key"]).ok).toBe(false);
+    expect(secretKeys("env", ["_PRIVATE"]).ok).toBe(false);
+    expect(secretKeys("env", ["BAD-NAME"]).ok).toBe(false);
+    expect(secretKeys("header", ["Bad_Name"]).ok).toBe(false);
+  });
+});
+
+describe("ticks", () => {
+  it("leaves a new tool unticked and reports a ticked tool that is gone", () => {
+    const result = applyListing(["a", "b"], [{ name: "a", description: "" }, { name: "c", description: "" }]);
+    expect(result.ticked).toEqual(["a"]);
+    expect(result.gone).toEqual(["b"]);
+  });
+
+  it("refuses a name that is not listed and keeps the listing's order", () => {
+    expect(checkTicks(["a", "b", "c"], ["c", "a", "c"])).toEqual({ ok: true, value: ["a", "c"] });
+    expect(checkTicks(["a"], ["z"]).ok).toBe(false);
+  });
+});
+
+describe("parseConnections", () => {
+  const file = (entry: string) => `format: 1\nconnections:\n  - id: orders-db\n    name: Orders\n${entry}`;
+
+  it("accepts a stdio and an http connection", () => {
+    const text = `format: 1\nconnections:\n  - id: a\n    name: A\n    transport: stdio\n    command: orders-mcp\n    secret_env: [API_KEY]\n  - id: b\n    name: B\n    transport: http\n    url: http://localhost:8080/mcp\n    secret_headers: [X-Api-Key]\n`;
+    expect(parseConnections(text).ok).toBe(true);
+  });
+
+  it.each([
+    ["a field of the other transport", "    transport: stdio\n    command: x\n    url: https://a.example.com\n", "isn't a known field"],
+    ["a ticked tool that is not listed", "    transport: stdio\n    command: x\n    ticked: [query]\n", "not in tools"],
+    ["a secret name listed as plain env too", "    transport: stdio\n    command: x\n    env:\n      FOO: x\n    secret_env: [FOO]\n", "secret only"],
+    ["a header Tokama sets itself", "    transport: http\n    url: https://a.example.com\n    secret_headers: [Content-Type]\n", "sets the header"],
+    ["a URL with a secret-looking parameter", "    transport: http\n    url: https://a.example.com/mcp?api_key=1\n", "looks like a secret"],
+  ])("refuses %s", (_label, entry, words) => {
+    const parsed = parseConnections(file(entry));
+    expect(parsed.ok).toBe(false);
+    expect(!parsed.ok && parsed.error.map((problem) => problem.message).join(" ")).toContain(words);
+  });
+
+  it("refuses a repeated id and a format it does not know", () => {
+    expect(parseConnections("format: 2\nconnections: []\n").ok).toBe(false);
+    const twice = "format: 1\nconnections:\n  - {id: a, name: A, transport: stdio, command: x}\n  - {id: a, name: A, transport: stdio, command: x}\n";
+    expect(parseConnections(twice).ok).toBe(false);
+  });
+});

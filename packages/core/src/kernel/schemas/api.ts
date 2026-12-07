@@ -5,7 +5,7 @@
 // parser returns (ids branded).
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
-import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, InputIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, WorkflowRefSchema } from "./ids.js";
+import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, ConnectionIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, InputIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, WorkflowRefSchema } from "./ids.js";
 import { MAX_INPUTS, MAX_TEXT_BYTES } from "./workflow-inputs.js";
 import { CheckTrialSchema, HelperRunRequestSchema, HelperRunSchema, HelpersResultSchema, MAX_TRIAL_CHECKS } from "./helpers.js";
 import {
@@ -24,6 +24,7 @@ import { AgentsListSchema } from "./agents.js";
 import { AiCliEnvRowSchema, AiCliEnvVarSchema, AiCliListSchema } from "./ai-clis.js";
 import { EXTRA_ENV_NAME, MAX_EXTRA_ENV } from "../process/env.js";
 import { AttemptChecksSchema, AttemptFileSchema, AttemptLogSchema } from "./attempt-files.js";
+import { ConnectionFields, ConnectionSchema, ConnectionsResultSchema, TestConnectionResultSchema, ToolNameSchema } from "./connections.js";
 import { AttemptLinesSchema, MAX_LINES_PAGE } from "./attempt-lines.js";
 import { ItemChangeSchema, ItemDiffSchema } from "./diff.js";
 import { MAX_NOTE_CHARS } from "./item-log.js";
@@ -31,7 +32,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 76;
+export const API_VERSION = 77;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -180,6 +181,25 @@ export const CommandSchema = z.discriminatedUnion("type", [
   }),
   // Removes a repo from repos.yaml. Its items and worktrees are kept.
   z.strictObject({ type: z.literal("remove_repo"), repoId: RepoIdSchema }),
+  // Adds a connection (an MCP server) to connections.yaml and its secret values to the OS secret
+  // store. `id` is free text here, as in add_repo: the engine refuses a bad one in plain words. Every
+  // name in `secretNames` needs a value in `secrets`. Refused, with nothing stored, while the OS secret
+  // store cannot be used. Secret values travel inward only.
+  z.strictObject({ type: z.literal("add_connection"), id: z.string().max(100), ...ConnectionFields }),
+  // Replaces a connection's fields (the id never changes): what the command leaves out is removed
+  // (`account`, `localAiOnly`, a plain env value). A name in `secretNames` keeps its stored secret unless
+  // `secrets` gives a new value; a secret name that is no longer listed is deleted from the secret store.
+  z.strictObject({ type: z.literal("edit_connection"), connectionId: ConnectionIdSchema, ...ConnectionFields }),
+  // Deletes the connection's secrets from the OS secret store, then its entry in connections.yaml.
+  // Refused, with nothing removed, when a secret cannot be deleted.
+  z.strictObject({ type: z.literal("remove_connection"), connectionId: ConnectionIdSchema }),
+  // Starts the connection's server, lists its tools, stops it and stores the listing. Replies with the
+  // connection and `gone` (ticked tools the server no longer lists). A Test that fails is still an ok
+  // reply: the connection comes back with `tested.ok` false and the reason. Refused only when the
+  // connection is not there, or when this build has no connector for MCP servers.
+  z.strictObject({ type: z.literal("test_connection"), connectionId: ConnectionIdSchema }),
+  // Replaces the list of tools an agent step may call. Every name must be in the last listing.
+  z.strictObject({ type: z.literal("set_connection_tools"), connectionId: ConnectionIdSchema, ticked: z.array(ToolNameSchema).max(200) }),
   // Deletes diagnostics entries: the listed ids, or every entry with `all`. Exactly one of the two.
   z.strictObject({
     type: z.literal("diagnostics_delete"),
@@ -296,6 +316,12 @@ const APPROVAL_RULES: { readonly [K in z.output<typeof CommandSchema>["type"]]: 
   first_commit: "never",
   update_repo: "always",
   remove_repo: "always",
+  // Each one stores or starts a command line, changes what an agent may call, or deletes secrets.
+  add_connection: "always",
+  edit_connection: "always",
+  remove_connection: "always",
+  test_connection: "always",
+  set_connection_tools: "always",
   diagnostics_delete: "never",
   diagnostics_settings: (command) => command.sharing === "share" || command.includeEarlier === true,
   diagnostics_mark_sent: "never",
@@ -423,6 +449,8 @@ export const QuerySchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("repo_branches"), repoId: RepoIdSchema }),
   /** The MCP servers an added repo's own files define, and whether they start. Read from the repo's main checkout; starts nothing. */
   z.strictObject({ type: z.literal("repo_mcp_servers"), repoId: RepoIdSchema }),
+  /** Every connection with its listing, ticks, last test, whether each secret is stored, and the workflows that use it. Never a secret value. */
+  z.strictObject({ type: z.literal("connections") }),
   /** Every agent: personal, each repo's shared ones and the built-ins, with the files that do not load. */
   z.strictObject({ type: z.literal("agents_list") }),
   /** Each AI CLI: whether it is found and logged in, and what Tokama runs, read-only. `fresh` runs the health checks again now, as for `setup`. */
@@ -590,6 +618,7 @@ export const QueryResultSchemas = {
   suggest_repo: RepoSuggestionSchema,
   repo_branches: z.strictObject(BranchListShape),
   repo_mcp_servers: RepoMcpServersSchema,
+  connections: ConnectionsResultSchema,
   agents_list: AgentsListSchema,
   ai_clis: AiCliListSchema,
   workflows: z.strictObject({ workflows: z.array(WorkflowEntrySchema).max(MAX_WORKFLOW_ENTRIES) }),
@@ -618,6 +647,11 @@ export const CommandResultSchemas = {
   first_commit: z.strictObject({ commit: z.string().max(64), files: z.number().int().min(0) }),
   update_repo: z.strictObject({ repo: RepoSummarySchema }),
   remove_repo: z.null(),
+  add_connection: z.strictObject({ connection: ConnectionSchema }),
+  edit_connection: z.strictObject({ connection: ConnectionSchema }),
+  remove_connection: z.null(),
+  test_connection: TestConnectionResultSchema,
+  set_connection_tools: z.strictObject({ connection: ConnectionSchema }),
   diagnostics_delete: z.strictObject({ deleted: z.int().min(0) }),
   diagnostics_settings: DiagnosticsSettingsSchema,
   diagnostics_mark_sent: z.strictObject({ marked: z.int().min(0) }),

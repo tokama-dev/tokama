@@ -30,6 +30,7 @@ const NOT_CONTACTED: Record<string, string> = {
   "cdn.openai.com": "where a brand asset came from, in a comment",
   "nodejs.org": "the build script that fetches Node for packaging; it does not ship in the app",
   "127.0.0.1": "the loopback test server a development build may be pointed at",
+  "mcp.example.com": "an example address of a sample connection and in a message; a connection reaches only the address its owner typed",
   host: "a placeholder in a comment about address parsing",
   evil: "a hostile example in a comment about address parsing",
 };
@@ -66,6 +67,8 @@ describe("every address in the source", () => {
 const NETWORK_FILES: Record<string, readonly RowId[]> = {
   "packages/core/src/kernel/egress/post.ts": ["diagnostics"],
   "packages/core/src/kernel/egress/index.ts": ["diagnostics"],
+  // Sends to the address of a connection the person set up (an MCP server over HTTP), and to nowhere else. Its Privacy row comes with the connections screens.
+  "packages/core/src/kernel/egress/request.ts": [],
   "packages/core/src/index.ts": ["diagnostics"],
   "apps/desktop/src/main/sharing-send.ts": ["diagnostics"],
   "apps/desktop/src/main/diagnostics-send.ts": ["diagnostics"],
@@ -142,6 +145,7 @@ const STARTS_PROCESSES: Record<string, RowId | string> = {
   "packages/core/src/adapters/agent/codex-cli/models.ts": "asks Codex CLI for its own bundled model list on this computer (`--bundled`: no network)",
   "packages/core/src/adapters/agent/codex-cli/support.ts": "a local probe of the Codex CLI",
   "packages/core/src/adapters/agent/codex-cli/mcp-servers.ts": "runs `codex mcp list --json`, which lists the MCP servers in Codex CLI's own config on this computer and starts none of them",
+  "packages/core/src/adapters/connector/mcp/stdio.ts": "starts the program of a connection the person set up (an MCP server), in its own process group; what that program reaches is its own, and the Privacy row for connections comes with the connections screens",
   "apps/engine/src/engine.ts": "creates the runner",
   "packages/client/src/client.ts": "starts the engine on this computer",
   "apps/desktop/src/main/index.ts": "makes the runner for the sound player",
