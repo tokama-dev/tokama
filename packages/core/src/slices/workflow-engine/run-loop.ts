@@ -2309,7 +2309,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const agent = found !== undefined && "name" in found ? found.name : step.agentId;
     const next = ctx.workflow.steps[ctx.workflow.steps.findIndex((s) => s.id === step.id) + 1];
     const text = `${agent} finished step ${step.name}. ${next === undefined ? "The item ends" : `${next.name} starts`} after you approve. Request changes sends your note to ${agent} for another run.`;
-    append(ctx.item.id, [attemptEnded(step.id, attempt, "passed", { said: said(true, false) }), decision("plan_approval", step.id, [APPROVE, REQUEST_CHANGES, NO_ACTION, STOP], text)]);
+    append(ctx.item.id, [attemptEnded(step.id, attempt, "passed", { said: said(true, false) }), decision("plan_approval", step.id, [APPROVE, REQUEST_CHANGES, STOP], text)]);
     return WAIT;
   };
 

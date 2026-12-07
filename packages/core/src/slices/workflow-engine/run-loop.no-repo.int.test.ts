@@ -102,6 +102,17 @@ describe("an item with no repo", () => {
     expect(done.steps[0]!.attempts[0]!.said).toMatchObject({ headline: "Checkout waits on the cache." });
   });
 
+  it("keeps the idle guard from stopping a scratch call: it has no file snapshot to judge idleness by", SLOW, async () => {
+    const slow = async function* (call: { signal: AbortSignal }) {
+      yield { type: "turn" as const };
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      yield { type: "text" as const, text: "Slow but done.\nHEADLINE: Slow but done." };
+      yield { type: "end" as const, outcome: call.signal.aborted ? ("aborted" as const) : ("completed" as const), usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+    };
+    const id = await start(engine(fakeRuntime([slow]), { guard: { turnCap: 150, repeatLimit: 6, idleMs: 100, silentMs: 0, toolSilentMs: 0, timeoutMs: 60_000 } }));
+    expect(item(id).outcome).toMatchObject({ kind: "done", detail: "Findings delivered." });
+  });
+
   it("keeps the files an agent wrote until Discard, then leaves no folder", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ "notes/timeline.md": "12:01 spike\n" }, "Done.\nHEADLINE: Spike at 12:01.")]));
     const id = await start(loop);
@@ -126,6 +137,9 @@ describe("an item with no repo", () => {
     expect(open).toHaveLength(1);
     expect(open[0]).toMatchObject({ kind: "plan_approval", stepId: "look" });
     expect(open[0]!.tree).toBeUndefined();
+    // No end without a Discard to follow it: "no action needed" is not offered, so it is refused.
+    expect(open[0]!.choices.map((choice) => choice.id)).toEqual(["approve", "request_changes", "stop"]);
+    expect((await loop.resolveDecision(id, open[0]!.id, "no_action_needed")).ok).toBe(false);
     expect((await loop.resolveDecision(id, open[0]!.id, "approve")).ok).toBe(true);
     await loop.settled(id);
     expect(item(id).outcome).toMatchObject({ kind: "done" });
@@ -159,6 +173,24 @@ describe("an item with no repo", () => {
     expect((await loop.finishItem(started.value, "discard")).ok).toBe(true);
     await loop.settled(started.value);
     expect(existsSync(folderOf(started.value))).toBe(false);
+  });
+
+  it("refuses Discard while the item has not ended, and when the engine has no scratch folder set up", SLOW, async () => {
+    let running!: () => void;
+    const underWay = new Promise<void>((resolve) => (running = resolve));
+    const loop = engine(fakeRuntime([hangs(() => running())]));
+    const started = await loop.startItem({ workflow: noRepo(), text: "Why did checkout slow down?" });
+    if (!started.ok) throw new Error(started.error.message);
+    await underWay;
+    expect(await loop.finishItem(started.value, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state", message: "Only a done, stopped or failed item can be discarded." } });
+    expect(existsSync(folderOf(started.value))).toBe(true);
+    expect((await loop.stopItem(started.value)).ok).toBe(true);
+    await loop.settled(started.value);
+    await loop.close();
+    const bare = engine(fakeRuntime([says("x")]), {}, false);
+    await bare.ready;
+    expect(await bare.finishItem(started.value, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state", message: "This engine has no scratch folder set up." } });
+    expect(existsSync(folderOf(started.value))).toBe(true);
   });
 
   it("goes on after a restart in the middle of a step, in the same folder", SLOW, async () => {
@@ -208,6 +240,10 @@ describe("an item with no repo", () => {
     expect(runtime.calls).toHaveLength(0);
     expect(existsSync(join(outside, "leak.txt"))).toBe(false);
     expect(item(created.value.id).state).not.toBe("done");
+    expect(openDecisions(item(created.value.id))[0]).toMatchObject({ kind: "run_failure", detail: expect.stringContaining("Cannot make the item's scratch folder") });
+    // Discard refuses to follow the link, and the folder it points to stays.
+    expect(item(created.value.id).outcome).toBeUndefined();
+    expect(await loop.finishItem(created.value.id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
   });
 
   it("an item stored before the change (no workFolder) opens as an item with a worktree", () => {

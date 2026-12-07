@@ -854,6 +854,16 @@ finish: [findings]
 
     const needsRepo = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: [], text: "Fix it" });
     expect(needsRepo).toMatchObject({ ok: false, error: { code: "invalid_request", message: "Quick change needs a repo." } });
+    const readsNone = await client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: [], text: "Alert", readRepoIds: ["orders-api" as never] });
+    expect(readsNone).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
+
+    // A workflow that uses no repo takes none: a repo given is refused, and nothing ran for it.
+    mkdirSync(join(home, "workflows", "notes"), { recursive: true });
+    writeFileSync(join(home, "workflows", "notes", "workflow.yaml"), notes);
+    const calls = runtime.requests.length;
+    const given = await client.command({ type: "start_item", workflowId: "personal/notes", repoIds: ["orders-api"], text: "Look" });
+    expect(given).toMatchObject({ ok: false, error: { code: "invalid_request", message: "Notes uses no repo: start it with no repo." } });
+    expect(runtime.requests).toHaveLength(calls);
   });
 });
 

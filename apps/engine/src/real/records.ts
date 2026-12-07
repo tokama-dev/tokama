@@ -300,8 +300,9 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
  * read copies Tokama kept. Undefined for any other item, and when nothing is left.
  */
 function toOnDisk(item: StoredItem): ItemRecord["onDisk"] {
+  // An item with no repo keeps its scratch folder, with what the agent wrote there, from its end until Discard, whatever way it ended.
+  if (item.workFolder === "scratch") return item.outcome !== undefined && item.finish?.worktreeRemoved !== true ? { scratch: true, readCopies: [] } : undefined;
   if (item.outcome?.kind !== "stopped" && item.outcome?.kind !== "failed") return undefined;
-  if (item.workFolder === "scratch") return item.finish?.worktreeRemoved === true ? undefined : { scratch: true, readCopies: [] };
   const worktree = item.worktrees[0];
   const withWorktree = worktree !== undefined && item.finish?.worktreeRemoved !== true;
   const readCopies = (item.keptReads ?? []).map(({ repoId, reason, files }) => ({ repoId, reason, ...(files !== undefined && { files }) }));

@@ -737,11 +737,12 @@ export const ItemRecordSchema = z.strictObject({
     .optional(),
   /**
    * What an item that ended stopped or failed still has on disk: its worktree, and the read
-   * copies Tokama kept. Absent for any other item, and once Discard has removed it all.
+   * copies Tokama kept. Absent for any other item, and once Discard has removed it all. An item
+   * with no repo that has ended (done too) has it while its scratch folder is on disk.
    */
   onDisk: z
     .strictObject({
-      /** The item has no repo and its scratch folder, with what the agent wrote there, is still on disk. */
+      /** The item has no repo and has ended, and its scratch folder, with what the agent wrote there, is still on disk: Discard removes it. Set for a done item too. */
       scratch: z.literal(true).optional(),
       worktree: z
         .strictObject({
