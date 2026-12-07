@@ -54,6 +54,7 @@ export * from "./ai-clis.js";
 export * from "./attempt-files.js";
 export * from "./attempt-lines.js";
 export * from "./api.js";
+export * from "./connections.js";
 export * from "./diagnostics.js";
 export * from "./diff.js";
 export * from "./helpers.js";

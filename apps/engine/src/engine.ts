@@ -46,6 +46,11 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   addRepo,
+  createMemorySecretStore,
+  createSecretStore,
+  type Connector,
+  type ConnectorTarget,
+  type SecretStore,
   resetAgent,
   type ResetAgentResult,
   setAgentLimits,
@@ -162,6 +167,7 @@ import {
   type RepoMcpChoice,
   type RepoMcpServersResult,
 } from "@tokama/core";
+import { ConnectionsEngine, isConnectionCommand } from "./connections.js";
 import { ActivityFeed } from "./activity-feed.js";
 import { type LinesNotice, LinesFeed } from "./lines-feed.js";
 import { EngineDiagnostics, isDiagnosticsCommand } from "./diagnostics.js";
@@ -247,6 +253,10 @@ export interface EngineOptions {
    * limit between Tokama and the user's own sessions. Absent: the logs are never read.
    */
   readonly claudeLogs?: string;
+  /** The OS secret store for connection credentials. Default: this OS's store, and an in-memory one in fake engine mode. Tests give the memory store. */
+  readonly secrets?: SecretStore;
+  /** Tests only: the connector Test uses in place of the MCP client. */
+  readonly connectionsConnector?: (target: ConnectorTarget) => Connector;
   /** Real mode: argv that starts gh for Open PR and its check. Default: `["gh"]`. */
   readonly ghCommand?: readonly [string, ...string[]];
   /** The environment an extra variable without a typed value is read from, at each agent call. Default: the engine process's own. Tests give a fake map. */
@@ -622,6 +632,21 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
   };
   const mcpSignal = () => AbortSignal.any([usageAbort.signal, AbortSignal.timeout(30_000)]);
 
+  // The OS secret store for connection credentials. Fake engine mode keeps secrets in memory: it never touches the real Keychain or keyring.
+  const connectionStore = new ConnectionsEngine({
+    home: options.home,
+    secrets: options.secrets ?? (options.sample ? createMemorySecretStore() : createSecretStore({ runner })),
+    runner,
+    sample: options.sample === true,
+    workflows: async () => (await (await realEngine)?.setup() ?? (await setup())).workflows,
+    changed: async () => {
+      await Promise.all([(await realEngine)?.refresh(), diagnostics?.refreshRepos()]);
+      broadcast({ type: "setup_changed" });
+    },
+    ...(options.connectionsConnector === undefined ? {} : { connect: options.connectionsConnector }),
+    log,
+  });
+
   const isRepoCommand = (command: Command): command is Extract<Command, { type: "add_repo" | "init_repo" | "first_commit" | "update_repo" | "remove_repo" }> =>
     command.type === "add_repo" || command.type === "init_repo" || command.type === "first_commit" || command.type === "update_repo" || command.type === "remove_repo";
 
@@ -771,7 +796,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
 
   /** The sample setup in sample mode, with the repos of repos.yaml after its own. */
   const setup = async (): Promise<SetupResult> => {
-    const base: SetupResult = sample ? { ...sample.setup, repos: sample.setup.repos.map((repo) => ({ ...repo, sample: true as const })) } : {
+    let base: SetupResult = sample ? { ...sample.setup, repos: sample.setup.repos.map((repo) => ({ ...repo, sample: true as const })) } : {
           repos: [],
           connections: [],
           agents: [],
@@ -779,6 +804,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           health: { git: { ok: true }, clis: [], config: realFailure === undefined ? [] : [{ file: "engine", message: realFailure }], ...crashFlag() },
         };
     if (options.home === undefined) return base;
+    base = { ...base, connections: [...base.connections, ...(await connectionStore.summaries())] };
     const loaded = await loadRepos({ tokamaHome: options.home });
     if (!loaded.ok) {
       log(`repos.yaml is not loaded: ${loaded.error.problems.map(formatProblem).join("; ")}`);
@@ -805,7 +831,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     const clis = withTools ? ((await (await realEngine)?.cliHealth()) ?? []) : [];
     const loads = config.workflows.map((load) => {
       if (!load.ok) return load;
-      const start = startProblem(load.workflow);
+      const start = startProblem(load.workflow, config.connections);
       return { ...load, warnings: [...(start === undefined ? [] : [start]), ...stepProblems(load.workflow, agentsFor(config, load.workflow)), ...stepWarnings(load.workflow, agentsFor(config, load.workflow)), ...load.warnings] };
     });
     return {
@@ -829,7 +855,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     if (real !== undefined) {
       if (message.kind === "command") {
         const { command } = message;
-        if (!isRepoCommand(command) && !isAgentCommand(command) && !isAiCliCommand(command) && !isDiagnosticsCommand(command) && !isHelperCommand(command)) {
+        if (!isRepoCommand(command) && !isConnectionCommand(command) && !isAgentCommand(command) && !isAiCliCommand(command) && !isDiagnosticsCommand(command) && !isHelperCommand(command)) {
           const result = await real.command(command, approver);
           return result.ok ? { ok: true, data: result.value } : { ok: false, error: result.error };
         }
@@ -903,6 +929,7 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     if (message.kind === "command") {
       const command = message.command;
       if (isRepoCommand(command)) return repoCommand(command);
+      if (isConnectionCommand(command)) return connectionStore.command(command);
       if (isAgentCommand(command)) return agentCommand(command);
       if (isAiCliCommand(command)) return aiCliCommand(command);
       if (isDiagnosticsCommand(command)) return diagnostics?.command(command) ?? noDiagnostics;
@@ -1041,6 +1068,8 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         if (repo === undefined) return { ok: false, error: { code: "not_found", message: `No repo has the id '${query.repoId}'.` } };
         return { ok: true, data: repoMcpAnswer(await readRepoMcp(repoMcpReader, repo.path, mcpSignal()), repo.mcpServers) satisfies RepoMcpServersResult };
       }
+      case "connections":
+        return connectionStore.list();
       case "agents_list":
         if (options.home === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine has no Tokama home folder for agents" } };
         return { ok: true, data: (await listAgents(options.home)) satisfies AgentsListResult };

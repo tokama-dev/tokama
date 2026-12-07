@@ -28,6 +28,7 @@ export {
   LINE_CUT_EXPLANATION,
   MAX_FILE_BYTES,
   MAX_LINE_CHARS,
+  type ChildInput,
   type OutputSink,
   type ProcessCommand,
   type ProcessRunner,

@@ -20,6 +20,11 @@ const SAMPLES: Record<string, { command: unknown; signed: boolean }> = {
   first_commit: { command: { type: "first_commit", path: "/work/orders-api" }, signed: false },
   update_repo: { command: { type: "update_repo", repoId: "orders-api", baseBranch: "main", checks: [], startMcpServers: true, approveMcpServers: ["metrics"] }, signed: true },
   remove_repo: { command: { type: "remove_repo", repoId: "orders-api" }, signed: true },
+  add_connection: { command: { type: "add_connection", id: "orders-db", name: "Postgres · Northwind prod", server: { transport: "stdio", command: "orders-mcp", args: [] }, secretNames: ["API_KEY"], secrets: { API_KEY: "value" } }, signed: true },
+  edit_connection: { command: { type: "edit_connection", connectionId: "orders-db", name: "Postgres · Northwind prod", server: { transport: "http", url: "https://mcp.example.com/mcp" }, secretNames: [] }, signed: true },
+  remove_connection: { command: { type: "remove_connection", connectionId: "orders-db" }, signed: true },
+  test_connection: { command: { type: "test_connection", connectionId: "orders-db" }, signed: true },
+  set_connection_tools: { command: { type: "set_connection_tools", connectionId: "orders-db", ticked: ["query"] }, signed: true },
   diagnostics_delete: { command: { type: "diagnostics_delete", all: true }, signed: false },
   diagnostics_settings: { command: { type: "diagnostics_settings", collect: true }, signed: false },
   diagnostics_mark_sent: { command: { type: "diagnostics_mark_sent", ids: [`diag_${UUID}`], result: "sent" }, signed: false },
@@ -49,7 +54,7 @@ describe("which commands need approval", () => {
 
   it("needs the signature for exactly the signed set: Finish, decisions, follow-ups, accepted git changes, and every command that stores or runs a command line or changes an agent's tool", () => {
     const signed = Object.entries(SAMPLES).filter(([, sample]) => needsApproval(parsed(sample.command)));
-    expect(signed.map(([type]) => type).sort()).toEqual(["accept_git_changes", "add_repo", "ask_follow_up", "finish_item", "remove_repo", "reset_agent", "resolve_decision", "set_agent_limits", "set_agent_tool", "set_ai_cli_env", "set_ai_cli_own_setup", "set_ai_suggestions", "try_checks", "update_repo"]);
+    expect(signed.map(([type]) => type).sort()).toEqual(["accept_git_changes", "add_connection", "add_repo", "ask_follow_up", "edit_connection", "finish_item", "remove_connection", "remove_repo", "reset_agent", "resolve_decision", "set_agent_limits", "set_agent_tool", "set_ai_cli_env", "set_ai_cli_own_setup", "set_ai_suggestions", "set_connection_tools", "test_connection", "try_checks", "update_repo"]);
     for (const [, sample] of Object.entries(SAMPLES)) expect(needsApproval(parsed(sample.command))).toBe(sample.signed);
   });
 
