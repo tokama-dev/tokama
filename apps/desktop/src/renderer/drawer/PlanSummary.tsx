@@ -4,8 +4,8 @@
 // parts, "Change…" on each choice, and the form that sends the changes as one note. Everything the
 // agent wrote is rendered as React text only.
 import type { Decision, PlanSummary, Said } from "@tokama/core";
-import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
-import { CARD_RISKS, type ChoiceRow, PLAN_NOTE_LIMIT, planNote, type PlanView, planView, type ReachRow } from "../../shared/plan-summary.js";
+import { type ReactNode, type Ref, useId, useRef, useState } from "react";
+import { CARD_RISKS, type ChoiceRow, PLAN_NOTE_LIMIT, type PlanView, planView, type ReachRow } from "../../shared/plan-summary.js";
 import { AnswerButton } from "../ui/AnswerButton.js";
 import { Button } from "../ui/Button.js";
 import { ChevronIcon } from "../ui/icons.js";

@@ -595,6 +595,52 @@ describe("the Needs you page", () => {
     expect($(".nr-title")?.textContent).toBe(plan.title);
   });
 
+  describe("the full view opened from a card", () => {
+    const planWaiting = {
+      ...older,
+      id: "item_1a2b3c4d-0097-4a1b-8c1d-000000000097",
+      title: "Reserve stock when an order is placed",
+      decision: { id: "decision_aaaaaaaa-0000-4000-8000-0000000000e6", kind: "plan_approval", stepIndex: 0, question: "Approve this step's result?", choices: [{ id: "approve", label: "Approve" }] },
+      steps: [{ ...older.steps[0]!, attempts: [{ attempt: 1, result: "passed", checks: [] }] }, older.steps[1]!],
+    } as unknown as ItemRecord;
+    const open = async () => {
+      const fake = fakeBridge(CONNECTED, {
+        boardItems: [...withoutWaiting, planWaiting],
+        reply: (q) =>
+          q.type === "step_output" ? { ok: true, data: { attempt: 1, text: "## Plan\n\n- Add a table", truncated: false } } : q.type === "item" && (q as { itemId?: string }).itemId === planWaiting.id ? { ok: true, data: { item: planWaiting } } : undefined,
+      });
+      await render(fake.bridge);
+      await openPage();
+      await wait(0);
+      await click($(".nr-title"));
+      await wait(10);
+      return fake;
+    };
+    const escape = () => act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+
+    it("names where Esc leads, keeping the 'Close full view' words, and the title takes the focus back", async () => {
+      await open();
+      expect($(".ex-collapse")?.getAttribute("aria-label")).toBe("Close full view · back to Needs you");
+      await escape();
+      await wait(10);
+      expect(document.activeElement).toBe($(".nr-title"));
+    });
+
+    it("an item answered in the view and asking again later does not take the focus", async () => {
+      const fake = await open();
+      // The answer is taken: the item runs on, then Esc leaves a list with no card of it.
+      await fake.pushItem({ ...planWaiting, state: "running", decision: undefined } as unknown as ItemRecord);
+      await escape();
+      await wait(10);
+      const composer = $(".np-text") as HTMLElement;
+      composer.focus();
+      await fake.pushItem({ ...planWaiting, decision: { ...planWaiting.decision!, id: "decision_aaaaaaaa-0000-4000-8000-0000000000e7" } } as unknown as ItemRecord);
+      await wait(10);
+      expect($(".nr-title")).not.toBeNull();
+      expect(document.activeElement).toBe(composer);
+    });
+  });
+
   it("All of this item in the reader opens the full view on its tabs, and Esc then returns to the list with the drawer on the item", async () => {
     const plan = {
       ...older,

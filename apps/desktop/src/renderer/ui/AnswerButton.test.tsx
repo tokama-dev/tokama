@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AnswerButton } from "./AnswerButton.js";
+import { AnswerButton, forgetPulses } from "./AnswerButton.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -41,6 +41,27 @@ describe("AnswerButton", () => {
   it("shows nothing for no question", () => {
     act(() => root.render(<AnswerButton count={0} onClick={() => undefined} />));
     expect(container.querySelector("button")).toBeNull();
+  });
+
+  it("pulses on the first arrival of its item only: a later mount (back from the full view, another page) is still", () => {
+    forgetPulses();
+    const draw = () => act(() => root.render(<AnswerButton count={2} itemId="item_a" onClick={() => undefined} />));
+    draw();
+    expect(container.querySelector("button")?.getAttribute("data-ring")).toBe("once");
+    act(() => root.render(<span />));
+    draw();
+    expect(container.querySelector("button")?.hasAttribute("data-ring")).toBe(false);
+    // Another item pulses on its own arrival.
+    act(() => root.render(<span />));
+    act(() => root.render(<AnswerButton count={2} itemId="item_b" onClick={() => undefined} />));
+    expect(container.querySelector("button")?.getAttribute("data-ring")).toBe("once");
+  });
+
+  it("a count that comes and goes on a mounted button keeps its pulse for the item's first showing", () => {
+    forgetPulses();
+    act(() => root.render(<AnswerButton count={0} itemId="item_c" onClick={() => undefined} />));
+    act(() => root.render(<AnswerButton count={1} itemId="item_c" onClick={() => undefined} />));
+    expect(container.querySelector("button")?.getAttribute("data-ring")).toBe("once");
   });
 
   // The pulse is CSS: the markup asks for one ring, the sheet runs it once and drops it under reduced motion.
