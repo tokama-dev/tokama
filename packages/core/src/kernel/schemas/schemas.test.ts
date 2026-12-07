@@ -52,6 +52,7 @@ const item = () => ({
   title: "Checkout latency spike",
   text: "Alert: checkout p95 above 1.5 s",
   repoIds: ["orders-api"],
+  workFolder: "worktree",
   privacy: "local_only",
   state: "running",
   createdAt: 1_760_000_000_000,

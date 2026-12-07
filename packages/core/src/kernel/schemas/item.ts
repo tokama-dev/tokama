@@ -663,7 +663,7 @@ export const ItemRecordSchema = z.strictObject({
   /** Empty for an item with no repo. */
   repoIds: z.array(RepoIdSchema).max(20),
   /** Where the item's agents work: a worktree of its repo, or (an item with no repo) a scratch folder of its own that stays until Discard. */
-  workFolder: z.enum(["worktree", "scratch"]),
+  workFolder: z.enum(["worktree", "scratch"]).default("worktree"),
   /** Only on an item that reads more than its own repo: the main repo first, then the read-only ones. */
   reads: z.array(ItemReadSchema).min(2).max(1 + MAX_READ_REPOS).optional(),
   /** Started with "Commit by itself when the checks pass" on: the item commits without asking once the checks pass. Absent when off. */

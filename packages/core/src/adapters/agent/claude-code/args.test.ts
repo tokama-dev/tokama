@@ -79,6 +79,14 @@ describe("Claude Code args, agent step", () => {
     expect(byDefault).toContain("Edit(~/.tokama/**)");
   });
 
+  it("closes the home folder, not the scratch folder beside it that only shares its prefix", () => {
+    const denied = list(args(request(FULL, { cwd: "/home/northwind-dev/.tokama-scratch/item_a" }), { tokamaHome: "/home/northwind-dev/.tokama" }), "--disallowedTools");
+    expect(denied).toContain("Read(//home/northwind-dev/.tokama/**)");
+    // The rule ends in a slash before the glob, so it covers the home folder's files and nothing named `.tokama-scratch`.
+    expect(denied.filter((rule) => rule.includes(".tokama-scratch"))).toEqual([]);
+    expect(denied.some((rule) => rule.startsWith("Read(//home/northwind-dev/.tokama*"))).toBe(false);
+  });
+
   it("denies EnterWorktree on every agent step", () => {
     for (const limits of [FULL, { edit: false, shell: true, web: false }]) expect(list(args(request(limits)), "--disallowedTools")).toContain("EnterWorktree");
   });

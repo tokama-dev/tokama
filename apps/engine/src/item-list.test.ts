@@ -15,6 +15,7 @@ function item(n: number, fields: { state?: ItemState; createdAt?: number; title?
     title: fields.title ?? `Item ${n}`,
     text: "",
     repoIds: fields.repoIds ?? ["orders-api"],
+    workFolder: fields.repoIds?.length === 0 ? "scratch" : "worktree",
     privacy: "local_only",
     state: fields.state ?? "done",
     createdAt: fields.createdAt ?? at(24),
@@ -32,6 +33,17 @@ const page = (items: readonly ItemRecord[], query: Omit<ListQuery, "limit"> & { 
 describe("work list", () => {
   it("puts each item state in its group; stopped is neither done nor failed", () => {
     expect((["needs_you", "queued", "running", "done", "stopped", "failed"] as const).map(groupOf)).toEqual(["needs", "running", "running", "done", "stopped", "failed"]);
+  });
+
+  it("noRepo keeps only items with no repo; with a repo nothing matches", () => {
+    const items = [item(1), item(2, { repoIds: [] }), item(3, { repoIds: [], state: "stopped", onDisk: { scratch: true, readCopies: [] } })];
+    expect(titles(page(items, { group: "done", noRepo: true }).ids)).toEqual([2]);
+    expect(titles(page(items, { group: "done" }).ids)).toEqual([2, 1]);
+    expect(page(items, { group: "done", noRepo: true, repo: "orders-api" }).total).toBe(0);
+    // A stopped item with no repo and its scratch folder still on disk shows in on_disk.
+    expect(titles(page(items, { group: "on_disk", noRepo: true }).ids)).toEqual([3]);
+    // Usage by repo counts the item with no repo under no repo, without a crash.
+    expect(page(items, { group: "done", q: "item 2" }).total).toBe(1);
   });
 
   it("filters by group, list day, repo and workflow, newest first", () => {

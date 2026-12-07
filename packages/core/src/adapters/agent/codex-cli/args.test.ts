@@ -114,6 +114,14 @@ describe("buildArgs", () => {
     expect(filesystem).toBe('{"/home/u/.tokama"="none","/run/engine"="none","~/.ssh"="none",":slash_tmp"="read"}');
   });
 
+  it("runs in a scratch folder beside the closed home folder, outside a git repo, and never closes the scratch folder", () => {
+    const args = argv({ cwd: "/home/u/.tokama-scratch/item_a" }, { tokamaHome: "/home/u/.tokama" });
+    expect(setting(args, "permissions.tokama.filesystem")).toBe('{"/home/u/.tokama"="none",":slash_tmp"="read"}');
+    expect(args).toContain("--cd=/home/u/.tokama-scratch/item_a");
+    // A folder that is no git repo is the working folder of an item with no repo.
+    expect(args).toContain("--skip-git-repo-check");
+  });
+
   it("closes ~/.tokama by default", () => {
     expect(setting(argv(), "permissions.tokama.filesystem")).toBe('{"~/.tokama"="none",":slash_tmp"="read"}');
   });
