@@ -1,6 +1,7 @@
 // Where connection results can go: for each connection and each cloud AI service a workflow would
 // produce, one pair. This is the one place that decides it. A cloud step carries a connection when
-// it uses the connection itself, or sees (directly or through other steps) a step that does. A step
+// it uses the connection itself, sees (directly or through other steps) a step that does, or gets the
+// notes block while an earlier step carries it (a note can quote that step's words). A step
 // on a local agent gives no pair. The start refusal, the "blocked" mark in `setup`, the line "Results
 // from X go to Y" and the check before each agent call all read these pairs.
 import type { AiCliId, ConnectionId, StepId, WorkflowStepDef } from "../../kernel/schemas/index.js";
@@ -14,6 +15,11 @@ export interface StepProvider {
   readonly name: string;
   /** The call's environment or config can send it elsewhere, so no company is named. */
   readonly routed: boolean;
+  /**
+   * The step's prompt carries the engineer's notes. A note can quote what an earlier step's agent wrote,
+   * so such a step carries every connection an earlier step carries, even without seeing that step.
+   */
+  readonly notes?: boolean | undefined;
 }
 
 export interface ConnectionPair {
@@ -48,10 +54,12 @@ function reaching(steps: readonly Pick<WorkflowStepDef, "id" | "sees">[], from: 
  */
 export function connectionPairs(steps: readonly Pick<WorkflowStepDef, "id" | "sees" | "connections">[], providerOf: (stepId: StepId) => StepProvider | undefined): ConnectionPair[] {
   const pairs = new Map<string, { connectionId: ConnectionId; provider: StepProvider; stepIds: StepId[] }>();
-  for (const step of steps) {
+  for (const [at, step] of steps.entries()) {
     const provider = providerOf(step.id);
     if (provider === undefined) continue;
     const reach = reaching(steps, step.id);
+    // The notes route: the engineer's notes can carry the words of any earlier step, and what that step carried.
+    if (provider.notes === true) for (const earlier of steps.slice(0, at)) for (const id of reaching(steps, earlier.id)) reach.add(id);
     const ids = new Set(steps.filter((candidate) => reach.has(candidate.id)).flatMap((candidate) => candidate.connections.map((use) => use.connectionId)));
     for (const connectionId of ids) {
       const key = `${connectionId}\0${pairKey(provider)}`;

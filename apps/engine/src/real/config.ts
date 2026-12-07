@@ -37,6 +37,7 @@ import {
   type RepoId,
   RESERVED_REPO_IDS,
   runsInCloud,
+  stepProviders,
   type Setup,
   type WorkflowLoad,
   type WorkflowRecord,
@@ -240,10 +241,11 @@ export function workflowSummary(
   providerOf?: (agent: Agent) => StepProvider | undefined,
 ): WorkflowSummary {
   const start = startProblem(workflow, connections);
-  const lines = connectionLinesOf(workflow, connections, (step) => {
-    const agent = resolveAgent(agents, step.agentId);
-    return agent === undefined || "problem" in agent || !runsInCloud(agent.cliId) ? undefined : (providerOf?.(agent) ?? { cliId: agent.cliId, cliName: agent.cliId, name: agent.cliId, routed: false });
-  });
+  const lines = connectionLinesOf(
+    workflow,
+    connections,
+    stepProviders(workflow, (step) => resolveAgent(agents, step.agentId), providerOf),
+  );
   return {
     id: workflow.ref,
     name: workflow.name,

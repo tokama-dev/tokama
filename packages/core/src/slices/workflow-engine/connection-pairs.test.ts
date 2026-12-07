@@ -40,6 +40,34 @@ describe("connectionPairs", () => {
     expect(connectionPairs(steps, by({ a: undefined, b: anthropic })).map((pair) => pair.stepIds)).toEqual([["b"]]);
   });
 
+  describe("the notes route", () => {
+    const withNotes: StepProvider = { ...anthropic, notes: true };
+    // `write-up` does not see `read`: only the engineer's notes can carry its words.
+    const steps = [step("read", ["postgres-prod"], []), step("plan", [], ["read"]), step("write-up", [], [])];
+
+    it("gives a cloud step that gets the notes block the connections of every earlier step", () => {
+      const pairs = connectionPairs(steps, by({ read: undefined, plan: anthropic, "write-up": withNotes }));
+      expect(pairs.map((pair) => [pair.connectionId, pair.stepIds])).toEqual([["postgres-prod", ["plan", "write-up"]]]);
+    });
+
+    it("gives nothing to a step that gets no notes, or whose agent is local", () => {
+      expect(connectionPairs(steps, by({ read: undefined, plan: undefined, "write-up": anthropic })).map((pair) => pair.stepIds)).toEqual([]);
+      expect(connectionPairs(steps, by({ read: undefined, plan: undefined, "write-up": undefined }))).toEqual([]);
+    });
+
+    it("does not reach a connection of a later step, and follows what an earlier step sees", () => {
+      const later = [step("first", [], []), step("second", ["logs"], [])];
+      expect(connectionPairs(later, by({ first: withNotes, second: undefined }))).toEqual([]);
+      const chain = [step("a", ["logs"], []), step("b", [], ["a"]), step("c", [], [])];
+      expect(connectionPairs(chain, by({ c: withNotes })).map((pair) => pair.stepIds)).toEqual([["c"]]);
+    });
+
+    it("is blocked by the Local AI only switch like the other routes", () => {
+      const pairs = connectionPairs(steps, by({ read: undefined, plan: undefined, "write-up": withNotes }));
+      expect(blockedPairs(pairs, new Set(["postgres-prod"])).map((one) => [one.connectionId, one.stepId])).toEqual([["postgres-prod", "write-up"]]);
+    });
+  });
+
   it("tells a routed call from a named company", () => {
     expect(pairKey(anthropic)).toBe("Anthropic");
     expect(pairKey(routed)).toBe("routed:claude-code");

@@ -137,6 +137,7 @@ export {
   blockKindOf,
   parseVerdict,
   plansWanted,
+  stepProviders,
   readFolders,
   ROUND_TRIPS,
   summarizeOutput,

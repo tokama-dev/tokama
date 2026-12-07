@@ -941,7 +941,22 @@ describe("createCodexCliRuntime: connections", () => {
   it("does not start when the person's config is loaded and has a server of the connection's name: Codex would merge the two", SLOW, async () => {
     const events = await run(withListing(ownOrders, true), request("echo", { limits: MCP, connections: [orders] }));
     expect(events.map((event) => event.type)).toEqual(["end"]);
-    expect(endOf(events)).toMatchObject({ outcome: "failed", errorKind: "crash", error: expect.stringMatching(/\(orders-api\).*merge/) });
+    const error = endOf(events).error ?? "";
+    expect(error).toMatch(/\(orders-api\).*merge/);
+    // The remedies, in order; the switch is offered because the person's setup is loaded; no word about editing their file.
+    expect(error).toMatch(/another id.*Claude Code.*'Bring my Codex CLI setup'/);
+    expect(error).toContain("your Codex CLI setup");
+    expect(error).not.toMatch(/rename that server|edit your|\.codex\/config\.toml/i);
+  });
+
+  it("names the repo's .codex/config.toml, and offers no switch, when the clash comes from the repo and the person's config is off", SLOW, async () => {
+    mkdirSync(join(dir, ".codex"), { recursive: true });
+    writeFileSync(join(dir, ".codex", "config.toml"), "");
+    const events = await run(withListing(ownOrders, false), request("echo", { limits: MCP, connections: [orders] }));
+    expect(events.map((event) => event.type)).toEqual(["end"]);
+    const error = endOf(events).error ?? "";
+    expect(error).toMatch(/\(orders-api\).*the repo's \.codex\/config\.toml.*another id.*Claude Code/);
+    expect(error).not.toMatch(/Bring my Codex CLI setup|your Codex CLI setup|rename that server/i);
   });
 
   it("does not start when the listing fails and the person's config is loaded, but goes on when it is not and the repo has no config", SLOW, async () => {

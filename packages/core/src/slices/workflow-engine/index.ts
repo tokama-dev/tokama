@@ -1,5 +1,5 @@
 // Public surface of the workflow-engine slice.
-export { type AgentCallFact, blockKindOf, createRunLoop, plansWanted, titleFrom, type CommandError, type RunLoop, type RunLoopDeps, type StartItemInput } from "./run-loop.js";
+export { type AgentCallFact, blockKindOf, createRunLoop, plansWanted, stepProviders, titleFrom, type CommandError, type RunLoop, type RunLoopDeps, type StartItemInput } from "./run-loop.js";
 export { attemptLimit, ROUND_TRIPS } from "./counters.js";
 export { blockedMessage, blockedPairs, connectionPairs, pairKey, type BlockedPair, type ConnectionPair, type StepProvider } from "./connection-pairs.js";
 export { allowedTools, blockedProblem, connectionLinesOf, connectionStartProblem, localAiOnlyIds, pairsOf, type ConnectionsForRuns, type ProviderOf, type RunConnection } from "./run-connections.js";

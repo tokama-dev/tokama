@@ -55,7 +55,12 @@ const CONNECTIONS_PLAIN = "A helper call answers from its prompt alone, so it ca
 const CONNECTIONS_NEED_MCP = "This agent has MCP turned off, so it cannot use connections, and the step did not start. Turn on MCP for the agent.";
 const CONNECTIONS_UNREADABLE = "Tokama could not read the MCP servers of your Codex CLI setup, so it could not tell whether one has the name of a connection, and the step did not start. Check that `codex mcp list --json` works.";
 // Codex merges a `-c` table into the table of the same name in the config: the person's `env`, headers and transport would stay in the connection's server.
-const CONNECTIONS_NAME_TAKEN = (names: readonly string[]): string => `Codex CLI already has an MCP server named like ${names.length === 1 ? "a connection" : "connections"} of this step (${names.join(", ")}), and Codex would merge the two. The step did not start. Rename that server in your Codex CLI setup or the repo's .codex/config.toml, rename the connection, or turn off 'Bring my Codex CLI setup' in Settings › AI CLIs.`;
+// The remedies never ask the person to edit their own Codex file. The switch is offered only when the person's setup is loaded; a clash that comes from the repo names the repo's file instead.
+const CONNECTIONS_NAME_TAKEN = (names: readonly string[], from: { readonly setup: boolean; readonly repoFile: boolean }): string => {
+  const source = from.setup && from.repoFile ? "your Codex CLI setup or the repo's .codex/config.toml" : from.repoFile ? "the repo's .codex/config.toml" : "your Codex CLI setup";
+  const remedies = [`add the connection again under another id and name that id in the workflow`, `run the step on Claude Code`, ...(from.setup ? [`turn off 'Bring my Codex CLI setup' in Settings › AI CLIs`] : [])];
+  return `Codex CLI already has an MCP server with the id of ${names.length === 1 ? "a connection" : "connections"} of this step (${names.join(", ")}) in ${source}, and Codex would merge the two. The step did not start. You can ${remedies.slice(0, -1).join(", ")}, or ${remedies.at(-1)}.`;
+};
 const CONNECTIONS_NO_VARIABLE = (names: readonly string[]): string => `The secrets of ${names.length === 1 ? "a connection" : "connections"} of this step (${names.join(", ")}) need an environment variable name that a call cannot set, or that another connection sets to another value. The step did not start.`;
 const NO_TOKENS: TokenUsage ={ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 const STDERR_LINES = 20;
@@ -224,7 +229,11 @@ export function createCodexCliRuntime(options: CodexCliOptions = {}): AgentRunti
             // Codex merges a connection's table into a server of the same name: only a server that is not loaded can be left out.
             const taken = connections.map((connection) => connection.id).filter((id) => known.names.includes(id));
             if (taken.length > 0 && (ownSetup || repoConfig)) {
-              yield refused(CONNECTIONS_NAME_TAKEN(taken));
+              // With the person's setup off, only the repo's file can clash. With it on, their own listing tells whose server it is.
+              const userHas = (id: string) => user?.names.includes(id) === true;
+              const fromSetup = ownSetup && (user === undefined || taken.some(userHas));
+              const fromRepo = repoConfig && (!ownSetup || user === undefined || !taken.every(userHas));
+              yield refused(CONNECTIONS_NAME_TAKEN(taken, { setup: fromSetup, repoFile: fromRepo }));
               return;
             }
             ownServersLeftOut = taken;

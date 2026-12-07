@@ -37,6 +37,7 @@ import {
   newId,
   newerWorkflowRecordMessage,
   REPLY_ID,
+  type AiCliId,
   type ConnectionId,
   type DecisionId,
   replyAttemptOf,
@@ -483,6 +484,20 @@ export const plansWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): bo
   const at = workflow.steps.findIndex((s) => s.id === step.id);
   return step.doneWhen === "you approve" && at >= 0 && at < workflow.steps.length - 1;
 };
+
+/**
+ * The AI service each step of a workflow sends to, for the connection pairs; undefined for a local
+ * agent or one that cannot run. `notes` says the step's prompt carries the engineer's notes. The run
+ * loop and `setup` both ask it, so the line, the start refusal and the call check agree.
+ */
+export function stepProviders<A extends { readonly cliId: AiCliId; readonly limits: { readonly edit: boolean } }>(workflow: WorkflowRecord, agentOf: (step: WorkflowStepDef) => A | { readonly problem: string } | undefined, providerOf: ((agent: A) => StepProvider | undefined) | undefined): ProviderOf {
+  return (step) => {
+    const agent = agentOf(step);
+    if (agent === undefined || "problem" in agent || !runsInCloud(agent.cliId)) return undefined;
+    const provider = providerOf?.(agent) ?? { cliId: agent.cliId, cliName: agent.cliId, name: agent.cliId, routed: false };
+    return { ...provider, notes: stepGetsNotes(agent, step, readsOnly(workflow), plansWanted(workflow, step)) };
+  };
+}
 
 /**
  * Which lines after the headline a step's agent is asked for besides the plan: MUST lines on a
@@ -3027,11 +3042,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /** Which AI service each step of the workflow sends to; undefined for a local agent or one that cannot run. */
-  const providerFor = (repo: Repo | undefined, workflow: WorkflowRecord): ProviderOf => (step) => {
-    const agent = deps.agent(repo, step.agentId, workflow);
-    if (agent === undefined || "problem" in agent || !runsInCloud(agent.cliId)) return undefined;
-    return deps.provider?.(agent) ?? { cliId: agent.cliId, cliName: agent.cliId, name: agent.cliId, routed: false };
-  };
+  const providerFor = (repo: Repo | undefined, workflow: WorkflowRecord): ProviderOf => stepProviders(workflow, (step) => deps.agent(repo, step.agentId, workflow), deps.provider);
 
   /** Keeps, on each connection, the AI services a started workflow sends its results to. Only information: a failure is logged. */
   const recordPairs = async (repo: Repo | undefined, workflow: WorkflowRecord): Promise<void> => {
