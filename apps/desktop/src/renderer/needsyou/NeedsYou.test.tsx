@@ -360,10 +360,13 @@ describe("the Needs you page", () => {
       expect($(".nr-preview")).toBeNull();
       expect($(".nr-read")).toBeNull();
       expect(text(".plan-headline")).toBe("Reserve stock at checkout <b>and</b> release it on cancel.");
-      expect($$(".plan-part .plan-label span:first-child").map((el) => el.textContent)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+      // Every choice is confident: one closed line, no "Needs your answer".
+      expect($$(".plan-part .plan-label span:first-child").map((el) => el.textContent)).toEqual(["Reach", "Risks you accept"]);
+      expect(text(".plan-more-line")).toMatch(/all confident/);
       expect(text(".plan-picked")).toBe("30 minutes <i>then</i> released");
       expect($$(".nr-row b, .nr-row i")).toEqual([]);
-      expect($$(".plan-fact dd").map((el) => el.textContent)).toEqual(["src/reserve.ts (new)", "none", "– not said", "– not said"]);
+      expect($$(".plan-flag-list li").map((el) => el.textContent)).toEqual(["Outside services: not said", "Secrets: not said"]);
+      expect($(".plan-file-list")?.textContent).toBe("src/reserve.ts (new)");
     });
 
     it("Change… on a row, then Send, answers Request changes with the note the card shows", async () => {

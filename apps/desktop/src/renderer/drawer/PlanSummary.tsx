@@ -5,7 +5,7 @@
 // agent wrote is rendered as React text only.
 import type { Decision, PlanSummary, Said } from "@tokama/core";
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
-import { CARD_CHOICES, CARD_RISKS, type ChoiceRow, PLAN_NOTE_LIMIT, planNote, type PlanView, planView, type ReachRow } from "../../shared/plan-summary.js";
+import { CARD_RISKS, type ChoiceRow, PLAN_NOTE_LIMIT, planNote, type PlanView, planView, type ReachRow } from "../../shared/plan-summary.js";
 import { Button } from "../ui/Button.js";
 import { ChevronIcon } from "../ui/icons.js";
 import { Pill } from "../ui/Pill.js";
@@ -13,6 +13,22 @@ import { DecisionChoices, inTextField, REQUEST_CHANGES_ID } from "./DecisionChoi
 
 const TEXT = {
   choices: "Choices made for you",
+  needs: "Needs your answer",
+  needsNote: (agent: string) => `Leave one and ${agent}'s pick stays.`,
+  confident: (count: number, others: boolean) => `${count} ${others ? "more " : ""}${count === 1 ? "choice" : "choices"}, all confident`,
+  show: "show",
+  hide: "hide",
+  why: "why",
+  whyName: (label: string) => `Why: ${label}`,
+  nothingNew: "nothing new",
+  noFiles: "no files",
+  filesUnsaid: "files not said",
+  filesName: "Files",
+  files: (count: number) => `${count} ${count === 1 ? "file" : "files"}`,
+  flagDeps: "new dependency",
+  flagServices: "sends data to a new service",
+  flagSecrets: "touches secrets",
+  flagUnsaid: (label: string) => `${label}: not said`,
   choicesNote: (agent: string) => `${agent} decided these. You did not ask for them.`,
   reach: "Reach",
   reachNote: (agent: string) => `what the change will touch · ${agent} says · not measured yet`,
@@ -55,6 +71,8 @@ const OUTSIDE = " ↗"; // status-guard: not a status
 const REACH_LABELS: Readonly<Record<ReachRow["kind"], string>> = { files: "Files", deps: "New dependencies", services: "Outside services", secrets: "Secrets" };
 /** File names and hosts are drawn in the mono font. */
 const MONO = new Set<ReachRow["kind"]>(["files", "services"]);
+/** What a reach line that names something says, as a flag on a plan waiting for you. */
+const FLAGS: Readonly<Record<Exclude<ReachRow["kind"], "files">, string>> = { deps: TEXT.flagDeps, services: TEXT.flagServices, secrets: TEXT.flagSecrets };
 
 /** What "Change…" needs to draw an open row: the words typed so far, and how to open, close and type. */
 export interface RowEdit {
@@ -73,45 +91,56 @@ export interface PlanPartsProps {
   readonly agent: string;
   /** Without it the rows are read-only. */
   readonly edit?: RowEdit | undefined;
+  /** The plan waits for your answer: only what needs you shows, the rest is folded. Always so with `edit`. */
+  readonly decide?: boolean | undefined;
 }
 
-export function PlanParts({ view, agent, edit }: PlanPartsProps) {
+export function PlanParts({ view, agent, edit, decide }: PlanPartsProps) {
   const choicesId = useId();
   const reachId = useId();
   const risksId = useId();
+  const deciding = decide === true || edit !== undefined;
   return (
     <div className="plan-parts">
-      <section className="plan-part plan-choices" aria-labelledby={choicesId}>
-        <h4 className="plan-label" id={choicesId}>
-          <span>{TEXT.choices}</span>
-          {view.choices.length + view.moreChoices > 0 && <span className="plan-count">{`· ${view.choices.length + view.moreChoices}`}</span>}
-          <span className="plan-note-line">{view.choices.length === 0 ? TEXT.notListed(agent) : (view.changes ?? TEXT.choicesNote(agent))}</span>
-        </h4>
-        {view.choices.length > 0 && (
-          <ul className="plan-rows">
-            {view.choices.map((row) => (
-              <ChoiceItem key={row.id} row={row} edit={edit} />
-            ))}
-          </ul>
-        )}
-        {view.moreChoices > 0 && <p className="plan-more">{TEXT.more(view.moreChoices)}</p>}
-        {view.partial && <p className="plan-more">{TEXT.listed(agent, view.choices.length + view.moreChoices)}</p>}
-      </section>
+      {deciding ? (
+        <DecideChoices view={view} agent={agent} edit={edit} />
+      ) : (
+        <section className="plan-part plan-choices" aria-labelledby={choicesId}>
+          <h4 className="plan-label" id={choicesId}>
+            <span>{TEXT.choices}</span>
+            {view.choices.length + view.moreChoices > 0 && <span className="plan-count">{`· ${view.choices.length + view.moreChoices}`}</span>}
+            <span className="plan-note-line">{view.choices.length === 0 ? TEXT.notListed(agent) : (view.changes ?? TEXT.choicesNote(agent))}</span>
+          </h4>
+          {view.choices.length > 0 && (
+            <ul className="plan-rows">
+              {view.choices.map((row) => (
+                <ChoiceItem key={row.id} row={row} edit={edit} />
+              ))}
+            </ul>
+          )}
+          {view.moreChoices > 0 && <p className="plan-more">{TEXT.more(view.moreChoices)}</p>}
+          {view.partial && <p className="plan-more">{TEXT.listed(agent, view.choices.length + view.moreChoices)}</p>}
+        </section>
+      )}
       <section className="plan-part plan-reach" aria-labelledby={reachId}>
         <h4 className="plan-label" id={reachId}>
           <span>{TEXT.reach}</span>
           <span className="plan-note-line">{TEXT.reachNote(agent)}</span>
         </h4>
-        <dl className="plan-facts">
-          {view.reach.map((row) => (
-            <div className="plan-fact" key={row.kind}>
-              <dt>{REACH_LABELS[row.kind]}</dt>
-              <dd data-state={row.state}>
-                <ReachValue row={row} />
-              </dd>
-            </div>
-          ))}
-        </dl>
+        {deciding ? (
+          <ReachFlags rows={view.reach} />
+        ) : (
+          <dl className="plan-facts">
+            {view.reach.map((row) => (
+              <div className="plan-fact" key={row.kind}>
+                <dt>{REACH_LABELS[row.kind]}</dt>
+                <dd data-state={row.state}>
+                  <ReachValue row={row} />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
       </section>
       <section className="plan-part plan-risks" aria-labelledby={risksId}>
         <h4 className="plan-label" id={risksId}>
@@ -137,6 +166,114 @@ export function PlanParts({ view, agent, edit }: PlanPartsProps) {
   );
 }
 
+/**
+ * The choices of a plan waiting for you: the ones the agent is unsure about lead under "Needs your
+ * answer"; the confident ones are one closed line. A confident choice you are changing keeps it open.
+ */
+function DecideChoices({ view, agent, edit }: { readonly view: PlanView; readonly agent: string; readonly edit: RowEdit | undefined }) {
+  const needsId = useId();
+  const foldId = useId();
+  const [shown, setShown] = useState(false);
+  const needs = view.choices.filter((row) => row.choice.unsure === true);
+  const confident = view.choices.filter((row) => row.choice.unsure !== true);
+  const open = shown || confident.some((row) => edit?.open.has(row.id) === true);
+  return (
+    <section className="plan-part plan-choices" {...(needs.length === 0 ? { "aria-label": TEXT.choices } : { "aria-labelledby": needsId })}>
+      {needs.length > 0 && (
+        <>
+          <h4 className="plan-label" id={needsId}>
+            <span>{TEXT.needs}</span>
+            <span className="plan-count">{`· ${needs.length}`}</span>
+            <span className="plan-note-line">{TEXT.needsNote(agent)}</span>
+          </h4>
+          <ul className="plan-rows">
+            {needs.map((row) => (
+              <ChoiceItem key={row.id} row={row} edit={edit} fold />
+            ))}
+          </ul>
+        </>
+      )}
+      {confident.length > 0 && (
+        <>
+          <Button variant="plain" className="plan-more-line" aria-expanded={open} aria-controls={foldId} onClick={() => setShown(!open)}>
+            <span>{TEXT.confident(confident.length, needs.length > 0)}</span>
+            <span className="plan-more-toggle">{open ? TEXT.hide : TEXT.show}</span>
+          </Button>
+          {/* Drawn while closed too: a change typed in a row stays. */}
+          <ul id={foldId} className="plan-rows" hidden={!open}>
+            {confident.map((row) => (
+              <ChoiceItem key={row.id} row={row} edit={edit} fold />
+            ))}
+          </ul>
+        </>
+      )}
+      {view.choices.length === 0 && view.moreChoices === 0 && <p className="plan-more">{TEXT.notListed(agent)}</p>}
+      {view.changes !== undefined && <p className="plan-more">{view.changes}</p>}
+      {view.moreChoices > 0 && <p className="plan-more">{TEXT.more(view.moreChoices)}</p>}
+      {view.partial && <p className="plan-more">{TEXT.listed(agent, view.choices.length + view.moreChoices)}</p>}
+    </section>
+  );
+}
+
+/** "6 files" from the agent's line when it starts with a count; otherwise just "Files". */
+function filesSummary(row: ReachRow): string {
+  if (row.state === "none") return TEXT.noFiles;
+  if (row.state === "unsaid") return TEXT.filesUnsaid;
+  const count = /^(\d+)\s+files?\b/i.exec(row.value ?? "")?.[1];
+  return count === undefined ? TEXT.filesName : TEXT.files(Number(count));
+}
+
+/** What the change reaches, as flags: only what is new or touches secrets. With none it says "nothing new"; the file list is folded. */
+function ReachFlags({ rows }: { readonly rows: readonly ReachRow[] }) {
+  const bodyId = useId();
+  const [shown, setShown] = useState(false);
+  const files = rows.find((row) => row.kind === "files");
+  const others = rows.filter((row): row is ReachRow & { readonly kind: Exclude<ReachRow["kind"], "files"> } => row.kind !== "files");
+  const flags = others.filter((row) => row.state === "value");
+  const unsaid = others.filter((row) => row.state === "unsaid");
+  const nothingNew = flags.length === 0 && unsaid.length === 0;
+  return (
+    <div className="plan-flags">
+      {(flags.length > 0 || unsaid.length > 0) && (
+        <ul className="plan-flag-list">
+          {flags.map((row) => (
+            <li key={row.kind}>
+              <span className="plan-bang" aria-hidden="true">
+                !
+              </span>
+              <span>
+                {FLAGS[row.kind]}
+                {row.value !== undefined && <span className={MONO.has(row.kind) ? "mono plan-value" : "plan-value"}>{` ${row.value}`}</span>}
+                {row.kind === "services" && <span aria-hidden="true">{OUTSIDE}</span>}
+                {row.note !== undefined && <span className="plan-muted">{` · ${row.note}`}</span>}
+              </span>
+            </li>
+          ))}
+          {unsaid.map((row) => (
+            <li key={row.kind} className="plan-muted">
+              {TEXT.flagUnsaid(REACH_LABELS[row.kind])}
+            </li>
+          ))}
+        </ul>
+      )}
+      {files !== undefined && (
+        <div className="plan-files">
+          <span>{`${filesSummary(files)}${nothingNew ? ` · ${TEXT.nothingNew}` : ""}`}</span>
+          {files.state === "value" && (
+            <Button variant="link" className="plan-more-toggle" aria-expanded={shown} aria-controls={bodyId} aria-label={`${TEXT.filesName}: ${shown ? TEXT.hide : TEXT.show}`} onClick={() => setShown(!shown)}>
+              {shown ? TEXT.hide : TEXT.show}
+            </Button>
+          )}
+          <p id={bodyId} className="plan-file-list" hidden={!shown}>
+            <span className="mono plan-value">{files.value}</span>
+            {files.note !== undefined && <span className="plan-muted">{` · ${files.note}`}</span>}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ReachValue({ row }: { readonly row: ReachRow }) {
   if (row.state === "unsaid") return <span className="plan-muted">{TEXT.notSaid}</span>;
   return (
@@ -148,11 +285,14 @@ function ReachValue({ row }: { readonly row: ReachRow }) {
   );
 }
 
-function ChoiceItem({ row, edit }: { readonly row: ChoiceRow; readonly edit: RowEdit | undefined }) {
+function ChoiceItem({ row, edit, fold }: { readonly row: ChoiceRow; readonly edit: RowEdit | undefined; /** The grey "why" line shows on demand, not by default. */ readonly fold?: boolean }) {
   const { choice, mark } = row;
   const label = choice.open ?? choice.picked;
   const opened = edit?.open.has(row.id) === true;
   const field = useId();
+  const whyId = useId();
+  const [pinned, setPinned] = useState(false);
+  const why = fold === true && choice.means !== undefined;
   return (
     <li className="plan-row" data-open={opened || undefined}>
       <span className="plan-q">{choice.open ?? ""}</span>
@@ -175,7 +315,18 @@ function ChoiceItem({ row, edit }: { readonly row: ChoiceRow; readonly edit: Row
           <>
             {choice.unsure === true && <span className="plan-unsure">{TEXT.unsure}</span>}
             <strong className="plan-picked">{choice.picked}</strong>
-            {choice.means !== undefined && <span className="plan-muted">{` · ${choice.means}`}</span>}
+            {choice.means !== undefined && !why && <span className="plan-muted">{` · ${choice.means}`}</span>}
+            {why && (
+              <>
+                <Button variant="link" className="plan-why" aria-expanded={pinned} aria-controls={whyId} aria-label={TEXT.whyName(label)} onClick={() => setPinned(!pinned)}>
+                  {TEXT.why}
+                </Button>
+                {/* Shown while pinned, hovered or focused (plan-summary.css), never by default. */}
+                <span id={whyId} className="plan-muted plan-why-line" data-pinned={pinned || undefined}>
+                  {choice.means}
+                </span>
+              </>
+            )}
             {mark?.kind === "changed" && <span className="plan-muted">{` · ${TEXT.was(mark.was)}`}</span>}
             {mark !== undefined && <Pill className="plan-mark">{mark.kind === "changed" ? TEXT.changed : TEXT.new}</Pill>}
           </>
@@ -269,7 +420,8 @@ export interface PlanCardProps {
  */
 export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onRead, fullRef, onChoose, children }: PlanCardProps) {
   const who = agent ?? "The agent";
-  const view = planView(plan, previous, { choices: CARD_CHOICES, risks: CARD_RISKS });
+  // Every carried choice: one the agent is unsure about is never cut from the card.
+  const view = planView(plan, previous, { choices: plan.choices.length, risks: CARD_RISKS });
   const [form, setForm] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [edits, setEdits] = useState<ReadonlyMap<number, string>>(new Map());

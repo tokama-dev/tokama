@@ -23,24 +23,34 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   await row.locator(".plan-card").waitFor();
   // Order: the one line, choices, reach, risks, then the buttons; no cut preview.
   expect(await row.locator(".plan-headline").innerText()).toBe("Reserve stock at checkout and release it when an order is cancelled: 6 files, one reversible migration.");
-  expect(await names(row)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+  expect(await names(row)).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
   expect(await row.locator(".nr-preview").count()).toBe(0);
-  expect(await row.locator(".plan-choices .plan-count").innerText()).toBe("· 4");
-  // The agent was unsure about one choice: it comes first, with the word.
-  expect(await row.locator(".plan-row").first().innerText()).toMatch(/^Cancelled order\s+Unsure\s+release at once/);
-  // The second plan holds the hold time at 30 minutes, the first said 60: marked with the old answer.
+  expect(await row.locator(".plan-choices .plan-count").innerText()).toBe("· 1");
+  // The agent was unsure about one choice: it is the one line that needs you, with the word.
+  const needs = row.locator(".plan-choices .plan-rows").first();
+  expect(await needs.locator(".plan-row").count()).toBe(1);
+  expect(await needs.locator(".plan-row").innerText()).toMatch(/^Cancelled order\s+Unsure\s+release at once/);
+  // The three confident choices are one closed line; their rows are not on screen.
+  const fold = row.getByRole("button", { name: /^3 more choices, all confident/ });
+  expect(await fold.getAttribute("aria-expanded")).toBe("false");
   const hold = row.locator(".plan-row", { hasText: "Hold time" });
-  expect((await hold.innerText()).replace(/\s+/g, " ")).toContain("30 minutes, then released · an abandoned cart blocks stock for half an hour · was: 60 minutes, then released changed");
+  expect(await hold.isVisible()).toBe(false);
+  await fold.click();
+  expect(await hold.isVisible()).toBe(true);
+  // The grey line stays out of the row until asked for.
+  expect(await hold.locator(".plan-why-line").isVisible()).toBe(false);
+  // The second plan holds the hold time at 30 minutes, the first said 60: marked with the old answer.
+  await hold.getByRole("button", { name: "Why: Hold time" }).click();
+  expect((await hold.innerText()).replace(/\s+/g, " ")).toContain("30 minutes, then released why an abandoned cart blocks stock for half an hour · was: 60 minutes, then released changed");
   expect(await row.locator(".plan-mark").count()).toBe(1);
-  expect(await row.locator(".plan-choices .plan-note-line").innerText()).toBe("1 changed since the last plan · 3 as before");
-  // Four reach rows in a fixed order; none and "not said" apart; the outside service has its arrow.
-  expect(await row.locator(".plan-fact dt").allInnerTexts()).toEqual(["Files", "New dependencies", "Outside services", "Secrets"]);
-  expect((await row.locator(".plan-fact dd").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual([
-    "6 files: 4 in inventory-service, 2 in orders-api",
-    "none",
-    "inventory-service POST /reservations ↗ · called by orders-api when an order is placed",
-    "none · the call uses the existing service token",
-  ]);
+  expect(await row.locator(".plan-choices > .plan-more").innerText()).toBe("1 changed since the last plan · 3 as before");
+  // Reach is flags: the outside service has its arrow; none lines are not drawn; the file list is folded.
+  expect((await row.locator(".plan-flag-list li").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual(["! sends data to a new service inventory-service POST /reservations ↗ · called by orders-api when an order is placed"]);
+  expect(await row.locator(".plan-files > span").innerText()).toBe("6 files");
+  const files = row.locator(".plan-file-list");
+  expect(await files.isVisible()).toBe(false);
+  await row.getByRole("button", { name: "Files: show" }).click();
+  expect(await files.innerText()).toBe("6 files: 4 in inventory-service, 2 in orders-api");
   expect(await row.locator(".plan-risk-list li").allInnerTexts()).toEqual(["!\nThe reserve call adds a network hop to checkout.", "!\nThe migration adds a table; DROP TABLE undoes it."]);
   expect(await row.locator(".choices .btn").allInnerTexts()).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
   await screenshot("40-plan-card-needs-you");
@@ -49,7 +59,7 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   await row.locator(".nr-title").click();
   const card = drawer(page).locator(".plan-card");
   await card.waitFor();
-  expect(await names(card)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+  expect(await names(card)).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
   await screenshot("41-plan-card-drawer");
   // 760 and 900 wide: nothing passes the card's edge.
   for (const width of [900, 760]) {
@@ -64,6 +74,7 @@ flow("Change… on two rows composes one note, shows it exactly, and sends it wi
   await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
   const row = planRow(page, PLAN);
   await row.locator(".plan-card").waitFor();
+  await row.getByRole("button", { name: /^3 more choices, all confident/ }).click();
   await row.getByRole("button", { name: "Change: Hold time" }).click();
   await row.getByRole("button", { name: "Change: When to reserve" }).click();
   // Approve and the other choices are gone while a change is open; Stop stays.
@@ -92,7 +103,7 @@ flow("Change… on two rows composes one note, shows it exactly, and sends it wi
   expect(await row.locator(".choices .btn").allInnerTexts()).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
   expect(await row.locator(".plan-edit").count()).toBe(0);
 
-  // Again, and send: the item plans again with that note.
+  // Again, and send: the item plans again with that note. The confident line stayed open.
   await row.getByRole("button", { name: "Change: Hold time" }).click();
   await row.getByRole("textbox", { name: "What should “Hold time” be instead?" }).fill("45 minutes");
   await row.getByRole("button", { name: "Send 1 change and plan again" }).click();
@@ -126,7 +137,7 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   const full = page.locator(".expanded");
   const doc = full.locator('.ot-step[aria-label="Plan step · output"]');
   await doc.locator(".plan-parts").waitFor();
-  expect(await names(doc)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+  expect(await names(doc)).toEqual(["Needs your answer", "Reach", "Risks you accept"]);
   // The full plan is one closed line: parts, size and read time.
   const fold = doc.locator(".plan-fold-line");
   expect(await fold.getAttribute("aria-expanded")).toBe("false");
@@ -154,4 +165,48 @@ flow("the full view opens the Output tab on the summary with the plan closed und
     await resize(width, 1100);
     expect(await fits(reader.locator(".ot-doc")), `the reader fits at ${width}`).toBe(true);
   }
+});
+
+flow("the folds of a plan waiting for you work with the keyboard alone: the confident line, the grey line on focus and on Enter, the file list", async ({ page, resize }) => {
+  await resize(1200, 1100);
+  await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
+  const row = planRow(page, PLAN);
+  await row.locator(".plan-card").waitFor();
+  const hold = row.locator(".plan-row", { hasText: "Hold time" });
+  const focused = (el: Locator) => el.evaluate((node) => node === document.activeElement);
+
+  // Enter opens the confident line, Space closes it.
+  const fold = row.getByRole("button", { name: /^3 more choices, all confident/ });
+  await fold.focus();
+  await page.keyboard.press("Enter");
+  expect(await fold.getAttribute("aria-expanded")).toBe("true");
+  expect(await hold.isVisible()).toBe(true);
+  await page.keyboard.press("Space");
+  expect(await fold.getAttribute("aria-expanded")).toBe("false");
+  expect(await hold.isVisible()).toBe(false);
+  await page.keyboard.press("Enter");
+
+  // Tab goes into the first confident row: focus alone shows its grey line, Enter keeps it, Tab leaves it shown.
+  await page.keyboard.press("Tab");
+  const why = hold.getByRole("button", { name: "Why: Hold time" });
+  expect(await focused(why)).toBe(true);
+  const line = hold.locator(".plan-why-line");
+  expect(await line.isVisible()).toBe(true);
+  await page.keyboard.press("Enter");
+  expect(await why.getAttribute("aria-expanded")).toBe("true");
+  await page.keyboard.press("Tab");
+  expect(await focused(hold.getByRole("button", { name: "Change: Hold time" }))).toBe(true);
+  expect(await line.isVisible()).toBe(true);
+  // Shift+Tab and Enter put it away again.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  expect(await why.getAttribute("aria-expanded")).toBe("false");
+
+  // The file list opens with Enter on its own button and closes the same way.
+  await row.getByRole("button", { name: "Files: show" }).focus();
+  await page.keyboard.press("Enter");
+  expect(await row.locator(".plan-file-list").isVisible()).toBe(true);
+  expect(await row.getByRole("button", { name: "Files: hide" }).getAttribute("aria-expanded")).toBe("true");
+  await page.keyboard.press("Enter");
+  expect(await row.locator(".plan-file-list").isVisible()).toBe(false);
 });
