@@ -94,8 +94,8 @@ describe("fake engine mode", () => {
 
     expect(setup.repos.map((repo) => repo.id)).toEqual(["orders-api", "checkout-web", "inventory-service", "payments-api", "ledger", "archive-api"]);
     expect(setup.connections.map((connection) => connection.name)).toEqual([
-      "App Insights · prod",
-      "Postgres · prod",
+      "App Insights · Northwind prod",
+      "Postgres · Northwind prod",
       "Postgres · staging",
       "Azure · prod",
       "Grafana · prod",

@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentAccess, CliHealth, DecisionId, EvidenceNote, FlagKind } from "@tokama/core";
 import { agentTool } from "../real/clis.js";
 import { NO_REPO_MCP, type RepoMcpFound } from "../repo-mcp.js";
+import { sampleConnections } from "./connections.js";
 
 /** The MCP servers the sample repos' files define: orders-api has two, and the switch for them is Off (nothing is stored, as for every sample repo). */
 export function sampleRepoMcp(repoId: string): RepoMcpFound {
@@ -344,13 +345,14 @@ export function sampleSetupFor(missingCli?: string) {
       // Its folder is not there now.
       { id: "archive-api", baseBranch: "main", checks: [], path: "~/code/archive-api", folder: "missing" },
     ],
-    connections: [
-      { id: "app-insights-prod", name: "App Insights · prod", type: "App Insights" },
-      { id: "postgres-prod", name: "Postgres · prod", type: "Postgres" },
-      { id: "postgres-staging", name: "Postgres · staging", type: "Postgres" },
-      { id: "azure-prod", name: "Azure · prod", type: "Azure" },
-      { id: "grafana-prod", name: "Grafana · prod", type: "MCP server" },
-    ],
+    connections: sampleConnections.map((connection) => ({
+      id: connection.id,
+      name: connection.name,
+      type: connection.type,
+      ...(connection.account === undefined ? {} : { account: connection.account }),
+      ...(connection.localAiOnly === true ? { localAiOnly: true as const } : {}),
+      ...(connection.ticked.length > 0 ? { ticked: [...connection.ticked] } : {}),
+    })),
     agents: [agents.analyst, agents.architect, agents.investigator, agents.reviewer, agents.incidentInvestigator, agents.builder, agents.repoBuilder, agents.codexBuilder],
     workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask, workflows.investigate].map((workflow) => withAccess(workflow, clis)),
     health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, secrets: { ok: true }, config: [] },

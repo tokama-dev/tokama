@@ -69,7 +69,28 @@ export { runsInCloud } from "./slices/prompting/index.js";
 export { MIN_GIT_VERSION, supportsNoLazyFetch } from "./kernel/git/index.js";
 export type { RunRequest, RunResult } from "./kernel/process/index.js";
 // The OS secret store, for the engine service's startup checks.
-export { createSecretStore, type SecretStore } from "./kernel/secrets/index.js";
+export { createSecretStore, createMemorySecretStore, type SecretStore } from "./kernel/secrets/index.js";
+// Connections: the store in connections.yaml, and the MCP connector that reaches one server.
+export {
+  addConnection,
+  editConnection,
+  formatConnectionsProblem,
+  listConnections,
+  loadConnections,
+  removeConnection,
+  secretStoreProblem,
+  setConnectionTools,
+  summariesOf,
+  testConnection,
+  viewById,
+  type ConnectionEntry,
+  type ConnectionInput,
+  type ConnectionsError,
+  type ConnectionsOptions,
+  type ConnectionView,
+} from "./slices/connections/index.js";
+export { createMcpConnector } from "./composition.js";
+export type { Connector, ConnectorTarget } from "./kernel/ports/index.js";
 export type { AgentCallRequest, AgentRuntime, AiCliAdapter, AiCliLaunch, AiCliModelList, LocalUsageMessage, LogMark, LogScanFn, RepoMcpChoice, RepoMcpListing, ToolLimits } from "./kernel/ports/index.js";
 export { MAX_REPO_MCP_NAMES, REPO_MCP_FILES, type RepoMcpFile, type RepoMcpServers, type RepoMcpServersResult } from "./kernel/schemas/index.js";
 export { compareVersions } from "./kernel/version/index.js";
@@ -376,6 +397,11 @@ export {
   type CommandType,
   type ConnectionId,
   type ConnectionSummary,
+  type Connection,
+  type ConnectionTool,
+  type ConnectionsResult,
+  type TestConnectionResult,
+  CONNECTION_TYPE,
   type ConnectionUses,
   type DataRule,
   type Decision,

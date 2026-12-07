@@ -322,7 +322,7 @@ export class RealEngine {
 
   /** The workflow New work suggests for the text. */
   async suggestWorkflow(text: string): Promise<Suggestion> {
-    const startable = this.config.workflows.flatMap((load) => (load.ok && startProblem(load.workflow) === undefined ? [load.workflow.ref] : []));
+    const startable = this.config.workflows.flatMap((load) => (load.ok && startProblem(load.workflow, this.config.connections) === undefined ? [load.workflow.ref] : []));
     return suggestFrom(startable, text);
   }
 
@@ -410,7 +410,7 @@ export class RealEngine {
     if (command.options?.askBeforeCloud ?? workflow.start.askBeforeCloud) {
       return fail("invalid_request", "Ask before cloud steps is not available yet: Tokama cannot pause before a cloud step. Start without it.");
     }
-    const problem = startProblem(workflow);
+    const problem = startProblem(workflow, config.connections);
     if (problem !== undefined) return fail("invalid_request", problem);
     const [repoId, ...others] = command.repoIds;
     if (repoId === undefined) {
