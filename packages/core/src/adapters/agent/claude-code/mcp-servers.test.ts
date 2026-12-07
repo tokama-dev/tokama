@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
-import type { RepoMcpChoice } from "../../../kernel/ports/index.js";
-import { readMcpServers as read, readRepoMcpFile, sweepMcpConfigs, writeMcpConfig, type McpSources } from "./mcp-servers.js";
+import type { ConnectionHandOver, RepoMcpChoice } from "../../../kernel/ports/index.js";
+import { Secret } from "../../../kernel/secrets/index.js";
+import { connectionServers, readMcpServers as read,readRepoMcpFile, sweepMcpConfigs, writeMcpConfig, type McpSources } from "./mcp-servers.js";
 
 // Fixtures only: these tests never read the person's own `~/.claude.json`.
 
@@ -29,6 +30,52 @@ const startedWith = (definitions: Record<string, unknown>): RepoMcpChoice => ({ 
 const writeRepoFile = (folder: string, definitions: Record<string, unknown>) => writeFileSync(join(folder, ".mcp.json"), JSON.stringify({ mcpServers: definitions }));
 /** The servers of the call, by name. */
 const serversOf = async (sources: McpSources) => (await read(sources)).servers;
+
+describe("connectionServers", () => {
+  const MARKER = "fixture-secret-c0nn3ct";
+  const northwind = (extra: Partial<ConnectionHandOver> = {}): ConnectionHandOver => ({
+    id: "northwind-prod",
+    server: { transport: "stdio", command: "northwind-mcp", args: ["--read-only"], env: { REGION: "eu" }, secrets: { API_TOKEN: new Secret(MARKER) } },
+    tools: ["list_orders", "get_order"],
+    ...extra,
+  });
+  const ordersApi: ConnectionHandOver = { id: "orders-api", server: { transport: "http", url: "https://orders.example.test/mcp", secrets: { Authorization: new Secret(`Bearer ${MARKER}-h`) } }, tools: ["search"] };
+  const built = (connections: ConnectionHandOver[]) => {
+    const result = connectionServers(connections);
+    if (!result.ok) throw new Error(result.error);
+    return result.value;
+  };
+
+  it("makes a stdio server with the plain and the revealed secret variables, and an http one with its revealed headers", () => {
+    const { servers, tools } = built([northwind(), ordersApi]);
+    expect(servers["northwind-prod"]).toEqual({ type: "stdio", command: "northwind-mcp", args: ["--read-only"], env: { REGION: "eu", API_TOKEN: MARKER } });
+    expect(servers["orders-api"]).toEqual({ type: "http", url: "https://orders.example.test/mcp", headers: { Authorization: `Bearer ${MARKER}-h` } });
+    expect(tools).toEqual({ "northwind-prod": ["list_orders", "get_order"], "orders-api": ["search"] });
+  });
+
+  it("leaves out a connection with no allowed tool", () => {
+    const { servers, tools } = built([northwind({ tools: [] }), ordersApi]);
+    expect(Object.keys(servers)).toEqual(["orders-api"]);
+    expect(Object.keys(tools)).toEqual(["orders-api"]);
+  });
+
+  it("fails on a name or a tool name the CLI would change, and on a name used twice, without the values in the message", () => {
+    for (const bad of [northwind({ id: "north wind" }), northwind({ id: "a__b/c".repeat(20) }), northwind({ tools: ["ok", "bad tool"] }), northwind({ tools: ["../x"] })]) {
+      const result = connectionServers([bad]);
+      expect(result.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain(MARKER);
+    }
+    expect(connectionServers([northwind(), northwind()]).ok).toBe(false);
+  });
+
+  it("adds every secret value to the texts a written file's error must not repeat, even a short one", () => {
+    const short = northwind({ server: { transport: "stdio", command: "x", args: [], env: {}, secrets: { PIN: new Secret("ab1") } } });
+    const { servers, secrets } = built([short]);
+    const file = writeMcpConfig(join(root, "run"), servers, secrets);
+    expect(file?.secrets.has("ab1")).toBe(true);
+    file?.remove();
+  });
+});
 
 describe("readMcpServers", () => {
   it("takes the user scope, the repo's local scope from the main checkout's key, and the repo's .mcp.json once the person started it", async () => {

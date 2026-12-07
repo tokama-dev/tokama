@@ -83,6 +83,7 @@ export function summariesOf(entries: readonly ConnectionEntry[]): ConnectionSumm
     ...(entry.account === undefined ? {} : { account: entry.account }),
     ...(entry.local_ai_only === true ? { localAiOnly: true as const } : {}),
     ...((entry.ticked ?? []).length > 0 ? { ticked: [...(entry.ticked ?? [])] } : {}),
+    ...((entry.sent_to ?? []).length > 0 ? { sentTo: [...(entry.sent_to ?? [])] } : {}),
   }));
 }
 
@@ -318,6 +319,8 @@ export async function editConnection(options: ConnectionsOptions, id: string, in
     ...(keepListing && current.tools !== undefined ? { tools: current.tools } : {}),
     ...(keepListing && current.ticked !== undefined && current.ticked.length > 0 ? { ticked: current.ticked } : {}),
     ...(keepListing && current.tested !== undefined ? { tested: current.tested } : {}),
+    // What went to an AI service before stays recorded, whatever is edited.
+    ...(current.sent_to !== undefined ? { sent_to: current.sent_to } : {}),
   });
   const written = await writeConnections(file.value.path, doc);
   if (!written.ok) {

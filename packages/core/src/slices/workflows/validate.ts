@@ -7,7 +7,6 @@ import type { z } from "zod";
 import { posixSh, type SyntaxRefusalReason } from "../../kernel/command-policy/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
-  connectionDerivedSteps,
   ConnectionAccessSchema,
   INPUT_REFERENCE,
   MAX_OPTIONS,
@@ -39,6 +38,8 @@ export interface WorkflowProblem {
 /** What the validator needs to know about an agent: whether its model runs in the cloud. */
 export interface AgentLocation {
   readonly cloud: boolean;
+  /** The switch that keeps this agent from calling an MCP server's tools; absent when it can. A step with connections needs both. */
+  readonly noMcp?: "shell" | "mcp";
 }
 
 export interface ValidateContext {
@@ -448,8 +449,16 @@ async function buildStep(step: StepFile, i: number, scope: StepScope): Promise<W
   }
 
   const stepConnections = Object.entries(step.uses?.connections ?? {});
-  if (cloud && stepConnections.length > 0) {
-    report(at("uses", "connections"), `${name} runs on ${quote(step.agent)}, a cloud agent, and cloud steps cannot use connections. Remove them or use a local agent.`);
+  if (stepConnections.length > 0 && agent?.noMcp !== undefined) {
+    report(
+      at("uses", "connections"),
+      `${name} uses connections, but agent ${quote(step.agent)} ${agent.noMcp === "shell" ? "has its shell off" : "has its MCP switch off"}, and an agent can call a connection's tools only with a shell and MCP on. Turn ${agent.noMcp === "shell" ? "the shell (shell: true)" : "the MCP switch (mcp: true)"} on in the agent's file.`,
+    );
+  }
+  for (const [connectionId, use] of stepConnections) {
+    if (use === "write") {
+      report(at("uses", "connections", connectionId), `${name} asks for write access to connection ${quote(connectionId)}. An agent never calls a write tool. Use a run: step for the change.`);
+    }
   }
   for (const [connectionId] of stepConnections) {
     if (!workflowConnections.has(connectionId)) {
@@ -481,7 +490,11 @@ async function buildStep(step: StepFile, i: number, scope: StepScope): Promise<W
     data: step.data ?? "none",
     // Cloud steps see only what they declare; local steps see every earlier step by default.
     sees: step.sees ?? (cloud ? [] : (stepIds.slice(0, i) as StepId[])),
-    connections: stepConnections.map(([connectionId, access]) => ({ connectionId: connectionId as ConnectionId, access })),
+    connections: stepConnections.map(([connectionId, use]) => ({
+      connectionId: connectionId as ConnectionId,
+      access: typeof use === "string" ? use : "read",
+      ...(typeof use === "object" && { tools: use.tools }),
+    })),
   };
   if (checks !== undefined) def.checks = checks;
   if (doneWhen === "reviewer approves") {
@@ -544,24 +557,14 @@ function buildChecks(step: StepFile, doneWhen: string, name: string, at: (...res
 }
 
 /**
- * A cloud step with data: repo-and-diff sends what it sees with no one reading it first, so it
- * may not see results that came from connections (directly or through other steps), and every
- * `{{ step.x }}` its instructions use must be in its `sees`. Summary steps are exempt: the
- * engineer reads the summary before it is sent.
+ * Every `{{ step.x }}` the instructions of a cloud step with data: repo-and-diff or results use
+ * must be in its `sees`: it sends what it sees with no one reading it first. Summary steps are
+ * exempt: the engineer reads the summary before it is sent.
  */
 function checkCloudData(file: WorkflowFile, steps: readonly WorkflowStepDef[], scope: StepScope): void {
-  const fromConnections = connectionDerivedSteps(steps);
   for (const [i, step] of steps.entries()) {
     if (!sendsRepo(scope, file.steps[i]!)) continue;
     const name = `Step ${quote(step.id)}`;
-    for (const [j, seen] of step.sees.entries()) {
-      if (fromConnections.has(seen)) {
-        scope.report(
-          ["steps", i, "sees", j],
-          `${name} sends the repo to a cloud agent with no summary to approve, so it cannot see ${quote(seen)}, which has results from connections. Use data: summary-after-approval.`,
-        );
-      }
-    }
     const referenced = new Set([...step.instructions.text.matchAll(STEP_REFERENCE)].map((match) => match[1]!));
     for (const id of referenced) {
       if (scope.indexOf.has(id) && !step.sees.includes(id as StepId)) {

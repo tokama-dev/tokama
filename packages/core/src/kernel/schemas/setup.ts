@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { AiCliStateSchema } from "./ai-clis.js";
 import { MAX_CONNECTION_TOOLS, ToolNameSchema } from "./connections.js";
-import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
+import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, RepoIdSchema, StepIdSchema, WorkflowRefSchema } from "./ids.js";
 import { ConnectionUsesSchema, DataRuleSchema, ItemKindSchema, StageSchema } from "./item.js";
 import { IconNameSchema, StartNeedSchema, TagColorSchema } from "./workflow.js";
 import { InputDefsSchema } from "./workflow-inputs.js";
@@ -42,6 +42,27 @@ export const ConnectionSummarySchema = z.strictObject({
   localAiOnly: z.literal(true).optional(),
   /** The tool names an agent step may call. Absent for a connection that lists none. */
   ticked: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS).optional(),
+  /** The AI services (a company name, or `routed:<cli>`) this connection's results have gone to; what makes a line "first time". */
+  sentTo: z.array(z.string().min(1).max(60)).max(20).optional(),
+});
+
+/**
+ * One line "Results from <connection> go to <provider>" a workflow would produce: the facts, not the sentence.
+ * A client writes "the AI service your <CLI> setup points to" when `routed` is set.
+ */
+export const ConnectionLineSchema = z.strictObject({
+  connectionId: ConnectionIdSchema,
+  cliId: AiCliIdSchema,
+  /** The company, one word: Anthropic, OpenAI. */
+  provider: z.string().min(1).max(60),
+  /** The CLI's setup can send the call somewhere else, so `provider` is not a promise. */
+  routed: z.literal(true).optional(),
+  /** No item has sent this connection's results to this provider yet. */
+  firstTime: z.boolean(),
+  /** The cloud steps that carry the connection's results to this provider. */
+  stepIds: z.array(StepIdSchema).min(1).max(20),
+  /** Set when the connection is Local AI only: the workflow does not start, and this is the first step to change. */
+  blocked: z.strictObject({ reason: z.literal("local_ai_only"), stepId: StepIdSchema }).optional(),
 });
 
 /** Listed in join order; clients colour the first agents' names by that order. */
@@ -114,6 +135,8 @@ export const WorkflowSummarySchema = z.strictObject({
   color: TagColorSchema.optional(),
   /** The connections the workflow may use, with the access it asks for ("query", "read-only"). */
   connections: ConnectionUsesSchema,
+  /** Where connection results would go, one entry per connection and AI service; empty when no cloud step carries one. */
+  connectionLines: z.array(ConnectionLineSchema).max(100).optional(),
   steps: z.array(WorkflowStepSchema).min(1),
   /**
    * What New work asks for, and whether the workflow waits for approval before cloud steps.

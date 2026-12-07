@@ -1,6 +1,7 @@
 // Item and step records. Steps are stored inside their item, so the
 // item's schema version covers them.
 import { z } from "zod";
+import { MAX_CONNECTION_TOOLS, ToolNameSchema } from "./connections.js";
 import { AgentIdSchema, AiCliIdSchema, ConnectionIdSchema, DecisionIdSchema, EpochMsSchema, ItemIdSchema, RepoIdSchema, WorkflowRefSchema } from "./ids.js";
 import { AgentCallErrorKindSchema, CallAccessSchema, MAX_SERVER_NAME, MAX_SKIPPED_SERVERS, SkippedRepoServerSchema } from "./usage.js";
 
@@ -71,7 +72,9 @@ export const RunFailureSchema = z.enum([...AgentCallErrorKindSchema.options, "si
 
 
 /** Connections a step may use, each with the access it asks for ("query", "read-only"). */
-export const ConnectionUsesSchema = z.array(z.strictObject({ connectionId: ConnectionIdSchema, access: z.string().min(1).max(100) })).max(20);
+export const ConnectionUsesSchema = z
+  .array(z.strictObject({ connectionId: ConnectionIdSchema, access: z.string().min(1).max(100), tools: z.array(ToolNameSchema).min(1).max(MAX_CONNECTION_TOOLS).optional() }))
+  .max(20);
 
 const GIT_ID = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, "must be a git object id");
 
@@ -374,6 +377,13 @@ export const RanSchema = z.strictObject({
 /** Most MCP servers one attempt keeps by name; a call of one more is still made, and not named. */
 export const MAX_USED_SERVERS = 50;
 
+/** Most connections one attempt keeps; a step names at most 20. */
+export const MAX_ATTEMPT_CONNECTIONS = 20;
+/** A connection an attempt's call was given and the AI service it sends it to: a company word, or `routed:<cli>`. Absent for a local agent. */
+export const AttemptConnectionGivenSchema = z.strictObject({ connectionId: ConnectionIdSchema, sentTo: z.string().min(1).max(60).optional() });
+/** What an attempt records of one connection: whom its results were sent to, and how often its agent called a tool of it. Never the tool, its input or its result. */
+export const AttemptConnectionSchema = AttemptConnectionGivenSchema.extend({ calls: z.int().nonnegative() });
+
 /** The names, never the values, of the extra environment variables an attempt's agent call got. */
 export const PassedEnvSchema = z.array(z.string().min(1).max(100)).min(1).max(100);
 
@@ -464,6 +474,8 @@ export const AttemptSummarySchema = z.strictObject({
   ran: RanSchema.optional(),
   /** The MCP servers the attempt's agent called, by name only, in the order of their first call; absent when it called none. It grows while the attempt runs. */
   servers: z.array(z.string().min(1).max(MAX_SERVER_NAME)).max(MAX_USED_SERVERS).optional(),
+  /** The connections the attempt's agent was given, with the AI service each goes to and the number of tool calls; absent when it was given none and on attempts recorded before this existed. */
+  connections: z.array(AttemptConnectionSchema).max(MAX_ATTEMPT_CONNECTIONS).optional(),
   /** The MCP servers the repo's own files define that the attempt's agent was not given, by name with the reason (the first one named for a name); absent when none were left out. */
   repoServersSkipped: z.array(SkippedRepoServerSchema).max(MAX_SKIPPED_SERVERS).optional(),
   /** Whether the attempt's agent loaded the person's own setup; absent when its call was not recorded or did not say. */

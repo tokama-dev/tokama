@@ -107,6 +107,8 @@ const common = {
   name: text(100),
   account: z.literal("read-only").optional(),
   local_ai_only: z.literal(true).optional(),
+  /** The AI services a workflow has sent this connection's results to, kept so "first time" survives a restart. Only the engine writes it. */
+  sent_to: z.array(z.string().min(1).max(60)).max(20).optional(),
   tools: z.array(toolSchema).max(MAX_CONNECTION_TOOLS).optional(),
   ticked: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS).optional(),
   tested: testedSchema.optional(),

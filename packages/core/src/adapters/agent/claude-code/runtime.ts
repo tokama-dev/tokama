@@ -10,7 +10,7 @@ import { buildArgs, userMessage } from "./args.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { CLAUDE_CODE_COMMAND } from "./command.js";
 import { scrubValues } from "../../../kernel/text/index.js";
-import { readMcpServers, sweepMcpConfigs, writeMcpConfig } from "./mcp-servers.js";
+import { connectionServers, readMcpServers, sweepMcpConfigs, writeMcpConfig } from "./mcp-servers.js";
 import { UPDATE_COMMAND } from "./version.js";
 
 export interface ClaudeCodeOptions {
@@ -91,10 +91,29 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       }
       const command = start.command;
       // The servers of an agent with a shell whose MCP switch is on, in a file of this call that goes when the call ends.
-      const read = mcpOn(limits) && request.plain !== true && options.runDir !== undefined ? await readMcpServers({ globalFile: globalFile({ ...options.extraEnv?.(), ...options.env }), cwd: request.cwd, repoPath: request.repoPath, repoMcp: request.repoMcp }) : undefined;
-      const mcp = read === undefined || options.runDir === undefined ? undefined : writeMcpConfig(options.runDir, read.servers);
+      const mayUseMcp = mcpOn(limits) && request.plain !== true && options.runDir !== undefined;
+      const wanted = request.connections ?? [];
+      // Defence in depth: the workflow refuses a step with connections and no MCP switch earlier. A call that cannot carry them never starts, and nothing is written.
+      if (wanted.length > 0 && !mayUseMcp) {
+        yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: "This step has connections, but its agent cannot use them here: Claude Code needs the shell and the MCP switch on, and the call must not be a plain one.", errorKind: "crash" };
+        return;
+      }
+      const handed = connectionServers(wanted);
+      if (!handed.ok) {
+        yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: handed.error, errorKind: "crash" };
+        return;
+      }
+      const read = mayUseMcp && options.runDir !== undefined ? await readMcpServers({ globalFile: globalFile({ ...options.extraEnv?.(), ...options.env }), cwd: request.cwd, repoPath: request.repoPath, repoMcp: request.repoMcp }) : undefined;
+      // A server of the person's own with a connection's name is left out: the connection's tools are the only ones under that name.
+      const ownServersLeftOut = Object.keys(read?.servers ?? {}).filter((name) => Object.hasOwn(handed.value.servers, name));
+      const ownServers = Object.fromEntries(Object.entries(read?.servers ?? {}).filter(([name]) => !ownServersLeftOut.includes(name)));
+      const mcp = options.runDir === undefined ? undefined : writeMcpConfig(options.runDir, { ...ownServers, ...handed.value.servers }, handed.value.secrets);
+      if (mcp === undefined && Object.keys(handed.value.servers).length > 0) {
+        yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: "Tokama could not write the connections' private config file for this call.", errorKind: "crash" };
+        return;
+      }
       const repoServersSkipped = read?.skipped ?? [];
-      const args = buildArgs(request, { ...(customHome !== undefined && { tokamaHome: customHome }), closedDirs, ownSetup, ...(mcp !== undefined && { mcp: { configFile: mcp.path, servers: mcp.servers } }) });
+      const args = buildArgs(request, { ...(customHome !== undefined && { tokamaHome: customHome }), closedDirs, ownSetup, ...(mcp !== undefined && { mcp: { configFile: mcp.path, servers: mcp.servers.filter((name) => !Object.hasOwn(handed.value.servers, name)), connections: handed.value.tools } }) });
       if (!args.ok) {
         mcp?.remove();
         yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: args.error, errorKind: "crash" };
@@ -134,7 +153,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
           sweepOrphans: true,
           timeoutMs,
           signal: AbortSignal.any([signal, stop.signal]),
-          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, access: { shell: limits.shell, web: limits.web }, ...(passed.length > 0 && { envNames: passed }), ...(repoServersSkipped.length > 0 && { repoServersSkipped: [...repoServersSkipped] }) }),
+          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, access: { shell: limits.shell, web: limits.web }, ...(passed.length > 0 && { envNames: passed }), ...(repoServersSkipped.length > 0 && { repoServersSkipped: [...repoServersSkipped] }), ...(ownServersLeftOut.length > 0 && { ownServersLeftOut }) }),
           stdout: { onLine },
           stderr: {
             onLine: (line) => {

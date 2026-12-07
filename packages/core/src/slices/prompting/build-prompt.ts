@@ -126,6 +126,8 @@ export interface PromptInput {
   readonly approvedSummary?: string;
   /** Local-only mode: every cloud agent is refused. */
   readonly localOnly?: boolean;
+  /** The connections set to Local AI only: a cloud step gets nothing a step with results from one of them wrote. Absent: none. */
+  readonly localAiOnlyConnections?: ReadonlySet<string>;
   /** The call's worktree: written as `.` in every input. */
   readonly worktreeRoot?: string;
   /** Written as `~` in every input. Default: the user's home folder. */
@@ -178,7 +180,6 @@ export type PromptRefusalCode =
   | "sees-not-earlier"
   | "local-only"
   | "cloud-data-none"
-  | "cloud-connections"
   | "cloud-connection-input"
   | "missing-summary"
   | "invalid-input"
@@ -254,7 +255,8 @@ function build(input: PromptInput): BuiltPrompt {
   const kept = input.workspace?.find((repo) => repo.localOnly === true);
   if (cloud && kept !== undefined) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and the code of ${kept.id} stays on this machine.`);
   const workspace = input.workspace === undefined ? undefined : workspaceText(input.workspace);
-  if (cloud) checkCloud(workflow, step, input.approvedSummary);
+  const held = cloud ? connectionDerivedSteps(workflow.steps, input.localAiOnlyConnections ?? new Set()) : new Set<StepId>();
+  if (cloud) checkCloud(step, input.approvedSummary, held);
   const summaryOnly = !itemTextSent(agent.cliId, step.data);
 
   const scrub = scrubber(input.worktreeRoot, input.home ?? homedir());
@@ -292,8 +294,8 @@ function build(input: PromptInput): BuiltPrompt {
     }
     if (input.feedback !== undefined) {
       const { fromStepId, text: said } = input.feedback;
-      if (cloud && connectionDerivedSteps(workflow.steps).has(fromStepId)) {
-        refuse("cloud-connection-input", `${name} runs on a cloud agent, so it cannot get the feedback of ${JSON.stringify(fromStepId)}, which has results from connections.`);
+      if (held.has(fromStepId)) {
+        refuse("cloud-connection-input", `${name} runs on a cloud agent, so it cannot get the feedback of ${JSON.stringify(fromStepId)}, which has results from a connection set to Local AI only.`);
       }
       const whole = text(said, "The feedback");
       const newline = whole.indexOf("\n");
@@ -442,9 +444,8 @@ function workspaceText(repos: readonly WorkspaceRepo[]): string {
 }
 
 /** The data-rule checks for a cloud step; refuses when the step may not run. */
-function checkCloud(workflow: WorkflowRecord, step: WorkflowStepDef, approvedSummary: string | undefined): void {
+function checkCloud(step: WorkflowStepDef, approvedSummary: string | undefined, held: ReadonlySet<StepId>): void {
   const name = `Step ${JSON.stringify(step.id)}`;
-  if (step.connections.length > 0) refuse("cloud-connections", `${name} runs on a cloud agent and has connections. Cloud steps never get connections.`);
   switch (step.data) {
     case "none":
       return refuse("cloud-data-none", `${name} runs on a cloud agent but its data rule is none, so nothing may be sent to it.`);
@@ -456,10 +457,9 @@ function checkCloud(workflow: WorkflowRecord, step: WorkflowStepDef, approvedSum
     case "results":
     case "repo-and-diff": {
       // `results` sends the inputs and earlier results with no one reading them first, as the repo rule does.
-      const derived = connectionDerivedSteps(workflow.steps);
-      const first = step.sees.find((seen) => derived.has(seen));
+      const first = step.sees.find((seen) => held.has(seen));
       if (first !== undefined) {
-        refuse("cloud-connection-input", `${name} sends the repo and diff to a cloud agent, so it cannot get ${JSON.stringify(first)}, which has results from connections.`);
+        refuse("cloud-connection-input", `${name} sends the repo and diff to a cloud agent, so it cannot get ${JSON.stringify(first)}, which has results from a connection set to Local AI only.`);
       }
       return;
     }

@@ -13,8 +13,9 @@ import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { readTextFile, replaceTextSync } from "../../../kernel/fs-safe/index.js";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
-import { repoServerLeftOut, type RepoMcpChoice } from "../../../kernel/ports/index.js";
-import type { SkippedRepoServer } from "../../../kernel/schemas/index.js";
+import { repoServerLeftOut, type ConnectionHandOver, type RepoMcpChoice } from "../../../kernel/ports/index.js";
+import { err, ok, type Result } from "../../../kernel/result/index.js";
+import { ToolNameSchema, type SkippedRepoServer } from "../../../kernel/schemas/index.js";
 import { textValuesIn } from "../../../kernel/text/index.js";
 
 /** The CLI's global file is often several MB, one entry for each project the person ever opened. */
@@ -144,11 +145,48 @@ export function sweepMcpConfigs(runDir: string): void {
   }
 }
 
+/** The servers of a call's connections, for its own config file, and what the call may use of them. */
+export interface ConnectionServers {
+  readonly servers: McpServerSet;
+  /** For each server in `servers`, the tools the call may use, one by one. */
+  readonly tools: Readonly<Record<string, readonly string[]>>;
+  /** Every secret value, revealed: what an error of the call must not repeat, whatever its length. */
+  readonly secrets: ReadonlySet<string>;
+}
+
 /**
- * Writes the servers to a new file of mode 0600 in a new folder of mode 0700 under `runDir`. Undefined
+ * The connections as servers of the call's config file: a stdio one gets its plain and secret variables
+ * in `env`, an http one its secret headers. A connection with no allowed tool is left out. A name the CLI
+ * would change, a tool name that is not one, or two connections with one name fails the whole call, with a
+ * message that holds none of the values. Writes nothing.
+ */
+export function connectionServers(connections: readonly ConnectionHandOver[]): Result<ConnectionServers, string> {
+  const servers: Record<string, ServerDefinition> = {};
+  const tools: Record<string, readonly string[]> = {};
+  const secrets = new Set<string>();
+  for (const connection of connections) {
+    if (connection.tools.length === 0) continue;
+    if (!SAFE_NAME.test(connection.id)) return err("A connection has a name Claude Code cannot use: it may hold only letters, digits, _ and -, at most 64.");
+    if (Object.hasOwn(servers, connection.id)) return err("Two connections of the step have the same name.");
+    if (!connection.tools.every((tool) => ToolNameSchema.safeParse(tool).success)) return err("A connection has an allowed tool with a name Claude Code cannot use.");
+    const target = connection.server;
+    const revealed = Object.entries(target.secrets).map(([name, secret]): [string, string] => [name, secret.reveal()]);
+    for (const [, value] of revealed) if (value !== "") secrets.add(value);
+    servers[connection.id] =
+      target.transport === "stdio"
+        ? { type: "stdio", command: target.command, args: [...target.args], env: { ...target.env, ...Object.fromEntries(revealed) } }
+        : { type: "http", url: target.url, headers: Object.fromEntries(revealed) };
+    tools[connection.id] = [...new Set(connection.tools)];
+  }
+  return ok({ servers, tools, secrets });
+}
+
+/**
+ * Writes the servers to a new file of mode 0600 in a new folder of mode 0700 under `runDir`; `secrets` are
+ * added to the texts an error must not repeat. Undefined
  * when there is no server, or the file cannot be written (the call then runs with no MCP server).
  */
-export function writeMcpConfig(runDir: string, servers: McpServerSet): McpConfigFile | undefined {
+export function writeMcpConfig(runDir: string, servers: McpServerSet, secrets: Iterable<string> = []): McpConfigFile | undefined {
   const names = Object.keys(servers);
   if (names.length === 0) return undefined;
   let folder: string | undefined;
@@ -159,7 +197,7 @@ export function writeMcpConfig(runDir: string, servers: McpServerSet): McpConfig
     const written = replaceTextSync(path, `${JSON.stringify({ mcpServers: servers })}\n`, 0o600);
     if (!written.ok) throw new Error("not written");
     const made = folder;
-    return { path, servers: names, secrets: textValuesIn(servers), remove: () => rmSync(made, { recursive: true, force: true }) };
+    return { path, servers: names, secrets: new Set([...textValuesIn(servers), ...secrets]), remove: () => rmSync(made, { recursive: true, force: true }) };
   } catch {
     if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
     return undefined;

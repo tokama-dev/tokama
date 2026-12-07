@@ -1,11 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../../kernel/clock/index.js";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
 import { createProcessRunner, posixOrphanTable } from "../../../kernel/process/index.js";
-import type { AgentCallRequest, AgentRuntime } from "../../../kernel/ports/index.js";
+import type { AgentCallRequest, AgentRuntime, ConnectionHandOver } from "../../../kernel/ports/index.js";
+import { Secret } from "../../../kernel/secrets/index.js";
 import { describeAgentRuntimeContract } from "../../../kernel/ports/testing/contracts.js";
 import type { AgentCallEvent } from "../../../kernel/schemas/index.js";
 import { createClaudeCodeRuntime, type ClaudeCodeOptions } from "./index.js";
@@ -631,6 +633,165 @@ describe("Claude Code runtime", SLOW, () => {
       expect(named(await collect(withMcp().launch(request("mcp-calls", { limits: { ...MCP, mcp: false } }), new AbortController().signal)))).toEqual([undefined, undefined, undefined, undefined]);
       writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { sql: { type: "stdio", command: "sql-mcp" }, logs: { type: "stdio", command: "logs-mcp" } }, projects: { [dir]: { disabledMcpServers: ["logs"] } } }));
       expect(named(await collect(withMcp().launch(request("mcp-calls", { limits: MCP, repoPath: dir }), new AbortController().signal)))).toEqual(["sql", undefined, undefined, "sql"]);
+    });
+
+    describe("connections of a step", () => {
+      const MARKER = "fixture-secret-9d2c41";
+      const connection = (id: string, tools: string[]): ConnectionHandOver => ({
+        id,
+        server: { transport: "stdio", command: "northwind-mcp", args: ["--read-only"], env: { REGION: "eu" }, secrets: { API_TOKEN: new Secret(MARKER) } },
+        tools,
+      });
+      const northwind = connection("northwind-prod", ["list_orders", "get_order"]);
+      const orders: ConnectionHandOver = { id: "orders-api", server: { transport: "http", url: "https://orders.example.test/mcp", secrets: { Authorization: new Secret(`Bearer ${MARKER}`) } }, tools: ["search"] };
+      const withConnections = (prompt: string, connections: ConnectionHandOver[], extra: Partial<AgentCallRequest> = {}) => request(prompt, { limits: MCP, repoPath: dir, connections, ...extra });
+      const startedOf = (events: AgentCallEvent[]) => {
+        const started = events.find((event) => event.type === "started");
+        if (started?.type !== "started") throw new Error("no started event");
+        return started;
+      };
+      /** Runs a call that holds still, reads its config file while it runs, then stops it. */
+      async function configWhileRunning(connections: ConnectionHandOver[]): Promise<{ text: string; mode: number; dirMode: number; events: AgentCallEvent[] }> {
+        const controller = new AbortController();
+        const events: AgentCallEvent[] = [];
+        let seen: { text: string; mode: number; dirMode: number } | undefined;
+        for await (const event of withMcp().launch(withConnections("mcp-file-hang", connections), controller.signal)) {
+          events.push(event);
+          if (event.type === "text") {
+            const path = (JSON.parse(event.text) as { path: string }).path;
+            seen = { text: readFileSync(path, "utf8"), mode: statSync(path).mode & 0o777, dirMode: statSync(dirname(path)).mode & 0o777 };
+            controller.abort();
+          }
+        }
+        if (seen === undefined) throw new Error("no config file seen");
+        return { ...seen, events };
+      }
+      /** Every file under `folder` that holds `needle`. */
+      function filesHolding(folder: string, needle: string): string[] {
+        const found: string[] = [];
+        for (const entry of readdirSync(folder, { withFileTypes: true, recursive: true })) {
+          const path = join(entry.parentPath, entry.name);
+          if (entry.isFile() && readFileSync(path, "utf8").includes(needle)) found.push(path);
+        }
+        return found;
+      }
+      const hashes = (folder: string) =>
+        Object.fromEntries(
+          readdirSync(folder, { withFileTypes: true, recursive: true })
+            .filter((entry) => entry.isFile() && !join(entry.parentPath, entry.name).startsWith(runDir()))
+            .map((entry) => [join(entry.parentPath, entry.name), createHash("sha256").update(readFileSync(join(entry.parentPath, entry.name))).digest("hex")]),
+        );
+
+      it("writes each connection into the call's private file, next to the person's servers, and allows it tool by tool", async () => {
+        const { text, mode, dirMode } = await configWhileRunning([northwind, orders]);
+        expect(mode).toBe(0o600);
+        expect(dirMode).toBe(0o700);
+        const config = JSON.parse(text) as { mcpServers: Record<string, unknown> };
+        expect(Object.keys(config.mcpServers).sort()).toEqual(["logs", "northwind-prod", "orders-api", "sql", "tickets"]);
+        expect(config.mcpServers["northwind-prod"]).toEqual({ type: "stdio", command: "northwind-mcp", args: ["--read-only"], env: { REGION: "eu", API_TOKEN: MARKER } });
+        expect(config.mcpServers["orders-api"]).toEqual({ type: "http", url: "https://orders.example.test/mcp", headers: { Authorization: `Bearer ${MARKER}` } });
+        const echo = echoOf(await collect(withMcp().launch(withConnections("echo", [northwind, orders]), new AbortController().signal)));
+        const allowed = echo.argv.slice(echo.argv.indexOf("--allowedTools") + 1, echo.argv.indexOf("--disallowedTools"));
+        expect(allowed).toEqual(expect.arrayContaining(["mcp__sql", "mcp__logs", "mcp__tickets", "mcp__northwind-prod__list_orders", "mcp__northwind-prod__get_order", "mcp__orders-api__search"]));
+        expect(allowed).not.toContain("mcp__northwind-prod");
+        expect(allowed).not.toContain("mcp__orders-api");
+        expect(echo.argv).toContain("--strict-mcp-config");
+        expect(echo.connectors).toBe("false");
+      });
+
+      it("writes a connection with no allowed tool nowhere", async () => {
+        const { text } = await configWhileRunning([connection("northwind-prod", []), orders]);
+        expect(Object.keys((JSON.parse(text) as { mcpServers: object }).mcpServers)).not.toContain("northwind-prod");
+        const echo = echoOf(await collect(withMcp().launch(withConnections("echo", [connection("northwind-prod", [])]), new AbortController().signal)));
+        expect(echo.argv.some((word) => word.includes("northwind-prod"))).toBe(false);
+      });
+
+      it("leaves out the person's own server with a connection's name, and names it in the start event", async () => {
+        const { text, events } = await configWhileRunning([connection("sql", ["query"])]);
+        const sql = (JSON.parse(text) as { mcpServers: Record<string, { command: string; env?: Record<string, string> }> }).mcpServers["sql"];
+        expect(sql?.command).toBe("northwind-mcp");
+        expect(sql?.env?.["PGPASSWORD"]).toBeUndefined();
+        expect(startedOf(events).ownServersLeftOut).toEqual(["sql"]);
+        const echo = echoOf(await collect(withMcp().launch(withConnections("echo", [connection("sql", ["query"])]), new AbortController().signal)));
+        expect(echo.argv).toContain("mcp__sql__query");
+        expect(echo.argv).not.toContain("mcp__sql");
+        expect(startedOf(await collect(withMcp().launch(withConnections("echo", [northwind]), new AbortController().signal))).ownServersLeftOut).toBeUndefined();
+      });
+
+      it("counts a call of a connection's tool for that connection", async () => {
+        const events = await collect(withMcp().launch(withConnections("mcp-calls", [connection("sql", ["query", "describe"]), connection("logs", ["tail"])]), new AbortController().signal));
+        expect(events.flatMap((event) => (event.type === "tool_call" ? [[event.name, event.server]] : []))).toEqual([["mcp__sql__query", "sql"], ["mcp__logs__tail", "logs"], ["Read", undefined], ["mcp__sql__describe", "sql"]]);
+      });
+
+      it("removes the file after success, a failed call, a stop, a timeout and a reader that leaves", async () => {
+        expect(end(await collect(withMcp().launch(withConnections("echo", [northwind]), new AbortController().signal))).outcome).toBe("completed");
+        expect(leftInRunDir()).toEqual([]);
+        expect(end(await collect(withMcp().launch(withConnections("crash", [northwind]), new AbortController().signal))).outcome).toBe("failed");
+        expect(leftInRunDir()).toEqual([]);
+        await configWhileRunning([northwind]);
+        expect(leftInRunDir()).toEqual([]);
+        const timedOut = end(await collect(withMcp().launch(withConnections("mcp-file-hang", [northwind], { timeoutMs: 800 }), new AbortController().signal)));
+        expect(timedOut).toMatchObject({ outcome: "failed", errorKind: "timeout" });
+        expect(leftInRunDir()).toEqual([]);
+        const stream = withMcp().launch(withConnections("mcp-file-hang", [northwind]), new AbortController().signal)[Symbol.asyncIterator]();
+        for (;;) {
+          const next = await stream.next();
+          if (next.done === true || next.value.type === "text") break;
+        }
+        await stream.return?.();
+        expect(leftInRunDir()).toEqual([]);
+      });
+
+      it("keeps a secret out of argv, events, errors and every file but the call's own, and the file goes with the call", async () => {
+        const everything: AgentCallEvent[] = [];
+        for (const prompt of ["mcp-file", "mcp-calls", "echo", "crash", "mcp-error"]) everything.push(...(await collect(withMcp().launch(withConnections(prompt, [northwind, orders]), new AbortController().signal))));
+        expect(JSON.stringify(everything)).not.toContain(MARKER);
+        const file = fileOf(await collect(withMcp().launch(withConnections("mcp-file", [northwind]), new AbortController().signal)));
+        expect(file.secretsSeenInArgv).toBe(false);
+        const quoted = end(await collect(withMcp().launch(withConnections("mcp-error", [northwind]), new AbortController().signal)));
+        expect(quoted.error).toContain("invalid MCP configuration");
+        expect(quoted.error).toContain("<redacted>");
+        expect(filesHolding(home, MARKER)).toEqual([]);
+        expect(filesHolding(dir, MARKER)).toEqual([]);
+        // While the call runs, the private file is the only one that has it.
+        const { text } = await configWhileRunning([northwind]);
+        expect(text).toContain(MARKER);
+      });
+
+      it("changes no file of the person's own CLI setup", async () => {
+        mkdirSync(join(home, ".claude"), { recursive: true });
+        writeFileSync(join(home, ".claude", "settings.json"), '{"permissions":{"allow":["Bash"]}}');
+        const before = hashes(home);
+        expect(Object.keys(before)).toEqual(expect.arrayContaining([join(home, ".claude.json"), join(home, ".claude", "settings.json")]));
+        for (const prompt of ["echo", "crash", "mcp-error"]) await collect(withMcp().launch(withConnections(prompt, [northwind, orders]), new AbortController().signal));
+        await configWhileRunning([northwind]);
+        expect(hashes(home)).toEqual(before);
+      });
+
+      it("does not start a call that cannot carry the connections, and writes nothing", async () => {
+        const refused = async (limits: AgentCallRequest["limits"], extra: Partial<AgentCallRequest>, runtimeForCall: AgentRuntime = withMcp()) => {
+          const events = await collect(runtimeForCall.launch(withConnections("echo", [northwind], { ...(limits !== undefined && { limits }), ...extra }), new AbortController().signal));
+          expect(events).toHaveLength(1);
+          expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash" });
+          expect(JSON.stringify(events)).not.toContain(MARKER);
+          expect(existsSync(runDir())).toBe(false);
+        };
+        await refused({ ...MCP, mcp: false }, {});
+        await refused({ edit: false, shell: false, web: false, mcp: true }, {});
+        await refused(undefined, { limits: { edit: false, shell: false, web: false } });
+        await refused(MCP, { plain: true });
+        await refused(MCP, {}, runtime(undefined, { globalFile: join(home, ".claude.json") }));
+      });
+
+      it("fails a call with an unusable name or tool name as a crash, with no file and no value in the message", async () => {
+        for (const bad of [connection("north wind", ["a"]), connection("northwind-prod", ["list orders"]), connection("northwind-prod", ["--flag"])]) {
+          const events = await collect(withMcp().launch(withConnections("echo", [bad]), new AbortController().signal));
+          expect(events).toHaveLength(1);
+          expect(end(events)).toMatchObject({ outcome: "failed", errorKind: "crash" });
+          expect(JSON.stringify(events)).not.toContain(MARKER);
+          expect(existsSync(runDir())).toBe(false);
+        }
+      });
     });
 
     it("reads the CLI's global file from the config folder of the call's own environment, not the engine's", async () => {

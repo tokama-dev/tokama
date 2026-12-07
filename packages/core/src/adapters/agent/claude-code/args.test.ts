@@ -166,6 +166,17 @@ describe("Claude Code args, agent step", () => {
       }
     });
 
+    it("allow each tool of a connection by name, one by one, and never the whole server", () => {
+      const mcp = { configFile: "/run/tokama/mcp-x/config.json", servers: ["sql"], connections: { "northwind-prod": ["list_orders", "get.order-1"], tickets: ["search"] } };
+      const argv = args(request({ ...FULL, mcp: true }), { mcp });
+      const allowed = list(argv, "--allowedTools");
+      expect(allowed).toEqual(expect.arrayContaining(["mcp__sql", "mcp__northwind-prod__list_orders", "mcp__northwind-prod__get.order-1", "mcp__tickets__search"]));
+      expect(allowed).not.toContain("mcp__northwind-prod");
+      expect(allowed).not.toContain("mcp__tickets");
+      expect(argv).toContain("--strict-mcp-config");
+      expect(argv).toContain("--mcp-config=/run/tokama/mcp-x/config.json");
+    });
+
     it("never reach a step with no shell, or a call that answers from its prompt alone", () => {
       for (const extra of [{ limits: NONE }, { limits: { ...NONE, mcp: true }, plain: true }]) {
         const argv = args(request(extra.limits, "plain" in extra ? { plain: true } : {}), WITH_MCP);
