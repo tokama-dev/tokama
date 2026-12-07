@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { aiCliAdapters, type ProcessRunner } from "@tokama/core";
+import { aiCliAdapters, type ProcessRunner, type SecretStore } from "@tokama/core";
 import { describe, expect, it, vi } from "vitest";
 import { fakeAiCli } from "../testing/fake-ai-cli.js";
 import { cachedChecks, type HealthChecks, machineChecks } from "./health.js";
@@ -186,5 +186,41 @@ describe("machineChecks: git", () => {
     const health = await machineChecks(runnerWithGit(undefined))();
     expect(health.git.ok).toBe(false);
     expect(health.git).not.toHaveProperty("version");
+  });
+});
+
+describe("machineChecks: secret store", () => {
+  const runner: ProcessRunner = { run: async () => ({ kind: "not-started", reason: "spawn-error", message: "not found", code: "ENOENT" }) };
+  /** A store whose every call except `check` is recorded in `used` and refused. */
+  const used: string[] = [];
+  const answering = (check: SecretStore["check"]): SecretStore => {
+    const refuse = (name: string) => () => {
+      used.push(name);
+      return Promise.reject(new Error(`${name} must not run`));
+    };
+    return { set: refuse("set"), get: refuse("get"), has: refuse("has"), delete: refuse("delete"), check };
+  };
+  const secretsOf = async (check: SecretStore["check"]) => (await machineChecks(runner, undefined, [], answering(check))()).secrets;
+
+  it("reports a store that can be used as ready", async () => {
+    expect(await secretsOf(async () => ({ ok: true, value: undefined }))).toEqual({ ok: true });
+  });
+
+  it("reports a store that cannot be used, with its reason", async () => {
+    for (const message of ["No keyring is running in this session", "secret-tool is not installed"]) {
+      expect(await secretsOf(async () => ({ ok: false, error: { code: "unavailable", message } }))).toEqual({ ok: false, message });
+    }
+  });
+
+  it("reads and writes no secret: only the check of the store runs", async () => {
+    await secretsOf(async () => ({ ok: true, value: undefined }));
+    expect(used).toEqual([]);
+  });
+
+  it("uses the OS store of this machine, through the runner it is given, when no store is passed", async () => {
+    // The runner starts nothing, so the OS store cannot be used on any OS and says why.
+    const health = await machineChecks(runner, undefined, [])();
+    expect(health.secrets).toMatchObject({ ok: false });
+    expect(health.secrets?.message).toMatch(/\S/);
   });
 });

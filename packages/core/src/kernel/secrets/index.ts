@@ -1,11 +1,15 @@
-// kernel/secrets: connection credentials in the OS secret store (macOS Keychain first; libsecret
-// and Windows Credential Manager later), behind one interface. Values travel as `Secret`, which
-// never prints itself, so they stay out of logs, agent prompts and errors.
+// kernel/secrets: connection credentials in the OS secret store (macOS Keychain, the Secret Service
+// on Linux; Windows Credential Manager later), behind one interface. There is no fallback: with no
+// OS store a call fails with a reason, and nothing is kept in a file or an environment variable.
+// Values travel as `Secret`, which never prints itself, so they stay out of logs, agent prompts and
+// errors.
 import type { ProcessRunner } from "../process/index.js";
 import { createKeychainStore } from "./keychain.js";
+import { createSecretServiceStore } from "./secret-service.js";
 import { unsupportedSecretStore, type SecretStore } from "./store.js";
 
 export { createKeychainStore, type KeychainStoreOptions } from "./keychain.js";
+export { createSecretServiceStore, type SecretServiceStoreOptions } from "./secret-service.js";
 export { Secret } from "./secret.js";
 export {
   MAX_SECRET_BYTES,
@@ -21,6 +25,8 @@ export {
 /** The OS secret store of this machine; `unsupported_platform` on every call where there is none yet. */
 export function createSecretStore(options: { readonly platform?: NodeJS.Platform; readonly runner?: ProcessRunner } = {}): SecretStore {
   const platform = options.platform ?? process.platform;
-  if (platform === "darwin") return createKeychainStore(options.runner === undefined ? {} : { runner: options.runner });
+  const runner = options.runner === undefined ? {} : { runner: options.runner };
+  if (platform === "darwin") return createKeychainStore(runner);
+  if (platform === "linux") return createSecretServiceStore(runner);
   return unsupportedSecretStore(platform);
 }

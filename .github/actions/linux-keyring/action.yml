@@ -1,0 +1,15 @@
+name: linux-keyring
+description: >
+  Installs what the Linux secret store tests need: a D-Bus daemon, GNOME Keyring and `secret-tool`.
+  The tests start their own private session bus and keyring daemon, so nothing here starts a
+  service or touches a keyring of the runner. It does nothing on other systems.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the keyring tools
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
