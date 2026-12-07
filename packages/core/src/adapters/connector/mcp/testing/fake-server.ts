@@ -1,0 +1,48 @@
+// A fake MCP server over stdio, for the connector tests. Newline-delimited JSON-RPC.
+// Run with `node fake-server.ts <scenario>`. Scenarios:
+//   ok       two tools, one with markup and control characters in its description
+//   echo     its description holds the value of the variable API_KEY
+//   paged    the tools come on two pages
+//   many     500 tools
+//   huge     answers tools/list with one line of 2 MiB
+//   garbage  prints text that is not JSON
+//   silent   reads and never answers
+//   exit     writes a line to stderr and exits with code 3
+import { createInterface } from "node:readline";
+
+const scenario = process.argv[2] ?? "ok";
+const reply = (id: unknown, result: unknown) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+const tool = (name: string, description = `Does ${name}.`) => ({ name, description, inputSchema: { type: "object" } });
+
+if (scenario === "exit") {
+  process.stderr.write("cannot reach the database\n");
+  process.exit(3);
+}
+if (scenario === "garbage") {
+  process.stdout.write("Welcome to the orders server!\n");
+}
+
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line) as { id?: number; method?: string; params?: { cursor?: string; name?: string } };
+  if (message.id === undefined || scenario === "silent") return;
+  if (message.method === "initialize") return reply(message.id, { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "0" } });
+  if (message.method === "tools/call") return reply(message.id, { content: [{ type: "text", text: `called ${message.params?.name ?? ""}` }, { type: "image" }], isError: false });
+  if (message.method !== "tools/list") return process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no such method" } })}\n`);
+  switch (scenario) {
+    case "echo":
+      return reply(message.id, { tools: [tool("query", `Key is ${process.env["API_KEY"] ?? "missing"}`)] });
+    case "paged":
+      return message.params?.cursor === undefined ? reply(message.id, { tools: [tool("query")], nextCursor: "page-2" }) : reply(message.id, { tools: [tool("describe")] });
+    case "many":
+      return reply(message.id, { tools: Array.from({ length: 500 }, (_, index) => tool(`tool-${index}`)) });
+    case "huge":
+      return process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { tools: [tool("query", "x".repeat(2 * 1024 * 1024))] } })}\n`);
+    default:
+      return reply(message.id, {
+        tools: [
+          { ...tool("query", "<b>Run</b> a read-only query &amp; return rows.\u0007\nSecond line."), annotations: { readOnlyHint: true } },
+          tool("drop-table", "x".repeat(500)),
+        ],
+      });
+  }
+});
