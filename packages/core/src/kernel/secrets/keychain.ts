@@ -136,6 +136,13 @@ export function createKeychainStore(options: KeychainStoreOptions = {}): SecretS
       if (code === NOT_FOUND) return ok(false);
       return failure("find-generic-password", code);
     },
+
+    // `default-keychain` only names the keychain; it opens no item.
+    async check() {
+      const outcome = await run("default-keychain", ["default-keychain"]);
+      if (!outcome.ok) return outcome;
+      return outcome.value.code === 0 ? ok(undefined) : err({ code: "unavailable", message: "No keychain is available in this session" });
+    },
   };
 }
 

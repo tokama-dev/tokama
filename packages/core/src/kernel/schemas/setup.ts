@@ -136,6 +136,8 @@ export const HealthSchema = z.strictObject({
   clis: z.array(CliHealthSchema).max(10),
   /** The GitHub CLI, which opens pull requests; absent when the engine did not check it. */
   gh: z.strictObject({ installed: z.boolean(), loggedIn: z.boolean(), message: z.string().min(1).max(1000).optional() }).optional(),
+  /** The OS secret store that keeps connection credentials; absent when the engine did not check it. `message` says why it cannot be used. */
+  secrets: z.strictObject({ ok: z.boolean(), message: z.string().min(1).max(1000).optional() }).optional(),
   /** Config files that did not load (repos.yaml, agents, workflows), each with its problem. */
   config: z.array(z.strictObject({ file: z.string().min(1).max(300), message: z.string().min(1).max(1000) })).max(100),
   /** A crash was recorded that the user has not seen yet; absent when the engine keeps no diagnostics. */

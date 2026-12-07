@@ -96,16 +96,17 @@ linux:
       # Electron sets the Wayland app_id and the X11 WM_CLASS to desktopName of package.json without ".desktop".
       StartupWMClass: tokama
 # The package names and dependencies repeat electron-builder's defaults (Electron's libraries) and add what
-# Tokama runs: the library of the engine's own Node (the official build links libatomic), git, and
-# bubblewrap for Codex CLI's sandbox. scripts/verify-package-linux.ts holds the same lists and
+# Tokama runs: the library of the engine's own Node (the official build links libatomic), git,
+# bubblewrap for Codex CLI's sandbox, and secret-tool (libsecret-tools on Debian, libsecret on
+# Fedora) for connection credentials. scripts/verify-package-linux.ts holds the same lists and
 # fails when a built package differs.
 deb:
   packageName: tokama
-  depends: [libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0, libatomic1, git, bubblewrap]
+  depends: [libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0, libsecret-tools, libatomic1, git, bubblewrap]
   fpm: ["--license=Apache-2.0"]
 rpm:
   packageName: tokama
-  depends: [gtk3, libnotify, nss, libXScrnSaver, "(libXtst or libXtst6)", xdg-utils, at-spi2-core, "(libuuid or libuuid1)", libatomic, git, bubblewrap]
+  depends: [gtk3, libnotify, nss, libXScrnSaver, "(libXtst or libXtst6)", xdg-utils, at-spi2-core, "(libuuid or libuuid1)", libsecret, libatomic, git, bubblewrap]
   fpm: ["--license=Apache-2.0"]
 dmg:
   sign: true
