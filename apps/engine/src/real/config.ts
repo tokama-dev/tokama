@@ -2,6 +2,7 @@
 // agents (personal, each repo's shared ones, built-in) and workflows. Reading never fails: a file
 // that does not load becomes a config problem and the rest still loads.
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
   cutText,
   displayPath,
@@ -19,10 +20,13 @@ import {
   loadAgents,
   type LoadedAgents,
   loadBuiltins,
+  loadPersonalWorkflows,
   loadRepos,
   loadWorkflows,
   mayReadRepos,
+  mayRunWithoutRepo,
   offersCommitByItself,
+  PERSONAL_WORKFLOWS_DIR,
   type Repo,
   type RepoId,
   RESERVED_REPO_IDS,
@@ -80,6 +84,8 @@ export async function loadConfig(tokamaHome: string): Promise<Config> {
       if (load.ok ? load.workflow.source.kind === "repo" : load.origin !== "builtin") workflows.push(load);
     }
   }
+  // The user's own workflows run on personal and built-in agents, never a repo's.
+  workflows.push(...(await loadPersonalWorkflows(join(tokamaHome, PERSONAL_WORKFLOWS_DIR), locations(homeAgents))));
   workflows.push(...(await loadBuiltins(locations(homeAgents))));
   for (const load of workflows) {
     if (load.ok) continue;
@@ -157,7 +163,6 @@ export function startProblem(workflow: WorkflowRecord): string | undefined {
   if (workflow.start.askBeforeCloud) {
     return `${workflow.name} asks before each cloud step, and Tokama cannot ask yet. Turn ask_before_cloud off in the workflow to run it.`;
   }
-  if (workflow.uses.repos.picked === undefined) return `${workflow.name} picks no repo, and Tokama runs items in one repo for now.`;
   return undefined;
 }
 
@@ -225,7 +230,7 @@ export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, 
       ...(step.connections.length > 0 && { uses: step.connections.map(({ connectionId, access }) => ({ connectionId, access })) }),
       ...(step.checks !== undefined && { checks: "from" in step.checks ? { from: "repo" as const } : { commands: [...step.checks.commands] } }),
     })),
-    start: { needs: [...workflow.start.needs], askBeforeCloud: workflow.start.askBeforeCloud, ...(offersCommitByItself(workflow) && { commitByItself: true as const }), ...(mayReadRepos(workflow) && { readsRepos: true as const }) },
+    start: { needs: [...workflow.start.needs], askBeforeCloud: workflow.start.askBeforeCloud, ...(offersCommitByItself(workflow) && { commitByItself: true as const }), ...(mayReadRepos(workflow) && { readsRepos: true as const }), ...(mayRunWithoutRepo(workflow) && { repoOptional: true as const }) },
     ...(workflow.setup !== undefined && { setup: workflow.setup }),
     warnings: [...(start === undefined ? [] : [start]), ...stepProblems(workflow, agents), ...stepWarnings(workflow, agents), ...warnings].map((w) => w.slice(0, 1000)).slice(0, 50),
   };

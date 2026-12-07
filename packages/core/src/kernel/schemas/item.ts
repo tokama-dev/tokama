@@ -9,8 +9,11 @@ export const StageSchema = z.enum(["queued", "working", "verifying", "review", "
 export const ItemKindSchema = z.enum(["task", "investigation"]);
 export const StepStateSchema = z.enum(["pending", "running", "needs_you", "passed", "failed", "stopped"]);
 export const ItemStateSchema = z.enum(["queued", "running", "needs_you", "done", "failed", "stopped"]);
-/** What a step may send off the machine. */
-export const DataRuleSchema = z.enum(["none", "summary-after-approval", "repo-and-diff"]);
+/**
+ * What a step may send off the machine. `results` sends the step's inputs and the earlier steps'
+ * results, and no repo content: it is the rule of a workflow that uses no repo.
+ */
+export const DataRuleSchema = z.enum(["none", "summary-after-approval", "repo-and-diff", "results"]);
 /** What ends a step: its agent finishing, its checks passing, a reviewer's approval or yours. */
 export const DoneWhenSchema = z.enum(["agent finishes", "checks pass", "reviewer approves", "you approve"]);
 /** The card's privacy label: "local only" when no step may send anything out. */
@@ -657,7 +660,10 @@ export const ItemRecordSchema = z.strictObject({
   title: z.string().min(1).max(200),
   /** What the engineer asked for: the description or the pasted alert. */
   text: z.string().max(4000),
+  /** Empty for an item with no repo. */
   repoIds: z.array(RepoIdSchema).max(20),
+  /** Where the item's agents work: a worktree of its repo, or (an item with no repo) a scratch folder of its own that stays until Discard. */
+  workFolder: z.enum(["worktree", "scratch"]).default("worktree"),
   /** Only on an item that reads more than its own repo: the main repo first, then the read-only ones. */
   reads: z.array(ItemReadSchema).min(2).max(1 + MAX_READ_REPOS).optional(),
   /** Started with "Commit by itself when the checks pass" on: the item commits without asking once the checks pass. Absent when off. */
@@ -731,10 +737,13 @@ export const ItemRecordSchema = z.strictObject({
     .optional(),
   /**
    * What an item that ended stopped or failed still has on disk: its worktree, and the read
-   * copies Tokama kept. Absent for any other item, and once Discard has removed it all.
+   * copies Tokama kept. Absent for any other item, and once Discard has removed it all. An item
+   * with no repo that has ended (done too) has it while its scratch folder is on disk.
    */
   onDisk: z
     .strictObject({
+      /** The item has no repo and has ended, and its scratch folder, with what the agent wrote there, is still on disk: Discard removes it. Set for a done item too. */
+      scratch: z.literal(true).optional(),
       worktree: z
         .strictObject({
           branch: z.string().min(1).max(200),

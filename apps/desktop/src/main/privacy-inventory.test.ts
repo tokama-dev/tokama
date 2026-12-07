@@ -126,6 +126,7 @@ const STARTS_PROCESSES: Record<string, RowId | string> = {
   "packages/core/src/kernel/process/login-path.ts": "reads the login shell's PATH",
   "packages/core/src/kernel/metrics/macos.ts": "reads local system numbers",
   "packages/core/src/kernel/secrets/keychain.ts": "reads the macOS keychain",
+  "packages/core/src/kernel/secrets/secret-service.ts": "reads the Linux keyring (the Secret Service on the local session bus)",
   "packages/core/src/kernel/git/git.ts": "push_pr",
   "packages/core/src/slices/worktrees/pull-request.ts": "login_git",
   "packages/core/src/slices/verification/checks.ts": "repo_commands",

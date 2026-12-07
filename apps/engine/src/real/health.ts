@@ -1,22 +1,28 @@
 // Startup checks: git is new enough, and each AI CLI Tokama drives is installed and logged in.
 // Read-only commands only. The result is kept for a short time, so the setup query can ask for it
 // often without starting processes each time.
-import { type AiCliAdapter, aiCliAdapters, createGit, ghStatus, type Health, type ProcessRunner } from "@tokama/core";
+import { type AiCliAdapter, aiCliAdapters, createGit, createSecretStore, ghStatus, type Health, type ProcessRunner, type SecretStore } from "@tokama/core";
 
 /** `signal` ends a run that is still going. */
 export type HealthChecks = (signal?: AbortSignal) => Promise<Omit<Health, "config">>;
 
 /**
- * The checks against this machine: git, the GitHub CLI and every AI CLI in `list`.
+ * The checks against this machine: git, the GitHub CLI, every AI CLI in `list` and the OS secret store.
  * The setup reply waits for them, so a hung CLI is cut off well inside a client's request timeout.
  */
-export function machineChecks(runner: ProcessRunner, ghCommand?: readonly [string, ...string[]], list: readonly AiCliAdapter[] = aiCliAdapters): HealthChecks {
+export function machineChecks(
+  runner: ProcessRunner,
+  ghCommand?: readonly [string, ...string[]],
+  list: readonly AiCliAdapter[] = aiCliAdapters,
+  secretStore: SecretStore = createSecretStore({ runner }),
+): HealthChecks {
   const git = createGit({ runner, timeoutMs: 10_000 });
   return async (signal) => {
-    const [version, clis, gh] = await Promise.all([
+    const [version, clis, gh, secrets] = await Promise.all([
       git.checkGitVersion(),
       Promise.all(list.map((adapter) => adapter.status({ runner, timeoutMs: 8_000, ...(signal !== undefined && { signal }) }))),
       ghStatus({ runner, timeoutMs: 8_000, ...(ghCommand !== undefined && { command: ghCommand }) }),
+      secretStore.check(),
     ]);
     return {
       // A git that is too old still reports the version it printed; a git that is missing has none.
@@ -25,6 +31,7 @@ export function machineChecks(runner: ProcessRunner, ghCommand?: readonly [strin
         : { ok: false, ...(version.error.found !== undefined && version.error.found !== "" && { version: version.error.found.slice(0, 100) }), message: version.error.message.slice(0, 1000) },
       clis,
       gh: { installed: gh.installed, loggedIn: gh.loggedIn, ...(gh.message !== undefined && { message: gh.message }) },
+      secrets: secrets.ok ? { ok: true } : { ok: false, message: secrets.error.message.slice(0, 1000) },
     };
   };
 }

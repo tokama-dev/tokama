@@ -679,6 +679,25 @@ describe("toItemRecord", () => {
       expect(toItemRecord(created())!.onDisk).toBeUndefined();
     });
 
+    it("an item with no repo says its scratch folder is on disk from its end until Discard, done or not, and shows no repo", () => {
+      const made = store.create({ workflow: workflow({ ask: true }), workFolder: "scratch", title: "Look", text: "Look", repoIds: [] });
+      if (!made.ok) throw new Error(made.error.message);
+      const running = toItemRecord(made.value)!;
+      expect(running).toMatchObject({ repoIds: [], workFolder: "scratch" });
+      expect(running.onDisk).toBeUndefined();
+      const done = append(made.value, [{ type: "item_ended", outcome: "done", detail: "Findings delivered." }] as never);
+      expect(toItemRecord(done)).toMatchObject({ state: "done", workFolder: "scratch", onDisk: { scratch: true, readCopies: [] } });
+      expect(toItemRecord(done)!.finish).toBeUndefined();
+      const started = append(done, [{ type: "finish_started", action: "discard" }]);
+      expect(toItemRecord(started)).toMatchObject({ finish: { running: "discard", worktreeRemoved: false }, onDisk: { scratch: true } });
+      const removed = toItemRecord(append(started, [{ type: "discarded", readCopiesRemoved: 0 }] as never))!;
+      expect(removed).toMatchObject({ state: "done", finish: { worktreeRemoved: true } });
+      expect(removed.onDisk).toBeUndefined();
+      expect(parseItemRecord(removed).ok).toBe(true);
+      // An item stored before the change has a worktree.
+      expect(toItemRecord(created())!.workFolder).toBe("worktree");
+    });
+
     it("a next step whose name is no command is asked as Go on to <name> this way", () => {
       expect(approval({ names: ["Plan", "Pull request"] }, FIX, { tree: TREE, change: { files: 0 } }).decision!.question).toBe("Go on to Pull request this way?");
       expect(approval({}, FIX, { tree: TREE, change: { files: 0 } }).decision!.question).toBe("Go on to Review this way?");

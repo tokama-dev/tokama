@@ -3,13 +3,17 @@ import { ConnectionIdSchema } from "../schemas/index.js";
 import { Secret } from "./secret.js";
 
 /**
- * Names one secret: the credential of a connection. The store keeps it under service
- * `dev.tokama.connection` and the connection id as account, so a ref can never name an item
- * outside the Tokama namespace (another app's Keychain item, say).
+ * Names one secret of a connection; a connection may hold several (two variables, a header and a
+ * token). The store keeps it under service `dev.tokama.connection` and the account
+ * `<connectionId>.<key>`, so a ref can never name an item outside the Tokama namespace (another
+ * app's Keychain item, say). Neither part can hold a `.`, so no two refs share an account:
+ * `{ pg, prod-key }` and `{ pg-prod, key }` are kept apart.
  */
 export interface SecretRef {
   /** A connection id (`ConnectionIdSchema`): lowercase letters, digits and hyphens, at most 64 characters. */
   readonly connectionId: string;
+  /** Names the secret inside its connection; the same rule as a connection id. */
+  readonly key: string;
 }
 
 export type SecretErrorCode =
@@ -19,7 +23,7 @@ export type SecretErrorCode =
   | "invalid_value"
   /** get: no secret under this ref. */
   | "not_found"
-  /** The store cannot be used now: keychain locked or missing, tool missing, timed out. */
+  /** The store cannot be used now: keychain or keyring locked or missing, tool missing, timed out. */
   | "unavailable"
   /** No secret store for this OS yet. */
   | "unsupported_platform"
@@ -40,6 +44,12 @@ export interface SecretStore {
   /** Removes the secret; ok when there was none. */
   delete(ref: SecretRef): Promise<Result<void, SecretError>>;
   has(ref: SecretRef): Promise<Result<boolean, SecretError>>;
+  /**
+   * Whether the store can be used now, found out without reading or writing any secret. An error
+   * carries the reason in one plain sentence. A locked keyring may still answer ok here: it asks
+   * for its unlock only when a secret is read or written.
+   */
+  check(): Promise<Result<void, SecretError>>;
 }
 
 export const SECRET_SERVICE = "dev.tokama.connection";
@@ -58,10 +68,12 @@ export interface StoreName {
 
 /** The service and account a ref is stored under. These characters need no quoting in `security -i`. */
 export function storeName(ref: SecretRef): Result<StoreName, SecretError> {
-  if (!ConnectionIdSchema.safeParse(ref.connectionId).success) {
-    return err({ code: "invalid_ref", message: "secret ref connectionId must be lowercase letters, digits and hyphens (at most 64)" });
+  for (const part of ["connectionId", "key"] as const) {
+    if (!ConnectionIdSchema.safeParse(ref[part]).success) {
+      return err({ code: "invalid_ref", message: `secret ref ${part} must be lowercase letters, digits and hyphens (at most 64)` });
+    }
   }
-  return ok({ service: SECRET_SERVICE, account: ref.connectionId });
+  return ok({ service: SECRET_SERVICE, account: `${ref.connectionId}.${ref.key}` });
 }
 
 export function checkValue(value: Secret): Result<string, SecretError> {
@@ -74,7 +86,7 @@ export function checkValue(value: Secret): Result<string, SecretError> {
   return ok(text);
 }
 
-/** An in-memory store, for tests and for platforms without an OS store implementation yet (Linux CI). */
+/** An in-memory store, for tests only: nothing is kept past the process. */
 export function createMemorySecretStore(): SecretStore {
   const values = new Map<string, string>();
   const key = (name: StoreName) => `${name.service}\u0000${name.account}`;
@@ -105,12 +117,13 @@ export function createMemorySecretStore(): SecretStore {
       if (!name.ok) return Promise.resolve(name);
       return Promise.resolve(ok(values.has(key(name.value))));
     },
+    check: () => Promise.resolve(ok(undefined)),
   };
 }
 
-/** The store for an OS without an implementation yet (libsecret on Linux and Windows Credential Manager come later). */
+/** The store for an OS without an implementation yet (Windows Credential Manager comes later). */
 export function unsupportedSecretStore(platform: string): SecretStore {
   const fail = () =>
     Promise.resolve(err({ code: "unsupported_platform" as const, message: `no OS secret store for ${platform} yet` }));
-  return { set: fail, get: fail, delete: fail, has: fail };
+  return { set: fail, get: fail, delete: fail, has: fail, check: fail };
 }

@@ -353,7 +353,7 @@ export function sampleSetupFor(missingCli?: string) {
     ],
     agents: [agents.analyst, agents.architect, agents.investigator, agents.reviewer, agents.incidentInvestigator, agents.builder, agents.repoBuilder, agents.codexBuilder],
     workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask, workflows.investigate].map((workflow) => withAccess(workflow, clis)),
-    health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, config: [] },
+    health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, secrets: { ok: true }, config: [] },
   };
 }
 
@@ -885,7 +885,7 @@ function notedItems(now: number): RawItem[] {
 }
 
 function rawItems(now: number): RawItem[] {
-  const base = { schemaVersion: 1 };
+  const base = { schemaVersion: 1, workFolder: "worktree" as const };
   return [
     {
       ...base,
@@ -909,6 +909,8 @@ function rawItems(now: number): RawItem[] {
       title: "Checkout latency spike",
       text: "Alert: checkout p95 latency above 1.5 s for 10 minutes (orders-api, prod).",
       repoIds: [],
+      // Started with no repo: its agents work in a scratch folder of their own.
+      workFolder: "scratch" as const,
       privacy: "local_and_cloud",
       state: "running",
       createdAt: ago(now, 14),
@@ -996,6 +998,7 @@ function rawItems(now: number): RawItem[] {
       title: "Slow query on order_items",
       text: "order_items lookups take 900 ms at peak.",
       repoIds: [],
+      workFolder: "scratch" as const,
       privacy: "local_only",
       state: "done",
       createdAt: ago(now, 180),
@@ -1390,7 +1393,7 @@ function rawItems(now: number): RawItem[] {
  * `sampleItems`: one waits for your reply, and one you ended without answering.
  */
 export function sampleQuestionItems(now: number): RawItem[] {
-  const base = { schemaVersion: 1 };
+  const base = { schemaVersion: 1, workFolder: "worktree" as const };
   return [
     // An agent that cannot do the task without an answer: its attempt used no run, no check ran, and the card takes the reply.
     {

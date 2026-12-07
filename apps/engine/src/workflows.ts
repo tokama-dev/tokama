@@ -1,12 +1,13 @@
 // The workflows and workflow_detail queries: every workflow file the engine loaded, as list
 // entries, and one file in full. The caller loads the files; this only shapes the replies.
 import { join } from "node:path";
-import { type AgentAccess, type AgentId, type AgentTool, cutText, MAX_MESSAGE_BYTES, MAX_WORKFLOW_ENTRIES, type WorkflowDetail, type WorkflowEntry, type WorkflowFileKey, type WorkflowLoad, type WorkflowRecord, type WorkflowView } from "@tokama/core";
+import { type AgentAccess, type AgentId, type AgentTool, cutText, MAX_MESSAGE_BYTES, MAX_WORKFLOW_ENTRIES, PERSONAL_WORKFLOWS_DIR, type WorkflowDetail, type WorkflowEntry, type WorkflowFileKey, type WorkflowLoad, type WorkflowRecord, type WorkflowView } from "@tokama/core";
 
 const MAX_PROBLEMS = 100;
 const MAX_WARNINGS = 50;
 const MAX_MESSAGE = 1000;
 const BUILTIN = "builtin";
+const PERSONAL = "personal";
 /** Room for the reply's envelope (version, request id, framing) around the detail. */
 const ENVELOPE_BYTES = 4 * 1024;
 
@@ -24,7 +25,10 @@ export interface WorkflowFiles {
 export function keyOf(load: WorkflowLoad): WorkflowFileKey {
   if (!load.ok) return { origin: load.origin, file: load.file };
   const { source, ref } = load.workflow;
-  return source.kind === "repo" ? { origin: source.repoId, file: source.file } : { origin: BUILTIN, file: ref };
+  if (source.kind === "repo") return { origin: source.repoId, file: source.file };
+  // A personal workflow's file, relative to the Tokama home folder, as the load names it.
+  if (source.kind === "personal") return { origin: PERSONAL, file: `${PERSONAL_WORKFLOWS_DIR}/${load.workflow.id}/workflow.yaml` };
+  return { origin: BUILTIN, file: ref };
 }
 
 export function workflowEntries(files: WorkflowFiles): WorkflowEntry[] {

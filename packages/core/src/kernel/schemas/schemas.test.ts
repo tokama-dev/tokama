@@ -52,6 +52,7 @@ const item = () => ({
   title: "Checkout latency spike",
   text: "Alert: checkout p95 above 1.5 s",
   repoIds: ["orders-api"],
+  workFolder: "worktree",
   privacy: "local_only",
   state: "running",
   createdAt: 1_760_000_000_000,
@@ -937,6 +938,21 @@ describe("setup query result", () => {
   it("passes a workflow's icon and tag colour through", () => {
     const tagged = { ...setup, workflows: [{ ...setup.workflows[0], icon: "screwdriver-wrench", color: "moss" }] };
     expect(parseQueryResult("setup", tagged)).toEqual({ ok: true, value: tagged });
+  });
+
+  it("passes the secret store entry through, with or without its reason", () => {
+    for (const secrets of [{ ok: true }, { ok: false, message: "No keyring is running in this session" }]) {
+      const checked = { ...setup, health: { ...setup.health, secrets } };
+      expect(parseQueryResult("setup", checked)).toEqual({ ok: true, value: checked });
+    }
+  });
+
+  it.each([
+    ["without ok", { message: "x" }, "health.secrets.ok"],
+    ["with an empty reason", { ok: false, message: "" }, "health.secrets.message"],
+    ["with another field", { ok: true, secret: "x" }, "health.secrets"],
+  ])("refuses a secret store entry %s", (_label, secrets, path) => {
+    expect(paths(parseQueryResult("setup", { ...setup, health: { ...setup.health, secrets } }))).toContain(path);
   });
 
   it("passes an agent's icon through", () => {

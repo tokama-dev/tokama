@@ -110,8 +110,9 @@ export const WorkflowSummarySchema = z.strictObject({
    * What New work asks for, and whether the workflow waits for approval before cloud steps.
    * `commitByItself`: New work offers the switch "Commit by itself when the checks pass"; absent when it does not.
    * `readsRepos`: the workflow only reads, so New work offers "Also read" (`readRepoIds` of start_item); absent when it may change files.
+   * `repoOptional`: the workflow may run with no repo, so New work offers to start without one (`repoIds` empty in start_item); absent when it needs a repo.
    */
-  start: z.strictObject({ needs: z.array(StartNeedSchema).max(3), askBeforeCloud: z.boolean(), commitByItself: z.literal(true).optional(), readsRepos: z.literal(true).optional() }),
+  start: z.strictObject({ needs: z.array(StartNeedSchema).max(3), askBeforeCloud: z.boolean(), commitByItself: z.literal(true).optional(), readsRepos: z.literal(true).optional(), repoOptional: z.literal(true).optional() }),
   /** Runs in the item's new worktree before the first step, with the engineer's rights. */
   setup: command.optional(),
   /** Things the workflow does that the engineer may not expect, or why a step cannot run now. */
@@ -136,6 +137,8 @@ export const HealthSchema = z.strictObject({
   clis: z.array(CliHealthSchema).max(10),
   /** The GitHub CLI, which opens pull requests; absent when the engine did not check it. */
   gh: z.strictObject({ installed: z.boolean(), loggedIn: z.boolean(), message: z.string().min(1).max(1000).optional() }).optional(),
+  /** The OS secret store that keeps connection credentials; absent when the engine did not check it. `message` says why it cannot be used. */
+  secrets: z.strictObject({ ok: z.boolean(), message: z.string().min(1).max(1000).optional() }).optional(),
   /** Config files that did not load (repos.yaml, agents, workflows), each with its problem. */
   config: z.array(z.strictObject({ file: z.string().min(1).max(300), message: z.string().min(1).max(1000) })).max(100),
   /** A crash was recorded that the user has not seen yet; absent when the engine keeps no diagnostics. */

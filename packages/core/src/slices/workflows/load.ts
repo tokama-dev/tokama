@@ -3,7 +3,7 @@
 // of problems and never hides the other workflows.
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import { listFiles, readTextFileInside, type ReadFailure } from "../../kernel/fs-safe/index.js";
+import { listFiles, listFolders, readTextFileInside, type ReadFailure } from "../../kernel/fs-safe/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { MAX_WORKFLOW_FILE_BYTES, RepoIdSchema, RESERVED_REPO_IDS, WorkflowIdSchema, type RepoId, type WorkflowRecord, type WorkflowRef } from "../../kernel/schemas/index.js";
 import { BUILTIN_WORKFLOWS } from "./builtin.js";
@@ -32,6 +32,12 @@ export interface RepoLocation {
 export interface LoadInput {
   readonly repos: readonly RepoLocation[];
   readonly agents: ReadonlyMap<string, AgentLocation>;
+  /**
+   * The folder of the user's own workflows, `<Tokama home>/workflows`: one folder per workflow,
+   * `<id>/workflow.yaml` with its instruction files beside it. Tokama only reads it. Absent, or a
+   * folder that does not exist: no personal workflows.
+   */
+  readonly personalDir?: string;
 }
 
 /**
@@ -54,7 +60,66 @@ export type WorkflowLoad =
 export async function loadWorkflows(input: LoadInput): Promise<WorkflowLoad[]> {
   const loads: WorkflowLoad[] = [];
   for (const repo of input.repos) loads.push(...(await loadRepo(repo, input.agents)));
+  if (input.personalDir !== undefined) loads.push(...(await loadPersonalWorkflows(input.personalDir, input.agents)));
   loads.push(...(await loadBuiltins(input.agents)));
+  return loads;
+}
+
+/** The folder name of the user's own workflows inside the Tokama home folder. */
+export const PERSONAL_WORKFLOWS_DIR = "workflows";
+/** The workflow file inside each personal workflow's folder. */
+const PERSONAL_FILE = "workflow.yaml";
+const PERSONAL = "personal";
+
+/** Loads `<dir>/<id>/workflow.yaml` as `personal/<id>`; a folder that is refused or invalid becomes problems of its own. */
+export async function loadPersonalWorkflows(dir: string, agents: ReadonlyMap<string, AgentLocation>): Promise<WorkflowLoad[]> {
+  const fail = (file: string, problem: string, ref?: WorkflowRef): WorkflowLoad[] => [
+    { ok: false, ...(ref !== undefined && { ref }), origin: PERSONAL, file, problems: [{ line: 1, message: problem }] },
+  ];
+  const folders = await listFolders(dir, "", { max: MAX_WORKFLOWS_PER_REPO });
+  if (!folders.ok) {
+    switch (folders.error.reason) {
+      case "not_found":
+        return [];
+      case "too_many_entries":
+        return fail(PERSONAL_WORKFLOWS_DIR, `The personal workflows folder has more than ${MAX_WORKFLOWS_PER_REPO} workflows.`);
+      case "symlink":
+      case "outside_root":
+        return fail(PERSONAL_WORKFLOWS_DIR, linkRefused(PERSONAL_WORKFLOWS_DIR));
+      default:
+        return fail(PERSONAL_WORKFLOWS_DIR, `The personal workflows folder cannot be read (${folders.error.message}).`);
+    }
+  }
+  const loads: WorkflowLoad[] = [];
+  // A linked folder is not listed as a folder: it is named here, so it is not silently missing.
+  const others = await listFiles(dir, "", { max: MAX_WORKFLOWS_PER_REPO });
+  for (const name of others.ok ? others.value : []) {
+    if ((await lstat(join(dir, name)).catch(() => undefined))?.isSymbolicLink() === true) loads.push(...fail(`${PERSONAL_WORKFLOWS_DIR}/${name}`, linkRefused(`${PERSONAL_WORKFLOWS_DIR}/${name}`)));
+  }
+  for (const id of folders.value) {
+    const file = `${PERSONAL_WORKFLOWS_DIR}/${id}/${PERSONAL_FILE}`;
+    if (!WorkflowIdSchema.safeParse(id).success) {
+      loads.push(...fail(file, `The folder name ${quote(id)} is not a valid workflow id: use lowercase letters, digits and hyphens, such as quick-fix.`));
+      continue;
+    }
+    const ref = `${PERSONAL}/${id}` as WorkflowRef;
+    const folder = join(dir, id);
+    const text = await readTextFileInside(folder, join(folder, PERSONAL_FILE), { maxBytes: MAX_WORKFLOW_BYTES, maxLines: MAX_WORKFLOW_LINES });
+    if (!text.ok) {
+      const message = text.error.reason === "symlink" ? linkRefused(file) : text.error.reason === "not_found" ? `The folder ${quote(`${PERSONAL_WORKFLOWS_DIR}/${id}`)} has no ${PERSONAL_FILE}.` : `The workflow ${readReason(text.error)}.`;
+      loads.push(...fail(file, message, ref));
+      continue;
+    }
+    const notes: WorkflowProblem[] = [];
+    const ctx: ValidateContext = {
+      ref,
+      source: { kind: "personal" },
+      agents,
+      readInstructions: (relative) => readInstructions(folder, relative, `${PERSONAL_WORKFLOWS_DIR}/${id}`),
+      onWarning: (warning) => notes.push(warning),
+    };
+    loads.push(toLoad(await validateWorkflow(text.value, ctx), notes, PERSONAL, file, ref, text.value));
+  }
   return loads;
 }
 
@@ -129,10 +194,10 @@ async function loadRepo(repo: RepoLocation, agents: ReadonlyMap<string, AgentLoc
   return loads;
 }
 
-async function readInstructions(dir: string, relative: string): Promise<Result<string, string>> {
+async function readInstructions(dir: string, relative: string, shown: string = WORKFLOWS_DIR): Promise<Result<string, string>> {
   // No link anywhere on the path, and inside the workflows folder before it is opened.
   const link = await firstLink(dir, relative);
-  if (link !== undefined) return err(`is not read. ${linkRefused(`${WORKFLOWS_DIR}/${link}`)}`);
+  if (link !== undefined) return err(`is not read. ${linkRefused(`${shown}/${link}`)}`);
   const text = await readTextFileInside(dir, join(dir, ...relative.split("/")), { maxBytes: MAX_INSTRUCTION_BYTES });
   return text.ok ? ok(text.value) : err(readReason(text.error));
 }
