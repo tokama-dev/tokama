@@ -41,7 +41,7 @@ const noRepo = (doneWhen: "agent finishes" | "you approve" = "agent finishes", f
     steps: [{ id: "look", name: "Look", agentId: "analyst", instructions: { text: "Look at the text." }, doneWhen, ifFailed: { action: "ask" }, maxAttempts: 1, data: "results", connections: [], sees: [] }],
   });
 
-function engine(runtime: FakeRuntime, overrides: Partial<RunLoopDeps> = {}): RunLoop {
+function engine(runtime: FakeRuntime, overrides: Partial<RunLoopDeps> = {}, withScratch = true): RunLoop {
   const runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: root } });
   return createRunLoop({
     store,
@@ -50,7 +50,7 @@ function engine(runtime: FakeRuntime, overrides: Partial<RunLoopDeps> = {}): Run
     clock: systemClock,
     processes: table,
     repo: () => undefined,
-    scratchRoot,
+    ...(withScratch && { scratchRoot }),
     agent: () => agent,
     runtime: () => runtime,
     guard: { turnCap: 150, repeatLimit: 6, idleMs: 0, silentMs: 0, toolSilentMs: 0, timeoutMs: 60_000 },
@@ -189,7 +189,7 @@ describe("an item with no repo", () => {
     expect(await loop.startItem({ workflow: needsRepo, text: "Fix it" })).toMatchObject({ ok: false, error: { code: "invalid_request", message: "Notes needs a repo." } });
     expect(await loop.startItem({ workflow: noRepo(), text: "Look", reads: [{ repoId: "orders-api" as never, baseBranch: "main", commit: "a".repeat(40) }] })).toMatchObject({ ok: false, error: { code: "reads_not_allowed" } });
     expect(await loop.startItem({ workflow: noRepo(), text: "Look", commitByItself: true })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
-    const bare = engine(fakeRuntime([says("x")]), { scratchRoot: undefined });
+    const bare = engine(fakeRuntime([says("x")]), {}, false);
     expect(await bare.startItem({ workflow: noRepo(), text: "Look" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
   });
 
