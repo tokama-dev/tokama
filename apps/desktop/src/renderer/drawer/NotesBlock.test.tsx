@@ -226,7 +226,7 @@ describe("the plan approval", () => {
     expect($(".rc-mark[data-tone=fail]")).not.toBeNull();
     // Under the plan, above the buttons.
     expect(block.compareDocumentPosition($(".plan-card .choices")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(block.compareDocumentPosition($(".plan-risks")!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(block.compareDocumentPosition($(".plan-reach")!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
   it("says ✓ kept, and ○ did not answer for a plan that wrote no line", () => {

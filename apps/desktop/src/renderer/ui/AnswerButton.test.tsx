@@ -1,0 +1,62 @@
+// @vitest-environment happy-dom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AnswerButton } from "./AnswerButton.js";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLElement;
+let root: Root;
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe("AnswerButton", () => {
+  it("says the count in words and an arrow, and is the filled button", () => {
+    act(() => root.render(<AnswerButton count={4} onClick={() => undefined} />));
+    const button = container.querySelector("button")!;
+    expect(button.textContent).toBe("Answer 4→");
+    expect(button.className).toContain("btn-primary");
+    expect(button.querySelector('[aria-hidden="true"]')?.textContent).toBe("→");
+  });
+
+  it("names the item where several share a page, and calls back on a click", () => {
+    const onClick = vi.fn();
+    act(() => root.render(<AnswerButton count={1} context="Add order export endpoint" onClick={onClick} />));
+    const button = container.querySelector("button")!;
+    expect(button.getAttribute("aria-label")).toBe("Answer 1: Add order export endpoint");
+    act(() => button.click());
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("shows nothing for no question", () => {
+    act(() => root.render(<AnswerButton count={0} onClick={() => undefined} />));
+    expect(container.querySelector("button")).toBeNull();
+  });
+
+  // The pulse is CSS: the markup asks for one ring, the sheet runs it once and drops it under reduced motion.
+  describe("its pulse", () => {
+    const motion = readFileSync(join(import.meta.dirname, "motion.css"), "utf8");
+
+    it("asks for the ring once", () => {
+      act(() => root.render(<AnswerButton count={2} onClick={() => undefined} />));
+      expect(container.querySelector("button")?.getAttribute("data-ring")).toBe("once");
+      expect(motion).toMatch(/\[data-ring="once"\]\s*\{\s*animation-iteration-count:\s*1;/);
+    });
+
+    it("is off under reduced motion", () => {
+      const reduced = motion.slice(motion.indexOf("@media (prefers-reduced-motion: reduce)"));
+      expect(reduced).toMatch(/\[data-ring="once"\]/);
+      expect(reduced).toMatch(/animation:\s*none/);
+    });
+  });
+});

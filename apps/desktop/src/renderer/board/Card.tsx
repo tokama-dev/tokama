@@ -6,7 +6,9 @@
 import type { AgentSummary, ItemRecord } from "@tokama/core";
 import { PRIVACY } from "../drawer/describe.js";
 import { prLine } from "../drawer/finish-view.js";
+import { openQuestions } from "../drawer/answer-view.js";
 import { cardStatus, rowAgent } from "../model.js";
+import { AnswerButton } from "../ui/AnswerButton.js";
 import { Button } from "../ui/Button.js";
 import { LiveDot } from "../ui/LiveDot.js";
 import { AgentChip } from "../ui/agent.js";
@@ -20,9 +22,24 @@ export interface CardProps {
   readonly onSelect: (itemId: string) => void;
   /** For an ended card's day or clock time. */
   readonly now: number;
+  /** "Answer N →" on a card with open questions: the full view with the questions. Without it the card has no such button. */
+  readonly onAnswer?: ((itemId: string) => void) | undefined;
 }
 
-export function Card({ item, agents, selected, onSelect, now }: CardProps) {
+export function Card({ item, agents, selected, onSelect, now, onAnswer }: CardProps) {
+  const questions = onAnswer === undefined ? 0 : openQuestions(item);
+  const card = <CardButton item={item} agents={agents} selected={selected} onSelect={onSelect} now={now} />;
+  if (questions === 0 || onAnswer === undefined) return card;
+  // A button cannot sit inside the card's button: the two are siblings, the answer button over the card's foot.
+  return (
+    <div className="card-wrap">
+      {card}
+      <AnswerButton size="sm" className="card-answer" count={questions} context={item.title} onClick={() => onAnswer(item.id)} />
+    </div>
+  );
+}
+
+function CardButton({ item, agents, selected, onSelect, now }: Omit<CardProps, "onAnswer">) {
   const status = cardStatus(item, now);
   const agent = rowAgent(item, agents);
   // Until a Merge, a pull request or a discard has ended it, a done card and a failed card say what

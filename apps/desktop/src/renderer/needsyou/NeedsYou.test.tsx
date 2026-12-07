@@ -184,19 +184,27 @@ describe("the Needs you page", () => {
     expect(text(".nr-row .drawer-notice")).toBe("✕The engine did not accept that choice: no such choice");
   });
 
-  it("selects a row by its title or its free space, which opens the drawer; the choices do not", async () => {
+  it("a click on a row's title or its free space opens the item's full view, with no drawer step; the choices do not", async () => {
     const fake = fakeBridge(CONNECTED, { boardItems: withOlder, commandReply: () => ({ ok: true, data: null }) });
     await render(fake.bridge);
     await openPage();
-    expect($(".drawer")).toBeNull();
+    expect($(".expanded")).toBeNull();
     await click($$(".nr-title")[1]!);
-    expect($(".drawer h2")?.textContent).toBe("Orders API returns 500 after deploy");
-    expect($$(".nr-row")[1]?.getAttribute("aria-current")).toBe("true");
-    expect($$(".nr-title")[1]?.getAttribute("aria-current")).toBe("true");
+    expect($(".drawer")).toBeNull();
+    expect($(".expanded h1")?.textContent).toBe("Orders API returns 500 after deploy");
+    expect($(".ex-back")?.textContent).toBe("← Needs you");
+    expect(fake.bridge.countUsage).toHaveBeenCalledWith("expand_view");
+    // Esc returns to the list: no drawer follows, because none came before.
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect($(".expanded")).toBeNull();
+    expect($(".drawer")).toBeNull();
+    expect($$(".nr-row")).toHaveLength(withOlder.filter((item) => item.state === "needs_you").length);
     await click($$(".nr-row")[0]!.querySelector(".nr-question"));
-    expect($(".drawer h2")?.textContent).toBe(older.title);
+    expect($(".expanded h1")?.textContent).toBe(older.title);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     await click(choiceButtons($$(".nr-row")[1]!)[0]!);
-    expect($(".drawer h2")?.textContent).toBe(older.title);
+    expect($(".expanded")).toBeNull();
+    expect($(".drawer")).toBeNull();
   });
 
   it("a change approval row lists the changed files, answers with Approve and commit or a note, and Review the diff opens the drawer on its Diff tab", async () => {
@@ -360,7 +368,8 @@ describe("the Needs you page", () => {
       expect($(".nr-preview")).toBeNull();
       expect($(".nr-read")).toBeNull();
       expect(text(".plan-headline")).toBe("Reserve stock at checkout <b>and</b> release it on cancel.");
-      expect($$(".plan-part .plan-label span:first-child").map((el) => el.textContent)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
+      expect($$(".plan-part .plan-label span:first-child").map((el) => el.textContent)).toEqual(["Choices made for you", "Reach"]);
+      expect(text(".risks-box")).toBe("By approving you accept · 1!One more network hop in checkout.");
       expect(text(".plan-picked")).toBe("30 minutes <i>then</i> released");
       expect($$(".nr-row b, .nr-row i")).toEqual([]);
       expect($$(".plan-fact dd").map((el) => el.textContent)).toEqual(["src/reserve.ts (new)", "none", "– not said", "– not said"]);
@@ -384,8 +393,60 @@ describe("the Needs you page", () => {
 
     it("Approve answers as before", async () => {
       const fake = await open(planItem(said));
-      await click(choiceButtons($(".nr-row")!)[0]);
+      // Approve ends the row, after the risks box.
+      expect(choiceButtons($(".nr-row")!).map((el) => el.textContent)).toEqual(["Change the plan…", "Stop", "Approve and start Build"]);
+      await click(choiceButtons($(".nr-row")!)[2]);
       expect(fake.command).toHaveBeenCalledWith(expect.objectContaining({ type: "resolve_decision", choice: "approve" }));
+    });
+
+    describe("with Unsure choices", () => {
+      const unsureSaid = { ...said, plan: { ...said.plan, choices: [{ open: "Hold time", picked: "30 minutes", unsure: true }, { open: "When", picked: "at checkout", unsure: true }, { open: "Scope", picked: "orders only" }] } };
+
+      it("leads with Answer N as the filled button, Approve stays outlined", async () => {
+        await open(planItem(unsureSaid));
+        expect(choiceButtons($(".nr-row")!).map((el) => el.textContent)).toEqual(["Answer 2→", "Change the plan…", "Stop", "Approve and start Build"]);
+        expect($$(".nr-row .btn-primary").map((el) => el.textContent)).toEqual(["Answer 2→"]);
+        expect($(".nr-row .answer-btn")?.getAttribute("aria-label")).toBe("Answer 2: Reserve stock when an order is placed");
+      });
+
+      it("opens the full view with the questions in view, and sends no answer", async () => {
+        const scrolled = vi.fn();
+        const original = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = scrolled;
+        try {
+          const fake = await open(planItem(unsureSaid));
+          await click($(".nr-row .answer-btn"));
+          await wait(20);
+          expect($(".drawer")).toBeNull();
+          expect($(".expanded h1")?.textContent).toBe("Reserve stock when an order is placed");
+          expect($(".ex-back")?.textContent).toBe("← Needs you");
+          expect(fake.bridge.countUsage).toHaveBeenCalledWith("expand_view");
+          expect(fake.command).not.toHaveBeenCalled();
+          // The bar leads with the same button, and the Output tab was scrolled to the choices.
+          expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 2→");
+          expect(scrolled).toHaveBeenCalled();
+          expect((scrolled.mock.contexts as Element[]).some((el) => el.classList.contains("plan-choices"))).toBe(true);
+        } finally {
+          Element.prototype.scrollIntoView = original;
+        }
+      });
+
+      it("the bar's Answer N scrolls again, after the engineer moved away from the questions", async () => {
+        const scrolled = vi.fn();
+        const original = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = scrolled;
+        try {
+          await open(planItem(unsureSaid));
+          await click($(".nr-row .answer-btn"));
+          await wait(20);
+          scrolled.mockClear();
+          await click($(".ex-decision .answer-btn"));
+          await wait(20);
+          expect((scrolled.mock.contexts as Element[]).some((el) => el.classList.contains("plan-choices"))).toBe(true);
+        } finally {
+          Element.prototype.scrollIntoView = original;
+        }
+      });
     });
 
     it("shows the planner's answer to your note under the plan, before Approve, and only the answer of this step", async () => {
@@ -500,7 +561,7 @@ describe("the Needs you page", () => {
     expect(document.activeElement).toBe(composer);
   });
 
-  it("Show full plan in the drawer opens the reader, and Esc returns to the drawer on the same item and tab", async () => {
+  it("a click on the title opens the full view, and Esc returns to the list", async () => {
     const plan = {
       ...older,
       id: "item_1a2b3c4d-0095-4a1b-8c1d-000000000095",
@@ -513,30 +574,21 @@ describe("the Needs you page", () => {
       reply: (q) =>
         q.type === "step_output" ? { ok: true, data: { attempt: 1, text: "## Plan\n\n- Add a table", truncated: false } } : q.type === "item" && (q as { itemId?: string }).itemId === plan.id ? { ok: true, data: { item: plan } } : undefined,
     });
-    const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(600);
-    const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(171);
-    try {
-      await render(fake.bridge);
-      await openPage();
-      await wait(0);
-      await click($(".nr-title"));
-      await wait(10);
-      expect($(".drawer h2")?.textContent).toBe(plan.title);
-      await click($$("button").find((el) => el.textContent === "Show full plan"));
-      await wait(10);
-      expect($(".drawer")).toBeNull();
-      expect($('[aria-label="Reader"]')).not.toBeNull();
-      expect($('[role="tab"]')).toBeNull();
-      expect(fake.bridge.countUsage).not.toHaveBeenCalledWith("expand_view");
-      await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-      await wait(10);
-      expect($(".expanded")).toBeNull();
-      expect($(".drawer h2")?.textContent).toBe(plan.title);
-      expect($('.drawer [role="tab"][aria-selected="true"]')?.textContent).toBe("Steps");
-    } finally {
-      scrollHeight.mockRestore();
-      clientHeight.mockRestore();
-    }
+    await render(fake.bridge);
+    await openPage();
+    await wait(0);
+    // The title opens the full view at once: no drawer, so no drawer to carry the Show full plan button.
+    await click($(".nr-title"));
+    await wait(10);
+    expect($(".drawer")).toBeNull();
+    expect($(".expanded h1")?.textContent).toBe(plan.title);
+    expect($('[aria-label="Reader"]')).toBeNull();
+    expect($('.expanded [role="tab"]')).not.toBeNull();
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    await wait(10);
+    expect($(".expanded")).toBeNull();
+    expect($(".drawer")).toBeNull();
+    expect($(".nr-title")?.textContent).toBe(plan.title);
   });
 
   it("All of this item in the reader opens the full view on its tabs, and Esc then returns to the list with the drawer on the item", async () => {

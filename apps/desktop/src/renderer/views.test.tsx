@@ -513,16 +513,19 @@ describe("keyboard", () => {
 });
 
 describe("focus when items move", () => {
-  it("puts focus on the item's row when the drawer closes and the row has moved to another group", async () => {
+  it("puts focus on the item's row when the full view closes and the row has moved to another group", async () => {
     const fake = await mount();
+    // A row that waits for you opens the full view, with no drawer before it.
     const opener = row("Orders API returns 500 after deploy") as HTMLButtonElement;
     opener.focus();
     await click(opener);
-    expect(document.activeElement).toBe($(".drawer"));
+    expect($(".drawer")).toBeNull();
+    expect(document.activeElement).toBe($(".expanded"));
     // Approving moves the item from Needs you to Running: its row is rendered anew.
     await fake.pushItem({ ...ITEMS.needsYou, state: "running", steps: ITEMS.needsYou.steps.map((step, index) => (index === 2 ? { ...step, state: "running" } : step)) } as ItemRecord);
     expect(opener.isConnected).toBe(false);
     await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect($(".expanded")).toBeNull();
     expect($(".drawer")).toBeNull();
     const moved = row("Orders API returns 500 after deploy");
     expect(moved.closest("section")?.getAttribute("aria-label")).toBe("Running");

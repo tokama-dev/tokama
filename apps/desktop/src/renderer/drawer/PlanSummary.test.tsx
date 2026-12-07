@@ -67,10 +67,10 @@ const PLAN: PlanSummary = {
 };
 const SAID: Said = { source: "headline", headline: "Fetch the weather from Open-Meteo and draw it on the sky.", points: [], morePoints: 0, bodyBytes: 100, readMinutes: 4, plan: PLAN };
 
-function card(more: { plan?: PlanSummary; previous?: PlanSummary; onChoose?: (choice: string, note?: string) => void; onRead?: (() => void) | undefined; busy?: boolean } = {}) {
+function card(more: { plan?: PlanSummary; previous?: PlanSummary; onChoose?: (choice: string, note?: string) => void; onRead?: (() => void) | undefined; busy?: boolean; onAnswer?: () => void } = {}) {
   const onChoose = more.onChoose ?? vi.fn();
   const element = (
-    <PlanCard said={SAID} plan={more.plan ?? PLAN} previous={more.previous} agent="Architect" decision={DECISION} busy={more.busy ?? false} onRead={"onRead" in more ? more.onRead : () => undefined} onChoose={onChoose} />
+    <PlanCard said={SAID} plan={more.plan ?? PLAN} previous={more.previous} agent="Architect" decision={DECISION} busy={more.busy ?? false} onRead={"onRead" in more ? more.onRead : () => undefined} onAnswer={more.onAnswer} onChoose={onChoose} />
   );
   return { element, onChoose };
 }
@@ -85,8 +85,9 @@ describe("PlanCard", () => {
     await show();
     expect(text(".plan-headline")).toBe(SAID.headline);
     expect(text(".plan-said")).toBe("Architect proposesfull plan · about 4 min");
-    expect($$(".plan-part").map((part) => part.querySelector(".plan-label span")?.textContent)).toEqual(["Choices made for you", "Reach", "Risks you accept"]);
-    expect(buttons().slice(-4)).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
+    // The risks are boxed beside Approve, not listed as a part.
+    expect($$(".plan-part").map((part) => part.querySelector(".plan-label span")?.textContent)).toEqual(["Choices made for you", "Reach"]);
+    expect(buttons().slice(-4)).toEqual(["Change the plan…", "Stop", "Approve and start Build", "Full plan →"]);
   });
 
   it("shows 5 choices with the one the agent is unsure about first, and counts the rest", async () => {
@@ -99,11 +100,29 @@ describe("PlanCard", () => {
     expect(text(".plan-choices .plan-more")).toBe("+3 more in the full plan");
   });
 
-  it("shows 2 risks with a ! and counts the rest", async () => {
+  it("boxes 2 risks with a ! beside Approve and counts the rest", async () => {
     await show();
-    expect($$(".plan-risk-list li").map((li) => li.textContent)).toEqual(["!Each visitor's browser sends its IP address to Open-Meteo.", "!A free service with no uptime promise."]);
-    expect(text(".plan-risks .plan-label")).toBe("Risks you accept· 3by approving");
-    expect(text(".plan-risks .plan-more")).toBe("+1 more in the full plan");
+    expect($$(".risks-box li").map((li) => li.textContent)).toEqual(["!Each visitor's browser sends its IP address to Open-Meteo.", "!A free service with no uptime promise."]);
+    expect(text(".risks-box-title")).toBe("By approving you accept · 3");
+    expect(text(".risks-box .plan-more")).toBe("+1 more in the full plan");
+    expect($(".plan-risks")).toBeNull();
+    expect($(".choices-approve")?.firstElementChild).toBe($(".risks-box"));
+  });
+
+  it("leads with Answer N for the Unsure choices when the card can open the full view, and Approve is outlined", async () => {
+    const onAnswer = vi.fn();
+    await show({ onAnswer });
+    expect($$(".choices .btn").map((el) => el.textContent)).toEqual(["Answer 1→", "Change the plan…", "Stop", "Approve and start Build", "Full plan →"]);
+    expect($(".answer-btn")?.className).toContain("btn-primary");
+    expect($(".choices-approve .btn")?.className).toContain("btn-secondary");
+    await click($(".answer-btn"));
+    expect(onAnswer).toHaveBeenCalledOnce();
+  });
+
+  it("has no Answer button without the way to open the full view", async () => {
+    await show();
+    expect($(".answer-btn")).toBeNull();
+    expect($(".choices-approve .btn")?.className).toContain("btn-primary");
   });
 
   it("draws four reach rows, keeps none apart from not said, and marks an outside service", async () => {
@@ -243,7 +262,7 @@ describe("PlanCard: Change…", () => {
     await click(rowButton("Refresh"));
     await type($(".plan-edit")!, "hourly");
     await click(button("Undo all"));
-    expect(buttons().slice(-4)).toEqual(["Approve and start Build", "Change the plan…", "Stop", "Full plan →"]);
+    expect(buttons().slice(-4)).toEqual(["Change the plan…", "Stop", "Approve and start Build", "Full plan →"]);
     await click(rowButton("Refresh"));
     expect(($(".plan-edit") as HTMLTextAreaElement).value).toBe("");
   });

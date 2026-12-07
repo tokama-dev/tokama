@@ -55,7 +55,9 @@ describe("the drawer's question card for a plan", () => {
   it("leads with the plan's parts and the buttons, and Full plan opens the plan", async () => {
     const { onRead } = show(item([{ attempt: 1, said: said({ plan }) }]));
     expect(text(".plan-headline")).toBe("Cache the forecast for ten minutes.");
-    expect([...container.querySelectorAll(".plan-part")]).toHaveLength(3);
+    // The risks are not a part of the card: they are boxed beside Approve.
+    expect([...container.querySelectorAll(".plan-part")]).toHaveLength(2);
+    expect(text(".risks-box")).toBe("By approving you accept · 1!A stale forecast for ten minutes.");
     expect($(".said-line")).toBeNull();
     await click([...container.querySelectorAll(".btn")].find((el) => el.textContent === "Full plan →"));
     expect(onRead).toHaveBeenCalledWith(0);
@@ -96,7 +98,43 @@ describe("the drawer's question card for a plan", () => {
   it("the full view's bar is the question and its buttons: the summary is on the Output tab and in the reader", () => {
     show(item([{ attempt: 1, said: said({ plan }) }]), vi.fn(), vi.fn(), true);
     expect($(".plan-parts")).toBeNull();
-    expect($$(".choices .btn").map((el) => el.textContent)).toEqual(["Approve and start Build", "Change the plan…", "Stop"]);
+    // Approve ends the row, with the risks box beside it.
+    expect($$(".choices .btn").map((el) => el.textContent)).toEqual(["Change the plan…", "Stop", "Approve and start Build"]);
+    expect($(".choices-approve")?.firstElementChild?.className).toBe("risks-box");
+    expect($(".choices-approve")?.lastElementChild?.textContent).toBe("Approve and start Build");
+    expect(text(".risks-box")).toBe("By approving you accept · 1!A stale forecast for ten minutes.");
+    // The plan's headline shows once, on the Output tab: the bar neither repeats it nor says "Architect says".
+    expect($(".said-line")).toBeNull();
+    expect(container.textContent).not.toContain("Cache the forecast for ten minutes.");
+    expect($(".answer-btn")).toBeNull();
+  });
+
+  it("the full view's risks box says when the agent listed no risk, and counts the risks the card cut", () => {
+    show(item([{ attempt: 1, said: said({ plan: { ...plan, risks: [] } }) }]), vi.fn(), vi.fn(), true);
+    expect(text(".risks-box")).toBe("By approving you accept · no risk listed by architect");
+    show(item([{ attempt: 1, said: said({ plan: { ...plan, risks: ["One.", "Two.", "Three."], moreRisks: 1 } }) }]), vi.fn(), vi.fn(), true);
+    expect(text(".risks-box")).toContain("By approving you accept · 4");
+    expect($$(".risks-box li").map((el) => el.textContent)).toEqual(["!One.", "!Two.", "!Three."]);
+    expect(text(".risks-box .plan-more")).toBe("+1 more in the full plan");
+  });
+
+  it("the full view's bar leads with Answer N for the Unsure choices; Approve stays, outlined", async () => {
+    const unsure = { ...plan, choices: [{ open: "Source", picked: "Open-Meteo", unsure: true as const }, { open: "Units", picked: "°C" }, { open: "Day or night", picked: "the clock", unsure: true as const }] };
+    const record = item([{ attempt: 1, said: said({ plan: unsure }) }]);
+    const onAnswer = vi.fn();
+    act(() => root.render(<NeedsYou item={{ ...record, state: "needs_you" } as ItemRecord} setup={undefined} decision={DECISION} busy={false} output={undefined} full changedFiles={false} onRead={undefined} onShowDiff={() => undefined} onShowChecksTab={() => undefined} onShowFlag={() => undefined} onChoose={() => undefined} onAnswer={onAnswer} />));
+    const buttons = $$(".choices .btn");
+    expect(buttons.map((el) => el.textContent)).toEqual(["Answer 2→", "Change the plan…", "Stop", "Approve and start Build"]);
+    expect(buttons.map((el) => el.className.match(/btn-(primary|secondary|danger)/)?.[1])).toEqual(["primary", "secondary", "secondary", "secondary"]);
+    expect($(".answer-btn")?.getAttribute("data-ring")).toBe("once");
+    await click($(".answer-btn"));
+    expect(onAnswer).toHaveBeenCalledOnce();
+  });
+
+  it("without open questions Approve is the filled button and there is no Answer", () => {
+    show(item([{ attempt: 1, said: said({ plan }) }]), vi.fn(), vi.fn(), true);
+    expect($(".answer-btn")).toBeNull();
+    expect($(".choices-approve .btn")?.className).toContain("btn-primary");
   });
 
   it("each new question starts with no change open", async () => {

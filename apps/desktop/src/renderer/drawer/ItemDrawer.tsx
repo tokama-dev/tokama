@@ -170,7 +170,12 @@ export interface Expanded {
   readonly reader?: { readonly stepIndex: number } | undefined;
   /** "All of this item": leaves the reader for the tabs. */
   readonly onShowAll: () => void;
+  /** Set when "Answer N →" opened the view: the page brings the questions into view. Each ask has a new number. */
+  readonly answer?: number | undefined;
 }
+
+/** Where "Answer N →" scrolls to: the questions. The first one that exists on the page wins. */
+const ANSWER_ANCHORS = "[data-needs-answer], .plan-choices";
 
 export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckAgain, onOpenAgent, request, onExpand, onRead, onStartFrom, expanded }: ItemDrawerProps) {
   const { item, usage, error, refresh } = useItem(bridge, itemId);
@@ -462,6 +467,30 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     if (path !== undefined) setDiffAt((last) => ({ path, seq: (last?.seq ?? 0) + 1 }));
     showTab("Diff")();
   };
+  // "Answer N →" (the bar's button, or the card or row that opened the view): the Output tab, scrolled to the questions. The
+  // tab loads after the ask, so the scroll waits for the questions to show, for a few seconds at most.
+  const [answerAsks, setAnswerAsks] = useState(0);
+  const answerAsked = answerAsks + (expanded?.answer ?? 0);
+  useEffect(() => {
+    const page = drawer.current;
+    if (answerAsked === 0 || page === null || !full) return;
+    setTab("Output");
+    const scroll = () => {
+      const target = page.querySelector(ANSWER_ANCHORS);
+      target?.scrollIntoView?.({ block: "start" });
+      return target !== null;
+    };
+    if (scroll()) return;
+    const watcher = new MutationObserver(() => {
+      if (scroll()) watcher.disconnect();
+    });
+    watcher.observe(page, { childList: true, subtree: true });
+    const settle = setTimeout(() => watcher.disconnect(), 3000);
+    return () => {
+      clearTimeout(settle);
+      watcher.disconnect();
+    };
+  }, [answerAsked, full]);
   // A question that waits: the card above the tabs.
   const showNeedsYou = () => document.querySelector(".needs-you")?.scrollIntoView?.({ block: "start" });
   // Whether the Log tab's picked step runs now; until the tab reports it, whether any agent step does.
@@ -516,7 +545,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
             <LiveActivity bridge={bridge} item={item} setup={setup} onOpenAgent={onOpenAgent} />
             <StepTrack item={item} agents={setup?.agents ?? []} />
             <div className="ex-meta">
-              <StateLine item={item} usage={usage} />
+              {/* An item that waits for you has its state in the step track once: a second state line would say it again. */}
+              {item.state !== "needs_you" && <StateLine item={item} usage={usage} />}
               <span className="ex-meta-part">
                 <WorkflowIcon icon={workflow?.icon} color={workflow?.color} />
                 {TEXT.workflow(workflow?.name ?? item.workflowId)}
@@ -606,6 +636,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onShowFlag={showFlag}
           selectedFlag={cutKind}
           onChoose={resolve}
+          onAnswer={full ? () => setAnswerAsks((count) => count + 1) : undefined}
         />
       )}
       {item !== undefined && !hasEnded(item) && <ReadsBlock item={item} setup={setup} />}

@@ -6,9 +6,11 @@
 import type { Decision, PlanSummary, Said } from "@tokama/core";
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { CARD_CHOICES, CARD_RISKS, type ChoiceRow, PLAN_NOTE_LIMIT, planNote, type PlanView, planView, type ReachRow } from "../../shared/plan-summary.js";
+import { AnswerButton } from "../ui/AnswerButton.js";
 import { Button } from "../ui/Button.js";
 import { ChevronIcon } from "../ui/icons.js";
 import { Pill } from "../ui/Pill.js";
+import { unsureCount } from "./answer-view.js";
 import { DecisionChoices, inTextField, REQUEST_CHANGES_ID } from "./DecisionChoices.js";
 
 const TEXT = {
@@ -18,6 +20,8 @@ const TEXT = {
   reachNote: (agent: string) => `what the change will touch · ${agent} says · not measured yet`,
   risks: "Risks you accept",
   risksNote: "by approving",
+  accept: "By approving you accept",
+  noneListed: (agent: string) => `no risk listed by ${agent}`,
   notListed: (agent: string) => `none listed by ${agent}`,
   listed: (agent: string, count: number) => `${agent} listed ${count}. The plan may hold more.`,
   more: (count: number) => `+${count} more in the full plan`,
@@ -73,9 +77,34 @@ export interface PlanPartsProps {
   readonly agent: string;
   /** Without it the rows are read-only. */
   readonly edit?: RowEdit | undefined;
+  /** The risks are boxed beside Approve instead: this card does not list them again. */
+  readonly hideRisks?: boolean | undefined;
 }
 
-export function PlanParts({ view, agent, edit }: PlanPartsProps) {
+/** "By approving you accept · 2": the risks of the plan in a frame, with "!" and the words, beside Approve. Text only. */
+export function RisksBox({ view, agent }: { readonly view: Pick<PlanView, "risks" | "moreRisks">; readonly agent: string | undefined }) {
+  const count = view.risks.length + view.moreRisks;
+  return (
+    <section className="risks-box" aria-label={TEXT.accept}>
+      <p className="risks-box-title">{count === 0 ? `${TEXT.accept} · ${TEXT.noneListed(agent ?? "the agent")}` : `${TEXT.accept} · ${count}`}</p>
+      {view.risks.length > 0 && (
+        <ul className="plan-risk-list">
+          {view.risks.map((risk, index) => (
+            <li key={index}>
+              <span className="plan-bang" aria-hidden="true">
+                !
+              </span>
+              <span>{risk}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {view.moreRisks > 0 && <p className="plan-more">{TEXT.more(view.moreRisks)}</p>}
+    </section>
+  );
+}
+
+export function PlanParts({ view, agent, edit, hideRisks = false }: PlanPartsProps) {
   const choicesId = useId();
   const reachId = useId();
   const risksId = useId();
@@ -113,6 +142,7 @@ export function PlanParts({ view, agent, edit }: PlanPartsProps) {
           ))}
         </dl>
       </section>
+      {!hideRisks && (
       <section className="plan-part plan-risks" aria-labelledby={risksId}>
         <h4 className="plan-label" id={risksId}>
           <span>{TEXT.risks}</span>
@@ -133,6 +163,7 @@ export function PlanParts({ view, agent, edit }: PlanPartsProps) {
         )}
         {view.moreRisks > 0 && <p className="plan-more">{TEXT.more(view.moreRisks)}</p>}
       </section>
+      )}
     </div>
   );
 }
@@ -252,6 +283,8 @@ export interface PlanCardProps {
   readonly context?: string;
   readonly run?: string | undefined;
   readonly primary?: boolean;
+  /** "Answer N →" for the plan's Unsure choices: opens the full view with the questions. Without it the card has no such button. */
+  readonly onAnswer?: (() => void) | undefined;
   /** "Full plan →": the plan's document; without it there is no link. */
   readonly onRead: (() => void) | undefined;
   /** The "Full plan →" button, for the page that returns focus to it when the reader it opened closes. */
@@ -267,9 +300,11 @@ export interface PlanCardProps {
  * a change is never lost by approving. The card is keyed by its question, so what you typed goes
  * with the question it was typed for.
  */
-export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onRead, fullRef, onChoose, children }: PlanCardProps) {
+export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, onRead, fullRef, onChoose, children }: PlanCardProps) {
   const who = agent ?? "The agent";
   const view = planView(plan, previous, { choices: CARD_CHOICES, risks: CARD_RISKS });
+  // With open questions "Answer N →" is the filled button and Approve keeps the agent's picks, outlined.
+  const questions = onAnswer === undefined ? 0 : unsureCount(plan);
   const [form, setForm] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [edits, setEdits] = useState<ReadonlyMap<number, string>>(new Map());
@@ -289,11 +324,11 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
     setEdits(new Map());
     setFree("");
   };
-  // The button that had focus is gone with the form: focus goes to the card's first button, not to the page.
+  // The button that had focus is gone with the form: focus goes to the card's filled button (Approve, or Answer N), not to the page.
   useEffect(() => {
     if (changing || !refocus.current) return;
     refocus.current = false;
-    root.current?.querySelector<HTMLElement>(".choices .btn")?.focus();
+    (root.current?.querySelector<HTMLElement>(".choices .btn-primary") ?? root.current?.querySelector<HTMLElement>(".choices .btn"))?.focus();
   }, [changing]);
 
   // Escape undoes the change before anything else handles it (the drawer, the full view), only in this card:
@@ -335,7 +370,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
   return (
     <div className="plan-card" ref={root}>
       <PlanHeadline said={said} agent={who} />
-      <PlanParts view={view} agent={who} edit={edit} />
+      <PlanParts view={view} agent={who} edit={edit} hideRisks />
       {children}
       {changing ? (
         <form
@@ -386,7 +421,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
           </div>
         </form>
       ) : (
-        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={primary ?? true} extra={link} onRequestChanges={() => setForm(true)} onChoose={onChoose} />
+        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={() => setForm(true)} onChoose={onChoose} />
       )}
     </div>
   );

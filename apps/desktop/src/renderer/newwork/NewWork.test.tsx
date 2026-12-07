@@ -796,7 +796,8 @@ describe("Escape and focus", () => {
 
   it("does not close the item drawer when Escape only collapses the input", async () => {
     await mount();
-    await click($$(".pl-row")[0]);
+    // A row that waits for you opens the full view, not the drawer.
+    await click($$('.pl-row:not([data-state="needs_you"])')[0]);
     expect($(".drawer")).not.toBeNull();
     await focusInput();
     await press(input(), "Escape");

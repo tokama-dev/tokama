@@ -57,6 +57,11 @@
   animation: tk-ring var(--motion-ring) ease-out 300ms 3;
 }
 
+/* "Answer N →" pulses once when it first shows, then rests. */
+[data-ring="once"] {
+  animation-iteration-count: 1;
+}
+
 @keyframes tk-sweep {
   from {
     transform: translateX(-100%);
@@ -95,6 +100,7 @@
   .rise-in,
   .rise-in[data-ring],
   [data-ring],
+  [data-ring="once"],
   [data-breathe="true"] {
     animation: none;
   }

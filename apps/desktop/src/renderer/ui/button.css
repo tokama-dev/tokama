@@ -151,3 +151,11 @@
   background: var(--raised);
   color: var(--text);
 }
+
+/* "Answer N →": the words, then the arrow. */
+.answer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  white-space: nowrap;
+}

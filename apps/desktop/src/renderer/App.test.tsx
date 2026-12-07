@@ -39,6 +39,8 @@ const rowTitles = () => $$(".pl-title").map((el) => el.textContent);
 /** The sidebar rows: "All work", every workflow and every repo. */
 const SIDEBAR_ROWS = 1 + 5 + 3;
 const click = (el: Element) => act(async () => (el as HTMLElement).click());
+/** A row that opens the drawer: one that waits for you opens the full view. */
+const DRAWER_ROW = '.pl-row:not([data-state="needs_you"])';
 
 describe("App shell", () => {
   it("renders the rail, the sidebar and the main area with the brand mark", async () => {
@@ -119,7 +121,7 @@ describe("App shell", () => {
 
   it("hides the item drawer on Insights, Settings and About, and reopens the same item on the board", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
-    await click($(".pl-row")!);
+    await click($(DRAWER_ROW)!);
     const title = text(".drawer h2");
     expect($(".drawer")).not.toBeNull();
     expect(title).toBeTruthy();
@@ -140,7 +142,7 @@ describe("App shell", () => {
   it("opens the drawer's item in the full view and back, keeps it across Insights, and ends it from the sidebar", async () => {
     const fake = fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) });
     await render(fake.bridge);
-    await click($(".pl-row")!);
+    await click($(DRAWER_ROW)!);
     const title = text(".drawer h2");
     const expand = () => click($('.drawer button[aria-label="Open full view"]')!);
     await expand();
@@ -172,7 +174,7 @@ describe("App shell", () => {
 
   it("opens New work from Insights or the sidebar while an item is in the full view: the list comes back with the composer", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
-    await click($(".pl-row")!);
+    await click($(DRAWER_ROW)!);
     await click($('.drawer button[aria-label="Open full view"]')!);
     await click($(".rail-tool")!);
     await click($('.rail button[aria-label="Board"]')!);
@@ -185,7 +187,7 @@ describe("App shell", () => {
 
   it("keeps focus on the rail button that leaves the full view's page", async () => {
     await render(fakeBridge(CONNECTED).bridge);
-    await click($(".pl-row")!);
+    await click($(DRAWER_ROW)!);
     await click($('.drawer button[aria-label="Open full view"]')!);
     const needsYou = $('.rail button[aria-label^="Needs you"]') as HTMLElement;
     needsYou.focus();
@@ -197,8 +199,9 @@ describe("App shell", () => {
   it("names the Needs you page in the full view's back link", async () => {
     await render(fakeBridge(CONNECTED).bridge);
     await click($('.rail button[aria-label^="Needs you"]')!);
+    // The card opens the full view at once.
     await click($(".nr-title")!);
-    await click($('.drawer button[aria-label="Open full view"]')!);
+    expect($(".drawer")).toBeNull();
     expect(text(".ex-back")).toBe("← Needs you");
     // The full view stays with the page it was opened on: the board shows its list and the drawer.
     await click($('.rail button[aria-label="Board"]')!);
@@ -208,9 +211,36 @@ describe("App shell", () => {
     expect(text(".ex-back")).toBe("← Needs you");
   });
 
+  it("opens a work list row that waits for you in the full view with no drawer step; Esc returns to the list with focus on the row", async () => {
+    const fake = fakeBridge(CONNECTED);
+    await render(fake.bridge);
+    const waiting = $('.pl-row[data-state="needs_you"]') as HTMLElement;
+    const title = waiting.querySelector(".pl-title")!.textContent;
+    waiting.focus();
+    await click(waiting);
+    expect($(".drawer")).toBeNull();
+    expect(text(".expanded h1")).toBe(title);
+    expect(text(".ex-back")).toBe("← All work");
+    expect(fake.bridge.countUsage).toHaveBeenCalledExactlyOnceWith("expand_view");
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect($(".expanded")).toBeNull();
+    expect($(".drawer")).toBeNull();
+    expect(text(".main-header h1")).toBe("All work");
+    expect((document.activeElement as HTMLElement | null)?.dataset["itemId"]).toBe((waiting as HTMLElement).dataset["itemId"]);
+  });
+
+  it("keeps the drawer for the rows that do not wait for you", async () => {
+    await render(fakeBridge(CONNECTED).bridge);
+    for (const row of $$('.pl-row:not([data-state="needs_you"])')) {
+      await click(row);
+      expect($(".drawer"), row.textContent ?? "").not.toBeNull();
+      expect($(".expanded")).toBeNull();
+    }
+  });
+
   it("leaves focus on the rail button that hid the drawer, also after a round trip", async () => {
     await render(fakeBridge(CONNECTED, { reply: (q) => (q.type === "usage" ? { ok: true, data: planReport } : undefined) }).bridge);
-    await click($(".pl-row")!);
+    await click($(DRAWER_ROW)!);
     // A tool icon would move the focus to that tool's list; the Insights icon leaves it where it was.
     const insights = $('.rail button[aria-label="Insights"]') as HTMLElement;
     for (let trip = 0; trip < 2; trip++) {

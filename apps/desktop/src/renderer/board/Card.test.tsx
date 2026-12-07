@@ -2,7 +2,7 @@
 import type { ItemRecord, WorkflowSummary } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Card } from "./Card.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -87,6 +87,45 @@ describe("Card line", () => {
   it("goes back to the engine's line once the item is merged or discarded", () => {
     expect(line(done({ finish: { worktreeRemoved: true, merged: { baseBranch: "main", commit: COMMIT } } }))).toBe("commit 3f2a9c1 · tokama/00000011");
     expect(line(done({ finish: { worktreeRemoved: true } }))).toBe("commit 3f2a9c1 · tokama/00000011");
+  });
+
+  describe("Answer N", () => {
+    const waiting = (unsure: number): ItemRecord =>
+      done({
+        state: "needs_you",
+        decision: { id: "decision_aaaaaaaa-0000-4000-8000-000000000001", kind: "plan_approval", stepIndex: 0, question: "Build it this way?", choices: [{ id: "approve", label: "Approve" }] },
+        steps: [
+          {
+            name: "Plan",
+            state: "needs_you",
+            stage: "working",
+            data: "none",
+            attempts: [
+              { attempt: 1, result: "passed", checks: [], said: { source: "headline", headline: "Go.", points: [], morePoints: 0, bodyBytes: 10, plan: { choices: Array.from({ length: unsure }, (_, at) => ({ open: `Q${at}`, picked: "a", unsure: true as const })), moreChoices: 0, reach: [], risks: [], moreRisks: 0 } } },
+            ],
+          },
+        ],
+      });
+    const drawn = (item: ItemRecord, onAnswer: ((id: string) => void) | undefined) => act(() => root.render(<Card item={item} agents={[]} selected={false} onSelect={() => undefined} onAnswer={onAnswer} now={60_000} />));
+
+    it("sits beside the card's button, not inside it, and opens the questions", () => {
+      const onAnswer = vi.fn();
+      drawn(waiting(2), onAnswer);
+      const button = container.querySelector<HTMLElement>(".card-wrap > .answer-btn")!;
+      expect(button.textContent).toBe("Answer 2→");
+      expect(container.querySelector(".card .answer-btn")).toBeNull();
+      expect(button.getAttribute("data-ring")).toBe("once");
+      act(() => button.click());
+      expect(onAnswer).toHaveBeenCalledExactlyOnceWith("item_1");
+    });
+
+    it("leaves a card with no open question as it was: the card's button alone", () => {
+      drawn(waiting(0), vi.fn());
+      expect(container.querySelector(".card-wrap")).toBeNull();
+      expect(container.firstElementChild?.classList.contains("card")).toBe(true);
+      drawn(waiting(2), undefined);
+      expect(container.querySelector(".answer-btn")).toBeNull();
+    });
   });
 
   it("says where the pull request stands, with a symbol and the word: ↗ open, ⊘ closed, ✓ merged", () => {

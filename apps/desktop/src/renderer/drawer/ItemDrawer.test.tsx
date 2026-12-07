@@ -2132,7 +2132,10 @@ describe("ItemDrawer full view", () => {
     expect(text(".ex-back")).toBe("← All work");
     expect(text(".expanded h1")).toBe(plan.title);
     expect($(".expanded")?.getAttribute("aria-labelledby")).toBe($(".expanded h1")?.id);
-    expect(text(".ex-meta")).toBe("⏸needs you · step 1 of 2 · Planworkflow Plan and buildorders-api");
+    // The step track says once that Plan needs you; a state line under it would say it again.
+    expect(text(".ex-meta")).toBe("workflow Plan and buildorders-api");
+    expect($(".ex-heading .drawer-state")).toBeNull();
+    expect(text(".ex-heading .track")).toContain("needs you");
     const collapse = button("Close full view, back to the list with the drawer open (Esc)")!;
     expect(collapse.textContent).toBe("Esc");
     await click(collapse);

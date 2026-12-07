@@ -56,11 +56,15 @@ export interface DecisionChoicesProps {
   readonly danger?: string;
   /** The first button is filled; false draws it outlined, so one question among several holds the only filled button. Default true. */
   readonly primary?: boolean;
+  /** Before the buttons: "Answer N →", the filled button of a decision with open questions. */
+  readonly lead?: ReactNode;
+  /** The risks box: drawn beside Approve, which then ends the row. */
+  readonly risks?: ReactNode;
   /** Request changes calls this instead of opening the card's own note: the plan card has a form of its own. */
   readonly onRequestChanges?: (() => void) | undefined;
 }
 
-export function DecisionChoices({ decision, busy, onChoose, context, agent, run, extra, danger, primary = true, onRequestChanges }: DecisionChoicesProps) {
+export function DecisionChoices({ decision, busy, onChoose, context, agent, run, extra, danger, primary = true, lead, risks, onRequestChanges }: DecisionChoicesProps) {
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
   const noteId = useId();
@@ -128,23 +132,33 @@ export function DecisionChoices({ decision, busy, onChoose, context, agent, run,
   }
   const buttons = choices.filter((choice) => proposes || choice.id !== NO_ACTION_ID);
   const quiet = proposes ? undefined : choices.find((choice) => choice.id === NO_ACTION_ID);
+  const drawn = buttons.map((choice, position) => (
+    <Button
+      key={choice.id}
+      variant={position === 0 && primary ? "primary" : choice.id === danger || (proposes && choice.id === STOP_ID) ? "danger" : "secondary"}
+      disabled={busy}
+      aria-label={named(choice.label)}
+      onClick={() => {
+        if (choice.id !== REQUEST_CHANGES_ID) onChoose(choice.id);
+        else if (onRequestChanges !== undefined) onRequestChanges();
+        else setNoting(true);
+      }}
+    >
+      {choice.label}
+    </Button>
+  ));
+  // With a risks box, Approve leaves its place and ends the row, next to the box.
+  const approveAt = risks === undefined ? -1 : buttons.findIndex((choice) => choice.id === APPROVE_ID);
   return (
     <div className="choices">
-      {buttons.map((choice, position) => (
-        <Button
-          key={choice.id}
-          variant={position === 0 && primary ? "primary" : choice.id === danger || (proposes && choice.id === STOP_ID) ? "danger" : "secondary"}
-          disabled={busy}
-          aria-label={named(choice.label)}
-          onClick={() => {
-            if (choice.id !== REQUEST_CHANGES_ID) onChoose(choice.id);
-            else if (onRequestChanges !== undefined) onRequestChanges();
-            else setNoting(true);
-          }}
-        >
-          {choice.label}
-        </Button>
-      ))}
+      {lead}
+      {drawn.filter((_, position) => position !== approveAt)}
+      {risks !== undefined && (
+        <div className="choices-approve">
+          {risks}
+          {approveAt >= 0 && drawn[approveAt]}
+        </div>
+      )}
       {quiet !== undefined && (
         <Button variant="link" disabled={busy} aria-label={named(quiet.label)} onClick={() => onChoose(quiet.id)}>
           {quiet.label}
