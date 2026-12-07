@@ -69,6 +69,20 @@ export function repoServerLeftOut(choice: RepoMcpChoice | undefined, name: strin
   return choice.approved[name] === fingerprint ? undefined : "changed";
 }
 
+/**
+ * One connection handed to one agent call: the server definition with its secret values, and the
+ * tools the call may use. The adapter writes it into the call's own config only (a file of mode
+ * 0600 that goes when the call ends, or the call's `-c` override and environment), never into a
+ * file of the person's own CLI setup.
+ */
+export interface ConnectionHandOver {
+  /** The name the CLI sees as the server's name. */
+  readonly id: string;
+  readonly server: ConnectorTarget;
+  /** The only tools of the server the call may use; never empty (a connection with no allowed tool is not handed over). */
+  readonly tools: readonly string[];
+}
+
 export interface AgentCallRequest {
   readonly model: string;
   readonly prompt: string;
@@ -86,6 +100,12 @@ export interface AgentCallRequest {
   readonly repoPath?: string;
   /** The person's choice for the MCP servers the repo's own files define. Absent: none of them starts. */
   readonly repoMcp?: RepoMcpChoice;
+  /**
+   * The connections this call gets, only those and only their allowed tools. A call with connections
+   * needs an agent with a shell and the MCP switch on (`mcpOn`); a runtime refuses it otherwise.
+   * A server of the person's own with the same name is left out of the call.
+   */
+  readonly connections?: readonly ConnectionHandOver[];
   /** The call is stopped and fails once it runs this long. */
   readonly timeoutMs?: number;
   /**
