@@ -150,7 +150,7 @@ describe("the question wizard", () => {
     await click(button(/^Skip/));
     expect(text(".wz-count")).toBe("Your answers · 2");
     expect(text(".wz-source")).toBe("1 changed · 1 kept as Architect picked");
-    expect($$(".wz-answer").map((el) => el.textContent?.replace(/\s+/g, " "))).toEqual(["1Weather sourceour proxychangedChange", "2Day or nightthe local clockArchitect's pickChange"]);
+    expect($$(".wz-answer").map((el) => el.textContent?.replace(/\s+/g, " "))).toEqual(["1Weather sourceour proxy changedChange", "2Day or nightthe local clock Architect's pickChange"]);
     expect(text(".risks-box-title")).toBe("By approving you accept · 2");
     expect(button(/^Build with these/)).toBeDefined();
     expect(text(".wz-hint")).toBe("Builder gets the plan and these 1 answer. Nothing is planned again.");

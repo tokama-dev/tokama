@@ -375,7 +375,7 @@ function ReviewScreen({ wizard, questions, agent, then, plan, busy, buildNote, s
               <div className="wz-answer-body">
                 <p className="wz-answer-title">{q.title}</p>
                 <p className="wz-answer-text">
-                  <strong>{text ?? TEXT.noAnswer}</strong>
+                  <strong>{text ?? TEXT.noAnswer}</strong>{" "}
                   {q.pick !== undefined && <span className="wz-tag">{isChange(q, given) ? TEXT.changedTag : TEXT.pick(agent)}</span>}
                 </p>
               </div>

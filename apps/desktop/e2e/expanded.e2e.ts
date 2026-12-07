@@ -2,7 +2,7 @@
 // Esc brings the drawer back on the same item. Window sizes match the design's frames.
 import { expect } from "vitest";
 import type { Locator } from "playwright-core";
-import { drawer, flow, openFullRow, openRow, pressEscape, row, segment, sidebarRow } from "./harness.js";
+import { drawer, flow, later, openFullRow, openRow, pressEscape, row, segment, sidebarRow } from "./harness.js";
 
 // The plan whose agent wrote no choice, reach and risk lines: its card and its Output tab show the plan as text.
 const PLAN_APPROVAL = "Show the cart count in the page title";
@@ -227,9 +227,10 @@ flow("a Needs you card opens the full decision view at once: the steps said once
   await card.locator(".nr-title").click();
   const full = page.locator(".expanded");
   await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
-  // No drawer step, and the page the card came from is named.
+  // No drawer step, and the page the card came from is named. The question wizard opens by itself; Later puts the bar in its place.
   expect(await drawer(page).count()).toBe(0);
   expect(await full.locator(".ex-back").innerText()).toBe("← Needs you");
+  await later(page);
   // The header names the steps once: the step track says Plan needs you, and no second state line repeats it.
   expect(await full.locator(".ex-heading .track").count()).toBe(1);
   expect(await full.locator(".ex-heading .track").innerText()).toContain("needs you");
@@ -247,14 +248,10 @@ flow("a Needs you card opens the full decision view at once: the steps said once
   expect(await bar.locator(".choices-approve > *").evaluateAll((nodes) => nodes.map((node) => node.className.split(" ")[0]))).toEqual(["risks-box", "btn"]);
   await screenshot("expanded-decide-bar");
 
-  // Answer 1 brings the questions into view on the Output tab, under the pinned bar.
+  // Answer 1 opens the wizard on the question again; Later brings the bar back.
   await bar.getByRole("button", { name: /^Answer 1/ }).click();
-  expect(await full.getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
-  const choices = full.locator(".plan-choices");
-  await choices.waitFor();
-  await expect
-    .poll(async () => ((await choices.boundingBox())?.y ?? 0) >= ((await bar.boundingBox())?.y ?? 0) + ((await bar.boundingBox())?.height ?? 0) - 1, { message: "the questions are below the bar, in view" })
-    .toBe(true);
+  await full.locator(".wizard").waitFor();
+  await later(page);
 
   // Esc returns to the list: the page has no drawer to return to.
   await pressEscape(page);
@@ -275,16 +272,16 @@ flow("a work list row that waits for you opens the full view, and Esc brings the
   const full = page.locator(".expanded");
   expect(await drawer(page).count()).toBe(0);
   expect(await full.locator(".ex-back").innerText()).toBe("← All work");
+  await later(page);
   await pressEscape(page);
   await full.waitFor({ state: "detached" });
   await drawer(page).getByRole("heading", { name: UNSURE_PLAN }).waitFor();
 
-  // The button opens the same view with the questions in view.
+  // The button opens the same view with the question wizard.
   await drawer(page).getByRole("button", { name: "Close" }).click();
   await answer.click();
   await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
-  expect(await full.getByRole("tab", { name: "Output" }).getAttribute("aria-selected")).toBe("true");
-  await full.locator(".plan-choices").waitFor();
+  await later(page);
   await pressEscape(page);
   await full.waitFor({ state: "detached" });
 
@@ -323,6 +320,7 @@ flow("a kanban card that waits for you opens the full view and Esc brings the dr
   expect(await drawer(page).count()).toBe(0);
   // Opened from a work list: Esc leads to the drawer on the item, the button's name says so.
   expect(await full.locator(".ex-collapse").getAttribute("aria-label")).toBe("Close full view, back to the list with the drawer open (Esc)");
+  await later(page);
   await pressEscape(page);
   await full.waitFor({ state: "detached" });
   await drawer(page).getByRole("heading", { name: UNSURE_PLAN }).waitFor();
@@ -332,7 +330,7 @@ flow("a kanban card that waits for you opens the full view and Esc brings the dr
   // "Answer N →" on the card leads to the same view, with the questions shown.
   await page.locator(".card-wrap", { has: card(UNSURE_PLAN) }).locator(".answer-btn").click();
   await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
-  await full.locator(".plan-choices").waitFor();
+  await later(page);
   await pressEscape(page);
   await full.waitFor({ state: "detached" });
   await drawer(page).getByRole("button", { name: "Close" }).click();
@@ -350,15 +348,22 @@ flow("the decision view: no side column, the risks once, Change… on the choice
   await card.locator(".nr-title").click();
   const full = page.locator(".expanded");
   await full.getByRole("heading", { name: UNSURE_PLAN, level: 1 }).waitFor();
+  await later(page);
   expect(await full.locator(".ot-aside").count()).toBe(0);
   const doc = full.locator('.ot-step[aria-label="Plan step · output"]');
   await doc.locator(".plan-choices").waitFor();
   expect(await doc.locator(".plan-risks").count()).toBe(0);
   expect(await full.locator(".risks-box").count()).toBe(1);
-  // "Change…" on the choice the agent is unsure about; what you type goes out from the bar.
+  // "Change…" on the choice the agent is unsure about opens its question in the wizard.
   const unsure = doc.locator("[data-needs-answer] .plan-row").first();
   await unsure.getByRole("button", { name: /^Change: / }).click();
-  await unsure.locator("textarea").fill("Reserve at checkout, not at cart");
+  await full.locator(".wizard .wz-title").waitFor();
+  expect(await full.locator(".wizard .wz-title").innerText()).toBe("Cancelled order");
+  await later(page);
+  // "Change…" on a choice that changed after your note is an edit in place; what you type goes out from the bar.
+  const hold = doc.locator(".plan-row", { hasText: "Hold time" });
+  await hold.getByRole("button", { name: /^Change: / }).click();
+  await hold.locator("textarea").fill("Reserve at checkout, not at cart");
   const bar = full.locator(".ex-decision");
   await bar.getByRole("button", { name: "Send 1 change and plan again" }).waitFor();
   expect(await bar.getByRole("button", { name: "Approve and start Build" }).count()).toBe(0);

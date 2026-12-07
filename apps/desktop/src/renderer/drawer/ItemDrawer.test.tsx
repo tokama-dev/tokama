@@ -2298,7 +2298,7 @@ describe("ItemDrawer full view", () => {
       expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 1→");
       expect($(".ex-decision .answer-btn")?.hasAttribute("data-ring")).toBe(false);
       expect(document.activeElement).toBe($(".ex-decision .answer-btn"));
-      expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContain("1 answer you changed goes with Approve.");
+      expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContain("1 answer you changed goes with Approve. Review answers");
       // The row of the Output tab says what you answered; its Change… opens the question again.
       await click(tab("Output"));
       expect($$(".plan-row").find((row) => row.textContent?.includes("Source"))?.textContent).toContain("your answer our proxy");

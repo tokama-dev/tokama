@@ -5,7 +5,7 @@
 // changed one row; "Show the cart count in the page title" has no lines.
 import { expect } from "vitest";
 import type { Locator, Page } from "playwright-core";
-import { drawer, flow, openRow, segment } from "./harness.js";
+import { drawer, flow, later, openRow, segment } from "./harness.js";
 
 const PLAN = "Reserve stock when an order is placed";
 const NO_LINES = "Show the cart count in the page title";
@@ -154,6 +154,8 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   await drawer(page).getByRole("button", { name: "Open full view" }).click();
   const full = page.locator(".expanded");
   const doc = full.locator('.ot-step[aria-label="Plan step · output"]');
+  // The question wizard opens with the view of a plan that has an Unsure choice; Later puts the bar and the tabs back.
+  await later(page);
   await doc.locator(".plan-parts").waitFor();
   expect((await names(doc)).filter((name) => !name.startsWith("Changed"))).toEqual(["Needs your answer", "Reach"]);
   // The plan waits for you: this is the decision view. No side column, and the risks are in the box beside Approve, not here.

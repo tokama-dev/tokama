@@ -3,7 +3,7 @@
 // again with the answer, in the same session; ending without an answer stops the item, and its
 // result card keeps the question and offers "Start work from this…".
 import { expect } from "vitest";
-import { drawer, flow, openRow, segment } from "./harness.js";
+import { drawer, flow, later, openRow, segment } from "./harness.js";
 
 const WAITING = "Rename the status export";
 const STOPPED = "Make the order list faster";
@@ -45,6 +45,8 @@ flow("the card in the full view stays a bar: at 800 px high the tabs and the fir
   await drawer(page).getByRole("button", { name: "Open full view" }).click();
   const full = page.locator(".expanded");
   const bar = full.locator(".ex-decision");
+  // The agent's question opens in the wizard first; Later puts the card back in the bar.
+  await later(page);
   await bar.locator(".question-card").waitFor();
   await screenshot("82-question-card-full-view-800");
   const bounds = await bar.boundingBox();

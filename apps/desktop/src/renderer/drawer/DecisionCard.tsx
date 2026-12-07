@@ -31,6 +31,7 @@ const TEXT = {
   measured: "Tokama measured",
   flags: "Flags",
   noQuestion: "This item waits for you, but the engine sent no question yet.",
+  reviewAnswers: "Review answers",
   answersGo: (count: number) => `${count} ${count === 1 ? "answer" : "answers"} you changed ${count === 1 ? "goes" : "go"} with Approve.`,
   willBeSent: "Will be sent",
   notSentYet: "Nothing has been sent yet",
@@ -84,9 +85,11 @@ interface NeedsYouProps {
   readonly answered?: number | undefined;
   /** The answers you changed in the wizard: Approve sends them as its note. */
   readonly approving?: { readonly text: string; readonly changes: number } | undefined;
+  /** Opens the wizard's last screen, where the answers can be read again. */
+  readonly onReview?: (() => void) | undefined;
 }
 
-export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer, answered = 0, approving }: NeedsYouProps) {
+export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer, answered = 0, approving, onReview }: NeedsYouProps) {
   const step = decision === undefined ? undefined : item.steps[decision.stepIndex];
   const agent = step?.agentId === undefined ? undefined : stepAgent(step, setup?.agents ?? []).name;
   // What the agent says of the work you are asked to approve: the latest attempt's headline, never an earlier attempt's.
@@ -226,6 +229,14 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               {approveWith !== undefined && !changes?.changing && (
                 <p className="needs-you-why" role="status">
                   {TEXT.answersGo(approveWith.changes)}
+                  {onReview !== undefined && (
+                    <>
+                      {" "}
+                      <Button variant="link" onClick={onReview}>
+                        {TEXT.reviewAnswers}
+                      </Button>
+                    </>
+                  )}
                 </p>
               )}
             </>

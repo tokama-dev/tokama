@@ -674,6 +674,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           onAnswer={full ? toQuestion : undefined}
           answered={answeredCount(questions, wizard.answers)}
           approving={approving}
+          onReview={full ? () => wizard.show(questions.length) : undefined}
         />
       )}
       {item !== undefined && !hasEnded(item) && <ReadsBlock item={item} setup={setup} />}
