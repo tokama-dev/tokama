@@ -141,6 +141,8 @@ describe("Secret Service store: failures", () => {
     ["a bus that refuses", ["secret-tool: Could not connect: No such file or directory"], "No keyring is running in this session"],
     ["a locked collection", ["secret-tool: Cannot create an item in a locked collection"], "The keyring is locked and was not unlocked"],
     ["a dismissed unlock dialog", ["secret-tool: The prompt was dismissed"], "The keyring is locked and was not unlocked"],
+    ["no prompter to ask for the unlock", ["secret-tool: The name org.gnome.keyring.SystemPrompter was not provided by any .service files"], "The keyring is locked and was not unlocked"],
+    ["no collection to store in", ["secret-tool: Object does not exist at path “/org/freedesktop/secrets/collection/login”"], "The keyring has no unlocked collection to keep secrets in"],
   ])("answers unavailable for %s, for every call", async (_name, stderr, message) => {
     const { store } = storeFor({ exitCode: 1, stderr });
     for (const result of await allCalls(store)) {

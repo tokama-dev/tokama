@@ -91,10 +91,10 @@ async function startSession(root: string, name: string, kind: Keyring): Promise<
     const address = await Promise.race([printed, bus.then(() => Promise.reject(new Error("dbus-daemon ended before it printed an address")))]);
 
     if (kind !== "none") {
-      // `--login` reads the keyring password from stdin and creates the login keyring unlocked with it (a test-only password); `--start` alone leaves everything locked.
+      // `--unlock` reads the keyring password from stdin (a test-only one), creates the login keyring unlocked with it and takes the bus name (`--login` does not, until the bus starts the daemon itself); `--start` alone leaves everything locked.
       spawned.push(
         runner.run({
-          command: { argv: [keyring as string, "--foreground", kind === "unlocked" ? "--login" : "--start", "--components=secrets"] },
+          command: { argv: [keyring as string, "--foreground", kind === "unlocked" ? "--unlock" : "--start", "--components=secrets"] },
           cwd: root,
           env: { DBUS_SESSION_BUS_ADDRESS: address, XDG_RUNTIME_DIR: runtime, HOME: home, XDG_DATA_HOME: join(home, "data") },
           signal: stopping.signal,
@@ -120,7 +120,7 @@ describe.runIf(runnable)("Linux Secret Service store, against a real keyring", {
     const session = await startSession(root, "open", "unlocked");
     stop = session.stop;
     env = session.env;
-    await untilAnswering(env);
+    await untilAnswering(env, true);
   }, 30_000);
 
   afterAll(() => {
@@ -160,14 +160,23 @@ describe.runIf(runnable)("Linux Secret Service store, against a real keyring", {
 
 const ref = { connectionId: "northwind-prod", key: "password" };
 
-/** The daemon needs a moment to take its name on the bus. */
-async function untilAnswering(env: Record<string, string>): Promise<void> {
+/**
+ * The daemon needs a moment to take its name on the bus and, with an unlocked keyring, to create
+ * the login collection: that one is ready when a secret can be written.
+ */
+async function untilAnswering(env: Record<string, string>, writable = false): Promise<void> {
   const store = createSecretServiceStore({ env, timeoutMs: 5_000 });
+  let last = "";
   for (let attempt = 0; attempt < 40; attempt++) {
-    if ((await store.check()).ok) return;
+    const answer = writable ? await store.set(ref, new Secret("probe")) : await store.check();
+    if (answer.ok) {
+      if (writable) await store.delete(ref);
+      return;
+    }
+    last = answer.error.message;
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error("the private keyring did not start");
+  throw new Error(`the private keyring did not start (last answer: ${last})`);
 }
 
 describe.runIf(!runnable)(`Linux Secret Service store, against a real keyring (skipped: ${missing.join(", ")})`, () => {

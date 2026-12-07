@@ -42,8 +42,12 @@ const PROBE_ACCOUNT = "health-probe";
 
 const BUS_VARIABLES = ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] as const;
 
-const LOCKED = /lock|cancel|dismiss|denied/i;
-const NO_KEYRING = /org\.freedesktop\.secrets|d-?bus|autolaunch|connect|ServiceUnknown|NameHasNoOwner/i;
+// What the tool says: a locked collection or a dialog nobody answers, a keyring with no collection
+// to keep secrets in ("Object does not exist at path .../collection/login": the login keyring was
+// never created, or only exists after an unlock prompt), or no Secret Service on the bus.
+const LOCKED = /lock|cancel|dismiss|denied|prompt/i;
+const NO_COLLECTION = /does not exist at path|no such (object|collection)/i;
+const NO_KEYRING = /org\.freedesktop\.secrets|d-?bus|autolaunch|connect|ServiceUnknown|NameHasNoOwner|not provided by any/i;
 
 /** `stderr` is all of the tool's error output, for choosing a message only. */
 type Outcome = { readonly code: number; readonly stdout: readonly string[]; readonly stderr: string };
@@ -94,6 +98,7 @@ export function createSecretServiceStore(options: SecretServiceStoreOptions = {}
     if (outcome.stderr === "") {
       return outcome.code === 1 ? NOT_FOUND : { code: "failed", message: `secret-tool ${command} exited with code ${outcome.code}` };
     }
+    if (NO_COLLECTION.test(outcome.stderr)) return { code: "unavailable", message: "The keyring has no unlocked collection to keep secrets in" };
     if (LOCKED.test(outcome.stderr)) return { code: "unavailable", message: "The keyring is locked and was not unlocked" };
     if (NO_KEYRING.test(outcome.stderr)) return { code: "unavailable", message: "No keyring is running in this session" };
     return { code: "failed", message: `secret-tool ${command} failed` };
