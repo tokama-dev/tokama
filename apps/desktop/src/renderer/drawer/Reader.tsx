@@ -44,6 +44,7 @@ export function Reader({ bridge, item, setup, stepIndex, onShowAll, onOpenAgent 
             index={stepIndex}
             attempt={attempt}
             full
+            reader
             planOpen
             onOpenAgent={onOpenAgent}
             also={

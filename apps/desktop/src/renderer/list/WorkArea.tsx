@@ -91,6 +91,8 @@ export interface WorkAreaProps {
   readonly now: number;
   readonly selectedItemId: string | undefined;
   readonly onSelectItem: (itemId: string) => void;
+  /** A row that waits for you, and "Answer N →" (`answer`): the item in the full view, with no drawer step. */
+  readonly onOpenFull?: ((itemId: string, answer?: boolean) => void) | undefined;
   readonly onFinish?: ((itemId: string, action: FinishAction) => void | Promise<void>) | undefined;
   readonly onDiscard?: ((itemId: string) => void) | undefined;
   readonly onOpenAgent?: ((agent: AgentTarget) => void) | undefined;
@@ -255,7 +257,7 @@ export function WorkArea(props: WorkAreaProps) {
         />
       )}
       {board ? (
-        <Board items={boardItems} notLoaded={notLoaded} agents={setup.agents} workflow={workflow} selectedItemId={props.selectedItemId} onSelect={props.onSelectItem} now={now} />
+        <Board items={boardItems} notLoaded={notLoaded} agents={setup.agents} workflow={workflow} selectedItemId={props.selectedItemId} onSelect={props.onSelectItem} onOpenFull={props.onOpenFull} now={now} />
       ) : hiddenAll && emptyTitle !== undefined ? (
         <div role="status">
           <EmptyState
@@ -294,6 +296,7 @@ export function WorkArea(props: WorkAreaProps) {
           now={now}
           selectedItemId={props.selectedItemId}
           onSelect={props.onSelectItem}
+          {...(props.onOpenFull !== undefined && { onOpenFull: props.onOpenFull })}
           repoId={view.kind === "repo" ? view.id : undefined}
           footers={footers}
           {...(props.onDisk !== undefined && { onDisk: { ...props.onDisk, focus: props.onDisk.focus && !searching } })}

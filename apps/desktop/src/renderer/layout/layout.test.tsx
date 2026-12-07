@@ -40,7 +40,8 @@ const mount = async (desktopState?: Partial<DesktopState>) => {
   return fake;
 };
 const openDrawer = async () => {
-  await act(async () => ($$(".pl-row")[0] as HTMLElement).click());
+  // A row that waits for you opens the full view, not the drawer.
+  await act(async () => ($$('.pl-row:not([data-state="needs_you"])')[0] as HTMLElement).click());
   await act(async () => undefined);
 };
 const edge = (name: "sidebar" | "drawer") => $(`[role="separator"][aria-label="Resize ${name}"]`) as HTMLElement;

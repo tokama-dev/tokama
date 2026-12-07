@@ -2,7 +2,8 @@
 import type { ItemRecord, WorkflowSummary } from "@tokama/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetPulses } from "../ui/AnswerButton.js";
 import { Card } from "./Card.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -10,6 +11,7 @@ import { Card } from "./Card.js";
 let container: HTMLElement;
 let root: Root;
 beforeEach(() => {
+  forgetPulses();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -87,6 +89,63 @@ describe("Card line", () => {
   it("goes back to the engine's line once the item is merged or discarded", () => {
     expect(line(done({ finish: { worktreeRemoved: true, merged: { baseBranch: "main", commit: COMMIT } } }))).toBe("commit 3f2a9c1 · tokama/00000011");
     expect(line(done({ finish: { worktreeRemoved: true } }))).toBe("commit 3f2a9c1 · tokama/00000011");
+  });
+
+  describe("Answer N", () => {
+    const waiting = (unsure: number): ItemRecord =>
+      done({
+        state: "needs_you",
+        decision: { id: "decision_aaaaaaaa-0000-4000-8000-000000000001", kind: "plan_approval", stepIndex: 0, question: "Build it this way?", choices: [{ id: "approve", label: "Approve" }] },
+        steps: [
+          {
+            name: "Plan",
+            state: "needs_you",
+            stage: "working",
+            data: "none",
+            attempts: [
+              { attempt: 1, result: "passed", checks: [], said: { source: "headline", headline: "Go.", points: [], morePoints: 0, bodyBytes: 10, plan: { choices: Array.from({ length: unsure }, (_, at) => ({ open: `Q${at}`, picked: "a", unsure: true as const })), moreChoices: 0, reach: [], risks: [], moreRisks: 0 } } },
+            ],
+          },
+        ],
+      });
+    const drawn = (item: ItemRecord, onOpenFull: ((id: string, answer?: boolean) => void) | undefined, onSelect: (id: string) => void = () => undefined) =>
+      act(() => root.render(<Card item={item} agents={[]} selected={false} onSelect={onSelect} onOpenFull={onOpenFull} now={60_000} />));
+
+    it("sits beside the card's button, not inside it, and opens the questions", () => {
+      const onOpenFull = vi.fn();
+      drawn(waiting(2), onOpenFull);
+      const button = container.querySelector<HTMLElement>(".card-wrap > .answer-btn")!;
+      expect(button.textContent).toBe("Answer 2→");
+      expect(container.querySelector(".card .answer-btn")).toBeNull();
+      expect(button.getAttribute("data-ring")).toBe("once");
+      act(() => button.click());
+      expect(onOpenFull).toHaveBeenCalledExactlyOnceWith("item_1", true);
+    });
+
+    it("a card that waits for you opens the full view; any other card selects", () => {
+      const onOpenFull = vi.fn();
+      const onSelect = vi.fn();
+      drawn(waiting(0), onOpenFull, onSelect);
+      act(() => container.querySelector<HTMLElement>(".card")!.click());
+      expect(onOpenFull).toHaveBeenCalledExactlyOnceWith("item_1");
+      expect(onSelect).not.toHaveBeenCalled();
+      drawn(done({}), onOpenFull, onSelect);
+      act(() => container.querySelector<HTMLElement>(".card")!.click());
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith("item_1");
+      expect(onOpenFull).toHaveBeenCalledOnce();
+    });
+
+    it("a card with no open question has no button, and the button showing later keeps the card's element", () => {
+      drawn(waiting(0), vi.fn());
+      expect(container.querySelector(".answer-btn")).toBeNull();
+      const before = container.querySelector(".card");
+      drawn(waiting(2), vi.fn());
+      expect(container.querySelector(".answer-btn")).not.toBeNull();
+      expect(container.querySelector(".card")).toBe(before);
+      drawn(waiting(2), undefined);
+      expect(container.querySelector(".answer-btn")).toBeNull();
+      expect(container.querySelector(".card-wrap")).toBeNull();
+    });
   });
 
   it("says where the pull request stands, with a symbol and the word: ↗ open, ⊘ closed, ✓ merged", () => {

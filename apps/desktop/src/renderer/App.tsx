@@ -1,7 +1,8 @@
 // The app shell: icon rail, sidebar, main area, and the item drawer when an item is open. An open
 // item can fill the main area instead of the drawer (the full view); the sidebar stays.
 import type { AiCliId, BoardCount, FinishAction, UsageWindow } from "@tokama/core";
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { itemElement } from "./list/useFocusFollow.js";
 import type { ToolsPathInfo, TokamaBridge } from "../shared/bridge.js";
 import { DEFAULT_DESKTOP_STATE, type DesktopState, DRAWER_WIDTH, type GetStartedState, RAIL_WIDTH, SECTIONS, SIDEBAR_WIDTH } from "../shared/desktop-state.js";
 import { About } from "./about/About.js";
@@ -154,11 +155,24 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   // behind Insights, About and Settings and is there again on return.
   // `reader` shows one step's document instead of the tabs; `from` is where closing it returns to:
   // the drawer on the item, or the Needs you list.
+  // `direct` is set when a card on the Needs you page opened the view: that page has no drawer, so closing it returns to the list.
+  // A work list row that waits for you opens the view too, and closing it brings the drawer back on the same item, as from ⤢.
+  // `answer` is "Answer N →": each ask has a new number, and the view brings the questions into view.
   const [expanded, setExpanded] = useState<
-    { readonly itemId: string; readonly page: "board" | "needs-you"; readonly reader?: { readonly stepIndex: number; readonly from: "drawer" | "page" } } | undefined
+    { readonly itemId: string; readonly page: "board" | "needs-you"; readonly direct?: true; readonly answer?: number; readonly reader?: { readonly stepIndex: number; readonly from: "drawer" | "page" } } | undefined
   >(undefined);
   // The item whose "Read the plan" button on the Needs you list takes focus when the list returns.
   const [returnToRead, setReturnToRead] = useState<string | undefined>(undefined);
+  // The item whose row, card or title takes focus when the list returns from a full view that opened with no drawer.
+  const [focusBack, setFocusBack] = useState<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (focusBack === undefined) return;
+    // Focus the engineer put elsewhere stays; an item shown again ends the wait.
+    if (selectedItemId !== undefined || (document.activeElement !== null && document.activeElement !== document.body)) return setFocusBack(undefined);
+    // One try, on the render that brings the list back: an item that is not on the page (answered, filtered) must not take focus when it shows up later.
+    itemElement(focusBack)?.focus();
+    setFocusBack(undefined);
+  });
   // A row's request is for one showing of the drawer: leaving the work views drops it, so the drawer does not repeat it on return.
   useEffect(() => {
     if (page !== "board" && page !== "needs-you") setRowRequest(undefined);
@@ -176,11 +190,21 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
     selectItem(itemId);
     setExpanded({ itemId, page: page === "needs-you" ? "needs-you" : "board", reader: { stepIndex, from } });
   };
+  // A card or row that waits for you opens the full decision view at once, with no drawer step; `answer` is "Answer N →".
+  const openFull = (itemId: string, answer = false) => {
+    selectItem(itemId);
+    void bridge.countUsage("expand_view").catch(() => undefined);
+    setExpanded({ itemId, page: page === "needs-you" ? "needs-you" : "board", ...(page === "needs-you" && { direct: true as const }), ...(answer && { answer: ++requests.current }) });
+  };
   const closeReader = () => {
     const reader = expanded?.reader;
     if (reader?.from === "page") {
       // An item answered in the reader has no row to return to; a later question of it must not take focus.
       setReturnToRead(items.find((item) => item.id === expanded?.itemId)?.state === "needs_you" ? expanded?.itemId : undefined);
+      setSelectedItemId(undefined);
+    } else if (expanded?.direct === true) {
+      // The Needs you page has no drawer; focus goes back to the item's title once the list is back.
+      setFocusBack(expanded.itemId);
       setSelectedItemId(undefined);
     }
     setExpanded(undefined);
@@ -673,7 +697,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           items={items}
           now={now}
           selectedItemId={selectedItemId}
-          onSelectItem={setSelectedItemId}
+          onSelectItem={(itemId) => openFull(itemId)}
+          onAnswer={(itemId) => openFull(itemId, true)}
           onReviewDiff={(itemId) => {
             setSelectedItemId(itemId);
             setDiffAsked((count) => (count ?? 0) + 1);
@@ -698,6 +723,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           views={views}
           selectedItemId={selectedItemId}
           onSelectItem={selectItem}
+          onOpenFull={openFull}
           onFinish={finishFromRow}
           onDiscard={discardFromRow}
           onOpenAgent={openAgent}
@@ -732,6 +758,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
           itemId={selectedItemId}
           setup={setup}
           diffAsked={diffAsked}
+          // The drawer returns the focus itself: to the control that opened it, or to the item's row or card.
           onClose={() => selectItem(undefined)}
           onCheckAgain={() => refreshSetup(true)}
           onOpenAgent={openAgent}
@@ -748,8 +775,11 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
                   back: backTo,
                   wide: windowWidth - RAIL_WIDTH - fit.sidebar >= SIDE_BY_SIDE_MIN_WIDTH,
                   reader: expanded?.reader,
+                  answer: expanded?.answer,
                   onCollapse: closeReader,
-                  onShowAll: () => setExpanded((current) => current && { itemId: current.itemId, page: current.page }),
+                  // From the Needs you page there is no drawer to go back to: the name says where Escape leads.
+                  ...((expanded?.direct === true || expanded?.reader?.from === "page") && { collapseLabel: `Close full view · back to ${backTo}` }),
+                  onShowAll: () => setExpanded((current) => current && { itemId: current.itemId, page: current.page, ...(current.direct === true && { direct: true as const }) }),
                 }
               : undefined
           }

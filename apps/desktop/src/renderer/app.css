@@ -684,6 +684,25 @@
   display: inline-flex;
 }
 
+/* "Answer N →" on a row that has open questions: always shown, at the right of the row, left of its time column.
+   Narrow lists put the time at the top right, so the button goes to the bottom right. */
+.pl-row-wrap > .pl-answer {
+  position: absolute;
+  top: 50%;
+  right: calc(132px + var(--space-14) + var(--space-8));
+  z-index: 5;
+  transform: translateY(-50%);
+}
+
+@container list (max-width: 719px) {
+  .pl-row-wrap > .pl-answer {
+    top: auto;
+    right: var(--space-8);
+    bottom: var(--space-8);
+    transform: none;
+  }
+}
+
 .pl-empty {
   margin: 0;
   padding: var(--space-8) var(--space-8) var(--space-8) var(--space-30);
@@ -1149,6 +1168,19 @@
 
 .card:hover {
   background: var(--raised);
+}
+
+/* A card with open questions: the button over the card's foot, right of the agent. */
+.card-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.card-wrap > .card-answer {
+  position: absolute;
+  right: var(--space-10);
+  bottom: var(--space-8);
 }
 
 .card[data-state="needs_you"] {

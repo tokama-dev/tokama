@@ -2,7 +2,7 @@
 // (after `pnpm build`). The sample data is in apps/engine/src/sample/data.ts. The sample tick only
 // moves "Checkout latency spike" and items started in the test, so the others keep their state.
 import { expect } from "vitest";
-import { drawer, openRow, flow, group, row, segment, sidebarRow, titles } from "./harness.js";
+import { drawer, openRow, flow, group, pressEscape, row, segment, sidebarRow, titles } from "./harness.js";
 
 const NEEDS_YOU = "Orders API returns 500 after deploy";
 const VERIFYING = "Fix rounding in invoice totals";
@@ -62,7 +62,8 @@ flow("answers a decision on the Needs you page and the row leaves the list", asy
   // The question names the thing; the oldest question holds the only filled button; no kind label.
   expect(await waiting.locator(".nr-question").innerText()).toBe("Send this summary to Claude Code?");
   expect(await page.locator(".nr-kind").count()).toBe(0);
-  expect(await page.locator(".nr-row .btn-primary").count()).toBe(1);
+  // "Answer N →" is the filled button of a card with open questions; every other card has Approve filled on the oldest one only.
+  expect(await page.locator(".nr-row .btn-primary:not(.answer-btn)").count()).toBe(1);
   expect(await page.locator(".nr-row").first().locator(".btn-primary").count()).toBe(1);
   expect(await page.locator(".nr-list").innerText()).not.toContain("Approve this step's result?");
   await expect.poll(() => page.locator(".summary").innerText(), { message: "the page header" }).toMatch(/^9 waiting · oldest (waits|item started) /);
@@ -72,9 +73,16 @@ flow("answers a decision on the Needs you page and the row leaves the list", asy
   await screenshot("7-needs-you-questions-1024");
   await resize(1200, 700);
 
-  // The title opens the drawer next to the page.
+  // The title opens the full view of the item: no drawer comes before it, and Esc returns to the list.
   await waiting.locator(".nr-title").click();
-  await drawer(page).getByRole("heading", { name: NEEDS_YOU }).waitFor();
+  const full = page.locator(".expanded");
+  await full.getByRole("heading", { name: NEEDS_YOU, level: 1 }).waitFor();
+  expect(await drawer(page).count()).toBe(0);
+  expect(await full.locator(".ex-back").innerText()).toBe("← Needs you");
+  await pressEscape(page);
+  await full.waitFor({ state: "detached" });
+  expect(await drawer(page).count()).toBe(0);
+  await waiting.waitFor();
 
   // The choice on the row sends the answer; the item runs on and the row goes.
   await waiting.getByRole("button", { name: /^Approve and send/ }).click();
@@ -92,7 +100,10 @@ flow("a plan approval shows the plan: a preview on Needs you, the whole plan as 
   expect(await waiting.locator(".plan-fallback").innerText()).toBe("Choices, reach and risks: not listed by Architect. Read the plan before you approve.");
   await screenshot("17-plan-row");
 
-  await waiting.locator(".nr-title").click();
+  // The Needs you page opens the full view; the drawer is for browsing the work list.
+  await rail.getByRole("button", { name: "Board", exact: true }).click();
+  await segment(page, "Needs you").click();
+  await openRow(page, PLAN_NO_LINES);
   const card = drawer(page).locator(".needs-you");
   await drawer(page).getByRole("heading", { name: PLAN_NO_LINES }).waitFor();
   const plan = card.getByRole("region", { name: "Plan · what Architect wrote" });

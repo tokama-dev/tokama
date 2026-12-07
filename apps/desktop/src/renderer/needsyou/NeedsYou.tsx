@@ -1,7 +1,7 @@
 // The Needs you page: every decision waiting for the engineer across all items, oldest first.
 // A row shows the kind of decision, the item, its workflow and step, the agent, how long ago the
 // item started and the decision's own choice buttons; a choice sends the same `resolve_decision`
-// command as the drawer. The title opens the drawer. A step you approve shows the first lines of
+// command as the drawer. The title opens the item's full view. A plan with open questions leads with "Answer N →". A step you approve shows the first lines of
 // what its agent wrote. Engine text (titles, questions, summaries, names, agent output) is
 // rendered as React text only.
 import type { Decision, ItemRecord, Setup } from "@tokama/core";
@@ -9,6 +9,7 @@ import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, us
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { flagsView, raisesRisk, ROW_FLAGS_SHOWN } from "../../shared/flag-words.js";
 import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
+import { questionKey } from "../drawer/answer-view.js";
 import { checkedRow } from "../drawer/measured-view.js";
 import { FlagLine } from "../ui/FlagList.js";
 import { StatusMark } from "../ui/status.js";
@@ -77,7 +78,10 @@ export interface NeedsYouProps {
   readonly items: readonly ItemRecord[];
   readonly now: number;
   readonly selectedItemId: string | undefined;
+  /** A click on a card or its title: the item's full decision view, with no drawer step. */
   readonly onSelectItem: (itemId: string) => void;
+  /** "Answer N →" on a plan card: the full view, with the questions in view. */
+  readonly onAnswer?: ((itemId: string) => void) | undefined;
   /** Opens the item's drawer on its Diff tab. */
   readonly onReviewDiff: (itemId: string) => void;
   /** "Read the plan" / "Read the output": the step's document in the full view. */
@@ -134,7 +138,7 @@ export function NeedsYou(props: NeedsYouProps) {
             ) : (
               <ol className="nr-list" aria-label={TEXT.list}>
                 {rows.map((row, index) => (
-                  <Row key={row.item.id} row={row} index={index} bridge={props.bridge} setup={setup} selected={row.item.id === props.selectedItemId} onSelect={props.onSelectItem} onReviewDiff={props.onReviewDiff} onRead={props.onRead} returnFocus={row.item.id === props.returnFocusTo} onFocusReturned={props.onFocusReturned} onRefresh={onRetry} />
+                  <Row key={row.item.id} row={row} index={index} bridge={props.bridge} setup={setup} selected={row.item.id === props.selectedItemId} onSelect={props.onSelectItem} onAnswer={props.onAnswer} onReviewDiff={props.onReviewDiff} onRead={props.onRead} returnFocus={row.item.id === props.returnFocusTo} onFocusReturned={props.onFocusReturned} onRefresh={onRetry} />
                 ))}
               </ol>
             )}
@@ -186,6 +190,7 @@ interface RowProps {
   readonly setup: Setup | undefined;
   readonly selected: boolean;
   readonly onSelect: (itemId: string) => void;
+  readonly onAnswer: ((itemId: string) => void) | undefined;
   readonly onReviewDiff: (itemId: string) => void;
   readonly onRead: (itemId: string, stepIndex: number) => void;
   readonly returnFocus: boolean;
@@ -193,7 +198,7 @@ interface RowProps {
   readonly onRefresh: () => void;
 }
 
-function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRead, returnFocus, onFocusReturned, onRefresh }: RowProps) {
+function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReviewDiff, onRead, returnFocus, onFocusReturned, onRefresh }: RowProps) {
   const { item, decision } = row;
   const [busy, setBusy] = useState(false);
   const diff = useDecisionDiff(bridge, item.id, decision);
@@ -305,6 +310,8 @@ function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRe
           run={nextRunLine(step)}
           fullRef={readButton}
           onRead={() => onRead(item.id, approval.stepIndex)}
+          onAnswer={onAnswer === undefined ? undefined : () => onAnswer(item.id)}
+          pulseKey={questionKey(item)}
           onChoose={(choice, note) => void choose(choice, note)}
         >
           {planNotes !== undefined && <NotesBlock notes={planNotes} />}
@@ -325,7 +332,7 @@ function Row({ row, index, bridge, setup, selected, onSelect, onReviewDiff, onRe
       {decision?.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && <RowFlags item={item} decision={decision} setup={setup} />}
       {plan === undefined && notice !== undefined && <NoticeLine notice={notice} />}
       {decision?.kind === "agent_question" && decision.asks !== undefined && (
-        <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)} />
+        <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)} onAnswer={onAnswer === undefined ? undefined : () => onAnswer(item.id)} context={{ title: item.title, pulseKey: questionKey(item) }} />
       )}
       {decision?.kind === "nothing_changed" && (
         <QuestionCard key={decision.id} compact primary={index === 0} decision={decision} step={item.steps[decision.stepIndex]} agent={row.agent?.name} busy={busy} onRead={undefined} onChoose={(choice, note) => void choose(choice, note)}>

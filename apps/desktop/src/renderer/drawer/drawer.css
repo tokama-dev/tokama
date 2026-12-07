@@ -1555,6 +1555,13 @@
   width: 360px;
 }
 
+/* A plan's bar: the buttons, then the risks box with Approve, the whole group at the right and wrapping under the question when narrow. */
+.ex-decision > .choices:has(.choices-approve) {
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 44rem;
+}
+
 .ex-decision .needs-you-why {
   padding-left: 1.4em;
 }
