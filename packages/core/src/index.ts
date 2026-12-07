@@ -89,15 +89,16 @@ export {
   type ConnectionsOptions,
   type ConnectionView,
 } from "./slices/connections/index.js";
-export { createMcpConnector } from "./composition.js";
-export type { Connector, ConnectorTarget } from "./kernel/ports/index.js";
+export type { Connector, ConnectorAdapter, ConnectorTarget } from "./kernel/ports/index.js";
 export type { AgentCallRequest, AgentRuntime, AiCliAdapter, AiCliLaunch, AiCliModelList, LocalUsageMessage, LogMark, LogScanFn, RepoMcpChoice, RepoMcpListing, ToolLimits } from "./kernel/ports/index.js";
 export { MAX_REPO_MCP_NAMES, REPO_MCP_FILES, type RepoMcpFile, type RepoMcpServers, type RepoMcpServersResult } from "./kernel/schemas/index.js";
 export { compareVersions } from "./kernel/version/index.js";
 // The AI CLI adapters this build has, in id order. An adapter can be removed, so callers loop over the list.
 import * as adapters from "./composition.js";
-import { collectAiCliAdapters } from "./kernel/ports/index.js";
+import { collectAiCliAdapters, collectConnectorAdapter } from "./kernel/ports/index.js";
 export const aiCliAdapters = collectAiCliAdapters(Object.values(adapters));
+// The connector adapter this build has, or undefined when it was removed.
+export const connectorAdapter = collectConnectorAdapter(Object.values(adapters));
 // The run loop and its commands, for the engine service.
 export {
   type AgentCallFact,

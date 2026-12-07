@@ -192,6 +192,28 @@ describe("editConnection", () => {
     expect(moved.ok && [moved.value.tools, moved.value.ticked, moved.value.tested]).toEqual([[], [], undefined]);
   });
 
+  it("keeps the listing and the ticks when the same server comes in another order, or with an empty list for an absent one", async () => {
+    const server = (env: Record<string, string>): ConnectionInput["server"] => ({ transport: "stdio", command: "orders-mcp", args: [], env });
+    await addConnection(options, { id: "orders-db", ...stdio({ server: server({ A_B: "1", C_D: "2" }), secretNames: ["API_KEY", "DB_PASSWORD"], secrets: { API_KEY: "value-one-7q", DB_PASSWORD: "value-two-7q" } }) });
+    const tried = await testConnection({ ...options, connect: connector(() => tools("query", "describe")) }, "orders-db");
+    expect(tried.ok && tried.value.connection.tools.length).toBe(2);
+    expect((await setConnectionTools(options, "orders-db", ["query"])).ok).toBe(true);
+    const reordered = await editConnection(options, "orders-db", stdio({ server: server({ C_D: "2", A_B: "1" }), secretNames: ["DB_PASSWORD", "API_KEY"], secrets: {} }));
+    expect(reordered.ok && [reordered.value.tools.length, reordered.value.ticked]).toEqual([2, ["query"]]);
+    const changed = await editConnection(options, "orders-db", stdio({ server: server({ C_D: "3", A_B: "1" }), secretNames: ["DB_PASSWORD", "API_KEY"], secrets: {} }));
+    expect(changed.ok && [changed.value.tools, changed.value.ticked]).toEqual([[], []]);
+  });
+
+  it("needs a usable secret store only for a change that stores or deletes a secret", async () => {
+    const locked = { ...options, secrets: unusable(secrets, { check: true }) };
+    const plain = { name: "Orders", server: { transport: "stdio" as const, command: "orders-mcp", args: [] }, secretNames: [] };
+    expect((await addConnection(locked, { id: "orders-db", ...plain })).ok).toBe(true);
+    expect((await editConnection(locked, "orders-db", { ...plain, name: "Orders renamed" })).ok).toBe(true);
+    await addConnection(options, { id: "with-key", ...stdio() });
+    expect(await editConnection(locked, "with-key", stdio({ secretNames: [], secrets: {} }))).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    expect(await editConnection(locked, "with-key", stdio({ name: "Renamed", secrets: {} }))).toMatchObject({ ok: true });
+  });
+
   it("is refused for an id that is not there", async () => {
     expect(await editConnection(options, "nope", stdio())).toMatchObject({ ok: false, error: { code: "not_found" } });
   });

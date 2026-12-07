@@ -3,10 +3,10 @@
 // never tested.
 import { CONNECTION_TYPE, type Connection } from "@tokama/core";
 
-type Record = Omit<Connection, "usedBy">;
+type SampleConnection = Omit<Connection, "usedBy">;
 
-const untested = (id: string, name: string): Record => ({
-  id: id as Record["id"],
+const untested = (id: string, name: string): SampleConnection => ({
+  id: id as SampleConnection["id"],
   name,
   type: CONNECTION_TYPE,
   transport: { kind: "stdio", command: "sample-mcp", args: [id], env: {}, secretEnv: [] },
@@ -17,9 +17,9 @@ const untested = (id: string, name: string): Record => ({
 
 const at = Date.UTC(2026, 11, 7, 9, 30);
 
-export const sampleConnections: readonly Record[] = [
+export const sampleConnections: readonly SampleConnection[] = [
   {
-    id: "app-insights-prod" as Record["id"],
+    id: "app-insights-prod" as SampleConnection["id"],
     name: "App Insights · Northwind prod",
     type: CONNECTION_TYPE,
     transport: { kind: "http", url: "https://mcp.example.com/app-insights", secretHeaders: [{ name: "X-Api-Key", hasSecret: true }] },
@@ -35,7 +35,7 @@ export const sampleConnections: readonly Record[] = [
     sample: true,
   },
   {
-    id: "postgres-prod" as Record["id"],
+    id: "postgres-prod" as SampleConnection["id"],
     name: "Postgres · Northwind prod",
     type: CONNECTION_TYPE,
     transport: { kind: "stdio", command: "postgres-mcp", args: ["--database", "orders-api"], env: { PGSSLMODE: "require" }, secretEnv: [{ name: "PGPASSWORD", hasSecret: true }] },

@@ -3,7 +3,7 @@
 // the search for a marker value in every file, reply, event and log line.
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
@@ -94,6 +94,15 @@ describe("connection commands", () => {
 
   it("adds a stdio connection with a secret, tests it, ticks two tools, edits its secret and removes it, leaving no trace", async () => {
     const { home, secrets, client, command, events } = await setUp();
+    // A private temp folder, set after the engine's own folders are made: the Test of this flow makes its folder there and no other test file's folders are seen.
+    const privateTmp = mkdtempSync(join(tmpdir(), "t-"));
+    const outer = process.env["TMPDIR"];
+    process.env["TMPDIR"] = privateTmp;
+    cleanups.push(() => {
+      if (outer === undefined) delete process.env["TMPDIR"];
+      else process.env["TMPDIR"] = outer;
+      rmSync(privateTmp, { recursive: true, force: true });
+    });
     const added = await command({
       type: "add_connection",
       id: "orders-db",
@@ -129,7 +138,7 @@ describe("connection commands", () => {
     expect(readFileSync(join(home, "connections.yaml"), "utf8")).not.toContain("orders-db");
     expect(events.some((event) => event.kind === "event" && event.event.type === "setup_changed")).toBe(true);
     // Test's server folder is gone, and Tokama's home holds nothing but connections.yaml.
-    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("tokama-mcp-"))).toEqual([]);
+    expect(readdirSync(privateTmp)).toEqual([]);
     expect(filesUnder(home).map((file) => file.slice(home.length + 1))).toEqual(["connections.yaml"]);
   });
 

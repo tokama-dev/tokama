@@ -5,6 +5,7 @@
 // - Expected failures (host down, CLI failed, aborted) are values, never thrown.
 // - Every call takes an AbortSignal and returns promptly once it fires.
 // - Everything returned is plain JSON data.
+import type { ProcessRunner } from "../process/index.js";
 import type { Result } from "../result/index.js";
 import type { Secret } from "../secrets/index.js";
 import type { AgentCallEvent, RepoServerReason } from "../schemas/index.js";
@@ -179,6 +180,21 @@ export interface Connector {
   listTools(signal: AbortSignal): Promise<Result<readonly ToolInfo[], ConnectorError>>;
   /** Starts the system, calls one tool with `args` and ends it. */
   callTool(name: string, args: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<Result<ToolOutput, ConnectorError>>;
+}
+
+/** An adapter that makes connectors. A build may have none (the adapter was removed); `collectConnectorAdapter` then finds nothing. */
+export interface ConnectorAdapter {
+  readonly kind: "connector";
+  createConnector(target: ConnectorTarget, options: { runner: ProcessRunner; baseEnv?: Readonly<Record<string, string>> }): Connector;
+}
+
+const isConnectorAdapter = (value: unknown): value is ConnectorAdapter => typeof value === "object" && value !== null && (value as { kind?: unknown }).kind === "connector";
+
+/** The connector adapter among `values` (the exports of `composition.ts`), or undefined. Two of them is a wiring mistake: it throws. */
+export function collectConnectorAdapter(values: readonly unknown[]): ConnectorAdapter | undefined {
+  const found = values.filter(isConnectorAdapter);
+  if (found.length > 1) throw new Error("Two connector adapters are wired.");
+  return found[0];
 }
 
 /** One reading of machine load. A sampler fills the metrics its platform can measure. */

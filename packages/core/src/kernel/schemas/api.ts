@@ -175,7 +175,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
   // Refused, with nothing removed, when a secret cannot be deleted.
   z.strictObject({ type: z.literal("remove_connection"), connectionId: ConnectionIdSchema }),
   // Starts the connection's server, lists its tools, stops it and stores the listing. Replies with the
-  // connection and `gone` (ticked tools the server no longer lists), or refuses with one plain reason.
+  // connection and `gone` (ticked tools the server no longer lists). A Test that fails is still an ok
+  // reply: the connection comes back with `tested.ok` false and the reason. Refused only when the
+  // connection is not there, or when this build has no connector for MCP servers.
   z.strictObject({ type: z.literal("test_connection"), connectionId: ConnectionIdSchema }),
   // Replaces the list of tools an agent step may call. Every name must be in the last listing.
   z.strictObject({ type: z.literal("set_connection_tools"), connectionId: ConnectionIdSchema, ticked: z.array(ToolNameSchema).max(200) }),

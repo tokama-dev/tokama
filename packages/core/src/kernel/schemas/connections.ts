@@ -88,10 +88,10 @@ export const ConnectionSchema = z.strictObject({
   sample: z.literal(true).optional(),
 });
 
-/** Why the OS secret store cannot be used now, as one sentence; absent when it can. */
+/** The connections as the `connections` query returns them, and the reason the OS secret store cannot be used when it cannot. */
 export const ConnectionsResultSchema = z.strictObject({
   connections: z.array(ConnectionSchema).max(200),
-  /** Absent when the secret store works. Add and edit are refused while it is set. */
+  /** Absent when the secret store works. While it is set, a change that stores or deletes a secret is refused. */
   secretStore: z.strictObject({ message: z.string().min(1).max(1000) }).optional(),
 });
 

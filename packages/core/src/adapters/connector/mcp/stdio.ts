@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { ConnectorError } from "../../../kernel/ports/index.js";
 import type { ChildInput, ProcessRunner, RunResult } from "../../../kernel/process/index.js";
 import { err, ok, type Result } from "../../../kernel/result/index.js";
-import type { Secret } from "../../../kernel/secrets/index.js";
+import { type Secret, scrubSecrets } from "../../../kernel/secrets/index.js";
 import { cutText } from "../../../kernel/text/index.js";
 import { fault, MAX_MESSAGE_BYTES, parseMessage, plain } from "./protocol.js";
 import type { Rpc } from "./session.js";
@@ -29,6 +29,8 @@ export interface StdioOptions {
 }
 
 const STDERR_KEPT = 2000;
+/** The first lines of a server's stdout that are not MCP, kept for the reason of a failure. */
+const NOISE_KEPT = 300;
 /** A write to a server that is not there. Compared by identity: the real reason is read from how the server ended. */
 const CLOSED = fault("exited", "The server closed its input.");
 
@@ -43,6 +45,9 @@ export async function withStdio<T>(server: StdioServer, options: StdioOptions, w
     let input: ChildInput | undefined;
     let found: ConnectorError | undefined;
     let stderr = "";
+    let noise = "";
+    // The raw tail is longer than what is shown by the longest form of a secret, so a value at the edge of the window is whole when it is hidden.
+    const rawKept = STDERR_KEPT + Math.max(0, ...values.flatMap((secret) => [secret.reveal().length, JSON.stringify(secret.reveal()).length]));
     let worked: Promise<Result<T, ConnectorError>> | undefined;
     let outcome: Result<T, ConnectorError> | undefined;
 
@@ -75,7 +80,11 @@ export async function withStdio<T>(server: StdioServer, options: StdioOptions, w
       if (cut === true || line.length > MAX_MESSAGE_BYTES) return fail(fault("too_large", "The server sent a message longer than 1 MiB."));
       if (line.trim() === "") return;
       const message = parseMessage(line);
-      if (!message.ok) return fail(message.error);
+      // A banner or log line on stdout is skipped, as the AI CLIs do; a server that never answers initialize fails by how it ends.
+      if (!message.ok) {
+        if (noise.length < NOISE_KEPT) noise = `${noise} ${line}`.trim();
+        return;
+      }
       const { id, method } = message.value;
       if (method !== undefined) {
         // A request of the server: only ping is answered; the rest is a method this client does not have.
@@ -106,21 +115,21 @@ export async function withStdio<T>(server: StdioServer, options: StdioOptions, w
         });
       },
       stdout: { onLine },
-      stderr: { onLine: (line) => void (stderr = cutText(`${stderr}\n${line}`, STDERR_KEPT, { keep: "tail" })) },
+      stderr: { onLine: (line) => void (stderr = cutText(`${stderr}\n${line}`, rawKept, { keep: "tail" })) },
     });
     // The server is gone: whoever still waits for an answer gets the reason.
-    failAll(found ?? ended(result, server, stderr, values, options.signal));
+    failAll(found ?? ended(result, server, { stderr, noise }, values, options.signal));
     await worked;
     // A write to a server that is already gone says only that: the way it ended says more.
     if (outcome !== undefined && (outcome.ok || outcome.error !== CLOSED)) return outcome;
-    return err(found ?? ended(result, server, stderr, values, options.signal));
+    return err(found ?? ended(result, server, { stderr, noise }, values, options.signal));
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
 /** Why the server is not there to answer, as one plain sentence. */
-function ended(result: RunResult, server: StdioServer, stderr: string, secrets: readonly Secret[], signal: AbortSignal): ConnectorError {
+function ended(result: RunResult, server: StdioServer, said: { stderr: string; noise: string }, secrets: readonly Secret[], signal: AbortSignal): ConnectorError {
   if (result.kind === "not-started") {
     if (result.reason === "aborted") return fault("aborted", "The test was stopped.");
     return result.code === "ENOENT"
@@ -129,8 +138,10 @@ function ended(result: RunResult, server: StdioServer, stderr: string, secrets: 
   }
   if (result.timedOut) return fault("timed_out", "The server did not answer in time (20 seconds).");
   if (signal.aborted) return fault("aborted", "The test was stopped.");
-  const tail = plain(stderr, 300, secrets);
-  const detail = tail === "" ? "" : ` It said: ${tail}`;
+  // Hide the secrets in the whole raw tail first, then cut: a cut inside a value would leave a part no later scrub can match.
+  const tail = plain(cutText(scrubSecrets(said.stderr, secrets), STDERR_KEPT, { keep: "tail" }), 300, secrets);
+  const printed = plain(said.noise, 150, secrets);
+  const detail = `${tail === "" ? "" : ` It said: ${tail}`}${printed === "" ? "" : ` It printed text that is not MCP: ${printed}`}`;
   if (result.exitCode !== null) return fault("exited", `The server exited with code ${result.exitCode} before it answered.${detail}`);
   return fault("exited", `The server was stopped by the signal ${result.signal ?? "unknown"} before it answered.${detail}`);
 }

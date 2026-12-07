@@ -3,7 +3,7 @@
 // No secret value is logged or put in a reply: a command's `secrets` go to the slice and stop there.
 import {
   addConnection,
-  createMcpConnector,
+  connectorAdapter,
   editConnection,
   listConnections,
   loadConnections,
@@ -19,6 +19,7 @@ import {
   type ConnectionSummary,
   type ConnectionView,
   type Connector,
+  type ConnectorAdapter,
   type ConnectorTarget,
   type ProcessRunner,
   type Result,
@@ -48,6 +49,8 @@ export interface ConnectionsEngineOptions {
   readonly changed: () => Promise<void>;
   /** Tests give a connector of their own. */
   readonly connect?: (target: ConnectorTarget) => Connector;
+  /** The connector adapter to use; a key set to undefined means a build without one. Absent key: the adapter this build has. */
+  readonly adapter?: ConnectorAdapter | undefined;
   readonly clock?: ConnectionsOptions["clock"];
   readonly log: (message: string) => void;
 }
@@ -103,7 +106,7 @@ export class ConnectionsEngine {
     const { home } = this.options;
     if (home === undefined) return fail("not_implemented", "this engine has no Tokama home folder for connections.yaml");
     const id = command.type === "add_connection" ? command.id.trim() : command.connectionId;
-    if (sampleConnections.some((sample) => sample.id === id)) {
+    if (this.options.sample && sampleConnections.some((sample) => sample.id === id)) {
       return command.type === "add_connection" ? fail("already_exists", `The id '${id}' is taken by a sample connection. Pick another id.`) : fail("not_found", `'${id}' is a sample connection; it isn't in connections.yaml, so it can't be changed.`);
     }
     const slice = this.slice(home);
@@ -130,7 +133,11 @@ export class ConnectionsEngine {
         break;
       }
       case "test_connection": {
-        const connect = this.options.connect ?? ((target: ConnectorTarget) => createMcpConnector(target, { runner: this.options.runner, ...(this.options.baseEnv === undefined ? {} : { baseEnv: this.options.baseEnv }) }));
+        const adapter = "adapter" in this.options ? this.options.adapter : connectorAdapter;
+        const connect =
+          this.options.connect ??
+          (adapter === undefined ? undefined : (target: ConnectorTarget) => adapter.createConnector(target, { runner: this.options.runner, ...(this.options.baseEnv === undefined ? {} : { baseEnv: this.options.baseEnv }) }));
+        if (connect === undefined) return fail("not_implemented", "This build of Tokama has no connector for MCP servers, so a connection can't be tested.");
         const tested = await testConnection({ ...slice, connect, exclusive: this.exclusive }, id);
         if (!tested.ok) return failed(tested.error);
         data = { connection: await this.withUsedBy(tested.value.connection), gone: tested.value.gone };

@@ -13,10 +13,10 @@ export interface Rpc {
 }
 
 /** initialize, then the notification the protocol asks for, then `work`. */
-export async function converse<T>(rpc: Rpc, work: () => Promise<Result<T, ConnectorError>>): Promise<Result<T, ConnectorError>> {
+export async function converse<T>(rpc: Rpc, secrets: readonly Secret[], work: () => Promise<Result<T, ConnectorError>>): Promise<Result<T, ConnectorError>> {
   const init = await rpc.request("initialize", { protocolVersion: PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: "tokama", version: "0" } });
   if (!init.ok) return init;
-  const version = parseInitialize(init.value);
+  const version = parseInitialize(init.value, secrets);
   if (!version.ok) return version;
   rpc.agreed(version.value);
   const told = await rpc.notify("notifications/initialized");

@@ -66,9 +66,25 @@ describe("mcp over stdio", () => {
     expect(listed).toMatchObject({ ok: false, error: { reason: "too_large" } });
   });
 
-  it("says a server that prints text is not an MCP server", SLOW, async () => {
+  it("skips a banner line on stdout and lists the tools of a server that speaks MCP after it", SLOW, async () => {
     const listed = await connect(stdio("garbage")).listTools(live());
-    expect(listed).toMatchObject({ ok: false, error: { reason: "not_mcp" } });
+    expect(listed.ok && listed.value.map((tool) => tool.name)).toEqual(["query", "drop-table"]);
+  });
+
+  it("fails by how a server ends, and quotes what it printed that is not MCP", SLOW, async () => {
+    const listed = await connect(stdio("banner-exit")).listTools(live());
+    expect(listed).toMatchObject({ ok: false, error: { reason: "exited" } });
+    expect(!listed.ok && listed.error.message).toContain("Welcome to the orders server!");
+  });
+
+  it("hides a secret that lies across the edge of the stderr tail: no 8-character part of it is in the reason", SLOW, async () => {
+    const key = "Zq7wPm3xKd9TrLb2VnYc5HsJ8aGf4EuO1iXe6Ny0";
+    const listed = await connect(stdio("edge", { secrets: { API_KEY: new Secret(key) } })).listTools(live());
+    expect(listed).toMatchObject({ ok: false, error: { reason: "exited" } });
+    const message = !listed.ok ? listed.error.message : "";
+    expect(message).toContain("code 5");
+    expect(message).toContain("[secret]");
+    for (let at = 0; at + 8 <= key.length; at++) expect(message.includes(key.slice(at, at + 8)), key.slice(at, at + 8)).toBe(false);
   });
 
   it("reports the exit code and a short note the server wrote", SLOW, async () => {

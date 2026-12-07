@@ -183,8 +183,22 @@ function check(input: ConnectionInput): Result<Checked, ConnectionsError> {
 
 /** The fields that make up the server itself. A change to any of them makes the old listing stale. */
 const SERVER_FIELDS = ["transport", "command", "args", "env", "secret_env", "url", "secret_headers"] as const;
+/** A field in a form that does not depend on order, and where an absent list or map equals an empty one. */
+function normalized(key: (typeof SERVER_FIELDS)[number], value: unknown): string {
+  switch (key) {
+    case "env":
+      return JSON.stringify(Object.entries((value ?? {}) as Record<string, string>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    case "secret_env":
+    case "secret_headers":
+      return JSON.stringify([...new Set((value ?? []) as string[])].sort());
+    case "args":
+      return JSON.stringify(value ?? []);
+    default:
+      return JSON.stringify(value ?? null);
+  }
+}
 const sameServer = (entry: ConnectionEntry, fields: Readonly<Record<string, unknown>>): boolean =>
-  SERVER_FIELDS.every((key) => JSON.stringify((entry as Record<string, unknown>)[key] ?? null) === JSON.stringify(fields[key] ?? null));
+  SERVER_FIELDS.every((key) => normalized(key, (entry as Record<string, unknown>)[key]) === normalized(key, fields[key]));
 
 /** The reason the secret store gives, in a sentence for the person; never a value. */
 const storeReason = (message: string): string => `The OS secret store cannot be used now: ${message}`;
@@ -228,7 +242,8 @@ export async function addConnection(options: ConnectionsOptions, input: Connecti
   if (!file.ok) return file;
   if (file.value.entries.some((entry) => entry.id === id)) return refused("already_exists", `A connection with the id '${id}' already exists.`);
   if (file.value.entries.length >= MAX_CONNECTIONS) return invalid(`At most ${MAX_CONNECTIONS} connections.`);
-  const open = await storeCheck(options);
+  // A connection with no secret stores nothing, so a store that cannot be used does not matter to it.
+  const open = checked.value.values.size > 0 ? await storeCheck(options) : ok(undefined);
   if (!open.ok) return open;
   const stored = await setSecrets(options, id, checked.value, true);
   if (!stored.ok) return stored;
@@ -281,13 +296,13 @@ export async function editConnection(options: ConnectionsOptions, id: string, in
   const before = new Set(secretNamesOf(current));
   const sameKind = kindOf(current) === checked.value.kind;
   for (const name of input.secretNames) if (!checked.value.values.has(name) && !(sameKind && before.has(name))) return invalid(`Give a value for the secret '${name}'.`);
-  const open = await storeCheck(options);
-  if (!open.ok) return open;
-
   // Keys of the old secrets that stay under the same key are kept; the others are deleted.
   const oldKeys = keysOf(current);
   const staying = new Set(sameKind ? [...checked.value.keys.values()] : []);
   const dropped = [...oldKeys.values()].filter((key) => !staying.has(key));
+  // The store matters only when this edit stores or deletes a secret.
+  const open = checked.value.values.size > 0 || dropped.length > 0 ? await storeCheck(options) : ok(undefined);
+  if (!open.ok) return open;
   const deleted = await deleteKeys(options, id, dropped);
   if (!deleted.ok) return deleted;
   const stored = await setSecrets(options, id, checked.value, false);

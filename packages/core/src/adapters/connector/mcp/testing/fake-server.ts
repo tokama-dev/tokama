@@ -5,7 +5,9 @@
 //   paged    the tools come on two pages
 //   many     500 tools
 //   huge     answers tools/list with one line of 2 MiB
-//   garbage  prints text that is not JSON
+//   garbage  prints a line that is not JSON, then speaks MCP
+//   banner-exit  prints a line that is not JSON and exits with code 4
+//   edge     writes API_KEY to stderr across the edge of the kept tail and exits with code 5
 //   silent   reads and never answers
 //   exit     writes a line to stderr and exits with code 3
 import { createInterface } from "node:readline";
@@ -20,6 +22,16 @@ if (scenario === "exit") {
 }
 if (scenario === "garbage") {
   process.stdout.write("Welcome to the orders server!\n");
+}
+if (scenario === "banner-exit") {
+  process.stdout.write("Welcome to the orders server!\n");
+  process.exit(4);
+}
+if (scenario === "edge") {
+  // The value of API_KEY lies across the edge of the 2000 characters of the tail that are kept.
+  const key = process.env["API_KEY"] ?? "";
+  process.stderr.write(`${"x".repeat(1990)}${key}${"y".repeat(2000 - Math.floor(key.length / 2))}\n`);
+  process.exit(5);
 }
 
 createInterface({ input: process.stdin }).on("line", (line) => {

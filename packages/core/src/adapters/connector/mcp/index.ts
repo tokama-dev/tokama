@@ -3,7 +3,7 @@
 // cannot be given the kernel's process runner, and Tokama's process and egress rules would not
 // apply to it.
 import type { Clock } from "../../../kernel/clock/index.js";
-import type { Connector, ConnectorTarget } from "../../../kernel/ports/index.js";
+import type { Connector, ConnectorAdapter, ConnectorTarget } from "../../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../../kernel/process/index.js";
 import { err, type Result } from "../../../kernel/result/index.js";
 import type { Secret } from "../../../kernel/secrets/index.js";
@@ -29,7 +29,7 @@ export function createMcpConnector(target: ConnectorTarget, options: McpConnecto
   const secrets: readonly Secret[] = Object.values(target.secrets);
   const run = <T>(timeoutMs: number, signal: AbortSignal, work: (rpc: Rpc) => Promise<Result<T, import("../../../kernel/ports/index.js").ConnectorError>>) => {
     if (signal.aborted) return Promise.resolve(err(fault("aborted", "The test was stopped.")));
-    const talk = (rpc: Rpc) => converse(rpc, () => work(rpc));
+    const talk = (rpc: Rpc) => converse(rpc, secrets, () => work(rpc));
     return target.transport === "stdio"
       ? withStdio({ command: target.command, args: target.args, env: target.env, secrets: target.secrets }, { runner: options.runner, ...(options.baseEnv === undefined ? {} : { baseEnv: options.baseEnv }), timeoutMs, signal }, talk)
       : withHttp({ url: target.url, secrets: target.secrets }, { timeoutMs, signal, ...(options.clock === undefined ? {} : { clock: options.clock }), ...(options.fetch === undefined ? {} : { fetch: options.fetch }) }, talk);
@@ -39,3 +39,9 @@ export function createMcpConnector(target: ConnectorTarget, options: McpConnecto
     callTool: (name, args, signal) => run(options.callTimeoutMs ?? 60_000, signal, (rpc) => callTool(rpc, name, args, secrets)),
   };
 }
+
+/** The adapter `composition.ts` wires: connectors for MCP servers. */
+export const mcpConnectorAdapter: ConnectorAdapter = {
+  kind: "connector",
+  createConnector: (target, options) => createMcpConnector(target, options),
+};

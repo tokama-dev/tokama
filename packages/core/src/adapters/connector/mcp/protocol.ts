@@ -42,13 +42,13 @@ export function parseMessage(text: string): Result<Message, ConnectorError> {
 const initializeResult = z.looseObject({ protocolVersion: z.string(), capabilities: z.looseObject({}) });
 
 /** The protocol version the server chose, or why it cannot be used. */
-export function parseInitialize(value: unknown): Result<string, ConnectorError> {
+export function parseInitialize(value: unknown, secrets: readonly Secret[]): Result<string, ConnectorError> {
   const parsed = initializeResult.safeParse(value);
   if (!parsed.success) return err(fault("not_mcp", "The server did not answer initialize like an MCP server."));
   const version = parsed.data.protocolVersion;
   return (PROTOCOL_VERSIONS as readonly string[]).includes(version)
     ? ok(version)
-    : err(fault("not_mcp", `The server speaks MCP version ${plain(version, 20, [])}, which Tokama does not support.`));
+    : err(fault("not_mcp", `The server speaks MCP version ${plain(version, 20, secrets)}, which Tokama does not support.`));
 }
 
 const toolsPage = z.looseObject({
@@ -94,6 +94,6 @@ const callResult = z.looseObject({
 export function parseCallResult(value: unknown, secrets: readonly Secret[]): Result<{ text: string; isError: boolean }, ConnectorError> {
   const parsed = callResult.safeParse(value);
   if (!parsed.success) return err(fault("not_mcp", "The server did not answer tools/call like an MCP server."));
-  const text = parsed.data.content.map((part) => (part.type === "text" && part.text !== undefined ? part.text : `[${plain(part.type, 30, [])} content left out]`)).join("\n");
+  const text = parsed.data.content.map((part) => (part.type === "text" && part.text !== undefined ? part.text : `[${plain(part.type, 30, secrets)} content left out]`)).join("\n");
   return ok({ text: cutText(scrubSecrets(text, secrets), MAX_MESSAGE_BYTES), isError: parsed.data.isError === true });
 }

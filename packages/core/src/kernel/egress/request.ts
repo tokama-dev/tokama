@@ -59,7 +59,7 @@ export async function postJson(options: RequestOptions): Promise<Result<RequestR
     options.signal?.throwIfAborted();
     const response = await (options.fetch ?? fetch)(options.url, {
       method: "POST",
-      headers: { ...options.headers, "content-type": "application/json" },
+      headers: { ...Object.fromEntries(Object.entries(options.headers).filter(([name]) => name.toLowerCase() !== "content-type")), "content-type": "application/json" },
       body: options.text,
       redirect: "manual",
       credentials: "omit",
