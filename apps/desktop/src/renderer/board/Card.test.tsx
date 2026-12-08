@@ -63,6 +63,22 @@ describe("Card marks", () => {
   });
 });
 
+describe("Card repo", () => {
+  const repoOf = (item: ItemRecord): Element | null => {
+    act(() => root.render(<Card item={item} agents={[]} selected={false} onSelect={() => undefined} now={60_000} />));
+    return container.querySelector(".card-meta > span:first-child");
+  };
+
+  it("names the repos in the monospace font, and says 'No repo' for an item with none", () => {
+    const withRepo = repoOf(done());
+    expect(withRepo?.textContent).toBe("orders-api");
+    expect(withRepo?.classList.contains("mono")).toBe(true);
+    const without = repoOf(done({ repoIds: [], workFolder: "scratch" }));
+    expect(without?.textContent).toBe("No repo");
+    expect(without?.classList.contains("mono")).toBe(false);
+  });
+});
+
 describe("Card top line", () => {
   const top = (item: ItemRecord): string | undefined => {
     act(() => root.render(<Card item={item} agents={[]} selected={false} onSelect={() => undefined} now={60_000} />));

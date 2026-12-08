@@ -300,11 +300,15 @@ const workflows = {
     kind: "investigation",
     icon: "magnifying-glass",
     color: "clay",
-    connections: [],
-    start: { needs: ["text", "repo"], askBeforeCloud: false },
-    // All three types, none required: New work has no fields for them yet, so a required one would block the sample.
+    connections: [
+      { connectionId: "app-insights-prod", access: "query" },
+      { connectionId: "postgres-prod", access: "read-only" },
+    ],
+    // Like the built-in file: a repo is optional, and only read when given.
+    start: { needs: ["text"], askBeforeCloud: false, readsRepos: true, repoOptional: true },
+    // All three types; Environment is required, so New work keeps Start grey until it is chosen.
     inputs: [
-      { id: "environment", label: "Environment", type: "choice", options: ["prod", "staging"], required: false },
+      { id: "environment", label: "Environment", type: "choice", options: ["prod", "staging"], required: true },
       { id: "ticket", label: "Ticket id", type: "line", required: false },
       { id: "alert", label: "Alert", type: "text", required: false },
     ],

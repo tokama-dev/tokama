@@ -5,7 +5,8 @@
 import type { ItemRecord, Setup } from "@tokama/core";
 import { type FormEvent, type KeyboardEvent, type Ref, useEffect, useId, useImperativeHandle, useRef, useState } from "react";
 import { BRIDGE_ERROR_CODES, type TokamaBridge } from "../../shared/bridge.js";
-import { ASK_ID, commandsOf, KIND_GROUPS, MAX_READS, missing, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, reposFor, runsCommands, stepSegments, toolProblems, toolsMissing, usesOf, wayOut } from "./needs.js";
+import { ASK_ID, commandsOf, inputsReason, inputsToSend, KIND_GROUPS, MAX_READS, missing, missingInputs, namedIn, needsRepo, noChecks, noteOf, readChoices, readerOf, readFacts, readsAllowed, repoMode, reposFor, runsCommands, stepSegments, toolProblems, toolsMissing, wayOut } from "./needs.js";
+import { InputField } from "./InputField.js";
 import { Picker } from "./Picker.js";
 import { useCommitChoice } from "./useCommitChoice.js";
 import { useSuggestion } from "./useSuggestion.js";
@@ -17,12 +18,21 @@ import { Switch } from "../ui/Switch.js";
 import { ToolProblemLine } from "../ui/ToolProblem.js";
 import { markOf, StatusMark } from "../ui/status.js";
 import { Pill } from "../ui/Pill.js";
+import { PlugIcon } from "../ui/icons.js";
+import { connectionLines } from "../connections.js";
 
 const TEXT = {
   form: "New work",
   describe: "Describe a task or paste an alert",
   sampleLabel: "What should change? This is a sample: keep it or type your own.",
   sampleHint: "Runs on its own branch. Nothing is merged until you say so.",
+  whatHappened: "What happened?",
+  repo: "Repo",
+  noRepoNeeded: "No repo needed",
+  addRepoToRead: "Add a repo to read…",
+  connections: "Connections",
+  connectionNotReady: "A connection is not ready",
+  openConnections: "Open Connections",
   placeholder: "Describe a task, ask a question or paste an alert…",
   collapse: "Collapse",
   workflow: "Workflow",
@@ -52,7 +62,6 @@ const TEXT = {
   removeAndStart: (count: number) => `Remove and start with ${count} ${count === 1 ? "repo" : "repos"}`,
   readsOff: (name: string, changesCode: boolean) => `Also read is for workflows that only read. ${name} ${changesCode ? "changes code, and " : ""}works in one repo.`,
   notRead: (names: string) => `${names} will not be read. Switching back to a workflow that only reads brings them back.`,
-  uses: "uses",
   steps: "Steps",
   runs: "Runs on your machine",
   runsAsYou: "Runs as you: commands use your access to files, tools and the network, like the AI CLI itself.",
@@ -107,6 +116,14 @@ export interface NewWorkProps {
   readonly onDraft?: ((draft: NewWorkDraft | undefined) => void) | undefined;
   /** Opens an agent in Settings › Agents: where a missing tool is changed. */
   readonly onOpenAgent?: ((agent: AgentTarget) => void) | undefined;
+  /** "Open Connections": a connection of the workflow is not ready, and Settings › Connections is where it is fixed. */
+  readonly onOpenConnections?: (() => void) | undefined;
+}
+
+/** The values typed into the workflow's inputs, with the workflow they belong to: another workflow has other inputs. */
+export interface InputValues {
+  readonly workflowId: string;
+  readonly values: Readonly<Record<string, string>>;
 }
 
 /** The form's own state, kept while the page is somewhere else. */
@@ -116,12 +133,15 @@ export interface NewWorkDraft {
   readonly picked: string | undefined;
   readonly picks: readonly string[] | undefined;
   readonly reads: readonly string[];
+  readonly inputs?: InputValues | undefined;
 }
+
+const NO_VALUES: Readonly<Record<string, string>> = {};
 
 /** The refusals of the engine that name a repo to read; the screen says what it can do about them. */
 const READ_REFUSALS: ReadonlySet<string> = new Set(["read_repo_unknown", "read_repo_unusable", "read_repo_local_only"]);
 
-export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, draft, onDraft, onOpenAgent }: NewWorkProps) {
+export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, draft, onDraft, onOpenAgent, onOpenConnections }: NewWorkProps) {
   const [expanded, setExpanded] = useState(draft !== undefined);
   const [text, setText] = useState(draft?.text ?? "");
   // Counts the opens that came with a text: each one selects it.
@@ -138,16 +158,24 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const [reads, setReads] = useState<readonly string[]>(draft?.reads ?? []);
   // The engine refused a repo to read: its message and what it was refused for.
   const [refusal, setRefusal] = useState<{ readonly key: string; readonly message: string } | undefined>(undefined);
+  // What was typed into the inputs of the workflow it was typed for: choosing another workflow starts them empty.
+  const [typed, setTyped] = useState<InputValues | undefined>(draft?.inputs);
+  // The inputs the user has left, and whether Start was tried: a required input that is empty says so in words after either.
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
+  const [tried, setTried] = useState(false);
+  // The workflow the user asked to add a repo to read for: the Repo row then shows the picker.
+  const [addingRepoFor, setAddingRepoFor] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
-  const latest = useRef<NewWorkDraft>({ text, sample, picked, picks, reads });
-  latest.current = { text, sample, picked, picks, reads };
+  const latest = useRef<NewWorkDraft>({ text, sample, picked, picks, reads, inputs: typed });
+  latest.current = { text, sample, picked, picks, reads, inputs: typed };
   const heard = useRef(onDraft);
   heard.current = onDraft;
   useEffect(
     () => () => {
       const held = latest.current;
-      heard.current?.(held.text === "" && held.picked === undefined && held.picks === undefined && held.reads.length === 0 ? undefined : held);
+      const typedAny = Object.values(held.inputs?.values ?? {}).some((value) => value !== "");
+      heard.current?.(held.text === "" && held.picked === undefined && held.picks === undefined && held.reads.length === 0 && !typedAny ? undefined : held);
     },
     [],
   );
@@ -164,7 +192,14 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const workflow = picked !== undefined || suggestion?.fresh === true ? shown : undefined;
   // In the setup's order; a repo that left the setup, or that the workflow cannot run on, drops out.
   const repos = reposFor(shown, setup.repos);
-  const chosenRepos = repos.filter((repo) => repoIds.includes(repo.id)).map((repo) => repo.id);
+  // A workflow that uses no repo starts with none, whatever the open list's repo is.
+  const mode = repoMode(shown);
+  const chosenRepos = mode === "none" ? [] : repos.filter((repo) => repoIds.includes(repo.id)).map((repo) => repo.id);
+  const inputs = shown?.inputs ?? [];
+  const values = typed !== undefined && typed.workflowId === shown?.id ? typed.values : NO_VALUES;
+  const lacking = missingInputs(shown, values);
+  const connections = shown === undefined ? [] : connectionLines(shown, setup.connections);
+  const notReady = connections.find((line) => line.problem !== undefined);
   const blocked = noChecks(shown, setup.repos, chosenRepos, setup.workflows);
   // The switch is for a workflow that offers it, on one repo; the choice is kept per repo.
   const offersCommit = shown?.start.commitByItself === true;
@@ -172,7 +207,12 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const bareRepo = offersCommit && chosenRepos.length === 1 ? setup.repos.find((repo) => repo.id === chosenRepos[0] && repo.checks.length === 0) : undefined;
   // A tool that cannot run an agent of the workflow is said before Start, and Start waits: the engine would refuse it too.
   const problems = shown === undefined ? [] : toolProblems(shown);
-  const baseReason = missing({ workflow, text, repoIds: chosenRepos }) ?? blocked?.reason ?? (problems.length > 0 ? toolsMissing(problems.length) : undefined);
+  const baseReason =
+    missing({ workflow, text, repoIds: chosenRepos }) ??
+    inputsReason(lacking) ??
+    (notReady === undefined ? undefined : TEXT.connectionNotReady) ??
+    blocked?.reason ??
+    (problems.length > 0 ? toolsMissing(problems.length) : undefined);
   // Under "Also read": the repo the item lives in, the picks that are still in the setup, and what each is sent to.
   const mainId = chosenRepos.length === 1 ? chosenRepos[0] : undefined;
   const reader = readerOf(shown, setup.agents);
@@ -191,11 +231,22 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const askLine = readsAsQuestion && (picked === undefined || shown?.kind === "task");
   const askSwitch = askLine && picked !== undefined;
 
+  // The user's own choice of workflow; what the old one said about its inputs is forgotten.
+  const choose = (id: string) => {
+    setPicked(id);
+    setTyped(undefined);
+    setTouched(new Set());
+    setTried(false);
+  };
+  const typeInput = (id: string, value: string) => {
+    if (shown !== undefined) setTyped({ workflowId: shown.id, values: { ...values, [id]: value } });
+  };
+
   useImperativeHandle(ref, () => ({
     open(prefill) {
       const active = document.activeElement;
       if (active instanceof HTMLElement && active !== input.current) origin.current = active;
-      if (prefill?.workflowId !== undefined) setPicked(prefill.workflowId);
+      if (prefill?.workflowId !== undefined) choose(prefill.workflowId);
       if (prefill?.repoId !== undefined) setPicks([prefill.repoId]);
       else if (prefill?.noRepo === true) {
         // The answer's repos are not this work's: Repo and Also read start empty, and Repo takes the focus.
@@ -233,6 +284,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   // `readIdsToSend` is given by "Remove and start", which starts with the repos that can be read; the setup's reasons are then
   // about the repos just removed.
   const start = async (readIdsToSend?: readonly string[]) => {
+    // A try with a required input empty makes every empty one say so.
+    if (lacking.length > 0) setTried(true);
     if (workflow === undefined || baseReason !== undefined || busy) return;
     if (readIdsToSend === undefined && reason !== undefined) return;
     // "Remove and start" skips the reason of the repos just removed, not one that still holds for the rest.
@@ -242,7 +295,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
     setError(undefined);
     setRefusal(undefined);
     // Only the switch is sent, and only when it is on: the engine decides every other default.
-    const command = { type: "start_item", workflowId: workflow.id, repoIds: chosenRepos, ...(readRepoIds.length > 0 && { readRepoIds: [...readRepoIds] }), text: text.trim(), ...(offersCommit && commit.on && { options: { commitByItself: true } }) } as const;
+    const sentInputs = inputsToSend(workflow, values);
+    const command = { type: "start_item", workflowId: workflow.id, repoIds: chosenRepos, ...(readRepoIds.length > 0 && { readRepoIds: [...readRepoIds] }), text: text.trim(), ...(sentInputs !== undefined && { inputs: sentInputs }), ...(offersCommit && commit.on && { options: { commitByItself: true } }) } as const;
     const reply = await bridge.command(command).catch((cause: unknown) => ({ ok: false as const, error: { code: "bridge_error", message: String(cause) } }));
     setBusy(false);
     if (!reply.ok) {
@@ -255,6 +309,9 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
     setPicked(undefined);
     setPicks(undefined);
     setReads([]);
+    setTyped(undefined);
+    setTouched(new Set());
+    setTried(false);
     collapse();
     onStarted(reply.data.itemId, { workflowId: workflow.id, repoIds: command.repoIds });
   };
@@ -295,7 +352,10 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const way = facts === undefined ? undefined : wayOut(facts, reader, shown?.name ?? "");
   const alsoReadSummary = !mayRead ? TEXT.alsoReadOff : readIds.length === 0 ? TEXT.alsoReadNone : readIds.length === 1 ? (readIds[0] ?? "") : TEXT.alsoReadCount(readIds.length);
   const keptReads = !mayRead && readIds.length > 0;
-  const uses = shown ? usesOf(shown, setup.connections) : [];
+  // The repo picker shows for a workflow that works in a repo, and for one that reads a repo once it has one or the user asks for one.
+  const showRepos = mode === "picker" || (mode === "optional" && (chosenRepos.length > 0 || addingRepoFor === shown?.id));
+  // An investigation that needs no repo starts from what happened.
+  const asksWhat = expanded && shown?.kind === "investigation" && !needsRepo(shown);
   const commands = shown ? commandsOf(shown, setup.repos, chosenRepos) : [];
   const runsAsYou = shown !== undefined && runsCommands(shown);
 
@@ -304,8 +364,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
       <form className="np-form" aria-label={TEXT.form} data-expanded={expanded || undefined} onKeyDown={onKeyDown} onSubmit={onSubmit}>
         <div className="np-top">
           <div className="np-field">
-            <label htmlFor={`${reasonId}-text`} className={sampleShown ? "np-sample-label" : "visually-hidden"}>
-              {sampleShown ? TEXT.sampleLabel : TEXT.describe}
+            <label htmlFor={`${reasonId}-text`} className={sampleShown ? "np-sample-label" : asksWhat ? "np-what-label" : "visually-hidden"}>
+              {sampleShown ? TEXT.sampleLabel : asksWhat ? TEXT.whatHappened : TEXT.describe}
             </label>
             <textarea
               id={`${reasonId}-text`}
@@ -343,8 +403,32 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                     .filter((candidate) => candidate.kind === kind)
                     .map((candidate) => ({ id: candidate.id, label: candidate.name, tag: [noteOf(candidate), candidate.id === suggestedId ? TEXT.suggested : undefined].filter(Boolean).join(" · ") })),
                 }))}
-                onPick={setPicked}
+                onPick={choose}
               />
+              {inputs.map((field) => (
+                <InputField key={field.id} input={field} value={values[field.id] ?? ""} tried={tried || touched.has(field.id)} onChange={(value) => typeInput(field.id, value)} onTouched={() => setTouched((seen) => new Set(seen).add(field.id))} />
+              ))}
+            </div>
+            <div className="np-row">
+              {!showRepos && (
+                <>
+                  <span className="np-muted">{TEXT.repo}</span>
+                  <span>{TEXT.noRepoNeeded}</span>
+                  {mode === "optional" && (
+                    <Button
+                      variant="link"
+                      inline
+                      onClick={() => {
+                        setAddingRepoFor(shown?.id);
+                        setRepoAsked((count) => count + 1);
+                      }}
+                    >
+                      {TEXT.addRepoToRead}
+                    </Button>
+                  )}
+                </>
+              )}
+              {showRepos && (
               <Picker
                 label={TEXT.repos}
                 summary={chosenRepos.length === 0 ? (shown === undefined || needsRepo(shown) ? TEXT.chooseRepos : TEXT.optional) : chosenRepos.length === 1 ? (chosenRepos[0] ?? "") : TEXT.repoCount(chosenRepos.length)}
@@ -355,7 +439,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                 groups={[{ options: repos.map((repo) => ({ id: repo.id, label: repo.id })) }]}
                 onPick={toggleRepo}
               />
-              {shown !== undefined && (
+              )}
+              {showRepos && shown !== undefined && (
                 <Picker
                   label={TEXT.alsoRead}
                   summary={alsoReadSummary}
@@ -385,15 +470,39 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                   onPick={toggleRead}
                 />
               )}
-              {uses.length > 0 && (
-                <span className="np-uses">
-                  <span className="np-muted">{TEXT.uses}</span>
-                  {uses.map((use) => (
-                    <Pill key={use}>{use}</Pill>
-                  ))}
-                </span>
-              )}
             </div>
+            {connections.length > 0 && (
+              <div className="np-conns">
+                <span className="np-fl">{TEXT.connections}</span>
+                <ul className="np-conn-list" aria-label={TEXT.connections}>
+                  {connections.map((line) => (
+                    <li key={line.id} className="np-conn">
+                      <PlugIcon size={12} />
+                      <span className="np-conn-name">{line.name}</span>
+                      {line.labels.map((label) => (
+                        <Pill key={label}>{label}</Pill>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+                {connections.map(
+                  (line) =>
+                    line.problem !== undefined && (
+                      <p key={line.id} className="np-conn-problem">
+                        <StatusMark status="failed" className="symbol" word="spoken" /> {line.problem}
+                        {onOpenConnections !== undefined && (
+                          <>
+                            {" "}
+                            <Button variant="link" inline onClick={onOpenConnections}>
+                              {TEXT.openConnections}
+                            </Button>
+                          </>
+                        )}
+                      </p>
+                    ),
+                )}
+              </div>
+            )}
             {shown && (
               <div className="np-steps">
                 <span className="visually-hidden">{TEXT.steps}: </span>
@@ -440,7 +549,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               </p>
             )}
             {runsAsYou && <p className="np-runs-as">{TEXT.runsAsYou}</p>}
-            {shown?.warnings.map((warning) => (
+            {/* A connection this computer lacks is said by the connections line, in the engine's own words. */}
+            {shown?.warnings.filter((warning) => !connections.some((line) => line.problem === warning)).map((warning) => (
               <p key={warning} className="np-warning">
                 <span className="symbol" aria-hidden="true">
                   !
@@ -519,7 +629,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                 {askSwitch && (
                   <>
                     {" "}
-                    <Button variant="link" inline onClick={() => setPicked(ask.id)}>
+                    <Button variant="link" inline onClick={() => choose(ask.id)}>
                       {TEXT.use(ask.name)}
                     </Button>
                   </>
@@ -530,7 +640,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               // Why the workflow can't run is the Start reason below; this offers the way out.
               <p className="np-suggest">
                 {TEXT.instead(blocked.instead.name)}{" "}
-                <Button variant="link" inline onClick={() => setPicked(blocked.instead!.id)}>
+                <Button variant="link" inline onClick={() => choose(blocked.instead!.id)}>
                   {TEXT.use(blocked.instead.name)}
                 </Button>
               </p>

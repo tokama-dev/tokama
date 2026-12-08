@@ -14,7 +14,8 @@ import { useNow } from "../useNow.js";
 import { stepAgent, workflowOf } from "../drawer/describe.js";
 import { openQuestions, questionKey } from "../drawer/answer-view.js";
 import { finishNote } from "../drawer/finish-view.js";
-import { askOf, type GroupKey, type ItemGroup, listEntries, rowLine, rowMark, stoppedTimeOf, timeOf } from "../model.js";
+import { connectionNote } from "../connections.js";
+import { askOf, type GroupKey, type ItemGroup, listEntries, NO_REPO_WORD, rowLine, rowMark, stoppedTimeOf, timeOf } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { RowFinish } from "./RowFinish.js";
 import { useFocusFollow } from "./useFocusFollow.js";
@@ -203,6 +204,8 @@ function Row({ item, kept, setup, now, selected, onSelect, onOpenFull, onFinish,
   const questions = onOpenFull === undefined || kept ? 0 : openQuestions(item);
   const line = rowLine(item, setup?.agents ?? []);
   const workflow = workflowOf(item, setup);
+  // What an item with no repo may do is what its connections let it do; an item with a repo keeps its line as it was.
+  const mayDo = item.repoIds.length === 0 ? connectionNote(workflow, setup?.connections) : undefined;
   // The working agent's badge is the row's running mark; a step Tokama runs itself (the checks) shows its own mark.
   const info = workingAgent(item, setup);
   const waitingStep = item.decision === undefined ? undefined : item.steps[item.decision.stepIndex];
@@ -232,11 +235,16 @@ function Row({ item, kept, setup, now, selected, onSelect, onOpenFull, onFinish,
           <span className="pl-title">{item.title}</span>
           <span className="pl-meta">
             <span className="pl-workflow">{workflow?.name ?? item.workflowId}</span>
-            {item.repoIds.length > 0 && (
+            {item.repoIds.length > 0 ? (
               <>
                 {separator}
                 <span className="pl-repos ellipsis mono">{item.repoIds.join(", ")}</span>
                 <MoreRepos item={item} />
+              </>
+            ) : (
+              <>
+                {separator}
+                <span className="pl-repos">{NO_REPO_WORD}</span>
               </>
             )}
             {noChange !== undefined && (
@@ -263,6 +271,12 @@ function Row({ item, kept, setup, now, selected, onSelect, onOpenFull, onFinish,
                 )}
                 {separator}
                 <AgentName name={line.agent.name} hue={line.agent.hue} />
+              </>
+            )}
+            {mayDo !== undefined && (
+              <>
+                {separator}
+                <span className="pl-where">{mayDo}</span>
               </>
             )}
           </span>

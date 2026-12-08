@@ -4,6 +4,7 @@ One section per version, written for people who use Tokama.
 
 ## Unreleased
 
+- New work now starts from the workflow. Below the Workflow it shows the workflow's own inputs as fields (a text, one line, or a choice: segmented up to four options, else a dropdown), each marked "required" or "optional" in words; Start stays grey until the required ones have a value, and the field says so after the first try. A workflow that uses no repo shows "No repo needed" in place of the repo picker (one that may read a repo also offers "Add a repo to read…"). The workflow's connections are listed by name with their labels ("read tools only", "read-only account", "local AI only"), and one with no tool ticked, or that this computer does not have, keeps Start grey with a link, "Open Connections". An item with no repo says "No repo" in the work list and on the board, with what its connections let it do on the second line, and the sidebar has a "No repo" entry that lists them.
 - Settings now has a Connections page, first under Setup. Add a connection to a system a workflow step may read (an MCP server, by command or URL), type its secrets into write-only fields (a saved secret reads "Saved in your keychain" and is never shown again), test it, and tick the tools agents may call (each tick is saved at once). A failed test shows the reason the engine gives, as text. After a new test the page says which tools are new (not ticked) and which ticked tools are gone.
 
 ## 0.1.0 (2026-12-06)

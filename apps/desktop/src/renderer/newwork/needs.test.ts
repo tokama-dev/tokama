@@ -1,6 +1,6 @@
 import type { AgentSummary, RepoSummary, WorkflowSummary } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { MAX_READS, namedIn, noteOf, readChoices, readerOf, readFacts, readsAllowed, runsCommands, stepSegments, toolProblems, wayOut } from "./needs.js";
+import { inputsReason, inputsToSend, MAX_READS, missingInputs, namedIn, noteOf, readChoices, readerOf, readFacts, readsAllowed, repoMode, runsCommands, stepSegments, toolProblems, wayOut } from "./needs.js";
 
 const agents = [
   { id: "architect", name: "Architect", cliId: "claude-code", model: "opus", runsOn: "cloud" },
@@ -16,6 +16,52 @@ const repos = [
   { id: "old-reports", baseBranch: "main", checks: [], path: "~/src/old-reports", folder: "missing" },
 ] as unknown as RepoSummary[];
 const cloud = readerOf(askWith("architect"), agents);
+
+describe("repoMode", () => {
+  const start = (fields: Record<string, unknown>) => ({ start: { needs: ["text"], askBeforeCloud: false, ...fields } }) as never;
+  it("is a picker for a workflow that works in a repo, and when the setup says nothing", () => {
+    expect(repoMode(start({ needs: ["text", "repo"] }))).toBe("picker");
+    expect(repoMode(start({ needs: ["text", "repos"], repoOptional: true }))).toBe("picker");
+    expect(repoMode(start({}))).toBe("picker");
+    expect(repoMode(undefined)).toBe("picker");
+  });
+
+  it("is none for a workflow that uses no repo, and optional for one that may read a repo", () => {
+    expect(repoMode(start({ repoOptional: true }))).toBe("none");
+    expect(repoMode(start({ repoOptional: true, readsRepos: true }))).toBe("optional");
+  });
+});
+
+describe("the inputs of a workflow", () => {
+  const declared = {
+    inputs: [
+      { id: "environment", label: "Environment", type: "choice", options: ["prod", "staging"], required: true },
+      { id: "ticket", label: "Ticket id", type: "line", required: false },
+      { id: "alert", label: "Alert", type: "text", required: true },
+    ],
+  } as never;
+
+  it("finds the required inputs that are empty, counting spaces as empty, in the workflow's order", () => {
+    expect(missingInputs(declared, {}).map((input) => input.id)).toEqual(["environment", "alert"]);
+    expect(missingInputs(declared, { environment: "prod", alert: " \n " }).map((input) => input.id)).toEqual(["alert"]);
+    expect(missingInputs(declared, { environment: "prod", alert: "5xx" })).toEqual([]);
+    expect(missingInputs({} as never, {})).toEqual([]);
+    expect(missingInputs(undefined, {})).toEqual([]);
+  });
+
+  it("says what is missing in one short phrase", () => {
+    expect(inputsReason([])).toBeUndefined();
+    expect(inputsReason([{ label: "Environment" }])).toBe("Environment is required");
+    expect(inputsReason([{ label: "Environment" }, { label: "Alert" }])).toBe("Fill in Environment and Alert");
+    expect(inputsReason([{ label: "A" }, { label: "B" }, { label: "C" }])).toBe("Fill in A, B, and C");
+  });
+
+  it("sends each given input as written, and none that is empty or that the workflow does not declare", () => {
+    expect(inputsToSend(declared, { environment: "prod", ticket: "  ", alert: " x\ny ", other: "z" })).toEqual({ environment: "prod", alert: " x\ny " });
+    expect(inputsToSend(declared, { ticket: " " })).toBeUndefined();
+    expect(inputsToSend({} as never, { environment: "prod" })).toBeUndefined();
+  });
+});
 
 describe("readsAllowed", () => {
   it("is true for every workflow the engine marks as only reading, built-in or the repo's own", () => {

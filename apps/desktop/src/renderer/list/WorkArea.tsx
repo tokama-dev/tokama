@@ -129,7 +129,7 @@ export function WorkArea(props: WorkAreaProps) {
   const searching = !board && q !== "";
   const range = effectiveRange(filter);
   const since = sinceOf(range, now);
-  const scope = view.kind === "repo" ? { repo: view.id } : view.kind === "workflow" ? { workflow: view.id } : {};
+  const scope = view.kind === "repo" ? { repo: view.id } : view.kind === "workflow" ? { workflow: view.id } : view.kind === "norepo" ? { noRepo: true as const } : {};
   const keys = GROUPS_OF[filter.status];
   // The stopped items with files on disk are asked for with no range: they stay until discarded.
   const requests: ListRequest[] = keys.filter((group) => finished(group) || group === "on_disk" || searching).map((group) => ({ group, ...scope, ...(finished(group) && { since }), ...(searching && { q }) }));

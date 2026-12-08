@@ -128,6 +128,11 @@ describe("parseDesktopState", () => {
     expect(applyLayoutPatch(on, { commitByItself: [] })).not.toHaveProperty("commitByItself");
   });
 
+  it("remembers the 'No repo' view, which has no id", () => {
+    expect(parseDesktopState({ lastView: { kind: "norepo" } }).lastView).toEqual({ kind: "norepo" });
+    expect(parseDesktopState({ lastView: { kind: "norepo", id: "x" } }).lastView).toEqual({ kind: "norepo" });
+  });
+
   it("limits the length of ids and folders", () => {
     const state = parseDesktopState({ lastView: { kind: "repo", id: "x".repeat(600) }, lastRepoFolder: "/".repeat(600) });
     expect(state.lastView).toEqual({ kind: "all" });

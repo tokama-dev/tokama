@@ -11,19 +11,25 @@ import { clock, dayLabel, daysBefore, dayStart, localDay, sameDay, shortDate } f
 import type { StatusCount } from "./ui/Badge.js";
 import { type Mark, markOf } from "./ui/status.js";
 
-/** What the main area shows: everything, one workflow's items, or one repo's items. */
-export type View = { readonly kind: "all" } | { readonly kind: "workflow"; readonly id: string } | { readonly kind: "repo"; readonly id: string };
+/** What the main area shows: everything, one workflow's items, one repo's items, or the items that have no repo. */
+export type View = { readonly kind: "all" } | { readonly kind: "norepo" } | { readonly kind: "workflow"; readonly id: string } | { readonly kind: "repo"; readonly id: string };
 
 export const ALL_WORK: View = { kind: "all" };
+export const NO_REPO: View = { kind: "norepo" };
+/** What a row, a card, the sidebar and the header say where an item has no repo. */
+export const NO_REPO_WORD = "No repo";
 
 /** The key a view's filter choice is remembered under. */
-export const viewKey = (view: View): string => (view.kind === "all" ? "all" : `${view.kind}:${view.id}`);
+export const viewKey = (view: View): string => (view.kind === "all" || view.kind === "norepo" ? view.kind : `${view.kind}:${view.id}`);
 
 export const sameView = (a: View, b: View): boolean => viewKey(a) === viewKey(b);
 
 /** Takes an item or a count row of the board: both name their workflow and repos. */
-export const inView = (item: Pick<ItemRecord, "workflowId" | "repoIds">, view: View): boolean =>
-  view.kind === "all" || (view.kind === "workflow" ? item.workflowId === view.id : (item.repoIds as readonly string[]).includes(view.id));
+export const inView = (item: Pick<ItemRecord, "workflowId" | "repoIds">, view: View): boolean => {
+  if (view.kind === "all") return true;
+  if (view.kind === "norepo") return item.repoIds.length === 0;
+  return view.kind === "workflow" ? item.workflowId === view.id : (item.repoIds as readonly string[]).includes(view.id);
+};
 
 /** Where an item counts for the status filter and the groups. A stopped item is neither done nor failed: it shows under All only. */
 export type Bucket = "needs" | "active" | "done" | "failed" | "stopped";

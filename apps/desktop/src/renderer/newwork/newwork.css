@@ -180,12 +180,95 @@
   font-size: var(--text-sm);
 }
 
-.np-uses {
-  display: inline-flex;
+/* The question above an investigation's text: always shown, where a task's label stays for screen readers only. */
+.np-what-label {
+  font-size: var(--text-md);
+  color: var(--text-2);
+}
+
+/* One input of the workflow: its label in words above its field. A text input takes the whole row. */
+.np-input {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.np-input[data-type="line"] {
+  flex: 1 1 160px;
+}
+
+.np-input[data-type="text"] {
+  flex: 1 1 100%;
+}
+
+.np-fl {
+  color: var(--text-2);
+  font-size: var(--text-md);
+}
+
+.np-input-field {
+  min-height: 32px;
+  padding: var(--space-6) var(--space-10);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.np-input-field:focus-visible {
+  outline: var(--focus-ring);
+}
+
+.np-input-said {
+  color: var(--text-2);
+  font-size: var(--text-md);
+}
+
+.np-input-said .symbol {
+  color: var(--fail);
+}
+
+/* The connections the workflow uses: each by name with its labels, then why one cannot be used yet. */
+.np-conns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  font-size: var(--text-md);
+}
+
+.np-conn-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.np-conn {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-6);
-  font-size: var(--text-md);
+  color: var(--text-2);
+}
+
+.np-conn-name {
+  color: var(--text);
+}
+
+.np-conn-problem {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.np-conn-problem .symbol {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--fail);
 }
 
 /* One line per step, under each other, so the three words for what it may do fit at any width; the tool is never cut. */
