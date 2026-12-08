@@ -6,7 +6,7 @@ import { saidOf } from "../../shared/item-said.js";
 import { leadingFindings } from "../../shared/said-summary.js";
 import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
-import { planFallback, planIsEmpty, planView, previousPlan, splitRisks } from "../../shared/plan-summary.js";
+import { planFallback, planIsEmpty, previousPlan, splitRisks } from "../../shared/plan-summary.js";
 import { insideRisks } from "./wizard.js";
 import { AnswerButton } from "../ui/AnswerButton.js";
 import { AnswersGo, useAnswersOver } from "./AnswersGo.js";

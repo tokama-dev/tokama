@@ -337,6 +337,55 @@ describe("run loop: processes a step left running", () => {
   });
 });
 
+describe("run loop: questions that ride on an approval", () => {
+  const PLAN_STEPS = [{ id: "plan", doneWhen: "you approve" }, { id: "build" }] as const;
+  const PLAN_TEXT = "The plan.\nHEADLINE: Fetch the weather.\nCHOICE: Weather source | Unsure: Open-Meteo | the page calls it\nREACH: files | src/weather.js\nREACH: deps | none\nREACH: services | api.open-meteo.com\nREACH: secrets | none\nRISK: Visitors' IPs go to Open-Meteo. | 1";
+  const QUESTIONS = "ASK: What should the sky show? | multi | Sun* | Clouds* | Snow\nASK: Where is the display? | text | Rotterdam*";
+  let current: RunLoop;
+
+  it("a plan with questions opens its approval with them: the attempt passes, no question stops the step", SLOW, async () => {
+    current = engine(fakeRuntime([says(`${PLAN_TEXT}\n${QUESTIONS}`)]));
+    const id = await start(current, workflow([...PLAN_STEPS]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "plan" });
+    expect(story(id)).not.toContain("decision agent_question plan");
+    const said = item(id).steps[0]?.attempts[0]?.said;
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    expect(said?.asks?.questions.map((q) => [q.type, q.title])).toEqual([["multi", "What should the sky show?"], ["text", "Where is the display?"]]);
+    expect(said?.plan?.riskLinks).toEqual([{ risk: 0, choice: 0 }]);
+    // The questions are then the plan's, and the next step is given the answers as a note with Approve.
+    const resolved = await current.resolveDecision(id, openDecision(id)!.id, "approve", 'My answers to the questions the plan left open.\n- "Where is the display?": no pick. My answer: Delft');
+    expect(resolved.ok).toBe(true);
+  });
+
+  it("a plan that wrote questions and no plan lines still stops the step as a question", SLOW, async () => {
+    current = engine(fakeRuntime([says(`Too vague.\nHEADLINE: Need answers.\n${QUESTIONS}`)]));
+    const id = await start(current, workflow([...PLAN_STEPS]));
+    expect(openDecision(id)).toMatchObject({ kind: "agent_question", asks: { questions: [{ type: "multi" }, { type: "text" }] } });
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "asked" });
+  });
+
+  it("a Builder's doubts about its change ride on the commit approval", SLOW, async () => {
+    current = engine(fakeRuntime([edits(FIXED, `Done.\nHEADLINE: Fixed it.\nASK: Keep the old name too? | pick | Yes | No*`)]));
+    const id = await start(current, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "change", tree: expect.stringMatching(/^[0-9a-f]{40,64}$/) });
+    expect(item(id).steps[0]?.attempts[0]?.said?.asks?.questions).toEqual([{ title: "Keep the old name too?", type: "pick", options: ["Yes", "No"], picks: [1] }]);
+  });
+
+  it("questions in a reply that writes lines the step does not decide on are ignored, and a malformed line never fails the step", SLOW, async () => {
+    current = engine(fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed it.\nASK: | | |\nASK: Which? | pick")]));
+    const id = await start(current, workflow([BUILD_CHECKED]));
+    expect(item(id)).toMatchObject({ state: "done" });
+    expect(item(id).steps[0]?.attempts[0]?.said).not.toHaveProperty("asks");
+  });
+
+  it("a malformed line on a plan becomes a free-text question and the approval still opens", SLOW, async () => {
+    current = engine(fakeRuntime([says(`${PLAN_TEXT}\nASK: Keep it for an hour, maybe?`)]));
+    const id = await start(current, workflow([...PLAN_STEPS]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval" });
+    expect(item(id).steps[0]?.attempts[0]?.said?.asks?.questions).toEqual([{ title: "Keep it for an hour, maybe?", type: "text", options: [], picks: [], unread: true }]);
+  });
+});
+
 describe("run loop: an agent's question", () => {
   const ASKING = "I cannot tell which parser.\nHEADLINE: Need an answer.\nASK: Which parser? | pick | lib | tools";
   const BUILD = () => workflow([BUILD_CHECKED]);
