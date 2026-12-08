@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
@@ -312,6 +312,44 @@ describe("pointsHome", () => {
     rmSync(join(path, ".git"), { recursive: true });
     writeFileSync(join(path, ".git"), own);
     expect(await pointsHome(git, orders.path, path)).toBe(true);
+  });
+
+  // Each pointer names a git dir that the agent made, in a way that a text parse and git read
+  // differently. The control: real git, run in the worktree, opens the agent's dir, not the admin dir.
+  const routes: { name: string; pointer: string; fake: string; prepare?: (wt: string) => void }[] = [
+    { name: "a `..` after a symlink", pointer: "gitdir: s/../q\n", fake: "fake/q", prepare: (wt) => {
+      mkdirSync(join(wt, "fake", "deep"), { recursive: true });
+      symlinkSync(join(wt, "fake", "deep"), join(wt, "s"));
+    } },
+    { name: "a trailing space", pointer: "gitdir: gd \n", fake: "gd " },
+    { name: "a trailing tab", pointer: "gitdir: gd\t\n", fake: "gd\t" },
+    { name: "a non-ASCII target", pointer: "gitdir: gdé\n", fake: "gdé" },
+  ];
+  it.each(routes)("is false for $name, and real git opens the agent's git dir", SLOW, async ({ pointer, fake, prepare }) => {
+    const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+    const path = worktreePath(orders.path, main);
+    const own = readFileSync(join(path, ".git"));
+    const admin = realpathSync(own.toString("utf8").replace(/^gitdir: /, "").trim());
+    prepare?.(path);
+    mkdirSync(join(path, dirname(fake)), { recursive: true });
+    await plain(path, "init", "-q", "--bare", join(path, fake));
+    // "s/../q" reaches the real admin dir when `..` is removed first, and the agent's dir through the link.
+    symlinkSync(admin, join(path, "q"));
+    writeFileSync(join(path, ".git"), pointer);
+    const opened = (await plain(path, "rev-parse", "--absolute-git-dir")).replace(/\n$/, "");
+    expect(opened).toBe(join(path, fake));
+    expect(opened).not.toBe(admin);
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+    writeFileSync(join(path, ".git"), own);
+    expect(await pointsHome(git, orders.path, path)).toBe(true);
+  });
+
+  it("is false for a pointer that is not UTF-8", SLOW, async () => {
+    const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+    const path = worktreePath(orders.path, main);
+    const own = readFileSync(join(path, ".git"));
+    writeFileSync(join(path, ".git"), Buffer.concat([own.subarray(0, own.length - 1), Buffer.from([0xe9, 0x0a])]));
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
   });
 });
 
