@@ -382,6 +382,8 @@ async function launch(tmp: string, baseDir: string, output: string[], mode: Engi
   // The engine keeps its items, its lock and repos.yaml in `~/.tokama`: that is a folder of this test.
   env["HOME"] = homeOf(tmp);
   mkdirSync(env["HOME"], { recursive: true });
+  // The sample engine has a temp home of its own unless told: the test's home folder keeps its repos.yaml and seeds.
+  env["TOKAMA_SAMPLE_HOME"] = join(env["HOME"], ".tokama");
   if (mode === "real") delete env["TOKAMA_SAMPLE"];
   else env["TOKAMA_SAMPLE"] = "1";
   // An absolute folder with nothing in it: the app finds no node to start the engine with.

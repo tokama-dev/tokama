@@ -91,7 +91,9 @@ export function engineDirFor(baseDir: string, sample: boolean): string {
  * list), and so do TOKAMA_SAMPLE_ONLY_HISTORY (the history without the sample's own items) and
  * TOKAMA_SAMPLE_TICK_MS (how often the sample's working items move on). In a UI test run
  * (TOKAMA_E2E=1), TOKAMA_ENGINE_CHECKS_MAX_AGE_MS and TZ reach it as well, in any mode: a test
- * can then run the engine in the time zone it sets for the window.
+ * can then run the engine in the time zone it sets for the window. TOKAMA_SAMPLE_HOME (the sample
+ * engine's home folder, which otherwise is a temp folder of its own) reaches the sample engine in
+ * such a run only.
  */
 export function engineEnv(parent: Readonly<Record<string, string | undefined>>, toolsPath: ToolsPath | undefined, sample: boolean): Record<string, string> {
   return buildEnv(parent, {
@@ -100,6 +102,7 @@ export function engineEnv(parent: Readonly<Record<string, string | undefined>>, 
     ...(sample && parent["TOKAMA_SAMPLE_HISTORY"] !== undefined && { TOKAMA_SAMPLE_HISTORY: parent["TOKAMA_SAMPLE_HISTORY"] }),
     ...(sample && parent["TOKAMA_SAMPLE_ONLY_HISTORY"] !== undefined && { TOKAMA_SAMPLE_ONLY_HISTORY: parent["TOKAMA_SAMPLE_ONLY_HISTORY"] }),
     ...(sample && parent["TOKAMA_SAMPLE_TICK_MS"] !== undefined && { TOKAMA_SAMPLE_TICK_MS: parent["TOKAMA_SAMPLE_TICK_MS"] }),
+    ...(sample && parent["TOKAMA_E2E"] === "1" && parent["TOKAMA_SAMPLE_HOME"] !== undefined && { TOKAMA_SAMPLE_HOME: parent["TOKAMA_SAMPLE_HOME"] }),
     ...(parent["TOKAMA_E2E"] === "1" && parent["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"] !== undefined && { TOKAMA_ENGINE_CHECKS_MAX_AGE_MS: parent["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"] }),
     ...(parent["TOKAMA_E2E"] === "1" && parent["TZ"] !== undefined && { TZ: parent["TZ"] }),
   });
