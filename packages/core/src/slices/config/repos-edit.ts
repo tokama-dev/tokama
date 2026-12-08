@@ -24,16 +24,17 @@ import { simpleCommandProblem } from "../../kernel/command-policy/index.js";
 import { BRANCH, MAX_BRANCH, DEFAULT_WORKTREE_FOLDER, type LoadReposOptions, type Repo, readReposFile, REPOS_FILE, type ReposFile, ReposFileSchema } from "./repos.js";
 import { clean, CONFIG_FORMAT, formatProblem, parseYaml, quote, type ConfigProblem } from "./yaml-file.js";
 import { errnoCode } from "../../kernel/errno/index.js";
+import { REMOVED_REPOS_FILE, rememberRemovedRepo } from "./removed-repos.js";
 
 /** Why a repo change was refused. `invalid_config`: repos.yaml itself has problems to fix first. */
 export interface RepoEditError {
-  readonly code: "invalid_request" | "already_exists" | "not_found" | "invalid_config" | "write_failed";
+  readonly code: "invalid_request" | "invalid_state" | "already_exists" | "not_found" | "invalid_config" | "write_failed";
   readonly message: string;
 }
 
 export interface RepoEditOptions extends LoadReposOptions {
   /** Tells whether a folder is a git repo's top folder, and its branch. */
-  readonly git: Pick<Git, "worktreeList" | "revParse" | "topLevel" | "branches" | "remoteHead" | "currentRef" | "init" | "addAll" | "diffCachedNumstat" | "commit" | "identity">;
+  readonly git: Pick<Git, "gitDirs" | "worktreeList" | "revParse" | "topLevel" | "branches" | "remoteHead" | "currentRef" | "init" | "addAll" | "diffCachedNumstat" | "commit" | "identity">;
   /** Ids a new repo can't take though repos.yaml doesn't hold them, such as the sample engine's repos. */
   readonly reservedIds?: readonly string[];
 }
@@ -333,7 +334,7 @@ function gitReason(error: GitError): string {
 }
 
 /** Removes the repo from repos.yaml. Its items and worktrees stay where they are. */
-export async function removeRepo(options: LoadReposOptions, id: string): Promise<Result<Repo, RepoEditError>> {
+export async function removeRepo(options: RepoEditOptions, id: string): Promise<Result<Repo, RepoEditError>> {
   const file = await readCurrent(options);
   if (!file.ok) return file;
   const index = file.value.repos.findIndex((repo) => repo.id === id);
@@ -343,6 +344,17 @@ export async function removeRepo(options: LoadReposOptions, id: string): Promise
   const list = doc.get("repos", true);
   if (!isSeq(list)) return refused("invalid_config", `${REPOS_FILE} has no repos list.`);
   list.items.splice(index, 1);
+  // Items of this repo stay on disk, and Discard needs the repo's folder to remove their worktrees.
+  // The note comes first: a removal whose note could not be kept would leave them with no way out.
+  const dirs = await options.git.gitDirs(repo.path);
+  const gitDir = dirs.ok ? await realpath(dirs.value.commonDir).catch(() => undefined) : undefined;
+  try {
+    await mkdir(options.tokamaHome, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    return refused("write_failed", `${REMOVED_REPOS_FILE} can't be written (${errnoCode(error) ?? String(error)}).`);
+  }
+  const noted = await rememberRemovedRepo(options.tokamaHome, repo.id, { path: repo.path, worktreeFolder: repo.worktreeFolder, ...(gitDir !== undefined && { gitDir }) });
+  if (!noted.ok) return refused("write_failed", `${REMOVED_REPOS_FILE} can't be written (${noted.error}).`);
   const written = await write(file.value.path, doc);
   return written.ok ? ok(repo) : written;
 }
