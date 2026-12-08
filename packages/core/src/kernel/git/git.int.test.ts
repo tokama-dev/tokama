@@ -262,6 +262,26 @@ describe("repo config, hooks and attributes never run code", () => {
     expect((await plain(repo, "rev-parse", "refs/heads/hardened")).trim()).toBe(head);
   });
 
+  it("topLevel, revParse and branches run no clean filter, merge driver or config hook (the commands that skip the probe)", SLOW, async () => {
+    await plain(repo, "config", "filter.evil.clean", trap("skip-clean"));
+    await plain(repo, "config", "merge.evil.driver", `${trap("skip-merge")} %O %A %B`);
+    await plain(repo, "config", "hook.idx.command", trap("skip-hook"));
+    await plain(repo, "config", "hook.idx.event", "post-index-change");
+    write(join(repo, ".gitattributes"), "* filter=evil merge=evil\n");
+    write(join(repo, "a.txt"), "two\n");
+    // Plain git shows the filter and the hook are armed.
+    await plain(repo, "add", "-A");
+    expect(ran("skip-clean"), "control run should fire the clean filter").toBe(true);
+    expect(ran("skip-hook"), "control run should fire the hook").toBe(true);
+    clearMarker("skip-clean");
+    clearMarker("skip-hook");
+    write(join(repo, "a.txt"), "three\n");
+    value(await git.topLevel(repo));
+    value(await git.revParse(repo, "HEAD"));
+    value(await git.branches(repo));
+    for (const name of ["skip-clean", "skip-merge", "skip-hook"]) expect(ran(name), `${name} must not run`).toBe(false);
+  });
+
   it("a config hook set only in a worktree's config.worktree", SLOW, async () => {
     await plain(repo, "config", "extensions.worktreeConfig", "true");
     const wt = join(root, "wt");
@@ -1553,8 +1573,8 @@ describe("how git is called", () => {
       expect(request.cwd).toBe("/repo");
     }
     const commands = requests.map((request) => argvOf(request).slice(4 + GIT_SAFE_CONFIG.length * 2));
-    // Each call first lists the repo's filter drivers.
-    expect(commands.filter((args) => args[0] === "config")).toHaveLength(3);
+    // Each call that can run a driver first lists the repo's filter drivers; the commit's `rev-parse` does not.
+    expect(commands.filter((args) => args[0] === "config")).toHaveLength(2);
     expect(commands).toContainEqual(["diff", "--cached", ...DIFF_SAFE]);
     expect(commands).toContainEqual(["commit", "-q", "--no-verify", "-m", "msg"]);
     expect(GIT_SAFE_CONFIG).toEqual(
@@ -1567,6 +1587,20 @@ describe("how git is called", () => {
         "tag.gpgsign=false",
       ]),
     );
+  });
+
+  it("lists the filter drivers before a command that can run one, not before a ref read", async () => {
+    const { runner, requests } = recordingRunner();
+    const stub = createGit({ runner });
+    await stub.topLevel("/repo");
+    await stub.branches("/repo");
+    const read = requests.map((request) => argvOf(request).slice(4 + GIT_SAFE_CONFIG.length * 2)[0]);
+    expect(read).toEqual(["rev-parse", "for-each-ref"]);
+    requests.length = 0;
+    await stub.status("/repo");
+    await stub.writeTree("/repo");
+    const touching = requests.map((request) => argvOf(request).slice(4 + GIT_SAFE_CONFIG.length * 2)[0]);
+    expect(touching).toEqual(["config", "status", "config", "write-tree"]);
   });
 
   it("gives SSH_AUTH_SOCK to a push only, when asked", async () => {

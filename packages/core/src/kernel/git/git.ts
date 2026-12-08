@@ -99,6 +99,17 @@ export const GIT_ENV: Readonly<Record<string, string>> = { GIT_TERMINAL_PROMPT: 
 
 const FILTER_KEYS = ["clean", "smudge", "process"] as const;
 
+/**
+ * Commands that skip the config probe that switches off the repo's filter drivers, merge drivers
+ * and config hooks, which saves one git process per call. A command is on the list only if it
+ * never reads work-tree files through a filter, never merges and never fires a hook event. A call
+ * that starts with an option (`-c`, `--work-tree`, `--attr-source`) is always probed, because only
+ * `args[0]` is checked. A new entry needs a real-git test with a clean filter, a merge driver and
+ * a config hook that none of them runs. Not `write-tree` or `ls-files`: they compare index
+ * entries with files and can run a clean filter.
+ */
+const NO_DRIVER_COMMANDS: ReadonlySet<string> = new Set(["rev-parse", "for-each-ref"]);
+
 export type GitErrorReason =
   /** git did not start (not installed, bad cwd). */
   | "spawn-error"
@@ -614,7 +625,7 @@ export function createGit(options: GitOptions): Git {
     extraEnv: Readonly<Record<string, string>> = {},
     stdin?: string,
   ): Promise<GitResult<{ text: string; cut: boolean }>> {
-    const overrides = await filterOverrides(repo, args);
+    const overrides = NO_DRIVER_COMMANDS.has(args[0] ?? "") ? ok({ config: [], required: [] }) : await filterOverrides(repo, args);
     if (!overrides.ok) return overrides;
     const result = await capped(repo, args, overrides.value.config, maxBytes, extraEnv, stdin);
     const { required } = overrides.value;
