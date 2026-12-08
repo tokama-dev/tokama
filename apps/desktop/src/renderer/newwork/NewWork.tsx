@@ -195,6 +195,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   // A workflow that uses no repo starts with none, whatever the open list's repo is.
   const mode = repoMode(shown);
   const chosenRepos = mode === "none" ? [] : repos.filter((repo) => repoIds.includes(repo.id)).map((repo) => repo.id);
+  // The repo picker shows for a workflow that works in a repo, and for one that reads a repo once it has one or the user asks for one.
+  const showRepos = mode === "picker" || (mode === "optional" && (chosenRepos.length > 0 || addingRepoFor === shown?.id));
   const inputs = shown?.inputs ?? [];
   const values = typed !== undefined && typed.workflowId === shown?.id ? typed.values : NO_VALUES;
   const lacking = missingInputs(shown, values);
@@ -217,7 +219,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const mainId = chosenRepos.length === 1 ? chosenRepos[0] : undefined;
   const reader = readerOf(shown, setup.agents);
   const mayRead = readsAllowed(shown);
-  const readIds = reads.filter((id) => id !== mainId && setup.repos.some((repo) => repo.id === id));
+  // A pick the Repo row does not show (no repo needed, or an optional repo not chosen) is not in play.
+  const readIds = showRepos ? reads.filter((id) => id !== mainId && setup.repos.some((repo) => repo.id === id)) : [];
   const facts = mayRead ? readFacts(setup.repos, mainId, readIds, reader, shown?.name ?? "") : undefined;
   const reason = baseReason ?? facts?.reason;
   // The engine's refusal belongs to the repos it was given for: any change drops it.
@@ -234,6 +237,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   // The user's own choice of workflow; what the old one said about its inputs is forgotten.
   const choose = (id: string) => {
     setPicked(id);
+    // Picking the workflow already shown changes nothing: what was typed stays.
+    if (id === shown?.id) return;
     setTyped(undefined);
     setTouched(new Set());
     setTried(false);
@@ -290,7 +295,8 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
     if (readIdsToSend === undefined && reason !== undefined) return;
     // "Remove and start" skips the reason of the repos just removed, not one that still holds for the rest.
     if (readIdsToSend !== undefined && mayRead && readFacts(setup.repos, mainId, readIdsToSend, reader, shown?.name ?? "")?.reason !== undefined) return;
-    const readRepoIds = mayRead ? (readIdsToSend ?? readIds) : [];
+    // Reads go with a main repo only: the engine refuses them for an item that has none.
+    const readRepoIds = mayRead && chosenRepos.length > 0 ? (readIdsToSend ?? readIds) : [];
     setBusy(true);
     setError(undefined);
     setRefusal(undefined);
@@ -352,8 +358,6 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
   const way = facts === undefined ? undefined : wayOut(facts, reader, shown?.name ?? "");
   const alsoReadSummary = !mayRead ? TEXT.alsoReadOff : readIds.length === 0 ? TEXT.alsoReadNone : readIds.length === 1 ? (readIds[0] ?? "") : TEXT.alsoReadCount(readIds.length);
   const keptReads = !mayRead && readIds.length > 0;
-  // The repo picker shows for a workflow that works in a repo, and for one that reads a repo once it has one or the user asks for one.
-  const showRepos = mode === "picker" || (mode === "optional" && (chosenRepos.length > 0 || addingRepoFor === shown?.id));
   // An investigation that needs no repo starts from what happened.
   const asksWhat = expanded && shown?.kind === "investigation" && !needsRepo(shown);
   const commands = shown ? commandsOf(shown, setup.repos, chosenRepos) : [];
@@ -655,9 +659,12 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               <span id={reasonId} className="np-reason">
                 {reason ?? (sampleShown ? TEXT.sampleHint : undefined)}
               </span>
-              <Button variant="primary" type="submit" className="np-start" disabled={reason !== undefined || busy} aria-describedby={reason !== undefined ? reasonId : undefined}>
-                {busy ? TEXT.starting : TEXT.start} <span className="mono np-keys">{isMac() ? "⌘↵" : "Ctrl+↵"}</span>
-              </Button>
+              {/* A grey Start takes no click itself (see the CSS), so the wrapper hears it: a click there is a try. */}
+              <span className="np-start-wrap" onClick={() => reason !== undefined && setTried(true)}>
+                <Button variant="primary" type="submit" className="np-start" disabled={reason !== undefined || busy} aria-describedby={reason !== undefined ? reasonId : undefined}>
+                  {busy ? TEXT.starting : TEXT.start} <span className="mono np-keys">{isMac() ? "⌘↵" : "Ctrl+↵"}</span>
+                </Button>
+              </span>
             </div>
             {error !== undefined && (
               <p className="np-error" role="alert">

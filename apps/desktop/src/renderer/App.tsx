@@ -297,7 +297,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   }, [bridge, connected]);
   const problems = useMemo(() => healthProblemsOf(setup?.health, toolsPath), [setup, toolsPath]);
   const editedRepo = setup?.repos.find((repo) => repo.id === editingRepo);
-  const views = useViewState((view) => view.kind === "all" || view.kind === "norepo" || (view.kind === "workflow" ? setup?.workflows : setup?.repos)?.some((entry) => entry.id === view.id) === true, {
+  // "No repo" exists as a view where the sidebar offers it: some workflow may run with no repo.
+  const views = useViewState((view) => view.kind === "all" || (view.kind === "norepo" ? setup?.workflows.some((workflow) => workflow.start.repoOptional === true) === true : (view.kind === "workflow" ? setup?.workflows : setup?.repos)?.some((entry) => entry.id === view.id) === true), {
     view: initial.lastView,
     filter: initial.lastFilter,
     collapsed: initial.collapsedSections,

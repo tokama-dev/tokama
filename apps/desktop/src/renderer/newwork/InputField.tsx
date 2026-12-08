@@ -51,7 +51,7 @@ export function InputField({ input, value, onChange, tried, onTouched }: InputFi
           <span id={labelId} className="np-fl">
             {words}
           </span>
-          {(input.options?.length ?? 0) <= MAX_SEGMENTS ? (
+          {options.length <= MAX_SEGMENTS ? (
             <Segmented options={options} value={value} onChange={(next) => (onTouched(), onChange(next))} labelledBy={labelId} />
           ) : (
             <Picker

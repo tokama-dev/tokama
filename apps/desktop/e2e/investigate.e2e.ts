@@ -14,7 +14,7 @@ flow("Investigate incident: inputs and no repo in New work, and the item shows a
 
   // The question, the workflow's inputs in its order, then the repo row.
   await page.locator(".np-what-label", { hasText: "What happened?" }).waitFor();
-  expect(await page.locator(".np-input .np-fl").allTextContents()).toEqual(["Environment · required", "Ticket id · optional", "Alert · optional"]);
+  expect(await page.locator(".np-input .np-fl").allTextContents()).toEqual(["Environment · required", "Ticket id · optional"]);
   expect(await page.locator(".np-row").nth(1).innerText()).toContain("No repo needed");
   await page.getByRole("button", { name: "Add a repo to read…" }).waitFor();
   await page.locator(".np-trigger", { hasText: "Repos" }).waitFor({ state: "detached" });

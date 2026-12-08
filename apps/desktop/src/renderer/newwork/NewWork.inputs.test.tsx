@@ -217,6 +217,36 @@ describe("the inputs of the workflow", () => {
     expect((field("Ticket id").querySelector("input") as HTMLInputElement).value).toBe("");
   });
 
+  it("keeps what was typed when the workflow already shown is picked again", async () => {
+    await mount(setupWith());
+    await click(segment("staging"));
+    await type(field("Ticket id").querySelector("input"), "NW-1");
+    await pickWorkflow("Investigate incident");
+    expect(segment("staging").getAttribute("aria-checked")).toBe("true");
+    expect((field("Ticket id").querySelector("input") as HTMLInputElement).value).toBe("NW-1");
+  });
+
+  it("counts 'none' within the four segments: an optional choice of four options is a dropdown", async () => {
+    const four = { ...refine, inputs: [{ id: "team", label: "Team", type: "choice", options: ["core", "web", "mobile", "data"], required: false }] };
+    await mount(setupWith({ workflows: [four, ...sample.workflows] }), { workflowId: four.id });
+    expect(field("Team").querySelector('[role="radiogroup"]')).toBeNull();
+    expect(trigger("Team")).toBeDefined();
+    // The same four options, required, need no "none" and stay segments.
+    const required = { ...four, inputs: [{ ...four.inputs[0]!, required: true }] };
+    act(() => root.unmount());
+    root = createRoot(container);
+    await mount(setupWith({ workflows: [required, ...sample.workflows] }), { workflowId: four.id });
+    expect($$('[role="radio"]')).toHaveLength(4);
+  });
+
+  it("counts a click on the grey Start as a try, so the words show beside the field", async () => {
+    const { command } = await mount(setupWith());
+    expect($(".np-input-said")).toBeNull();
+    await click($(".np-start-wrap"));
+    expect(field("Environment").querySelector(".np-input-said")?.textContent).toBe("✕ Environment is required.");
+    expect(command).not.toHaveBeenCalled();
+  });
+
   it("shows the engine's refusal as text when it refuses anyway", async () => {
     const { command } = await mount(setupWith(), { commandReply: { ok: false, error: { code: "invalid_request", message: 'The input "Ticket id" is longer than 200 characters.' } } });
     await click(segment("prod"));
@@ -261,6 +291,44 @@ describe("the Repo row", () => {
     await click(segment("prod"));
     await click(start());
     expect(command).toHaveBeenCalledWith(expect.objectContaining({ repoIds: ["orders-api"], inputs: { environment: "prod" } }));
+  });
+
+  it("does not send picks the Repo row does not show: Also read kept from Review code, then Investigate incident with no repo", async () => {
+    const { command } = await mount(setupWith(), { workflowId: "builtin/review-only", repoId: "orders-api" });
+    await click(trigger("Also read"));
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("checkout-web")));
+    await act(async () => void document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    expect(trigger("Also read")?.textContent).toBe("Also readcheckout-web▾");
+    // Clear the main repo, then switch to a workflow that may run with none.
+    await click(trigger("Repos"));
+    await click($$('[role="option"]').find((el) => el.textContent?.replace(/^✓/, "") === "orders-api"));
+    await act(async () => void document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    await pickWorkflow("Investigate incident");
+    expect($$(".np-row")[1]?.textContent).toBe("RepoNo repo neededAdd a repo to read…");
+    await click(segment("prod"));
+    await click(start());
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: investigate.id, repoIds: [], text: ALERT, inputs: { environment: "prod" } });
+  });
+
+  it("does not send Also read picks without a main repo, after 'Add a repo to read…'", async () => {
+    const { command } = await mount(setupWith());
+    await click($$("button").find((el) => el.textContent === "Add a repo to read…"));
+    await click(trigger("Also read"));
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("checkout-web")));
+    await act(async () => void document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    await click(segment("prod"));
+    await click(start());
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: investigate.id, repoIds: [], text: ALERT, inputs: { environment: "prod" } });
+  });
+
+  it("sends Also read picks with a main repo", async () => {
+    const { command } = await mount(setupWith(), { repoId: "orders-api" });
+    await click(trigger("Also read"));
+    await click($$('[role="option"]').find((el) => el.textContent?.includes("checkout-web")));
+    await act(async () => void document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    await click(segment("prod"));
+    await click(start());
+    expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: investigate.id, repoIds: ["orders-api"], readRepoIds: ["checkout-web"], text: ALERT, inputs: { environment: "prod" } });
   });
 
   it("shows the picker at once when the open list's repo is chosen for a workflow that may read one", async () => {

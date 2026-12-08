@@ -319,6 +319,11 @@
   justify-content: flex-start;
 }
 
+/* A grey Start lets the click through to its wrapper, which counts it as a try. */
+.np-start[disabled] {
+  pointer-events: none;
+}
+
 .np-reason {
   margin-left: auto;
   color: var(--muted);
