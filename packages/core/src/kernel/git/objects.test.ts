@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import type { TreeChange } from "./git.js";
-import { BatchOutputError, forgedObjects, planObjects, readObjects, sentinel, type ObjectReading, type ObjectRequest } from "./objects.js";
+import { BatchOutputError, commitParents, forgedObjects, planMerge, planObjects, readObjects, sentinel, type ObjectReading, type ObjectRequest } from "./objects.js";
 
 const idOf = (type: string, content: string | Buffer, algorithm: "sha1" | "sha256" = "sha1") => {
   const body = Buffer.from(content);
@@ -290,7 +290,7 @@ describe("forgedObjects", () => {
     ...(content !== undefined && { content: Buffer.from(content) }),
   });
   const baseTree = "2".repeat(40);
-  const head = [reading("c", "ok", { kind: "commit", path: "(base commit)" }, commitText(baseTree)), reading("t", "ok", { kind: "tree", path: "(base tree)" }, undefined, baseTree)];
+  const head = [reading("c", "ok", { kind: "commit", path: "(base commit)" }, commitText(baseTree)), reading("t", "ok", { kind: "tree", path: "(base tree)", treeOf: 0 }, undefined, baseTree)];
 
   it("passes a clean change, also with a missing attributes file", () => {
     expect(forgedObjects([...head, reading("f", "ok"), reading("x", "missing", { optional: true })])).toEqual([]);
@@ -309,9 +309,68 @@ describe("forgedObjects", () => {
   });
 
   it("names the base tree by the tree line of the commit when git would not read it, and does not name it when the commit itself is forged", () => {
-    const unread = [head[0]!, reading("t", "missing", { kind: "tree", path: "(base tree)" })];
+    const unread = [head[0]!, reading("t", "missing", { kind: "tree", path: "(base tree)", treeOf: 0 })];
     expect(forgedObjects(unread)).toEqual([{ kind: "tree", id: baseTree, path: "(base tree)", why: "mismatch" }]);
     const forgedCommit = [reading("c", "mismatch", { kind: "commit", path: "(base commit)" }, commitText(baseTree)), unread[1]!];
     expect(forgedObjects(forgedCommit)).toEqual([{ kind: "commit", id: "1".repeat(40), path: "(base commit)", why: "mismatch" }]);
+  });
+
+  it("holds the tree of each commit of a merge to that commit's own tree line", () => {
+    const ours = [reading("o", "ok", { kind: "commit", path: "(new commit)" }, commitText("3".repeat(40)), "7".repeat(40)), reading("ot", "ok", { kind: "tree", path: "(new tree)", treeOf: 2 }, undefined, "3".repeat(40))];
+    expect(forgedObjects([...head, ...ours])).toEqual([]);
+    expect(forgedObjects([...head, ours[0]!, { ...ours[1]!, id: "4".repeat(40) }])).toEqual([{ kind: "tree", id: "3".repeat(40), path: "(new tree)", why: "mismatch" }]);
+  });
+});
+
+describe("planMerge", () => {
+  const base = "c".repeat(40);
+  const ours = "d".repeat(40);
+  const theirs = "e".repeat(40);
+
+  it("asks for the three commits and their trees, then what each diff reads, each id once, with the trees tied to their commits", () => {
+    const plan = planMerge(base, ours, theirs, [change("a.ts", { oldBlob: "1".repeat(40), newBlob: "2".repeat(40) })], [change("a.ts", { oldBlob: "1".repeat(40), newBlob: "3".repeat(40) }), change("b.ts", { oldBlob: "4".repeat(40), newBlob: "5".repeat(40) })], "n");
+    expect(plan.requests.map((r) => [r.kind, r.name])).toEqual([
+      ["commit", base],
+      ["tree", `${base}^{tree}`],
+      ["commit", ours],
+      ["tree", `${ours}^{tree}`],
+      ["blob", "1".repeat(40)],
+      ["blob", "2".repeat(40)],
+      ["blob", `${base}:.gitattributes`],
+      ["commit", theirs],
+      ["tree", `${theirs}^{tree}`],
+      ["blob", "3".repeat(40)],
+      ["blob", "4".repeat(40)],
+      ["blob", "5".repeat(40)],
+    ]);
+    expect(plan.requests.flatMap((r, at) => (r.treeOf === undefined ? [] : [[at, r.treeOf]]))).toEqual([[1, 0], [3, 2], [8, 7]]);
+    expect(plan.requests.filter((r) => r.kind === "commit").every((r) => r.id === r.name && r.keep === true)).toBe(true);
+    expect(plan.stdin).toBe(plan.requests.map((r, at) => `${r.name}\0${sentinel("n", at)}\0`).join(""));
+  });
+
+  it("ties a folder's attributes request to the position of its tree, also when the other diff asked for the tree first", () => {
+    const folder = (id: string) => change("d", { oldMode: "040000", newMode: "040000", oldBlob: id, newBlob: "9".repeat(40) });
+    const plan = planMerge(base, ours, theirs, [], [folder("1".repeat(40))], "n");
+    const at = plan.requests.findIndex((r) => r.id === "1".repeat(40));
+    expect(plan.requests[at]).toMatchObject({ kind: "tree", keep: "all" });
+    expect(plan.requests.find((r) => r.name === `${"1".repeat(40)}:.gitattributes`)).toMatchObject({ attributesIn: at });
+  });
+});
+
+describe("commitParents", () => {
+  const commitReading = (text: string, state: ObjectReading["state"] = "ok"): ObjectReading => ({ request: { name: "c", kind: "commit", path: "(new commit)", keep: true }, state, id: "1".repeat(40), content: Buffer.from(text) });
+  const tree = `tree ${"2".repeat(40)}\n`;
+
+  it("lists the parent lines at the head of the commit, in order, and stops at the first other line", () => {
+    expect(commitParents(commitReading(`${tree}parent ${"3".repeat(40)}\nauthor a <a@x> 1 +0000\n\nparent ${"4".repeat(40)}\n`))).toEqual(["3".repeat(40)]);
+    expect(commitParents(commitReading(`${tree}parent ${"3".repeat(40)}\nparent ${"4".repeat(40)}\nauthor a\n`))).toEqual(["3".repeat(40), "4".repeat(40)]);
+    expect(commitParents(commitReading(`${tree}author a\n`))).toEqual([]);
+    expect(commitParents(commitReading(`tree ${"2".repeat(64)}\nparent ${"3".repeat(64)}\nauthor a\n`))).toEqual(["3".repeat(64)]);
+  });
+
+  it("has no answer for a reading that did not hash to its id, or is not a commit", () => {
+    expect(commitParents(commitReading(`${tree}parent ${"3".repeat(40)}\n`, "mismatch"))).toBeUndefined();
+    expect(commitParents(undefined)).toBeUndefined();
+    expect(commitParents({ ...commitReading(`${tree}parent ${"3".repeat(40)}\n`), request: { name: "b", kind: "blob", path: "x" } })).toBeUndefined();
   });
 });

@@ -31,6 +31,8 @@ export interface ObjectRequest {
    * The reply must be the blob that the verified tree bytes name for `.gitattributes`, or nothing when they name none.
    */
   readonly attributesIn?: number;
+  /** A tree asked as `<commit>^{tree}`: the position of the request for that commit. The tree must be the one on the verified commit's `tree` line. */
+  readonly treeOf?: number;
 }
 
 export type ObjectState = "ok" | "mismatch" | "missing";
@@ -282,22 +284,39 @@ export interface ObjectPlan {
 
 const kindOf = (mode: string): ObjectKind | undefined => (mode === TREE_MODE ? "tree" : mode === SUBMODULE_MODE || /^0+$/.test(mode) ? undefined : "blob");
 
+/** What the diffs of one plan share: the requests so far, the ids and `.gitattributes` asked, and where the base tree is (-1: not asked yet). */
+interface PlanState {
+  readonly requests: ObjectRequest[];
+  readonly asked: Set<string>;
+  readonly attributes: Set<string>;
+  baseTreeAt: number;
+}
+
+const newPlan = (): PlanState => ({ requests: [], asked: new Set(), attributes: new Set(), baseTreeAt: -1 });
+
+// A revision that is not a full id (a test, a ref) has no id to expect; the plan is only ever given ids by the run loop.
+const expected = (id: string): { id?: string } => (FULL_ID.test(id) ? { id } : {});
+
 /**
- * The objects to check for the diff `base` to `tree`, from the entries of `diff-tree -r -t`
- * (trees included): the base commit and both root trees; every tree and blob on either side, nested
- * repos and the all-zero id left out; and the base's `.gitattributes` of each folder on the way to a
- * changed path, which the diff reads from the base (such a blob has the same id on both sides, so
- * the entries do not list it). Each id is asked once.
+ * Adds the requests for the diff `base` to `to`, from the entries of `diff-tree -r -t` (trees
+ * included): the base commit and its tree (the first time only); the new side, a tree or a commit
+ * (asked with its tree, which must be the one on the commit's `tree` line); every tree and blob on
+ * either side, nested repos and the all-zero id left out; and the base's `.gitattributes` of each
+ * folder on the way to a changed path, which the diff reads from the base (such a blob has the same
+ * id on both sides, so the entries do not list it). Each id is asked once.
  */
-export function planObjects(base: string, tree: string, entries: readonly TreeChange[], nonce = randomBytes(16).toString("hex")): ObjectPlan {
-  // A revision that is not a full id (a test, a ref) has no id to expect; the plan is only ever given ids by the run loop.
-  const expected = (id: string): { id?: string } => (FULL_ID.test(id) ? { id } : {});
-  const requests: ObjectRequest[] = [
-    { name: base, ...expected(base), kind: "commit", path: "(base commit)", keep: true },
-    { name: `${base}^{tree}`, kind: "tree", path: "(base tree)" },
-    { name: tree, ...expected(tree), kind: "tree", path: "(new tree)" },
-  ];
-  const asked = new Set<string>();
+function addDiff(state: PlanState, base: string, to: { readonly id: string; readonly commit: boolean }, entries: readonly TreeChange[]): void {
+  const { requests, asked, attributes } = state;
+  if (state.baseTreeAt === -1) {
+    requests.push({ name: base, ...expected(base), kind: "commit", path: "(base commit)", keep: true });
+    state.baseTreeAt = requests.push({ name: `${base}^{tree}`, kind: "tree", path: "(base tree)", keep: "all", treeOf: requests.length - 1 }) - 1;
+  }
+  if (to.commit) {
+    requests.push({ name: to.id, ...expected(to.id), kind: "commit", path: "(new commit)", keep: true });
+    requests.push({ name: `${to.id}^{tree}`, kind: "tree", path: "(new tree)", treeOf: requests.length - 1 });
+  } else {
+    requests.push({ name: to.id, ...expected(to.id), kind: "tree", path: "(new tree)" });
+  }
   const add = (id: string | null, mode: string, path: string) => {
     const kind = kindOf(mode);
     if (id === null || kind === undefined || NO_ID.test(id) || asked.has(id)) return;
@@ -314,18 +333,46 @@ export function planObjects(base: string, tree: string, entries: readonly TreeCh
   // The trees that name a `.gitattributes` are read whole, so that the reply for it can be held to the id they name.
   const holders = new Set(folders.values());
   requests.forEach((request, at) => {
-    if (at === 1 || (request.kind === "tree" && request.id !== undefined && holders.has(request.id))) requests[at] = { ...request, keep: "all" };
+    if (request.kind === "tree" && request.id !== undefined && holders.has(request.id)) requests[at] = { ...request, keep: "all" };
   });
-  const attributes = new Set<string>();
   const askAttributes = (name: string, path: string, treeAt: number) => {
     if (attributes.has(name) || treeAt === -1) return;
     attributes.add(name);
     requests.push({ name, kind: "blob", path, optional: true, attributesIn: treeAt });
   };
-  askAttributes(`${base}:.gitattributes`, ".gitattributes", 1);
+  askAttributes(`${base}:.gitattributes`, ".gitattributes", state.baseTreeAt);
   for (const [folder, id] of folders) askAttributes(`${id}:.gitattributes`, `${folder}/.gitattributes`, requests.findIndex((request) => request.name === id && request.kind === "tree"));
-  const stdin = requests.map((request, at) => `${request.name}\0${sentinel(nonce, at)}\0`).join("");
-  return { requests, stdin, nonce };
+}
+
+function planOf({ requests }: PlanState, nonce: string): ObjectPlan {
+  return { requests, stdin: requests.map((request, at) => `${request.name}\0${sentinel(nonce, at)}\0`).join(""), nonce };
+}
+
+/** The objects to check for the diff `base` to `tree`: see `addDiff`. */
+export function planObjects(base: string, tree: string, entries: readonly TreeChange[], nonce = randomBytes(16).toString("hex")): ObjectPlan {
+  const state = newPlan();
+  addDiff(state, base, { id: tree, commit: false }, entries);
+  return planOf(state, nonce);
+}
+
+/** The objects to check for a merge of the commits `ours` and `theirs` on `base`: the three commits and their trees, and what the diffs `base` to `ours` and `base` to `theirs` read. */
+export function planMerge(base: string, ours: string, theirs: string, oursEntries: readonly TreeChange[], theirsEntries: readonly TreeChange[], nonce = randomBytes(16).toString("hex")): ObjectPlan {
+  const state = newPlan();
+  addDiff(state, base, { id: ours, commit: true }, oursEntries);
+  addDiff(state, base, { id: theirs, commit: true }, theirsEntries);
+  return planOf(state, nonce);
+}
+
+/**
+ * The objects a merge wrote, by id, to hash in the folder the commit will read them from. Git does not
+ * write an object that is stored already, so another content stored ahead of time under the id of a
+ * merged file or tree would stay. Only the merged tree is known to be a tree: the others are asked as
+ * blobs, and what git answers is held to the id alone (the kind is for the report).
+ */
+export function planWritten(ids: readonly string[], tree: string, nonce = randomBytes(16).toString("hex")): ObjectPlan {
+  const state = newPlan();
+  for (const id of ids) state.requests.push({ name: id, id, kind: id === tree ? "tree" : "blob", path: id === tree ? "(merged tree)" : "(merged object)" });
+  return planOf(state, nonce);
 }
 
 /** The id the bytes of a tree name for `.gitattributes` (a name is held to its exact text), or undefined when they name none. */
@@ -357,27 +404,43 @@ function attributesHeld(reading: ObjectReading, tree: ObjectReading | undefined)
 
 /**
  * What is wrong with the readings: an object that does not hash to its id, one that is gone (an
- * optional one may be), and a base commit whose own tree line is not the tree git resolved for it.
+ * optional one may be), and a commit whose own tree line is not the tree git resolved for it.
  */
 export function forgedObjects(readings: readonly ObjectReading[]): ForgedObject[] {
   const forged: ForgedObject[] = [];
-  const [commit, baseTree] = readings;
-  readings.forEach((reading, at) => {
+  readings.forEach((reading) => {
     const { request } = reading;
     if (request.attributesIn !== undefined) {
       const held = attributesHeld(reading, readings[request.attributesIn]);
       if (held !== undefined) forged.push(held);
       return;
     }
-    if (at === 1 || (reading.state === "missing" && request.optional === true)) return;
+    if (request.treeOf !== undefined || (reading.state === "missing" && request.optional === true)) return;
     if (reading.state !== "ok") forged.push({ kind: request.kind, id: reading.id ?? request.id ?? request.name, path: request.path, why: reading.state });
   });
-  // The base tree is the one the verified commit names on its tree line. A forged commit is reported as itself, not twice.
-  if (commit?.state === "ok" && baseTree !== undefined) {
+  // The tree of a commit is the one the verified commit names on its tree line. A forged commit is reported as itself, not twice.
+  for (const tree of readings) {
+    const commit = tree.request.treeOf === undefined ? undefined : readings[tree.request.treeOf];
+    if (commit?.state !== "ok") continue;
     const line = /^tree ([0-9a-f]{40}|[0-9a-f]{64})\n/.exec(commit.content?.toString("latin1") ?? "")?.[1];
     // Git does not peel a commit to a tree whose content fails its hash: it answers "missing", and a tree that is gone reads the same.
     // A graft or a commit-graph file can make `^{tree}` name another tree: that does not equal the tree line either.
-    if (baseTree.state !== "ok" || baseTree.id !== line) forged.push({ kind: "tree", id: line ?? baseTree.id ?? "", path: baseTree.request.path, why: "mismatch" });
+    if (tree.state !== "ok" || tree.id !== line) forged.push({ kind: "tree", id: line ?? tree.id ?? "", path: tree.request.path, why: "mismatch" });
   }
   return forged;
+}
+
+/**
+ * The parents named on the `parent` lines of a commit that hashed to its id; undefined for any other reading.
+ * Only the first `KEPT_BYTES` of the commit are kept: room for the tree line and two parent lines of either id length.
+ */
+export function commitParents(reading: ObjectReading | undefined): string[] | undefined {
+  if (reading?.state !== "ok" || reading.request.kind !== "commit" || reading.content === undefined) return undefined;
+  const parents: string[] = [];
+  for (const line of reading.content.toString("latin1").split("\n").slice(1)) {
+    const parent = /^parent ([0-9a-f]{40}|[0-9a-f]{64})$/.exec(line)?.[1];
+    if (parent === undefined) break;
+    parents.push(parent);
+  }
+  return parents;
 }

@@ -4,6 +4,10 @@
 //   conflicts. The merge is made in the object store (`merge-tree`, `commit-tree`) and the
 //   checkout only moves forward to it, so a refusal leaves the checkout as it was. Nothing is
 //   stashed or switched. Then the worktree and branch are removed.
+//   A merge that is not a fast-forward is made twice, on the commit the item started from: once
+//   from objects that were hashed to their ids and once from the repo's own folder, and the merge
+//   commit is made only when both give the same clean tree (see `Git.mergeTreeChecked`). Git
+//   does not check an object against its id, so a forged object could otherwise drop a change.
 // - `pushItem` pushes the commit to the item branch on origin, only while origin points where it
 //   did when the worktree was made.
 // Each can run again after a crash: a commit already in the base branch is merged, a branch
@@ -35,6 +39,8 @@ export interface MergeResult {
   readonly detail?: string;
 }
 
+/** The text of a merge refused because what the merge reads is not what the object ids say. */
+const TAMPERED = "The objects behind the merge do not match their ids, so the merge may not be the one the two branches make. Run git fsck in the repo to list them; Tokama does not repair them.";
 const SUBJECT_MAX = 100;
 const LISTED = 5;
 
@@ -84,16 +90,32 @@ export async function mergeItem(
     return refuse("dirty_checkout", `Your checkout has uncommitted changes (${list(changed)}). Commit them or set them aside yourself, then merge again. Tokama never stashes or overwrites them.`);
   }
 
-  const fastForward = await git.isAncestor(repo.path, baseTip.value, item.commit);
-  if (!fastForward.ok) return fail(`Cannot compare ${base} with the item's commit: ${fastForward.error.message}`);
+  // A fast-forward only when the base branch is still at the commit the item started from: the item's commit has that one
+  // parent (its bytes were hashed), so no walk through parent lines is needed, and such a walk reads commits nothing hashed.
   let target = item.commit;
-  if (!fastForward.value) {
-    const tree = await git.mergeTree(repo.path, baseTip.value, item.commit);
-    if (!tree.ok) return fail(`Cannot merge in the object store: ${tree.error.message}`);
-    if (!tree.value.clean) {
-      return refuse("conflict", `The branch conflicts with ${base} in ${list(tree.value.conflicts)}. Tokama merges only without conflicts: merge it yourself, or open a pull request.`);
+  if (baseTip.value !== worktree.baseCommit) {
+    if (worktree.baseCommit === "") return fail(`The item has no recorded base commit, so Tokama cannot check a merge of a ${base} that moved on. Merge it yourself, or open a pull request.`);
+    // A base branch that was reset or rewritten no longer holds the commit the item started from: the merge would not be the one git makes.
+    const holds = await git.isAncestor(repo.path, worktree.baseCommit, baseTip.value);
+    if (!holds.ok) return fail(`Cannot compare ${base} with the commit the item started from: ${holds.error.message}`);
+    if (!holds.value) return fail(`The branch ${base} no longer holds the commit the item started from (${short(worktree.baseCommit)}): it was reset or rewritten. Merge it yourself, or open a pull request.`);
+    const checked = await git.mergeTreeChecked(repo.path, worktree.baseCommit, baseTip.value, item.commit);
+    if (!checked.ok) return fail(`Cannot merge in the object store: ${checked.error.message}`);
+    const result = checked.value;
+    switch (result.kind) {
+      case "unsupported":
+        return fail(`Your git is older than 2.40, which Tokama needs to check a merge of a ${base} that moved on. Merge it yourself, or open a pull request.`);
+      case "other-parent":
+        return fail(`The item's commit ${short(item.commit)} is not made on the commit the item started from (${short(worktree.baseCommit)}), so Tokama does not merge it. Merge it yourself, or open a pull request.`);
+      case "forged":
+      case "differs":
+        return fail(`${TAMPERED} Nothing was merged.${result.kind === "forged" ? ` Objects: ${list(result.forged.map((object) => `${object.kind} ${short(object.id)} ${object.path}`))}.` : ""}`);
+      case "conflict":
+        return refuse("conflict", `The branch conflicts with ${base} in ${list(result.conflicts)}. Tokama merges only without conflicts: merge it yourself, or open a pull request.`);
+      case "merged":
+        break;
     }
-    const commit = await git.commitTree(repo.path, tree.value.tree, [baseTip.value, item.commit], mergeMessage(item.id, worktree.branch, item.title));
+    const commit = await git.commitTree(repo.path, result.tree, [baseTip.value, item.commit], mergeMessage(item.id, worktree.branch, item.title));
     if (!commit.ok) return fail(`Cannot make the merge commit: ${commit.error.message}`);
     target = commit.value;
   }

@@ -3,9 +3,10 @@
 // restart while an action runs. No real remote or pull request is ever touched: origin names a
 // GitHub URL that the repo's own `insteadOf` sends to the bare repo, and gh is a shell script.
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname as dirnameOf, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../kernel/clock/index.js";
 import { createGit, type Git } from "../../kernel/git/index.js";
@@ -14,7 +15,7 @@ import { WorkflowRecordSchema, type FinishAction, type HostId, type ItemEventBod
 import type { RemovedRepo, Repo } from "../config/index.js";
 import { protectedSet, sharedGitSettings } from "../integrity/index.js";
 import { ItemStore } from "../items/index.js";
-import { commitItem, createWorktree, originPushUrl, pushItem, stageItem, worktreePath } from "../worktrees/index.js";
+import { commitItem, createWorktree, mergeItem, originPushUrl, pushItem, stageItem, worktreePath } from "../worktrees/index.js";
 import { createFinisher, type FinishDeps } from "./finish.js";
 import { digestOf, steeringEntries, type SteeringEntry } from "./protect.js";
 
@@ -610,6 +611,287 @@ describe("Merge", () => {
     const running = store.create({ workflow: WORKFLOW, title: "Still running", text: "x", repoIds: [repo.id] });
     if (!running.ok) throw new Error(running.error.message);
     expect(finisher().start(running.value.id, "discard")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+  });
+});
+
+// An agent that can write the shared `.git` stores the item's base content under the id of a blob the engineer
+// committed on the base branch while the item ran. Git does not check an object against its id, so a plain
+// three-way merge takes the item's version and the engineer's line is gone, with no conflict.
+describe("Merge: objects that do not match their ids", () => {
+  const AUTH_BASE = "line1\nline2\ncheck(token)\nline4\nline5\nline6\nline7\nline8\n";
+  const AUTH_MAIN = "line1\nline2\ncheck(token)\nverifySignature(token)\nline4\nline5\nline6\nline7\nline8\n";
+  const AUTH_ITEM = AUTH_BASE.replace("line8", "line8 // tidy");
+  const objectFile = (id: string) => join(repo.path, ".git", "objects", id.slice(0, 2), id.slice(2));
+
+  /** Puts other content at the path of the loose object `id`, as a process that can write `.git` does. */
+  function forge(id: string, content: string, type = "blob"): void {
+    const body = Buffer.from(content);
+    rmSync(objectFile(id), { force: true });
+    mkdirSync(join(objectFile(id), ".."), { recursive: true });
+    writeFileSync(objectFile(id), deflateSync(Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body])));
+  }
+
+  /** A done item that changed `src/auth.ts`, and a base branch that changed the same file after the item started. */
+  async function movedBase(): Promise<{ item: StoredItem; seed: string; mainBlob: string; main: string }> {
+    const seed = await plain(repo.path, "rev-parse", "main");
+    mkdirSync(join(repo.path, "src"));
+    writeFileSync(join(repo.path, "src", "auth.ts"), AUTH_BASE);
+    writeFileSync(join(repo.path, "src", "other.txt"), "other\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "auth");
+    const item = await doneItem({ "src/auth.ts": AUTH_ITEM });
+    writeFileSync(join(repo.path, "src", "auth.ts"), AUTH_MAIN);
+    await plain(repo.path, "commit", "-q", "-am", "verify the signature");
+    return { item, seed, mainBlob: await plain(repo.path, "rev-parse", "main:src/auth.ts"), main: await plain(repo.path, "rev-parse", "main") };
+  }
+
+  /** What a refused merge leaves: the base branch, the checkout and the item's worktree and branch are as they were. */
+  async function expectUntouched(item: StoredItem, main: string) {
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+    expect(readFileSync(join(repo.path, "src", "auth.ts"), "utf8")).toBe(AUTH_MAIN);
+    expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+    expect(existsSync(wtPath(item))).toBe(true);
+    expect(await branchExists(item.worktrees[0]!.branch)).toBe(true);
+  }
+
+  const TAMPERED = /^The objects behind the merge do not match their ids, so the merge may not be the one the two branches make\. Run git fsck in the repo to list them; Tokama does not repair them\. Nothing was merged\./;
+
+  it("refuses the base branch's blob that holds the item's base content, and nothing moves or is deleted", SLOW, async () => {
+    const { item, mainBlob, main } = await movedBase();
+    forge(mainBlob, AUTH_BASE);
+    const forged = readFileSync(objectFile(mainBlob));
+    // The control: a merge that reads the object folder as it is takes the item's side and drops the engineer's line, with no conflict.
+    const control = await git.mergeTree(repo.path, main, commitOf(item));
+    expect(control).toMatchObject({ ok: true, value: { clean: true } });
+    if (!control.ok || !control.value.clean) throw new Error("expected a clean merge");
+    expect(await plain(repo.path, "cat-file", "blob", `${control.value.tree}:src/auth.ts`)).toBe(AUTH_ITEM.trimEnd());
+
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(TAMPERED);
+    expect(done.finish?.failed?.detail).toContain(`blob ${mainBlob.slice(0, 7)} src/auth.ts`);
+    expect(done.finish?.merged).toBeUndefined();
+    await expectUntouched(item, main);
+    expect(readFileSync(objectFile(mainBlob))).toEqual(forged);
+  });
+
+  it("refuses an object that the merge writes when another content was stored under its id ahead of time", SLOW, async () => {
+    const { item, main } = await movedBase();
+    // The merged file is known to anyone who reads both commits. Git does not write an object that is stored already.
+    const merged = AUTH_MAIN.replace("line8", "line8 // tidy");
+    const file = join(root, "merged.ts");
+    writeFileSync(file, merged);
+    const mergedBlob = await plain(repo.path, "hash-object", file);
+    forge(mergedBlob, AUTH_ITEM);
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(TAMPERED);
+    expect(done.finish?.merged).toBeUndefined();
+    await expectUntouched(item, main);
+  });
+
+  it("keeps the refusal inside the length a recorded detail may have when the paths are long", SLOW, async () => {
+    const long = `${"n".repeat(200)}/${"m".repeat(200)}/file.txt`;
+    mkdirSync(join(repo.path, dirnameOf(long)), { recursive: true });
+    writeFileSync(join(repo.path, long), "base\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "long path");
+    const item = await doneItem({ [long]: "item\n" });
+    writeFileSync(join(repo.path, "notes.txt"), "two\n");
+    await plain(repo.path, "commit", "-q", "-am", "notes on main");
+    const itemBlob = await plain(repo.path, "rev-parse", `${commitOf(item)}:${long}`);
+    forge(itemBlob, "base\n");
+    const detail = (await run(item, "merge")).finish?.failed?.detail ?? "";
+    expect(detail).toMatch(TAMPERED);
+    expect(detail.length).toBeLessThanOrEqual(500);
+  });
+
+  it("refuses an item side that does not match its ids: the item's blob, and the item's commit", SLOW, async () => {
+    const { item, main } = await movedBase();
+    const itemBlob = await plain(repo.path, "rev-parse", `${commitOf(item)}:src/auth.ts`);
+    forge(itemBlob, AUTH_BASE);
+    expect((await run(item, "merge")).finish?.failed?.detail).toMatch(TAMPERED);
+    await expectUntouched(item, main);
+  });
+
+  it("refuses a commit object that another content was stored under before the item's commit was made", SLOW, async () => {
+    const { item, main } = await movedBase();
+    const commit = commitOf(item);
+    // The same tree and parent, another message: git reads it without a word, and it is not the object its id names.
+    const real = await plain(repo.path, "cat-file", "commit", commit);
+    forge(commit, real.replace(/\n\n[\s\S]*$/, "\n\nsomething else"), "commit");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(TAMPERED);
+    expect(done.finish?.failed?.detail).toContain(`commit ${commit.slice(0, 7)} (new commit)`);
+    await expectUntouched(item, main);
+  });
+
+  it("refuses a forged base commit tip and a forged tree of the base branch", SLOW, async () => {
+    const { item, main } = await movedBase();
+    const tree = await plain(repo.path, "rev-parse", `${main}:src`);
+    forge(tree, "100644 auth.ts\0" + "0".repeat(20), "tree");
+    expect((await run(item, "merge")).finish?.failed?.detail).toMatch(TAMPERED);
+    await expectUntouched(item, main);
+  });
+
+  // The older pack holds a second copy of the engineer's blob with the item's base content; git picks a copy by the order of its
+  // recent lookups, so the check and the merge can read different copies. Every object that could set that order is tried.
+  async function inTwoPacks(hidden: string, forgedId: string, forgedContent: string): Promise<void> {
+    const runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: root } });
+    const pack = async (dir: string, ids: string[]) => {
+      mkdirSync(dir);
+      const result = await runner.run({ command: { argv: ["git", "pack-objects", "-q", join(dir, "pack")] }, cwd: repo.path, env: { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }, stdin: `${ids.join("\n")}\n`, stdout: { onLine: () => undefined }, stderr: { onLine: () => undefined } });
+      if (result.kind !== "finished" || result.exitCode !== 0) throw new Error("pack-objects failed");
+    };
+    const all = (await plain(repo.path, "rev-list", "--objects", "--all")).split("\n").map((line) => line.split(" ")[0]!);
+    const newer = join(root, "pack-newer");
+    const older = join(root, "pack-older");
+    await pack(newer, all.filter((id) => id !== hidden));
+    forge(forgedId, forgedContent);
+    await pack(older, [hidden, forgedId]);
+    for (const id of all) rmSync(objectFile(id), { force: true });
+    const packs = join(repo.path, ".git", "objects", "pack");
+    const old = new Date(Date.now() - 3_600_000);
+    for (const name of readdirSync(older)) {
+      renameSync(join(older, name), join(packs, name));
+      utimesSync(join(packs, name), old, old);
+    }
+    for (const name of readdirSync(newer)) renameSync(join(newer, name), join(packs, name));
+  }
+
+  const TRIGGERS = ["base src tree", "item src tree", "main src tree", "main root tree", "base root tree", "item blob", "other.txt", "base blob"] as const;
+  for (const trigger of TRIGGERS) {
+    it(`refuses the blob stored as a second copy in an older pack (trigger ${trigger}), or merges what is really there`, SLOW, async () => {
+      const { item, seed, mainBlob, main } = await movedBase();
+      const base = item.worktrees[0]!.baseCommit!;
+      const item_ = commitOf(item);
+      const hidden = {
+        "base src tree": await plain(repo.path, "rev-parse", `${base}:src`),
+        "item src tree": await plain(repo.path, "rev-parse", `${item_}:src`),
+        "main src tree": await plain(repo.path, "rev-parse", `${main}:src`),
+        "main root tree": await plain(repo.path, "rev-parse", `${main}^{tree}`),
+        "base root tree": await plain(repo.path, "rev-parse", `${base}^{tree}`),
+        "item blob": await plain(repo.path, "rev-parse", `${item_}:src/auth.ts`),
+        "other.txt": await plain(repo.path, "rev-parse", `${main}:src/other.txt`),
+        "base blob": await plain(repo.path, "rev-parse", `${base}:src/auth.ts`),
+      }[trigger];
+      expect(seed).not.toBe(base);
+      await inTwoPacks(hidden, mainBlob, AUTH_BASE);
+      // Whether git reads the forged copy in a merge that checks nothing.
+      const control = await git.mergeTree(repo.path, main, item_);
+      const lands = control.ok && control.value.clean && !(await plain(repo.path, "cat-file", "blob", `${control.value.tree}:src/auth.ts`)).includes("verifySignature");
+      const done = await run(item, "merge");
+      // With the trigger "base blob" git reads the forged copy in that merge (git 2.54 on the author's machine): then the Finish merge must refuse.
+      if (lands) expect(done.finish?.failed?.detail).toMatch(TAMPERED);
+      if (done.finish?.failed !== undefined) {
+        expect(done.finish.failed.detail).toMatch(TAMPERED);
+        await expectUntouched(item, main);
+      } else {
+        // Both copies were read as the real one: the merge has the engineer's line.
+        expect(await plain(repo.path, "cat-file", "blob", "main:src/auth.ts")).toContain("verifySignature(token)");
+        expect(readFileSync(join(repo.path, "src", "auth.ts"), "utf8")).toContain("verifySignature(token)");
+      }
+    });
+  }
+
+  it("refuses a merge of an item commit whose parent is not the commit the item started from", SLOW, async () => {
+    const { item, seed, main } = await movedBase();
+    // The recorded base is `seed`: the item's commit has another parent.
+    const recorded = item.worktrees[0]!;
+    const worktree = { branch: recorded.branch, folder: recorded.dir, baseCommit: seed };
+    const merged = await mergeItem(git, repo, worktree, { id: item.id, title: item.title, commit: commitOf(item) });
+    expect(merged).toMatchObject({ ok: false, error: { message: expect.stringMatching(/is not made on the commit the item started from.*Merge it yourself, or open a pull request\.$/) } });
+    await expectUntouched(item, main);
+  });
+
+  const REWRITTEN = /^The branch main no longer holds the commit the item started from \(\w{7}\): it was reset or rewritten\. Merge it yourself, or open a pull request\.$/;
+
+  it("refuses a base branch that was reset to before the item's base, then got a new commit", SLOW, async () => {
+    writeFileSync(join(repo.path, "keep.txt"), "keep\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "keep");
+    writeFileSync(join(repo.path, "feature.txt"), "feature\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "B, where the item starts");
+    const item = await doneItem({ "greeting.txt": "hello world\n" });
+    await plain(repo.path, "reset", "-q", "--hard", "HEAD~1");
+    writeFileSync(join(repo.path, "other.txt"), "C\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "C");
+    const main = await plain(repo.path, "rev-parse", "main");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(REWRITTEN);
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+    expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+    expect(existsSync(wtPath(item))).toBe(true);
+  });
+
+  it("refuses a base branch whose last commit, the item's base, was amended", SLOW, async () => {
+    writeFileSync(join(repo.path, "notes.txt"), "a\nb\nsecret=1\nc\nd\n");
+    await plain(repo.path, "commit", "-q", "-am", "B, where the item starts");
+    const item = await doneItem({ "greeting.txt": "hello world\n" });
+    writeFileSync(join(repo.path, "notes.txt"), "a\nb\nc\nd\n");
+    await plain(repo.path, "commit", "-q", "-a", "--amend", "-m", "B amended");
+    const main = await plain(repo.path, "rev-parse", "main");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(REWRITTEN);
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+    expect(readFileSync(join(repo.path, "notes.txt"), "utf8")).toBe("a\nb\nc\nd\n");
+  });
+
+  it("does not choose the fast-forward by a walk through parent lines: a forged parent of the base commit changes nothing", SLOW, async () => {
+    const { item, seed, main } = await movedBase();
+    // The seed commit is the parent of the item's base. It is stored with a parent line that names the base branch's tip and a far future date,
+    // so a walk from the item's commit would find the tip among its ancestors.
+    const real = await plain(repo.path, "cat-file", "commit", seed);
+    forge(seed, real.replace(/^(tree [0-9a-f]+)\n/, `$1\nparent ${main}\n`).replace(/ \d+ ([+-]\d{4})/g, " 4102444800 $1"), "commit");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed).toBeUndefined();
+    expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", "main")).split(" ").slice(1)).toEqual([main, commitOf(item)]);
+    expect(readFileSync(join(repo.path, "src", "auth.ts"), "utf8")).toContain("verifySignature(token)");
+  });
+
+  it("makes the same merge commit as before when both sides changed honestly", SLOW, async () => {
+    const { item, main } = await movedBase();
+    const control = await git.mergeTree(repo.path, main, commitOf(item));
+    if (!control.ok || !control.value.clean) throw new Error("expected a clean merge");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed).toBeUndefined();
+    expect(await plain(repo.path, "rev-parse", "main^{tree}")).toBe(control.value.tree);
+    expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", "main")).split(" ").slice(1)).toEqual([main, commitOf(item)]);
+    expect(readFileSync(join(repo.path, "src", "auth.ts"), "utf8")).toBe(AUTH_MAIN.replace("line8", "line8 // tidy"));
+    expect(done.finish?.worktreeRemoved).toBe(true);
+  });
+
+  it("reports a conflict as before", SLOW, async () => {
+    const item = await doneItem();
+    writeFileSync(join(repo.path, "greeting.txt"), "hi world\n");
+    await plain(repo.path, "commit", "-q", "-am", "conflicting greeting");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed).toMatchObject({ reason: "conflict", detail: expect.stringMatching(/^The branch conflicts with main in greeting\.txt\./) });
+  });
+
+  describe("on a git older than 2.40 (no --merge-base)", () => {
+    function olderGit(): Git {
+      const script = join(root, "git-2.39");
+      // The wrapper puts options before the command, so `--version` is looked for in every argument.
+      writeFileSync(script, '#!/bin/sh\nfor arg in "$@"; do [ "$arg" = "--version" ] && { echo "git version 2.39.0"; exit 0; }; done\nexec git "$@"\n');
+      chmodSync(script, 0o755);
+      return createGit({ runner: createProcessRunner(), gitPath: script });
+    }
+
+    it("refuses a merge that is not a fast-forward and says to merge it yourself; nothing moves", SLOW, async () => {
+      const { item, main } = await movedBase();
+      const done = await run(item, "merge", { git: olderGit() });
+      expect(done.finish?.failed?.detail).toBe("Your git is older than 2.40, which Tokama needs to check a merge of a main that moved on. Merge it yourself, or open a pull request.");
+      expect(done.finish?.failed?.reason).toBeUndefined();
+      await expectUntouched(item, main);
+    });
+
+    it("merges a fast-forward as before", SLOW, async () => {
+      const item = await doneItem();
+      const done = await run(item, "merge", { git: olderGit() });
+      expect(done.finish).toMatchObject({ merged: { commit: commitOf(item) }, worktreeRemoved: true });
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(commitOf(item));
+    });
   });
 });
 
