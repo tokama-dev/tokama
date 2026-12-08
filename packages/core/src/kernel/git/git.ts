@@ -1,5 +1,5 @@
 import { constants, createReadStream } from "node:fs";
-import { copyFile, lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { systemClock, type Clock } from "../clock/index.js";
@@ -8,7 +8,7 @@ import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-fil
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
 import { DIFF_LIMITS } from "../schemas/diff.js";
-import { commitParents, forgedObjects, planMerge, planObjects, readObjects, TREE_MODE, type ForgedObject, type ObjectPlan, type ObjectReading } from "./objects.js";
+import { commitParents, forgedObjects, planMerge, planObjects, planWritten, readObjects, TREE_MODE, type ForgedObject, type ObjectPlan, type ObjectReading } from "./objects.js";
 
 // A repo's config, hooks and attributes may be written by an agent or come from a cloned repo.
 // None of them may make Tokama's own git calls run code. Every call gets these settings:
@@ -416,9 +416,11 @@ export interface Git {
   /**
    * The merge of the commits `ours` and `theirs` on `base`, made twice: in a private object folder
    * that holds only objects whose content was hashed to their ids, and in the repo's own object folder
-   * (see `MergeChecked`). Three git processes before the merges (two `diff-tree`, one `cat-file`), then
-   * the two merges. Nothing is repaired and no ref moves; the merge writes its new trees and blobs
-   * into the object folders only.
+   * (see `MergeChecked`). Three git processes before the merges (two `diff-tree`, one `cat-file`), the
+   * two merges, and one more `cat-file` that hashes, in the repo's own folder, the trees and files the
+   * merge made (git does not write an object that is stored already, so another content stored under
+   * the id of one would stay). Nothing is repaired and no ref moves; the merge writes its new trees
+   * and blobs into the object folders only.
    */
   mergeTreeChecked(repo: string, base: string, ours: string, theirs: string): Promise<GitResult<MergeChecked>>;
   /**
@@ -919,6 +921,16 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     return ok(read.readings);
   };
 
+  /** The ids of the loose objects in an object folder (`ab/cdef…` is the id `abcdef…`). */
+  const looseIds = async (dir: string): Promise<Set<string>> => {
+    const ids = new Set<string>();
+    for (const fanOut of await readdir(dir)) {
+      if (!/^[0-9a-f]{2}$/.test(fanOut)) continue;
+      for (const rest of await readdir(join(dir, fanOut))) if (/^(?:[0-9a-f]{38}|[0-9a-f]{62})$/.test(rest)) ids.add(`${fanOut}${rest}`);
+    }
+    return ids;
+  };
+
   const mergeTree: Git["mergeTree"] = async (repo, ours, theirs, base) => {
     const args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ...(base === undefined ? [] : [`--merge-base=${base}`]), ours, theirs];
     const refused = refuseOption(args, ours, theirs, ...(base === undefined ? [] : [base]));
@@ -1249,12 +1261,22 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
         if (parents?.length !== 1 || parents[0] !== commitOf(base)?.id) return ok({ kind: "other-parent" });
         // The same merge in the private folder (it holds what hashed to its ids and nothing else, so a merge that reads another object fails) and in the repo's own.
         const inner = build(options, { GIT_OBJECT_DIRECTORY: store, GIT_ALTERNATE_OBJECT_DIRECTORIES: "" }, shared);
+        const hashed = await looseIds(store);
         const [verified, real] = await Promise.all([inner.mergeTree(repo, ours, theirs, base), mergeTree(repo, ours, theirs, base)]);
         if (!verified.ok && !real.ok) return real;
         if (!verified.ok || !real.ok) return ok({ kind: "differs" });
-        if (verified.value.clean && real.value.clean) return ok(verified.value.tree === real.value.tree ? { kind: "merged", tree: verified.value.tree } : { kind: "differs" });
         if (!verified.value.clean && !real.value.clean) return ok({ kind: "conflict", conflicts: verified.value.conflicts });
-        return ok({ kind: "differs" });
+        if (!verified.value.clean || !real.value.clean || verified.value.tree !== real.value.tree) return ok({ kind: "differs" });
+        // Git does not write an object that is stored already, so the repo's own folder may hold other content under the id of
+        // a tree or file the merge made. The private folder got the real ones: the objects it gained are hashed in the repo's folder.
+        const written = [...(await looseIds(store))].filter((id) => !hashed.has(id));
+        if (written.length > 0) {
+          const again = await hashObjects(repo, planWritten(written, verified.value.tree));
+          if (!again.ok) return again;
+          const forgedResult = forgedObjects(again.value);
+          if (forgedResult.length > 0) return ok({ kind: "forged", forged: forgedResult });
+        }
+        return ok({ kind: "merged", tree: verified.value.tree });
       } finally {
         await rm(store, { recursive: true, force: true });
       }

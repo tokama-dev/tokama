@@ -363,6 +363,18 @@ export function planMerge(base: string, ours: string, theirs: string, oursEntrie
   return planOf(state, nonce);
 }
 
+/**
+ * The objects a merge wrote, by id, to hash in the folder the commit will read them from. Git does not
+ * write an object that is stored already, so another content stored ahead of time under the id of a
+ * merged file or tree would stay. Only the merged tree is known to be a tree: the others are asked as
+ * blobs, and what git answers is held to the id alone (the kind is for the report).
+ */
+export function planWritten(ids: readonly string[], tree: string, nonce = randomBytes(16).toString("hex")): ObjectPlan {
+  const state = newPlan();
+  for (const id of ids) state.requests.push({ name: id, id, kind: id === tree ? "tree" : "blob", path: id === tree ? "(merged tree)" : "(merged object)" });
+  return planOf(state, nonce);
+}
+
 /** The id the bytes of a tree name for `.gitattributes` (a name is held to its exact text), or undefined when they name none. */
 export function attributesIdIn(tree: Buffer, rawLength: number): string | undefined {
   let pos = 0;

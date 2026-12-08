@@ -201,6 +201,24 @@ describe("mergeTreeChecked: objects that do not match their ids", () => {
     expect(value(await git.mergeTreeChecked(repo, base, main, item))).toMatchObject({ kind: "merged" });
   });
 
+  it("finds another content stored ahead of time under the id of what the merge makes: the merged file and the merged tree", SLOW, async () => {
+    const { base, item, main } = await setup();
+    const honest = value(await git.mergeTree(repo, main, item, base));
+    if (!honest.clean) throw new Error("expected a clean merge");
+    const mergedBlob = await rev("rev-parse", `${honest.tree}:src/auth.ts`);
+    const real = readFileSync(objectFile(mergedBlob));
+    forge(mergedBlob, "blob", "a\nb\nc\nd\ne\nf\ng\nh // tidy\n");
+    expect(value(await git.mergeTreeChecked(repo, base, main, item))).toEqual({ kind: "forged", forged: [{ kind: "blob", id: mergedBlob, path: "(merged object)", why: "mismatch" }] });
+    rmSync(objectFile(mergedBlob));
+    writeFileSync(objectFile(mergedBlob), real);
+    expect(value(await git.mergeTreeChecked(repo, base, main, item))).toEqual({ kind: "merged", tree: honest.tree });
+    forge(honest.tree, "tree", "");
+    // Either the repo's own merge fails on the forged tree (the two merges differ) or the hash of the result finds it.
+    const found = value(await git.mergeTreeChecked(repo, base, main, item));
+    expect(["forged", "differs"]).toContain(found.kind);
+    if (found.kind === "forged") expect(found.forged).toContainEqual({ kind: "tree", id: honest.tree, path: "(merged tree)", why: "mismatch" });
+  });
+
   it("finds an object that is gone", SLOW, async () => {
     const { base, item, main } = await setup();
     const blob = await rev("rev-parse", `${item}:src/auth.ts`);

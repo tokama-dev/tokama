@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname as dirnameOf, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../kernel/clock/index.js";
@@ -672,6 +672,36 @@ describe("Merge: objects that do not match their ids", () => {
     expect(done.finish?.merged).toBeUndefined();
     await expectUntouched(item, main);
     expect(readFileSync(objectFile(mainBlob))).toEqual(forged);
+  });
+
+  it("refuses an object that the merge writes when another content was stored under its id ahead of time", SLOW, async () => {
+    const { item, main } = await movedBase();
+    // The merged file is known to anyone who reads both commits. Git does not write an object that is stored already.
+    const merged = AUTH_MAIN.replace("line8", "line8 // tidy");
+    const file = join(root, "merged.ts");
+    writeFileSync(file, merged);
+    const mergedBlob = await plain(repo.path, "hash-object", file);
+    forge(mergedBlob, AUTH_ITEM);
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(TAMPERED);
+    expect(done.finish?.merged).toBeUndefined();
+    await expectUntouched(item, main);
+  });
+
+  it("keeps the refusal inside the length a recorded detail may have when the paths are long", SLOW, async () => {
+    const long = `${"n".repeat(200)}/${"m".repeat(200)}/file.txt`;
+    mkdirSync(join(repo.path, dirnameOf(long)), { recursive: true });
+    writeFileSync(join(repo.path, long), "base\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "long path");
+    const item = await doneItem({ [long]: "item\n" });
+    writeFileSync(join(repo.path, "notes.txt"), "two\n");
+    await plain(repo.path, "commit", "-q", "-am", "notes on main");
+    const itemBlob = await plain(repo.path, "rev-parse", `${commitOf(item)}:${long}`);
+    forge(itemBlob, "base\n");
+    const detail = (await run(item, "merge")).finish?.failed?.detail ?? "";
+    expect(detail).toMatch(TAMPERED);
+    expect(detail.length).toBeLessThanOrEqual(500);
   });
 
   it("refuses an item side that does not match its ids: the item's blob, and the item's commit", SLOW, async () => {
