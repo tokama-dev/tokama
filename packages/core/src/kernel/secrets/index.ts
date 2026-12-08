@@ -11,6 +11,7 @@ import { unsupportedSecretStore, type SecretStore } from "./store.js";
 export { createKeychainStore, type KeychainStoreOptions } from "./keychain.js";
 export { createSecretServiceStore, type SecretServiceStoreOptions } from "./secret-service.js";
 export { Secret } from "./secret.js";
+export { SECRET_MASK, scrubSecrets } from "./scrub.js";
 export {
   MAX_SECRET_BYTES,
   SECRET_SERVICE,

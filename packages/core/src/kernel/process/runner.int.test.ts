@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { posixTree } from "./posix.js";
 import { manualClock, type Clock } from "../clock/index.js";
-import { createProcessRunner, type RunFinished, type RunResult } from "./runner.js";
+import { createProcessRunner, type ChildInput, type RunFinished, type RunResult } from "./runner.js";
 
 // Process cases ported from ai-pipeline tests/test_claude_call.py (run_claude, run_claude_stream,
 // env allowlist), plus the tree-kill cases the issue asks for. Fixtures are Node scripts run with
@@ -180,6 +180,44 @@ describe("process runner: command and environment", SLOW, () => {
     const script = 'let s = ""; process.stdin.on("data", (c) => (s += c)); process.stdin.on("end", () => console.log(JSON.stringify(s)));';
     finished(await createProcessRunner().run({ command: { argv: node(script) }, cwd: dir, stdin: "a b\nc", stdout: out }));
     expect(out.lines).toEqual([JSON.stringify("a b\nc")]);
+  });
+
+  it("keeps the stdin open for a conversation: each answer can lead to the next write", async () => {
+    const script = 'process.stdin.on("data", (c) => { for (const l of String(c).split("\\n").filter(Boolean)) console.log("echo:" + l); }); process.stdin.on("end", () => console.log("eof"));';
+    const lines: string[] = [];
+    const controller = new AbortController();
+    let input: ChildInput | undefined;
+    const result = await createProcessRunner().run({
+      command: { argv: node(script) },
+      cwd: dir,
+      signal: controller.signal,
+      interactive: (child) => {
+        input = child;
+        child.write("one\n");
+      },
+      stdout: {
+        onLine: (line) => {
+          lines.push(line);
+          if (line === "echo:one") input?.write("two\n");
+          if (line === "echo:two") input?.end();
+        },
+      },
+    });
+    finished(result);
+    expect(lines).toEqual(["echo:one", "echo:two", "eof"]);
+  });
+
+  it("returns false from write once the stdin is closed", async () => {
+    let input: ChildInput | undefined;
+    await createProcessRunner().run({
+      command: { argv: node("process.stdin.resume(); process.stdin.on('end', () => {});") },
+      cwd: dir,
+      interactive: (child) => {
+        input = child;
+        child.end();
+      },
+    });
+    expect(input?.write("late\n")).toBe(false);
   });
 
   it("gives the child an empty stdin by default", async () => {

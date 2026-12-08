@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
-import { type AgentCallRequest, type AgentRuntime, type CommandInput, createGit, createProcessRunner, type ItemRecord, type ProcessTable } from "@tokama/core";
+import { type AgentCallRequest, type AgentRuntime, type CommandInput, createGit, createProcessRunner, type ItemRecord, MAX_INPUT_REPLY_CHARS, MAX_MESSAGE_BYTES, type ProcessTable } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
 import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
@@ -922,6 +922,70 @@ finish: [findings]
     expect(prompt).toMatch(/<<<tokama-data name="inputs.alert" mark="[0-9a-f]{32}"\np95 1.8s on \/orders\ntokama-data-end/);
     expect(prompt).toMatch(/<<<tokama-data name="inputs.ticket" mark="[0-9a-f]{32}"\nNW-1042\ntokama-data-end/);
     expect(prompt).not.toContain("Look at p95");
+  });
+
+  it("returns the inputs of an item from its log after an engine restart, an empty optional one with no value, only the inputs the item's workflow had, and not_found for an unknown item", SLOW, async () => {
+    mkdirSync(join(home, "workflows", "incident"), { recursive: true });
+    writeFileSync(join(home, "workflows", "incident", "workflow.yaml"), incident);
+    const first = await engine(scripted([{ writes: {}, says: "Found.\nHEADLINE: Found." }, { writes: {}, says: "Found.\nHEADLINE: Found." }]));
+    const given = await start(first.client, { workflowId: "personal/incident", repoIds: [], text: "Checkout is slow", inputs: GIVEN });
+    const partial = await start(first.client, { workflowId: "personal/incident", repoIds: [], text: "Checkout is slow", inputs: { environment: "staging", alert: "p95 2s", ticket: "" } });
+    const without = await start(first.client, { workflowId: "builtin/quick-change" });
+    await waitItem(first.client, given, (current) => current.state === "done", "the item to finish");
+    const expected = {
+      ok: true,
+      data: {
+        inputs: [
+          { id: "environment", label: "Environment", type: "choice", value: "prod", chars: 4, truncated: false },
+          { id: "ticket", label: "Ticket id", type: "line", value: "NW-1042", chars: 7, truncated: false },
+          { id: "alert", label: "Alert", type: "text", value: "p95 1.8s on /orders", chars: 19, truncated: false },
+        ],
+      },
+    };
+    const expectedPartial = {
+      ok: true,
+      data: {
+        inputs: [
+          { id: "environment", label: "Environment", type: "choice", value: "staging", chars: 7, truncated: false },
+          { id: "ticket", label: "Ticket id", type: "line", truncated: false },
+          { id: "alert", label: "Alert", type: "text", value: "p95 2s", chars: 6, truncated: false },
+        ],
+      },
+    };
+    expect(await first.client.query({ type: "item_inputs", itemId: partial })).toEqual(expectedPartial);
+    expect(await first.client.query({ type: "item_inputs", itemId: given })).toEqual(expected);
+    // The values are not on the item record, which travels in every list and update.
+    expect(JSON.stringify(await item(first.client, given))).not.toContain("p95 1.8s");
+    await first.stop();
+
+    // An input added to the workflow after Start is not on the old items: they keep the workflow they started with.
+    writeFileSync(join(home, "workflows", "incident", "workflow.yaml"), incident.replace("  alert:", "  region: { label: Region, type: line }\n  alert:"));
+    const second = await engine(scripted([]), first.dir);
+    const setup = await second.client.query({ type: "setup" });
+    if (!setup.ok) throw new Error(setup.error.message);
+    expect(setup.data.workflows.find((workflow) => workflow.id === "personal/incident")?.inputs?.map((input) => input.id)).toEqual(["environment", "ticket", "region", "alert"]);
+    expect(await second.client.query({ type: "item_inputs", itemId: given })).toEqual(expected);
+    expect(await second.client.query({ type: "item_inputs", itemId: partial })).toEqual(expectedPartial);
+    expect(await second.client.query({ type: "item_inputs", itemId: without })).toEqual({ ok: true, data: { inputs: [] } });
+    expect(await second.client.query({ type: "item_inputs", itemId: "item_00000000-0000-4000-8000-000000000000" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+
+  it("answers within the reply limit for ten large values, and marks the ones it cut", SLOW, async () => {
+    const names = Array.from({ length: 10 }, (_, i) => `v${i}`);
+    mkdirSync(join(home, "workflows", "many"), { recursive: true });
+    writeFileSync(
+      join(home, "workflows", "many", "workflow.yaml"),
+      `format: 1\nname: Many\ninputs:\n${names.map((name) => `  ${name}: { label: ${name.toUpperCase()}, type: text }`).join("\n")}\nstart:\n  needs: [text]\nsteps:\n  - id: look\n    name: Look\n    agent: analyst\n    instructions: Look.\n    done_when: agent finishes\n    data: results\nfinish: [findings]\n`,
+    );
+    const { client } = await engine(scripted([{ writes: {}, says: "Found.\nHEADLINE: Found." }]));
+    // Quotes and line breaks double in JSON: the start command is near its own limit, the reply must stay under it.
+    const big = (name: string) => `${name} "quoted"\n`.repeat(Math.ceil(40_000 / (name.length + 10)));
+    const itemId = await start(client, { workflowId: "personal/many", repoIds: [], text: "Look", inputs: Object.fromEntries(names.map((name) => [name, big(name)])) });
+    const reply = await client.query({ type: "item_inputs", itemId });
+    if (!reply.ok) throw new Error(reply.error.message);
+    expect(reply.data.inputs.map((input) => input.id)).toEqual(names);
+    expect(reply.data.inputs.every((input) => input.truncated && input.value?.length === MAX_INPUT_REPLY_CHARS && input.value.endsWith("…") && input.chars! > MAX_INPUT_REPLY_CHARS)).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThan(MAX_MESSAGE_BYTES);
   });
 
   it("refuses a bad start with the input's label, also for a value that is over its cap, and runs no agent", SLOW, async () => {

@@ -6,6 +6,10 @@ import { join } from "node:path";
 import {
   cutText,
   displayPath,
+  formatConnectionsProblem,
+  loadConnections,
+  summariesOf,
+  type ConnectionSummary,
   type Agent,
   type AgentId,
   type AgentLocation,
@@ -43,6 +47,8 @@ export type ConfigProblem = Health["config"][number];
 
 export interface Config {
   readonly repos: readonly Repo[];
+  /** The connections of connections.yaml, as `setup` lists them. */
+  readonly connections: readonly ConnectionSummary[];
   /** Personal and built-in agents: the ones built-in workflows are checked against. */
   readonly homeAgents: LoadedAgents;
   /** Per repo: personal, the repo's shared and built-in agents. */
@@ -65,6 +71,10 @@ export async function loadConfig(tokamaHome: string): Promise<Config> {
   const loaded = await loadRepos({ tokamaHome });
   if (!loaded.ok) for (const problem of loaded.error.problems) report(problem.file, formatProblem(problem));
   const repos = loaded.ok ? loaded.value : [];
+  // A connections.yaml with problems lists no connection; the workflows that name one then refuse to start, and the file is reported here.
+  const stored = await loadConnections(tokamaHome);
+  if (!stored.ok) for (const problem of stored.error) report(problem.file, formatConnectionsProblem(problem));
+  const connections = stored.ok ? summariesOf(stored.value.entries) : [];
 
   const homeAgents = await loadAgents({ tokamaHome });
   for (const problem of homeAgents.problems) report(problem.file, formatProblem(problem));
@@ -92,7 +102,7 @@ export async function loadConfig(tokamaHome: string): Promise<Config> {
     const file = load.origin === "builtin" ? load.file : `${load.origin}/${load.file}`;
     report(file, load.problems.map((p) => `line ${p.line}: ${p.message}`).join(" "));
   }
-  return { repos, homeAgents, repoAgents, workflows, problems };
+  return { repos, connections, homeAgents, repoAgents, workflows, problems };
 }
 
 /**
@@ -159,10 +169,14 @@ export function toolProblems(workflow: WorkflowRecord, agents: LoadedAgents, cli
 }
 
 /** Why the workflow cannot start at all in this version, or undefined. */
-export function startProblem(workflow: WorkflowRecord): string | undefined {
+export function startProblem(workflow: WorkflowRecord, connections: readonly { readonly id: string }[]): string | undefined {
   if (workflow.start.askBeforeCloud) {
     return `${workflow.name} asks before each cloud step, and Tokama cannot ask yet. Turn ask_before_cloud off in the workflow to run it.`;
   }
+  // A connection this computer does not have is a refusal to start, not a broken file: the file is right, and the setup differs.
+  const named = [...workflow.uses.connections, ...workflow.steps.flatMap((step) => step.connections)].map((use) => use.connectionId as string);
+  const missing = named.find((id) => !connections.some((connection) => connection.id === id));
+  if (missing !== undefined) return `${workflow.name} uses the connection '${missing}', which is not set up on this computer.`;
   return undefined;
 }
 
@@ -211,8 +225,8 @@ export function roleLine(role: string): string | undefined {
 }
 
 /** `warnings` are the workflow load's own (a line note, the last-checks note); the problems found against this machine's agents are added here. */
-export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, warnings: readonly string[], clis: readonly CliHealth[]): WorkflowSummary {
-  const start = startProblem(workflow);
+export function workflowSummary(workflow: WorkflowRecord, agents: LoadedAgents, warnings: readonly string[], clis: readonly CliHealth[], connections: readonly { readonly id: string }[] = []): WorkflowSummary {
+  const start = startProblem(workflow, connections);
   return {
     id: workflow.ref,
     name: workflow.name,
@@ -251,11 +265,11 @@ export function toSetup(config: Config, health: Health): Setup {
   const workflows = config.workflows.flatMap((load) => {
     if (!load.ok) return [];
     const { workflow, warnings } = load;
-    return [workflowSummary(workflow, agentsFor(config, workflow), warnings, health.clis)];
+    return [workflowSummary(workflow, agentsFor(config, workflow), warnings, health.clis, config.connections)];
   });
   return {
     repos: config.repos.map((repo) => ({ id: repo.id, baseBranch: repo.baseBranch, checks: repo.checks.filter((check) => check.length <= 500).slice(0, 20), ...(repo.setup === undefined ? {} : { setup: repo.setup }), path: displayPath(repo.path), ...(existsSync(repo.path) ? {} : { folder: "missing" as const }) })),
-    connections: [],
+    connections: [...config.connections],
     agents,
     workflows,
     health: { ...health, config: [...health.config, ...config.problems].slice(0, 100) },

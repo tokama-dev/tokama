@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentAccess, CliHealth, DecisionId, EvidenceNote, FlagKind } from "@tokama/core";
 import { agentTool } from "../real/clis.js";
 import { NO_REPO_MCP, type RepoMcpFound } from "../repo-mcp.js";
+import { sampleConnections } from "./connections.js";
 
 /** The MCP servers the sample repos' files define: orders-api has two, and the switch for them is Off (nothing is stored, as for every sample repo). */
 export function sampleRepoMcp(repoId: string): RepoMcpFound {
@@ -350,13 +351,14 @@ export function sampleSetupFor(missingCli?: string) {
       // Its folder is not there now.
       { id: "archive-api", baseBranch: "main", checks: [], path: "~/code/archive-api", folder: "missing" },
     ],
-    connections: [
-      { id: "app-insights-prod", name: "App Insights · prod", type: "App Insights" },
-      { id: "postgres-prod", name: "Postgres · prod", type: "Postgres" },
-      { id: "postgres-staging", name: "Postgres · staging", type: "Postgres" },
-      { id: "azure-prod", name: "Azure · prod", type: "Azure" },
-      { id: "grafana-prod", name: "Grafana · prod", type: "MCP server" },
-    ],
+    connections: sampleConnections.map((connection) => ({
+      id: connection.id,
+      name: connection.name,
+      type: connection.type,
+      ...(connection.account === undefined ? {} : { account: connection.account }),
+      ...(connection.localAiOnly === true ? { localAiOnly: true as const } : {}),
+      ...(connection.ticked.length > 0 ? { ticked: [...connection.ticked] } : {}),
+    })),
     agents: [agents.analyst, agents.architect, agents.investigator, agents.reviewer, agents.incidentInvestigator, agents.builder, agents.repoBuilder, agents.codexBuilder],
     workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask, workflows.investigate].map((workflow) => withAccess(workflow, clis)),
     health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, secrets: { ok: true }, config: [] },
@@ -1697,6 +1699,16 @@ const SAID_INCIDENT = {
     moreEvidence: 0,
     checks: { checked: 2, again: 1, earlier: 0, not: 0 },
     next: "Put the retries back to 3 and watch the error rate for 15 minutes.",
+  },
+};
+
+/** The start inputs of the sample items that were started with some, by item (see the inputs of Investigate incident). */
+export const sampleInputs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  [ITEM_IDS.findingsReady]: {
+    environment: "prod",
+    ticket: "NW-1042",
+    // The alert with the log lines pasted under it: longer than a reply carries, so the item shows a cut value.
+    alert: `orders-api returns 502 on POST /payments for card orders.\nFirst seen 14:04, after the 14:02 deploy.\n\nerror rate: 31% (normal: under 1%)\n\n${Array.from({ length: 300 }, (_, i) => `14:${String(4 + Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")} ERROR payments-client request ${1000 + i} to payments.internal timed out after 3000 ms (retry 3 of 3)`).join("\n")}`,
   },
 };
 

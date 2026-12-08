@@ -69,14 +69,36 @@ export { runsInCloud } from "./slices/prompting/index.js";
 export { MIN_GIT_VERSION, supportsNoLazyFetch } from "./kernel/git/index.js";
 export type { RunRequest, RunResult } from "./kernel/process/index.js";
 // The OS secret store, for the engine service's startup checks.
-export { createSecretStore, type SecretStore } from "./kernel/secrets/index.js";
+export { createSecretStore, createMemorySecretStore, type SecretStore } from "./kernel/secrets/index.js";
+// Connections: the store in connections.yaml, and the MCP connector that reaches one server.
+export {
+  addConnection,
+  editConnection,
+  formatConnectionsProblem,
+  listConnections,
+  loadConnections,
+  removeConnection,
+  secretStoreProblem,
+  setConnectionTools,
+  summariesOf,
+  testConnection,
+  viewById,
+  type ConnectionEntry,
+  type ConnectionInput,
+  type ConnectionsError,
+  type ConnectionsOptions,
+  type ConnectionView,
+} from "./slices/connections/index.js";
+export type { Connector, ConnectorAdapter, ConnectorTarget } from "./kernel/ports/index.js";
 export type { AgentCallRequest, AgentRuntime, AiCliAdapter, AiCliLaunch, AiCliModelList, LocalUsageMessage, LogMark, LogScanFn, RepoMcpChoice, RepoMcpListing, ToolLimits } from "./kernel/ports/index.js";
 export { MAX_REPO_MCP_NAMES, REPO_MCP_FILES, type RepoMcpFile, type RepoMcpServers, type RepoMcpServersResult } from "./kernel/schemas/index.js";
 export { compareVersions } from "./kernel/version/index.js";
 // The AI CLI adapters this build has, in id order. An adapter can be removed, so callers loop over the list.
 import * as adapters from "./composition.js";
-import { collectAiCliAdapters } from "./kernel/ports/index.js";
+import { collectAiCliAdapters, collectConnectorAdapter } from "./kernel/ports/index.js";
 export const aiCliAdapters = collectAiCliAdapters(Object.values(adapters));
+// The connector adapter this build has, or undefined when it was removed.
+export const connectorAdapter = collectConnectorAdapter(Object.values(adapters));
 // The run loop and its commands, for the engine service.
 export {
   type AgentCallFact,
@@ -376,6 +398,11 @@ export {
   type CommandType,
   type ConnectionId,
   type ConnectionSummary,
+  type Connection,
+  type ConnectionTool,
+  type ConnectionsResult,
+  type TestConnectionResult,
+  CONNECTION_TYPE,
   type ConnectionUses,
   type DataRule,
   type Decision,
@@ -499,6 +526,7 @@ export {
   type ItemDiffResult,
   MAX_STEP_OUTPUT_BYTES,
   type StepOutputResult,
+  type ItemInputsResult,
   type OutputSummary,
   type StopThen,
   MAX_ATTEMPT_CHECKS,
@@ -576,7 +604,7 @@ export {
 // Workflow files for the Workflows page: the validator, for the engine service's sample
 // workflows, and the records the page shows.
 export { validateWorkflow, type ValidateContext } from "./slices/workflows/index.js";
-export { checkStartInputs, MAX_INPUT_LINE_CHARS, MAX_INPUTS, MAX_TEXT_BYTES, MAX_WORKFLOW_ENTRIES, RESERVED_REPO_IDS } from "./kernel/schemas/index.js";
+export { checkStartInputs, MAX_INPUT_LINE_CHARS, MAX_INPUT_REPLY_CHARS, MAX_INPUTS, startInputsReply, MAX_TEXT_BYTES, MAX_WORKFLOW_ENTRIES, RESERVED_REPO_IDS } from "./kernel/schemas/index.js";
 export type {
   DoneWhen,
   Finish,

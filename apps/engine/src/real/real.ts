@@ -67,9 +67,11 @@ import {
   type Setup,
   type StepOutputResult,
   type StoredItem,
+  type ItemInputsResult,
   blockKindOf,
   parseWorkflowRecord,
   plansWanted,
+  startInputsReply,
   suggestRepo,
   summarizeOutput,
   withoutHeadlineBlock,
@@ -322,7 +324,7 @@ export class RealEngine {
 
   /** The workflow New work suggests for the text. */
   async suggestWorkflow(text: string): Promise<Suggestion> {
-    const startable = this.config.workflows.flatMap((load) => (load.ok && startProblem(load.workflow) === undefined ? [load.workflow.ref] : []));
+    const startable = this.config.workflows.flatMap((load) => (load.ok && startProblem(load.workflow, this.config.connections) === undefined ? [load.workflow.ref] : []));
     return suggestFrom(startable, text);
   }
 
@@ -370,6 +372,15 @@ export class RealEngine {
     return ok({ attempt: output.value.attempt, text: shown, truncated, summary: summarizeOutput(text, def?.doneWhen === "reviewer approves", tail) });
   }
 
+  /** The inputs an item was started with, read from its log. The item's own copy of the workflow gives the labels and the order. */
+  itemInputs(itemId: ItemId): Result<ItemInputsResult, CommandError> {
+    const item = this.options.items.get(itemId);
+    if (item === undefined) return fail("not_found", `no item ${itemId}`);
+    const workflow = parseWorkflowRecord(item.workflow.record);
+    if (!workflow.ok) return fail("invalid_state", `The workflow of item ${itemId} cannot be read, so its inputs cannot be shown.`);
+    return ok(startInputsReply(workflow.value.inputs, item.inputs));
+  }
+
   /** Each check of a step's attempt with the end of its saved output. */
   async attemptChecks(itemId: ItemId, stepIndex: number, attempt: number): Promise<Result<AttemptChecksResult, CommandError>> {
     return this.loop.attemptChecks(itemId, stepIndex, attempt);
@@ -410,7 +421,7 @@ export class RealEngine {
     if (command.options?.askBeforeCloud ?? workflow.start.askBeforeCloud) {
       return fail("invalid_request", "Ask before cloud steps is not available yet: Tokama cannot pause before a cloud step. Start without it.");
     }
-    const problem = startProblem(workflow);
+    const problem = startProblem(workflow, config.connections);
     if (problem !== undefined) return fail("invalid_request", problem);
     const [repoId, ...others] = command.repoIds;
     if (repoId === undefined) {

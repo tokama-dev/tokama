@@ -107,7 +107,7 @@ export async function postGzipJson(options: PostJsonOptions): Promise<Result<Pos
   }
 }
 
-function allowedUrl(url: URL): boolean {
+export function allowedUrl(url: URL): boolean {
   if (url.username !== "" || url.password !== "") return false;
   return url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname));
 }
@@ -168,7 +168,7 @@ function errorReason(text: string | undefined): string | undefined {
 }
 
 /** The system error code under a fetch failure, such as `ENOTFOUND`. */
-function causeCode(error: unknown): string | undefined {
+export function causeCode(error: unknown): string | undefined {
   const cause = error instanceof Error ? (error.cause as { code?: unknown } | undefined) : undefined;
   const code = cause?.code;
   return typeof code === "string" && /^[A-Z_]{2,40}$/.test(code) ? code : undefined;
