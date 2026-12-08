@@ -673,6 +673,15 @@ describe("API on a real repo", () => {
     expect(value(await git.replaceRefs(git1)).get(a)).toBe(d);
   });
 
+  it("replaceRefs names the git dir with GIT_DIR, so a git that refuses it as a working folder still reads it", SLOW, async () => {
+    const requests: RunRequest[] = [];
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    const recording = createGit({ runner: { run: (request) => (requests.push(request), real.run(request)) } });
+    value(await recording.replaceRefs(join(repo, ".git")));
+    const call = requests.find((r) => "argv" in r.command && r.command.argv.includes("for-each-ref"));
+    expect(call?.env?.["GIT_DIR"]).toBe(join(repo, ".git"));
+  });
+
   it("replaceRefs works with the git dir as the folder under safe.bareRepository=explicit", SLOW, async () => {
     write(join(home, ".gitconfig"), "[safe]\n\tbareRepository = explicit\n");
     write(join(root, "blob.txt"), "a\n");

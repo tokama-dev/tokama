@@ -418,6 +418,55 @@ describe("Merge", () => {
     expect(lines.every((line) => line.length < 150)).toBe(true);
   });
 
+  it("a name git uses is listed as the id it redirects: upper case, a suffix, a folder, and 64 hex characters in a SHA-1 repo", SLOW, async () => {
+    const item = await doneItem();
+    const real = await storedBlob("real.txt");
+    const forged = await storedBlob("forged.txt");
+    const packed = join(repo.path, ".git", "packed-refs");
+    // One name at a time, written by hand: git refuses to run with two replacements of one object.
+    // A name with a character outside hex, `/`, `-`, `.` and `_` gets no command.
+    for (const name of [real.toUpperCase(), `${real}-0d`, `${real}-old`, `zz/${real}`, `ab/${real}`,`${real}${"0".repeat(24)}`]) {
+      writeFileSync(packed, `# pack-refs with: peeled fully-peeled sorted \n${forged} refs/replace/${name}\n`);
+      // Git really honours it.
+      expect(await plain(repo.path, "cat-file", "-p", real)).toBe("forged.txt");
+      const changes = (await run(item, "merge")).finish?.failed?.changes ?? [];
+      expect(changes).toHaveLength(1);
+      const command = /[^0-9a-fA-F/._-]/.test(name) ? "list it with: git replace -l" : `remove it with: git update-ref -d refs/replace/${name}`;
+      expect(changes[0]!.what).toBe(`replace ref ${real.slice(0, 12)} added (unusual name) · ${command}`);
+      expect(changes[0]!.after).toBe(forged.slice(0, 12));
+      // The command does remove it.
+      await plain(repo.path, "update-ref", "-d", `refs/replace/${name}`);
+      expect(await plain(repo.path, "cat-file", "-p", real)).toBe("real.txt");
+    }
+  });
+
+  it("a name that is not safe to print gets no command and no format characters", SLOW, async () => {
+    const item = await doneItem();
+    const real = await storedBlob("real.txt");
+    const forged = await storedBlob("forged.txt");
+    writeFileSync(join(repo.path, ".git", "packed-refs"), `# pack-refs with: peeled fully-peeled sorted \n${forged} refs/replace/${real};curl|sh\n${forged} refs/replace/a‮b\n`);
+    const lines = ((await run(item, "merge")).finish?.failed?.changes ?? []).map((c) => c.what);
+    expect(lines).toHaveLength(2);
+    expect(lines.join("\n")).not.toContain("‮");
+    expect(lines.join("\n")).not.toContain("update-ref");
+    expect(lines.find((l) => l.includes(real.slice(0, 12)))).toContain("list it with: git replace -l");
+  });
+
+  it("replace refs named like Object.prototype members do not break Finish", SLOW, async () => {
+    const real = await storedBlob("real.txt");
+    // One at Start (it goes through the baseline file), one added later.
+    await plain(repo.path, "update-ref", "refs/replace/__proto__", real);
+    const item = await doneItem();
+    await plain(repo.path, "update-ref", "refs/replace/toString", real);
+    await plain(repo.path, "update-ref", "refs/replace/constructor", real);
+    const failed = (await run(item, "merge")).finish?.failed;
+    expect(failed?.reason).toBe("steering_changed");
+    expect(failed?.changes?.map((c) => c.what)).toEqual([
+      "replace ref constructor added (not an object id; git ignores it)",
+      "replace ref toString added (not an object id; git ignores it)",
+    ]);
+  });
+
   it("object redirects are listed first: 30 new hooks cannot push a replace ref out of the list", SLOW, async () => {
     const item = await doneItem();
     for (let i = 0; i < 30; i++) writeFileSync(join(repo.path, ".git", "hooks", `husky-${i}`), "#!/bin/sh\n");
@@ -441,7 +490,7 @@ describe("Merge", () => {
     expect(merged.finish?.merged).toBeDefined();
     const other = await doneItem({ "notes.txt": "two\n" });
     writeFileSync(refFile(3000), `${target}\n`);
-    expect((await run(other, "merge")).finish?.failed?.changes).toEqual([{ what: "replace refs changed (3001 now, 3000 at Start)" }]);
+    expect((await run(other, "merge")).finish?.failed?.changes).toEqual([{ what: "replace refs changed (3001 now, 3000 at Start) · list them with: git replace -l" }]);
   });
 
   it("a commit-graph write and a gc after Start list nothing", SLOW, async () => {

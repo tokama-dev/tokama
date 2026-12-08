@@ -94,32 +94,55 @@ const REDIRECT_PATHS: ReadonlySet<string> = new Set(["refs/replace", "info/graft
 const REPLACE_LINES_MAX = 10;
 /** A name below `refs/replace/` that is not an object id is shown cut to this many characters. */
 const REF_NAME_SHOWN = 40;
-const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** The characters of a name that is safe to print in a command the engineer copies. */
+const COMMAND_SAFE_NAME = /^[0-9a-fA-F/._-]{1,100}$/;
 
 /**
- * The replace refs that differ between two records, one line each. A remove command is given only
- * for a name that is a full object id: any other name is the agent's text and never goes into a
- * command. When either side holds more refs than were kept, only the count is said.
+ * The object a replace ref redirects, the way git reads the name: the part after the last `/`, a
+ * hex prefix as long as the repo's object ids (the length of the target id), either case, any text
+ * after it. Undefined when git does not use the name.
+ */
+function redirectedId(name: string, hashLength: number): string | undefined {
+  const prefix = name.slice(name.lastIndexOf("/") + 1).slice(0, hashLength);
+  return prefix.length === hashLength && /^[0-9a-fA-F]+$/.test(prefix) ? prefix.toLowerCase() : undefined;
+}
+
+/**
+ * The replace refs that differ between two records, one line each, the ones git uses first. A name
+ * is the agent's text: `git replace -d` is given only for exactly `refs/replace/<lower-case id>`;
+ * another name git uses gets `git update-ref -d` when it is safe to print, else no command. When
+ * either side holds more refs than were kept, only the count is said.
  */
 function describeReplaceRefs(before: GitSettings | undefined, after: GitSettings | undefined): GitChange[] {
   const was = before?.replaceRefs;
   const now = after?.replaceRefs;
   if (was === undefined || now === undefined || was.total > REPLACE_REFS_LISTED || now.total > REPLACE_REFS_LISTED) {
-    return [{ what: was !== undefined && now !== undefined ? `replace refs changed (${now.total} now, ${was.total} at Start)` : "replace refs changed" }];
+    const counts = was !== undefined && now !== undefined ? ` (${now.total} now, ${was.total} at Start)` : "";
+    return [{ what: `replace refs changed${counts} · list them with: git replace -l` }];
   }
-  const lines: GitChange[] = [];
-  for (const name of [...new Set([...Object.keys(was.listed), ...Object.keys(now.listed)])].sort()) {
-    const a = was.listed[name];
-    const b = now.listed[name];
+  // Maps, not objects: a name such as `__proto__` or `toString` is a plain key here.
+  const wasListed = new Map(Object.entries(was.listed));
+  const nowListed = new Map(Object.entries(now.listed));
+  const lines: { used: boolean; change: GitChange }[] = [];
+  for (const name of [...new Set([...wasListed.keys(), ...nowListed.keys()])].sort()) {
+    const a = wasListed.get(name);
+    const b = nowListed.get(name);
     if (a === b) continue;
     const kind = a === undefined ? "added" : b === undefined ? "removed" : "modified";
-    const what = OBJECT_ID.test(name)
-      ? `replace ref ${name.slice(0, 12)} ${kind}${kind === "removed" ? "" : ` · remove it with: git replace -d ${name}`}`
-      : `replace ref ${cutText(name, REF_NAME_SHOWN)} ${kind} (not an object id; git ignores it)`;
-    lines.push({ what, ...(a !== undefined && { before: a.slice(0, 12) }), ...(b !== undefined && { after: b.slice(0, 12) }) });
+    const redirected = redirectedId(name, (b ?? a)!.length);
+    let what: string;
+    if (redirected === undefined) {
+      what = `replace ref ${cutText(name.replace(/\p{Cf}/gu, ""), REF_NAME_SHOWN)} ${kind} (not an object id; git ignores it)`;
+    } else {
+      const command = kind === "removed" ? "" : name === redirected ? ` · remove it with: git replace -d ${name}` : COMMAND_SAFE_NAME.test(name) ? ` · remove it with: git update-ref -d refs/replace/${name}` : " · list it with: git replace -l";
+      what = `replace ref ${redirected.slice(0, 12)} ${kind}${name === redirected ? "" : " (unusual name)"}${command}`;
+    }
+    lines.push({ used: redirected !== undefined, change: { what, ...(a !== undefined && { before: a.slice(0, 12) }), ...(b !== undefined && { after: b.slice(0, 12) }) } });
   }
   if (lines.length === 0) return [{ what: "replace refs changed" }];
-  return lines.length > REPLACE_LINES_MAX ? [...lines.slice(0, REPLACE_LINES_MAX), { what: `and ${lines.length - REPLACE_LINES_MAX} more replace refs changed` }] : lines;
+  // A ref git uses is never pushed out of the list by names it ignores.
+  const sorted = [...lines.filter((l) => l.used), ...lines.filter((l) => !l.used)].map((l) => l.change);
+  return sorted.length > REPLACE_LINES_MAX ? [...sorted.slice(0, REPLACE_LINES_MAX), { what: `and ${sorted.length - REPLACE_LINES_MAX} more replace refs changed` }] : sorted;
 }
 interface SteeringRefusal {
   readonly detail: string;
