@@ -1553,8 +1553,8 @@ describe("how git is called", () => {
       expect(request.cwd).toBe("/repo");
     }
     const commands = requests.map((request) => argvOf(request).slice(4 + GIT_SAFE_CONFIG.length * 2));
-    // Each call first lists the repo's filter drivers.
-    expect(commands.filter((args) => args[0] === "config")).toHaveLength(3);
+    // Each call that can run a driver first lists the repo's filter drivers; the commit's `rev-parse` does not.
+    expect(commands.filter((args) => args[0] === "config")).toHaveLength(2);
     expect(commands).toContainEqual(["diff", "--cached", ...DIFF_SAFE]);
     expect(commands).toContainEqual(["commit", "-q", "--no-verify", "-m", "msg"]);
     expect(GIT_SAFE_CONFIG).toEqual(
@@ -1567,6 +1567,20 @@ describe("how git is called", () => {
         "tag.gpgsign=false",
       ]),
     );
+  });
+
+  it("lists the filter drivers before a command that can run one, not before a ref read", async () => {
+    const { runner, requests } = recordingRunner();
+    const stub = createGit({ runner });
+    await stub.topLevel("/repo");
+    await stub.branches("/repo");
+    const read = requests.map((request) => argvOf(request).slice(4 + GIT_SAFE_CONFIG.length * 2)[0]);
+    expect(read).toEqual(["rev-parse", "for-each-ref"]);
+    requests.length = 0;
+    await stub.status("/repo");
+    await stub.writeTree("/repo");
+    const touching = requests.map((request) => argvOf(request).slice(4 + GIT_SAFE_CONFIG.length * 2)[0]);
+    expect(touching).toEqual(["config", "status", "config", "write-tree"]);
   });
 
   it("gives SSH_AUTH_SOCK to a push only, when asked", async () => {
