@@ -1222,8 +1222,9 @@ export function createGit(options: GitOptions): Git {
         return scp === null ? [] : [`${scp[1] === undefined ? "" : `${scp[1]}@`}${scp[2]}`, scp[2]!];
       });
       const pushPrefixes = new Set([...PUSH_URL_PREFIXES, ...remoteUrls, ...hostPrefixes]);
-      // All entries go into the worktree's own config file in one write, not one `git config --worktree` call each. Then git reads the file back,
-      // and anything but exactly the entries written (a value of an earlier `config.worktree` that git copied, a text git read another way) is a failure.
+      // All entries go into the worktree's own config file in one write, not one `git config --worktree` call each. Then git lists that file
+      // alone (`config --file`, includes not followed) and the entries written must come last in it, as written; an earlier push URL must be one the block rewrites.
+      // It does not see config that git reads only in the worktree (an include in a copied file, an `insteadOf` back to the real URL): that takes a write to the repo's git folder, which allows a push anyway.
       const located = await git(worktree, ["rev-parse", "--path-format=absolute", "--git-path", "config.worktree"]);
       if (!located.ok) return located;
       const file = located.value.replace(/\n$/, "");
