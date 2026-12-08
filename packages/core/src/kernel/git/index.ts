@@ -18,6 +18,7 @@ export {
   parseWorktreeList,
   type DiffEntry,
   type Git,
+  type GitView,
   type GitDirs,
   type GitError,
   type GitErrorReason,

@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
 import { appendTextSync, isThere, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
-import { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage, type DiffEntry, type ForgedObject, type Git, type TreeChange } from "../../kernel/git/index.js";
+import { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage, type DiffEntry, type ForgedObject, type Git, type GitView, type TreeChange } from "../../kernel/git/index.js";
 import type { AgentRuntime, ToolLimits } from "../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
@@ -1442,12 +1442,23 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * that cannot be read fails; objects that do not match ask (see `askForged`).
    */
   const recordTree = async (ctx: Context, worktree: Worktree, tree: string, fail: (text: string) => Next): Promise<Next | undefined> => {
-    const changes = await git.diffTreeChecked(worktree.path, worktree.baseCommit, tree);
-    if (!changes.ok) return fail(`Cannot compare the changes with the base commit: ${changes.error.message}`);
-    if (changes.value.forged.length > 0) return askForged(ctx, changes.value.forged);
+    const checked = await checkTree(ctx, worktree, tree, fail);
+    return "next" in checked ? checked.next : undefined;
+  };
+
+  /**
+   * `recordTree` that also reads what is shown about the tree (the file list and its summary, a
+   * diff) with `read`, on a view that holds only the objects that were hashed: what the engineer or
+   * a reviewing agent is shown is then computed from the bytes that were checked, not from whichever
+   * copy of an object git finds first. `next` is what the loop does instead of showing it.
+   */
+  const checkTree = async <T>(ctx: Context, worktree: Worktree, tree: string, fail: (text: string) => Next, read?: (view: GitView) => Promise<T>): Promise<{ next: Next } | { value: T | undefined }> => {
+    const changes = await git.diffTreeChecked(worktree.path, worktree.baseCommit, tree, read);
+    if (!changes.ok) return { next: fail(`Cannot compare the changes with the base commit: ${changes.error.message}`) };
+    if (changes.value.forged.length > 0) return { next: askForged(ctx, changes.value.forged) };
     const findings = protectedInTree(changes.value.changes);
     if (findings.length > 0) writeItemFile(ctx.item.id, `protected-${tree.slice(0, 12)}.txt`, `${describeFindings(findings)}\n`);
-    return undefined;
+    return { value: changes.value.read };
   };
 
   /** The engineer answered a question about exactly this tree with this choice. */
@@ -1612,7 +1623,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       append(ctx.item.id, [decision("tamper", stepId, [USE_RECORDED, STOP], text, { tree: staged.value })]);
       return WAIT;
     }
-    return recorded;
+    // The tree was checked when it was recorded; the reviewer is about to read it, so its objects are hashed again before the attempt starts.
+    return (await recordTree(ctx, worktree, recorded, (text) => askRunFailure(ctx.item, text))) ?? recorded;
   };
 
   // ---- one attempt --------------------------------------------------------------------------
@@ -1870,22 +1882,29 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const openedLines: string[] = [];
 
     let diff: string | undefined;
+    // What Tokama measured on the reviewed tree goes where the diff goes. A read that fails leaves it out and says why: the reviewer still has the diff.
+    let flags: string | undefined;
     if (reviewer) {
       // Workflow validation refuses a reviewer in a workflow that can run with no repo; a forged record is refused here.
       if (worktree === undefined) return runFailed(item, stepId, attempt, "crash", `Step ${step.name} waits for a reviewer, who judges a change in a repo, and this item has no repo.`);
-      const shown = reviewed === undefined ? undefined : await git.diffTrees(worktree.path, worktree.baseCommit, reviewed);
-      if (shown === undefined || !shown.ok) return runFailed(item, stepId, attempt, "crash", "Cannot read the diff for the reviewer.");
-      diff = shown.value;
+      // The diff and the flags the reviewer is given are read from the objects that are hashed now (a second look: `reviewTree` checked them before the attempt).
+      const shown =
+        reviewed === undefined
+          ? undefined
+          : await git.diffTreeChecked(worktree.path, worktree.baseCommit, reviewed, async (view) => ({
+              text: await view.diffTrees(worktree.path, worktree.baseCommit, reviewed),
+              flags: await readFlagText(view, worktree.path, worktree.baseCommit, reviewed, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) }),
+            }));
+      if (shown !== undefined && shown.ok && shown.value.forged.length > 0) {
+        return runFailed(item, stepId, attempt, "crash", "The objects behind the change do not match their ids, so the diff may not be the change committed. Run git fsck in the repo to list them; Tokama does not repair them.");
+      }
+      if (shown === undefined || !shown.ok || shown.value.read === undefined || !shown.value.read.text.ok) return runFailed(item, stepId, attempt, "crash", "Cannot read the diff for the reviewer.");
+      diff = shown.value.read.text.value;
+      if (shown.value.read.flags.ok) flags = shown.value.read.flags.value;
+      else deps.log?.(`item ${item.id}: the flags for the reviewer of step ${stepId} were not read: ${shown.value.read.flags.error.message}`);
     }
     const feedback = await feedbackFor({ ...ctx, item });
     const checks = reviewer ? await checkSummaryFor({ ...ctx, item }, step, reviewed) : undefined;
-    // What Tokama measured on the reviewed tree goes where the diff goes. A read that fails leaves it out and says why: the reviewer still has the diff.
-    let flags: string | undefined;
-    if (reviewer && reviewed !== undefined && worktree !== undefined) {
-      const measured = await readFlagText(git, worktree.path, worktree.baseCommit, reviewed, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) });
-      if (measured.ok) flags = measured.value;
-      else deps.log?.(`item ${item.id}: the flags for the reviewer of step ${stepId} were not read: ${measured.error.message}`);
-    }
     // The step's agent also writes its headline: the rule is part of the instructions every prompt is built from, so a cloud agent's recorded prompt holds it too. A reviewer's verdict line stays the last.
     const kind = blockKindOf(ctx.workflow, step);
     // The engineer's notes, word for word, and the rule for the line each one gets: only where the step is given the item text.
@@ -2351,16 +2370,16 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /** The change between two trees, cut to the files of one flag when `flag` is given. */
-  const diffOf = async (item: StoredItem, dir: string, from: string, to: string, flag: FlagKind | undefined) => {
-    if (flag === undefined) return treeDiff(git, dir, from, to);
+  const diffOf = async (item: StoredItem, dir: string, from: string, to: string, flag: FlagKind | undefined, reader: GitView = git) => {
+    if (flag === undefined) return treeDiff(reader, dir, from, to);
     // The patch is asked for the flagged files only, so a large change does not use the size limits up before them.
     const build = async (entries: readonly DiffEntry[]): Promise<Result<TreeDiff, { message: string }>> => {
       if (entries.length === 0) return ok({ files: [], moreFiles: 0, cut: false });
       const paths = entries.flatMap((entry) => (entry.oldPath === undefined ? [entry.path] : [entry.oldPath, entry.path]));
-      const patch = await git.diffPatch(dir, from, to, DIFF_LIMITS.patchBytes, paths);
+      const patch = await reader.diffPatch(dir, from, to, DIFF_LIMITS.patchBytes, paths);
       return patch.ok ? ok(buildDiff(entries, patch.value)) : err({ message: patch.error.message });
     };
-    return filterByFlag(git, dir, from, to, flag, build, { planFiles: approvedPlanFiles(item.steps) });
+    return filterByFlag(reader, dir, from, to, flag, build, { planFiles: approvedPlanFiles(item.steps) });
   };
 
   /**
@@ -2420,17 +2439,25 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // A step with no check commands, on an item where no attempt ran a check, says so: the engineer does not count on the agent's words about checks.
     const noChecks = commands.length === 0 && !store.get(item.id)!.steps.some((s) => s.attempts.some((a) => a.checks.length > 0));
     const checkNote = ranNow?.setup?.passed === false ? " Setup failed, so the checks did not run." : failedChecks > 0 ? ` ${failedChecks} of ${ranNow!.checks.length} ${ranNow!.checks.length === 1 ? "check command" : "check commands"} failed.` : noChecks ? " No checks ran: you review the diff." : "";
-    const unread = await recordTree(ctx, worktree, staged.value, fail);
-    if (unread !== undefined) return unread;
-    const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
-    if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
+    const tree = staged.value;
+    const unchanged = tree === baseTree.value;
+    // The file list and the summary are read from the objects that were hashed, so the card shows the change that is committed.
+    const checked = await checkTree(ctx, worktree, tree, fail, async (view) => {
+      const listed = await view.diffFiles(worktree.path, worktree.baseCommit, tree);
+      if (!listed.ok || unchanged) return { listed };
+      return { listed, summary: await summarizeChange(view, worktree.path, worktree.baseCommit, listed.value, tree, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) }) };
+    });
+    if ("next" in checked) return checked.next;
+    const read = checked.value;
+    if (read === undefined) return fail("Cannot compare the changes with the base commit: the objects were not read.");
+    if (!read.listed.ok) return fail(`Cannot compare the changes with the base commit: ${read.listed.error.message}`);
+    const files = read.listed;
     const found = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const agent = found !== undefined && "name" in found ? found.name : step.agentId;
     // The failed output goes to the agent only where the step's data rule lets check output leave.
     const handsOver = found !== undefined && "name" in found && mayHandOverCheckOutput(runsInCloud(found.cliId), step.data, deps.localOnly === true);
-    const unchanged = staged.value === baseTree.value;
     const shown = unchanged ? 0 : Math.max(1, files.value.length);
-    const change = unchanged ? { files: 0 } : { ...(await summarizeChange(git, worktree.path, worktree.baseCommit, files.value, staged.value, { planFiles: approvedPlanFiles(item.steps), log: (text) => deps.log?.(`item ${item.id}: ${text}`) })), files: shown };
+    const change = unchanged || read.summary === undefined ? { files: 0 } : { ...read.summary, files: shown };
     const changed = files.value.length === 0 ? "files the file list cannot show" : `${files.value.length} file${files.value.length === 1 ? "" : "s"}`;
     // Approve ends the item with a commit when this is the last step and the workflow commits.
     const commits = commitsAfter(ctx.workflow, step.id);
@@ -2664,9 +2691,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const { item } = ctx;
     const staged = await stage(item.id, worktree);
     if (!staged.ok) return stageFailed(ctx, staged.error.message, () => fail(`Cannot stage the changes: ${staged.error.message}`));
-    const unread = await recordTree(ctx, worktree, staged.value, fail);
-    if (unread !== undefined) return unread;
-    const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
+    const staging = staged.value;
+    const checked = await checkTree(ctx, worktree, staging, fail, (view) => view.diffFiles(worktree.path, worktree.baseCommit, staging));
+    if ("next" in checked) return checked.next;
+    const files = checked.value;
+    if (files === undefined) return fail("Cannot compare the changes with the base commit: the objects were not read.");
     if (!files.ok) return fail(`Cannot compare the changes with the base commit: ${files.error.message}`);
     // A commit the agent made itself stops the item, as on a workflow that commits.
     const [tip, baseTree] = await Promise.all([git.revParse(worktree.path, `refs/heads/${worktree.branch}`), git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`)]);
@@ -3193,9 +3222,13 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       rootsOf(item.id).set(repo.path, `<repo ${repo.id}>`);
       const worktree = worktreeOf({ item, repo });
       if (worktree === undefined) return failure("invalid_state", "The item's worktree has no recorded base commit.");
-      // The trees are read as git objects: what the worktree holds now plays no part.
-      const diff = await diffOf(item, worktree.path, worktree.baseCommit, asked.tree, flag);
-      if (!diff.ok) return failure("invalid_state", detail(`Cannot read the change: ${diff.error.message}`));
+      // The trees are read as git objects: what the worktree holds now plays no part. Each view hashes the objects again and reads the diff from the bytes it hashed, so it is the diff of the change that a commit would hold.
+      const tree = asked.tree;
+      const shown = await git.diffTreeChecked(worktree.path, worktree.baseCommit, tree, (view) => diffOf(item, worktree.path, worktree.baseCommit, tree, flag, view));
+      if (!shown.ok) return failure("invalid_state", detail(`Cannot read the change: ${shown.error.message}`));
+      if (shown.value.forged.length > 0) return failure("invalid_state", detail(`The objects behind the change do not match their ids, so the diff is not shown: ${shown.value.forged.slice(0, FORGED_LISTED).map((object) => `${object.kind} at ${object.path}`).join(", ")}.`));
+      const diff = shown.value.read;
+      if (diff === undefined || !diff.ok) return failure("invalid_state", detail(`Cannot read the change: ${diff === undefined ? "the objects were not read" : diff.error.message}`));
       return ok({ ...diff.value, worktree: { repoId: repo.id, dir: item.worktrees[0]!.dir, branch: worktree.branch, baseCommit: worktree.baseCommit } });
     },
 

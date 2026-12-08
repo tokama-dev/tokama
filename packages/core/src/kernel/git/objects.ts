@@ -1,4 +1,9 @@
 import { createHash, randomBytes, type Hash } from "node:crypto";
+import { once } from "node:events";
+import { createWriteStream } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { createDeflate } from "node:zlib";
 import type { TreeChange } from "./git.js";
 
 // Git does not check that an object's content hashes to its id when it reads it. An agent that can
@@ -93,8 +98,8 @@ class ByteReader {
     }
   }
 
-  /** The next `count` bytes go to `hash`; the first `keep` of them are also returned. */
-  async take(count: number, hash: Hash, keep: number): Promise<Buffer> {
+  /** The next `count` bytes go to `hash` (and to `sink`); the first `keep` of them are also returned. */
+  async take(count: number, hash: Hash, keep: number, sink?: LooseWriter): Promise<Buffer> {
     const kept: Buffer[] = [];
     let keptLength = 0;
     let left = count;
@@ -103,6 +108,7 @@ class ByteReader {
       const used = Math.min(left, this.chunk.length - this.pos);
       const part = this.chunk.subarray(this.pos, this.pos + used);
       hash.update(part);
+      if (sink !== undefined) await sink.write(part);
       if (keptLength < keep) {
         const head = part.subarray(0, keep - keptLength);
         kept.push(Buffer.from(head));
@@ -126,11 +132,12 @@ class ByteReader {
  * and a `missing` reply is recognised by the request's own text (a path may hold a line feed).
  * Throws `BatchOutputError` when the output has another shape.
  */
-export async function readObjects(source: AsyncIterable<Uint8Array>, requests: readonly ObjectRequest[], nonce: string): Promise<ObjectReading[]> {
+export async function readObjects(source: AsyncIterable<Uint8Array>, requests: readonly ObjectRequest[], nonce: string, store?: string): Promise<ObjectReading[]> {
   const reader = new ByteReader(source);
   const readings: ObjectReading[] = [];
+  const kept = store === undefined ? undefined : new ObjectStore(store);
   for (const [at, request] of requests.entries()) {
-    readings.push(await readOne(reader, request));
+    readings.push(await readOne(reader, request, kept));
     // Git streams a blob without holding it to the size in its header, so an object with a wrong stored header
     // can write more or fewer bytes than the header says. The line that follows each reply is a name only this call knows.
     const marker = await reader.line();
@@ -143,7 +150,66 @@ export async function readObjects(source: AsyncIterable<Uint8Array>, requests: r
 /** The name asked for after request `at`: git answers `<name> missing`, and nothing the agent wrote before the call can contain it. */
 export const sentinel = (nonce: string, at: number) => `tokama-${nonce}-${at}`;
 
-async function readOne(reader: ByteReader, request: ObjectRequest): Promise<ObjectReading> {
+/** zlib level of the objects in the store: git reads any level; the store lives for one call, so speed counts, not size. */
+const STORE_LEVEL = 1;
+
+/** One loose object being written, from the first byte of its content on: `<type> <size>\0` and the content, deflated. */
+class LooseWriter {
+  private readonly deflate = createDeflate({ level: STORE_LEVEL });
+  private readonly closed: Promise<void>;
+
+  constructor(readonly file: string) {
+    const out = createWriteStream(file, { flags: "wx" });
+    this.deflate.pipe(out);
+    this.closed = new Promise<void>((resolve, reject) => {
+      out.once("close", resolve);
+      out.once("error", reject);
+      this.deflate.once("error", reject);
+    });
+    this.closed.catch(() => undefined);
+  }
+
+  async write(part: Uint8Array): Promise<void> {
+    if (!this.deflate.write(part)) await once(this.deflate, "drain");
+  }
+
+  async end(): Promise<void> {
+    this.deflate.end();
+    await this.closed;
+  }
+}
+
+/** A folder of loose objects that were hashed, named by their ids, which git can use as its object folder. Private to one call. */
+class ObjectStore {
+  private readonly stored = new Set<string>();
+  private count = 0;
+
+  constructor(private readonly dir: string) {}
+
+  has(id: string): boolean {
+    return this.stored.has(id);
+  }
+
+  async begin(type: string, length: number): Promise<LooseWriter> {
+    const writer = new LooseWriter(join(this.dir, `incoming-${this.count++}`));
+    await writer.write(Buffer.from(`${type} ${length}\0`));
+    return writer;
+  }
+
+  /** The object is in the store under `id` when `keep`; a content that did not hash to its id is removed. */
+  async finish(writer: LooseWriter, id: string, keep: boolean): Promise<void> {
+    await writer.end();
+    if (!keep) {
+      await rm(writer.file, { force: true });
+      return;
+    }
+    await mkdir(join(this.dir, id.slice(0, 2)), { recursive: true });
+    await rename(writer.file, join(this.dir, id.slice(0, 2), id.slice(2)));
+    this.stored.add(id);
+  }
+}
+
+async function readOne(reader: ByteReader, request: ObjectRequest, store?: ObjectStore): Promise<ObjectReading> {
   const first = await reader.line();
   if (first === undefined) throw new BatchOutputError("the output ends before the last object");
   const header = HEADER.exec(first);
@@ -163,9 +229,18 @@ async function readOne(reader: ByteReader, request: ObjectRequest): Promise<Obje
   if (!Number.isSafeInteger(length)) throw new BatchOutputError("an object size is not a number");
   const hash = createHash(id.length === 64 ? "sha256" : "sha1");
   hash.update(`${type} ${length}\0`);
-  const content = await reader.take(length, hash, request.keep === true ? KEPT_BYTES : 0);
-  await reader.lineFeed();
+  // An id that is in the store already (the same object asked for by two names) is hashed again and not written again.
+  const writer = store === undefined || store.has(id) ? undefined : await store.begin(type, length);
+  let content: Buffer;
+  try {
+    content = await reader.take(length, hash, request.keep === true ? KEPT_BYTES : 0, writer);
+    await reader.lineFeed();
+  } catch (cause) {
+    if (writer !== undefined) await writer.end().catch(() => undefined);
+    throw cause;
+  }
   const same = hash.digest("hex") === id && (request.id === undefined || request.id === id);
+  if (writer !== undefined) await store!.finish(writer, id, same);
   return { request, state: same ? "ok" : "mismatch", id, ...(request.keep === true && { content }) };
 }
 

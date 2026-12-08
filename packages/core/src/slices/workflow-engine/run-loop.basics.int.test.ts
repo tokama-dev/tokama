@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { Git } from "../../kernel/git/index.js";
+import type { Git, GitView } from "../../kernel/git/index.js";
 import { parseWorkflowRecord, type ItemActivity, type ItemEvent, type ItemId, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import { EVENTS_FILE, foldItem, ItemStore, readLog } from "../items/index.js";
 import { FLAGS_RULE } from "./headline.js";
@@ -506,7 +506,9 @@ describe("run loop: done_when", () => {
   });
 
   it("you approve: a tree that differs from the base is a change with files even when the file list is empty", SLOW, async () => {
-    const empty = { ...git, diffFiles: async () => ({ ok: true as const, value: [] }) };
+    const noFiles = async () => ({ ok: true as const, value: [] });
+    // The card reads its file list through the view of `diffTreeChecked`, so the fault is put there too.
+    const empty: Git = { ...git, diffFiles: noFiles, diffTreeChecked: ((repo: string, from: string, to: string, read?: (view: GitView) => Promise<unknown>) => git.diffTreeChecked(repo, from, to, read && ((view) => read({ ...view, diffFiles: noFiles })))) as Git["diffTreeChecked"] };
     const loop = engine(fakeRuntime([edits(FIXED)]), { git: empty });
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
     const asked = openDecision(id)!;

@@ -258,6 +258,9 @@ export type StagedTree = { readonly kind: "staged"; readonly tree: string } | { 
 /** Skipped files named one by one in `SnapshotSkips.listed`: as many as the diff reply can name. */
 const SNAPSHOT_LISTED = DIFF_LIMITS.skipped;
 
+/** The calls that show a change, on one commit and one tree, reading only objects that were hashed (see `Git.diffTreeChecked`). Same signatures as `Git`. */
+export type GitView = Pick<Git, "diffFiles" | "diffPatch" | "diffTrees" | "catBlob" | "revParse">;
+
 export interface Git {
   /**
    * `status --porcelain -z --untracked-files=all`. Nested repos are not entered: git would run
@@ -303,8 +306,14 @@ export interface Git {
    * on both sides, and the `.gitattributes` of `from` on the way to a changed path (see `planObjects`).
    * `changes` is the list `diffTreeRaw` gives; `forged` is empty when the check passes. Two git
    * processes. Nothing is repaired.
+   * With `readView`, every object that hashed to its id is also written to a private folder, and
+   * when nothing is forged `readView` gets the diff calls on that folder alone (`GitView`): the diff
+   * it makes is computed from the bytes that were hashed, whatever else the repo's object folder
+   * holds (a second copy of an object in another pack, say). The folder is removed when it returns;
+   * `read` is its value. An object the check did not plan is unreadable there, so a call that needs
+   * one fails.
    */
-  diffTreeChecked(repo: string, from: string, to: string): Promise<GitResult<{ readonly changes: TreeChange[]; readonly forged: ForgedObject[] }>>;
+  diffTreeChecked<T = never>(repo: string, from: string, to: string, readView?: (view: GitView) => Promise<T>): Promise<GitResult<{ readonly changes: TreeChange[]; readonly forged: ForgedObject[]; readonly read?: T }>>;
   /** Unified diff from one tree (or commit) to another; no rename detection. On git 2.41 or newer attributes come from `from` only. */
   diffTrees(repo: string, from: string, to: string): Promise<GitResult<string>>;
   /**
@@ -593,15 +602,25 @@ async function withinLimits(repo: string, paths: readonly string[], limits: Snap
   return { keep, skipped: { listed, count } };
 }
 
+/** What a wrapper and the views made from it share: the answer to `git --version` and the config probes. */
+interface Shared {
+  attrSource?: Promise<boolean>;
+  readonly probes: Map<string, ProbeEntry>;
+}
+
 export function createGit(options: GitOptions): Git {
+  return build(options, {}, { probes: new Map() });
+}
+
+/** `fixedEnv` is set on every call, over anything a call asks for: a view's object folder. */
+function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, shared: Shared): Git {
   const gitPath = options.gitPath ?? "git";
   const timeoutMs = options.timeoutMs ?? 120_000;
   const clock = options.clock ?? systemClock;
   const safe = (config: readonly string[]) => config.flatMap((setting) => ["-c", setting]);
 
   /** Whether this git takes `--attr-source`; `git --version` is read once per wrapper. An unreadable version counts as no. */
-  let attrSource: Promise<boolean> | undefined;
-  const supportsAttrSource = () => (attrSource ??= raw(tmpdir(), ["--version"]).then((out) => out.ok && atLeast(out.value, ATTR_SOURCE_GIT_VERSION)));
+  const supportsAttrSource = () => (shared.attrSource ??= raw(tmpdir(), ["--version"]).then((out) => out.ok && atLeast(out.value, ATTR_SOURCE_GIT_VERSION)));
   /** The top-level option that makes a tree diff read attributes from `from`, or nothing on a git that lacks it. */
   const attributesFrom = async (from: string): Promise<string[]> => ((await supportsAttrSource()) ? [`--attr-source=${from}`] : []);
 
@@ -629,7 +648,7 @@ export function createGit(options: GitOptions): Git {
       const result = await options.runner.run({
         command: { argv: [gitPath, "--no-pager", ...safe(GIT_SAFE_CONFIG), ...safe(args[0] === "push" ? [] : [NO_TRANSPORT]), ...safe(extraConfig), ...args] },
         cwd: repo,
-        env: { ...GIT_ENV, ...(args[0] === "push" ? {} : NO_TRANSPORT_ENV), ...extraEnv },
+        env: { ...GIT_ENV, ...(args[0] === "push" ? {} : NO_TRANSPORT_ENV), ...extraEnv, ...fixedEnv },
         ...(stdin !== undefined && { stdin }),
         timeoutMs,
         stdout: { file: stdoutFile },
@@ -734,7 +753,7 @@ export function createGit(options: GitOptions): Git {
   }
 
   /** Per repo path: the last probe result that may be reused (see `ProbeEntry`). */
-  const probes = new Map<string, ProbeEntry>();
+  const { probes } = shared;
 
   /**
    * The overrides for a call in `repo`. A probe result is reused only if the bytes of the repo's
@@ -831,6 +850,25 @@ export function createGit(options: GitOptions): Git {
   const configRecords = (file: string): Promise<GitResult<string[]>> =>
     map(raw(tmpdir(), ["config", "--file", file, "--list", "-z"]), (out) => out.split("\0").filter((record) => record !== ""));
 
+  /**
+   * The diff calls on the commit `from` and the tree `to` of `repo`, with git's object folder set to
+   * `store`: git reads no object that is not there, and no alternate. A call about another repo or
+   * another pair is refused, so a diff cannot reach back to the real object folder.
+   */
+  const viewOf = (repo: string, from: string, to: string, store: string): GitView => {
+    const inner = build(options, { GIT_OBJECT_DIRECTORY: store, GIT_ALTERNATE_OBJECT_DIRECTORIES: "" }, shared);
+    const refused = (what: string): GitResult<never> => err({ reason: "invalid-argument", args: [], exitCode: null, message: `refused: ${what} is not what this view holds` });
+    const pair = (r: string, f: string, t: string) => r === repo && f === from && t === to;
+    const within = (rev: string) => [from, to].some((id) => rev === id || rev === `${id}^{tree}` || rev.startsWith(`${id}:`));
+    return {
+      diffFiles: async (r, f, t) => (pair(r, f, t) ? inner.diffFiles(r, f, t) : refused("this comparison")),
+      diffPatch: async (r, f, t, maxBytes, paths) => (pair(r, f, t) ? inner.diffPatch(r, f, t, maxBytes, paths) : refused("this comparison")),
+      diffTrees: async (r, f, t) => (pair(r, f, t) ? inner.diffTrees(r, f, t) : refused("this comparison")),
+      catBlob: async (r, rev, path, maxBytes) => (r === repo && within(rev) ? inner.catBlob(r, rev, path, maxBytes) : refused("this revision")),
+      revParse: async (r, rev) => (r === repo && within(rev) ? inner.revParse(r, rev) : refused("this revision")),
+    };
+  };
+
   return {
     status: (repo, statusOptions = {}) =>
       map(git(repo, ["status", "--porcelain", "-z", "--untracked-files=all", ...(statusOptions.withSubmodules === true ? [] : [NO_SUBMODULES])]), parseStatus),
@@ -887,7 +925,7 @@ export function createGit(options: GitOptions): Git {
       const args = ["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", WITH_SUBMODULES, from, to, "--"];
       return refuseOption(args, from, to) ?? map(git(repo, args), parseDiffTreeRaw);
     },
-    async diffTreeChecked(repo, from, to) {
+    async diffTreeChecked<T>(repo: string, from: string, to: string, readView?: (view: GitView) => Promise<T>) {
       // `-t` lists the trees on the way too; the changes a caller sees are the files, as `diffTreeRaw` lists them.
       const args = ["diff-tree", "-r", "-t", "-z", "--raw", "--no-abbrev", "--no-renames", WITH_SUBMODULES, from, to, "--"];
       const refused = refuseOption(args, from, to);
@@ -897,19 +935,27 @@ export function createGit(options: GitOptions): Git {
       const entries = parseDiffTreeRaw(listed.value);
       const plan = planObjects(from, to, entries);
       const read: { readings?: ObjectReading[]; problem?: string } = {};
-      // The ids are asked as written: a replace ref must not stand in for an object (the check is of the stored bytes).
-      const batch = ["cat-file", "--batch", "-z"];
-      const asked = await gitCapped(repo, batch, 0, { GIT_NO_REPLACE_OBJECTS: "1" }, plan.stdin, async (file) => {
-        try {
-          read.readings = await readObjects(createReadStream(file, { highWaterMark: 256 * 1024 }), plan.requests, plan.nonce);
-        } catch (cause) {
-          read.problem = cause instanceof Error ? cause.message : String(cause);
-        }
-        return { text: "", cut: false };
-      });
-      if (!asked.ok) return asked;
-      if (read.readings === undefined) return err({ reason: "failed", args: batch, exitCode: 0, message: `cannot read the objects of the change: ${read.problem ?? "no output"}` });
-      return ok({ changes: entries.filter((entry) => entry.oldMode !== TREE_MODE && entry.newMode !== TREE_MODE), forged: forgedObjects(read.readings) });
+      // With a reader, every object that hashes to its id is also kept in a private folder (mkdtemp makes it 0700), for the reader's diffs to use.
+      const store = readView === undefined ? undefined : await mkdtemp(join(tmpdir(), "tokama-objects-"));
+      try {
+        const batch = ["cat-file", "--batch", "-z"];
+        const asked = await gitCapped(repo, batch, 0, {}, plan.stdin, async (file) => {
+          try {
+            read.readings = await readObjects(createReadStream(file, { highWaterMark: 256 * 1024 }), plan.requests, plan.nonce, store);
+          } catch (cause) {
+            read.problem = cause instanceof Error ? cause.message : String(cause);
+          }
+          return { text: "", cut: false };
+        });
+        if (!asked.ok) return asked;
+        if (read.readings === undefined) return err({ reason: "failed", args: batch, exitCode: 0, message: `cannot read the objects of the change: ${read.problem ?? "no output"}` });
+        const forged = forgedObjects(read.readings);
+        const changes = entries.filter((entry) => entry.oldMode !== TREE_MODE && entry.newMode !== TREE_MODE);
+        if (readView === undefined || store === undefined || forged.length > 0) return ok({ changes, forged });
+        return ok({ changes, forged, read: await readView(viewOf(repo, from, to, store)) });
+      } finally {
+        if (store !== undefined) await rm(store, { recursive: true, force: true });
+      }
     },
     async diffFiles(repo, from, to) {
       const attrs = await attributesFrom(from);
