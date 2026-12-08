@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { copyFile, lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -403,7 +404,8 @@ export interface Git {
    * `remote.<name>.pushurl` for each remote and an unusable `pushInsteadOf` for each kind of URL; a push URL
    * the repo's config lists is rewritten to the same unusable one (so a fetch from that same URL fails in the
    * worktree too). Pushes run from the repo's own folder, Tokama's included, are not changed. It does not
-   * stop `git -C <another folder> push`, a clone elsewhere, or `gh api`. A repo with `core.bare` or
+   * stop `git -C <another folder> push`, a clone elsewhere, or `gh api`. The worktree's config is written in one go and read
+   * back; anything but exactly the entries written is an error. A repo with `core.bare` or
    * `core.worktree` set (a bare clone with worktrees, a submodule checkout) is left as it is, with no block:
    * the extension would apply those keys to every worktree.
    */
@@ -793,6 +795,10 @@ export function createGit(options: GitOptions): Git {
    */
   const leaveGitlinks = (paths: readonly string[]) => ["--", ".", ...paths.map((path) => `:(exclude,literal)${path}`)];
 
+  /** The records of one config file, as `configList` returns them. Outside any repo: only the named file is read. */
+  const configRecords = (file: string): Promise<GitResult<string[]>> =>
+    map(raw(tmpdir(), ["config", "--file", file, "--list", "-z"]), (out) => out.split("\0").filter((record) => record !== ""));
+
   return {
     status: (repo, statusOptions = {}) =>
       map(git(repo, ["status", "--porcelain", "-z", "--untracked-files=all", ...(statusOptions.withSubmodules === true ? [] : [NO_SUBMODULES])]), parseStatus),
@@ -1127,52 +1133,53 @@ export function createGit(options: GitOptions): Git {
       const remotes = await git(repo, ["remote"]);
       if (!remotes.ok) return remotes;
       const names = remotes.value.split("\n").filter((name) => name !== "");
-      // `get-all` exits 1 when the key is not set.
-      const values = async (key: string): Promise<GitResult<string[]>> => {
-        const out = await git(repo, ["config", "-z", "--get-all", key]);
-        if (out.ok) return ok(out.value.split("\0").filter((value) => value !== ""));
-        return out.error.reason === "failed" && out.error.exitCode === 1 ? ok([]) : out;
-      };
+      // One listing of every setting, in all scopes and includes followed as `--get-all` does, instead of one call per key.
+      const listed = await git(repo, ["config", "-z", "--list"]);
+      if (!listed.ok) return listed;
+      const settings = new Map<string, string[]>();
+      for (const record of listed.value.split("\0")) {
+        if (record === "") continue;
+        const newline = record.indexOf("\n");
+        const key = newline < 0 ? record : record.slice(0, newline);
+        settings.set(key, [...(settings.get(key) ?? []), newline < 0 ? "" : record.slice(newline + 1)]);
+      }
+      const values = (key: string): string[] => (settings.get(key) ?? []).filter((value) => value !== "");
       // `core.bare` and `core.worktree` of the shared config describe the main checkout. With
       // `extensions.worktreeConfig` git applies them to every linked worktree, so a bare clone with
       // worktrees (`core.bare`) and a submodule checkout (`core.worktree`) would break for the person
       // in every worktree. Git moves the two keys itself before it sets the extension; Tokama leaves
       // such a repo as it is: the block is a guard, not a reason to change a layout.
-      const bare = await git(repo, ["config", "--local", "--type=bool", "--get", "core.bare"]);
-      if (bare.ok) {
-        if (bare.value.trim() === "true") return ok(undefined);
-      } else if (!(bare.error.reason === "failed" && bare.error.exitCode === 1)) {
-        // Exit 1 is "not set"; anything else is a git that cannot be read.
-        return bare;
+      // `git init` writes `core.bare = false`, which is no reason to ask: any other value (or text) is read by git itself, and a value it cannot read is an error.
+      if ((settings.get("core.bare") ?? []).some((value) => value !== "false")) {
+        const bare = await git(repo, ["config", "--local", "--type=bool", "--get", "core.bare"]);
+        if (bare.ok) {
+          if (bare.value.trim() === "true") return ok(undefined);
+        } else if (!(bare.error.reason === "failed" && bare.error.exitCode === 1)) {
+          // Exit 1 is "not set in the local config"; anything else is a git that cannot be read.
+          return bare;
+        }
       }
-      const checkout = await values("core.worktree");
-      if (!checkout.ok) return checkout;
-      if (checkout.value.length > 0) return ok(undefined);
+      if (values("core.worktree").length > 0) return ok(undefined);
       const enabled = await git(repo, ["config", "extensions.worktreeConfig", "true"]);
       if (!enabled.ok) return enabled;
-      const rewrite = `url.${BLOCKED_PUSH_URL}.insteadOf`;
-      const pushRewrite = `url.${BLOCKED_PUSH_URL}.pushInsteadOf`;
       const remoteUrls: string[] = [];
+      // What goes into the worktree's own config, in file order: `remote.<name>.pushurl`, then the `insteadOf` and `pushInsteadOf` URLs.
+      const pushUrlRecords: string[] = [];
+      const rewrittenPushUrls = new Set<string>();
       for (const name of names) {
         // The key is `remote.<name>.pushurl`: a name with a dot or a dash is a subsection, never an option.
-        const pushUrls = await values(`remote.${name}.pushurl`);
-        if (!pushUrls.ok) return pushUrls;
-        const urls = await values(`remote.${name}.url`);
-        if (!urls.ok) return urls;
-        remoteUrls.push(...urls.value);
+        const pushUrls = values(`remote.${name}.pushurl`);
+        const urls = values(`remote.${name}.url`);
+        remoteUrls.push(...urls);
         // The URL after the person's own `url.<x>.insteadOf` rewrites: an agent can type that one too (`git push gh-work:org/orders-api.git`).
         // Only a remote the repo has a URL for: one that has a section only in the person's global config is no remote to `get-url` (it exits 2).
-        if (urls.value.length > 0) {
+        if (urls.length > 0) {
           const rewritten = await git(repo, ["remote", "get-url", "--all", name]);
           if (!rewritten.ok) return rewritten;
           remoteUrls.push(...rewritten.value.split("\n").filter((url) => url !== ""));
         }
-        const blocked = await git(worktree, ["config", "--worktree", `remote.${name}.pushurl`, BLOCKED_PUSH_URL]);
-        if (!blocked.ok) return blocked;
-        for (const url of pushUrls.value) {
-          const added = await git(worktree, ["config", "--worktree", "--add", rewrite, url]);
-          if (!added.ok) return added;
-        }
+        pushUrlRecords.push(`remote.${name}.pushurl\n${BLOCKED_PUSH_URL}`);
+        for (const url of pushUrls) rewrittenPushUrls.add(url);
       }
       // `git push <url>` names no remote: every kind of URL a push can go to is sent to the blocked one, and so is each remote's own URL
       // as written and as `git remote -v` shows it (an ssh alias such as `gh-work:org/orders-api.git` starts with none of the prefixes). A fetch is not a push.
@@ -1182,9 +1189,43 @@ export function createGit(options: GitOptions): Git {
         const scp = /^(?:([^@/:]+)@)?([^@/:]+:)(?!\/\/)/.exec(url);
         return scp === null ? [] : [`${scp[1] === undefined ? "" : `${scp[1]}@`}${scp[2]}`, scp[2]!];
       });
-      for (const prefix of new Set([...PUSH_URL_PREFIXES, ...remoteUrls, ...hostPrefixes])) {
-        const added = await git(worktree, ["config", "--worktree", "--add", pushRewrite, prefix]);
-        if (!added.ok) return added;
+      const pushPrefixes = new Set([...PUSH_URL_PREFIXES, ...remoteUrls, ...hostPrefixes]);
+      // All entries go into the worktree's own config file in one write, not one `git config --worktree` call each. Then git reads the file back,
+      // and anything but exactly the entries written (a value of an earlier `config.worktree` that git copied, a text git read another way) is a failure.
+      const located = await git(worktree, ["rev-parse", "--path-format=absolute", "--git-path", "config.worktree"]);
+      if (!located.ok) return located;
+      const file = located.value.replace(/\n$/, "");
+      const expected = [
+        ...pushUrlRecords,
+        ...[...rewrittenPushUrls].map((url) => `url.${BLOCKED_PUSH_URL}.insteadof\n${url}`),
+        ...[...pushPrefixes].map((prefix) => `url.${BLOCKED_PUSH_URL}.pushinsteadof\n${prefix}`),
+      ];
+      const text = [
+        ...names.map((name) => `[remote ${configSubsection(name)}]\n\tpushurl = ${configValue(BLOCKED_PUSH_URL)}\n`),
+        `[url ${configSubsection(BLOCKED_PUSH_URL)}]\n`,
+        ...[...rewrittenPushUrls].map((url) => `\tinsteadOf = ${configValue(url)}\n`),
+        ...[...pushPrefixes].map((prefix) => `\tpushInsteadOf = ${configValue(prefix)}\n`),
+      ].join("");
+      const args = ["config", "--file", file, "--list", "-z"];
+      try {
+        // Appended, never followed through a link; the leading line break ends a last line that has none.
+        const handle = await open(file, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o644);
+        try {
+          await handle.writeFile(`\n${text}`);
+        } finally {
+          await handle.close();
+        }
+      } catch (cause) {
+        return err({ reason: "failed", args, exitCode: null, message: `cannot write the worktree's config: ${(cause as Error).message}` });
+      }
+      const written = await configRecords(file);
+      if (!written.ok) return written;
+      const head = written.value.slice(0, written.value.length - expected.length);
+      const tail = written.value.slice(written.value.length - expected.length);
+      // A push URL already in the file would be pushed to as well: pushes go to every value of `pushurl`.
+      const earlier = head.some((record) => pushUrlRecords.some((own) => own.slice(0, own.indexOf("\n")) === record.split("\n", 1)[0]));
+      if (written.value.length < expected.length || earlier || tail.some((record, i) => record !== expected[i])) {
+        return err({ reason: "failed", args, exitCode: null, message: "the worktree's config does not read back as the push block that was written" });
       }
       return ok(undefined);
     },
@@ -1243,8 +1284,7 @@ export function createGit(options: GitOptions): Git {
     async configList(file) {
       const args = ["config", "--file", file, "--list", "-z"];
       if (!isAbsolute(file)) return err({ reason: "invalid-argument", args, exitCode: null, message: `refused relative path: ${JSON.stringify(file)}` });
-      // Outside any repo: only the named file is read.
-      return map(raw(tmpdir(), args), (out) => out.split("\0").filter((record) => record !== ""));
+      return configRecords(file);
     },
     async checkGitVersion() {
       const args = ["--version"];
@@ -1279,6 +1319,14 @@ export function createGit(options: GitOptions): Git {
     },
   };
 }
+
+/** A config value as a quoted string: `\`, `"`, line break and tab escaped as git reads them. */
+function configValue(value: string): string {
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\t", "\\t")}"`;
+}
+
+/** A config subsection name (`[remote "<name>"]`) as written in a file. */
+const configSubsection = (name: string): string => `"${name.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
 /**
  * A git boolean, read to fail closed: a key with no value is true; only "false", "no", "off", an

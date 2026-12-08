@@ -884,6 +884,52 @@ describe("API on a real repo", () => {
     }
   });
 
+  it("blockPush starts a fixed number of git processes: one more per remote, none per key", SLOW, async () => {
+    for (const name of ["origin", "hub", "mirror"]) await plain(repo, "remote", "add", name, `https://example.com/${name}.git`);
+    await plain(repo, "config", "remote.origin.pushurl", "https://example.com/push.git");
+    const worktree = join(root, "wt-count");
+    value(await git.worktreeAdd(repo, worktree, "item-count", "HEAD"));
+    const started: string[] = [];
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    const counting: ProcessRunner = { run: (request) => (started.push(request.command.argv.slice(1).join(" ")), real.run(request)) };
+    value(await createGit({ runner: counting }).blockPush(repo, worktree));
+    // remote, the listing, the extension, one `get-url` per remote, the path of the config file, its read-back; the config probe is not counted.
+    const calls = started.filter((line) => !line.includes("--get-regexp"));
+    expect(calls.length, calls.join("\n")).toBe(3 + 3 + 2);
+    await expect(plain(worktree, "push", "origin", "item-count")).rejects.toThrow("tokama-no-push");
+    expect((await plain(worktree, "config", "--worktree", "--get-all", "url.tokama-no-push://blocked.insteadof")).trim()).toBe("https://example.com/push.git");
+  });
+
+  it("blockPush writes URLs and a remote name with quotes, backslashes, hashes and spaces so that git reads them back as they were", SLOW, async () => {
+    const odd = 'https://example.com/a "b" \\ c # d ; e.git';
+    await plain(repo, "remote", "add", 'we"ird', "https://example.com/x.git");
+    await plain(repo, "config", "remote.we\"ird.pushurl", odd);
+    const worktree = join(root, "wt-odd");
+    value(await git.worktreeAdd(repo, worktree, "item-odd", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+    expect((await plain(worktree, "config", "--worktree", "--get", 'remote.we"ird.pushurl')).trim()).toBe("tokama-no-push://blocked");
+    expect((await plain(worktree, "config", "--worktree", "--get-all", "url.tokama-no-push://blocked.insteadof")).trim()).toBe(odd);
+    await expect(plain(worktree, "push", 'we"ird', "item-odd")).rejects.toThrow("tokama-no-push");
+  });
+
+  it("blockPush adds to a config.worktree that git copied, even one with no final line break, and refuses one that already holds a push URL", SLOW, async () => {
+    await plain(repo, "remote", "add", "origin", "https://example.com/x.git");
+    const worktree = join(root, "wt-copied");
+    value(await git.worktreeAdd(repo, worktree, "item-copied", "HEAD"));
+    const file = (await plain(worktree, "rev-parse", "--path-format=absolute", "--git-path", "config.worktree")).trim();
+    write(file, "[core]\n\tsparseCheckout = false");
+    value(await git.blockPush(repo, worktree));
+    expect((await plain(worktree, "config", "--worktree", "--get", "core.sparsecheckout")).trim()).toBe("false");
+    await expect(plain(worktree, "push", "origin", "item-copied")).rejects.toThrow("tokama-no-push");
+
+    const second = join(root, "wt-twice");
+    value(await git.worktreeAdd(repo, second, "item-twice", "HEAD"));
+    const secondFile = (await plain(second, "rev-parse", "--path-format=absolute", "--git-path", "config.worktree")).trim();
+    write(secondFile, '[remote "origin"]\n\tpushurl = https://example.com/other.git\n');
+    const refused = await git.blockPush(repo, second);
+    expect(refused.ok).toBe(false);
+  });
+
   it("restoreTree refuses a tree name that is an option", SLOW, async () => {
     expect((await git.restoreTree(repo, "HEAD^{tree}", "--help")).ok).toBe(false);
   });
