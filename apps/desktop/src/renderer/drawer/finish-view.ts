@@ -133,7 +133,7 @@ const REFUSAL_HEADLINE: Record<FinishRefusal, (base: string) => string> = {
   other_branch: () => "Your checkout is on another branch.",
   conflict: (base) => `${base} has moved and the merge has conflicts.`,
   files_in_the_way: () => "Your checkout has files where the merge writes.",
-  steering_changed: () => "The repo's git config or hooks changed.",
+  steering_changed: () => "The repo's git config, hooks or object redirects changed.",
 };
 
 const ACCEPT: FinishButton = { label: "I made this change", action: "accept_git_changes", tone: "plain" };

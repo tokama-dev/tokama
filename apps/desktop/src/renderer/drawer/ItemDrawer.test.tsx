@@ -1501,7 +1501,7 @@ describe("Finish: git config or hooks changed", () => {
       failed: {
         action: "merge",
         reason: "steering_changed",
-        detail: "The repo's git config or hooks changed since the item started.",
+        detail: "The repo's git config, hooks or object redirects changed since the item started.",
         changes: [
           { what: "setting core.sshcommand", before: "ssh", after: "<b>touch pwned</b>; ssh" },
           { what: "hook pre-push added", after: "#!/bin/sh exit 0" },
@@ -1513,7 +1513,7 @@ describe("Finish: git config or hooks changed", () => {
   it("lists each change with its values as text, and I made this change sends accept_git_changes", async () => {
     const fake = fakeBridge([refused]);
     await renderDrawer(fake.bridge, refused.id);
-    expect(text(".finish-notice-title")).toBe("! The repo's git config or hooks changed.");
+    expect(text(".finish-notice-title")).toBe("! The repo's git config, hooks or object redirects changed.");
     expect($$(".finish-changes li").map((el) => el.textContent)).toEqual(["setting core.sshcommandwas sshnow <b>touch pwned</b>; ssh", "hook pre-push addednow #!/bin/sh exit 0"]);
     expect($(".finish-changes b")).toBeNull();
     // Taking the changes is the Finish button itself until it is done; Open PR and Discard… stay in its menu.

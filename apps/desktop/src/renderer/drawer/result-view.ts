@@ -570,14 +570,14 @@ export function setupRow(item: Pick<ItemRecord, "setupWrote">): ResultRow | unde
   const named = wrote.moreFiles === undefined ? list.format(wrote.files) : `${wrote.files.join(", ")} and ${wrote.moreFiles} more`;
   const gitLines = wrote.git.map((change) => {
     const values = change.before !== undefined && change.after !== undefined ? `${change.before} → ${change.after}` : change.after !== undefined ? `→ ${change.after}` : change.before !== undefined ? `was ${change.before}` : "";
-    return `Changed git config or hooks: ${change.what}${values === "" ? "" : ` ${values}`}`;
+    return `Changed git config, hooks or object redirects: ${change.what}${values === "" ? "" : ` ${values}`}`;
   });
   return {
     key: "setup",
     label: "Setup",
-    text: count > 0 ? `Wrote ${count === 1 ? "1 file" : `${count} files`} (${named}) · counted in the change only where the agent changed it too` : "Changed the repo's git config or hooks · not the agent's work",
+    text: count > 0 ? `Wrote ${count === 1 ? "1 file" : `${count} files`} (${named}) · counted in the change only where the agent changed it too` : "Changed the repo's git config, hooks or object redirects · not the agent's work",
     ...(gitLines.length > 0 && { repoLines: gitLines }),
-    help: "The repo's own setup command ran before the agent. What it wrote is reported here and is not counted as the agent's work, unless the agent changed the same file afterwards. What it changed in git's config or hooks is listed as setup's.",
+    help: "The repo's own setup command ran before the agent. What it wrote is reported here and is not counted as the agent's work, unless the agent changed the same file afterwards. What it changed in git's config, hooks or object redirects is listed as setup's.",
   };
 }
 

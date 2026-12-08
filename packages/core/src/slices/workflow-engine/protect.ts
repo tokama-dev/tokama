@@ -23,12 +23,12 @@ export function steeringEntries(hashes: ProtectedHashes, branch: string): Steeri
 }
 
 /**
- * The entries of the shared git dir: its config, info files and hooks. They steer a merge and a
+ * The entries of the shared git dir: its config, info files, hooks and object redirects (replace refs, grafts, alternates). They steer a merge and a
  * push in the engineer's checkout as much as Tokama's own calls; the worktree's own entries are
  * left out, since the worktree may be gone by now.
  */
 export const sharedEntries = (entries: readonly SteeringEntry[]): SteeringEntry[] =>
-  entries.filter((e) => e.area === "git" && e.category === "git" && e.path !== "HEAD" && !e.path.startsWith("worktrees/") && !e.path.startsWith("refs/"));
+  entries.filter((e) => e.area === "git" && e.category === "git" && e.path !== "HEAD" && !e.path.startsWith("worktrees/") && (!e.path.startsWith("refs/") || e.path === "refs/replace"));
 
 export function digestOf(entries: readonly SteeringEntry[]): string {
   return sha256Hex(JSON.stringify(entries.map((e) => [e.key, e.hash])));

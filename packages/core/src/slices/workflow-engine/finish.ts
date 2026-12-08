@@ -19,7 +19,7 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import { type CommandErrorCode, type FinishAction, type FinishRefusal, type GitChange, type ItemEventBody, type ItemId, type RepoId, type StoredItem, workHeadline } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths } from "../../kernel/text/index.js";
 import type { RemovedRepo, Repo } from "../config/index.js";
-import { sharedGitHashes, sharedGitSettings, type GitSetting, type TamperChange } from "../integrity/index.js";
+import { REPLACE_REFS_LISTED, sharedGitHashes, sharedGitSettings, type GitSetting, type ReplaceRefs, type TamperChange } from "../integrity/index.js";
 import type { ItemStore } from "../items/index.js";
 import { digestOf, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { branchRef } from "./moved-refs.js";
@@ -85,7 +85,65 @@ const CHANGES_MAX = 30;
 /** The pause after a pull request state read before the same item is read again. */
 const STATE_READ_GAP_MS = 30_000;
 
-export type GitSettings = { readonly settings: readonly GitSetting[]; readonly hooks: Readonly<Record<string, string>> };
+/** `replaceRefs` is absent from a record kept by an older engine. */
+export type GitSettings = { readonly settings: readonly GitSetting[]; readonly hooks: Readonly<Record<string, string>>; readonly replaceRefs?: ReplaceRefs };
+
+/** Changes that redirect which objects git reads: listed first, so a long list of other changes cannot cut them. */
+const REDIRECT_PATHS: ReadonlySet<string> = new Set(["refs/replace", "info/grafts", "objects/info/alternates"]);
+/** The most replace refs named one by one; the rest are said by count. */
+const REPLACE_LINES_MAX = 10;
+/** A name below `refs/replace/` that is not an object id is shown cut to this many characters. */
+const REF_NAME_SHOWN = 40;
+/** The characters of a name that is safe to print in a command the engineer copies. */
+const COMMAND_SAFE_NAME = /^[0-9a-fA-F/._-]{1,100}$/;
+
+/**
+ * The object a replace ref redirects, the way git reads the name: the part after the last `/`, a
+ * hex prefix as long as the repo's object ids (the length of the target id), either case, any text
+ * after it. Undefined when git does not use the name.
+ */
+function redirectedId(name: string, hashLength: number): string | undefined {
+  const prefix = name.slice(name.lastIndexOf("/") + 1).slice(0, hashLength);
+  return prefix.length === hashLength && /^[0-9a-fA-F]+$/.test(prefix) ? prefix.toLowerCase() : undefined;
+}
+
+/**
+ * The replace refs that differ between two records, one line each, the ones git uses first. A name
+ * is the agent's text: `git replace -d` is given only for exactly `refs/replace/<lower-case id>`;
+ * another name git uses gets `git update-ref -d` when it is safe to print, else no command. When
+ * either side holds more refs than were kept, only the count is said.
+ */
+function describeReplaceRefs(before: GitSettings | undefined, after: GitSettings | undefined): GitChange[] {
+  const was = before?.replaceRefs;
+  const now = after?.replaceRefs;
+  if (was === undefined || now === undefined || was.total > REPLACE_REFS_LISTED || now.total > REPLACE_REFS_LISTED) {
+    const counts = was !== undefined && now !== undefined ? ` (${now.total} now, ${was.total} at Start)` : "";
+    return [{ what: `replace refs changed${counts} · list them with: git replace -l` }];
+  }
+  // Maps, not objects: a name such as `__proto__` or `toString` is a plain key here.
+  const wasListed = new Map(Object.entries(was.listed));
+  const nowListed = new Map(Object.entries(now.listed));
+  const lines: { used: boolean; change: GitChange }[] = [];
+  for (const name of [...new Set([...wasListed.keys(), ...nowListed.keys()])].sort()) {
+    const a = wasListed.get(name);
+    const b = nowListed.get(name);
+    if (a === b) continue;
+    const kind = a === undefined ? "added" : b === undefined ? "removed" : "modified";
+    const redirected = redirectedId(name, (b ?? a)!.length);
+    let what: string;
+    if (redirected === undefined) {
+      what = `replace ref ${cutText(name.replace(/\p{Cf}/gu, ""), REF_NAME_SHOWN)} ${kind} (not an object id; git ignores it)`;
+    } else {
+      const command = kind === "removed" ? "" : name === redirected ? ` · remove it with: git replace -d ${name}` : COMMAND_SAFE_NAME.test(name) ? ` · remove it with: git update-ref -d refs/replace/${name}` : " · list it with: git replace -l";
+      what = `replace ref ${redirected.slice(0, 12)} ${kind}${name === redirected ? "" : " (unusual name)"}${command}`;
+    }
+    lines.push({ used: redirected !== undefined, change: { what, ...(a !== undefined && { before: a.slice(0, 12) }), ...(b !== undefined && { after: b.slice(0, 12) }) } });
+  }
+  if (lines.length === 0) return [{ what: "replace refs changed" }];
+  // A ref git uses is never pushed out of the list by names it ignores.
+  const sorted = [...lines.filter((l) => l.used), ...lines.filter((l) => !l.used)].map((l) => l.change);
+  return sorted.length > REPLACE_LINES_MAX ? [...sorted.slice(0, REPLACE_LINES_MAX), { what: `and ${sorted.length - REPLACE_LINES_MAX} more replace refs changed` }] : sorted;
+}
 interface SteeringRefusal {
   readonly detail: string;
   readonly reason?: FinishRefusal;
@@ -120,8 +178,13 @@ export function describeGitChanges(changed: readonly TamperChange[], before: Git
     for (const s of snapshot.settings) if (s.file === file) map.set(s.key, [...(map.get(s.key) ?? []), s.value ?? "true"]);
     return map;
   };
-  for (const change of changed) {
+  const ordered = [...changed].sort((a, b) => Number(REDIRECT_PATHS.has(b.path)) - Number(REDIRECT_PATHS.has(a.path)));
+  for (const change of ordered) {
     const file = change.path;
+    if (file === "refs/replace") {
+      out.push(...describeReplaceRefs(before, after));
+      continue;
+    }
     if (before !== undefined && after !== undefined && (file === "config" || file === "config.worktree")) {
       const was = settingsOf(before, file);
       const now = settingsOf(after, file);
@@ -234,10 +297,10 @@ export function createFinisher(deps: FinishDeps): Finisher {
   const steeringChanged = async (item: StoredItem, repo: Repo, worktree: ItemWorktree): Promise<SteeringRefusal | undefined> => {
     const baseline = await loadBaseline(item);
     if (baseline === undefined) {
-      return { detail: "Tokama has no readable record of the repo's git config and hooks from when the item started, so it does not merge or push it." };
+      return { detail: "Tokama has no readable record of the repo's git config, hooks and object redirects from when the item started, so it does not merge or push it." };
     }
     const hashes = await sharedGitHashes(git, repo.path);
-    if (!hashes.ok) return { detail: `Cannot read the repo's git config and hooks: ${hashes.error.message}` };
+    if (!hashes.ok) return { detail: `Cannot read the repo's git config, hooks and object redirects: ${hashes.error.message}` };
     const now = sharedEntries(steeringEntries(hashes.value, worktree.branch));
     const changed = steeringChanges(sharedEntries(baseline.entries), now);
     if (changed.length === 0) return undefined;
@@ -249,7 +312,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
     const bySetup = new Set(item.setupWrote?.git.map(key));
     const setupMade = scrubGitChanges(changes, repo).filter((c) => bySetup.has(key(c))).length;
     return {
-      detail: `The repo's git config or hooks changed since the item started (a step's install can do this, for example husky). Tokama merges or pushes only with the ones it started with, or with changes you say you made.${setupMade === 0 ? "" : ` The repo's setup command made ${setupMade === changes.length ? "all of them" : `${setupMade} of them`} when the item started.`}`,
+      detail: `The repo's git config, hooks or object redirects changed since the item started (a step's install can do this, for example husky). Tokama merges or pushes only with the ones it started with, or with changes you say you made.${setupMade === 0 ? "" : ` The repo's setup command made ${setupMade === changes.length ? "all of them" : `${setupMade} of them`} when the item started.`}`,
       reason: "steering_changed",
       changes,
       gitDigest: digestOf(now),
@@ -455,16 +518,16 @@ export function createFinisher(deps: FinishDeps): Finisher {
       if (item === undefined || item.deleted) return fail("not_found", `No item ${itemId}.`);
       const failure = item.finish?.failed;
       if (item.finish?.running !== undefined) return fail("invalid_state", `${LABEL[item.finish.running]} is still running.`);
-      if (failure?.reason !== "steering_changed" || failure.gitDigest === undefined) return fail("invalid_state", "No Finish action was refused for changed git config or hooks.");
+      if (failure?.reason !== "steering_changed" || failure.gitDigest === undefined) return fail("invalid_state", "No Finish action was refused for changed git config, hooks or object redirects.");
       const recorded = item.worktrees[0];
       const repo = item.repoIds[0] === undefined ? undefined : deps.repo(item.repoIds[0]);
       if (recorded === undefined || repo === undefined) return fail("not_found", `Repo ${item.repoIds[0] ?? "(none)"} is not set up on this machine.`);
       const [baseline, hashes, settings] = await Promise.all([loadBaseline(item), sharedGitHashes(git, repo.path), sharedGitSettings(git, repo.path)]);
       if (baseline === undefined) return fail("invalid_state", "Tokama has no readable record of the item's baseline.");
-      if (!hashes.ok || !settings.ok) return fail("invalid_state", `Cannot read the repo's git config and hooks: ${(hashes.ok ? (settings as { error: { message: string } }).error : hashes.error).message}`);
+      if (!hashes.ok || !settings.ok) return fail("invalid_state", `Cannot read the repo's git config, hooks and object redirects: ${(hashes.ok ? (settings as { error: { message: string } }).error : hashes.error).message}`);
       const now = sharedEntries(steeringEntries(hashes.value, recorded.branch));
       // What the engineer saw is what they accept: a later change is listed first.
-      if (digestOf(now) !== failure.gitDigest) return fail("stale_decision", "The git config or hooks changed again since Tokama listed them. Try the action again to see what changed.");
+      if (digestOf(now) !== failure.gitDigest) return fail("stale_decision", "The git config, hooks or object redirects changed again since Tokama listed them. Try the action again to see what changed.");
       const sharedKeys = new Set(sharedEntries(baseline.entries).map((e) => e.key));
       const entries = [...baseline.entries.filter((e) => !sharedKeys.has(e.key)), ...now].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
       const digest = digestOf(entries);
