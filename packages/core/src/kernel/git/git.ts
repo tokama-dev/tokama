@@ -922,7 +922,8 @@ export function createGit(options: GitOptions): Git {
       try {
         // No split index: with `core.splitIndex` and `index.skipHash` both set, git 2.54 loses every entry when it writes the new index a second time, and the tree comes out empty.
         // Set in the environment so all calls on the new index get it, `gitlinks` too.
-        const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.splitIndex", GIT_CONFIG_VALUE_0: "false" };
+        // No replace refs: an agent can add one for the base commit, and the base tree is then the commit's own, as `revParse` of `<id>^{tree}` answers and the nested repos kept below assume.
+        const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.splitIndex", GIT_CONFIG_VALUE_0: "false", GIT_NO_REPLACE_OBJECTS: "1" };
         // The folder is named on the command line and sparse checkout is off, as in `addAll`.
         const inTree = ["--work-tree", repo, "-c", "core.sparseCheckout=false"];
         const read = await git(repo, readArgs, env);
@@ -1143,7 +1144,8 @@ export function createGit(options: GitOptions): Git {
       const key = FULL_ID_TREE.test(rev) ? `${repo}\0${rev}` : undefined;
       const known = key === undefined ? undefined : treeIds.get(key);
       if (known !== undefined) return ok(known);
-      const found = await map(git(repo, args), trimmed);
+      // Without replace refs (an agent can add one for the base commit): the tree is the commit's own, which is what is kept.
+      const found = await map(git(repo, args, key === undefined ? {} : { GIT_NO_REPLACE_OBJECTS: "1" }), trimmed);
       if (key !== undefined && found.ok) {
         treeIds.set(key, found.value);
         if (treeIds.size > OBJECT_CACHE_SIZE) treeIds.delete(treeIds.keys().next().value!);
@@ -1252,10 +1254,18 @@ export function createGit(options: GitOptions): Git {
       if (!written.ok) return written;
       const head = written.value.slice(0, written.value.length - expected.length);
       const tail = written.value.slice(written.value.length - expected.length);
-      // A push URL already in the file would be pushed to as well: pushes go to every value of `pushurl`.
-      const earlier = head.some((record) => pushUrlRecords.some((own) => own.slice(0, own.indexOf("\n")) === record.split("\n", 1)[0]));
-      if (written.value.length < expected.length || earlier || tail.some((record, i) => record !== expected[i])) {
+      if (written.value.length < expected.length || tail.some((record, i) => record !== expected[i])) {
         return err({ reason: "failed", args, exitCode: null, message: "the worktree's config does not read back as the push block that was written" });
+      }
+      // A push URL that was in the file before (git copies the main checkout's `config.worktree` into a new worktree) is pushed to as well: pushes go to
+      // every value of `pushurl`. It is harmless only when it is one of the URLs that `insteadOf` sends to the blocked one.
+      const pushUrlKeys = new Set(pushUrlRecords.map((record) => record.slice(0, record.indexOf("\n"))));
+      const unblocked = head.find((record) => {
+        const key = record.split("\n", 1)[0]!;
+        return pushUrlKeys.has(key) && !rewrittenPushUrls.has(record.slice(key.length + 1));
+      });
+      if (unblocked !== undefined) {
+        return err({ reason: "failed", args, exitCode: null, message: `the worktree's config already holds a push URL that is not blocked: ${unblocked.split("\n", 1)[0]}` });
       }
       return ok(undefined);
     },

@@ -720,6 +720,27 @@ describe("API on a real repo", () => {
     expect(linkReads()).toBe(4);
   });
 
+  it("the base tree is the commit's own, kept or staged, even when a replace ref for the base commit is added", SLOW, async () => {
+    const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+    const realTree = (await plain(repo, "rev-parse", "HEAD^{tree}")).trim();
+    const { git: counted, started } = countingGit();
+    expect(value(await counted.revParse(repo, `${base}^{tree}`))).toBe(realTree);
+    expect(value(await counted.stageTree(repo, base, []))).toEqual({ kind: "staged", tree: realTree });
+    // A commit whose tree has a nested repo, put in the place of the base commit.
+    await plain(repo, "update-index", "--add", "--cacheinfo", `160000,${base},libs/payments`);
+    await plain(repo, "commit", "-q", "-m", "with a pointer");
+    const other = (await plain(repo, "rev-parse", "HEAD")).trim();
+    await plain(repo, "reset", "-q", "--hard", base);
+    await plain(repo, "replace", base, other);
+    expect((await plain(repo, "rev-parse", `${base}^{tree}`)).trim(), "the replace ref is in effect for plain git").not.toBe(realTree);
+    const fresh = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
+    for (const reader of [counted, fresh]) {
+      expect(value(await reader.revParse(repo, `${base}^{tree}`))).toBe(realTree);
+      expect(value(await reader.stageTree(repo, base, []))).toEqual({ kind: "staged", tree: realTree });
+    }
+    expect(started.filter((words) => words.endsWith("ls-files --stage -z"))).toHaveLength(1);
+  });
+
   it("restoreTree removes added files, brings edited and deleted ones back, and leaves ignored files and the repo's index alone", SLOW, async () => {
     write(join(repo, ".gitignore"), "ignored.txt\ncache/\n");
     write(join(repo, "keep.txt"), "keep\n");
@@ -996,7 +1017,23 @@ describe("API on a real repo", () => {
     const secondFile = (await plain(second, "rev-parse", "--path-format=absolute", "--git-path", "config.worktree")).trim();
     write(secondFile, '[remote "origin"]\n\tpushurl = https://example.com/other.git\n');
     const refused = await git.blockPush(repo, second);
-    expect(refused.ok).toBe(false);
+    expect(refused).toMatchObject({ ok: false, error: { message: expect.stringContaining("remote.origin.pushurl") } });
+  });
+
+  it("blockPush accepts a push URL that git copied from the main checkout's config.worktree, because the block rewrites it too", SLOW, async () => {
+    const bare = join(root, "origin5.git");
+    mkdirSync(bare);
+    await plain(bare, "init", "-q", "--bare");
+    await plain(repo, "remote", "add", "origin", bare);
+    await plain(repo, "config", "extensions.worktreeConfig", "true");
+    await plain(repo, "config", "--worktree", "remote.origin.pushurl", `${bare}/`);
+    const worktree = join(root, "wt-copy");
+    value(await git.worktreeAdd(repo, worktree, "item-copy", "HEAD"));
+    // Control: git copied the push URL into the new worktree.
+    expect((await plain(worktree, "config", "--worktree", "--get-all", "remote.origin.pushurl")).trim()).toBe(`${bare}/`);
+    value(await git.blockPush(repo, worktree));
+    await expect(plain(worktree, "push", "origin", "item-copy")).rejects.toThrow("tokama-no-push");
+    expect((await plain(bare, "branch", "--list")).trim()).toBe("");
   });
 
   it("restoreTree refuses a tree name that is an option", SLOW, async () => {
