@@ -314,6 +314,25 @@ describe("pointsHome", () => {
     expect(await pointsHome(git, orders.path, path)).toBe(true);
   });
 
+  it("is true for a worktree git wrote with relative paths (worktree.useRelativePaths in the global config)", SLOW, async () => {
+    // The wrapper's children get HOME only, so the test's own home folder holds the global config.
+    writeFileSync(join(home, ".gitconfig"), "[worktree]\n\tuseRelativePaths = true\n");
+    const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+    const path = worktreePath(orders.path, main);
+    const admin = join(orders.path, ".git", "worktrees", "orders-api");
+    // Git older than 2.48 ignores the setting and writes absolute pointers.
+    const [, major = 0, minor = 0] = /git version (\d+)\.(\d+)/.exec(await plain(root, "--version"))?.map(Number) ?? [];
+    if (major > 2 || (major === 2 && minor >= 48)) {
+      expect(readFileSync(join(path, ".git"), "utf8")).toMatch(/^gitdir: \.\.\//);
+      expect(readFileSync(join(admin, "gitdir"), "utf8")).toMatch(/^\.\.\//);
+    }
+    expect(await pointsHome(git, orders.path, path)).toBe(true);
+    // The back pointer is still checked: one that names another real worktree's .git is refused.
+    await plain(payments, "worktree", "add", "-q", "--detach", join(root, "elsewhere"));
+    writeFileSync(join(admin, "gitdir"), `${join(root, "elsewhere", ".git")}\n`);
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+  });
+
   // Each pointer names a git dir that the agent made, in a way that a text parse and git read
   // differently. The control: real git, run in the worktree, opens the agent's dir, not the admin dir.
   const routes: { name: string; pointer: string; fake: string; prepare?: (wt: string) => void }[] = [
