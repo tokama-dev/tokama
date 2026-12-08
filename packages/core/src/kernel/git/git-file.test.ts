@@ -55,4 +55,27 @@ describe("realGitPath", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("keeps a real path with valid non-ASCII text", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-git-file-")));
+    try {
+      mkdirSync(join(root, "Café 项目"));
+      expect(await realGitPath(root, "Café 项目")).toBe(join(root, "Café 项目"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // APFS refuses a file name that is not UTF-8, so the folder cannot be made on macOS.
+  it.skipIf(process.platform === "darwin")("is undefined when the real path is not valid UTF-8", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-git-file-")));
+    try {
+      const raw = Buffer.concat([Buffer.from(join(root, "q")), Buffer.from([0xe9])]);
+      mkdirSync(raw);
+      symlinkSync(raw, join(root, "link"));
+      expect(await realGitPath(root, "link")).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

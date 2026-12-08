@@ -1767,7 +1767,7 @@ describe("the config probe cache", () => {
     );
   });
 
-  it.each([["Café (NFC)", "Café"], ["Café (NFD)", "Café"], ["a folder with a space", "my projects"], ["项目", "项目"]])("a worktree of a repo below %s is cached", SLOW, async (_name, folder) => {
+  it.each([["Café (NFC)", "Café"], ["Café (NFD)", "Café".normalize("NFD")], ["a folder with a space", "my projects"], ["项目", "项目"]])("a worktree of a repo below %s is cached", SLOW, async (_name, folder) => {
     const parent = join(root, folder);
     mkdirSync(parent);
     const main = join(parent, "orders-api");

@@ -37,8 +37,10 @@ export function decodeUtf8(bytes: Uint8Array): string | undefined {
  * The real folder a pointer file names, resolved on disk the way git does: `realpath` of the raw
  * string, never of `path.resolve` or `path.join`, which would remove a `..` that follows a
  * symlink before the file system sees it. A relative `target` is taken from `base`. `undefined`
- * when the folder does not resolve.
+ * when the folder does not resolve, or when its real path is not valid UTF-8 (a string would
+ * hold a lossy copy of it).
  */
-export function realGitPath(base: string, target: string): Promise<string | undefined> {
-  return realpath(isAbsolute(target) ? target : `${base}/${target}`).catch(() => undefined);
+export async function realGitPath(base: string, target: string): Promise<string | undefined> {
+  const real = await realpath(isAbsolute(target) ? target : `${base}/${target}`, { encoding: "buffer" }).catch(() => undefined);
+  return real === undefined ? undefined : decodeUtf8(real);
 }

@@ -366,7 +366,7 @@ describe("pointsHome", () => {
     expect(await pointsHome(git, orders.path, path)).toBe(false);
   });
 
-  it.each([["Café", "Café"], ["Café (decomposed)", "Café"], ["项目", "项目"], ["a folder with a space", "my projects"]])("is true for a repo below %s, as git opens the admin dir", SLOW, async (_name, folder) => {
+  it.each([["Café", "Café"], ["Café (decomposed)", "Café".normalize("NFD")], ["项目", "项目"], ["a folder with a space", "my projects"]])("is true for a repo below %s, as git opens the admin dir", SLOW, async (_name, folder) => {
     mkdirSync(join(root, folder));
     const repoPath = await repoWith(join(folder, "orders-api"), { "a.txt": "one\n" });
     const repo: WorktreeRepo = { path: repoPath, baseBranch: "main", worktreeFolder: ".tokama/wt" };
