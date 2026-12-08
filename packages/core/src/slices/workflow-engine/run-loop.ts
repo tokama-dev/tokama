@@ -138,7 +138,7 @@ import { builderPointsBlock } from "./builder-points.js";
 import { APPROVE_ID, approvesWithNote, noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
 import { placeNotes } from "./note-place.js";
 import { deltaOf } from "./attempt-delta.js";
-import { parseHeadline, parseHeadlineOfTail, withoutHeadlineBlock, type ParsedHeadline } from "./summary.js";
+import { askLineOf, parseHeadline, parseHeadlineOfTail, withoutHeadlineBlock, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
 
 /** An agent call that ended, as the run loop saw it. */
@@ -1875,7 +1875,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           : ctx.item.decisions.find((d) => d.kind === decisionKind && d.stepId === stepId && d.askedAt >= asking.endedAt!);
       if (reply?.resolved?.choice !== REPLY_ID || reply.resolved.note === undefined) continue;
       const askedReply = await readItemFile(item.id, `${attemptDir(stepId, asking.attempt)}/agent.txt`);
-      const opening = decisionKind === "findings_ready" ? ["You delivered these findings."] : asks === undefined ? ["You changed no file."] : [`ASK: ${asks.question}`, ...asks.options.map((option) => `OPTION: ${option}`)];
+      const opening = decisionKind === "findings_ready" ? ["You delivered these findings."] : asks === undefined ? ["You changed no file."] : asks.questions.map(askLineOf);
       exchanges.push({
         question: [...opening, ...(askedReply === undefined ? [] : ["", "Your reply:", cutText(withoutHeadlineBlock(askedReply, plansWanted(ctx.workflow, step), kind).trim(), ASKED_REPLY_CHARS)])].join("\n"),
         answer: decisionKind === "findings_ready" ? `Follow-up question: ${reply.resolved.note}` : reply.resolved.note,
@@ -2132,7 +2132,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const session = sessions.get(cutKey(item.id, step.id, attempt))?.sessionId !== undefined && canResume(ctx, step) ? "same" : "new";
     append(item.id, [
       attemptEnded(step.id, attempt, "asked", { said }),
-      decision("agent_question", step.id, [choice(REPLY_ID, cutText(`Send to ${name}`, 64)), END_UNANSWERED], `${name} asks: ${said.asks.question}`, { asks: { ...said.asks, session, round } }),
+      decision("agent_question", step.id, [choice(REPLY_ID, cutText(`Send to ${name}`, 64)), END_UNANSWERED], `${name} asks: ${said.asks.questions[0]!.title}`, { asks: { ...said.asks, session, round } }),
     ]);
     return WAIT;
   };
@@ -2256,15 +2256,18 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const { reply, parsed, given, kind, spoken } =await readReply(ctx, stepId, attempt);
     if (kind === "whole") await measureEnd(ctx, stepId, attempt);
     const notes = given.length === 0 ? undefined : await answeredNotes(ctx, item, step, parsed, given, reviewed);
-    const said = (approvesText = false, noChangeOffered = false): Said | undefined => spoken({ approvesText, noChangeOffered, reviewAsked: kind === "review", ...(notes !== undefined && { notes }) });
+    // The questions of a step the engineer approves ride on its approval: with the plan, or with the change (a Builder's doubts).
+    const said = (approvesText = false, noChangeOffered = false): Said | undefined => spoken({ approvesText, noChangeOffered, reviewAsked: kind === "review", ...(step.doneWhen === "you approve" && { asked: true }), ...(notes !== undefined && { notes }) });
     // How often agents leave the findings lines out is read from the log, whatever ends the step; nothing is asked again.
     if (kind === "findings") {
       const findings = said()?.findings;
       deps.log?.(`item ${item.id}: findings block of step ${step.id}: ${findingsCoverage(said())}${findings === undefined ? "" : `, evidence lines without a mark: ${unmarkedEvidence(findings)}`}`);
     }
-    // ASK and OPTION lines count only when the agent changed no file; otherwise they are ignored and the step goes on as usual.
+    // ASK lines stop the step only when the agent changed no file and wrote no plan. A plan carries them on its approval, and so does
+    // a change the engineer approves (a Builder's doubts); in any other step they are ignored and the step goes on as usual.
     // The answer to a follow-up about a finished item's findings asks nothing: a question would put the delivered item on Needs you.
-    if (step.doneWhen !== "reviewer approves" && !answersOnFinished(item, step, attempt) && parsed?.asks !== undefined && (await changedNothing(ctx, startTree))) {
+    const wrotePlan = parsed !== undefined && parsed.plan.choices.length + parsed.plan.reach.length + parsed.plan.risks.length > 0;
+    if (step.doneWhen !== "reviewer approves" && !answersOnFinished(item, step, attempt) && parsed?.asks !== undefined && !wrotePlan && (await changedNothing(ctx, startTree))) {
       const asking = spoken({ asked: true });
       if (asking?.asks !== undefined) return askQuestion(ctx, step, attempt, { ...asking, asks: asking.asks });
     }

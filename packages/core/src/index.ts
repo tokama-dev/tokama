@@ -435,6 +435,8 @@ export {
   MAX_RISKS,
   type ReviewSaid,
   type Asked,
+  type Question,
+  type QuestionType,
   type AttemptReply,
   type FindingsSaid,
   type PlacedNote,

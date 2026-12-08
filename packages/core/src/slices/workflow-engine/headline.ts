@@ -1,7 +1,7 @@
 // The headline an agent writes at the end of its reply, and what the run loop makes of it. The
 // rule is added to the instructions of every agent step of a workflow; helpers and Tokama's own
 // steps never get it. Reading the block back is in summary.ts.
-import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type EvidenceCheck, type FindingsSaid, type NoteAnswer, type Said, terminalText } from "../../kernel/schemas/index.js";
+import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_QUESTIONS, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type EvidenceCheck, type FindingsSaid, type NoteAnswer, type Said, terminalText } from "../../kernel/schemas/index.js";
 import type { ParsedHeadline } from "./summary.js";
 
 /**
@@ -43,7 +43,7 @@ REACH: files | <files you will change or add, or none>
 REACH: deps | <new dependencies, or none>
 REACH: services | <outside services the built code will call when it runs, or none> | <note, optional>
 REACH: secrets | <keys or secrets the change needs, or none> | <note, optional>
-RISK: <one line; up to ${MAX_RISKS} such lines: what the engineer accepts by approving>
+RISK: <one line; up to ${MAX_RISKS} such lines: what the engineer accepts by approving> | <optional: the number of the CHOICE line it belongs to, counting from 1>
 Each part at most ${MAX_PLAN_PART_CHARS} characters. Write "none" rather than leaving a REACH line out.`;
 
 /** Added after `REVIEWER_HEADLINE_RULE` and before `VERDICT_RULE`: what blocks approval, one line each, with its place. */
@@ -122,14 +122,15 @@ NO_CHANGE: yes   <only when nothing needs to be changed or built and your reply 
 
 /**
  * Added after the other block rules to the step of every agent that is not a reviewer, on every
- * round: how an agent that cannot do the task without an answer says so. Tokama counts the lines
- * only when the attempt changed no file.
+ * round: the one way an agent puts a question to the engineer. With no file changed and no plan
+ * the question stops the step; in a plan or in a change the engineer approves the questions are
+ * asked with the approval; in any other step they are ignored.
  */
 export const ASK_RULE = `
-Only when you cannot do the task without an answer from the engineer, or will not do it as written, change no file and write these lines in the block, after HEADLINE:
-ASK: <one line, at most ${MAX_ASK_CHARS} characters: the question you need answered, or why you will not do the task as written>
-OPTION: <optional; up to ${MAX_ASK_OPTIONS} such lines, each at most ${MAX_ASK_CHARS} characters: an answer the engineer could pick>
-Leave these lines out whenever you did the task.`;
+When you cannot do the task without an answer from the engineer, or will not do it as written, change no file and write one line for each question in the block, after HEADLINE. In a reply that is a plan, or a change the engineer approves, you may write such lines for a doubt the engineer should settle; leave them out whenever you have no question.
+ASK: <title, at most ${MAX_ASK_CHARS} characters> | pick, multi or text | <option> | <option> | … | why: <why it matters, optional>   <up to ${MAX_QUESTIONS} lines>
+pick: the engineer picks one of the options; multi: several of them; text: the engineer writes the answer. Give 2 to ${MAX_ASK_OPTIONS} options for pick and multi (up to ${MAX_ASK_CHARS} characters each); text takes none or one, the answer you suggest. Write * after the option you would pick (after each you would pick, for multi).
+Write each question as one line; the engineer is always offered "Something else".`;
 
 /** Added to a reviewer's instructions in place of `HEADLINE_RULE`, before its `VERDICT_RULE`, which keeps the last line. */
 export const REVIEWER_HEADLINE_RULE = `${HEADLINE_RULE}
@@ -172,11 +173,11 @@ export const isBlockLine = (line: string): boolean => labelOf(line)?.block === t
 // The labels of the lines after the headline (plan, review and findings), read with the same
 // tolerance as the block labels but apart from them: a prose line such as "- Risk: the cache" must
 // stay a line of the reply for the readers of `BLOCK_LABEL`.
-const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUST|EVIDENCE|NEXT|SINCE|ASK|OPTION|NOTE)(?:\*\*|__)?\s*:([\s\S]*)$/i;
+const EXTRA_LABEL = /^\s*(?:(?:[-*]\s+|>\s*)*)(?:\*\*|__)?(CHOICE|REACH|RISK|MUST|EVIDENCE|NEXT|SINCE|ASK|NOTE)(?:\*\*|__)?\s*:([\s\S]*)$/i;
 
-export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT" | "SINCE" | "ASK" | "OPTION" | "NOTE";
+export type ExtraLabel = "CHOICE" | "REACH" | "RISK" | "MUST" | "EVIDENCE" | "NEXT" | "SINCE" | "ASK" | "NOTE";
 
-/** The label of a plan, review, findings, since, question or note line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`, `ASK:`, `OPTION:`, `NOTE:`), its plain value and the value as written (`raw`, with its backticks); undefined for any other line. */
+/** The label of a plan, review, findings, since, question or note line (`CHOICE:`, `REACH:`, `RISK:`, `MUST:`, `EVIDENCE:`, `NEXT:`, `SINCE:`, `ASK:`, `NOTE:`), its plain value and the value as written (`raw`, with its backticks); undefined for any other line. */
 export function extraLabelOf(line: string): { label: ExtraLabel; value: string; raw: string } | undefined {
   const match = EXTRA_LABEL.exec(line);
   return match === null ? undefined : { label: match[1]!.toUpperCase() as ExtraLabel, value: plain(match[2]!), raw: match[2]! };
@@ -203,7 +204,7 @@ export interface ReadContext {
   readonly sinceAsked?: boolean;
   /** The step is the last of a findings workflow and was told to write EVIDENCE and NEXT lines (`FINDINGS_RULE`). */
   readonly findingsAsked?: boolean;
-  /** The attempt changed no file, so the agent's ASK and OPTION lines count as a question. */
+  /** The attempt changed no file and wrote no plan, or the step's approval carries them: the agent's ASK lines count as questions. */
   readonly asked?: boolean;
   /** The step was asked for NOTE lines (`NOTES_RULE`): its lines, already read for the numbers it was given and checked for place. Present, even empty, exactly when it was asked. */
   readonly notes?: readonly NoteAnswer[];

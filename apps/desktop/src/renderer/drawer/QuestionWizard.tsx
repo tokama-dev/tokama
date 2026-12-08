@@ -4,11 +4,11 @@
 // the field). Everything an agent wrote (the title, the pick, the why, the options) is rendered as React text only.
 import type { PlanSummary } from "@tokama/core";
 import { type ReactNode, useEffect, useId, useRef } from "react";
-import { answersNote, PLAN_NOTE_LIMIT, planNote, planView } from "../../shared/plan-summary.js";
+import { answersNote, PLAN_NOTE_LIMIT, planNote, splitRisks } from "../../shared/plan-summary.js";
 import { Button } from "../ui/Button.js";
 import { inTextField } from "./DecisionChoices.js";
 import { RisksBox } from "./PlanSummary.js";
-import { type Answer, ANSWER_LIMIT, answerText, changedChoices, defaultAnswer, isChange, type Wizard, type WizardQuestion } from "./wizard.js";
+import { type Answer, ANSWER_LIMIT, answerText, askedAnswers, changedChoices, defaultAnswer, doubtsNote, isAnswered, isChange, replyNote, type Wizard, type WizardQuestion } from "./wizard.js";
 
 const TEXT = {
   region: "Questions",
@@ -41,7 +41,20 @@ const TEXT = {
   sendHint: (agent: string) => `${agent} goes on with your answer.`,
   sendBackHint: (agent: string) => `${agent} plans again with the answers you changed. You are asked “Build it this way?” again.`,
   noAnswer: "no answer yet",
+  skipDecides: (agent: string) => `Skip · ${agent} decides`,
+  keepPlaceholder: (pick: string) => `Type your answer, or skip to keep ${pick}`,
+  pickSeveral: "Pick several",
+  pickOne: "Pick one",
+  switchKeys: "switch a line on or off",
+  skipped: (agent: string) => `${agent} decides`,
+  commit: "Commit as it is",
+  sendChanges: (count: number, agent: string) => `Send ${count} ${count === 1 ? "change" : "changes"} to ${agent}`,
+  commitHint: (agent: string) => `Keeps ${agent}'s picks: the button commits. With a changed answer it sends the change to ${agent}, and the work runs again.`,
+  sendChangesHint: (agent: string) => `${agent} runs again with the answers you changed.`,
 } as const;
+
+/** What the wizard's last button starts: a plan's Build, the reply to a question that stopped the step, or a Builder's doubts about its change. */
+export type WizardMode = "plan" | "reply" | "doubts";
 
 export interface QuestionWizardProps {
   readonly wizard: Wizard;
@@ -50,8 +63,9 @@ export interface QuestionWizardProps {
   readonly agent: string;
   /** What "Build with these" starts: the next step's name and who runs it; undefined when no step follows. */
   readonly then: { readonly step: string; readonly agent: string } | undefined;
-  /** The plan being decided, for the choices and the risks of the last screen; undefined for an agent's question. */
+  /** The plan being decided, for the choices and the risks of the last screen; undefined when the decision has none. */
   readonly plan: PlanSummary | undefined;
+  readonly mode: WizardMode;
   readonly busy: boolean;
   /** Approve: with the changed answers as a note, or none. */
   readonly onBuild: (note: string | undefined) => void;
@@ -61,17 +75,36 @@ export interface QuestionWizardProps {
   readonly onReply: (text: string) => void;
 }
 
-export function QuestionWizard({ wizard, questions, agent, then, plan, busy, onBuild, onSendBack, onReply }: QuestionWizardProps) {
+/** Pick several: the line at `place` switched on or off, the words of "Something else" kept. */
+const toggled = (shown: Answer | undefined, place: number): Answer => {
+  const base = shown?.kind === "multi" ? shown : { kind: "multi" as const, indexes: [] as readonly number[] };
+  const indexes = base.indexes.includes(place) ? base.indexes.filter((index) => index !== place) : [...base.indexes, place];
+  return { kind: "multi", indexes, ...(base.other !== undefined && { other: base.other }) };
+};
+
+/** The answer once "Something else" is chosen: pick several keeps the lines on, and its words start empty. */
+const elseAnswer = (question: WizardQuestion, shown: Answer | undefined): Answer =>
+  question.type === "multi" ? { kind: "multi", indexes: shown?.kind === "multi" ? shown.indexes : [], other: shown?.kind === "multi" ? (shown.other ?? "") : "" } : { kind: "other", text: shown?.kind === "other" ? shown.text : "" };
+
+/** The words in "Something else", or undefined when it is not chosen. */
+const elseWords = (shown: Answer | undefined): string | undefined => (shown?.kind === "other" ? shown.text : shown?.kind === "multi" ? shown.other : undefined);
+
+/** Whether the option at `place` is on in the answer. */
+const isOn = (shown: Answer | undefined, place: number): boolean => (shown?.kind === "option" ? shown.index === place : shown?.kind === "multi" && shown.indexes.includes(place));
+
+export function QuestionWizard({ wizard, questions, agent, then, plan, mode, busy, onBuild, onSendBack, onReply }: QuestionWizardProps) {
   const root = useRef<HTMLElement>(null);
   const total = questions.length;
   const at = Math.min(wizard.at, total);
   const question = questions[at];
-  const textScreen = question !== undefined && question.options.length === 0;
+  const textScreen = question !== undefined && question.type === "text";
   // The screen's own place for the keys: its options, its Next and the end of the wizard.
   const answerOf = (q: WizardQuestion) => wizard.answers.get(q.key) ?? defaultAnswer(q);
   const edits = changedChoices(questions, wizard.answers);
-  const buildNote = plan === undefined ? undefined : answersNote(plan.choices, edits);
-  const sendBackNote = plan === undefined ? undefined : planNote(plan.choices, edits, "");
+  const asked = askedAnswers(questions, wizard.answers, false);
+  // The note the last button sends: a plan's changed answers (Approve), a Builder's changed answers (Request changes), or every answer (the reply).
+  const buildNote = mode === "plan" ? answersNote(plan?.choices ?? [], edits, asked) : mode === "doubts" ? doubtsNote(questions, wizard.answers) : replyNote(questions, wizard.answers);
+  const sendBackNote = mode === "plan" ? planNote(plan?.choices ?? [], edits, asked.map((one) => `${one.title}: ${one.answer}`).join("; ")) : undefined;
 
   const go = (to: number) => (wizard.fromEnd ? wizard.setAt(total) : wizard.setAt(to));
   const record = (q: WizardQuestion, answer: Answer | undefined) => wizard.answer(q.key, answer);
@@ -79,32 +112,32 @@ export function QuestionWizard({ wizard, questions, agent, then, plan, busy, onB
     record(q, answer);
     if (forward) go(Math.min(at + 1, total));
   };
-  const canNext = question !== undefined && answerText(question, answerOf(question)) !== undefined;
+  const canNext = question !== undefined && isAnswered(question, answerOf(question));
 
   const next = () => {
     if (question === undefined) return;
     if (!canNext) return;
     leave(question, true, answerOf(question));
   };
+  // Skip keeps the agent's pick; a question with no pick is left to the agent.
   const skip = () => {
-    if (question?.pick === undefined) return;
-    leave(question, true, { kind: "option", index: 0 });
+    if (question === undefined) return;
+    leave(question, true, defaultAnswer(question) ?? { kind: "skip" });
   };
   const back = () => wizard.setAt(Math.max(at - 1, 0));
   const build = () => {
     // The same guard as the disabled button: Enter never goes past a question with no answer.
-    const unanswered = questions.some((q) => answerText(q, answerOf(q)) === undefined);
-    if (busy || unanswered || (buildNote?.tooLong ?? false)) return;
-    if (plan === undefined) {
-      const only = questions[0];
-      const text = only === undefined ? undefined : answerText(only, wizard.answers.get(only.key));
-      if (text !== undefined) onReply(text);
-      return;
-    }
-    onBuild(buildNote === undefined || buildNote.text === "" ? undefined : buildNote.text);
+    const unanswered = questions.some((q) => !isAnswered(q, answerOf(q)));
+    if (busy || unanswered || buildNote.tooLong) return;
+    if (mode === "reply") onReply(buildNote.text);
+    // A Builder's doubts: with no changed answer the button commits; with one it sends the change.
+    else if (mode === "doubts") {
+      if (buildNote.changes === 0) onBuild(undefined);
+      else onSendBack(buildNote.text);
+    } else onBuild(buildNote.text === "" ? undefined : buildNote.text);
   };
   const sendBack = () => {
-    if (busy || sendBackNote === undefined || sendBackNote.changes === 0 || sendBackNote.tooLong) return;
+    if (busy || sendBackNote === undefined || sendBackNote.text === "" || sendBackNote.tooLong) return;
     onSendBack(sendBackNote.text);
   };
 
@@ -154,11 +187,11 @@ export function QuestionWizard({ wizard, questions, agent, then, plan, busy, onB
       if (place > q.options.length) return;
       event.preventDefault();
       event.stopPropagation();
+      const shown = now.answerOf(q);
       if (place === q.options.length) {
-        const was = now.wizard.answers.get(q.key);
-        now.wizard.answer(q.key, { kind: "other", text: was?.kind === "other" ? was.text : "" });
+        now.wizard.answer(q.key, elseAnswer(q, shown));
         root.current?.querySelector<HTMLInputElement>(".wz-else input")?.focus();
-      } else now.wizard.answer(q.key, { kind: "option", index: place });
+      } else now.wizard.answer(q.key, q.type === "multi" ? toggled(shown, place) : { kind: "option", index: place });
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
@@ -189,6 +222,7 @@ export function QuestionWizard({ wizard, questions, agent, then, plan, busy, onB
           agent={agent}
           then={then}
           plan={plan}
+          mode={mode}
           busy={busy}
           buildNote={buildNote}
           sendBackNote={sendBackNote}
@@ -218,8 +252,14 @@ interface QuestionScreenProps {
 
 function QuestionScreen({ wizard, question, at, total, agent, answer, canNext, last, onNext, onSkip, onBack, onAnswer }: QuestionScreenProps) {
   const titleId = useId();
-  const other = answer?.kind === "other";
+  const words = elseWords(answer);
+  const other = words !== undefined;
+  const multi = question.type === "multi";
+  const text = question.type === "text";
+  // Exactly two options of a pick are drawn as two buttons (yes or no).
+  const two = question.type === "pick" && question.options.length === 2;
   const lastKey = question.options.length + 1;
+  const typeElse = (value: string): Answer => (multi ? { kind: "multi", indexes: answer?.kind === "multi" ? answer.indexes : [], other: value } : { kind: "other", text: value });
   return (
     <>
       <header className="wz-head">
@@ -239,38 +279,57 @@ function QuestionScreen({ wizard, question, at, total, agent, answer, canNext, l
         </Fact>
       )}
       {question.why !== undefined && <Fact label={TEXT.why}>{question.why}</Fact>}
-      {question.options.length === 0 ? (
+      {text ? (
         <label className="wz-text">
           <span className="wz-label">{TEXT.yourAnswer}</span>
           <textarea
             className="decision-note-text"
             rows={3}
             maxLength={ANSWER_LIMIT * 4}
+            placeholder={question.pick === undefined ? undefined : TEXT.keepPlaceholder(question.pick)}
             value={answer?.kind === "other" ? answer.text : ""}
             onChange={(event) => onAnswer({ kind: "other", text: event.target.value })}
           />
         </label>
       ) : (
-        <div className="wz-options" role="radiogroup" aria-labelledby={titleId}>
-          {question.options.map((option, index) => {
-            const checked = answer?.kind === "option" && answer.index === index;
-            return (
-              <Button key={index} variant="plain" role="radio" aria-checked={checked} className="wz-option" data-checked={checked || undefined} onClick={() => onAnswer({ kind: "option", index })}>
-                <kbd className="wz-key">{index + 1}</kbd>
-                <span className="wz-mark" aria-hidden="true" />
-                <span className="wz-option-text">{option}</span>
-                {question.pick !== undefined && index === 0 && <span className="wz-tag">{TEXT.pick(agent)}</span>}
-              </Button>
-            );
-          })}
+        <div className={multi ? "wz-options wz-multi" : "wz-options"} role={multi ? "group" : "radiogroup"} aria-labelledby={titleId}>
+          <div className={two ? "wz-two" : "wz-options"}>
+            {question.options.map((option, index) => {
+              const checked = isOn(answer, index);
+              return (
+                <Button
+                  key={index}
+                  variant="plain"
+                  role={multi ? "checkbox" : "radio"}
+                  aria-checked={checked}
+                  className="wz-option"
+                  data-checked={checked || undefined}
+                  onClick={() => onAnswer(multi ? toggled(answer, index) : { kind: "option", index })}
+                >
+                  <kbd className="wz-key">{index + 1}</kbd>
+                  <span className="wz-mark" aria-hidden="true" />
+                  <span className="wz-option-text">{option}</span>
+                  {question.picks.includes(index) && <span className="wz-tag">{TEXT.pick(agent)}</span>}
+                  {question.risk !== undefined && index === 0 && (
+                    <span className="wz-risk">
+                      <span className="plan-bang" aria-hidden="true">
+                        !
+                      </span>
+                      <span>{question.risk}</span>
+                    </span>
+                  )}
+                </Button>
+              );
+            })}
+          </div>
           <div className="wz-option wz-else" data-checked={other || undefined}>
             <Button
               variant="plain"
-              role="radio"
+              role={multi ? "checkbox" : "radio"}
               aria-checked={other}
               className="wz-else-radio"
               onClick={(event) => {
-                onAnswer({ kind: "other", text: answer?.kind === "other" ? answer.text : "" });
+                onAnswer(elseAnswer(question, answer));
                 event.currentTarget.parentElement?.querySelector("input")?.focus();
               }}
             >
@@ -278,14 +337,7 @@ function QuestionScreen({ wizard, question, at, total, agent, answer, canNext, l
               <span className="wz-mark" aria-hidden="true" />
               <span className="wz-else-label">{TEXT.something}</span>
             </Button>
-            <input
-              type="text"
-              className="wz-else-input"
-              aria-label={TEXT.somethingName}
-              maxLength={ANSWER_LIMIT}
-              value={answer?.kind === "other" ? answer.text : ""}
-              onChange={(event) => onAnswer({ kind: "other", text: event.target.value })}
-            />
+            <input type="text" className="wz-else-input" aria-label={TEXT.somethingName} maxLength={ANSWER_LIMIT} value={words ?? ""} onChange={(event) => onAnswer(typeElse(event.target.value))} />
           </div>
         </div>
       )}
@@ -296,12 +348,9 @@ function QuestionScreen({ wizard, question, at, total, agent, answer, canNext, l
               {TEXT.back}
             </Button>
           )}
-          {question.pick !== undefined && (
-            <Button variant="secondary" onClick={onSkip}>
-              {TEXT.skip(agent)}
-            </Button>
-          )}
-          <Button variant="primary" disabled={!canNext} onClick={onNext}>
+          <Button variant="secondary" onClick={onSkip}>
+            {question.pick === undefined ? TEXT.skipDecides(agent) : TEXT.skip(agent)}
+          </Button>          <Button variant="primary" disabled={!canNext} onClick={onNext}>
             {last ? TEXT.review : TEXT.next}
             <kbd className="wz-key" aria-hidden="true">
               ↵
@@ -309,11 +358,11 @@ function QuestionScreen({ wizard, question, at, total, agent, answer, canNext, l
           </Button>
         </div>
         <p className="wz-keys">
-          {question.options.length > 0 && (
+          {!text && (
             <span>
               <kbd className="wz-key">1</kbd>
               {" to "}
-              <kbd className="wz-key">{lastKey}</kbd> {TEXT.pickKeys}
+              <kbd className="wz-key">{lastKey}</kbd> {multi ? TEXT.switchKeys : TEXT.pickKeys}
             </span>
           )}
           <span>
@@ -322,7 +371,7 @@ function QuestionScreen({ wizard, question, at, total, agent, answer, canNext, l
           <span>
             <kbd className="wz-key">Esc</kbd> {TEXT.later2}
           </span>
-          {question.options.length === 0 && (
+          {text && (
             <span>
               <kbd className="wz-key">Shift ↵</kbd> {TEXT.newLine}
             </span>
@@ -349,23 +398,28 @@ interface ReviewScreenProps {
   readonly then: QuestionWizardProps["then"];
   readonly plan: PlanSummary | undefined;
   readonly busy: boolean;
-  readonly buildNote: ReturnType<typeof answersNote> | undefined;
+  readonly mode: WizardMode;
+  readonly buildNote: ReturnType<typeof answersNote>;
   readonly sendBackNote: ReturnType<typeof planNote> | undefined;
   readonly onBuild: () => void;
   readonly onSendBack: () => void;
   readonly onBack: () => void;
 }
 
-function ReviewScreen({ wizard, questions, agent, then, plan, busy, buildNote, sendBackNote, onBuild, onSendBack, onBack }: ReviewScreenProps) {
+function ReviewScreen({ wizard, questions, agent, then, plan, mode, busy, buildNote, sendBackNote, onBuild, onSendBack, onBack }: ReviewScreenProps) {
   const changed = questions.filter((q) => isChange(q, wizard.answers.get(q.key))).length;
-  const asking = plan === undefined;
-  const unanswered = questions.some((q) => answerText(q, wizard.answers.get(q.key) ?? defaultAnswer(q)) === undefined);
-  const label = asking ? `Send to ${agent}` : then?.step === "Build" ? "Build with these" : "Go on with these";
-  const over = (buildNote?.tooLong ?? false) ? (buildNote?.text.length ?? 0) - PLAN_NOTE_LIMIT : 0;
+  const asking = mode === "reply";
+  const planning = mode === "plan";
+  const shown = (q: WizardQuestion) => wizard.answers.get(q.key) ?? defaultAnswer(q);
+  const unanswered = questions.some((q) => !isAnswered(q, shown(q)));
+  const label = asking ? `Send to ${agent}` : mode === "doubts" ? (buildNote.changes === 0 ? TEXT.commit : TEXT.sendChanges(buildNote.changes, agent)) : then?.step === "Build" ? "Build with these" : "Go on with these";
+  const over = buildNote.tooLong ? buildNote.text.length - PLAN_NOTE_LIMIT : 0;
+  // What you accept: the plan's own risks and those on a pick you kept. A risk on a pick you changed is gone with it.
+  const risks = plan === undefined ? [] : [...questions.flatMap((q) => (q.risk !== undefined && !isChange(q, shown(q)) ? [q.risk] : [])), ...splitRisks(plan).loose];
   return (
     <>
       <header className="wz-head">
-        <p className="wz-count">{asking ? TEXT.yourAnswerOne : TEXT.yourAnswers(questions.length)}</p>
+        <p className="wz-count">{asking && questions.length === 1 ? TEXT.yourAnswerOne : TEXT.yourAnswers(questions.length)}</p>
         {!asking && <p className="wz-source">{TEXT.tally(changed, questions.length - changed, agent)}</p>}
         <Button variant="quiet" size="sm" className="wz-later" onClick={wizard.later}>
           {TEXT.later}
@@ -374,7 +428,7 @@ function ReviewScreen({ wizard, questions, agent, then, plan, busy, buildNote, s
       </header>
       <ol className="wz-answers">
         {questions.map((q, index) => {
-          const given = wizard.answers.get(q.key) ?? defaultAnswer(q);
+          const given = shown(q);
           const text = answerText(q, given);
           return (
             <li key={q.key} className="wz-answer">
@@ -382,9 +436,17 @@ function ReviewScreen({ wizard, questions, agent, then, plan, busy, buildNote, s
               <div className="wz-answer-body">
                 <p className="wz-answer-title">{q.title}</p>
                 <p className="wz-answer-text">
-                  <strong>{text ?? TEXT.noAnswer}</strong>{" "}
+                  <strong>{text ?? (given?.kind === "skip" ? TEXT.skipped(agent) : TEXT.noAnswer)}</strong>{" "}
                   {q.pick !== undefined && text !== undefined && <span className="wz-tag">{isChange(q, given) ? TEXT.changedTag : TEXT.pick(agent)}</span>}
                 </p>
+                {q.risk !== undefined && !isChange(q, given) && (
+                  <p className="wz-risk">
+                    <span className="plan-bang" aria-hidden="true">
+                      !
+                    </span>
+                    <span>{q.risk}</span>
+                  </p>
+                )}
               </div>
               <Button variant="link" aria-label={TEXT.changeName(q.title)} onClick={() => wizard.show(index, true)}>
                 {TEXT.change}
@@ -393,7 +455,7 @@ function ReviewScreen({ wizard, questions, agent, then, plan, busy, buildNote, s
           );
         })}
       </ol>
-      {plan !== undefined && <RisksBox view={planView(plan, undefined)} agent={agent} />}
+      {(plan !== undefined || mode === "doubts") && <RisksBox view={{ risks, moreRisks: plan?.moreRisks ?? 0 }} agent={agent} />}
       {over > 0 && (
         <p className="plan-over" role="status">
           <span aria-hidden="true">! </span>
@@ -411,14 +473,14 @@ function ReviewScreen({ wizard, questions, agent, then, plan, busy, buildNote, s
           <Button variant="secondary" onClick={onBack}>
             {TEXT.back}
           </Button>
-          {!asking && (
-            <Button variant="link" className="wz-send-back" disabled={busy || (sendBackNote?.changes ?? 0) === 0 || (sendBackNote?.tooLong ?? false)} onClick={onSendBack}>
+          {planning && (
+            <Button variant="link" className="wz-send-back" disabled={busy || (sendBackNote?.text ?? "") === "" || (sendBackNote?.tooLong ?? false)} onClick={onSendBack}>
               {TEXT.sendBack(agent)}
             </Button>
           )}
         </div>
-        <p className="wz-hint">{asking ? TEXT.sendHint(agent) : TEXT.buildHint(then?.agent, changed)}</p>
-        {!asking && (sendBackNote?.changes ?? 0) > 0 && <p className="wz-hint">{TEXT.sendBackHint(agent)}</p>}
+        <p className="wz-hint">{asking ? TEXT.sendHint(agent) : mode === "doubts" ? (buildNote.changes === 0 ? TEXT.commitHint(agent) : TEXT.sendChangesHint(agent)) : TEXT.buildHint(then?.agent, changed)}</p>
+        {planning && (sendBackNote?.text ?? "") !== "" && <p className="wz-hint">{TEXT.sendBackHint(agent)}</p>}
       </footer>
     </>
   );

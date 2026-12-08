@@ -5,6 +5,7 @@ import {
   MAX_ASK_CHARS,
   MAX_ASK_OPTIONS,
   MAX_CHOICES,
+  MAX_QUESTIONS,
   MAX_EVIDENCE,
   MAX_HEADLINE_CHARS,
   MAX_MUST_FIX,
@@ -25,6 +26,8 @@ import {
   type PlanChoice,
   type PlanReach,
   type PlanSummary,
+  type Question,
+  type QuestionType,
   type ReachKind,
   type ReviewSaid,
 } from "../../kernel/schemas/index.js";
@@ -271,7 +274,7 @@ function parse(text: string, planAsked: boolean, asked: BlockKind, notesAsked: b
   return {
     source: "first_lines",
     // A reply that is only a question has the question for its headline.
-    headline: cutText(said[0] ?? asks!.question, MAX_HEADLINE_CHARS),
+    headline: cutText(said[0] ?? asks!.questions[0]!.title, MAX_HEADLINE_CHARS),
     points: said.slice(1, 3).map((line) => cutText(line, MAX_POINT_CHARS)),
     morePoints: 0,
     ...result,
@@ -328,7 +331,7 @@ function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: B
     const label = extraLabelOf(line)?.label;
     if (label === undefined) return false;
     if (label === "NOTE") return notesAsked;
-    if (label === "ASK" || label === "OPTION") return asked !== "review";
+    if (label === "ASK") return asked !== "review";
     return label === "MUST" ? asked === "review" : label === "EVIDENCE" || label === "NEXT" ? asked === "findings" : label === "SINCE" ? asked === "whole" : planAsked;
   };
   const head = lastHeadline(lines);
@@ -368,7 +371,7 @@ function trailingAsks(lines: readonly string[]): number[] {
     const line = lines[index]!;
     if (line.trim() === "" || FENCE_LINE.test(line)) continue;
     const label = extraLabelOf(line)?.label;
-    if (label !== "ASK" && label !== "OPTION") break;
+    if (label !== "ASK") break;
     found.push(index);
   }
   return found.reverse();
@@ -423,6 +426,20 @@ function choiceOf(value: string): PlanChoice | undefined {
   return { ...(asked !== undefined && { open: asked }), picked: answer, ...(meant !== undefined && { means: meant }), ...(unsure && { unsure: true as const }) };
 }
 
+const RISK_LINK = /^(?:choice\s*)?#?(\d{1,2})$/i;
+
+/**
+ * A RISK line: `<what the engineer accepts>` or `<what the engineer accepts> | <number of the CHOICE line it belongs to>`
+ * (counting the readable CHOICE lines from 1, `choice` here from 0). A last part that is not such a number is part of the sentence.
+ */
+function riskOf(value: string): { text: string; choice?: number } | undefined {
+  const parts = value.slice(0, MAX_LINE_READ).split(PIPE_SEPARATOR).map(unescapePipes);
+  const link = parts.length > 1 ? RISK_LINK.exec(parts.at(-1)!.trim())?.[1] : undefined;
+  const text = part(link === undefined ? value : parts.slice(0, -1).join(" | "));
+  if (text === undefined) return undefined;
+  return link !== undefined && Number(link) >= 1 ? { text, choice: Number(link) - 1 } : { text };
+}
+
 function reachOf(value: string): PlanReach | undefined {
   const [kind, said, note] = partsOf(value);
   const known = REACH_KINDS[(kind ?? "").toLowerCase()];
@@ -435,10 +452,13 @@ function reachOf(value: string): PlanReach | undefined {
 /** The plan lines read in order: each reach kind once (the first wins), 7 choices and 3 risks, the rest counted. */
 function parsePlan(found: readonly { label: ExtraLabel; value: string }[]): PlanSummary {
   const choices = found.flatMap((line) => (line.label === "CHOICE" ? [choiceOf(line.value)] : [])).filter((choice) => choice !== undefined);
-  const risks = found.flatMap((line) => {
-    const risk = line.label === "RISK" ? part(line.value) : undefined;
-    return risk === undefined || NONE_WORDS.test(risk) ? [] : [risk];
+  const written = found.flatMap((line) => {
+    const read = line.label === "RISK" ? riskOf(line.value) : undefined;
+    return read === undefined || NONE_WORDS.test(read.text) ? [] : [read];
   });
+  const risks = written.map((risk) => risk.text);
+  // A link counts only when both the risk and the choice it names are carried; any other risk stays the plan's own.
+  const riskLinks = written.flatMap((risk, at) => (risk.choice !== undefined && at < MAX_RISKS && risk.choice < Math.min(choices.length, MAX_CHOICES) ? [{ risk: at, choice: risk.choice }] : []));
   const reach: PlanReach[] = [];
   for (const line of found) {
     const read = line.label === "REACH" ? reachOf(line.value) : undefined;
@@ -450,6 +470,7 @@ function parsePlan(found: readonly { label: ExtraLabel; value: string }[]): Plan
     reach,
     risks: risks.slice(0, MAX_RISKS),
     moreRisks: Math.max(0, risks.length - MAX_RISKS),
+    ...(riskLinks.length > 0 && { riskLinks }),
   };
 }
 
@@ -550,12 +571,64 @@ function parseNotes(found: readonly { label: ExtraLabel; value: string }[]): Not
   return read.filter((note, at) => !read.some((later, after) => after > at && later.note === note.note));
 }
 
-/** The first ASK line that says something, and the OPTION lines after the block's start in order (4 carried, the rest counted); each cut to 160 characters. Undefined without an ASK line. */
+/** The most ASK lines read from one reply; the first `MAX_QUESTIONS` are carried and the rest counted. */
+const MAX_ASK_LINES = 20;
+/** An ASK line holds a title, a type, up to six options and a why, so it is read further than other lines. */
+const MAX_ASK_LINE_READ = 2_000;
+const QUESTION_TYPES: Readonly<Record<string, QuestionType>> = { pick: "pick", multi: "multi", text: "text" };
+const WHY_PART = /^why\s*:\s*/i;
+const PICK_MARK = /\s*\*$/;
+
+/** A question Tokama could not read: free text, the line as the title. */
+const unreadQuestion = (value: string): Question | undefined => {
+  const title = cutText(unescapePipes(value.slice(0, MAX_ASK_LINE_READ)).replace(/^[\s|]+|[\s|]+$/g, ""), MAX_ASK_CHARS);
+  return title === "" ? undefined : { title, type: "text", options: [], picks: [], unread: true };
+};
+
+/**
+ * One ASK line: `<title> | pick|multi|text | <option>* | <option> | … | why: <text>`. `*` after an
+ * option marks the agent's pick (`pick`: the first mark counts; `multi`: every mark; `text`: its one
+ * option is the suggested answer). A line with no title or no known type, a `pick` or `multi` with no
+ * option or more than `MAX_ASK_OPTIONS`, or a `text` with more than one option is not read: it becomes
+ * a free-text question with the line as its title. Undefined for an empty line or one that says "none".
+ */
+function questionOf(value: string): Question | undefined {
+  if (value === "" || NONE_WORDS.test(value)) return undefined;
+  const parts = value.slice(0, MAX_ASK_LINE_READ).replace(/^\s*\|+\s*|\s*\|+\s*$/g, "").split(PIPE_SEPARATOR).map(unescapePipes);
+  const type = QUESTION_TYPES[(parts[1] ?? "").trim().toLowerCase()];
+  const title = parts[0]?.trim() ?? "";
+  if (type === undefined || title === "") return unreadQuestion(value);
+  const rest = parts.slice(2);
+  const whyText = rest.length > 0 && WHY_PART.test(rest.at(-1)!) ? rest.pop()!.replace(WHY_PART, "").trim() : "";
+  const written = rest.map((option) => option.trim()).filter((option) => option !== "");
+  const options = written.map((option) => option.replace(PICK_MARK, "").trim());
+  const marked = written.flatMap((option, at) => (PICK_MARK.test(option) && options[at] !== "" ? [at] : []));
+  const kept = options.flatMap((option, at) => (option === "" ? [] : [{ option, marked: marked.includes(at) }]));
+  if (type === "text" ? kept.length > 1 : kept.length === 0 || kept.length > MAX_ASK_OPTIONS) return unreadQuestion(value);
+  const picks = kept.flatMap((entry, at) => (entry.marked ? [at] : []));
+  return {
+    title: cutText(title, MAX_ASK_CHARS),
+    type,
+    options: kept.map((entry) => cutText(entry.option, MAX_ASK_CHARS)),
+    // The one option of a text question is its suggested answer; a pick question has one pick at most.
+    picks: type === "text" ? (kept.length === 1 ? [0] : []) : type === "pick" ? picks.slice(0, 1) : picks,
+    ...(whyText !== "" && { why: cutText(whyText, MAX_ASK_CHARS) }),
+  };
+}
+
+/** A question as the ASK line the agent wrote it: what a new session is given of its own earlier question. */
+export function askLineOf(question: Question): string {
+  const escaped = (text: string): string => text.replaceAll(" | ", " \\| ");
+  if (question.unread === true) return `ASK: ${escaped(question.title)}`;
+  const options = question.options.map((option, at) => `${escaped(option)}${question.picks.includes(at) ? "*" : ""}`);
+  return `ASK: ${[escaped(question.title), question.type, ...options, ...(question.why === undefined ? [] : [`why: ${escaped(question.why)}`])].join(" | ")}`;
+}
+
+/** The ASK lines in order: `MAX_QUESTIONS` carried, the rest counted. Undefined without a line that says something. */
 function parseAsks(found: readonly { label: ExtraLabel; value: string }[]): Asked | undefined {
-  const question = found.find((line) => line.label === "ASK" && line.value !== "" && !NONE_WORDS.test(line.value));
-  if (question === undefined) return undefined;
-  const options = found.flatMap((line) => (line.label === "OPTION" && line.value !== "" && !NONE_WORDS.test(line.value) ? [cutText(line.value, MAX_ASK_CHARS)] : []));
-  return { question: cutText(question.value, MAX_ASK_CHARS), options: options.slice(0, MAX_ASK_OPTIONS), moreOptions: Math.max(0, options.length - MAX_ASK_OPTIONS) };
+  const questions = found.flatMap((line) => (line.label === "ASK" ? [questionOf(line.value)] : [])).slice(0, MAX_ASK_LINES).filter((question) => question !== undefined);
+  if (questions.length === 0) return undefined;
+  return { questions: questions.slice(0, MAX_QUESTIONS), moreQuestions: Math.max(0, questions.length - MAX_QUESTIONS) };
 }
 
 /** The EVIDENCE lines in order (5 carried, the rest counted) and the first NEXT line that says something; NEXT is not split on `|`. */
