@@ -98,6 +98,13 @@ describe("engineEnv", () => {
     expect(engineEnv(fast, login, false)["TOKAMA_SAMPLE_TICK_MS"]).toBeUndefined();
   });
 
+  it("passes the sample engine's home folder in a sample UI test run only", () => {
+    const home = { ...parent, TOKAMA_SAMPLE_HOME: "/tmp/t/.tokama" };
+    expect(engineEnv({ ...home, TOKAMA_E2E: "1" }, login, true)["TOKAMA_SAMPLE_HOME"]).toBe("/tmp/t/.tokama");
+    expect(engineEnv({ ...home, TOKAMA_E2E: "1" }, login, false)["TOKAMA_SAMPLE_HOME"]).toBeUndefined();
+    expect(engineEnv(home, login, true)["TOKAMA_SAMPLE_HOME"]).toBeUndefined();
+  });
+
   it("passes the health check cache age in a UI test run only", () => {
     const fresh = { ...parent, TOKAMA_ENGINE_CHECKS_MAX_AGE_MS: "0" };
     expect(engineEnv({ ...fresh, TOKAMA_E2E: "1" }, login, false)["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"]).toBe("0");
