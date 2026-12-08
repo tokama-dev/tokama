@@ -79,7 +79,11 @@ export interface ResultCardProps {
 
 export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMore, onRead, onShowChecks, onShowChecksAt, onShowFlag, onOpenLog, onAddChecks, onEditRepoMcp, onStartFrom, onAskFollowUp, busy = false }: ResultCardProps) {
   const { failure, failureMark, words, reviewer, notes, rows, heading } = resultView(item, setup);
-  const [asking, setAsking] = useState(false);
+  // The reply box is open for the follow-ups the item had when it opened: a new follow-up on the record closes it, even when
+  // the card never saw the item run (the answer can come before the running state is drawn).
+  const followUpCount = item.followUps?.length ?? 0;
+  const [askedAt, setAskedAt] = useState<number | undefined>(undefined);
+  const asking = askedAt === followUpCount;
   const ending = findingsEndOf(item);
   const canAsk = onAskFollowUp !== undefined && item.followUpOffer !== undefined;
   const lastStep = item.steps.at(-1);
@@ -159,7 +163,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
         {ending !== undefined && words?.kind === "said" && (
           <div className="rc-action">
             {asking && canAsk ? (
-              <FollowUpForm step={lastStep?.name ?? "The step"} agent={agentName} session={item.followUpOffer?.session ?? "new"} busy={busy} onSend={(question) => onAskFollowUp?.(question)} onCancel={() => setAsking(false)} />
+              <FollowUpForm step={lastStep?.name ?? "The step"} agent={agentName} session={item.followUpOffer?.session ?? "new"} busy={busy} onSend={(question) => onAskFollowUp?.(question)} onCancel={() => setAskedAt(undefined)} />
             ) : (
               <>
                 {words.read === undefined && (
@@ -168,7 +172,7 @@ export function ResultCard({ bridge, item, setup, usage, full, columns, onReadMo
                   </Button>
                 )}
                 {canAsk && (
-                  <Button variant="secondary" disabled={busy} onClick={() => setAsking(true)}>
+                  <Button variant="secondary" disabled={busy} onClick={() => setAskedAt(followUpCount)}>
                     {TEXT.askFollowUp}
                   </Button>
                 )}
