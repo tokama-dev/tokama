@@ -2,9 +2,19 @@
 // and the answer to an agent's question. Every step that may edit, every step that writes a plan and
 // every reviewer is given them, and is asked for one NOTE line per note; this reads the notes and those lines back from the
 // item's log, so the prompt, the record and the risk rating all see the same notes and answers.
-import { MAX_YOUR_NOTE_CHARS, MAX_YOUR_NOTES, REPLY_ID, REQUEST_CHANGES_ID, type AiCliId, type NoteAnswer, type NoteRecord, type StepId, type StoredItem, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
+import { MAX_YOUR_ANSWERS_CHARS, MAX_YOUR_NOTE_CHARS, MAX_YOUR_NOTES, MAX_YOUR_NOTES_TOTAL_CHARS, REPLY_ID, REQUEST_CHANGES_ID, type AiCliId, type NoteAnswer, type NoteRecord, type StepId, type StoredDecision, type StoredItem, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { itemTextSent } from "../prompting/index.js";
+
+/** The engine's choice id for Approve. */
+export const APPROVE_ID = "approve";
+
+/**
+ * Whether Approve may carry words: the approval of a plan, which changed no file (the item record's `hasDiff` is off) and does not end the item with its answer.
+ * They are the engineer's answers to the plan's open questions, and go to the later steps as a note.
+ */
+export const approvesWithNote = (decision: Pick<StoredDecision, "kind" | "tree" | "change" | "proposes">): boolean =>
+  decision.kind === "plan_approval" && decision.proposes === undefined && (decision.tree === undefined || decision.change?.files === 0);
 
 /** A note as the engineer wrote it; `number` counts every note of the item from 1, oldest first. */
 export interface GivenNote {
@@ -12,6 +22,8 @@ export interface GivenNote {
   readonly text: string;
   readonly stepId: StepId;
   readonly source: NoteRecord["source"];
+  /** The answers that went with Approve: kept whole where other notes are cut short. */
+  readonly whole?: true;
 }
 
 /** Every note of the item, oldest first: the Request changes notes and the answers to an agent's question. A follow-up question about findings is no note. */
@@ -21,8 +33,13 @@ export function givenNotes(item: StoredItem): GivenNote[] {
     const { resolved, stepId } = decision;
     const text = resolved?.note;
     if (resolved === undefined || stepId === undefined || text === undefined || text.trim() === "") continue;
-    const source = decision.kind === "plan_approval" && resolved.choice === REQUEST_CHANGES_ID ? "request_changes" : decision.kind === "agent_question" && resolved.choice === REPLY_ID ? "answer" : undefined;
-    if (source !== undefined) found.push({ number: found.length + 1, text, stepId, source });
+    const source =
+      decision.kind === "plan_approval" && resolved.choice === REQUEST_CHANGES_ID
+        ? "request_changes"
+        : (decision.kind === "agent_question" && resolved.choice === REPLY_ID) || (resolved.choice === APPROVE_ID && approvesWithNote(decision))
+          ? "answer"
+          : undefined;
+    if (source !== undefined) found.push({ number: found.length + 1, text, stepId, source, ...(resolved.choice === APPROVE_ID && { whole: true as const }) });
   }
   return found;
 }
@@ -64,9 +81,17 @@ export function noteRecords(item: StoredItem, workflow: WorkflowRecord | undefin
   const defs = new Map(workflow?.steps.map((def) => [def.id as string, def]));
   const asked = askedAttempts(item, defs);
   const roles = (["planner", "author", "reviewer"] as const).flatMap((role) => (asked[role] === undefined ? [] : [{ role, ...asked[role] }]));
+  // The newest notes come first in the budget, so a long run of notes never pushes out the latest answers.
+  let left = MAX_YOUR_NOTES_TOTAL_CHARS;
+  const texts = new Map<number, string>();
+  for (const note of [...notes].reverse()) {
+    const text = cutText(note.text, Math.min(note.whole === true ? MAX_YOUR_ANSWERS_CHARS : MAX_YOUR_NOTE_CHARS, Math.max(left, 1)));
+    left -= text.length;
+    texts.set(note.number, text);
+  }
   return notes.map((note) => ({
     number: note.number,
-    text: cutText(note.text, MAX_YOUR_NOTE_CHARS),
+    text: texts.get(note.number)!,
     givenAt: cutText(defs.get(note.stepId)?.name ?? note.stepId, 200),
     source: note.source,
     answers: roles.map(({ role, def, answers }) => {

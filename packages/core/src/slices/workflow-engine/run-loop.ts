@@ -135,7 +135,7 @@ import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
 import { describeFindings, digestOf, protectedInTree, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { ASK_RULE, BUILDER_POINTS_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, noteLinesFor, PLAN_NOTES_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, WHOLE_RULE, type BlockKind, type ReadContext, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
 import { builderPointsBlock } from "./builder-points.js";
-import { noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
+import { APPROVE_ID, approvesWithNote, noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
 import { placeNotes } from "./note-place.js";
 import { deltaOf } from "./attempt-delta.js";
 import { parseHeadline, parseHeadlineOfTail, withoutHeadlineBlock, type ParsedHeadline } from "./summary.js";
@@ -322,7 +322,6 @@ const FOLLOW_UP_RULE =
   "A line you keep without running it again keeps the mark it had. A line you ran again to answer this question starts with \"checked again:\". A line you ran for the first time starts with \"checked:\".\n";
 /** The detail of an item that ended on an answer that needs no change. */
 const NO_CHANGE_DETAIL = "No change needed: the answer is the result.";
-const APPROVE_ID = "approve";
 const APPROVE = choice(APPROVE_ID, "Approve");
 const APPROVE_AND_COMMIT = choice(APPROVE_ID, "Approve and commit");
 const REQUEST_CHANGES = choice(REQUEST_CHANGES_ID, "Request changes");
@@ -3053,7 +3052,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (asked === undefined || asked.resolved !== undefined) return failure("stale_decision", `Decision ${decisionId} is not open.`);
       if (!asked.choices.some((c) => c.id === chosen)) return failure("invalid_choice", `"${chosen}" is not a choice of ${decisionId}.`);
       const words = note?.trim().slice(0, MAX_NOTE_CHARS) ?? "";
-      if (words !== "" && chosen !== REQUEST_CHANGES.id && chosen !== REPLY_ID) return failure("invalid_request", "Only Request changes and a reply take a note.");
+      const approvesPlan = chosen === APPROVE_ID && approvesWithNote(asked);
+      if (words !== "" && chosen !== REQUEST_CHANGES.id && chosen !== REPLY_ID && !approvesPlan) return failure("invalid_request", "Only Request changes, a reply and the approval of a plan take a note.");
       if (words === "" && chosen === REPLY_ID) return failure("invalid_request", "A reply needs text: say what the agent should do.");
       // Build anyway runs the step again, and with no note the agent would only say the same.
       if (words === "" && chosen === REQUEST_CHANGES.id && asked.proposes === "no_change") return failure("invalid_request", "Build anyway needs a note that says what should be built.");

@@ -8,6 +8,7 @@ import { DEFAULT_DESKTOP_STATE, type DesktopState, DRAWER_WIDTH, type GetStarted
 import { About } from "./about/About.js";
 import { SIDE_BY_SIDE_MIN_WIDTH } from "./ui/DiffView.js";
 import { ItemDrawer } from "./drawer/ItemDrawer.js";
+import { pruneAnswers } from "./drawer/wizard.js";
 import { aiCliBlock, checklist } from "./getstarted/checklist.js";
 import { GetStarted } from "./getstarted/GetStarted.js";
 import { SetupDoneLine } from "./getstarted/SetupDoneLine.js";
@@ -282,6 +283,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   if (expanded !== undefined && expanded.itemId !== selectedItemId) setExpanded(undefined);
 
   const items = useMemo(() => [...(data?.items.values() ?? [])], [data]);
+  // Answers kept for a decision that an update shows is gone (resolved, or replaced by another) are forgotten.
+  useEffect(() => pruneAnswers(items), [items]);
   const counts = data?.counts ?? NO_COUNTS;
   const setup = data?.setup;
   // The engine's startup checks, unless a test gives the issues itself.

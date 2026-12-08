@@ -1,11 +1,45 @@
 import { describe, expect, it } from "vitest";
 import type { NoteRecord, StoredItem, WorkflowRecord } from "../../kernel/schemas/index.js";
 import { noteLinesFor, NOTES_RULE, REVIEWER_NOTES_RULE, saidOf } from "./headline.js";
-import { givenNotes, noteFacts, noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
+import { approvesWithNote, givenNotes, noteFacts, noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
 import { parseHeadline } from "./summary.js";
 
 const reply = (...lines: string[]) => ["Body of the reply.", "HEADLINE: Did the work.", "POINT: One more thing.", ...lines].join("\n");
 const read = (...lines: string[]) => parseHeadline(reply(...lines), false, undefined, true)?.notes;
+
+describe("approvesWithNote", () => {
+  it("is true for a plan that changed no file, with no tree or a tree that changes nothing", () => {
+    expect(approvesWithNote({ kind: "plan_approval" })).toBe(true);
+    expect(approvesWithNote({ kind: "plan_approval", tree: "a".repeat(40), change: { files: 0 } })).toBe(true);
+  });
+
+  it("is false for a change to review, a no-change proposal, and every other question", () => {
+    expect(approvesWithNote({ kind: "plan_approval", tree: "a".repeat(40), change: { files: 2 } })).toBe(false);
+    expect(approvesWithNote({ kind: "plan_approval", tree: "a".repeat(40) })).toBe(false);
+    expect(approvesWithNote({ kind: "plan_approval", proposes: "no_change" })).toBe(false);
+    expect(approvesWithNote({ kind: "agent_question" })).toBe(false);
+  });
+});
+
+describe("noteRecords sizes", () => {
+  const approved = (text: string) => decision("plan_approval", "approve", text);
+  const itemWith = (...decisions: ReturnType<typeof decision>[]) => ({ decisions, steps: [] }) as unknown as StoredItem;
+  it("keeps the answers sent with Approve whole up to 2000 characters, and cuts other notes to 600", () => {
+    const records = noteRecords(itemWith(approved("x".repeat(1900))), undefined);
+    expect(records[0]?.text).toHaveLength(1900);
+    const changes = noteRecords(itemWith(decision("plan_approval", "request_changes", "y".repeat(1900))), undefined);
+    expect(changes[0]?.text).toHaveLength(600);
+  });
+
+  it("keeps all notes within one budget, the newest first", () => {
+    const records = noteRecords(itemWith(...Array.from({ length: 5 }, (_, i) => approved(String(i).repeat(2000)))), undefined);
+    // A note past the budget keeps one character (a record's text is never empty).
+    expect(records.reduce((sum, record) => sum + record.text.length, 0)).toBeLessThanOrEqual(6000 + records.length);
+    expect(records.map((record) => record.text.length)).toEqual([1, 1, 2000, 2000, 2000]);
+    expect(records.at(-1)?.text).toHaveLength(2000);
+    expect(records.every((record) => record.text.length >= 1)).toBe(true);
+  });
+});
 
 describe("NOTE lines", () => {
   it("reads number, word, place and what from the four parts", () => {

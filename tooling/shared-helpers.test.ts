@@ -26,8 +26,8 @@ const COPIES: readonly Copy[] = [
 ];
 
 // Tests and their helpers build data directly. The sample fixture generators keep their own small
-// math. The renderer cannot import core values; it has renderer/format.
-const SKIPPED = [/\.test\.tsx?$/, /\/testing\//, /^apps\/engine\/src\/sample\//, /^apps\/desktop\/src\/renderer\//];
+// math. The renderer and desktop shared/ cannot import core values (eslint rendererPatterns); they keep their own small helpers.
+const SKIPPED = [/\.test\.tsx?$/, /\/testing\//, /^apps\/engine\/src\/sample\//, /^apps\/desktop\/src\/renderer\//, /^apps\/desktop\/src\/shared\//];
 
 const sources = (): string[] =>
   execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", ":(glob)packages/*/src/**", ":(glob)apps/*/src/**"], { cwd: repoRoot, encoding: "utf8" })

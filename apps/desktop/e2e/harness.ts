@@ -635,5 +635,15 @@ export async function pressEscape(page: Page): Promise<void> {
   await noTooltip(page);
   await page.keyboard.press("Escape");
 }
+/**
+ * The question wizard opens by itself with the full view of an item that has open questions. Later (Escape) closes it and
+ * the decision bar takes its place; this waits for both.
+ */
+export async function later(page: Page): Promise<void> {
+  const wizard = page.locator(".wizard");
+  await wizard.waitFor();
+  await pressEscape(page);
+  await wizard.waitFor({ state: "detached" });
+}
 /** The titles of all rows on screen, in order. */
 export const titles = (page: Page): Promise<string[]> => page.locator(".pl-title").allTextContents();

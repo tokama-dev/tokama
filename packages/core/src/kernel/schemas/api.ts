@@ -32,7 +32,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 78;
+export const API_VERSION = 79;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -124,7 +124,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     itemId: ItemIdSchema,
     decisionId: DecisionIdSchema,
     choice: z.string().min(1).max(64),
-    /** With Request changes on a step you approve: what to change, for the step's next attempt. With `reply` on an agent's question: the answer, which the engine refuses blank. */
+    /** With Request changes on a step you approve: what to change, for the step's next attempt. With `reply` on an agent's question: the answer, which the engine refuses blank. With `approve` on a plan that changed no file (`hasDiff` off): the engineer's answers to its open questions, which go to the later steps as a note; refused on any other approval. */
     note: z.string().max(MAX_NOTE_CHARS).optional(),
   }),
   // A follow-up question about the findings of a finished item that ended by itself (Ask, Review

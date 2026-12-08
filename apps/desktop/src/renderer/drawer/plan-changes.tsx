@@ -43,7 +43,7 @@ export interface PlanChanges {
  * keeps the drawer from closing on what you typed), and the filled button of the scope takes focus after Undo all.
  * `resetKey` is the question they belong to: a new question starts with none.
  */
-export function usePlanChanges(plan: PlanSummary | undefined, busy: boolean, context: string | undefined, resetKey: string | undefined, scope: RefObject<HTMLElement | null>): PlanChanges {
+export function usePlanChanges(plan: PlanSummary | undefined, busy: boolean, context: string | undefined, resetKey: string | undefined, scope: RefObject<HTMLElement | null>, answered?: ReadonlyMap<number, string>): PlanChanges {
   const [form, setForm] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
   const [edits, setEdits] = useState<ReadonlyMap<number, string>>(new Map());
@@ -51,7 +51,8 @@ export function usePlanChanges(plan: PlanSummary | undefined, busy: boolean, con
   const refocus = useRef(false);
   // A typed free note counts: undoing the last row never hides it.
   const changing = form || open.size > 0 || free.trim() !== "";
-  const note = planNote(plan?.choices ?? [], edits, free);
+  // What you answered in the wizard goes in the note too; a row you also changed by hand keeps its own words.
+  const note = planNote(plan?.choices ?? [], answered === undefined || answered.size === 0 ? edits : new Map([...answered, ...edits]), free);
   const clear = () => {
     setForm(false);
     setOpen(new Set());

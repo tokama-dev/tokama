@@ -11,6 +11,7 @@ import { board, EDITOR_OPTIONS, itemList, type ListQuery } from "../testing/brid
 import { approved, committed, DECISION_ID, finishable, noChangeAsked, noChangeDone, needsYou, setup, stoppedReview, task } from "../testing/drawer.js";
 import { cardOffersStop } from "./DecisionChoices.js";
 import { ItemDrawer, tabsOf } from "./ItemDrawer.js";
+import { approveNote, dropAnswers } from "./wizard.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,6 +87,7 @@ function fakeBridge(start: ItemRecord[], activities = new Map<string, ItemActivi
 let container: HTMLElement;
 let root: Root;
 beforeEach(() => {
+  dropAnswers();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -2195,7 +2197,7 @@ describe("ItemDrawer full view", () => {
   });
 
   describe("a plan that waits, with the lines it wrote", () => {
-    const said = { source: "headline", headline: "Cache it.", points: [], morePoints: 0, bodyBytes: 10, plan: { choices: [{ open: "Source", picked: "Open-Meteo", unsure: true }], moreChoices: 0, reach: [], risks: ["A stale forecast."], moreRisks: 0 } };
+    const said = { source: "headline", headline: "Cache it.", points: [], morePoints: 0, bodyBytes: 10, plan: { choices: [{ open: "Source", picked: "Open-Meteo" }], moreChoices: 0, reach: [], risks: ["A stale forecast."], moreRisks: 0 } };
     const withLines = (item: ItemRecord): ItemRecord => ({ ...item, steps: [{ ...item.steps[0]!, attempts: [{ attempt: 1, result: "passed", checks: [], said }], state: "needs_you" }, ...item.steps.slice(1)] }) as unknown as ItemRecord;
     const type = (field: HTMLTextAreaElement, value: string) =>
       act(async () => {
@@ -2248,6 +2250,169 @@ describe("ItemDrawer full view", () => {
       expect($(".ot-aside")).not.toBeNull();
       expect($$(".plan-risks")).toHaveLength(1);
       expect($(".risks-box")).toBeNull();
+    });
+  });
+
+  describe("a plan with Unsure choices: the question wizard", () => {
+    const said = {
+      source: "headline",
+      headline: "Cache it.",
+      points: [],
+      morePoints: 0,
+      bodyBytes: 10,
+      plan: { choices: [{ open: "Source", picked: "Open-Meteo", unsure: true }, { open: "Day", picked: "local clock", unsure: true }, { open: "Refresh", picked: "hourly" }], moreChoices: 0, reach: [], risks: ["A stale forecast."], moreRisks: 0 },
+    };
+    const asking = {
+      ...plan,
+      id: "item_1a2b3c4d-0022-4a1b-8c1d-000000000022",
+      decision: { ...plan.decision!, id: "decision_00000000-0000-4000-8000-0000000000f3", choices: [{ id: "approve", label: "Approve and start Build" }, { id: "request_changes", label: "Change the plan…" }, { id: "stop", label: "Stop" }] },
+      steps: [{ ...plan.steps[0]!, attempts: [{ attempt: 1, result: "passed", checks: [], said }] }, plan.steps[1]!],
+    } as unknown as ItemRecord;
+    const press = (name: string) => act(async () => void document.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true })));
+    const typeText = (field: HTMLInputElement, value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+
+    it("opens by itself with the full view, replaces the bar and the tabs, and the drawer never shows it", async () => {
+      const { bridge } = bridgeFor([asking]);
+      await show(bridge, asking.id, {});
+      expect($(".wizard")).toBeNull();
+      await show(bridge, asking.id, full());
+      expect($(".wizard .wz-count")?.textContent).toBe("Question 1 of 2");
+      expect($(".ex-decision")).toBeNull();
+      expect($$('[role="tab"]')).toHaveLength(0);
+      // The header stays.
+      expect($(".ex-header")).not.toBeNull();
+    });
+
+    it("Later keeps the answers: the bar says Answer 1, Approve sends the changed answer as its note, and the row shows it", async () => {
+      const fake = bridgeFor([asking]);
+      await show(fake.bridge, asking.id, full());
+      // Question 1: Something else.
+      await press("2");
+      await typeText($(".wz-else-input") as HTMLInputElement, "our proxy");
+      await act(async () => $(".wz-else-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      expect($(".wz-count")?.textContent).toBe("Question 2 of 2");
+      await press("Escape");
+      expect($(".wizard")).toBeNull();
+      expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 1→");
+      expect($(".ex-decision .answer-btn")?.hasAttribute("data-ring")).toBe(false);
+      expect(document.activeElement).toBe($(".ex-decision .answer-btn"));
+      expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContain("Your 1 answer goes with Approve. Review answers");
+      // The row of the Output tab says what you answered; its Change… opens the question again.
+      await click(tab("Output"));
+      expect($$(".plan-row").find((row) => row.textContent?.includes("Source"))?.textContent).toContain("your answer our proxy");
+      await click($$(".plan-change").find((el) => el.getAttribute("aria-label")?.startsWith("Change: Source")));
+      expect($(".wz-title")?.textContent).toBe("Source");
+      await press("Escape");
+      await click($$(".ex-decision .btn").find((el) => el.textContent === "Approve and start Build"));
+      expect(fake.command).toHaveBeenCalledWith({
+        type: "resolve_decision",
+        itemId: asking.id,
+        decisionId: asking.decision!.id,
+        choice: "approve",
+        note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- "Source": the plan picked "Open-Meteo". My answer: our proxy',
+      });
+    });
+
+    it("a question that comes while you look at the item never opens the wizard over what you read", async () => {
+      const running = { ...asking, state: "running", decision: undefined } as unknown as ItemRecord;
+      const fake = bridgeFor([running]);
+      await show(fake.bridge, asking.id, full());
+      expect($(".wizard")).toBeNull();
+      await fake.push(asking);
+      expect($(".wizard")).toBeNull();
+      expect($(".ex-decision .answer-btn")?.textContent).toBe("Answer 2→");
+      // Opening the view again, with the question waiting, opens it.
+      await show(fake.bridge, asking.id, {});
+      await show(fake.bridge, asking.id, full());
+      expect($(".wizard .wz-count")?.textContent).toBe("Question 1 of 2");
+    });
+
+    it("the answers live until the decision is resolved: they survive a collapsed view and a closed drawer, and every Approve sends them", async () => {
+      dropAnswers();
+      const fake = bridgeFor([asking]);
+      await show(fake.bridge, asking.id, full());
+      await press("2");
+      await typeText($(".wz-else-input") as HTMLInputElement, "our proxy");
+      await act(async () => $(".wz-else-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+      await press("Escape");
+      // The drawer (the view collapsed): the line says it, with a link to the full view, and Approve carries the answer.
+      const onExpand = vi.fn();
+      await show(fake.bridge, asking.id, { onExpand });
+      expect($$(".needs-you-why").map((el) => el.textContent)).toContain("Your 1 answer goes with Approve. Review answers");
+      await click($$(".drawer button").find((el) => el.textContent === "Review answers"));
+      expect(onExpand).toHaveBeenCalledTimes(1);
+      // The drawer closed and opens again: nothing was lost, and the wizard goes on at the question with no answer yet.
+      await act(async () => root.render(null));
+      await show(fake.bridge, asking.id, full());
+      expect($(".wizard .wz-count")?.textContent).toBe("Question 2 of 2");
+      await press("Escape");
+      await show(fake.bridge, asking.id, {});
+      await click($$(".drawer .btn").find((el) => el.textContent === "Approve and start Build"));
+      expect(fake.command).toHaveBeenCalledWith({
+        type: "resolve_decision",
+        itemId: asking.id,
+        decisionId: asking.decision!.id,
+        choice: "approve",
+        note: 'My answers to the questions the plan left open. Build the plan with these answers:\n- "Source": the plan picked "Open-Meteo". My answer: our proxy',
+      });
+      // The decision is resolved: its answers are forgotten.
+      expect(approveNote(asking, "approve", undefined)).toBeUndefined();
+    });
+
+    describe("answers too long for one note", () => {
+      const TOO_LONG = /^Your answers are \d+ characters too long to send\. Review answers$/;
+      const approve = () => $$(".btn").find((el) => el.textContent === "Approve and start Build") as HTMLButtonElement;
+      const giveLongAnswer = async () => {
+        await press("2");
+        await typeText($(".wz-else-input") as HTMLInputElement, "w".repeat(2100));
+        await act(async () => $(".wz-else-input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
+        await press("Escape");
+      };
+
+      it("the bar: the line says how much is too long, Approve waits, and a click sends nothing", async () => {
+        const fake = bridgeFor([asking]);
+        await show(fake.bridge, asking.id, full());
+        await giveLongAnswer();
+        expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContainEqual(expect.stringMatching(TOO_LONG));
+        expect(approve().disabled).toBe(true);
+        await click(approve());
+        expect(fake.command).not.toHaveBeenCalled();
+      });
+
+      it("the drawer: the same line, and Approve waits", async () => {
+        const fake = bridgeFor([asking]);
+        await show(fake.bridge, asking.id, full());
+        await giveLongAnswer();
+        await show(fake.bridge, asking.id, { onExpand: vi.fn() });
+        expect($$(".drawer .needs-you-why").map((el) => el.textContent)).toContainEqual(expect.stringMatching(TOO_LONG));
+        expect(approve().disabled).toBe(true);
+        await click(approve());
+        expect(fake.command).not.toHaveBeenCalled();
+        // A shorter answer lifts it.
+        await show(fake.bridge, asking.id, full());
+        // The wizard opens again with the view, on the question still open; Back leads to the long answer.
+        await click($$(".wizard button").find((el) => el.textContent?.startsWith("Back")));
+        await typeText($(".wz-else-input") as HTMLInputElement, "our proxy");
+        await press("Escape");
+        await press("Escape");
+        await show(fake.bridge, asking.id, {});
+        expect(approve().disabled).toBe(false);
+      });
+    });
+
+    it("Build with these and Send back to Architect go through the engine's own choices", async () => {
+      const fake = bridgeFor([asking]);
+      await show(fake.bridge, asking.id, full());
+      await press("Enter");
+      await press("Enter");
+      expect($(".wz-count")?.textContent).toBe("Your answers · 2");
+      await click($$(".wizard .btn").find((el) => el.textContent?.startsWith("Build with these")));
+      // Every pick kept: a plain approval, no note.
+      expect(fake.command).toHaveBeenCalledWith({ type: "resolve_decision", itemId: asking.id, decisionId: asking.decision!.id, choice: "approve" });
     });
   });
 

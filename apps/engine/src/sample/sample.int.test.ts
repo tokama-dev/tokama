@@ -5,7 +5,7 @@ import { type CommandInput, type EngineEvent, type ItemRecord, itemStage, manual
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
 import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
-import { DECISION_ID, DIFF_DECISION_ID, FINDINGS_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, NOTHING_CHANGED_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
+import { DECISION_ID, DIFF_DECISION_ID, FINDINGS_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, NOTHING_CHANGED_DECISION_ID, PLAN_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
 import { SAMPLE_TICK_MS } from "./sample.js";
 
 const NOW = 1_780_000_000_000;
@@ -453,6 +453,15 @@ describe("fake engine mode", () => {
     expect(await client.command(resolve)).toEqual({ ok: true, data: null });
     expect((await next()).item).toMatchObject({ id: ITEM_IDS.quickChange, state: "running", steps: [{ state: "running", detail: expect.stringContaining("runs again with your note"), changesNote: "Also log the sync id." }] });
     expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID })).toMatchObject({ ok: false, error: { code: "stale_decision" } });
+  });
+
+  it("Approve on a plan takes the answers as a note and keeps them on the item; Approve on a change with a diff refuses a note", async () => {
+    const { client, next } = await sampleEngine();
+    const withDiff: CommandInput = { type: "resolve_decision", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, choice: "approve", note: "Use the proxy." };
+    expect(await client.command(withDiff)).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    const plan: CommandInput = { type: "resolve_decision", itemId: ITEM_IDS.planApproval, decisionId: PLAN_DECISION_ID, choice: "approve", note: "  Use the proxy.  " };
+    expect(await client.command(plan)).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({ id: ITEM_IDS.planApproval, state: "running", notes: expect.arrayContaining([{ number: expect.any(Number), text: "Use the proxy.", givenAt: expect.any(String), source: "answer", answers: [] }]) });
   });
 
   it("serves an agent's question: a blank reply is refused, a reply runs the step again in the same session, and ending it stops the item", async () => {
