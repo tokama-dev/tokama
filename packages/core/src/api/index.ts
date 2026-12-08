@@ -2,6 +2,7 @@
 export {
   checkEngineDir,
   defaultEngineDir,
+  ensureSampleBase,
   engineEndpoint,
   engineLockPath,
   newSocketPath,

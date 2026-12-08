@@ -96,7 +96,7 @@ export function sampleFolders(env: Readonly<Record<string, string | undefined>>,
  * TOKAMA_SAMPLE_TICK_MS (how often the sample's working items move on). In a UI test run
  * (TOKAMA_E2E=1), TOKAMA_ENGINE_CHECKS_MAX_AGE_MS and TZ reach it as well, in any mode: a test
  * can then run the engine in the time zone it sets for the window. TOKAMA_SAMPLE_HOME (the sample
- * engine's home folder, which otherwise is a temp folder of its own) reaches the sample engine in
+ * engine's home folder, which otherwise is `sample-home` in its engine dir) reaches the sample engine in
  * such a run only.
  */
 export function engineEnv(parent: Readonly<Record<string, string | undefined>>, toolsPath: ToolsPath | undefined, sample: boolean): Record<string, string> {

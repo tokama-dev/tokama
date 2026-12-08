@@ -1,8 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkEngineDir, defaultEngineDir, engineEndpoint, engineLockPath, newSocketPath, sampleEngineDir, sampleHomeOf, tokenPathOf } from "./endpoint.js";
+import { checkEngineDir, defaultEngineDir, ensureSampleBase, engineEndpoint, engineLockPath, newSocketPath, sampleEngineDir, sampleHomeOf, tokenPathOf } from "./endpoint.js";
 
 describe("engineEndpoint", () => {
   it("names the directory and the log", () => {
@@ -64,12 +64,55 @@ describe("defaultEngineDir", () => {
 describe("sampleEngineDir and sampleHomeOf", () => {
   it("puts the sample engine in a per-user folder of the temp folder, with a home inside its dir", () => {
     expect(sampleEngineDir({}, "/tmp", 501)).toBe("/tmp/tokama-sample-501/sample");
-    expect(sampleHomeOf("/tmp/tokama-sample-501/sample")).toBe("/tmp/tokama-sample-501/sample/home");
+    expect(sampleHomeOf("/tmp/tokama-sample-501/sample")).toBe("/tmp/tokama-sample-501/sample/sample-home");
   });
 
   it("takes TOKAMA_ENGINE_DIR as the base, as a test does, and never looks at a home folder", () => {
     expect(sampleEngineDir({ TOKAMA_ENGINE_DIR: "/tmp/t/run" }, "/tmp", 501)).toBe("/tmp/t/run/sample");
     expect(sampleEngineDir({ HOME: "/Users/dev" }, "/tmp", "user")).not.toContain(".tokama");
+  });
+});
+
+describe("ensureSampleBase", () => {
+  const withTmp = (run: (tmp: string) => void) => {
+    const tmp = mkdtempSync(join(tmpdir(), "tk-"));
+    try {
+      run(tmp);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+
+  it("makes the per-user folder with mode 700, and accepts it again", () => {
+    withTmp((tmp) => {
+      expect(ensureSampleBase({}, tmp, 501).ok).toBe(true);
+      expect(statSync(join(tmp, "tokama-sample-501")).mode & 0o777).toBe(0o700);
+      expect(ensureSampleBase({}, tmp, 501).ok).toBe(true);
+    });
+  });
+
+  it("refuses a parent that is a link", () => {
+    withTmp((tmp) => {
+      mkdirSync(join(tmp, "elsewhere"), { mode: 0o700 });
+      symlinkSync(join(tmp, "elsewhere"), join(tmp, "tokama-sample-501"));
+      expect(ensureSampleBase({}, tmp, 501)).toMatchObject({ ok: false, error: { code: "not_directory" } });
+    });
+  });
+
+  it("refuses a parent with mode 777", () => {
+    withTmp((tmp) => {
+      const base = join(tmp, "tokama-sample-501");
+      mkdirSync(base);
+      chmodSync(base, 0o777);
+      expect(ensureSampleBase({}, tmp, 501)).toMatchObject({ ok: false, error: { code: "too_open" } });
+    });
+  });
+
+  it("checks nothing when TOKAMA_ENGINE_DIR names the base", () => {
+    withTmp((tmp) => {
+      expect(ensureSampleBase({ TOKAMA_ENGINE_DIR: join(tmp, "e") }, tmp, 501).ok).toBe(true);
+      expect(existsSync(join(tmp, "tokama-sample-501"))).toBe(false);
+    });
   });
 });
 

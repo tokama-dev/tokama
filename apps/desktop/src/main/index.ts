@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connect, type EngineInfo, stopEngine, type StopResult } from "@tokama/client";
-import { API_VERSION, SHARING_LIST_VERSION, createProcessRunner, launchDetached, defaultEngineDir, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, sampleEngineDir, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
+import { API_VERSION, SHARING_LIST_VERSION, createProcessRunner, launchDetached, defaultEngineDir, ensureSampleBase, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, sampleEngineDir, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, powerMonitor, safeStorage, screen, session, shell } from "electron";
 import { loadApprover } from "./approver.js";
 import { type BridgeEvent, CHANNELS, type NotificationStatus } from "../shared/bridge.js";
@@ -369,6 +369,13 @@ void app.whenReady().then(async () => {
   if (background) app.dock?.hide();
   if (icons.dock !== undefined) app.dock?.setIcon(icons.dock);
   hardenSession();
+  // Before the first write below: the per-user folder of a sample run in the temp folder must be this user's private folder.
+  const sampleBase = sample ? ensureSampleBase(process.env, tmpdir(), process.getuid?.() ?? "user") : undefined;
+  if (sampleBase !== undefined && !sampleBase.ok) {
+    dialog.showErrorBox("Tokama sample mode", sampleBase.error.message);
+    app.quit();
+    return;
+  }
   const desktopFile = join(desktopStateDir, "desktop.json");
   // Asked before the store reads the file: without a file this is a first install, not an update.
   const desktopExisted = pathExists(desktopFile);

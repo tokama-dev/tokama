@@ -2,7 +2,7 @@
 // entry (dist/main.js): Node cannot run the TypeScript sources directly, because they import
 // `./x.js`. `pnpm build` runs before `pnpm test` in CI.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
@@ -298,6 +298,18 @@ describe("engine process", () => {
     // Nothing of the run is in the user's home, and the engine's files are in its own dir.
     expect(readdirSync(fakeHome)).toEqual([]);
     expect(existsSync(join(dir, "engine.log")) || existsSync(join(dir, "diagnostics"))).toBe(true);
+  });
+
+  it("refuses to start a sample engine in a per-user temp folder that other users can reach", () => {
+    const root = dirname(tempEngineDir(cleanups));
+    const base = join(root, `tokama-sample-${process.getuid?.() ?? "user"}`);
+    mkdirSync(base);
+    chmodSync(base, 0o777);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "TOKAMA_ENGINE_DIR"));
+    const started = spawnSync(process.execPath, [MAIN, "--sample"], { encoding: "utf8", timeout: 15_000, env: { ...env, TMPDIR: root } });
+    expect(started.status).toBe(1);
+    expect(started.stderr).toContain("accessible to other users");
+    expect(existsSync(join(base, "sample"))).toBe(false);
   });
 
   it("stops itself, with exit 0 and no files left, when the file it runs from is deleted, and not before", { timeout: 30_000 }, async () => {

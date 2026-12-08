@@ -23,6 +23,7 @@ export {
   checkEngineDir,
   defaultEngineDir,
   encodeLine,
+  ensureSampleBase,
   engineEndpoint,
   engineLockPath,
   newSocketPath,

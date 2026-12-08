@@ -197,7 +197,7 @@ describe("engineCommand", () => {
 
 describe("sampleFolders", () => {
   it("keeps the home and the desktop files of a sample run in its engine dir", () => {
-    expect(sampleFolders({}, "/tmp/tokama-sample-501/sample")).toEqual({ home: "/tmp/tokama-sample-501/sample/home", state: "/tmp/tokama-sample-501/sample" });
+    expect(sampleFolders({}, "/tmp/tokama-sample-501/sample")).toEqual({ home: "/tmp/tokama-sample-501/sample/sample-home", state: "/tmp/tokama-sample-501/sample" });
   });
 
   it("takes TOKAMA_SAMPLE_HOME in a UI test run only, and only an absolute one", () => {

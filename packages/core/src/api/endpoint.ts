@@ -2,8 +2,9 @@
 // both resolve the endpoint here, so they always agree. OS-specific: Unix domain sockets on macOS
 // and Linux now; Windows (named pipes) later, behind the same function.
 import { randomBytes } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { hasCode } from "../kernel/errno/index.js";
 import { err, ok, type Result } from "../kernel/result/index.js";
 
 export interface EngineEndpoint {
@@ -72,7 +73,25 @@ export function sampleEngineDir(env: Readonly<Record<string, string | undefined>
 
 /** The home folder a sample engine uses when none is given: inside its own engine dir, emptied by each start. */
 export function sampleHomeOf(dir: string): string {
-  return join(dir, "home");
+  return join(dir, "sample-home");
+}
+
+/**
+ * Makes the per-user folder that `sampleEngineDir` puts in the temp folder (mode 700) and applies the engine
+ * dir rule to it: a real folder, owned by this user, with no access for group or others. The temp folder can be
+ * shared, and the name is easy to guess, so another user's folder or a link there must stop the run. Nothing is
+ * checked when `TOKAMA_ENGINE_DIR` names the base: that folder is the caller's own.
+ */
+export function ensureSampleBase(env: Readonly<Record<string, string | undefined>>, tmp: string, uid: string | number): Result<void, DirProblem> {
+  if (env["TOKAMA_ENGINE_DIR"]) return ok(undefined);
+  const base = join(tmp, `tokama-sample-${uid}`);
+  try {
+    mkdirSync(base, { mode: 0o700 });
+  } catch (error) {
+    // An existing folder is judged by the check below.
+    if (!hasCode(error, "EEXIST")) return err({ code: "missing", message: `cannot make ${base}: ${String(error)}` });
+  }
+  return checkEngineDir(base);
 }
 
 export interface DirProblem {
