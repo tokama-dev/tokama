@@ -105,6 +105,9 @@ export function questionOf(open: StoredDecision, workflow: WorkflowRecord | unde
       if (open.setupFailed?.when === "checks") return "Setup failed, so the checks did not run. Run them again?";
       if (open.setupFailed?.when === "start") return `Setup failed before ${workflow?.steps[0]?.name ?? "the first step"} started. Run setup again?`;
       return name === undefined ? QUESTIONS.run_failure : `${name} could not run. Run ${name} again?`;
+    case "tamper":
+      // Objects that do not match their ids offer Check again; every other tamper question is about files that changed.
+      return open.choices.some((c) => c.id === "check_again") ? "The objects behind the change do not match their ids. Check again, or stop?" : QUESTIONS.tamper;
     case "commit_failure":
       // The run loop writes the question as the first line and what to do as the rest.
       return cut(open.detail?.split("\n")[0], 120) ?? QUESTIONS.commit_failure;

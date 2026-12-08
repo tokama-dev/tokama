@@ -21,12 +21,12 @@ const objectFile = (id: string) => join(repo.path, ".git", "objects", id.slice(0
 const baseBlob = () => plain(repo.path, "rev-parse", "main:app.txt");
 
 /** Puts other content at the path of the loose object `id`, and returns a way to put the real bytes back. */
-function forge(id: string, content: string): () => void {
+function forge(id: string, content: string, type = "blob"): () => void {
   const real = readFileSync(objectFile(id));
   const body = Buffer.from(content);
   // Git writes objects read-only, so a writer takes the file away first.
   rmSync(objectFile(id));
-  writeFileSync(objectFile(id), deflateSync(Buffer.concat([Buffer.from(`blob ${body.length}\0`), body])));
+  writeFileSync(objectFile(id), deflateSync(Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body])));
   return () => {
     rmSync(objectFile(id), { force: true });
     mkdirSync(dirname(objectFile(id)), { recursive: true });
@@ -116,6 +116,22 @@ describe("run loop: objects that do not match their ids", () => {
     await answer(loop, id, "check_again");
     expect(item(id)).toMatchObject({ state: "done" });
     expect(await plain(repo.path, "rev-list", "--count", item(id).worktrees[0]!.branch)).toBe("2");
+    expect(runtime.calls).toHaveLength(1);
+  });
+
+  // Git itself refuses a base commit that fails its hash when Tokama stages the tree (it cannot read `<commit>^{tree}`), so this one is a run failure before the check runs.
+  it("a forged base commit never reaches an approval, a diff or a commit: the run fails and the item branch does not move", SLOW, async () => {
+    const base = await plain(repo.path, "rev-parse", "main");
+    const real = `${await plain(repo.path, "cat-file", "commit", base)}\n`;
+    const runtime = fakeRuntime([after(() => void forge(base, real.replace("seed", "seeq"), "commit"), edits(FIXED))]);
+    const loop = engine(runtime);
+    const id = await start(loop, APPROVED);
+    const asked = openDecision(id)!;
+    expect(asked.kind).toBe("run_failure");
+    expect(item(id).decisions.some((d) => d.kind === "plan_approval")).toBe(false);
+    expect(asked.tree).toBeUndefined();
+    expect(item(id).outcome).toBeUndefined();
+    expect(await plain(repo.path, "rev-parse", item(id).worktrees[0]!.branch)).toBe(base);
     expect(runtime.calls).toHaveLength(1);
   });
 
