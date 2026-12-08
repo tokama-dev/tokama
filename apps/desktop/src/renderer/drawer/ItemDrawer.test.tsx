@@ -2275,6 +2275,12 @@ describe("ItemDrawer full view", () => {
         field.dispatchEvent(new Event("input", { bubbles: true }));
       });
 
+    it("the bar of a plan approval says how many questions were left out", async () => {
+      const left = { ...asking, steps: [{ ...asking.steps[0]!, attempts: [{ attempt: 1, result: "passed", checks: [], said: { ...said, plan: { ...said.plan, choices: [{ open: "Refresh", picked: "hourly" }] }, asks: { questions: [], moreQuestions: 1 } } }] }, asking.steps[1]!] } as unknown as ItemRecord;
+      await show(bridgeFor([left]).bridge, left.id, full());
+      expect($$(".ex-decision .needs-you-why").map((el) => el.textContent)).toContain("1 more question was left out");
+    });
+
     it("opens by itself with the full view, replaces the bar and the tabs, and the drawer never shows it", async () => {
       const { bridge } = bridgeFor([asking]);
       await show(bridge, asking.id, {});

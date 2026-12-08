@@ -505,6 +505,13 @@ describe("the Needs you page", () => {
         expect(fake.command).not.toHaveBeenCalled();
       });
 
+      it("the row says how many questions were left out, in the muted line style", async () => {
+        await open(planItem({ ...said, asks: { questions: [], moreQuestions: 1 } }));
+        const line = $$(".nr-row .needs-you-why").find((el) => el.textContent === "1 more question was left out");
+        expect(line).toBeDefined();
+        expect(line?.className).toBe("needs-you-why");
+      });
+
       it("the answers outlive the full view: the row says they go with Approve, and its Approve sends them", async () => {
         const fake = await open(planItem(unsureSaid));
         await click($(".nr-row .answer-btn"));

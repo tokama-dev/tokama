@@ -30,7 +30,7 @@ export function AnswersGo(props: AnswersGoProps) {
   return (
     <>
       <AnswersGoLine {...props} />
-      {leftOut !== undefined && <p className="muted">{leftOut}</p>}
+      {leftOut !== undefined && <p className="needs-you-why">{leftOut}</p>}
     </>
   );
 }
