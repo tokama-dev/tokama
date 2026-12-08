@@ -1,10 +1,10 @@
 // Electron main process: one hardened window, and the connection to the engine service through
 // @tokama/client. The engine runs detached and keeps running when the app quits.
 import { readFileSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { connect, type EngineInfo, stopEngine, type StopResult } from "@tokama/client";
-import { API_VERSION, SHARING_LIST_VERSION, createProcessRunner, launchDetached, defaultEngineDir, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
+import { API_VERSION, SHARING_LIST_VERSION, createProcessRunner, launchDetached, defaultEngineDir, ensureSampleBase, engineEndpoint, engineLockPath, err, diagnosticsDirOf, findOnPath, markStoppedByApp, pidAlive, posixEngineProcesses, probeSocket, readEngineLock, resolveToolsPath, sampleEngineDir, type ToolsPath, unmarkStoppedByApp } from "@tokama/core";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, powerMonitor, safeStorage, screen, session, shell } from "electron";
 import { loadApprover } from "./approver.js";
 import { type BridgeEvent, CHANNELS, type NotificationStatus } from "../shared/bridge.js";
@@ -21,7 +21,7 @@ import { refuseRemoteDebugging } from "./debug-switches.js";
 import { diagnosticsService, saveToFile } from "./diagnostics-send.js";
 import { TELEMETRY_URLS } from "./event-batches.js";
 import { createReporter, mainErrorReport, rateLimit, rendererErrorReport, rendererGoneKind, rendererUsageReport, type Reporter, runMarker } from "./diagnostics.js";
-import { attachTracker, devEngineBuildDirs, engineCommand, engineDirFor, engineEnv, engineRuntime, newestBuildAt, readLogTail, toolsPathInfo } from "./engine.js";
+import { attachTracker, devEngineBuildDirs, engineCommand, engineEnv, engineRuntime, newestBuildAt, readLogTail, sampleFolders, toolsPathInfo } from "./engine.js";
 import { showMainWindow } from "./main-window.js";
 import { menuTemplate } from "./menu.js";
 import { itemsRunningIn, offerMove, shouldOfferMove } from "./move-to-applications.js";
@@ -136,11 +136,17 @@ function userShell(): string | undefined {
   return process.env["SHELL"];
 }
 
-const tokamaHome = join(homedir(), ".tokama");
+// A sample run owns its engine dir, its home and its desktop files: none is below the real ~/.tokama,
+// so a killed sample app cannot make the installed app record a crash, and cannot change its settings.
+const sampleDir = sampleEngineDir(process.env, tmpdir(), process.getuid?.() ?? "user");
+const sampleOwn = sampleFolders(process.env, sampleDir);
+const tokamaHome = sample ? sampleOwn.home : join(homedir(), ".tokama");
+/** The folder of desktop.json and desktop.running. */
+const desktopStateDir = sample ? sampleOwn.state : tokamaHome;
 
 /** Where this app's engine lives: one dir for both sides, its lock file (in the home for the real engine), and its log. */
 function engineLocation() {
-  const dir = engineDirFor(defaultEngineDir(process.env, homedir()), sample);
+  const dir = sample ? sampleDir : defaultEngineDir(process.env, homedir());
   const endpoint = engineEndpoint(dir);
   return { dir, lockPath: engineLockPath({ dir, home: tokamaHome, sample }), logPath: endpoint.ok ? endpoint.value.logPath : join(dir, "engine.log") };
 }
@@ -363,7 +369,14 @@ void app.whenReady().then(async () => {
   if (background) app.dock?.hide();
   if (icons.dock !== undefined) app.dock?.setIcon(icons.dock);
   hardenSession();
-  const desktopFile = join(tokamaHome, "desktop.json");
+  // Before the first write below: the per-user folder of a sample run in the temp folder must be this user's private folder.
+  const sampleBase = sample ? ensureSampleBase(process.env, tmpdir(), process.getuid?.() ?? "user") : undefined;
+  if (sampleBase !== undefined && !sampleBase.ok) {
+    dialog.showErrorBox("Tokama sample mode", sampleBase.error.message);
+    app.quit();
+    return;
+  }
+  const desktopFile = join(desktopStateDir, "desktop.json");
   // Asked before the store reads the file: without a file this is a first install, not an update.
   const desktopExisted = pathExists(desktopFile);
   const store = desktopStore(desktopFile, { onError: (error) => console.error("could not save desktop.json:", error) });
@@ -405,7 +418,7 @@ void app.whenReady().then(async () => {
     return reply.ok ? "sent" : reply.error.code === "disconnected" ? "retry" : "dropped";
   });
   process.on("uncaughtExceptionMonitor", (error, origin) => reporter.report(mainErrorReport(error, origin === "unhandledRejection" ? "unhandled_rejection" : "uncaught")));
-  const marker = runMarker(join(tokamaHome, "desktop.running"), process.pid, pidAlive);
+  const marker = runMarker(join(desktopStateDir, "desktop.running"), process.pid, pidAlive);
   if (marker.crashedBefore) reporter.report({ type: "crash", source: "desktop", kind: "unclean_exit" });
   app.on("render-process-gone", (_event, _contents, details) => {
     const kind = rendererGoneKind(details.reason);
