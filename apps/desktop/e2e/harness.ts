@@ -232,6 +232,11 @@ export interface FlowOptions {
    * flow that is about something else.
    */
   readonly sharing?: "ask";
+  /**
+   * `own`: the app starts without TOKAMA_SAMPLE_HOME, as `pnpm dev:sample` does, so the sample run keeps its
+   * home and desktop files in its engine dir. By default the flow gives them the test's `<HOME>/.tokama`.
+   */
+  readonly sampleHome?: "own";
 }
 
 /**
@@ -295,7 +300,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
       // The engine's diagnostics folder: the sample engine's own dir, or the Tokama home of a real engine.
       if (options.sharing !== "ask" && mode !== "unavailable") answerNoSharing(mode === "real" ? join(homeOf(tmp), ".tokama") : engineDir);
       trace(name, "launching");
-      app = await launch(tmp, baseDir, output, mode, options.env);
+      app = await launch(tmp, baseDir, output, mode, options.env, options.sampleHome);
       trace(name, "launched");
       page = await app.firstWindow({ timeout: START_TIMEOUT_MS });
       page.setDefaultTimeout(ACTION_TIMEOUT_MS);
@@ -307,7 +312,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
         const closeFailure = app === undefined ? undefined : await closeApp(app, name, tmp);
         if (closeFailure !== undefined) throw new Error(closeFailure);
         whileClosed?.();
-        app = await launch(tmp, baseDir, output, mode, options.env);
+        app = await launch(tmp, baseDir, output, mode, options.env, options.sampleHome);
         page = await app.firstWindow({ timeout: START_TIMEOUT_MS });
         page.setDefaultTimeout(ACTION_TIMEOUT_MS);
         await pinTimezone(page);
@@ -361,7 +366,7 @@ async function traceVisibility(name: string, app: ElectronApplication, page: Pag
   }
 }
 
-async function launch(tmp: string, baseDir: string, output: string[], mode: EngineMode, extraEnv: FlowOptions["env"]): Promise<ElectronApplication> {
+async function launch(tmp: string, baseDir: string, output: string[], mode: EngineMode, extraEnv: FlowOptions["env"], sampleHome: FlowOptions["sampleHome"]): Promise<ElectronApplication> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(process.env)) if (value !== undefined) env[name] = value;
   // Never inherited from the developer's shell: a test asks for it.
@@ -382,6 +387,9 @@ async function launch(tmp: string, baseDir: string, output: string[], mode: Engi
   // The engine keeps its items, its lock and repos.yaml in `~/.tokama`: that is a folder of this test.
   env["HOME"] = homeOf(tmp);
   mkdirSync(env["HOME"], { recursive: true });
+  // The sample run has its home and desktop files in its engine dir unless told: by default the test's home folder keeps its repos.yaml and seeds.
+  if (sampleHome === "own") delete env["TOKAMA_SAMPLE_HOME"];
+  else env["TOKAMA_SAMPLE_HOME"] = join(env["HOME"], ".tokama");
   if (mode === "real") delete env["TOKAMA_SAMPLE"];
   else env["TOKAMA_SAMPLE"] = "1";
   // An absolute folder with nothing in it: the app finds no node to start the engine with.

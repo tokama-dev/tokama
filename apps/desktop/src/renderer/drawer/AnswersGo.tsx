@@ -4,23 +4,42 @@
 import type { ItemRecord } from "@tokama/core";
 import { Button } from "../ui/Button.js";
 import { questionKey } from "./answer-view.js";
-import { answersOver, pendingAnswers, useKeptAnswers } from "./wizard.js";
+import { answersOver, doubtChanges, pendingAnswers, useKeptAnswers } from "./wizard.js";
 
 type Waiting = Pick<ItemRecord, "id" | "state" | "decision" | "steps">;
 
 const TEXT = {
   review: "Review answers",
   go: (count: number) => (count === 1 ? "Your 1 answer goes with Approve." : `Your ${count} answers go with Approve.`),
+  doubts: (count: number, agent: string) => (count === 1 ? `Your 1 answer changes what ${agent} did. Send it to ${agent} before you commit.` : `Your ${count} answers change what ${agent} did. Send them to ${agent} before you commit.`),
   over: (chars: number) => `Your answers are ${chars} ${chars === 1 ? "character" : "characters"} too long to send.`,
 };
 
 /** How many characters the kept answers are over the limit of one note; 0 when they fit. Approve waits while it is above 0. */
 export function useAnswersOver(item: Waiting): number {
-  return answersOver(item, useKeptAnswers(item.decision === undefined ? undefined : questionKey(item)));
+  const answers = useKeptAnswers(item.decision === undefined ? undefined : questionKey(item));
+  // Answers that differ from a Builder's pick cannot go with a commit: Approve waits like it does for a note that is too long.
+  return answersOver(item, answers) + doubtChanges(item, answers);
 }
 
-export function AnswersGo({ item, onReview }: { readonly item: Waiting; readonly onReview?: (() => void) | undefined }) {
+export function AnswersGo({ item, agent = "the agent", onReview }: { readonly item: Waiting; readonly agent?: string | undefined; readonly onReview?: (() => void) | undefined }) {
   const answers = useKeptAnswers(item.decision === undefined ? undefined : questionKey(item));
+  const doubts = doubtChanges(item, answers);
+  if (doubts > 0) {
+    return (
+      <p className="needs-you-why" role="status">
+        {TEXT.doubts(doubts, agent)}
+        {onReview !== undefined && (
+          <>
+            {" "}
+            <Button variant="link" onClick={onReview}>
+              {TEXT.review}
+            </Button>
+          </>
+        )}
+      </p>
+    );
+  }
   const pending = pendingAnswers(item, answers);
   if (pending.changes === 0) return null;
   const over = answersOver(item, answers);

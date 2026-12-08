@@ -53,15 +53,32 @@ export const AttemptResultSchema = z.enum(["passed", "failed", "run_failed", "st
 export const REPLY_ID = "reply";
 /** From this many questions of one step on, the card says how often the agent asked. */
 export const QUESTION_COUNT_SHOWN_FROM = 3;
-/** The longest question or suggested answer an agent's ASK or OPTION line carries, and how many suggestions. */
+/** The longest title, option or why of an agent's ASK line, how many options a question carries (more is read as free text), and how many questions one reply carries. */
 export const MAX_ASK_CHARS = 160;
-export const MAX_ASK_OPTIONS = 4;
+export const MAX_ASK_OPTIONS = 6;
+export const MAX_QUESTIONS = 6;
 
-/** The question an agent asked instead of doing the task, with the answers it suggested; `moreOptions` counts OPTION lines past the ones carried. */
-export const AskedSchema = z.strictObject({
-  question: z.string().min(1).max(MAX_ASK_CHARS),
+/** How the engineer answers: `pick` one option, `multi` several, `text` in their own words. */
+export const QuestionTypeSchema = z.enum(["pick", "multi", "text"]);
+
+/**
+ * One question of an agent's ASK line. `picks` are the places in `options` the agent marked with `*`
+ * (at most one for `pick`; for `text` the one option, the answer the agent suggests). `unread` is set
+ * when the line could not be read: it is then a `text` question with no option and the line as its title.
+ */
+export const QuestionSchema = z.strictObject({
+  title: z.string().min(1).max(MAX_ASK_CHARS),
+  type: QuestionTypeSchema,
   options: z.array(z.string().min(1).max(MAX_ASK_CHARS)).max(MAX_ASK_OPTIONS),
-  moreOptions: z.int().nonnegative(),
+  picks: z.array(z.int().nonnegative().max(MAX_ASK_OPTIONS - 1)).max(MAX_ASK_OPTIONS),
+  why: z.string().min(1).max(MAX_ASK_CHARS).optional(),
+  unread: z.literal(true).optional(),
+});
+
+/** The questions an agent asked, in order; `moreQuestions` counts ASK lines past the ones carried. */
+export const AskedSchema = z.strictObject({
+  questions: z.array(QuestionSchema).min(1).max(MAX_QUESTIONS),
+  moreQuestions: z.int().nonnegative(),
 });
 
 /**
@@ -158,6 +175,8 @@ export const PlanSummarySchema = z.strictObject({
   risks: z.array(planPart).max(MAX_RISKS),
   /** RISK lines past the ones carried. */
   moreRisks: z.int().nonnegative(),
+  /** Which risk belongs to which choice, both by place in `risks` and `choices`; a risk with no link is the plan's own. Absent when no RISK line named a choice. */
+  riskLinks: z.array(z.strictObject({ risk: z.int().nonnegative().max(MAX_RISKS - 1), choice: z.int().nonnegative().max(MAX_CHOICES - 1) })).max(MAX_RISKS).optional(),
 });
 
 /** The most must-fix lines of a review and evidence lines of findings carried; the rest are only counted. Parts are at most `MAX_PLAN_PART_CHARS`. */
@@ -243,7 +262,7 @@ export const SaidSchema = z.strictObject({
   findings: FindingsSaidSchema.optional(),
   /** Present exactly when the attempt was asked to judge the engineer's notes (the rule and the `your notes` block were sent): empty when the agent wrote no valid `NOTE:` line. Absent otherwise and in older records. */
   notes: z.array(NoteAnswerSchema).max(MAX_YOUR_NOTES).optional(),
-  /** Present exactly when the attempt changed no file and its agent asked a question (the attempt's result is `asked`). */
+  /** The questions the agent asked: with no file changed and no plan the attempt ends as `asked`; with a plan, or a change the engineer approves, they ride on the approval. Absent when it asked none. */
   asks: AskedSchema.optional(),
 });
 
@@ -794,6 +813,8 @@ export type Said = z.output<typeof SaidSchema>;
 export type PlanSummary = z.output<typeof PlanSummarySchema>;
 export type ReviewSaid = z.output<typeof ReviewSaidSchema>;
 export type Asked = z.output<typeof AskedSchema>;
+export type Question = z.output<typeof QuestionSchema>;
+export type QuestionType = z.output<typeof QuestionTypeSchema>;
 export type AttemptReply = z.output<typeof AttemptReplySchema>;
 export type FindingsSaid = z.output<typeof FindingsSaidSchema>;
 export type PlacedNote = z.output<typeof PlacedNoteSchema>;

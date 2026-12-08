@@ -2,11 +2,11 @@
 // entry (dist/main.js): Node cannot run the TypeScript sources directly, because they import
 // `./x.js`. `pnpm build` runs before `pnpm test` in CI.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
-import { createApprover, generateApproverKey, markStoppedByApp, readEngineLock, STOPPED_BY_APP_FILE, tokenPathOf } from "@tokama/core";
+import { createApprover, generateApproverKey, markStoppedByApp, readEngineLock, sampleEngineDir, sampleHomeOf, STOPPED_BY_APP_FILE, tokenPathOf } from "@tokama/core";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { tempEngineDir, waitFor } from "./testing/helpers.js";
 
@@ -257,6 +257,59 @@ describe("engine process", () => {
         // Already gone.
       }
     });
+  });
+
+  it("keeps a sample engine without --dir and --home out of the user's home: its dir and home are its own, and the home is emptied at start", { timeout: 40_000 }, async () => {
+    const root = dirname(tempEngineDir(cleanups));
+    const fakeHome = join(root, "fake-home");
+    mkdirSync(fakeHome, { recursive: true });
+    // The temp folder is the test's own; with no --dir, the engine puts its dir there, never in `<HOME>/.tokama`.
+    const dir = sampleEngineDir({}, root, process.getuid?.() ?? "user");
+    const home = sampleHomeOf(dir);
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, "stale.txt"), "left by an earlier run");
+    const signer = createApprover(generateApproverKey());
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "TOKAMA_ENGINE_DIR" && name !== "TOKAMA_SAMPLE_HOME"));
+    const start = { command: process.execPath, args: [MAIN, "--sample", `--approver=${signer.publicKey}`], env: { ...env, HOME: fakeHome, USERPROFILE: fakeHome, TMPDIR: root } };
+    const lockPath = join(dir, "engine.lock");
+    cleanups.push(() => {
+      try {
+        process.kill(Number.parseInt(readFileSync(lockPath, "utf8"), 10), "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    });
+    const connected = await connect({ dir, lockPath, start, approver: signer, startTimeoutMs: 15_000 });
+    if (!connected.ok) throw new Error(`${connected.error.code}: ${connected.error.message}`);
+    cleanups.push(() => connected.value.close());
+    const pid = Number.parseInt(readFileSync(lockPath, "utf8"), 10);
+    expect(existsSync(join(home, "stale.txt"))).toBe(false);
+    const server = { transport: "http", url: "https://mcp.example.com/orders" } as const;
+    expect(await connected.value.command({ type: "add_connection", id: "orders-db", name: "Orders DB", server, secretNames: [] })).toMatchObject({ ok: true });
+    expect(existsSync(join(home, "connections.yaml"))).toBe(true);
+
+    // A second sample engine in the same dir is refused, and it does not empty the home of the one that runs.
+    const second = spawnSync(start.command, start.args, { encoding: "utf8", timeout: 15_000, env: start.env });
+    expect(second.status).toBe(3);
+    expect(existsSync(join(home, "connections.yaml"))).toBe(true);
+
+    process.kill(pid, "SIGTERM");
+    await waitFor(() => !existsSync(lockPath), 10_000);
+    // Nothing of the run is in the user's home, and the engine's files are in its own dir.
+    expect(readdirSync(fakeHome)).toEqual([]);
+    expect(existsSync(join(dir, "engine.log")) || existsSync(join(dir, "diagnostics"))).toBe(true);
+  });
+
+  it("refuses to start a sample engine in a per-user temp folder that other users can reach", () => {
+    const root = dirname(tempEngineDir(cleanups));
+    const base = join(root, `tokama-sample-${process.getuid?.() ?? "user"}`);
+    mkdirSync(base);
+    chmodSync(base, 0o777);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "TOKAMA_ENGINE_DIR"));
+    const started = spawnSync(process.execPath, [MAIN, "--sample"], { encoding: "utf8", timeout: 15_000, env: { ...env, TMPDIR: root } });
+    expect(started.status).toBe(1);
+    expect(started.stderr).toContain("accessible to other users");
+    expect(existsSync(join(base, "sample"))).toBe(false);
   });
 
   it("stops itself, with exit 0 and no files left, when the file it runs from is deleted, and not before", { timeout: 30_000 }, async () => {

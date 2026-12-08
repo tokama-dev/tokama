@@ -621,8 +621,9 @@ export function unansweredQuestion(item: ItemRecord, setup: Setup | undefined): 
   const asks = latest?.attempt.result === "asked" ? latest.attempt.said?.asks : undefined;
   if (latest === undefined || asks === undefined) return undefined;
   const agent = stepAgent(latest.step, setup?.agents ?? []).name;
-  const start = [item.text.trim(), "", `${agent} asked: ${asks.question}`, ...asks.options.map((option) => `- ${option}`)].join("\n");
-  return { agent, question: asks.question, options: asks.options, start: start.slice(0, FOLLOW_UP_LIMIT) };
+  const first = asks.questions[0]!;
+  const start = [item.text.trim(), "", ...asks.questions.flatMap((question) => [`${agent} asked: ${question.title}`, ...question.options.map((option) => `- ${option}`)])].join("\n");
+  return { agent, question: asks.questions.length > 1 ? `${first.title} (+ ${asks.questions.length - 1} more)` : first.title, options: asks.questions.length > 1 ? [] : first.options, start: start.slice(0, FOLLOW_UP_LIMIT) };
 }
 
 /** The card of an item that has ended: done, failed or stopped. */

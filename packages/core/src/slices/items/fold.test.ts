@@ -760,7 +760,7 @@ describe("finish events", () => {
   });
 
   it("a question: an attempt ends as asked with its question, keeps the session and the reply link, and is not counted", () => {
-    const asks = { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0 };
+    const asks = { questions: [{ title: "Which parser?", type: "pick" as const, options: ["lib", "tools"], picks: [] }], moreQuestions: 0 };
     const said = { source: "headline" as const, headline: "Need an answer.", points: [], morePoints: 0, bodyBytes: 10, asks };
     const question: ItemEventBody = { type: "decision_opened", decisionId: DECISION as never, kind: "agent_question", stepId: BUILD, choices: [{ id: "reply", label: "Send" }, { id: "stop", label: "End" }], asks: { ...asks, session: "same", round: 1 } };
     const start: ItemEventBody[] = [created(), { type: "step_started", stepId: BUILD }, { type: "attempt_started", stepId: BUILD, attempt: 1 }];
@@ -772,8 +772,9 @@ describe("finish events", () => {
     const replied = fold([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "asked", said }, question, { type: "decision_resolved", decisionId: DECISION as never, choice: "reply", note: "lib" }, { type: "attempt_started", stepId: BUILD, attempt: 2, reply: { toAttempt: 1, sameSession: false } }]);
     expect(replied.steps[0]?.attempts[1]?.reply).toEqual({ toAttempt: 1, sameSession: false });
     // A question and its result go together.
-    expect(foldError([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "asked" }])).toMatch(/a question is given exactly when result is asked/);
-    expect(foldError([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "failed", said }])).toMatch(/a question is given exactly when result is asked/);
+    expect(foldError([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "asked" }])).toMatch(/an attempt that ended as asked carries its questions/);
+    // Questions on a plan or a change the engineer approves ride on a passed attempt.
+    expect(fold([...start, { type: "attempt_ended", stepId: BUILD, attempt: 1, result: "passed", said }]).steps[0]?.attempts[0]?.said?.asks).toEqual(asks);
   });
 
   it("git_changes_accepted: after a refusal for changed git config or hooks, sets the new baseline and clears the refusal", () => {

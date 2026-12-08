@@ -24,7 +24,10 @@ export function waitingPlan(item: Pick<ItemRecord, "state" | "decision" | "steps
 export function openQuestions(item: Pick<ItemRecord, "state" | "decision" | "steps">): number {
   const decision = item.decision;
   if (item.state !== "needs_you" || decision === undefined) return 0;
-  if (decision.kind === "agent_question") return decision.asks === undefined ? 0 : 1;
+  if (decision.kind === "agent_question") return decision.asks?.questions.length ?? 0;
+  if (decision.kind !== "plan_approval" || decision.proposes === "no_change") return 0;
+  // The agent's own questions ride on the approval: with a plan, and as a Builder's doubts about a change.
+  const asked = item.steps[decision.stepIndex]?.attempts?.at(-1)?.said?.asks?.questions.length ?? 0;
   const plan = waitingPlan(item);
-  return plan === undefined ? 0 : unsureCount(plan);
+  return asked + (plan === undefined ? 0 : unsureCount(plan));
 }

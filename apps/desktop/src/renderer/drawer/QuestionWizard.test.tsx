@@ -55,12 +55,22 @@ const planItem = (plan: PlanSummary = PLAN) =>
     decision: { id: "decision_00000000-0000-4000-8000-000000000001", kind: "plan_approval", stepIndex: 0, question: "Build it this way?", choices: [] },
     steps: [{ name: "Plan", attempts: [{ attempt: 1, said: { source: "headline", headline: "Plan.", points: [], morePoints: 0, bodyBytes: 1, plan } }] }, { name: "Build" }],
   }) as unknown as ItemRecord;
-const askedItem = (options: string[]) =>
+type AskedQuestion = { title: string; type: "pick" | "multi" | "text"; options: string[]; picks: number[]; why?: string; unread?: true };
+const askedWith = (questions: AskedQuestion[]) =>
   ({
     state: "needs_you",
-    decision: { id: "decision_00000000-0000-4000-8000-000000000002", kind: "agent_question", stepIndex: 0, question: "q", choices: [], asks: { question: "Where is the display?", options, moreOptions: 0, session: "same", round: 1 } },
+    decision: { id: "decision_00000000-0000-4000-8000-000000000002", kind: "agent_question", stepIndex: 0, question: "q", choices: [], asks: { questions, moreQuestions: 0, session: "same", round: 1 } },
     steps: [{ name: "Plan" }],
   }) as unknown as ItemRecord;
+const askedItem = (options: string[]) => askedWith([{ title: "Where is the display?", type: options.length === 0 ? "text" : "pick", options, picks: [] }]);
+/** A plan approval that carries the agent's own questions next to the Unsure choices; `diff` makes it a Builder's doubts at a change to review. */
+const BARE: PlanSummary = { ...PLAN, choices: [] };
+const planWith = (questions: AskedQuestion[], diff = false, plan: PlanSummary = BARE) => {
+  const item = planItem(plan);
+  (item.steps[0]!.attempts![0]!.said as unknown as { asks: unknown }).asks = { questions, moreQuestions: 0 };
+  if (diff) (item.decision as unknown as { hasDiff: boolean }).hasDiff = true;
+  return item;
+};
 
 /** `plan` is the plan being decided; "none" is an agent's question, which has no plan. */
 function setup(item: ItemRecord, decided: PlanSummary | "none" = PLAN, busy = false) {
@@ -73,7 +83,7 @@ function setup(item: ItemRecord, decided: PlanSummary | "none" = PLAN, busy = fa
     current = wizard;
     // Open on first render, as the full view does.
     if (!wizard.open) wizard.show(0);
-    return <QuestionWizard wizard={{ ...wizard, later: () => { handlers.later(); wizard.later(); } }} questions={questions} agent="Architect" then={{ step: "Build", agent: "Builder" }} plan={plan} busy={busy} onBuild={handlers.onBuild} onSendBack={handlers.onSendBack} onReply={handlers.onReply} />;
+    return <QuestionWizard wizard={{ ...wizard, later: () => { handlers.later(); wizard.later(); } }} questions={questions} agent="Architect" then={{ step: "Build", agent: "Builder" }} plan={plan} mode={item.decision!.kind === "agent_question" ? "reply" : item.decision!.hasDiff === true ? "doubts" : "plan"} busy={busy} onBuild={handlers.onBuild} onSendBack={handlers.onSendBack} onReply={handlers.onReply} />;
   }
   return { handlers, show: () => act(async () => root.render(<Harness />)) };
 }
@@ -293,14 +303,32 @@ describe("the question wizard", () => {
   });
 
   describe("an agent's question", () => {
-    it("lists its suggestions with Something else, has no pick and no Skip, and waits for an answer before Next", async () => {
+    it("lists its suggestions with Something else, has no pick, and waits for an answer before Next; Skip leaves it to the agent", async () => {
       await setup(askedItem(["Rotterdam", "Delft"]), "none").show();
       expect(text(".wz-source")).toBe("Architect asks");
       expect($(".wz-fact")).toBeNull();
-      expect(button(/^Skip/)).toBeUndefined();
+      expect(button(/^Skip/).textContent).toBe("Skip · Architect decides");
       expect((button(/^Review answers/) as HTMLButtonElement).disabled).toBe(true);
       await press("2");
       expect((button(/^Review answers/) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it("sends every question with its answer, a skipped one as \"you decide\", in one reply", async () => {
+      const view = setup(
+        askedWith([
+          { title: "Where is the display?", type: "pick", options: ["Rotterdam", "Delft"], picks: [0] },
+          { title: "Keep the weather for an hour?", type: "text", options: [], picks: [], unread: true },
+        ]),
+        "none",
+      );
+      await view.show();
+      await click(button(/^Skip/));
+      await click(button(/^Skip/));
+      expect(text(".wz-count")).toBe("Your answers · 2");
+      await click(button(/^Send to Architect/));
+      expect(view.handlers.onReply).toHaveBeenCalledWith(
+        ['My answers to your questions. Go on with them:', '- "Where is the display?": keep your pick', '- "Keep the weather for an hour?": no pick was suggested. My answer: you decide'].join("\n"),
+      );
     });
 
     it("with no suggestion it is a text box: Enter is Next and Shift+Enter is a new line; the last screen sends the reply", async () => {
@@ -314,7 +342,101 @@ describe("the question wizard", () => {
       await press("Enter", {}, $("textarea")!);
       expect(text(".wz-count")).toBe("Your answer");
       await click(button(/^Send to Architect/));
-      expect(view.handlers.onReply).toHaveBeenCalledWith("Rotterdam");
+      expect(view.handlers.onReply).toHaveBeenCalledWith('My answers to your questions. Go on with them:\n- "Where is the display?": no pick was suggested. My answer: Rotterdam');
+    });
+  });
+
+  describe("the answer types of the agent's own questions", () => {
+    const YESNO: AskedQuestion = { title: "Use the real sunrise?", type: "pick", options: ["Yes", "No"], picks: [1], why: "Winter mornings." };
+    const MULTI: AskedQuestion = { title: "What should the sky show?", type: "multi", options: ["Sun", "Clouds", "Rain", "Snow"], picks: [0, 1, 2] };
+    const TEXT: AskedQuestion = { title: "Where is the display?", type: "text", options: ["Rotterdam"], picks: [0] };
+    const UNREAD: AskedQuestion = { title: "Keep the weather for an hour, maybe?", type: "text", options: [], picks: [], unread: true };
+
+    it("pick with exactly two options is two buttons, with Something else below and the agent's pick selected", async () => {
+      await setup(planWith([YESNO]), BARE).show();
+      expect($(".wz-two")?.querySelectorAll('[role="radio"]')).toHaveLength(2);
+      expect($$('[role="radio"]').map((el) => [el.textContent, el.getAttribute("aria-checked")])).toEqual([
+        ["1Yes", "false"],
+        ["2NoArchitect's pick", "true"],
+        ["3Something else:", "false"],
+      ]);
+      await press("1");
+      expect($$('[role="radio"]')[0]!.getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("pick several: numbers switch lines on and off from the agent's picks, and Something else adds words", async () => {
+      await setup(planWith([MULTI]), BARE).show();
+      expect($$('[role="checkbox"]').map((el) => el.getAttribute("aria-checked"))).toEqual(["true", "true", "true", "false", "false"]);
+      expect(text(".wz-fact strong")).toBe("Sun, Clouds, Rain");
+      await press("3");
+      await press("4");
+      expect($$('[role="checkbox"]').map((el) => el.getAttribute("aria-checked"))).toEqual(["true", "true", "false", "true", "false"]);
+      await press("5");
+      expect(document.activeElement).toBe($(".wz-else-input"));
+      await typeIn($(".wz-else-input") as HTMLInputElement, "Wind");
+      await click(button(/^Review answers/));
+      expect(text(".wz-answer-text strong")).toBe("Sun, Clouds, Snow, Wind");
+      expect(text(".wz-answer-text .wz-tag")).toBe("changed");
+    });
+
+    it("free text with a suggestion keeps it on Skip and says so; typing changes the answer", async () => {
+      await setup(planWith([TEXT]), BARE).show();
+      expect(($("textarea") as HTMLTextAreaElement).placeholder).toBe("Type your answer, or skip to keep Rotterdam");
+      await typeIn($("textarea") as HTMLTextAreaElement, "Delft");
+      await click(button(/^Review answers/));
+      expect(text(".wz-answer-text strong")).toBe("Delft");
+    });
+
+    it("a line Tokama could not read is free text with the raw line as its title, and Skip leaves it to the agent", async () => {
+      await setup(planWith([UNREAD]), BARE).show();
+      expect(text(".wz-title")).toBe("Keep the weather for an hour, maybe?");
+      expect($(".wz-fact")).toBeNull();
+      expect(button(/^Skip/).textContent).toBe("Skip · Architect decides");
+      await click(button(/^Skip/));
+      expect(text(".wz-answer-text strong")).toBe("Architect decides");
+    });
+
+    it("renders the agent's words as text, never as markup", async () => {
+      await setup(planWith([{ title: "<img src=x onerror=alert(1)>", type: "pick", options: ["<b>x</b>", "<i>y</i>"], picks: [], why: "<script>alert(1)</script>" }]), BARE).show();
+      expect($("img")).toBeNull();
+      expect($("b, i, script")).toBeNull();
+      expect(text(".wz-title")).toBe("<img src=x onerror=alert(1)>");
+    });
+
+    it("a risk sits on the option it belongs to, and on the last screen while the pick is kept", async () => {
+      const linked = { ...PLAN, riskLinks: [{ risk: 0, choice: 0 }] };
+      await setup(planItem(linked), linked).show();
+      expect($$(".wz-option")[0]!.querySelector(".wz-risk")?.textContent).toBe("!Each visitor's browser sends its IP address to Open-Meteo.");
+      await click(button(/^Skip/));
+      await click(button(/^Skip/));
+      expect($$(".wz-answer .wz-risk")).toHaveLength(1);
+      // The box holds the kept risk and the plan's own.
+      expect($$(".risks-box li").map((el) => el.textContent)).toEqual(["!Each visitor's browser sends its IP address to Open-Meteo.", "!A free service with no uptime promise."]);
+      await click($$(".wz-answer button")[0]!);
+      await click($$('[role="radio"]')[1]!);
+      await typeIn($(".wz-else-input") as HTMLInputElement, "our proxy");
+      await click(button(/^Review answers/));
+      // Tokama cannot know that the typed answer removes the risk: it stays, with words that say it was written for the replaced pick.
+      expect($$(".risks-box li").map((el) => el.textContent)).toEqual(["!Each visitor's browser sends its IP address to Open-Meteo.", "!A free service with no uptime promise."]);
+      expect($(".wz-answer .wz-risk")?.textContent).toContain("Written for Architect's pick, which you changed:");
+    });
+
+    it("a Builder's doubts: with no changed answer the button commits; with one it sends the change to the Builder", async () => {
+      const view = setup(planWith([YESNO], true), "none");
+      await view.show();
+      expect(text(".wz-source")).toBe("Architect asks");
+      await click(button(/^Skip/));
+      expect(button(/^Commit as it is/)).toBeDefined();
+      // A commit never says "no risk listed": the flags are here and Later brings back the bar with the diff.
+      expect($(".risks-box")).toBeNull();
+      expect(text(".wz-hint")).toBe("Later brings back the bar with the diff and the checks.");
+      await click(button(/^Commit as it is/));
+      expect(view.handlers.onBuild).toHaveBeenCalledWith(undefined);
+      await click(button("Back"));
+      await press("1");
+      await click(button(/^Review answers/));
+      await click(button(/^Send 1 change to Architect/));
+      expect(view.handlers.onSendBack).toHaveBeenCalledWith('My answers to your questions about this change. Change the work to match them:\n- "Use the real sunrise?": you suggested "No". My answer: "Yes"');
     });
   });
 

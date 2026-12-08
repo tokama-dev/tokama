@@ -23,17 +23,17 @@ REACH: files | <files you will change or add, or none>
 REACH: deps | <new dependencies, or none>
 REACH: services | <outside services the built code will call when it runs, or none> | <note, optional>
 REACH: secrets | <keys or secrets the change needs, or none> | <note, optional>
-RISK: <one line; up to 3 such lines: what the engineer accepts by approving>
+RISK: <one line; up to 3 such lines: what the engineer accepts by approving> | <optional: the number of the CHOICE line it belongs to, counting from 1>
 Each part at most 160 characters. Write "none" rather than leaving a REACH line out.`;
 
 export const NO_CHANGE = `
 NO_CHANGE: yes   <only when nothing needs to be changed or built and your reply is the answer, and you changed no files; leave the line out otherwise>`;
 
 export const ASK = `
-Only when you cannot do the task without an answer from the engineer, or will not do it as written, change no file and write these lines in the block, after HEADLINE:
-ASK: <one line, at most 160 characters: the question you need answered, or why you will not do the task as written>
-OPTION: <optional; up to 4 such lines, each at most 160 characters: an answer the engineer could pick>
-Leave these lines out whenever you did the task.`;
+When you cannot do the task without an answer from the engineer, or will not do it as written, change no file and write one line for each question in the block, after HEADLINE. In a reply that is a plan, or a change the engineer approves, you may write such lines for a doubt the engineer should settle; leave them out whenever you have no question.
+ASK: <title, at most 160 characters> | pick, multi or text | <option> | <option> | … | why: <why it matters, optional>   <up to 6 lines>
+pick: the engineer picks one of the options; multi: several of them; text: the engineer writes the answer. Give 2 to 6 options for pick and multi (up to 160 characters each); text takes none or one, the answer you suggest. Write * after the option you would pick (after each you would pick, for multi).
+Write each question as one line; the engineer is always offered "Something else".`;
 
 export const NOTES = `
 A data block named your notes holds notes the engineer wrote on this item, each with a number. Judge each note as the engineer wrote it, not as a plan or an earlier step read it. For every note write one line in the block, after HEADLINE:

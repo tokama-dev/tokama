@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { questionView, withSuggestion } from "./question-view.js";
 
 const decision = (asks: Partial<NonNullable<Decision["asks"]>> = {}): Pick<Decision, "asks"> => ({
-  asks: { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0, session: "same", round: 1, ...asks },
+  asks: { questions: [{ title: "Which parser?", type: "pick", options: ["lib", "tools"], picks: [] }], moreQuestions: 0, session: "same", round: 1, ...asks },
 });
 const step = { name: "Fix", runs: 0, maxAttempts: 3 };
 
@@ -15,9 +15,9 @@ describe("questionView", () => {
   it("titles the card with the agent, says what Send does in the same session, and that no attempt was used", () => {
     expect(questionView(decision(), step, "Builder")).toEqual({
       title: "Builder asks before it goes on",
-      question: "Which parser?",
+      questions: ["Which parser?"],
       options: ["lib", "tools"],
-      moreOptions: undefined,
+      moreQuestions: undefined,
       count: undefined,
       countNote: undefined,
       then: "Fix runs again with your answer, in the same session",
@@ -31,9 +31,9 @@ describe("questionView", () => {
   it("an attempt that changed nothing has its own words: no question, no suggestions, a note, and ending without a change", () => {
     expect(questionView({ kind: "nothing_changed" }, step, "Builder")).toEqual({
       title: "Builder changed nothing",
-      question: "",
+      questions: [],
       options: [],
-      moreOptions: undefined,
+      moreQuestions: undefined,
       count: undefined,
       countNote: undefined,
       then: "Fix runs again with your note.",
@@ -44,11 +44,18 @@ describe("questionView", () => {
     });
   });
 
-  it("says a new session gets the question and the answer, and counts the suggestions left out", () => {
-    const view = questionView(decision({ session: "new", moreOptions: 2 }), step, "Builder");
+  it("says a new session gets the question and the answer, and counts the questions left out", () => {
+    const view = questionView(decision({ session: "new", moreQuestions: 2 }), step, "Builder");
     expect(view?.then).toBe("Fix runs again in a new session. Builder gets its question and your answer.");
-    expect(view?.moreOptions).toBe("2 more suggested answers were left out");
-    expect(questionView(decision({ moreOptions: 1 }), step, "Builder")?.moreOptions).toBe("1 more suggested answer was left out");
+    expect(view?.moreQuestions).toBe("2 more questions were left out");
+    expect(questionView(decision({ moreQuestions: 1 }), step, "Builder")?.moreQuestions).toBe("1 more question was left out");
+  });
+
+  it("lists several questions and suggests answers only for one pick or multi question", () => {
+    const several = questionView(decision({ questions: [{ title: "A?", type: "pick", options: ["x"], picks: [] }, { title: "B?", type: "text", options: [], picks: [] }] }), step, "Builder");
+    expect(several?.questions).toEqual(["A?", "B?"]);
+    expect(several?.options).toEqual([]);
+    expect(questionView(decision({ questions: [{ title: "A?", type: "text", options: ["Rotterdam"], picks: [0] }] }), step, "Builder")?.options).toEqual([]);
   });
 
   it("shows how often the agent asked from the third question in a step, and not before", () => {

@@ -133,6 +133,45 @@
   color: inherit;
 }
 
+/* Two options of a pick (yes or no) are two buttons side by side; "Something else" keeps its row below. */
+.wz-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-6);
+}
+
+/* Pick several: a square mark with a tick, so the state is a shape and not a colour alone. */
+.wz-multi .wz-mark {
+  border-radius: var(--radius-sm);
+}
+
+.wz-multi [data-checked] > .wz-mark,
+.wz-multi [data-checked] .wz-else-radio .wz-mark {
+  background: currentcolor;
+}
+
+/* The risk that belongs to an option: "!" and its sentence, under the option's own text. */
+.wz-risk {
+  display: flex;
+  flex-basis: 100%;
+  gap: var(--space-6);
+  font-size: var(--text-sm);
+}
+
+.wz-risk .plan-bang {
+  font-weight: 600;
+}
+
+.wz-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.wz-option:has(.wz-risk) {
+  flex-wrap: wrap;
+}
+
 /* "Something else:" is a row with a field: the radio is its label, the field takes the rest. */
 .wz-else {
   align-items: center;

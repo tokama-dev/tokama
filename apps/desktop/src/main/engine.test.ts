@@ -1,8 +1,11 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { sampleEngineDir } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { attachTracker, devEngineBuildDirs, engineCommand, engineDirFor, engineEnv, engineRuntime, findExecutable, newestBuildAt, readLogTail, toolsPathInfo } from "./engine.js";
+import { desktopStore } from "./desktop-store.js";
+import { runMarker } from "./diagnostics.js";
+import { attachTracker, devEngineBuildDirs, engineCommand, engineEnv, engineRuntime, findExecutable, newestBuildAt, readLogTail, sampleFolders, toolsPathInfo } from "./engine.js";
 
 let dir: string;
 beforeEach(() => {
@@ -98,6 +101,13 @@ describe("engineEnv", () => {
     expect(engineEnv(fast, login, false)["TOKAMA_SAMPLE_TICK_MS"]).toBeUndefined();
   });
 
+  it("passes the sample engine's home folder in a sample UI test run only", () => {
+    const home = { ...parent, TOKAMA_SAMPLE_HOME: "/tmp/t/.tokama" };
+    expect(engineEnv({ ...home, TOKAMA_E2E: "1" }, login, true)["TOKAMA_SAMPLE_HOME"]).toBe("/tmp/t/.tokama");
+    expect(engineEnv({ ...home, TOKAMA_E2E: "1" }, login, false)["TOKAMA_SAMPLE_HOME"]).toBeUndefined();
+    expect(engineEnv(home, login, true)["TOKAMA_SAMPLE_HOME"]).toBeUndefined();
+  });
+
   it("passes the health check cache age in a UI test run only", () => {
     const fresh = { ...parent, TOKAMA_ENGINE_CHECKS_MAX_AGE_MS: "0" };
     expect(engineEnv({ ...fresh, TOKAMA_E2E: "1" }, login, false)["TOKAMA_ENGINE_CHECKS_MAX_AGE_MS"]).toBe("0");
@@ -185,11 +195,34 @@ describe("engineCommand", () => {
   });
 });
 
-describe("engineDirFor", () => {
-  it("gives the sample engine its own subdir and the real engine the base dir", () => {
-    expect(engineDirFor("/home/a/.tokama/run", false)).toBe("/home/a/.tokama/run");
-    expect(engineDirFor("/home/a/.tokama/run", true)).toBe("/home/a/.tokama/run/sample");
-    expect(engineDirFor("/home/a/.tokama/run", true)).not.toBe(engineDirFor("/home/a/.tokama/run", false));
+describe("sampleFolders", () => {
+  it("keeps the home and the desktop files of a sample run in its engine dir", () => {
+    expect(sampleFolders({}, "/tmp/tokama-sample-501/sample")).toEqual({ home: "/tmp/tokama-sample-501/sample/sample-home", state: "/tmp/tokama-sample-501/sample" });
+  });
+
+  it("takes TOKAMA_SAMPLE_HOME in a UI test run only, and only an absolute one", () => {
+    const named = { TOKAMA_SAMPLE_HOME: "/tmp/t/.tokama" };
+    expect(sampleFolders({ ...named, TOKAMA_E2E: "1" }, "/tmp/x/sample")).toEqual({ home: "/tmp/t/.tokama", state: "/tmp/t/.tokama" });
+    expect(sampleFolders(named, "/tmp/x/sample").state).toBe("/tmp/x/sample");
+    expect(sampleFolders({ TOKAMA_SAMPLE_HOME: "rel", TOKAMA_E2E: "1" }, "/tmp/x/sample").state).toBe("/tmp/x/sample");
+  });
+
+  it("writes nothing under the real ~/.tokama: not the engine dir, the home, desktop.json or desktop.running", () => {
+    const fakeHome = join(dir, "home");
+    mkdirSync(fakeHome);
+    const engineDir = sampleEngineDir({ HOME: fakeHome }, join(dir, "tmp"), 501);
+    const { home, state } = sampleFolders({ HOME: fakeHome }, engineDir);
+    // What the app does at start: its state file and its running marker, then a crash of the app (a kill leaves the marker).
+    const store = desktopStore(join(state, "desktop.json"));
+    store.update((current) => ({ ...current }));
+    store.flush();
+    runMarker(join(state, "desktop.running"), 4242, () => false);
+    expect(existsSync(join(state, "desktop.json"))).toBe(true);
+    expect(existsSync(join(state, "desktop.running"))).toBe(true);
+    expect(readdirSync(fakeHome)).toEqual([]);
+    for (const path of [engineDir, home, state]) expect(path.startsWith(join(fakeHome, ".tokama"))).toBe(false);
+    // The installed app, with the same fake HOME, finds no marker of a sample app: no crash.
+    expect(runMarker(join(fakeHome, ".tokama", "desktop.running"), 7, () => false).crashedBefore).toBe(false);
   });
 });
 

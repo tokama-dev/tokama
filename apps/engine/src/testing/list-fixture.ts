@@ -27,7 +27,7 @@ export function fixtureItems(): ItemRecord[] {
   const sameMs = new Date(2026, 10, 20, 10, 30).getTime();
   return [
     // The golden file was made before the Ask item and the plan without lines were seeded: they stay out, so the positions hold.
-    ...sampleItems(NOW).filter((item) => item.id !== ITEM_IDS.ask && item.id !== ITEM_IDS.planNoLines && item.id !== ITEM_IDS.askRepos && item.id !== ITEM_IDS.askReposRunning && item.id !== ITEM_IDS.askReposStopped && item.id !== ITEM_IDS.wholeItem).map(record),
+    ...sampleItems(NOW).filter((item) => item.id !== ITEM_IDS.ask && item.id !== ITEM_IDS.planNoLines && item.id !== ITEM_IDS.askRepos && item.id !== ITEM_IDS.askReposRunning && item.id !== ITEM_IDS.askReposStopped && item.id !== ITEM_IDS.wholeItem && item.id !== ITEM_IDS.builderDoubts).map(record),
     ...history,
     ...[1, 2, 3, 4, 5].map((n) => extra(n, { createdAt: sameMs, title: `Same millisecond ${n}` })),
     extra(6, { repoIds: [], title: "No repos at all", createdAt: sameMs }),

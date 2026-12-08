@@ -151,14 +151,61 @@ export function planNote(choices: readonly PlanChoice[], edits: ReadonlyMap<numb
  * The note "Build with these" sends with Approve: only the answers you changed, each with the pick it replaces.
  * The plan stays as written and is not planned again, so there is no Keep part. Empty when no answer changed.
  */
-export function answersNote(choices: readonly PlanChoice[], edits: ReadonlyMap<number, string>): PlanNote {
+export function answersNote(choices: readonly PlanChoice[], edits: ReadonlyMap<number, string>, asked: readonly QuestionAnswer[] = []): PlanNote {
   const lines = choices.flatMap((choice, id) => {
     const words = oneLine(edits.get(id) ?? "");
     // The agent's words are quoted as JSON strings, so a quote or "My answer:" inside them stays inside the quotes and never passes for the engineer's answer.
     // Each is cut to ANSWER_QUOTE_LIMIT first, so a few answers with long agent text still fit one note.
     return words === "" ? [] : [`- ${JSON.stringify(cut(oneLine(labelOf(choice)), ANSWER_QUOTE_LIMIT))}: the plan picked ${JSON.stringify(cut(oneLine(choice.picked), ANSWER_QUOTE_LIMIT))}. My answer: ${words}`];
   });
+  lines.push(...asked.map((one) => questionLine(one, "the plan")));
   if (lines.length === 0) return { text: "", changes: 0, tooLong: false };
   const text = ["My answers to the questions the plan left open. Build the plan with these answers:", ...lines].join("\n");
   return { text, changes: lines.length, tooLong: text.length > PLAN_NOTE_LIMIT };
+}
+
+/** An answer to a question the agent asked: its title and pick as the agent wrote them, and the engineer's words. */
+export interface QuestionAnswer {
+  readonly title: string;
+  /** What the agent suggested; undefined when it suggested nothing. */
+  readonly pick?: string | undefined;
+  /** The answer as a note says it: the agent's options as JSON strings, the engineer's own words bare. */
+  readonly answer: string;
+  /** The engineer kept the agent's pick: the line says "keep your pick" and does not repeat it. */
+  readonly keep?: true | undefined;
+}
+
+/** One line of an answers note, the agent's words quoted as JSON strings as in `answersNote`. `who` is what suggested the pick. */
+const questionLine = (asked: QuestionAnswer, who: string): string => {
+  const title = JSON.stringify(cut(oneLine(asked.title), ANSWER_QUOTE_LIMIT));
+  if (asked.keep === true) return `- ${title}: keep your pick`;
+  return `- ${title}: ${asked.pick === undefined ? "no pick was suggested" : `${who} suggested ${JSON.stringify(cut(oneLine(asked.pick), ANSWER_QUOTE_LIMIT))}`}. My answer: ${oneLine(asked.answer)}`;
+};
+
+/**
+ * The note that carries answers to an agent's questions on their own: every answer given is a line, `head` says what to do with
+ * them. Used for the reply to a question that stopped the step (every question, kept picks too) and for the changes a Builder's
+ * doubts lead to (only the answers that differ from its pick).
+ */
+export function questionsNote(answers: readonly QuestionAnswer[], head: string): PlanNote {
+  if (answers.length === 0) return { text: "", changes: 0, tooLong: false };
+  const text = [head, ...answers.map((one) => questionLine(one, "you"))].join("\n");
+  return { text, changes: answers.length, tooLong: text.length > PLAN_NOTE_LIMIT };
+}
+
+/**
+ * Where a plan's risks go while its questions are answered: a risk linked to a choice the agent is unsure about sits on that
+ * question's option (`inside`, by the choice's place); every other risk stays with the plan (`loose`), never dropped.
+ */
+export function splitRisks(plan: Pick<PlanSummary, "choices" | "risks" | "riskLinks">): { readonly loose: readonly string[]; readonly inside: ReadonlyMap<number, string> } {
+  const inside = new Map<number, string>();
+  const used = new Set<number>();
+  for (const link of plan.riskLinks ?? []) {
+    const risk = plan.risks[link.risk];
+    if (risk !== undefined && plan.choices[link.choice]?.unsure === true && !inside.has(link.choice)) {
+      inside.set(link.choice, risk);
+      used.add(link.risk);
+    }
+  }
+  return { loose: plan.risks.filter((_, at) => !used.has(at)), inside };
 }

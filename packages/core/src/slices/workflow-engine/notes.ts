@@ -39,7 +39,7 @@ export function givenNotes(item: StoredItem): GivenNote[] {
         : (decision.kind === "agent_question" && resolved.choice === REPLY_ID) || (resolved.choice === APPROVE_ID && approvesWithNote(decision))
           ? "answer"
           : undefined;
-    if (source !== undefined) found.push({ number: found.length + 1, text, stepId, source, ...(resolved.choice === APPROVE_ID && { whole: true as const }) });
+    if (source !== undefined) found.push({ number: found.length + 1, text, stepId, source, ...(resolved.choice === APPROVE_ID || (decision.kind === "agent_question" && resolved.choice === REPLY_ID) ? { whole: true as const } : {}) });
   }
   return found;
 }
