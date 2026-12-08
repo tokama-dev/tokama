@@ -190,6 +190,7 @@ export class RealEngine {
       clock: options.clock,
       processes: options.processes,
       repo: (id) => this.config.repos.find((repo) => repo.id === id),
+      removedRepo: (id) => this.config.removedRepos.get(id),
       scratchRoot: scratchRootOf(options.home),
       agent: (_repo, id, workflow) => resolveAgent(agentsFor(this.config, workflow), id),
       runtime,
@@ -291,6 +292,11 @@ export class RealEngine {
   /** Reads the config first: the run loop picks up items as soon as it exists, and needs the repos. */
   static async create(options: RealEngineOptions): Promise<RealEngine> {
     return new RealEngine(options, await loadConfig(options.home));
+  }
+
+  /** How many items of the repo are not over: running, waiting for an answer or queued. Items that only read the repo count too. */
+  unfinishedItems(repoId: RepoId): number {
+    return this.options.items.list().filter((item) => !item.deleted && item.outcome === undefined && (item.repoIds.includes(repoId) || item.reads?.some((read) => read.repoId === repoId) === true)).length;
   }
 
   /** Reads the config again, e.g. after repos.yaml changed. */

@@ -18,13 +18,13 @@ import type { ProcessRunner } from "../../kernel/process/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { type CommandErrorCode, type FinishAction, type FinishRefusal, type GitChange, type ItemEventBody, type ItemId, type RepoId, type StoredItem, workHeadline } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths } from "../../kernel/text/index.js";
-import type { Repo } from "../config/index.js";
+import type { RemovedRepo, Repo } from "../config/index.js";
 import { sharedGitHashes, sharedGitSettings, type GitSetting, type TamperChange } from "../integrity/index.js";
 import type { ItemStore } from "../items/index.js";
 import { digestOf, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { branchRef } from "./moved-refs.js";
 import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
-import { removeScratchFolder, discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, readCopyPath, readPullRequestState, removeItemFolder, removeReadCopy, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
+import { removeScratchFolder, discardRemovedWorktree, discardWorktree, ghStatus, hostedRepo, mergeItem, openPullRequest, pushItem, pushTarget, readCopyPath, readPullRequestState, removeItemFolder, removeReadCopy, withoutUserInfo, worktreePath, type ItemWorktree } from "../worktrees/index.js";
 
 export interface FinishDeps {
   readonly store: ItemStore;
@@ -32,6 +32,8 @@ export interface FinishDeps {
   /** Runs gh. */
   readonly runner: ProcessRunner;
   readonly repo: (id: RepoId) => Repo | undefined;
+  /** A repo removed from Tokama, as it was when removed: its items can still be discarded, and nothing else is done for them. */
+  readonly removedRepo?: (id: RepoId) => RemovedRepo | undefined;
   /** Where the scratch folders of items with no repo are. Absent: such an item cannot be discarded here. */
   readonly scratchRoot?: string;
   /** Where a note about something Discard left behind goes. */
@@ -167,7 +169,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
 
   const fail = (code: CommandErrorCode, message: string): Result<never, FinishError> => err({ code, message });
 
-  const scrub = (text: string, repo: Repo | undefined): string => {
+  const scrub = (text: string, repo: Pick<Repo, "id" | "path"> | undefined): string => {
     const roots: [string, string][] = [...(repo === undefined ? [] : [[repo.path, `<repo ${repo.id}>`] as [string, string]]), [tmpdir(), "<tmp>"], [homedir(), "~"]];
     const out = scrubPaths(withoutUserInfo(text), { roots });
     const line = out.replace(/\s+/g, " ").trim() || "(no detail)";
@@ -180,7 +182,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
   };
 
   /** Why the action can't start now, in plain words; undefined when it can. */
-  const refusal = (item: StoredItem, action: FinishAction, repo: Repo | undefined): Result<never, FinishError> | undefined => {
+  const refusal = (item: StoredItem, action: FinishAction, repo: Repo | undefined, removed: boolean): Result<never, FinishError> | undefined => {
     // An item that ended on an answer with no change has no commit; its unused worktree can still be discarded.
     // Only one that ended by Finish on a no-change answer: another no_action_needed item may hold changes.
     const ended = item.outcome?.kind;
@@ -200,7 +202,8 @@ export function createFinisher(deps: FinishDeps): Finisher {
       if (finish?.merged !== undefined) return fail("invalid_state", "The item is merged already.");
       if (finish?.pullRequest !== undefined) return fail("invalid_state", "The item has a pull request already.");
     }
-    if (repo === undefined) return fail("not_found", `Repo ${item.repoIds[0] ?? "(none)"} is not set up on this machine. Add it, then try again.`);
+    // A repo that was removed from Tokama can still have its item discarded, and nothing more.
+    if (repo === undefined && !(action === "discard" && removed)) return fail("not_found", `Repo ${item.repoIds[0] ?? "(none)"} is not set up on this machine. Add it, then try again.`);
     if (action === "pull_request") {
       const pushUrl = item.worktrees[0].pushUrl;
       if (pushUrl === undefined || hostedRepo(pushUrl) === undefined) {
@@ -253,10 +256,12 @@ export function createFinisher(deps: FinishDeps): Finisher {
     };
   };
 
+  const asWorktree = (recorded: StoredItem["worktrees"][number]): ItemWorktree => ({ branch: recorded.branch, folder: recorded.dir, baseCommit: recorded.baseCommit ?? "" });
+
   /** The action itself; its result as the one event that ends it. */
   const perform = async (item: StoredItem, action: FinishAction, repo: Repo): Promise<ItemEventBody> => {
     const recorded = item.worktrees[0]!;
-    const worktree: ItemWorktree = { branch: recorded.branch, folder: recorded.dir, baseCommit: recorded.baseCommit ?? "" };
+    const worktree = asWorktree(recorded);
     const commit = item.outcome?.commits?.find((c) => c.repoId === repo.id)?.commit ?? item.outcome?.commits?.[0]?.commit;
     const failed = (detail: string, reason?: FinishRefusal, extra: { changes?: GitChange[]; gitDigest?: string } = {}): ItemEventBody => ({
       type: "finish_failed",
@@ -312,43 +317,54 @@ export function createFinisher(deps: FinishDeps): Finisher {
         if (opened.ok) return { type: "pr_opened", repoId: repo.id, url: opened.value };
         return failed(pushRecord.ok ? opened.error : `${opened.error} The branch was pushed to ${pushTarget(hosted)}, but Tokama could not record it: ${pushRecord.error.message}`);
       }
-      case "discard": {
-        // The worktree and branch go first: when they cannot be removed, nothing else is touched.
-        // The worktree may be gone already (the engineer removed it): then only the copies are left to remove.
-        const write = () => discardWorktree(git, repo.path, worktree);
-        const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);
-        if (!discarded.ok) return failed(`Cannot remove the worktree and branch: ${discarded.error.message.replace(/[.\s]+$/, "")}. Nothing else was removed.`);
-        // An item that read several repos worked in its own folder. Its read-only copies go next,
-        // one the agent changed too: the engineer decided, so nothing is kept as evidence now.
-        const folder = dirname(worktreePath(repo.path, worktree));
-        let removed = 0;
-        const left: RepoId[] = [];
-        for (const read of item.reads ?? []) {
-          // A repo that cannot be reached must not keep the engineer from discarding the item: the
-          // copy then stays, and so does the folder, and the event names it. The next engine start with the repo back removes both.
-          const other = deps.repo(read.repoId);
-          if (other === undefined) {
-            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: the repo is not set up`);
-            if (isThere(readCopyPath(folder, read.repoId))) left.push(read.repoId);
-            continue;
-          }
-          const path = readCopyPath(folder, read.repoId);
-          const existed = isThere(path);
-          // The engineer confirmed: a copy the agent switched to a branch goes too.
-          const removedCopy = await removeReadCopy(git, { repoPath: other.path, path }, { onBranch: true });
-          // Counted as removed only when it is gone: git may have had no entry for the folder. A
-          // removal that failed on a copy that is gone is not a failure: the release of the ended
-          // item removes the copies too, and git refuses the one that comes second.
-          if (isThere(path)) {
-            deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: ${removedCopy.ok ? "its folder is still there" : cutText(removedCopy.error.message, 200)}`);
-            left.push(read.repoId);
-          } else if (existed) removed += 1;
-        }
-        // The folder goes once nothing else is in it.
-        if (item.reads !== undefined) await removeItemFolder(folder);
-        return { type: "discarded", repoId: repo.id, readCopiesRemoved: removed, ...(left.length > 0 && { readCopiesLeft: left }) };
-      }
+      case "discard":
+        return discard(item, repo, worktree);
     }
+  };
+
+  /**
+   * Discard: the worktree, its branch and the read copies. `removed` is set for an item of a repo
+   * that was removed from Tokama: the repo's folder is then used only as far as it still is that repo.
+   */
+  const discard = async (item: StoredItem, repo: Pick<Repo, "id" | "path">, worktree: ItemWorktree, gone?: RemovedRepo): Promise<ItemEventBody> => {
+    // The worktree and branch go first: when they cannot be removed, nothing else is touched.
+    // The worktree may be gone already (the engineer removed it): then only the copies are left to remove.
+    const write = () => (gone === undefined ? discardWorktree(git, repo.path, worktree) : discardRemovedWorktree(git, gone, worktree));
+    const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);
+    if (!discarded.ok) {
+      // The refusals for a removed repo already say that nothing was removed, and end with what to do.
+      const detail = gone === undefined ? `Cannot remove the worktree and branch: ${discarded.error.message.replace(/[.\s]+$/, "")}. Nothing else was removed.` : `Cannot discard: ${discarded.error.message}`;
+      return { type: "finish_failed", action: "discard", detail: scrub(detail, repo) };
+    }
+    // An item that read several repos worked in its own folder. Its read-only copies go next,
+    // one the agent changed too: the engineer decided, so nothing is kept as evidence now.
+    const folder = dirname(worktreePath(repo.path, worktree));
+    let removed = 0;
+    const left: RepoId[] = [];
+    for (const read of item.reads ?? []) {
+      // A repo that cannot be reached must not keep the engineer from discarding the item: the
+      // copy then stays, and so does the folder, and the event names it. The next engine start with the repo back removes both.
+      const other = deps.repo(read.repoId);
+      if (other === undefined) {
+        deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: the repo is not set up`);
+        if (isThere(readCopyPath(folder, read.repoId))) left.push(read.repoId);
+        continue;
+      }
+      const path = readCopyPath(folder, read.repoId);
+      const existed = isThere(path);
+      // The engineer confirmed: a copy the agent switched to a branch goes too.
+      const removedCopy = await removeReadCopy(git, { repoPath: other.path, path }, { onBranch: true });
+      // Counted as removed only when it is gone: git may have had no entry for the folder. A
+      // removal that failed on a copy that is gone is not a failure: the release of the ended
+      // item removes the copies too, and git refuses the one that comes second.
+      if (isThere(path)) {
+        deps.log?.(`item ${item.id}: the read-only copy of ${read.repoId} stays: ${removedCopy.ok ? "its folder is still there" : cutText(removedCopy.error.message, 200)}`);
+        left.push(read.repoId);
+      } else if (existed) removed += 1;
+    }
+    // The folder goes once nothing else is in it.
+    if (item.reads !== undefined) await removeItemFolder(folder);
+    return { type: "discarded", repoId: repo.id, readCopiesRemoved: removed, ...(left.length > 0 && { readCopiesLeft: left }) };
   };
 
   /**
@@ -397,32 +413,38 @@ export function createFinisher(deps: FinishDeps): Finisher {
       if (item.workFolder === "scratch") return startScratchDiscard(item, action, approver);
       const repoId = item.repoIds[0];
       const repo = repoId === undefined ? undefined : deps.repo(repoId);
-      const refused = refusal(item, action, repo);
+      // Only a repo the engine has no record of is "not set up" for Discard; one removed on purpose is used as far as it still is that repo.
+      const gone = repo === undefined && repoId !== undefined ? deps.removedRepo?.(repoId) : undefined;
+      const refused = refusal(item, action, repo, gone !== undefined);
       if (refused !== undefined) return refused;
       const started = store.append(itemId, [{ type: "finish_started", action, ...(approver !== undefined && { approver }) }]);
       if (!started.ok) return fail("invalid_state", started.error.message);
-      const chain = (repoChains.get(repo!.id) ?? Promise.resolve()).then(async () => {
+      // `refusal` passed: the repo is set up, or it was removed and the action is Discard.
+      const target: Pick<Repo, "id" | "path"> = repo ?? { id: repoId!, path: gone!.path };
+      const chain = (repoChains.get(target.id) ?? Promise.resolve()).then(async () => {
         let result: ItemEventBody;
         try {
           // An action still queued behind another when the engine shuts down does not start.
-          result = closing ? { type: "finish_failed", action, detail: `The engine stopped before ${LABEL[action]} ran; nothing was done. Try again.` } : await perform(started.value, action, repo!);
+          if (closing) result = { type: "finish_failed", action, detail: `The engine stopped before ${LABEL[action]} ran; nothing was done. Try again.` };
+          else if (repo !== undefined) result = await perform(started.value, action, repo);
+          else result = await discard(started.value, target, asWorktree(started.value.worktrees[0]!), gone);
         } catch (error) {
-          result = { type: "finish_failed", action, detail: scrub(`Tokama hit an error: ${error instanceof Error ? error.message : String(error)}`, repo) };
+          result = { type: "finish_failed", action, detail: scrub(`Tokama hit an error: ${error instanceof Error ? error.message : String(error)}`, target) };
         }
         try {
           append(itemId, [result]);
         } catch (error) {
           // The result did not fit or could not be written: end the action as failed, so the item
           // does not stay "running". If even that fails, the next start records it as interrupted.
-          const detail = scrub(`Tokama could not record the result of ${LABEL[action]}: ${error instanceof Error ? error.message : String(error)}`, repo);
+          const detail = scrub(`Tokama could not record the result of ${LABEL[action]}: ${error instanceof Error ? error.message : String(error)}`, target);
           store.append(itemId, [{ type: "finish_failed", action, detail }]);
         }
       });
-      repoChains.set(repo!.id, chain);
+      repoChains.set(target.id, chain);
       running.set(itemId, chain);
       void chain.finally(() => {
         if (running.get(itemId) === chain) running.delete(itemId);
-        if (repoChains.get(repo!.id) === chain) repoChains.delete(repo!.id);
+        if (repoChains.get(target.id) === chain) repoChains.delete(target.id);
       });
       return ok(null);
     },

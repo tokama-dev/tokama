@@ -2,7 +2,7 @@
 // and every refusal), Open PR (a push to a temp bare remote, with a stub gh), Discard, and a
 // restart while an action runs. No real remote or pull request is ever touched: origin names a
 // GitHub URL that the repo's own `insteadOf` sends to the bare repo, and gh is a shell script.
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -10,7 +10,7 @@ import { manualClock } from "../../kernel/clock/index.js";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import { WorkflowRecordSchema, type FinishAction, type HostId, type ItemEventBody, type ItemId, type RepoId, type StepId, type StoredItem } from "../../kernel/schemas/index.js";
-import type { Repo } from "../config/index.js";
+import type { RemovedRepo, Repo } from "../config/index.js";
 import { protectedSet, sharedGitSettings } from "../integrity/index.js";
 import { ItemStore } from "../items/index.js";
 import { commitItem, createWorktree, originPushUrl, pushItem, stageItem, worktreePath } from "../worktrees/index.js";
@@ -749,6 +749,124 @@ describe("Discard", () => {
     expect(done.finish?.worktreeRemoved).toBe(true);
     expect(await branchExists(item.worktrees[0]!.branch)).toBe(false);
     expect(await plain(repo.path, "worktree", "list", "--porcelain")).not.toContain(".tokama/wt");
+  });
+});
+
+describe("Discard after the repo was removed from Tokama", () => {
+  /** What `removeRepo` notes: the repo as it was. */
+  async function removed(overrides: Partial<RemovedRepo> = {}): Promise<RemovedRepo> {
+    const gitDir = realpathSync(await plain(repo.path, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+    return { path: repo.path, worktreeFolder: repo.worktreeFolder, gitDir, ...overrides };
+  }
+  const without = (note: RemovedRepo): Partial<FinishDeps> => ({ repo: () => undefined, removedRepo: (id) => (id === repo.id ? note : undefined) });
+
+  it("removes the worktree and the branch, and says nothing about the repo's path", SLOW, async () => {
+    const item = await doneItem();
+    const done = await run(item, "discard", without(await removed()));
+    expect(done.finish).toMatchObject({ worktreeRemoved: true });
+    expect(existsSync(wtPath(item))).toBe(false);
+    expect(await branchExists(item.worktrees[0]!.branch)).toBe(false);
+    expect(await plain(repo.path, "worktree", "list", "--porcelain")).not.toContain(".tokama/wt");
+    expect(lastEvents(done, 1)).toMatchObject([{ type: "discarded", repoId: "orders-api" }]);
+  });
+
+  it("is done when the repo's folder is gone with its worktrees", SLOW, async () => {
+    const item = await doneItem();
+    const note = await removed();
+    rmSync(repo.path, { recursive: true, force: true });
+    const done = await run(item, "discard", without(note));
+    expect(done.finish).toMatchObject({ worktreeRemoved: true });
+  });
+
+  it("removes nothing when the folder now holds another repo", SLOW, async () => {
+    const item = await doneItem();
+    const note = await removed({ gitDir: join(root, "elsewhere", ".git") });
+    const done = await run(item, "discard", without(note));
+    expect(done.finish?.worktreeRemoved).toBe(false);
+    expect(done.finish?.failed).toMatchObject({ action: "discard", detail: expect.stringMatching(/does not hold the repo that was removed, so nothing was removed/) });
+    expect(done.finish?.failed?.detail).not.toContain(repo.path);
+    expect(existsSync(wtPath(item))).toBe(true);
+    expect(await branchExists(item.worktrees[0]!.branch)).toBe(true);
+  });
+
+  it("removes nothing when the note has no git dir to compare", SLOW, async () => {
+    const item = await doneItem();
+    const done = await run(item, "discard", without({ path: repo.path, worktreeFolder: repo.worktreeFolder }));
+    expect(done.finish?.failed?.detail).toMatch(/git could not read the repo's folder when the repo was removed.*nothing was removed\. Add the repo again, then discard\.$/);
+    expect(existsSync(wtPath(item))).toBe(true);
+  });
+
+  it("removes nothing when the item's folder is not inside the repo's worktree folder", SLOW, async () => {
+    const item = await doneItem();
+    const done = await run(item, "discard", without(await removed({ worktreeFolder: "other/wt" })));
+    expect(done.finish?.failed).toMatchObject({ detail: expect.stringMatching(/not inside the repo's worktree folder/) });
+    expect(existsSync(wtPath(item))).toBe(true);
+    expect(await branchExists(item.worktrees[0]!.branch)).toBe(true);
+  });
+
+  it("refuses a worktree folder that is a link", SLOW, async () => {
+    const item = await doneItem();
+    const note = await removed();
+    // The folder that holds the worktree is swapped for a link to another place.
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    renameSync(join(repo.path, ".tokama", "wt"), join(outside, "wt"));
+    symlinkSync(join(outside, "wt"), join(repo.path, ".tokama", "wt"));
+    const done = await run(item, "discard", without(note));
+    expect(done.finish?.failed).toMatchObject({ detail: expect.stringMatching(/passes through a link/) });
+    expect(done.finish?.failed?.detail).not.toContain(repo.path);
+    expect(done.finish?.failed?.detail).not.toContain(outside);
+    expect(existsSync(join(outside, "wt", item.worktrees[0]!.dir.split("/").pop()!))).toBe(true);
+  });
+
+  it("removes nothing when another repo was put at the same path, even with the same git dir", SLOW, async () => {
+    const item = await doneItem();
+    const note = await removed();
+    const { branch, dir } = item.worktrees[0]!;
+    rmSync(repo.path, { recursive: true, force: true });
+    // Another project stands where the repo stood, with a folder and a branch that carry the item's names.
+    mkdirSync(repo.path);
+    await plain(repo.path, "init", "-q", "-b", "main");
+    mkdirSync(join(repo.path, ...dir.split("/")), { recursive: true });
+    writeFileSync(join(repo.path, ...dir.split("/"), "mine.txt"), "not Tokama's\n");
+    writeFileSync(join(repo.path, "other.txt"), "x\n");
+    await plain(repo.path, "add", "other.txt");
+    await plain(repo.path, "commit", "-q", "-m", "other project");
+    await plain(repo.path, "branch", branch);
+    const done = await run(item, "discard", without(note));
+    expect(done.finish?.worktreeRemoved).toBe(false);
+    expect(done.finish?.failed?.detail).toMatch(/does not hold the repo that was removed, so nothing was removed\. Add the repo again, then discard\.$/);
+    expect(existsSync(join(repo.path, ...dir.split("/"), "mine.txt"))).toBe(true);
+    expect(await branchExists(branch)).toBe(true);
+  });
+
+  it("removes nothing when a worktree of the item's branch stands outside the worktree folder", SLOW, async () => {
+    const item = await doneItem();
+    const note = await removed();
+    // The agent moved the branch's checkout elsewhere: git still lists it on the item's branch.
+    const outside = join(root, "outside-wt");
+    await plain(repo.path, "worktree", "remove", "--force", wtPath(item));
+    await plain(repo.path, "worktree", "add", outside, item.worktrees[0]!.branch);
+    writeFileSync(join(outside, "mine.txt"), "keep\n");
+    const done = await run(item, "discard", without(note));
+    expect(done.finish?.failed?.detail).toMatch(/stands outside the worktree folder, so nothing was removed\. Add the repo again, then discard\.$/);
+    expect(done.finish?.failed?.detail).not.toContain(outside);
+    expect(existsSync(join(outside, "mine.txt"))).toBe(true);
+    expect(await branchExists(item.worktrees[0]!.branch)).toBe(true);
+  });
+
+  it("still refuses a merge and a pull request: they need the repo", SLOW, async () => {
+    const item = await doneItem();
+    const finish = finisher(without(await removed()));
+    for (const action of ["merge", "pull_request"] as const) {
+      expect(finish.start(item.id, action)).toMatchObject({ ok: false, error: { code: "not_found", message: expect.stringMatching(/is not set up/) } });
+    }
+    expect(existsSync(wtPath(item))).toBe(true);
+  });
+
+  it("refuses when the repo is neither set up nor noted", SLOW, async () => {
+    const item = await doneItem();
+    expect(finisher({ repo: () => undefined }).start(item.id, "discard")).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 });
 

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Git, GitError, WorktreeEntry } from "../../kernel/git/index.js";
 import { err, ok } from "../../kernel/result/index.js";
 import { previewFirstCommit } from "./first-commit.js";
-import { addRepo, initRepo, loadRepos, makeFirstCommit, removeRepo, repoBranches, suggestRepo, updateRepo, type RepoEditOptions } from "./index.js";
+import { addRepo, initRepo, loadRemovedRepos, loadRepos, makeFirstCommit, REMOVED_REPOS_FILE, removeRepo, repoBranches, suggestRepo, updateRepo, type RepoEditOptions } from "./index.js";
 
 let root: string;
 let home: string;
@@ -48,7 +48,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const git: Pick<Git, "worktreeList" | "revParse" | "topLevel" | "branches" | "remoteHead" | "currentRef" | "init" | "addAll" | "diffCachedNumstat" | "commit" | "identity"> = {
+const git: Pick<Git, "gitDirs" | "worktreeList" | "revParse" | "topLevel" | "branches" | "remoteHead" | "currentRef" | "init" | "addAll" | "diffCachedNumstat" | "commit" | "identity"> = {
+  gitDirs: async (repo) => (worktrees.has(repo) ? ok({ gitDir: join(repo, ".git"), commonDir: join(repo, ".git") }) : err(gitError)),
   identity: async () => (identityError === undefined ? ok(undefined) : err(identityError)),
   branches: async (repo) => (worktrees.has(repo) ? ok(extraBranches.length > 0 ? extraBranches : [worktrees.get(repo)].filter((branch) => branch !== undefined)) : err(gitError)),
   remoteHead: async () => ok(originHead),
@@ -737,6 +738,62 @@ describe("removeRepo", () => {
     expect(await ids()).toEqual(["b"]);
     expect(readFileSync(join(path, "keep.txt"), "utf8")).toBe("x");
     expect(statSync(reposFile()).mode & 0o777).toBe(0o600);
+  });
+
+  it("notes where the repo was, with its git dir, so Discard can still reach its items", async () => {
+    const path = repo("a");
+    mkdirSync(join(path, ".git"));
+    await addRepo(options(), { path });
+    expect((await removeRepo(options(), "a")).ok).toBe(true);
+    expect(await loadRemovedRepos(home)).toEqual(new Map([["a", { path, worktreeFolder: ".tokama/wt", gitDir: join(path, ".git") }]]));
+    expect(statSync(join(home, REMOVED_REPOS_FILE)).mode & 0o777).toBe(0o600);
+    // A second removal keeps the first note.
+    const other = repo("b");
+    await addRepo(options(), { path: other });
+    await removeRepo(options(), "b");
+    expect([...(await loadRemovedRepos(home)).keys()]).toEqual(["a", "b"]);
+  });
+
+  it("notes a repo git can't read without its git dir", async () => {
+    const path = repo("a");
+    await addRepo(options(), { path });
+    worktrees.delete(path);
+    expect((await removeRepo(options(), "a")).ok).toBe(true);
+    expect(await loadRemovedRepos(home)).toEqual(new Map([["a", { path, worktreeFolder: ".tokama/wt" }]]));
+  });
+
+  it("writes the note with a format version", async () => {
+    await addRepo(options(), { path: repo("a") });
+    await removeRepo(options(), "a");
+    expect(JSON.parse(readFileSync(join(home, REMOVED_REPOS_FILE), "utf8"))).toMatchObject({ format: 1, repos: { a: { worktreeFolder: ".tokama/wt" } } });
+  });
+
+  it("keeps a note file it cannot use under another name, and the entries that are valid", async () => {
+    const a = repo("a");
+    await addRepo(options(), { path: a });
+    await addRepo(options(), { path: repo("b") });
+    await addRepo(options(), { path: repo("c") });
+    await removeRepo(options(), "a");
+    // One entry is damaged, another is fine.
+    const damaged = JSON.stringify({ format: 1, repos: { a: { path: a, worktreeFolder: ".tokama/wt" }, broken: { path: 3 } } });
+    writeFileSync(join(home, REMOVED_REPOS_FILE), damaged);
+    expect((await removeRepo(options(), "b")).ok).toBe(true);
+    expect([...(await loadRemovedRepos(home)).keys()]).toEqual(["a", "b"]);
+    expect(readFileSync(`${join(home, REMOVED_REPOS_FILE)}.invalid`, "utf8")).toBe(damaged);
+    // A file that is not JSON is kept whole, and the new note stands alone.
+    writeFileSync(join(home, REMOVED_REPOS_FILE), "not json");
+    expect((await removeRepo(options(), "c")).ok).toBe(true);
+    expect([...(await loadRemovedRepos(home)).keys()]).toEqual(["c"]);
+    expect(readFileSync(`${join(home, REMOVED_REPOS_FILE)}.invalid`, "utf8")).toBe("not json");
+  });
+
+  it("keeps the repo when the note file can't be read or written", async () => {
+    const path = repo("a");
+    await addRepo(options(), { path });
+    // A folder stands where the note file goes: it can't be read, so no older note is taken for empty.
+    mkdirSync(join(home, REMOVED_REPOS_FILE));
+    expect(await removeRepo(options(), "a")).toMatchObject({ ok: false, error: { code: "write_failed" } });
+    expect(await ids()).toEqual(["a"]);
   });
 
   it("answers not_found for an unknown id, also without a file", async () => {
