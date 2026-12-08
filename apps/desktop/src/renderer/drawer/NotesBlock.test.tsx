@@ -173,6 +173,22 @@ describe("the result card", () => {
     expect($(".rc-note-text")?.getAttribute("data-open")).toBe("true");
   });
 
+  it("says in words that a note over the notes limit was left out, with no answer lines and no click-to-open text", () => {
+    const leftOut = note([], { number: 1, text: "left out: over the notes limit", leftOut: true });
+    const kept = note([slot("author", answer({ note: 2 })), slot("reviewer", answer({ note: 2 }))], { number: 2, text: "Keep the CSV export as it is." });
+    const record = done({ notes: [leftOut, kept] });
+    expect(notesView(record, setup)?.map((one) => [one.number, one.leftOut, one.lines.length])).toEqual([[1, true, 0], [2, false, 2]]);
+    show(record);
+    const items = $$(".rc-note");
+    expect(items).toHaveLength(2);
+    expect(squash(items[0]!.querySelectorAll(".rc-note-given")[1])).toBe("left out: over the notes limit");
+    expect(items[0]!.querySelector(".rc-note-text")).toBeNull();
+    expect(items[0]!.querySelector(".rc-note-claim")).toBeNull();
+    expect(items[1]!.querySelectorAll(".rc-note-claim")).toHaveLength(2);
+    // The Reviewed row judges only the notes that were sent.
+    expect(squash($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Reviewed"))).toContain("Reviewer approved · says your note was kept");
+  });
+
   it("renders agent text as text, never as HTML", () => {
     show(done({ notes: [note([slot("author", answer({ what: "<img src=x onerror=alert(1)>" }))], { text: "<b>bold</b> note" })] }));
     expect($(".rc-notes img")).toBeNull();

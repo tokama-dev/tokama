@@ -2202,7 +2202,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * line, per model, so the rule text can be tuned.
    */
   const answeredNotes = async (ctx: Context, item: StoredItem, step: WorkflowStepDef, parsed: ParsedHeadline | undefined, given: ReturnType<typeof noteRecords>, reviewed: string | undefined): Promise<NoteAnswer[]> => {
-    const { answers, ignored } = noteLinesFor(parsed, given.map((note) => note.number));
+    // A note that was left out has no line to answer; a line that names one counts as ignored.
+    const asked = given.filter((note) => note.leftOut !== true);
+    const { answers, ignored } = noteLinesFor(parsed, asked.map((note) => note.number));
     const worktree = worktreeOf(ctx);
     let tree = reviewed;
     let plan = false;
@@ -2216,7 +2218,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const model = agent !== undefined && "model" in agent ? agent.model : "unknown";
-    deps.log?.(`item ${item.id}: note lines of step ${step.id} (${model}): ${answers.length} of ${given.length} notes answered${ignored > 0 ? `, ${ignored} lines named no note` : ""}`);
+    deps.log?.(`item ${item.id}: note lines of step ${step.id} (${model}): ${answers.length} of ${asked.length} notes answered${ignored > 0 ? `, ${ignored} lines named no note` : ""}`);
     if (worktree === undefined || tree === undefined) return answers.map((answer) => (answer.where === undefined ? answer : { ...answer, place: "not_found" as const }));
     return placeNotes(git, worktree.path, worktree.baseCommit, tree, answers, plan);
   };

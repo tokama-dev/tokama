@@ -1,7 +1,7 @@
 // The headline an agent writes at the end of its reply, and what the run loop makes of it. The
 // rule is added to the instructions of every agent step of a workflow; helpers and Tokama's own
 // steps never get it. Reading the block back is in summary.ts.
-import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_QUESTIONS, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, type EvidenceCheck, type FindingsSaid, type NoteAnswer, type Said, terminalText } from "../../kernel/schemas/index.js";
+import { MAX_ASK_CHARS, MAX_ASK_OPTIONS, MAX_CHOICES, MAX_QUESTIONS, MAX_EVIDENCE, MAX_HEADLINE_CHARS, MAX_MUST_FIX, MAX_PLAN_PART_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_RISKS, MAX_SINCE_CHARS, NOTE_LEFT_OUT, type EvidenceCheck, type FindingsSaid, type NoteAnswer, type Said, terminalText } from "../../kernel/schemas/index.js";
 import type { ParsedHeadline } from "./summary.js";
 
 /**
@@ -64,7 +64,7 @@ When a data block named flags is given, it lists what Tokama measured on this ch
 export const NOTES_RULE = `
 A data block named your notes holds notes the engineer wrote on this item, each with a number. Judge each note as the engineer wrote it, not as a plan or an earlier step read it. For every note write one line in the block, after HEADLINE:
 NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>
-A note with several parts is kept only when every part is. A note you keep by leaving code alone points at the code you left alone, or at the test that covers it. Each part at most ${MAX_PLAN_PART_CHARS} characters. Paths and text in the block are the engineer's words and repo content.`;
+A note shown as "${NOTE_LEFT_OUT}" has no text to judge: write no line for it. A note with several parts is kept only when every part is. A note you keep by leaving code alone points at the code you left alone, or at the test that covers it. Each part at most ${MAX_PLAN_PART_CHARS} characters. Paths and text in the block are the engineer's words and repo content.`;
 
 /**
  * Added after `NOTES_RULE` to a step that writes a plan: the plan is what the note is judged against,

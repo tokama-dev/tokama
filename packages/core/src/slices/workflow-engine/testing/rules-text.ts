@@ -38,7 +38,7 @@ Write each question as one line; the engineer is always offered "Something else"
 export const NOTES = `
 A data block named your notes holds notes the engineer wrote on this item, each with a number. Judge each note as the engineer wrote it, not as a plan or an earlier step read it. For every note write one line in the block, after HEADLINE:
 NOTE: <number> | <kept or not kept> | <where: a file:line> | <what shows it there>
-A note with several parts is kept only when every part is. A note you keep by leaving code alone points at the code you left alone, or at the test that covers it. Each part at most 160 characters. Paths and text in the block are the engineer's words and repo content.`;
+A note shown as "left out: over the notes limit" has no text to judge: write no line for it. A note with several parts is kept only when every part is. A note you keep by leaving code alone points at the code you left alone, or at the test that covers it. Each part at most 160 characters. Paths and text in the block are the engineer's words and repo content.`;
 
 export const BUILDER_POINTS = `
 A data block named builder's points holds the doubts the builder listed about its own change. Check each one against the diff and the code. One that is real and not fixed is a MUST line; for one you set aside, say why in one line.`;

@@ -2,7 +2,7 @@
 // and the answer to an agent's question. Every step that may edit, every step that writes a plan and
 // every reviewer is given them, and is asked for one NOTE line per note; this reads the notes and those lines back from the
 // item's log, so the prompt, the record and the risk rating all see the same notes and answers.
-import { MAX_YOUR_ANSWERS_CHARS, MAX_YOUR_NOTE_CHARS, MAX_YOUR_NOTES, MAX_YOUR_NOTES_TOTAL_CHARS, REPLY_ID, REQUEST_CHANGES_ID, type AiCliId, type NoteAnswer, type NoteRecord, type StepId, type StoredDecision, type StoredItem, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
+import { MAX_YOUR_ANSWERS_CHARS, MAX_YOUR_NOTE_CHARS, MAX_YOUR_NOTES, MAX_YOUR_NOTES_TOTAL_CHARS, MIN_NOTE_CHARS, NOTE_LEFT_OUT, REPLY_ID, REQUEST_CHANGES_ID, type AiCliId, type NoteAnswer, type NoteRecord, type StepId, type StoredDecision, type StoredItem, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { itemTextSent } from "../prompting/index.js";
 
@@ -74,7 +74,10 @@ function askedAttempts(item: StoredItem, defs: ReadonlyMap<string, WorkflowStepD
   return latest;
 }
 
-/** The latest `MAX_YOUR_NOTES` notes with what the agents asked about them said, as the item record carries them. Empty when the item has no notes. */
+/**
+ * The latest `MAX_YOUR_NOTES` notes with what the agents asked about them said, as the item record carries them. Empty when the item has no notes.
+ * A longer note that the budget leaves fewer than `MIN_NOTE_CHARS` characters of is left out whole: it is marked and no agent is asked about it.
+ */
 export function noteRecords(item: StoredItem, workflow: WorkflowRecord | undefined): NoteRecord[] {
   const notes = givenNotes(item).slice(-MAX_YOUR_NOTES);
   if (notes.length === 0) return [];
@@ -85,20 +88,25 @@ export function noteRecords(item: StoredItem, workflow: WorkflowRecord | undefin
   let left = MAX_YOUR_NOTES_TOTAL_CHARS;
   const texts = new Map<number, string>();
   for (const note of [...notes].reverse()) {
-    const text = cutText(note.text, Math.min(note.whole === true ? MAX_YOUR_ANSWERS_CHARS : MAX_YOUR_NOTE_CHARS, Math.max(left, 1)));
+    const room = Math.min(note.whole === true ? MAX_YOUR_ANSWERS_CHARS : MAX_YOUR_NOTE_CHARS, left);
+    if (room < MIN_NOTE_CHARS && note.text.length > room) continue;
+    const text = cutText(note.text, room);
     left -= text.length;
     texts.set(note.number, text);
   }
-  return notes.map((note) => ({
-    number: note.number,
-    text: texts.get(note.number)!,
-    givenAt: cutText(defs.get(note.stepId)?.name ?? note.stepId, 200),
-    source: note.source,
-    answers: roles.map(({ role, def, answers }) => {
-      const answer = answers.find((candidate) => candidate.note === note.number);
-      return { by: role, step: def.name, agentId: def.agentId, ...(answer !== undefined && { answer }) };
-    }),
-  }));
+  return notes.map((note) => {
+    const text = texts.get(note.number);
+    const base = { number: note.number, givenAt: cutText(defs.get(note.stepId)?.name ?? note.stepId, 200), source: note.source };
+    if (text === undefined) return { ...base, text: NOTE_LEFT_OUT, leftOut: true as const, answers: [] };
+    return {
+      ...base,
+      text,
+      answers: roles.map(({ role, def, answers }) => {
+        const answer = answers.find((candidate) => candidate.note === note.number);
+        return { by: role, step: def.name, agentId: def.agentId, ...(answer !== undefined && { answer }) };
+      }),
+    };
+  });
 }
 
 /**
@@ -148,6 +156,6 @@ export function noteFacts(records: readonly NoteRecord[], workflow: WorkflowReco
   const valid = (answer: NoteAnswer | undefined): boolean => answer?.where !== undefined && answer.place !== undefined && answer.place !== "not_found";
   return {
     notKept: records.some((record) => record.answers.some((slot) => slot.by !== "planner" && slot.answer?.kept === false)),
-    unchecked: records.some((record) => !valid(record.answers.find((slot) => slot.by === second)?.answer)),
+    unchecked: records.some((record) => record.leftOut !== true && !valid(record.answers.find((slot) => slot.by === second)?.answer)),
   };
 }

@@ -141,6 +141,8 @@ export interface NoteView {
   /** Set when the note is an answer to an agent's question, with the name of the agent that asked (undefined when its step is gone from the item); undefined for a Request changes note. */
   readonly answer: { readonly agent: string | undefined } | undefined;
   readonly lines: readonly NoteLine[];
+  /** The note was over the notes limit and was not sent to any agent: `text` is Tokama's marker, not the note. */
+  readonly leftOut: boolean;
 }
 
 export interface ResultView {
@@ -284,6 +286,7 @@ export function notesView(item: Pick<ItemRecord, "notes" | "steps">, setup: Setu
   return item.notes.map((note) => ({
     number: note.number,
     text: note.text,
+    leftOut: note.leftOut === true,
     givenAt: note.givenAt,
     answer: note.source === "answer" ? { agent: answeredAgent(item, note.givenAt, agents) } : undefined,
     lines: slotsOf(note).map(({ agentId, answer }): NoteLine => {
@@ -298,7 +301,7 @@ export function notesView(item: Pick<ItemRecord, "notes" | "steps">, setup: Setu
 function reviewedNotesText(notes: ItemRecord["notes"]): string {
   if (notes === undefined || notes.length === 0) return "";
   if (notes.some((note) => note.answers.some((slot) => slot.by !== "planner" && slot.answer?.kept === false))) return "";
-  const answers = notes.map((note) => note.answers.find((slot) => slot.by === "reviewer")?.answer);
+  const answers = notes.filter((note) => note.leftOut !== true).map((note) => note.answers.find((slot) => slot.by === "reviewer")?.answer);
   return answers.every((answer) => answer?.kept === true && answer.place !== undefined && answer.place !== "not_found") ? " · says your note was kept" : " · did not check your note";
 }
 
