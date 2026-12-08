@@ -119,6 +119,10 @@ const PROBE_MAX_AGE_MS = 60_000;
 const PROBE_FILE_MAX_BYTES = 256 * 1024;
 /** Repos whose probe result is kept per `createGit` instance. */
 const PROBE_CACHE_SIZE = 64;
+/** A full SHA-1 or SHA-256 object id followed by `^{tree}`. */
+const FULL_ID_TREE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\^\{tree\}$/;
+/** `<commit>^{tree}` answers kept per `createGit` instance. */
+const OBJECT_CACHE_SIZE = 256;
 
 export type GitErrorReason =
   /** git did not start (not installed, bad cwd). */
@@ -795,6 +799,8 @@ export function createGit(options: GitOptions): Git {
    */
   const leaveGitlinks = (paths: readonly string[]) => ["--", ".", ...paths.map((path) => `:(exclude,literal)${path}`)];
 
+  /** Per repo folder and `<full commit id>^{tree}`: the tree id git found. */
+  const treeIds = new Map<string, string>();
   /** The records of one config file, as `configList` returns them. Outside any repo: only the named file is read. */
   const configRecords = (file: string): Promise<GitResult<string[]>> =>
     map(raw(tmpdir(), ["config", "--file", file, "--list", "-z"]), (out) => out.split("\0").filter((record) => record !== ""));
@@ -1118,7 +1124,19 @@ export function createGit(options: GitOptions): Git {
     },
     async revParse(repo, rev) {
       const args = ["rev-parse", "--verify", rev];
-      return refuseOption(args, rev) ?? map(git(repo, args), trimmed);
+      const refused = refuseOption(args, rev);
+      if (refused !== undefined) return refused;
+      // `<full commit id>^{tree}` is asked at many places of an attempt and its answer cannot change: the id is a hash of the commit, tree included.
+      // Only a found tree is kept; a name (`HEAD`, a branch) moves and is always asked.
+      const key = FULL_ID_TREE.test(rev) ? `${repo}\0${rev}` : undefined;
+      const known = key === undefined ? undefined : treeIds.get(key);
+      if (known !== undefined) return ok(known);
+      const found = await map(git(repo, args), trimmed);
+      if (key !== undefined && found.ok) {
+        treeIds.set(key, found.value);
+        if (treeIds.size > OBJECT_CACHE_SIZE) treeIds.delete(treeIds.keys().next().value!);
+      }
+      return found;
     },
     async worktreeAdd(repo, path, branch, startPoint) {
       const args = ["worktree", "add", "-q", "--no-checkout", "-b", branch, "--", path, startPoint];

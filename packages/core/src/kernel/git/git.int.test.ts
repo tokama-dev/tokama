@@ -651,6 +651,40 @@ describe("API on a real repo", () => {
     expect(await plain(repo, "log", "-1", "--format=%s")).toBe("--message that looks like an option\n");
   });
 
+  /** A `Git` on a runner that records the git commands it starts (the config probe left out). */
+  function countingGit(): { git: Git; started: string[] } {
+    const started: string[] = [];
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    const runner: ProcessRunner = {
+      run: (request) => {
+        const words = request.command.argv.slice(1).join(" ");
+        if (!words.includes("--get-regexp")) started.push(words);
+        return real.run(request);
+      },
+    };
+    return { git: createGit({ runner }), started };
+  }
+
+  it("revParse asks git once for `<full commit id>^{tree}` and every time for a name or an id that is not found", SLOW, async () => {
+    const { git: counted, started } = countingGit();
+    const head = (await plain(repo, "rev-parse", "HEAD")).trim();
+    const tree = (await plain(repo, "rev-parse", "HEAD^{tree}")).trim();
+    for (let i = 0; i < 3; i++) expect(value(await counted.revParse(repo, `${head}^{tree}`))).toBe(tree);
+    expect(started).toHaveLength(1);
+    for (let i = 0; i < 2; i++) expect(value(await counted.revParse(repo, "HEAD^{tree}"))).toBe(tree);
+    expect(started).toHaveLength(3);
+    // A commit that is not in the repo is an error each time, and a later success is not blocked by it.
+    const missing = `${"0".repeat(39)}1^{tree}`;
+    for (let i = 0; i < 2; i++) expect((await counted.revParse(repo, missing)).ok).toBe(false);
+    expect(started).toHaveLength(5);
+    // The answer is kept per folder: a worktree on the same commit asks once for itself.
+    const other = join(root, "wt-tree");
+    value(await counted.worktreeAdd(repo, other, "item-tree", head));
+    started.length = 0;
+    for (let i = 0; i < 2; i++) expect(value(await counted.revParse(other, `${head}^{tree}`))).toBe(tree);
+    expect(started).toHaveLength(1);
+  });
+
   it("restoreTree removes added files, brings edited and deleted ones back, and leaves ignored files and the repo's index alone", SLOW, async () => {
     write(join(repo, ".gitignore"), "ignored.txt\ncache/\n");
     write(join(repo, "keep.txt"), "keep\n");
