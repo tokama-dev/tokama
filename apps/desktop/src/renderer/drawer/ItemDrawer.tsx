@@ -25,7 +25,7 @@ import { ChecksTab } from "./ChecksTab.js";
 import { attemptLine, hasEnded, KIND, launchOf, outcomeLine, PRIVACY, stepAgent, stepPosition, workflowOf, whereLine } from "./describe.js";
 import { rowLine, rowMark, timeOf } from "../model.js";
 import { cardOffersStop, inTextField } from "./DecisionChoices.js";
-import { questionKey, waitingPlan } from "./answer-view.js";
+import { leftOutQuestions, questionKey, waitingPlan } from "./answer-view.js";
 import { After, NeedsYou } from "./DecisionCard.js";
 import { type PlanChanges, PlanChangesContext, usePlanChanges } from "./plan-changes.js";
 import { QuestionWizard } from "./QuestionWizard.js";
@@ -658,6 +658,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           change={item.change}
           mode={item.decision.kind === "agent_question" ? "reply" : item.decision.hasDiff === true ? "doubts" : "plan"}
           busy={busy}
+          leftOut={leftOutQuestions(item)}
           onBuild={(note) => resolve(item.decision!, "approve", note)}
           onSendBack={(note) => resolve(item.decision!, "request_changes", note)}
           onReply={(text) => resolve(item.decision!, "reply", text)}
