@@ -1767,6 +1767,28 @@ describe("the config probe cache", () => {
     );
   });
 
+  it.each([["Café (NFC)", "Café"], ["Café (NFD)", "Café"], ["a folder with a space", "my projects"], ["项目", "项目"]])("a worktree of a repo below %s is cached", SLOW, async (_name, folder) => {
+    const parent = join(root, folder);
+    mkdirSync(parent);
+    const main = join(parent, "orders-api");
+    mkdirSync(main);
+    await plain(main, "init", "-q", "-b", "main");
+    write(join(main, "a.txt"), "one\n");
+    await plain(main, "add", "-A");
+    await plain(main, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "seed");
+    const wt = join(parent, "wt");
+    await plain(main, "worktree", "add", "-q", "-b", "item", wt);
+    // The pointer names the repo's own path, non-ASCII or with a space, and git opens its admin dir.
+    expect(readFileSync(join(wt, ".git"), "utf8")).toContain(folder);
+    const probe = counting();
+    for (const dir of [main, wt]) {
+      const before = probe.probes();
+      value(await probe.git.status(dir));
+      value(await probe.git.status(dir));
+      expect(probe.probes() - before, `status in ${dir} probes once`).toBe(1);
+    }
+  });
+
   it("a repo whose config has an include.path probes every call, and an edit to the included file is caught", SLOW, async () => {
     const extra = join(repo, ".git", "extra.config");
     write(extra, "[core]\n\tabbrev = 7\n");

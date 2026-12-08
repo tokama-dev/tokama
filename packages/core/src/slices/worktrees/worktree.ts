@@ -6,7 +6,7 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, realpath } from "node:fs/promises";
 import { dirname, join, posix, sep } from "node:path";
-import { GITDIR_PREFIX, gitFileTarget, realGitPath, type Git, type GitError, type WorktreeEntry } from "../../kernel/git/index.js";
+import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath, type Git, type GitError, type WorktreeEntry } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
 import { hasCode } from "../../kernel/errno/index.js";
@@ -101,7 +101,7 @@ export async function pointsHome(git: Git, repoPath: string, worktreePath: strin
     const dotGit = join(worktreePath, ".git");
     if (!(await lstat(dotGit)).isFile()) return false;
     // The bytes must be UTF-8 and the name plain, or the folder git opens could differ from this text.
-    const named = gitFileTarget(new TextDecoder("utf-8", { fatal: true }).decode(await readFile(dotGit)), GITDIR_PREFIX);
+    const named = gitFileTarget(decodeUtf8(await readFile(dotGit)) ?? "", GITDIR_PREFIX);
     if (named === undefined) return false;
     const admin = await realGitPath(worktreePath, named);
     if (admin === undefined) return false;

@@ -8,14 +8,29 @@ export const GITDIR_PREFIX = "gitdir: ";
  * The folder a `.git` pointer file or a `commondir` file names, read as git reads it: the text
  * must start with `prefix` (use GITDIR_PREFIX for a pointer, "" for `commondir`), and only a
  * trailing run of CR and LF is removed (git keeps a trailing space or tab as part of the name).
- * `undefined` unless the folder is plain: printable ASCII, no space or control character at either
- * end, not empty. For anything else the file system and a text parse could name different folders,
- * so a caller that needs to know the folder git uses must not trust its own reading.
+ * `undefined` unless the folder is plain: not empty, no control character anywhere, no space at
+ * either end. Valid non-ASCII text is plain (`decodeUtf8` has refused text that is not UTF-8
+ * before this runs, so the string holds the bytes git hands to the file system). For anything else
+ * the file system and a text parse could name different folders, so a caller that needs to know
+ * the folder git uses must not trust its own reading.
  */
 export function gitFileTarget(text: string, prefix: string): string | undefined {
   if (!text.startsWith(prefix)) return undefined;
   const target = text.slice(prefix.length).replace(/[\r\n]+$/, "");
-  return /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(target) ? target : undefined;
+  return /^[^\p{Cc} ](?:[^\p{Cc}]*[^\p{Cc} ])?$/u.test(target) ? target : undefined;
+}
+
+/**
+ * The text of a file git reads as UTF-8, exact: `undefined` when the bytes are not valid UTF-8.
+ * A byte order mark stays in the text (git does not skip it), so a pointer that starts with one
+ * does not match its prefix.
+ */
+export function decodeUtf8(bytes: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
