@@ -2,6 +2,8 @@
 // and the answer to an agent's question. Every step that may edit, every step that writes a plan and
 // every reviewer is given them, and is asked for one NOTE line per note; this reads the notes and those lines back from the
 // item's log, so the prompt, the record and the risk rating all see the same notes and answers.
+// The notes share one budget, newest first. A note the budget leaves fewer than MIN_NOTE_CHARS characters of
+// is left out whole (marked, no NOTE line asked), never cut to a few characters.
 import { MAX_YOUR_ANSWERS_CHARS, MAX_YOUR_NOTE_CHARS, MAX_YOUR_NOTES, MAX_YOUR_NOTES_TOTAL_CHARS, MIN_NOTE_CHARS, NOTE_LEFT_OUT, REPLY_ID, REQUEST_CHANGES_ID, type AiCliId, type NoteAnswer, type NoteRecord, type StepId, type StoredDecision, type StoredItem, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { itemTextSent } from "../prompting/index.js";

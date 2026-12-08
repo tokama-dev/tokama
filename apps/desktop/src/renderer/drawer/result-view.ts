@@ -297,12 +297,16 @@ export function notesView(item: Pick<ItemRecord, "notes" | "steps">, setup: Setu
   }));
 }
 
-/** What the Reviewed row adds for an item with notes: the Reviewer said they were kept, or did not check them; nothing when any agent said one was not kept (the Risk row says it). */
+/** What the Reviewed row adds for an item with notes: the Reviewer said they were kept, or did not check them; nothing more when any agent said one was not kept (the Risk row says it). A note that was left out is counted as not sent. */
 function reviewedNotesText(notes: ItemRecord["notes"]): string {
   if (notes === undefined || notes.length === 0) return "";
-  if (notes.some((note) => note.answers.some((slot) => slot.by !== "planner" && slot.answer?.kept === false))) return "";
+  const notKept = notes.some((note) => note.answers.some((slot) => slot.by !== "planner" && slot.answer?.kept === false));
+  // A note that was left out went to no agent: the row says so, so "kept" is not read as covering it.
+  const notSent = notes.filter((note) => note.leftOut === true).length;
+  const sent = notSent === 0 ? "" : ` · ${notSent} ${notSent === 1 ? "note was" : "notes were"} not sent`;
   const answers = notes.filter((note) => note.leftOut !== true).map((note) => note.answers.find((slot) => slot.by === "reviewer")?.answer);
-  return answers.every((answer) => answer?.kept === true && answer.place !== undefined && answer.place !== "not_found") ? " · says your note was kept" : " · did not check your note";
+  if (notKept) return sent;
+  return (answers.every((answer) => answer?.kept === true && answer.place !== undefined && answer.place !== "not_found") ? " · says your note was kept" : " · did not check your note") + sent;
 }
 
 export function reviewedRow(item: ItemRecord, setup: Setup | undefined, described: boolean): ResultRow | undefined {

@@ -5,7 +5,7 @@
 // agent text are rendered as React text only.
 import { useState } from "react";
 import { Button } from "../ui/Button.js";
-import type { NoteLine, NoteView } from "./result-view.js";
+import { MARKS, type NoteLine, type NoteView } from "./result-view.js";
 
 const TEXT = {
   label: "Your notes",
@@ -13,7 +13,7 @@ const TEXT = {
   answered: (agent: string | undefined, givenAt: string) => `You answered${agent === undefined ? "" : ` the ${agent}`} · at ${givenAt}`,
   says: (agent: string) => `${agent} says`,
   tokama: (place: string) => `Tokama: ${place}`,
-  showAll:"Show the whole note",
+  showAll: "Show the whole note",
   showLess: "Show less",
 } as const;
 
@@ -62,7 +62,16 @@ export function NotesBlock({ notes }: { readonly notes: readonly NoteView[] }) {
         {notes.map((note) => (
           <li key={note.number} className="rc-note">
             <span className="rc-note-given">{note.answer === undefined ? TEXT.wrote(note.givenAt) : TEXT.answered(note.answer.agent, note.givenAt)}</span>
-            {note.leftOut ? <span className="rc-note-given">{note.text}</span> : <NoteText text={note.text} number={note.number} />}
+            {note.leftOut ? (
+              <p className="rc-note-given">
+                <span className="rc-mark" aria-hidden="true">
+                  {MARKS.warn.symbol}
+                </span>{" "}
+                {note.text}
+              </p>
+            ) : (
+              <NoteText text={note.text} number={note.number} />
+            )}
             {note.lines.map((line, index) => (
               <Line key={index} line={line} />
             ))}

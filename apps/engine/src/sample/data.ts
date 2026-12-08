@@ -863,7 +863,7 @@ function notedItem(
   n: number,
   id: string,
   minutesAgo: number,
-  fields: { title: string; text: string; note: string; builder: SampleNoteAnswer; reviewer: SampleNoteAnswer; headline: string; change: object; risk: object },
+  fields: { title: string; text: string; note: string; builder: SampleNoteAnswer; reviewer: SampleNoteAnswer; headline: string; change: object; risk: object; leftOutNote?: true },
 ): RawItem {
   const commit = `${n}${"c4e7a9b1d2f3a5b6c7d8e9f0a1b2c3d4e5f6a7b"}`.slice(0, 40);
   const said = (headline: string, extra: Record<string, unknown> = {}) => ({ source: "headline", headline, points: [], morePoints: 0, bodyBytes: 150, ...extra });
@@ -899,6 +899,8 @@ function notedItem(
             { by: "reviewer", step: "Review", agentId: "reviewer", answer: fields.reviewer },
           ],
         },
+        // A later note the budget had no room for: shown as left out, sent to no agent.
+        ...(fields.leftOutNote === true ? [{ number: 2, text: "left out: over the notes limit", givenAt: "Build", source: "answer", leftOut: true, answers: [] }] : []),
       ],
       change: fields.change,
       risk: fields.risk,
@@ -933,6 +935,7 @@ function notedItems(now: number): RawItem[] {
       reviewer: { note: 1, kept: true, where: "src/receipt/total.ts:41", what: "only the total is changed", place: "in_change" },
       change: { files: 4, added: 34, removed: 8, touches: [{ kind: "tests_edited", files: 2 }], flags: [{ kind: "tests_edited", count: 2, paths: ["src/receipt/total.test.ts", "src/export/csv.test.ts"], more: 0 }] },
       risk: { level: "high", reasons: ["note_not_kept"] },
+      leftOutNote: true,
     }),
   ];
 }

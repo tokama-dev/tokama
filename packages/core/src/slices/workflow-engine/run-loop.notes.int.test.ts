@@ -230,7 +230,7 @@ describe("run loop: the engineer's notes", () => {
     const ASKING = "I cannot tell which parser.\nHEADLINE: Need an answer.\nASK: Which parser? | pick | lib | tools";
     const architect = fakeRuntime([says("Plan.\nHEADLINE: Plan one."), says("Plan.\nHEADLINE: Plan two.")]);
     const builder = fakeRuntime([says(ASKING), says(ASKING), edits(FIXED, built(...[1, 2, 3, 4].map((n) => `NOTE: ${n} | kept | app.txt:1 | ${BUILT}`)))]);
-    const reviewer = fakeRuntime([says(approves(...[2, 3, 4].map((n) => `NOTE: ${n} | kept | app.txt:1 | The fixed line is the only change.`)))]);
+    const reviewer = fakeRuntime([says(approves(...[1, 2, 3, 4].map((n) => `NOTE: ${n} | kept | app.txt:1 | The fixed line is the only change.`)))]);
     const loop = engine(builder, { agent: (_repo, agentId) => agents[agentId], runtime: (a) => (a.id === "reviewer" ? reviewer : a.id === "architect" ? architect : builder) });
     const id = await start(loop, PLAN_BUILD_REVIEW());
     const resolve = async (choice: string, note: string) => {
@@ -255,6 +255,9 @@ describe("run loop: the engineer's notes", () => {
     const records = noteRecords(item(id), workflowOf(id));
     expect(records.map((record) => [record.number, record.leftOut, record.text.length])).toEqual([[1, true, "left out: over the notes limit".length], [2, undefined, 2000], [3, undefined, 2000], [4, undefined, 2000]]);
     expect(records[0]?.answers).toEqual([]);
+    // Both agents wrote a NOTE line for the left-out note 1 anyway: it is read as no answer and stored on no attempt.
+    expect(said(id, "build")?.notes?.map((line) => line.note)).toEqual([2, 3, 4]);
+    expect(said(id, "review")?.notes?.map((line) => line.note)).toEqual([2, 3, 4]);
     expect(riskOf(id)?.reasons).not.toContain("note_unchecked");
   });
 
