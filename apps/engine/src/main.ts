@@ -11,14 +11,14 @@
 // The engine also stops itself when its executable, entry file, engine dir or home folder is gone
 // (the app was uninstalled or moved), checked every 20 s (TOKAMA_ENGINE_SELF_CHECK_MS, for tests).
 // `--sample` starts the fake engine mode with the sample data set (sample/sample.ts); it stores no
-// items, but repo, agent and connection changes still go to files in its home (`--home`, or TOKAMA_SAMPLE_HOME,
-// which a UI test sets to keep one home across restarts; otherwise its own temp folder).
+// items, but repo, agent and connection changes still go to home files (`--home`, or TOKAMA_SAMPLE_HOME when it
+// is an absolute path, which a UI test sets to keep one home across restarts; otherwise its own temp folder).
 // SIGINT and SIGTERM abort one root controller, which shuts the engine down gracefully;
 // a second signal ends the process at once (default handling).
 // Exit codes: 0 stopped (also when stopped while starting), 1 failed to start, 2 usage error, 3 an engine is already running.
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { parseArgs } from "node:util";
 import { stopEngine } from "@tokama/client";
 import { defaultEngineDir, diagnosticsDirOf, engineLockPath, isApproverPublicKey, markStoppedByApp, posixEngineProcesses, unmarkStoppedByApp } from "@tokama/core";
@@ -83,7 +83,9 @@ async function main(): Promise<number> {
     sample = values.sample ?? false;
     stopping = values.stop ?? false;
     if (stopping && sample) throw new Error("--stop does not go with --sample");
-    const sampleHome = sample ? process.env["TOKAMA_SAMPLE_HOME"] : undefined;
+    // Only an absolute path: a relative one would depend on the folder the engine starts in.
+    const fromEnv = sample ? process.env["TOKAMA_SAMPLE_HOME"] : undefined;
+    const sampleHome = fromEnv !== undefined && isAbsolute(fromEnv) ? fromEnv : undefined;
     if (values.home !== undefined) home = values.home;
     else if (sampleHome !== undefined) home = sampleHome;
     else if (sample) home = ownedHome = mkdtempSync(join(tmpdir(), "tokama-sample-home-"));
@@ -93,8 +95,14 @@ async function main(): Promise<number> {
     return 2;
   }
   if (stopping) return stop(dir, home);
+  // A temp home that cannot be removed is logged; it must not change the exit code.
   const removeOwnedHome = () => {
-    if (ownedHome !== undefined) rmSync(ownedHome, { recursive: true, force: true });
+    if (ownedHome === undefined) return;
+    try {
+      rmSync(ownedHome, { recursive: true, force: true });
+    } catch (error) {
+      log(`cannot remove the sample home ${ownedHome}: ${String(error)}`);
+    }
   };
 
   const root = new AbortController();
@@ -118,16 +126,18 @@ async function main(): Promise<number> {
   // The interval has a floor, so a stray value cannot make the engine stat files in a tight loop.
   const intervalMs = Number.parseInt(process.env["TOKAMA_ENGINE_SELF_CHECK_MS"] ?? "", 10);
   const selfCheck = { paths: selfCheckPaths({ execPath: process.execPath, entry: process.argv[1], dir, home, sample }), ...(intervalMs > 0 && { intervalMs: Math.max(50, intervalMs) }) };
-  const started = await startEngine({ dir, home, signal: root.signal, log, sample, selfCheck, sampleHistory: history, sampleHistoryOnly: historyOnly, ...(approver !== undefined && { approver }), ...(missingCli !== undefined && { sampleMissingCli: missingCli }), ...(sampleTickMs !== undefined && { sampleTickMs }), ...(checksMaxAgeMs !== undefined && { checksMaxAgeMs }), engineVersion: engineVersion(), codeRoots, onDiagnostics: (opened) => (diagnostics = opened), ...(logsRoot !== undefined && { claudeLogs: logsRoot }) });
-  if (!started.ok) {
-    log(started.error.message);
+  try {
+    const started = await startEngine({ dir, home, signal: root.signal, log, sample, selfCheck, sampleHistory: history, sampleHistoryOnly: historyOnly, ...(approver !== undefined && { approver }), ...(missingCli !== undefined && { sampleMissingCli: missingCli }), ...(sampleTickMs !== undefined && { sampleTickMs }), ...(checksMaxAgeMs !== undefined && { checksMaxAgeMs }), engineVersion: engineVersion(), codeRoots, onDiagnostics: (opened) => (diagnostics = opened), ...(logsRoot !== undefined && { claudeLogs: logsRoot }) });
+    if (!started.ok) {
+      log(started.error.message);
+      if (started.error.code === "stopped") return 0;
+      return started.error.code === "already_running" ? 3 : 1;
+    }
+    await started.value.closed;
+    return 0;
+  } finally {
     removeOwnedHome();
-    if (started.error.code === "stopped") return 0;
-    return started.error.code === "already_running" ? 3 : 1;
   }
-  await started.value.closed;
-  removeOwnedHome();
-  return 0;
 }
 
 process.exitCode = await main();
