@@ -62,6 +62,9 @@ const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const TREE_MODE = "040000";
 const SUBMODULE_MODE = "160000";
 
+/** A hash of the blob `id` names (SHA-1 or SHA-256 by the id's length), started with the object header for a content of `size` bytes: update it with the content. */
+export const blobHasher = (id: string, size: number): Hash => createHash(id.length === 64 ? "sha256" : "sha1").update(`blob ${size}\0`);
+
 /** Output that is not what `cat-file --batch` writes for these requests. */
 export class BatchOutputError extends Error {}
 

@@ -34,6 +34,7 @@ export {
   type TreeChange,
   type WorktreeEntry,
 } from "./git.js";
+export { blobHasher } from "./objects.js";
 export type { ForgedObject, ObjectKind } from "./objects.js";
 export { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-file.js";
 export { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage } from "./identity.js";

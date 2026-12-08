@@ -204,6 +204,11 @@ describe("finishView: how the item ended", () => {
     expect([view.mark.symbol, view.mark.word, view.title, flat(view.detail), view.removable]).toEqual(["✓", "merged", "Merged into main · abc1234 · 14:58", "Worktree and branch removed", false]);
   });
 
+  it("a merge with a warning shows it next to the removed worktree", () => {
+    const view = ended(finishView(withFinish({ merged: { baseBranch: "main", commit: "a".repeat(40) }, worktreeRemoved: true, detail: "Merged, but your checkout has other content than the merge in notes.txt." }), setup));
+    expect(flat(view.detail)).toBe("Worktree and branch removed · Merged, but your checkout has other content than the merge in notes.txt.");
+  });
+
   it("a merge that kept the worktree says why and offers Remove worktree", () => {
     const view = ended(finishView(withFinish({ merged: { baseBranch: "main", commit: "a".repeat(40) }, detail: "The worktree was kept: it has files that are not in the commit." }), setup));
     expect([flat(view.detail), view.removable]).toEqual(["The worktree was kept: it has files that are not in the commit.", true]);

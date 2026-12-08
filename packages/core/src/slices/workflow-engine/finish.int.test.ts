@@ -792,6 +792,66 @@ describe("Merge: objects that do not match their ids", () => {
     });
   }
 
+  it("warns, and keeps the merge done, when the checkout file was written from a forged blob after a fast-forward", SLOW, async () => {
+    const item = await doneItem();
+    forge(await plain(repo.path, "rev-parse", `${commitOf(item)}:greeting.txt`), "forged\n");
+    const done = await run(item, "merge");
+    expect(done.finish).toMatchObject({ merged: { commit: commitOf(item) }, worktreeRemoved: true });
+    expect(done.finish?.failed).toBeUndefined();
+    expect(done.finish?.detail).toMatch(/^Merged, but your checkout has other content than the merge in greeting\.txt\. Run git fsck in the repo to list the objects that do not match their ids; Tokama does not repair them\.$/);
+    expect(readFileSync(join(repo.path, "greeting.txt"), "utf8")).toBe("forged\n");
+    expect(existsSync(wtPath(item))).toBe(false);
+  });
+
+  it("gives no warning when the checkout holds what the merge wrote", SLOW, async () => {
+    const item = await doneItem();
+    expect((await run(item, "merge")).finish?.detail).toBeUndefined();
+    const moved = await doneItem({ "notes.txt": "two\n" });
+    writeFileSync(join(repo.path, "other.txt"), "other\n");
+    await plain(repo.path, "add", "other.txt");
+    await plain(repo.path, "commit", "-q", "-m", "other on main");
+    expect((await run(moved, "merge")).finish?.detail).toBeUndefined();
+  });
+
+  it("does not delete the item's branch when only a forged ancestor says its commit is in the base branch", SLOW, async () => {
+    const older = await plain(repo.path, "rev-parse", "main");
+    writeFileSync(join(repo.path, "pre.txt"), "pre\n");
+    await plain(repo.path, "add", "pre.txt");
+    await plain(repo.path, "commit", "-q", "-m", "pre");
+    const item = await doneItem();
+    const main = await plain(repo.path, "rev-parse", "main");
+    // The commit before the base branch's last one is stored again with the item's commit as a parent, and far-future dates so a walk by date reaches it first.
+    // (git itself checks the commit a branch points at, so the forged one is an ancestor.)
+    const real = await plain(repo.path, "cat-file", "commit", older);
+    const forged = real.replace(/^(tree .*\n)/, `$1parent ${commitOf(item)}\n`).replace(/> \d+ ([+-]\d{4})/g, "> 4102444800 $1");
+    forge(older, `${forged}\n`, "commit");
+    expect((await tryGit(repo.path, "merge-base", "--is-ancestor", commitOf(item), main)).code).toBe(0);
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(/^Tokama could not confirm that the item's changes are in \w{7} \(they differ from the base tip\)\. Nothing was merged or removed\./);
+    expect(done.finish?.merged).toBeUndefined();
+    expect(existsSync(wtPath(item))).toBe(true);
+    expect(await branchExists(item.worktrees[0]!.branch)).toBe(true);
+  });
+
+  it("still cleans up a commit that was merged by hand and has commits on top, and keeps a branch whose changes were changed since", SLOW, async () => {
+    const item = await doneItem({ "greeting.txt": "hello world\n" });
+    await plain(repo.path, "merge", "-q", "--no-ff", "-m", "by hand", commitOf(item));
+    writeFileSync(join(repo.path, "later.txt"), "later\n");
+    await plain(repo.path, "add", "later.txt");
+    await plain(repo.path, "commit", "-q", "-m", "later");
+    const done = await run(item, "merge");
+    expect(done.finish).toMatchObject({ merged: { baseBranch: "main" }, worktreeRemoved: true });
+    expect(await branchExists(item.worktrees[0]!.branch)).toBe(false);
+
+    const second = await doneItem({ "greeting.txt": "hello again\n" });
+    await plain(repo.path, "merge", "-q", "--no-ff", "-m", "by hand", commitOf(second));
+    writeFileSync(join(repo.path, "greeting.txt"), "hello again, edited\n");
+    await plain(repo.path, "commit", "-q", "-am", "edited after the merge");
+    const kept = await run(second, "merge");
+    expect(kept.finish?.failed?.detail).toMatch(/^Tokama could not confirm that the item's changes are in \w{7} \(.*\)\. Nothing was merged or removed\./);
+    expect(await branchExists(second.worktrees[0]!.branch)).toBe(true);
+  });
+
   it("refuses a merge of an item commit whose parent is not the commit the item started from", SLOW, async () => {
     const { item, seed, main } = await movedBase();
     // The recorded base is `seed`: the item's commit has another parent.

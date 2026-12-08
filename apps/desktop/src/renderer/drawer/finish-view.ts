@@ -246,7 +246,7 @@ export function finishView(
         kind: "ended",
         mark: markOf("done", "merged"),
         title: withTime(`Merged into ${finish.merged.baseBranch} · ${finish.merged.commit.slice(0, 7)}`, finish.at),
-        detail: [finish.worktreeRemoved ? "Worktree and branch removed" : (finish.detail ?? "The worktree is kept.")],
+        detail: [finish.worktreeRemoved ? `Worktree and branch removed${finish.detail === undefined ? "" : ` · ${finish.detail}`}` : (finish.detail ?? "The worktree is kept.")],
         removable,
         checkout: finish.worktreeRemoved ? "opens your checkout; the worktree is gone" : "opens your checkout",
         ...failed,

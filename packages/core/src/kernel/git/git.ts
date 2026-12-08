@@ -443,6 +443,11 @@ export interface Git {
    * remote); no other git call gets it.
    */
   push(repo: string, target: string, commit: string, branch: string, options?: { readonly sshAuthSock?: string }): Promise<GitResult<void>>;
+  /**
+   * `check-attr -z filter ident working-tree-encoding`: the listed paths that have any of the three set, so git writes them
+   * to the checkout with other bytes than the blob holds. Reads attribute files only; no filter runs.
+   */
+  convertedPaths(repo: string, paths: readonly string[]): Promise<GitResult<string[]>>;
   /** `diff --name-only -z --no-renames <from> <to>`: every path that differs between two commits. */
   diffNames(repo: string, from: string, to: string): Promise<GitResult<string[]>>;
   /** `rev-list --count <from>..<to>`: how many commits `to` has that `from` does not. */
@@ -1298,6 +1303,15 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
         if (!(out.error.reason === "failed" && out.error.exitCode === 1)) return out;
       }
       return ok([]);
+    },
+    async convertedPaths(repo, paths) {
+      if (paths.length === 0) return ok([]);
+      return map(git(repo, ["check-attr", "-z", "filter", "ident", "working-tree-encoding", "--", ...paths]), (out) => {
+        const fields = out.split("\0");
+        const found = new Set<string>();
+        for (let at = 0; at + 2 < fields.length; at += 3) if (fields[at + 2] !== "unspecified" && fields[at + 2] !== "unset") found.add(fields[at]!);
+        return [...found];
+      });
     },
     async diffNames(repo, from, to) {
       const args = ["diff", "--name-only", "-z", "--no-renames", ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
