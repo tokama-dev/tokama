@@ -1740,6 +1740,18 @@ describe("item drawer: the result card of an ended item", () => {
       }
     });
 
+    it("closes the reply box when the answer arrives on a card that never saw the item run", async () => {
+      const offered = { ...answer, outcome: { kind: "done", detail: "Findings delivered." }, followUpOffer: { session: "same" } } as ItemRecord;
+      const { bridge, push } = fakeBridge([offered]);
+      await renderDrawer(bridge, offered.id);
+      await click(button("Ask a follow-up…"));
+      expect($(".fe-reply")).not.toBeNull();
+      // The engine answers before the drawer drew the running item: the same card gets the follow-up and the offer again.
+      await push({ ...offered, followUps: [{ question: "Which release?", answer: "1.4.", session: "same", newEvidence: [], at: 1 }] } as unknown as ItemRecord);
+      expect($(".fe-reply")).toBeNull();
+      expect(button("Ask a follow-up…")).toBeDefined();
+    });
+
     it("counts the marks of the evidence beside its label, the lines a follow-up added included", async () => {
       const marked = {
         ...answer,
