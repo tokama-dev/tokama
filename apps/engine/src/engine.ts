@@ -87,6 +87,7 @@ import {
   type DecisionDiffResult,
   type ItemDiffResult,
   type StepOutputResult,
+  type ItemInputsResult,
   type AttemptChecksResult,
   type AttemptFileResult,
   type ReadCopyPathResult,
@@ -898,6 +899,9 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
       } else if (message.query.type === "step_output") {
         const output = await real.stepOutput(message.query.itemId, message.query.stepIndex, message.query.attempt);
         return output.ok ? { ok: true, data: output.value satisfies StepOutputResult } : { ok: false, error: output.error };
+      } else if (message.query.type === "item_inputs") {
+        const inputs = real.itemInputs(message.query.itemId);
+        return inputs.ok ? { ok: true, data: inputs.value satisfies ItemInputsResult } : { ok: false, error: inputs.error };
       } else if (message.query.type === "attempt_checks") {
         const { itemId, stepIndex, attempt } = message.query;
         const checks = await real.attemptChecks(itemId, stepIndex, attempt);
@@ -1004,6 +1008,11 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
         const output = sample?.stepOutput(query.itemId, query.stepIndex, query.attempt);
         if (output === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine serves no items" } };
         return output.ok ? { ok: true, data: output.value satisfies StepOutputResult } : { ok: false, error: output.error };
+      }
+      case "item_inputs": {
+        const inputs = sample?.itemInputs(query.itemId);
+        if (inputs === undefined) return { ok: false, error: { code: "not_implemented", message: "this engine serves no items" } };
+        return inputs.ok ? { ok: true, data: inputs.value satisfies ItemInputsResult } : { ok: false, error: inputs.error };
       }
       case "attempt_checks": {
         const checks = sample?.attemptChecks(query.itemId, query.stepIndex, query.attempt);

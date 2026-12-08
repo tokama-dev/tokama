@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { checkCommand, folderPath, MAX_CHECK_CHARS } from "./common.js";
 import { AgentIdSchema, AiCliIdSchema, CheckTrialIdSchema, ConnectionIdSchema, DecisionIdSchema, DiagnosticIdSchema, EpochMsSchema, HelperRunIdSchema, InputIdSchema, ItemIdSchema, RepoIdSchema, SupportIdSchema, WorkflowRefSchema } from "./ids.js";
-import { MAX_INPUTS, MAX_TEXT_BYTES } from "./workflow-inputs.js";
+import { MAX_INPUTS, MAX_TEXT_BYTES, StartInputsSchema } from "./workflow-inputs.js";
 import { CheckTrialSchema, HelperRunRequestSchema, HelperRunSchema, HelpersResultSchema, MAX_TRIAL_CHECKS } from "./helpers.js";
 import {
   DiagnosticReportSchema,
@@ -32,7 +32,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 77;
+export const API_VERSION = 78;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -419,6 +419,8 @@ export const QuerySchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("item_diff"), itemId: ItemIdSchema, flag: FlagKindSchema.optional() }),
   /** The final message the agent of a step's attempt wrote; `attempt` defaults to the step's latest. */
   z.strictObject({ type: z.literal("step_output"), itemId: ItemIdSchema, stepIndex: z.int().nonnegative().max(1000), attempt: z.int().min(1).max(10_000).optional() }),
+  /** The inputs the item was started with (see `start_item`): label, type and value of each one given, a long value cut. Not part of the item record, which travels in lists and updates. */
+  z.strictObject({ type: z.literal("item_inputs"), itemId: ItemIdSchema }),
   /** Each check command of a step's attempt, with the end of its saved output. */
   z.strictObject({ type: z.literal("attempt_checks"), ...attemptKey }),
   /** The agent's transcript of a step's attempt, its end, and the agent's final message. */
@@ -607,6 +609,7 @@ export const QueryResultSchemas = {
   decision_diff: ItemDiffSchema,
   item_diff: ItemChangeSchema,
   step_output: StepOutputSchema,
+  item_inputs: StartInputsSchema,
   attempt_checks: AttemptChecksSchema,
   attempt_log: AttemptLogSchema,
   attempt_lines: AttemptLinesSchema,
@@ -928,6 +931,7 @@ export type ActivityResult = QueryResult<"activity">;
 export type DecisionDiffResult = QueryResult<"decision_diff">;
 export type ItemDiffResult = QueryResult<"item_diff">;
 export type StepOutputResult = QueryResult<"step_output">;
+export type ItemInputsResult = QueryResult<"item_inputs">;
 export type AttemptChecksResult = QueryResult<"attempt_checks">;
 export type AttemptLogResult = QueryResult<"attempt_log">;
 export type AttemptFileResult = QueryResult<"attempt_file">;
