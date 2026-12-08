@@ -22,6 +22,10 @@ export const GIT_SAFE_CONFIG: readonly string[] = [
   "tag.gpgsign=false",
   "gc.auto=0",
   "maintenance.auto=false",
+  // `objects/info/commit-graph` is not checksummed on read: a forged one gives a commit another root tree or other parents.
+  "core.commitGraph=false",
+  // GIT_GRAFT_FILE (see GIT_ENV) makes git print a deprecation hint, which would hide a command's own error message.
+  "advice.graftFileDeprecated=false",
 ];
 
 /**
@@ -97,8 +101,21 @@ export const NO_LAZY_FETCH_GIT_VERSION = { major: 2, minor: 44 } as const;
  *
  * No optional locks: `status` polled while an agent works would otherwise refresh the index and
  * take its lock, and an agent's own git call could then fail on index.lock.
+ *
+ * No replace objects: an agent with a shell can add a ref under `refs/replace/` that makes git read
+ * a changed blob, tree or commit as other content. Every diff, staged tree, commit and restore
+ * would then show or write what the ref names, not the real object. The ref stays in the repo;
+ * git just never reads it.
+ *
+ * No grafts: `info/grafts` can give a commit other parents, and `GIT_NO_REPLACE_OBJECTS` does not switch it off.
  */
-export const GIT_ENV: Readonly<Record<string, string>> = { GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
+export const GIT_ENV: Readonly<Record<string, string>> = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_GRAFT_FILE: "/dev/null",
+};
 
 const FILTER_KEYS = ["clean", "smudge", "process"] as const;
 
@@ -926,8 +943,7 @@ export function createGit(options: GitOptions): Git {
       try {
         // No split index: with `core.splitIndex` and `index.skipHash` both set, git 2.54 loses every entry when it writes the new index a second time, and the tree comes out empty.
         // Set in the environment so all calls on the new index get it, `gitlinks` too.
-        // No replace refs: an agent can add one for the base commit, and the base tree is then the commit's own, as `revParse` of `<id>^{tree}` answers and the nested repos kept below assume.
-        const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.splitIndex", GIT_CONFIG_VALUE_0: "false", GIT_NO_REPLACE_OBJECTS: "1" };
+        const env = { GIT_INDEX_FILE: join(dir, "index"), GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.splitIndex", GIT_CONFIG_VALUE_0: "false" };
         // The folder is named on the command line and sparse checkout is off, as in `addAll`.
         const inTree = ["--work-tree", repo, "-c", "core.sparseCheckout=false"];
         const read = await git(repo, readArgs, env);
@@ -1148,8 +1164,7 @@ export function createGit(options: GitOptions): Git {
       const key = FULL_ID_TREE.test(rev) ? `${repo}\0${rev}` : undefined;
       const known = key === undefined ? undefined : treeIds.get(key);
       if (known !== undefined) return ok(known);
-      // Without replace refs (an agent can add one for the base commit): the tree is the commit's own, which is what is kept.
-      const found = await map(git(repo, args, key === undefined ? {} : { GIT_NO_REPLACE_OBJECTS: "1" }), trimmed);
+      const found = await map(git(repo, args), trimmed);
       if (key !== undefined && found.ok) {
         treeIds.set(key, found.value);
         if (treeIds.size > OBJECT_CACHE_SIZE) treeIds.delete(treeIds.keys().next().value!);
