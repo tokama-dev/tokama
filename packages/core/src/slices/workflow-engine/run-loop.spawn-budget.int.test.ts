@@ -10,8 +10,8 @@ import { edits, fakeRuntime } from "./testing/fake-runtime.js";
 
 useRunLoopFixture();
 
-/** The most git processes the canonical attempt may start: 107 are counted today (162 before the probe was cached), plus a margin of 5. */
-const GIT_SPAWN_BUDGET = 112;
+/** The most git processes the canonical attempt may start: 88 are counted today (162 before the probe was cached, 107 before the git calls were cut), plus a margin of 3. */
+const GIT_SPAWN_BUDGET = 91;
 
 describe("run loop: git spawns per attempt", () => {
   it("a canonical attempt starts no more git processes than the budget", SLOW, async () => {

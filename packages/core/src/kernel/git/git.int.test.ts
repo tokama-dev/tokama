@@ -9,8 +9,11 @@ import {
   GIT_SAFE_CONFIG,
   SNAPSHOT_LIMITS,
   createGit,
+  parseDiffRaw,
   parseGitVersion,
   parseNumstat,
+  parseNumstatRenames,
+  splitRawAndNumstat,
   parseStatus,
   parseWorktreeList,
   supportsNoLazyFetch,
@@ -651,6 +654,93 @@ describe("API on a real repo", () => {
     expect(await plain(repo, "log", "-1", "--format=%s")).toBe("--message that looks like an option\n");
   });
 
+  /** A `Git` on a runner that records the git commands it starts (the config probe left out). */
+  function countingGit(): { git: Git; started: string[] } {
+    const started: string[] = [];
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    const runner: ProcessRunner = {
+      run: (request) => {
+        const words = "argv" in request.command ? request.command.argv.slice(1).join(" ") : "";
+        if (!words.includes("--get-regexp")) started.push(words);
+        return real.run(request);
+      },
+    };
+    return { git: createGit({ runner }), started };
+  }
+
+  it("revParse asks git once for `<full commit id>^{tree}` and every time for a name or an id that is not found", SLOW, async () => {
+    const { git: counted, started } = countingGit();
+    const head = (await plain(repo, "rev-parse", "HEAD")).trim();
+    const tree = (await plain(repo, "rev-parse", "HEAD^{tree}")).trim();
+    for (let i = 0; i < 3; i++) expect(value(await counted.revParse(repo, `${head}^{tree}`))).toBe(tree);
+    expect(started).toHaveLength(1);
+    for (let i = 0; i < 2; i++) expect(value(await counted.revParse(repo, "HEAD^{tree}"))).toBe(tree);
+    expect(started).toHaveLength(3);
+    // A commit that is not in the repo is an error each time, and a later success is not blocked by it.
+    const missing = `${"0".repeat(39)}1^{tree}`;
+    for (let i = 0; i < 2; i++) expect((await counted.revParse(repo, missing)).ok).toBe(false);
+    expect(started).toHaveLength(5);
+    // The answer is kept per folder: a worktree on the same commit asks once for itself.
+    const other = join(root, "wt-tree");
+    value(await counted.worktreeAdd(repo, other, "item-tree", head));
+    started.length = 0;
+    for (let i = 0; i < 2; i++) expect(value(await counted.revParse(other, `${head}^{tree}`))).toBe(tree);
+    expect(started).toHaveLength(1);
+  });
+
+  it("stageTree reads the nested repos of the base commit once per folder and commit, and still stages what changed in between", SLOW, async () => {
+    // A nested repo in the base commit: a pointer at a commit (the repo's own), checked out as a plain folder.
+    const nested = (await plain(repo, "rev-parse", "HEAD")).trim();
+    await plain(repo, "update-index", "--add", "--cacheinfo", `160000,${nested},libs/payments`);
+    await plain(repo, "commit", "-q", "-m", "add a pointer");
+    const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+    const { git: counted, started } = countingGit();
+    const linkReads = () => started.filter((words) => words.endsWith("ls-files --stage -z")).length;
+
+    const first = value(await counted.stageTree(repo, base, []));
+    expect(linkReads()).toBe(1);
+    write(join(repo, "b.txt"), "new\n");
+    const second = value(await counted.stageTree(repo, base, []));
+    const third = value(await counted.stageTree(repo, base, []));
+    expect(linkReads()).toBe(1);
+    if (first.kind !== "staged" || second.kind !== "staged" || third.kind !== "staged") throw new Error("expected staged trees");
+    expect(second.tree).not.toBe(first.tree);
+    expect(third).toEqual(second);
+    // The pointer is as the base commit has it, in every tree.
+    for (const staged of [first, second]) expect(await plain(repo, "ls-tree", staged.tree, "libs/payments")).toBe(`160000 commit ${nested}\tlibs/payments\n`);
+    expect(await plain(repo, "ls-tree", "--name-only", second.tree)).toContain("b.txt");
+    // Another folder of the same repo reads for itself.
+    const other = join(root, "wt-links");
+    value(await counted.worktreeAdd(repo, other, "item-links", base));
+    value(await counted.stageTree(other, base, []));
+    expect(linkReads()).toBe(2);
+    // A name is not an id that stays: it is read each time (git refuses it as a tree to `read-tree` only when it is not a commit).
+    value(await counted.stageTree(repo, "HEAD", []));
+    value(await counted.stageTree(repo, "HEAD", []));
+    expect(linkReads()).toBe(4);
+  });
+
+  it("the base tree is the commit's own, kept or staged, even when a replace ref for the base commit is added", SLOW, async () => {
+    const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+    const realTree = (await plain(repo, "rev-parse", "HEAD^{tree}")).trim();
+    const { git: counted, started } = countingGit();
+    expect(value(await counted.revParse(repo, `${base}^{tree}`))).toBe(realTree);
+    expect(value(await counted.stageTree(repo, base, []))).toEqual({ kind: "staged", tree: realTree });
+    // A commit whose tree has a nested repo, put in the place of the base commit.
+    await plain(repo, "update-index", "--add", "--cacheinfo", `160000,${base},libs/payments`);
+    await plain(repo, "commit", "-q", "-m", "with a pointer");
+    const other = (await plain(repo, "rev-parse", "HEAD")).trim();
+    await plain(repo, "reset", "-q", "--hard", base);
+    await plain(repo, "replace", base, other);
+    expect((await plain(repo, "rev-parse", `${base}^{tree}`)).trim(), "the replace ref is in effect for plain git").not.toBe(realTree);
+    const fresh = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
+    for (const reader of [counted, fresh]) {
+      expect(value(await reader.revParse(repo, `${base}^{tree}`))).toBe(realTree);
+      expect(value(await reader.stageTree(repo, base, []))).toEqual({ kind: "staged", tree: realTree });
+    }
+    expect(started.filter((words) => words.endsWith("ls-files --stage -z"))).toHaveLength(1);
+  });
+
   it("restoreTree removes added files, brings edited and deleted ones back, and leaves ignored files and the repo's index alone", SLOW, async () => {
     write(join(repo, ".gitignore"), "ignored.txt\ncache/\n");
     write(join(repo, "keep.txt"), "keep\n");
@@ -882,6 +972,90 @@ describe("API on a real repo", () => {
     for (const target of ["gh-work:org/orders-api", "gh:org/orders-api", "github.com:org/x", "git@github.com:org/x", "git+ssh://github.com/org/x", "ssh+git://github.com/org/x"]) {
       await expect(plain(worktree, "push", target, "item7"), target).rejects.toThrow("tokama-no-push");
     }
+  });
+
+  it("blockPush starts a fixed number of git processes: one more per remote, none per key", SLOW, async () => {
+    for (const name of ["origin", "hub", "mirror"]) await plain(repo, "remote", "add", name, `https://example.com/${name}.git`);
+    await plain(repo, "config", "remote.origin.pushurl", "https://example.com/push.git");
+    const worktree = join(root, "wt-count");
+    value(await git.worktreeAdd(repo, worktree, "item-count", "HEAD"));
+    const started: string[] = [];
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    const counting: ProcessRunner = { run: (request) => (started.push("argv" in request.command ? request.command.argv.slice(1).join(" ") : ""), real.run(request)) };
+    value(await createGit({ runner: counting }).blockPush(repo, worktree));
+    // remote, the listing, the extension, one `get-url` per remote, the path of the config file, its read-back; the config probe is not counted.
+    const calls = started.filter((line) => !line.includes("--get-regexp"));
+    expect(calls.length, calls.join("\n")).toBe(3 + 3 + 2);
+    await expect(plain(worktree, "push", "origin", "item-count")).rejects.toThrow("tokama-no-push");
+    expect((await plain(worktree, "config", "--worktree", "--get-all", "url.tokama-no-push://blocked.insteadof")).trim()).toBe("https://example.com/push.git");
+  });
+
+  it("blockPush writes URLs and a remote name with quotes, backslashes, hashes and spaces so that git reads them back as they were", SLOW, async () => {
+    const odd = 'https://example.com/a "b" \\ c # d ; e.git';
+    await plain(repo, "remote", "add", 'we"ird', "https://example.com/x.git");
+    await plain(repo, "config", "remote.we\"ird.pushurl", odd);
+    const worktree = join(root, "wt-odd");
+    value(await git.worktreeAdd(repo, worktree, "item-odd", "HEAD"));
+    value(await git.blockPush(repo, worktree));
+    expect((await plain(worktree, "config", "--worktree", "--get", 'remote.we"ird.pushurl')).trim()).toBe("tokama-no-push://blocked");
+    expect((await plain(worktree, "config", "--worktree", "--get-all", "url.tokama-no-push://blocked.insteadof")).trim()).toBe(odd);
+    await expect(plain(worktree, "push", 'we"ird', "item-odd")).rejects.toThrow("tokama-no-push");
+  });
+
+  it("blockPush adds to a config.worktree that git copied, even one with no final line break, and refuses one that already holds a push URL", SLOW, async () => {
+    await plain(repo, "remote", "add", "origin", "https://example.com/x.git");
+    const worktree = join(root, "wt-copied");
+    value(await git.worktreeAdd(repo, worktree, "item-copied", "HEAD"));
+    const file = (await plain(worktree, "rev-parse", "--path-format=absolute", "--git-path", "config.worktree")).trim();
+    write(file, "[core]\n\tsparseCheckout = false");
+    value(await git.blockPush(repo, worktree));
+    expect((await plain(worktree, "config", "--worktree", "--get", "core.sparsecheckout")).trim()).toBe("false");
+    await expect(plain(worktree, "push", "origin", "item-copied")).rejects.toThrow("tokama-no-push");
+
+    const second = join(root, "wt-twice");
+    value(await git.worktreeAdd(repo, second, "item-twice", "HEAD"));
+    const secondFile = (await plain(second, "rev-parse", "--path-format=absolute", "--git-path", "config.worktree")).trim();
+    write(secondFile, '[remote "origin"]\n\tpushurl = https://example.com/other.git\n');
+    const refused = await git.blockPush(repo, second);
+    expect(refused).toMatchObject({ ok: false, error: { message: expect.stringContaining("remote.origin.pushurl") } });
+  });
+
+  it("blockPush fails when the config.worktree git copied ends in an open line, which would swallow the block that is appended", SLOW, async () => {
+    await plain(repo, "remote", "add", "origin", "https://example.com/x.git");
+    await plain(repo, "config", "extensions.worktreeConfig", "true");
+    // The last line continues on the next line, and there is no line break after it.
+    write(join(repo, ".git", "config.worktree"), "[probe]\n\tkey = value \\");
+    const worktree = join(root, "wt-open");
+    value(await git.worktreeAdd(repo, worktree, "item-open", "HEAD"));
+    // Control: git copied the file as it is.
+    expect(readFileSync(join(repo, ".git", "worktrees", "wt-open", "config.worktree"), "utf8")).toBe("[probe]\n\tkey = value \\");
+    expect(await git.blockPush(repo, worktree)).toMatchObject({ ok: false, error: { message: expect.stringContaining("does not read back") } });
+  });
+
+  it("blockPush refuses a push URL in the worktree's file that is not one of the URLs of the shared config, even when the shared config has one", SLOW, async () => {
+    await plain(repo, "remote", "add", "origin", "https://example.com/x.git");
+    await plain(repo, "config", "remote.origin.pushurl", "https://example.com/shared-push.git");
+    const worktree = join(root, "wt-other-url");
+    value(await git.worktreeAdd(repo, worktree, "item-other-url", "HEAD"));
+    const file = (await plain(worktree, "rev-parse", "--path-format=absolute", "--git-path", "config.worktree")).trim();
+    write(file, '[remote "origin"]\n\tpushurl = https://example.com/other.git\n');
+    expect(await git.blockPush(repo, worktree)).toMatchObject({ ok: false, error: { message: expect.stringContaining("remote.origin.pushurl") } });
+  });
+
+  it("blockPush accepts a push URL that git copied from the main checkout's config.worktree, because the block rewrites it too", SLOW, async () => {
+    const bare = join(root, "origin5.git");
+    mkdirSync(bare);
+    await plain(bare, "init", "-q", "--bare");
+    await plain(repo, "remote", "add", "origin", bare);
+    await plain(repo, "config", "extensions.worktreeConfig", "true");
+    await plain(repo, "config", "--worktree", "remote.origin.pushurl", `${bare}/`);
+    const worktree = join(root, "wt-copy");
+    value(await git.worktreeAdd(repo, worktree, "item-copy", "HEAD"));
+    // Control: git copied the push URL into the new worktree.
+    expect((await plain(worktree, "config", "--worktree", "--get-all", "remote.origin.pushurl")).trim()).toBe(`${bare}/`);
+    value(await git.blockPush(repo, worktree));
+    await expect(plain(worktree, "push", "origin", "item-copy")).rejects.toThrow("tokama-no-push");
+    expect((await plain(bare, "branch", "--list")).trim()).toBe("");
   });
 
   it("restoreTree refuses a tree name that is an option", SLOW, async () => {
@@ -1170,6 +1344,51 @@ describe("API on a real repo", () => {
     ]);
   });
 
+  it("diffFiles in one call gives what two calls (raw, then numstat) give, with renames, binary files, odd names, mode changes and deletions", SLOW, async () => {
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}\n`).join("");
+    write(join(repo, ":colon.txt"), lines(30));
+    write(join(repo, "tab\there.txt"), lines(5));
+    write(join(repo, "gone.txt"), "gone\n");
+    write(join(repo, "mode.sh"), "echo\n");
+    write(join(repo, "bin.dat"), "a\0b\0");
+    write(join(repo, "1\t2\t3.txt"), "looks like a count\n");
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "more");
+    const from = value(await git.revParse(repo, "HEAD^{tree}"));
+    // A rename onto a name that starts with a colon is the case a walk by field start would get wrong.
+    await plain(repo, "mv", ":colon.txt", ":renamed.txt");
+    write(join(repo, ":renamed.txt"), `${lines(30)}more\n`);
+    await plain(repo, "mv", "tab\there.txt", "5 6 7.txt");
+    rmSync(join(repo, "gone.txt"));
+    chmodSync(join(repo, "mode.sh"), 0o755);
+    write(join(repo, "bin.dat"), "a\0b\0c\0");
+    write(join(repo, "new.txt"), "");
+    write(join(repo, "a.txt"), "two\n");
+    value(await git.addAll(repo));
+    const to = value(await git.writeTree(repo));
+
+    const one = value(await git.diffFiles(repo, from, to));
+    const common = ["-z", "--no-abbrev", "--find-renames", "-O/dev/null", "--no-relative", ...DIFF_SAFE, "--ignore-submodules=none", from, to, "--"];
+    const raw = parseDiffRaw(await plain(repo, "diff", "--raw", ...common));
+    const counts = new Map(parseNumstatRenames(await plain(repo, "diff", "--numstat", ...common)).map((entry) => [entry.path, entry]));
+    const two = raw.map((entry) => ({ ...entry, added: counts.get(entry.path)?.added ?? null, removed: counts.get(entry.path)?.removed ?? null }));
+    expect(one).toEqual(two);
+    // The fixture covers what it claims to.
+    expect(one.map((entry) => entry.status).sort()).toEqual(["A", "D", "M", "M", "M", "R", "R"]);
+    expect(one.find((entry) => entry.path === ":renamed.txt")).toMatchObject({ status: "R", oldPath: ":colon.txt", added: 1, removed: 0 });
+    expect(one.find((entry) => entry.path === "bin.dat")).toMatchObject({ added: null, removed: null });
+  });
+
+  it("splitRawAndNumstat walks the records: a path that starts with a colon or looks like a count is not taken for the other part", () => {
+    const meta = (status: string) => `:100644 100644 ${"a".repeat(40)} ${"b".repeat(40)} ${status}`;
+    const out = [meta("M"), "a.txt", meta("R90"), ":old", ":new", "1\t2\ta.txt", "3\t4\t", ":old", ":new", ""].join("\0");
+    const { raw, numstat } = splitRawAndNumstat(out);
+    expect(raw).toBe([meta("M"), "a.txt", meta("R90"), ":old", ":new", ""].join("\0"));
+    expect(numstat).toBe(["1\t2\ta.txt", "3\t4\t", ":old", ":new", ""].join("\0"));
+    expect(splitRawAndNumstat("")).toEqual({ raw: "", numstat: "" });
+    expect(splitRawAndNumstat(["1\t2\ta.txt", ""].join("\0"))).toEqual({ raw: "", numstat: "1\t2\ta.txt\0" });
+  });
+
   it("on a git older than 2.41 the tree diffs run without --attr-source, and read an unreadable version the same way", SLOW, async () => {
     const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
     for (const version of ["git version 2.40.4", "not git"]) {
@@ -1193,7 +1412,7 @@ describe("API on a real repo", () => {
       value(await old.diffPatch(repo, from, tree, 100_000));
       value(await old.diffFiles(repo, from, tree));
       const diffs = argvs.filter((argv) => argv.includes("diff"));
-      expect(diffs).toHaveLength(4);
+      expect(diffs).toHaveLength(3);
       for (const argv of diffs) expect(argv.some((arg) => arg.startsWith("--attr-source"))).toBe(false);
       // The version is read once, not per diff.
       expect(argvs.filter((argv) => argv.includes("--version"))).toHaveLength(1);

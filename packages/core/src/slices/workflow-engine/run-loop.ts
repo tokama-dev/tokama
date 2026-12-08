@@ -1615,15 +1615,16 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /**
    * The tree the agent of an attempt left, and what it changed since the latest attempt before it
    * that recorded a tree (the base commit when there is none). This is accounting: a tree or a
-   * diff that cannot be read leaves the figure out and never fails the attempt.
+   * diff that cannot be read leaves the figure out and never fails the attempt. Returns the tree
+   * it staged, or undefined when there is none.
    */
-  const measureEnd = async (ctx: Context, stepId: StepId, attempt: number): Promise<void> => {
+  const measureEnd = async (ctx: Context, stepId: StepId, attempt: number): Promise<string | undefined> => {
     const worktree = worktreeOf(ctx);
-    if (worktree === undefined) return;
+    if (worktree === undefined) return undefined;
     const staged = await stage(ctx.item.id, worktree);
     if (!staged.ok) {
       deps.log?.(`item ${ctx.item.id}: the tree of step ${stepId} attempt ${attempt} was not read: ${staged.error.message}`);
-      return;
+      return undefined;
     }
     let before: AttemptRecord | undefined;
     for (const attemptRecord of ctx.item.steps.flatMap((s) => s.attempts)) {
@@ -1638,6 +1639,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       counted = from.ok && from.value === staged.value;
     }
     endings.set(cutKey(ctx.item.id, stepId, attempt), { endTree: staged.value, ...(changes.ok && counted && { delta: deltaOf(changes.value) }) });
+    return staged.value;
   };
 
   /** The work feedback for the next attempt: what the latest finished attempt of the item said, if it failed its work. */
@@ -2259,7 +2261,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const { item } = ctx;
     const step = stepDef(ctx.workflow, stepId);
     const { reply, parsed, given, kind, spoken } =await readReply(ctx, stepId, attempt);
-    if (kind === "whole") await measureEnd(ctx, stepId, attempt);
+    const endTree = kind === "whole" ? await measureEnd(ctx, stepId, attempt) : undefined;
     const notes = given.length === 0 ? undefined : await answeredNotes(ctx, item, step, parsed, given, reviewed);
     // The questions of a step the engineer approves ride on its approval: with the plan, or with the change (a Builder's doubts).
     const said = (approvesText = false, noChangeOffered = false): Said | undefined => spoken({ approvesText, noChangeOffered, reviewAsked: kind === "review", ...(step.doneWhen === "you approve" && { asked: true }), ...(notes !== undefined && { notes }) });
@@ -2280,7 +2282,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // That includes an attempt that put an earlier attempt's change back (after Request changes): the item is at its base again.
     if (mayEditFiles(ctx, step) && startTree !== undefined) {
       const worktree = worktreeOf(ctx);
-      const [baseTree, staged] = worktree === undefined ? [undefined, undefined] : await Promise.all([git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`), stage(item.id, worktree)]);
+      // The tree measureEnd staged is this tree: from that call to here Tokama ran no command in the worktree. The only code between is
+      // `answeredNotes`, `changedNothing` and the log line, which read (they stage into a scratch index, or read the object store), and
+      // `askQuestion`, which leaves the function. A step that runs commands (the checks, setup, the agent) is a later call of `runAttempt`.
+      // A process the agent left behind, or the engineer, can still write a file in this window; that is safe here, unlike for the other stage pairs:
+      // the reused tree only decides "nothing changed", it is never committed, and it is the `endTree` that measureEnd recorded for the attempt.
+      const [baseTree, staged] = worktree === undefined ? [undefined, undefined] : await Promise.all([git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`), endTree !== undefined ? ok(endTree) : stage(item.id, worktree)]);
       // An attempt that started at the base and ends there with only setup's files left in the worktree is not "nothing changed":
       // Finish asks whether to include them. One that started with a change and put it back is, whatever setup wrote.
       if (worktree !== undefined && baseTree?.ok === true && staged?.ok === true && staged.value === baseTree.value && (startTree !== baseTree.value || (await onlySetupFilesDiffer(item.id, worktree, baseTree.value)) === undefined)) return nothingChanged(ctx, step, attempt, said());
