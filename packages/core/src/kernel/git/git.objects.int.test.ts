@@ -254,6 +254,35 @@ describe("diffTreeChecked: forged objects", () => {
     expect(value(await git.diffTreeChecked(repo, base, tree)).forged).toEqual([{ kind: "blob", id: inSrc, path: "src/.gitattributes", why: "mismatch" }]);
   });
 
+  // `cat-file` streams a blob without holding it to the size in its stored header, so a wrong size makes it write more or fewer bytes than it prints.
+  // The bytes must not take the place of the replies to the requests after it: a forged object later in the plan is still found, or the check fails.
+  for (const [name, header] of [
+    ["a short", 3],
+    ["a long", 400],
+  ] as const) {
+    it(`does not pass when a changed file that the base marks binary has ${name} stored header size, with a forged object after it in the plan`, SLOW, async () => {
+      write(".gitattributes", "*.txt text\n*.bin -diff\n");
+      write("m.bin", "binary base\n");
+      write("z.txt", "last base\n");
+      await plain(repo, ["add", "-A"]);
+      await plain(repo, ["commit", "-q", "-m", "binary"]);
+      base = await rev("rev-parse", "HEAD");
+      const middle = await rev("rev-parse", `${base}:m.bin`);
+      const last = await rev("rev-parse", `${base}:z.txt`);
+      write("m.bin", "binary changed\n");
+      write("z.txt", "last changed\n");
+      const tree = await stage();
+      const body = Buffer.from(`binary base\n${await rev("rev-parse", base)}\n${await rev("rev-parse", base)}\n`);
+      mkdirSync(join(repo, ".git", "objects", middle.slice(0, 2)), { recursive: true });
+      rmSync(objectFile(middle), { force: true });
+      writeFileSync(objectFile(middle), deflateSync(Buffer.concat([Buffer.from(`blob ${header}\0`), body])));
+      forge(last, "blob", "last base, forged\n");
+      const checked = await git.diffTreeChecked(repo, base, tree);
+      expect(!checked.ok || checked.value.forged.length > 0).toBe(true);
+      if (checked.ok) expect(checked.value.forged.map((f) => f.path)).toContain("z.txt");
+    });
+  }
+
   it("finds an object that is gone, and a base that has no .gitattributes passes", SLOW, async () => {
     const blob = await rev("rev-parse", `${base}:build.sh`);
     write("build.sh", "make\n");

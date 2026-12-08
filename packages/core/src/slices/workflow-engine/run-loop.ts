@@ -1431,6 +1431,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
+   * Staging failed. When git says an object failed its hash (`read-tree` of a base commit or tree that was forged),
+   * that is the question about objects, not a fault to retry; any other failure goes on as `otherwise` says.
+   */
+  const stageFailed = (ctx: Context, message: string, otherwise: () => Next): Next => (/hash mismatch/.test(message) ? askForged(ctx, []) : otherwise());
+
+  /**
    * Compares a staged tree with the base commit, checks that every object the comparison reads
    * hashes to its id, and writes the protected paths the tree changes to the item's files. A diff
    * that cannot be read fails; objects that do not match ask (see `askForged`).
@@ -1596,7 +1602,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const gate = await intact(ctx, worktree);
     if (gate !== undefined) return gate;
     const staged = await stage(ctx.item.id, worktree);
-    if (!staged.ok) return askRunFailure(ctx.item, `Cannot stage the changes for the review: ${staged.error.message}`);
+    if (!staged.ok) return stageFailed(ctx, staged.error.message, () => askRunFailure(ctx.item, `Cannot stage the changes for the review: ${staged.error.message}`));
     const recorded = lastTree(ctx.item)?.tree;
     if (recorded === undefined) {
       return (await recordTree(ctx, worktree, staged.value, (text) => askRunFailure(ctx.item, text))) ?? staged.value;
@@ -2380,7 +2386,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const worktree = worktreeOf(ctx);
     if (worktree === undefined) return fail("The item has no worktree with a recorded base commit.");
     let staged = await stage(item.id, worktree);
-    if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
+    if (!staged.ok) {
+      const why = staged.error.message;
+      return stageFailed(ctx, why, () => fail(`Cannot stage the changes: ${why}`));
+    }
     // The tree decides whether anything changed; the file list only says how much it can show.
     const baseTree = await git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`);
     if (!baseTree.ok) return fail(`Cannot read the base commit's tree: ${baseTree.error.message}`);
@@ -2401,7 +2410,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       }
       // The checks may have changed files: the question covers the tree as it is now.
       staged = await stage(item.id, worktree);
-      if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
+      if (!staged.ok) {
+        const why = staged.error.message;
+        return stageFailed(ctx, why, () => fail(`Cannot stage the changes: ${why}`));
+      }
     }
     const ranNow = storedStep(store.get(item.id)!, step.id).attempts.find((a) => a.attempt === attempt);
     const failedChecks = ranNow?.checks.filter((check) => !check.passed).length ?? 0;
@@ -2523,7 +2535,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (setup.outcome !== "passed") return { setupFailed: setup };
     }
     const tree = await stage(ctx.item.id, worktree);
-    if (!tree.ok) return stop(fail(`Cannot stage the changes: ${tree.error.message}`));
+    if (!tree.ok) return stop(stageFailed(ctx, tree.error.message, () => fail(`Cannot stage the changes: ${tree.error.message}`)));
     const unread = await recordTree(ctx, worktree, tree.value, fail);
     if (unread !== undefined) return stop(unread);
 
@@ -2651,7 +2663,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const finishWithoutCommit = async (ctx: Context, worktree: Worktree, fail: (text: string) => Next): Promise<Next> => {
     const { item } = ctx;
     const staged = await stage(item.id, worktree);
-    if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
+    if (!staged.ok) return stageFailed(ctx, staged.error.message, () => fail(`Cannot stage the changes: ${staged.error.message}`));
     const unread = await recordTree(ctx, worktree, staged.value, fail);
     if (unread !== undefined) return unread;
     const files = await git.diffFiles(worktree.path, worktree.baseCommit, staged.value);
@@ -2722,7 +2734,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       compare = "approved";
     } else if (recorded === undefined) {
       const staged = await stage(item.id, worktree);
-      if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
+      if (!staged.ok) return stageFailed(ctx, staged.error.message, () => fail(`Cannot stage the changes: ${staged.error.message}`));
       tree = staged.value;
     } else {
       tree = recorded.tree!;
@@ -2730,7 +2742,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     if (compare !== undefined) {
       const staged = await stage(item.id, worktree);
-      if (!staged.ok) return fail(`Cannot stage the changes: ${staged.error.message}`);
+      if (!staged.ok) return stageFailed(ctx, staged.error.message, () => fail(`Cannot stage the changes: ${staged.error.message}`));
       if (staged.value !== tree && !treeAnswered(item, staged.value, COMMIT_CHECKED.id)) {
         const changed = await changedPaths(worktree, tree, staged.value);
         const [text, commitChoice] =

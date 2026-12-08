@@ -1,4 +1,4 @@
-import { createHash, type Hash } from "node:crypto";
+import { createHash, randomBytes, type Hash } from "node:crypto";
 import type { TreeChange } from "./git.js";
 
 // Git does not check that an object's content hashes to its id when it reads it. An agent that can
@@ -19,7 +19,7 @@ export interface ObjectRequest {
   readonly path: string;
   /** A missing object is fine (a `.gitattributes` the folder does not have). */
   readonly optional?: true;
-  /** The content is kept (at most `KEPT_BYTES`), for the caller to read. */
+  /** The first `KEPT_BYTES` of the content are kept, for the caller to read. The whole content is still hashed. */
   readonly keep?: true;
 }
 
@@ -41,10 +41,12 @@ export interface ForgedObject {
   readonly why: "mismatch" | "missing";
 }
 
-export const KEPT_BYTES = 1024 * 1024;
+/** How much of a kept object is kept: its first bytes. Only the `tree` line of a commit is read. */
+export const KEPT_BYTES = 256;
 const MAX_LINE = 64 * 1024;
 const HEADER = /^([0-9a-f]{40}|[0-9a-f]{64}) (blob|tree|commit|tag) (\d+)$/;
 const NO_ID = /^0+$/;
+const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const TREE_MODE = "040000";
 const SUBMODULE_MODE = "160000";
 
@@ -91,20 +93,25 @@ class ByteReader {
     }
   }
 
-  /** The next `count` bytes go to `hash` (and to the returned buffer when `keep` says so). */
-  async take(count: number, hash: Hash, keep: boolean): Promise<Buffer | undefined> {
+  /** The next `count` bytes go to `hash`; the first `keep` of them are also returned. */
+  async take(count: number, hash: Hash, keep: number): Promise<Buffer> {
     const kept: Buffer[] = [];
+    let keptLength = 0;
     let left = count;
     while (left > 0) {
       if (!(await this.more())) throw new BatchOutputError("the output ends inside an object");
       const used = Math.min(left, this.chunk.length - this.pos);
       const part = this.chunk.subarray(this.pos, this.pos + used);
       hash.update(part);
-      if (keep) kept.push(Buffer.from(part));
+      if (keptLength < keep) {
+        const head = part.subarray(0, keep - keptLength);
+        kept.push(Buffer.from(head));
+        keptLength += head.length;
+      }
       this.pos += used;
       left -= used;
     }
-    return keep ? Buffer.concat(kept) : undefined;
+    return Buffer.concat(kept);
   }
 
   async lineFeed(): Promise<void> {
@@ -119,45 +126,56 @@ class ByteReader {
  * and a `missing` reply is recognised by the request's own text (a path may hold a line feed).
  * Throws `BatchOutputError` when the output has another shape.
  */
-export async function readObjects(source: AsyncIterable<Uint8Array>, requests: readonly ObjectRequest[]): Promise<ObjectReading[]> {
+export async function readObjects(source: AsyncIterable<Uint8Array>, requests: readonly ObjectRequest[], nonce: string): Promise<ObjectReading[]> {
   const reader = new ByteReader(source);
   const readings: ObjectReading[] = [];
-  for (const request of requests) {
-    const first = await reader.line();
-    if (first === undefined) throw new BatchOutputError("the output ends before the last object");
-    const header = HEADER.exec(first);
-    if (header === null) {
-      let text = first;
-      const missing = `${request.name} missing`;
-      while (text !== missing && missing.startsWith(`${text}\n`)) {
-        const more = await reader.line();
-        if (more === undefined) throw new BatchOutputError("the output ends inside a line");
-        text += `\n${more}`;
-      }
-      if (text !== missing) throw new BatchOutputError(`unexpected reply for ${JSON.stringify(request.name.slice(0, 80))}`);
-      readings.push({ request, state: "missing" });
-      continue;
-    }
-    const [, id = "", type = "", size = "0"] = header;
-    const length = Number(size);
-    if (!Number.isSafeInteger(length)) throw new BatchOutputError("an object size is not a number");
-    if (request.keep === true && length > KEPT_BYTES) throw new BatchOutputError("an object that is kept is too large");
-    const hash = createHash(id.length === 64 ? "sha256" : "sha1");
-    hash.update(`${type} ${length}\0`);
-    const content = await reader.take(length, hash, request.keep === true);
-    await reader.lineFeed();
-    const same = hash.digest("hex") === id && (request.id === undefined || request.id === id);
-    readings.push({ request, state: same ? "ok" : "mismatch", id, ...(content !== undefined && { content }) });
+  for (const [at, request] of requests.entries()) {
+    readings.push(await readOne(reader, request));
+    // Git streams a blob without holding it to the size in its header, so an object with a wrong stored header
+    // can write more or fewer bytes than the header says. The line that follows each reply is a name only this call knows.
+    const marker = await reader.line();
+    if (marker !== `${sentinel(nonce, at)} missing`) throw new BatchOutputError("an object does not end where its header says");
   }
   if (await reader.more()) throw new BatchOutputError("the output has more than was asked for");
   return readings;
 }
 
+/** The name asked for after request `at`: git answers `<name> missing`, and nothing the agent wrote before the call can contain it. */
+export const sentinel = (nonce: string, at: number) => `tokama-${nonce}-${at}`;
+
+async function readOne(reader: ByteReader, request: ObjectRequest): Promise<ObjectReading> {
+  const first = await reader.line();
+  if (first === undefined) throw new BatchOutputError("the output ends before the last object");
+  const header = HEADER.exec(first);
+  if (header === null) {
+    let text = first;
+    const missing = `${request.name} missing`;
+    while (text !== missing && missing.startsWith(`${text}\n`)) {
+      const more = await reader.line();
+      if (more === undefined) throw new BatchOutputError("the output ends inside a line");
+      text += `\n${more}`;
+    }
+    if (text !== missing) throw new BatchOutputError(`unexpected reply for ${JSON.stringify(request.name.slice(0, 80))}`);
+    return { request, state: "missing" };
+  }
+  const [, id = "", type = "", size = "0"] = header;
+  const length = Number(size);
+  if (!Number.isSafeInteger(length)) throw new BatchOutputError("an object size is not a number");
+  const hash = createHash(id.length === 64 ? "sha256" : "sha1");
+  hash.update(`${type} ${length}\0`);
+  const content = await reader.take(length, hash, request.keep === true ? KEPT_BYTES : 0);
+  await reader.lineFeed();
+  const same = hash.digest("hex") === id && (request.id === undefined || request.id === id);
+  return { request, state: same ? "ok" : "mismatch", id, ...(request.keep === true && { content }) };
+}
+
 /** The objects a diff from `base` to `tree` reads, and the stdin that asks for them. */
 export interface ObjectPlan {
   readonly requests: readonly ObjectRequest[];
-  /** The names, each ended by NUL (`cat-file --batch -z`). */
+  /** The names, each followed by the name of its marker, each ended by NUL (`cat-file --batch -z`). */
   readonly stdin: string;
+  /** Chosen for this call; `readObjects` needs it. */
+  readonly nonce: string;
 }
 
 const kindOf = (mode: string): ObjectKind | undefined => (mode === TREE_MODE ? "tree" : mode === SUBMODULE_MODE || /^0+$/.test(mode) ? undefined : "blob");
@@ -169,11 +187,13 @@ const kindOf = (mode: string): ObjectKind | undefined => (mode === TREE_MODE ? "
  * changed path, which the diff reads from the base (such a blob has the same id on both sides, so
  * the entries do not list it). Each id is asked once.
  */
-export function planObjects(base: string, tree: string, entries: readonly TreeChange[]): ObjectPlan {
+export function planObjects(base: string, tree: string, entries: readonly TreeChange[], nonce = randomBytes(16).toString("hex")): ObjectPlan {
+  // A revision that is not a full id (a test, a ref) has no id to expect; the plan is only ever given ids by the run loop.
+  const expected = (id: string): { id?: string } => (FULL_ID.test(id) ? { id } : {});
   const requests: ObjectRequest[] = [
-    { name: base, kind: "commit", path: "(base commit)", keep: true },
+    { name: base, ...expected(base), kind: "commit", path: "(base commit)", keep: true },
     { name: `${base}^{tree}`, kind: "tree", path: "(base tree)" },
-    { name: tree, kind: "tree", path: "(new tree)" },
+    { name: tree, ...expected(tree), kind: "tree", path: "(new tree)" },
   ];
   const asked = new Set<string>();
   const add = (id: string | null, mode: string, path: string) => {
@@ -182,17 +202,23 @@ export function planObjects(base: string, tree: string, entries: readonly TreeCh
     asked.add(id);
     requests.push({ name: id, id, kind, path });
   };
-  const folders = new Set<string>([""]);
+  // The base's folders on the way to a changed path, by the id of the folder's tree on the old side (the listing has it), so no path is spelled in a name.
+  const folders = new Map<string, string>();
   for (const entry of entries) {
     add(entry.oldBlob, entry.oldMode, entry.path);
     add(entry.newBlob, entry.newMode, entry.path);
-    for (let slash = entry.path.indexOf("/"); slash !== -1; slash = entry.path.indexOf("/", slash + 1)) folders.add(entry.path.slice(0, slash));
+    if (entry.oldMode === TREE_MODE && entry.oldBlob !== null) folders.set(entry.path, entry.oldBlob);
   }
-  for (const folder of folders) {
-    const path = folder === "" ? ".gitattributes" : `${folder}/.gitattributes`;
-    requests.push({ name: `${base}:${path}`, kind: "blob", path, optional: true });
-  }
-  return { requests, stdin: requests.map((request) => `${request.name}\0`).join("") };
+  const attributes = new Set<string>();
+  const askAttributes = (name: string, path: string) => {
+    if (attributes.has(name)) return;
+    attributes.add(name);
+    requests.push({ name, kind: "blob", path, optional: true });
+  };
+  askAttributes(`${base}:.gitattributes`, ".gitattributes");
+  for (const [folder, id] of folders) askAttributes(`${id}:.gitattributes`, `${folder}/.gitattributes`);
+  const stdin = requests.map((request, at) => `${request.name}\0${sentinel(nonce, at)}\0`).join("");
+  return { requests, stdin, nonce };
 }
 
 /**

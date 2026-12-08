@@ -901,7 +901,7 @@ export function createGit(options: GitOptions): Git {
       const batch = ["cat-file", "--batch", "-z"];
       const asked = await gitCapped(repo, batch, 0, { GIT_NO_REPLACE_OBJECTS: "1" }, plan.stdin, async (file) => {
         try {
-          read.readings = await readObjects(createReadStream(file, { highWaterMark: 256 * 1024 }), plan.requests);
+          read.readings = await readObjects(createReadStream(file, { highWaterMark: 256 * 1024 }), plan.requests, plan.nonce);
         } catch (cause) {
           read.problem = cause instanceof Error ? cause.message : String(cause);
         }

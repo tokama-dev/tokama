@@ -6,7 +6,8 @@ import type { Git } from "../../kernel/git/index.js";
 import { err } from "../../kernel/result/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
 import { after, edits, fakeRuntime, says } from "./testing/fake-runtime.js";
-import { answer, BUILD_CHECKED, engine, FIXED, git, item, openDecision, plain, repo, root, SLOW, start, story, useRunLoopFixture, workflow } from "./testing/run-loop-fixture.js";
+import { ItemStore, openDecisions } from "../items/index.js";
+import { answer, BUILD_CHECKED, clock, engine, FIXED, git, HOST, item, openDecision, plain, repo, root, setStore, SLOW, start, story, tokamaHome, useRunLoopFixture, workflow } from "./testing/run-loop-fixture.js";
 
 // An agent that can write the shared `.git` puts other content at the path of an object of the base
 // commit. Git reads it without checking its hash, so the diff the engineer approves would not be the
@@ -119,20 +120,46 @@ describe("run loop: objects that do not match their ids", () => {
     expect(runtime.calls).toHaveLength(1);
   });
 
-  // Git itself refuses a base commit that fails its hash when Tokama stages the tree (it cannot read `<commit>^{tree}`), so this one is a run failure before the check runs.
-  it("a forged base commit never reaches an approval, a diff or a commit: the run fails and the item branch does not move", SLOW, async () => {
+  // Git itself refuses a base commit that fails its hash when Tokama stages the tree (it cannot read `<commit>^{tree}`): that is the same question, not a run failure.
+  it("a forged base commit, found when staging, asks the question about objects; Check again with the commit back goes on", SLOW, async () => {
     const base = await plain(repo.path, "rev-parse", "main");
     const real = `${await plain(repo.path, "cat-file", "commit", base)}\n`;
-    const runtime = fakeRuntime([after(() => void forge(base, real.replace("seed", "seeq"), "commit"), edits(FIXED))]);
+    let restore = () => {};
+    const runtime = fakeRuntime([after(() => (restore = forge(base, real.replace("seed", "seeq"), "commit")), edits(FIXED))]);
     const loop = engine(runtime);
     const id = await start(loop, APPROVED);
     const asked = openDecision(id)!;
-    expect(asked.kind).toBe("run_failure");
-    expect(item(id).decisions.some((d) => d.kind === "plan_approval")).toBe(false);
+    expect(asked).toMatchObject({ kind: "tamper", stepId: "build", choices: [{ id: "check_again" }, { id: "stop" }], detail: expect.stringContaining("do not match their ids") });
+    expect(item(id).decisions.some((d) => d.kind === "plan_approval" || d.kind === "run_failure")).toBe(false);
     expect(asked.tree).toBeUndefined();
     expect(item(id).outcome).toBeUndefined();
     expect(await plain(repo.path, "rev-parse", item(id).worktrees[0]!.branch)).toBe(base);
+    await answer(loop, id, "check_again");
+    expect(openDecision(id)).toMatchObject({ kind: "tamper" });
+    restore();
+    await answer(loop, id, "check_again");
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval" });
     expect(runtime.calls).toHaveLength(1);
+  });
+
+  it("after an engine restart the question still holds: the attempt stays open, and Check again runs no agent", SLOW, async () => {
+    const blob = await baseBlob();
+    let restore = () => {};
+    const id = await start(engine(fakeRuntime([after(() => (restore = forge(blob, "broken\nforged\n")), edits(FIXED))])), APPROVED);
+    expect(openDecisions(item(id))).toHaveLength(1);
+    setStore(ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store);
+    const runtime = fakeRuntime([edits(FIXED)]);
+    const loop = engine(runtime);
+    await loop.ready;
+    // Recovery leaves the attempt and its question alone: nothing was running.
+    expect(openDecisions(item(id))).toHaveLength(1);
+    expect(openDecision(id)).toMatchObject({ kind: "tamper", stepId: "build" });
+    expect(item(id).steps[0]!.attempts[0]!.endedAt).toBeUndefined();
+    restore();
+    await answer(loop, id, "check_again");
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval" });
+    expect(item(id).steps[0]!.attempts).toHaveLength(1);
+    expect(runtime.calls).toHaveLength(0);
   });
 
   it("Stop on the question ends the item as stopped, and the worktree stays", SLOW, async () => {
