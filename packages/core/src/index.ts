@@ -26,6 +26,8 @@ export {
   engineEndpoint,
   engineLockPath,
   newSocketPath,
+  sampleEngineDir,
+  sampleHomeOf,
   tokenPathOf,
   LineDecoder,
   MAX_MESSAGE_BYTES,

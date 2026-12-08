@@ -36,7 +36,7 @@
 // closed), so an engine starting meanwhile sees a live engine instead of a stale lock.
 // Threat model: local desktop, no network listener.
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { chmodSync, closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 // eslint-disable-next-line no-restricted-imports -- the lock's temp file is created exclusively (O_EXCL); renameSync moves a stale lock or a damaged usage database aside.
 import { renameSync, writeSync } from "node:fs";
 // eslint-disable-next-line no-restricted-imports -- link(2) publishes the lock whole and fails if one exists: that is the lock itself.
@@ -206,6 +206,8 @@ export interface EngineOptions {
   readonly store?: MemoryItemStore;
   /** Fake engine mode: serve the sample data set and handle commands on it (sample/sample.ts). */
   readonly sample?: boolean;
+  /** Fake engine mode only: the home folder is this run's own, so it is emptied once the engine holds the lock. */
+  readonly emptyHome?: boolean;
   /** Fake engine mode only: this many generated finished items over the last two months, for trying long lists. */
   readonly sampleHistory?: number;
   /** With `sampleHistory`: serve only the history, without the sample's own items. */
@@ -403,6 +405,16 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
     return err({ code: "already_running", message: `another engine is starting in ${dirname(lockPath)}` });
   }
 
+  // The lock proves that no live engine uses this home: the folder is emptied before any file in it is read.
+  if (options.sample && options.emptyHome && options.home !== undefined) {
+    try {
+      rmSync(options.home, { recursive: true, force: true });
+      mkdirSync(options.home, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      abandon();
+      return err({ code: "start_failed", message: `cannot empty the sample home ${options.home}: ${String(error)}` });
+    }
+  }
   if (options.home !== undefined && !options.sample) {
     const home = options.home;
     const opened = await (async (): Promise<Result<Storage, StartError>> => {

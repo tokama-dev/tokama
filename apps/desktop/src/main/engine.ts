@@ -3,7 +3,7 @@
 import { accessSync, closeSync, constants, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { EngineCommand } from "@tokama/client";
-import { buildEnv, err, ok, type Result, type ToolsPath } from "@tokama/core";
+import { buildEnv, err, ok, type Result, sampleHomeOf, type ToolsPath } from "@tokama/core";
 import type { ToolsPathInfo } from "../shared/bridge.js";
 
 /** The first executable file `name` in the absolute entries of `path`. POSIX only for now. */
@@ -76,11 +76,15 @@ export function newestBuildAt(dirs: readonly string[]): number | undefined {
 }
 
 /**
- * The engine dir to use: the sample engine gets its own subdir, so a dev sample engine and a real
- * engine never share a socket, token or lock.
+ * The folders of a sample run, which are never below `~/.tokama`: `home` is the sample engine's home
+ * (the folder the app shows as the Tokama home), `state` holds the app's own desktop.json and
+ * desktop.running. Both are the folder of the engine dir, unless a UI test run
+ * (TOKAMA_E2E=1) names an absolute TOKAMA_SAMPLE_HOME, which holds both and lasts across restarts.
  */
-export function engineDirFor(baseDir: string, sample: boolean): string {
-  return sample ? join(baseDir, "sample") : baseDir;
+export function sampleFolders(env: Readonly<Record<string, string | undefined>>, engineDir: string): { readonly home: string; readonly state: string } {
+  const named = env["TOKAMA_E2E"] === "1" ? env["TOKAMA_SAMPLE_HOME"] : undefined;
+  if (named !== undefined && isAbsolute(named)) return { home: named, state: named };
+  return { home: sampleHomeOf(engineDir), state: engineDir };
 }
 
 /**

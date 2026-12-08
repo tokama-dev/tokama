@@ -5,6 +5,8 @@ export {
   engineEndpoint,
   engineLockPath,
   newSocketPath,
+  sampleEngineDir,
+  sampleHomeOf,
   tokenPathOf,
   type DirProblem,
   type EndpointError,

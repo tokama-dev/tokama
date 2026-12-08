@@ -61,6 +61,20 @@ export function defaultEngineDir(env: Readonly<Record<string, string | undefined
   return join(home, ".tokama", "run");
 }
 
+/**
+ * The engine dir of a sample run, which owns it: `<base>/sample`, with `TOKAMA_ENGINE_DIR` (a test)
+ * or a per-user folder in the temp folder as the base. It is never below `~/.tokama`, so a sample
+ * run shares no file with an installed app and its engine.
+ */
+export function sampleEngineDir(env: Readonly<Record<string, string | undefined>>, tmp: string, uid: string | number): string {
+  return join(env["TOKAMA_ENGINE_DIR"] || join(tmp, `tokama-sample-${uid}`), "sample");
+}
+
+/** The home folder a sample engine uses when none is given: inside its own engine dir, emptied by each start. */
+export function sampleHomeOf(dir: string): string {
+  return join(dir, "home");
+}
+
 export interface DirProblem {
   readonly code: "missing" | "not_directory" | "not_owned" | "too_open";
   readonly message: string;

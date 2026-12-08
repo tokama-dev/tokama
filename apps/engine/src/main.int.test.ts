@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
-import { createApprover, generateApproverKey, markStoppedByApp, readEngineLock, STOPPED_BY_APP_FILE, tokenPathOf } from "@tokama/core";
+import { createApprover, generateApproverKey, markStoppedByApp, readEngineLock, sampleEngineDir, sampleHomeOf, STOPPED_BY_APP_FILE, tokenPathOf } from "@tokama/core";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { tempEngineDir, waitFor } from "./testing/helpers.js";
 
@@ -259,39 +259,45 @@ describe("engine process", () => {
     });
   });
 
-  it("keeps the sample engine's connection writes out of the user's home, in a temp home it removes at exit", { timeout: 40_000 }, async () => {
-    const dir = tempEngineDir(cleanups);
-    killEngineAfter(dir);
-    const signer = createApprover(generateApproverKey());
-    const fakeHome = join(dirname(dir), "fake-home");
+  it("keeps a sample engine without --dir and --home out of the user's home: its dir and home are its own, and the home is emptied at start", { timeout: 40_000 }, async () => {
+    const root = dirname(tempEngineDir(cleanups));
+    const fakeHome = join(root, "fake-home");
     mkdirSync(fakeHome, { recursive: true });
-    const base = command(dir, "--sample", `--approver=${signer.publicKey}`);
-    // No --home: the engine must not fall back to `<HOME>/.tokama`.
-    const args = base.args.filter((_, index, all) => all[index] !== "--home" && all[index - 1] !== "--home");
-    const clean = Object.fromEntries(Object.entries(base.env).filter(([name]) => name !== "TOKAMA_SAMPLE_HOME"));
-    const start = { command: base.command, args, env: { ...clean, HOME: fakeHome, USERPROFILE: fakeHome } };
-    const connected = await connect({ dir, lockPath: join(dir, "engine.lock"), start, approver: signer, startTimeoutMs: 15_000 });
+    // The temp folder is the test's own; with no --dir, the engine puts its dir there, never in `<HOME>/.tokama`.
+    const dir = sampleEngineDir({}, root, process.getuid?.() ?? "user");
+    const home = sampleHomeOf(dir);
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    writeFileSync(join(home, "stale.txt"), "left by an earlier run");
+    const signer = createApprover(generateApproverKey());
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "TOKAMA_ENGINE_DIR" && name !== "TOKAMA_SAMPLE_HOME"));
+    const start = { command: process.execPath, args: [MAIN, "--sample", `--approver=${signer.publicKey}`], env: { ...env, HOME: fakeHome, USERPROFILE: fakeHome, TMPDIR: root } };
+    const lockPath = join(dir, "engine.lock");
+    cleanups.push(() => {
+      try {
+        process.kill(Number.parseInt(readFileSync(lockPath, "utf8"), 10), "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    });
+    const connected = await connect({ dir, lockPath, start, approver: signer, startTimeoutMs: 15_000 });
     if (!connected.ok) throw new Error(`${connected.error.code}: ${connected.error.message}`);
     cleanups.push(() => connected.value.close());
-    const pid = Number.parseInt(readFileSync(join(dir, "engine.lock"), "utf8"), 10);
+    const pid = Number.parseInt(readFileSync(lockPath, "utf8"), 10);
+    expect(existsSync(join(home, "stale.txt"))).toBe(false);
     const server = { transport: "http", url: "https://mcp.example.com/orders" } as const;
-    const sent = [
-      await connected.value.command({ type: "add_connection", id: "orders-db", name: "Orders DB", server, secretNames: [] }),
-      await connected.value.command({ type: "edit_connection", connectionId: "orders-db", name: "Orders DB 2", server, secretNames: [] }),
-    ];
-    expect(sent).toMatchObject([{ ok: true }, { ok: true }]);
-    // The file is written, but into a temp home the engine owns.
-    const temp = join(dirname(dir), "tmp");
-    const owned = readdirSync(temp).filter((name) => name.startsWith("tokama-sample-home-"));
-    expect(owned).toHaveLength(1);
-    expect(existsSync(join(temp, owned[0]!, "connections.yaml"))).toBe(true);
-    expect(await connected.value.command({ type: "remove_connection", connectionId: "orders-db" })).toMatchObject({ ok: true });
-    expect(existsSync(join(fakeHome, ".tokama"))).toBe(false);
-    expect(readdirSync(fakeHome)).toEqual([]);
+    expect(await connected.value.command({ type: "add_connection", id: "orders-db", name: "Orders DB", server, secretNames: [] })).toMatchObject({ ok: true });
+    expect(existsSync(join(home, "connections.yaml"))).toBe(true);
+
+    // A second sample engine in the same dir is refused, and it does not empty the home of the one that runs.
+    const second = spawnSync(start.command, start.args, { encoding: "utf8", timeout: 15_000, env: start.env });
+    expect(second.status).toBe(3);
+    expect(existsSync(join(home, "connections.yaml"))).toBe(true);
 
     process.kill(pid, "SIGTERM");
-    await waitFor(() => !readdirSync(temp).some((name) => name.startsWith("tokama-sample-home-")), 10_000);
+    await waitFor(() => !existsSync(lockPath), 10_000);
+    // Nothing of the run is in the user's home, and the engine's files are in its own dir.
     expect(readdirSync(fakeHome)).toEqual([]);
+    expect(existsSync(join(dir, "engine.log")) || existsSync(join(dir, "diagnostics"))).toBe(true);
   });
 
   it("stops itself, with exit 0 and no files left, when the file it runs from is deleted, and not before", { timeout: 30_000 }, async () => {
