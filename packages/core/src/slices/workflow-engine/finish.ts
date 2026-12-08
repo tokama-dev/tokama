@@ -115,7 +115,7 @@ function describeReplaceRefs(before: GitSettings | undefined, after: GitSettings
     const kind = a === undefined ? "added" : b === undefined ? "removed" : "modified";
     const what = OBJECT_ID.test(name)
       ? `replace ref ${name.slice(0, 12)} ${kind}${kind === "removed" ? "" : ` · remove it with: git replace -d ${name}`}`
-      : `replace ref ${name.length > REF_NAME_SHOWN ? `${name.slice(0, REF_NAME_SHOWN)}…` : name} ${kind} (not an object id; git ignores it)`;
+      : `replace ref ${cutText(name, REF_NAME_SHOWN)} ${kind} (not an object id; git ignores it)`;
     lines.push({ what, ...(a !== undefined && { before: a.slice(0, 12) }), ...(b !== undefined && { after: b.slice(0, 12) }) });
   }
   if (lines.length === 0) return [{ what: "replace refs changed" }];

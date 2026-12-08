@@ -7,6 +7,7 @@ export {
   protectedSet,
   sharedGitHashes,
   sharedGitSettings,
+  REPLACE_REFS_LISTED,
   type GitSetting,
   type ReplaceRefs,
   tamperChanges,
