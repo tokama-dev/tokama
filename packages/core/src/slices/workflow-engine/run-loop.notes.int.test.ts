@@ -226,6 +226,41 @@ describe("run loop: the engineer's notes", () => {
     expect(noteRecords(item(id), workflowOf(id))[0]?.text).toBe(note);
   });
 
+  it("a note the budget has no room for is left out whole: Build's prompt marks it and shows no stray character, and the record says so", SLOW, async () => {
+    const ASKING = "I cannot tell which parser.\nHEADLINE: Need an answer.\nASK: Which parser? | pick | lib | tools";
+    const architect = fakeRuntime([says("Plan.\nHEADLINE: Plan one."), says("Plan.\nHEADLINE: Plan two.")]);
+    const builder = fakeRuntime([says(ASKING), says(ASKING), edits(FIXED, built(...[1, 2, 3, 4].map((n) => `NOTE: ${n} | kept | app.txt:1 | ${BUILT}`)))]);
+    const reviewer = fakeRuntime([says(approves(...[1, 2, 3, 4].map((n) => `NOTE: ${n} | kept | app.txt:1 | The fixed line is the only change.`)))]);
+    const loop = engine(builder, { agent: (_repo, agentId) => agents[agentId], runtime: (a) => (a.id === "reviewer" ? reviewer : a.id === "architect" ? architect : builder) });
+    const id = await start(loop, PLAN_BUILD_REVIEW());
+    const resolve = async (choice: string, note: string) => {
+      const resolved = await loop.resolveDecision(id, openDecision(id)!.id, choice, note);
+      if (!resolved.ok) throw new Error(resolved.error.message);
+      await loop.settled(id);
+    };
+    // Note 1 is a short Request changes note; notes 2 to 4 are answers sent whole: together they use the 6000 characters.
+    await resolve("request_changes", NOTE);
+    await resolve("approve", `ANSWER-2 ${"b".repeat(1991)}`);
+    await resolve("reply", `ANSWER-3 ${"c".repeat(1991)}`);
+    await resolve("reply", `ANSWER-4 ${"d".repeat(1991)}`);
+    expect(item(id).state).toBe("done");
+    expect(builder.calls).toHaveLength(3);
+    const prompt = builder.calls[2]!.request.prompt;
+    expect(prompt).toMatch(/Note 1 \(given at plan\):\nleft out: over the notes limit\n\nNote 2 \(given at plan\):\nANSWER-2 b{1991}\n\nNote 3 /);
+    expect(prompt).not.toContain(NOTE);
+    expect(prompt).toContain("write no line for it");
+    for (const n of [2, 3, 4]) expect(prompt).toContain(`ANSWER-${n} `);
+    expect(reviewer.calls[0]!.request.prompt).toMatch(/Note 1 \(given at plan\):\nleft out: over the notes limit\n\nNote 2 \(given at plan\):\nANSWER-2/);
+    expect(reviewer.calls[0]!.request.prompt).not.toContain("wrote no NOTE line for this note");
+    const records = noteRecords(item(id), workflowOf(id));
+    expect(records.map((record) => [record.number, record.leftOut, record.text.length])).toEqual([[1, true, "left out: over the notes limit".length], [2, undefined, 2000], [3, undefined, 2000], [4, undefined, 2000]]);
+    expect(records[0]?.answers).toEqual([]);
+    // Both agents wrote a NOTE line for the left-out note 1 anyway: it is read as no answer and stored on no attempt.
+    expect(said(id, "build")?.notes?.map((line) => line.note)).toEqual([2, 3, 4]);
+    expect(said(id, "review")?.notes?.map((line) => line.note)).toEqual([2, 3, 4]);
+    expect(riskOf(id)?.reasons).not.toContain("note_unchecked");
+  });
+
   it("Approve on a change that has a diff to review takes no note, and the question stays open", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "notes.txt": "new\n" })]));
     const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));

@@ -8,7 +8,7 @@ import { setup } from "../testing/drawer.js";
 import { NeedsYou } from "./DecisionCard.js";
 import { measuredRows } from "./measured-view.js";
 import { ResultCard } from "./ResultCard.js";
-import { notesView, resultView } from "./result-view.js";
+import { MARKS, notesView, resultView } from "./result-view.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -171,6 +171,26 @@ describe("the result card", () => {
     await click(text);
     expect($(".rc-note-text")?.getAttribute("aria-expanded")).toBe("true");
     expect($(".rc-note-text")?.getAttribute("data-open")).toBe("true");
+  });
+
+  it("says in words that a note over the notes limit was left out, with no answer lines and no click-to-open text", () => {
+    const leftOut = note([], { number: 1, text: "left out: over the notes limit", leftOut: true });
+    const kept = note([slot("author", answer({ note: 2 })), slot("reviewer", answer({ note: 2 }))], { number: 2, text: "Keep the CSV export as it is." });
+    const record = done({ notes: [leftOut, kept] });
+    expect(notesView(record, setup)?.map((one) => [one.number, one.leftOut, one.lines.length])).toEqual([[1, true, 0], [2, false, 2]]);
+    show(record);
+    const items = $$(".rc-note");
+    expect(items).toHaveLength(2);
+    // The marker has the card's warning mark beside the words.
+    expect(squash(items[0]!.querySelectorAll(".rc-note-given")[1])).toBe(`${MARKS.warn.symbol} left out: over the notes limit`);
+    expect(items[0]!.querySelector(".rc-note-text")).toBeNull();
+    expect(items[0]!.querySelector(".rc-note-claim")).toBeNull();
+    expect(items[1]!.querySelectorAll(".rc-note-claim")).toHaveLength(2);
+    // The Reviewed row judges only the notes that were sent, and says one was not.
+    const reviewedRow = () => squash($$(".rc-row").find((row) => row.querySelector("dt")?.textContent === "Reviewed"));
+    expect(reviewedRow()).toContain("Reviewer approved · says your note was kept · 1 note was not sent");
+    show(done({ notes: [leftOut, { ...leftOut, number: 3 }, kept] }));
+    expect(reviewedRow()).toContain("says your note was kept · 2 notes were not sent");
   });
 
   it("renders agent text as text, never as HTML", () => {

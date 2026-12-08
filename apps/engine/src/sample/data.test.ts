@@ -86,7 +86,8 @@ describe("sample items", () => {
       const checks = item.steps.flatMap((step) => ((step.attempts ?? []) as unknown as { checks: { passed: boolean }[] }[]).flatMap((attempt) => attempt.checks));
       const reviewed = item.steps.some((step) => step["doneWhen"] === "reviewer approves" && step.state === "passed");
       const notes = (item["notes"] ?? []) as NonNullable<ItemRecord["notes"]>;
-      const answers = notes.map((note) => (note.answers.find((slot) => slot.by === "reviewer") ?? note.answers[0])?.answer);
+      // A note that was left out went to no agent, so nobody is asked for its line.
+      const answers = notes.filter((note) => note.leftOut !== true).map((note) => (note.answers.find((slot) => slot.by === "reviewer") ?? note.answers[0])?.answer);
       const facts = {
         change: item["change"] as ChangeSummary,
         checked: checks.length > 0 && checks.every((check) => check.passed),

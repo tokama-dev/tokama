@@ -213,6 +213,13 @@ export const MAX_YOUR_NOTE_CHARS = 600;
 export const MAX_YOUR_ANSWERS_CHARS = 2000;
 /** The most characters of all notes together that a step is given: with the headings it stays under the notes block's byte limit. */
 export const MAX_YOUR_NOTES_TOTAL_CHARS = 6000;
+/**
+ * A note that the budget leaves fewer than this many characters of is left out whole, never cut to a
+ * few characters; its text is then `NOTE_LEFT_OUT`. Whoever raises `MAX_YOUR_NOTES_TOTAL_CHARS` or
+ * `MAX_YOUR_ANSWERS_CHARS` works out the notes block's byte limit again.
+ */
+export const MIN_NOTE_CHARS = 200;
+export const NOTE_LEFT_OUT = "left out: over the notes limit";
 
 /**
  * Where Tokama found the place an agent named for a note: a file of the tree, changed by the item or not,
@@ -658,7 +665,7 @@ export const ItemReadSchema = z.strictObject({
  * question), as it goes to the later steps. `number` counts all the notes of the item from 1, oldest
  * first, and is the number every step is given; `text` is cut to `MAX_YOUR_NOTE_CHARS` (the answers sent with Approve to `MAX_YOUR_ANSWERS_CHARS`); `givenAt` is
  * the name of the step it was written at; `source` tells a Request changes note from an answer to the
- * question the agent of that step asked. `answers` has one slot for each agent that was asked to
+ * question the agent of that step asked; `leftOut` is set on a note the budget had no room for (its `text` is `NOTE_LEFT_OUT`, and no agent is asked about it, so `answers` is empty). `answers` has one slot for each agent that was asked to
  * judge notes: the planner (a step that wrote a plan), the author (the step that edits) and the
  * reviewer; a slot without `answer` is an agent that wrote no valid line for this note.
  */
@@ -667,6 +674,7 @@ export const NoteRecordSchema = z.strictObject({
   text: z.string().min(1).max(MAX_YOUR_ANSWERS_CHARS),
   givenAt: z.string().min(1).max(200),
   source: z.enum(["request_changes", "answer"]),
+  leftOut: z.literal(true).optional(),
   answers: z
     .array(z.strictObject({ by: z.enum(["planner", "author", "reviewer"]), step: z.string().min(1).max(200), agentId: AgentIdSchema, answer: NoteAnswerSchema.optional() }))
     .max(3),
